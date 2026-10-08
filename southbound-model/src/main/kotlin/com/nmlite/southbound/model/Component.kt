@@ -34,6 +34,22 @@ data class Component(
      *  这是唯一非 dBm 的度量，故在字段名中显式标注单位。 */
     val temperatureC: Double? = null,
 
+    /** 选, transceiver/state/laser-bias-current —— 单位【mA】。
+     *
+     * ⚠️ 归属说明（V2.2 补正）：`transceiver` 容器与 `optical-port` 是**兄弟节点**
+     *    （同在 component 下，见 §4.2 样本），因此本字段挂在 Component 上，
+     *    **不属于** OpticalPort。这也是为什么字段名显式标注单位 mA——
+     *    OpticalPower 语义是"功率"，用它承载电流会类型说谎。
+     *    处理方式与 temperatureC 一致：度量值 + 字段名标单位。
+     *
+     * ⚠️ openconfig-transceiver 中该叶的单位在 YANG 里是 mA（milliamps），
+     *    属【待验】：真机仅见 5.3/2.7/7.3/8.1 mA 量级，与激光器偏置电流相符。
+     *
+     * 用途：§2 检查项 5「TKP1OMC 激光器开关」判据为 ST1-4 全部 > 0
+     *    （>0 = LASER open；=0 = close）。ST1-4 是【唯一】携带 transceiver 容器的口。
+     */
+    val laserBiasCurrentMa: Double? = null,
+
     /** 选, properties/property[name]/state/value。
      *  已知 name：sentry-period(OCS-1-1)、patch-version(CHASSIS)、
      *  rx-port-fault / tx-port-fault(272 业务口)。

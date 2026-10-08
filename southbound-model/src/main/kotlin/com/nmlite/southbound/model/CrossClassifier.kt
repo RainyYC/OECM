@@ -54,27 +54,30 @@ object CrossClassifier {
         val unknowns = mutableListOf<String>()
 
         for (l in involved) {
-            // ---- 应激活方向的判定（§13.3 第 1 条）----
+            // ---- 应激活方向（§13.3 第 1 条）----
             //
-            // ⚠️ 这里比 §13.3 伪码更严格：伪码只按 isForward 遍历，未校验端口自身
-            //    在本 link 中的角色。若 port 恰是 ONE_WAY 的【dst】，伪码仍会去读
-            //    srcDstState（即"该 link 的 src→dst 方向"）并据此为这个 dst 口上报——
-            //    但该方向与这个口无关，会误报。
+            // ⚠️ 曾有一版实现按「端口在该 link 中的角色」裁剪方向：
+            //    当 port 恰为 ONE_WAY 的 dst 时不判任何方向，直接返回 ActiveCross。
+            //    【该做法是错的，已回退】——由独立核对（audit）指出并经重新推演确认：
             //
-            //    正确语义：一个口只对【以它为起点】的应激活方向负责。
-            //      - port == srcPort：负责 src→dst 方向（无论 ONE_WAY 还是 TWO_WAY）
-            //      - port == dstPort 且 TWO_WAY：负责 dst→src 方向
-            //      - port == dstPort 且 ONE_WAY：该口是单向链路的【终点】，
-            //        返向 src→dst 不经过它 → 无应激活方向 → 视为活跃（不套用无光判据）
-            val directions: List<Boolean> = when {
-                l.srcPort == port && l.crossMode == CrossMode.ONE_WAY -> listOf(true)
-                l.srcPort == port -> listOf(true)
-                l.dstPort == port && l.crossMode == CrossMode.ONE_WAY -> emptyList()
-                else -> listOf(false)
-            }
+            //    设 ONE_WAY link A→B。src-dst-state 就是这条链路【唯一】应激活方向
+            //    （A→B）的状态，而 【B 是该链路的收端，是唯一受损方】。
+            //    前向 DOWN 时报 B 为 CrossDown 是正确结论，不是误报。
+            //    若让 B 返回 ActiveCross（既跳过无光判据、又不上报），
+            //    则当 A 侧未上报时该故障被【静默吞掉】。
+            //    分类层问的是「这个口好不好」，让 B 对 A→B 免责等于对 B 的故障免疫。
+            //
+            //    至于 TWO_WAY 双端各报一次造成的 reasons 冗余，属展示层问题，
+            //    应在引擎层按「同 link 同方向」去重，不该在分类层让某一端不负责。
+            //
+            // 故此处严格照 §13.3：ONE_WAY 只判 src→dst；TWO_WAY 两端都判。
+            val directions: List<Boolean> =
+                if (l.crossMode == CrossMode.ONE_WAY) listOf(true) else listOf(true, false)
 
             for (isForward in directions) {
                 val state: LinkState? = if (isForward) l.srcDstState else l.dstSrcState
+                // ⚠️ 文档 §13.3 伪码的 label 在返向分支仍写 "src->dst"（方向标错）。
+                //    此处按真实方向标注：返向为 dst->src，便于人工定位故障。
                 val dirLabel = if (isForward) "${l.srcPort}->${l.dstPort}" else "${l.dstPort}->${l.srcPort}"
                 when (state) {
                     LinkState.LINK_DOWN -> downs += dirLabel

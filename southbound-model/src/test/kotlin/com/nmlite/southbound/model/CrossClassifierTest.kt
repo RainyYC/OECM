@@ -49,24 +49,41 @@ class CrossClassifierTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★ ONE_WAY 的返向 LINK_DOWN 不得产生 CrossDown（否则 ONE_WAY 业务全量误报）")
-    fun `one_way reverse DOWN is normal not fault`() {
+    @DisplayName("★ ONE_WAY 的返向 LINK_DOWN 不得在【前向 UP】时产生 CrossDown（否则 ONE_WAY 业务全量误报）")
+    fun `one_way reverse DOWN is normal when forward is up`() {
         val verdict = CrossClassifier.classify("PORT-1-1-254", listOf(oneWay))
         assertEquals(
             CrossVerdict.ActiveCross, verdict,
-            "ONE_WAY 的 src 端，应激活方向 src→dst=UP → 活跃；返向 DOWN 是设计正常态，不得上报",
+            "ONE_WAY 的返向 DOWN 是设计正常态；前向 UP 时应为活跃，不得上报",
         )
     }
 
     @Test
-    @DisplayName("★ ONE_WAY 的 dst 端：该口是单向链路终点，无应激活方向 → 不套用无光判据")
-    fun `one_way dst end has no active direction`() {
-        val verdict = CrossClassifier.classify("PORT-1-1-255", listOf(oneWay))
+    @DisplayName("★ ONE_WAY 的 dst 端在前向 UP 时也应为活跃")
+    fun `one_way dst end is active when forward is up`() {
         assertEquals(
-            CrossVerdict.ActiveCross, verdict,
-            "dst 端的返向 DOWN 与它无关，不得据此上报",
+            CrossVerdict.ActiveCross, CrossClassifier.classify("PORT-1-1-255", listOf(oneWay)),
+            "前向 UP，收端正常",
         )
     }
+
+    @Test
+    @DisplayName("★★ ONE_WAY 前向 DOWN 时，【收端 dst 必须上报】——它正是唯一受损方，不得对故障免疫")
+    fun `one_way dst end must report when forward is down`() {
+        val down = oneWay.copy(srcDstState = LinkState.LINK_DOWN)
+        val verdict = CrossClassifier.classify("PORT-1-1-255", listOf(down))
+        assertTrue(
+            verdict is CrossVerdict.CrossDown,
+            "ONE_WAY A->B 前向断开时，B 是该链路收端、唯一受损方；" +
+                "若此处返回 ActiveCross，则 A 侧未上报时该故障被静默吞掉。实际=$verdict",
+        )
+        assertEquals(
+            listOf("PORT-1-1-254->PORT-1-1-255"),
+            (verdict as CrossVerdict.CrossDown).reasons,
+            "label 应标明真实方向（前向 src->dst）",
+        )
+    }
+
 
     @Test
     @DisplayName("ONE_WAY 正向真 DOWN → 必须上报")
