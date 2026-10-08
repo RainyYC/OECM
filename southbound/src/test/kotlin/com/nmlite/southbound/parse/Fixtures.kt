@@ -81,6 +81,14 @@ object Fixtures {
     const val BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT =
         "components/board-with-thresholds-no-optical-port.xml"
 
+    // --- P1-6 未知枚举两条处置路径的分岔 ---
+    const val UNKNOWN_ENUMS = "components/unknown-enums.xml"
+
+    // --- P1-4 / P1-5 XML 良构但结构不符 §3 模型 ---
+    const val RPC_NO_COMPONENTS_ROOT = "rpc/no-components-root.xml"
+    const val RPC_ALL_NAMELESS = "rpc/all-nameless-components.xml"
+    const val RPC_PARTIAL_NAMELESS = "rpc/partial-nameless-components.xml"
+
     /** §5.5 七类 fixtures 的全集，供「清单齐备性」测试遍历。 */
     val ALL: List<String> = listOf(
         // 1 单位反例
@@ -103,6 +111,8 @@ object Fixtures {
         PORT_1_11_ST1, BOARD_OCS_1_1, FULL_COMPONENTS,
         // P0：命名空间隔离 + thresholds 位置回归
         WRONG_NAMESPACE, SAME_LOCAL_NAME_TWO_NS, BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT,
+        // P1：未知枚举分岔 + 结构异常（良构 XML，但语义/结构不符 §3 模型）
+        UNKNOWN_ENUMS, RPC_NO_COMPONENTS_ROOT, RPC_ALL_NAMELESS, RPC_PARTIAL_NAMELESS,
     )
 }
 

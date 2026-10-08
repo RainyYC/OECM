@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: RPC 形态 —— data 正常但【缺 components 根】（P1-4）
+
+  ⚠️ 与既有 RPC 样本的分工：
+     rpc-error-reply.xml   -> 含 rpc-error（设备明确报错）
+     malformed-xml.xml     -> 畸形 XML（解析器直接失败）
+     edit-config-ok-reply  -> 只有 ok，无 data
+     【本文件】            -> data 良构、无 rpc-error，但里面【没有 components 根】
+
+  这一形态最容易被写成"静默返回空表"，后果具误导性：
+     实现若返回空列表，上层会得出"设备无端口/无板卡"这一【看似正常】的结论，
+     而真相是"这次拉全量没拿到数据"。284 个端口"全部消失"会被报成设备配置问题，
+     而不是本次请求失败 —— 排查方向会被彻底带偏。
+
+  期望：抛 ParseException（结构性异常），不得返回空表。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <system xmlns="http://openconfig.net/yang/system">
+  <alarms/>
+ </system>
+</data>

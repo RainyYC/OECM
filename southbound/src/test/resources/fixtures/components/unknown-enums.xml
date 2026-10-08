@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 未知枚举的两条处置路径必须【分岔】（P1-6）
+
+  实现策略（契约 + A 实现，本项目刻意如此）：
+     state/type         未识别 -> 归 OTHER 兜底，【不】记缺失
+     state/oper-status  未识别 -> 置 null，【且】记缺失
+
+  为什么两者不同：
+     - ComponentType 有 OTHER 项，语义就是"未识别的板卡类型"，
+       模型能如实承载这个事实 -> 兜底即可，不是数据缺失。
+     - OperStatus 有 UNKNOWN 项，但它表示"设备报的就是 UNKNOWN"，
+       与"我们不认识这个取值"是两回事。把未知取值塞进 UNKNOWN
+       会让检查项 2（== ACTIVE）把它当成一个【正常状态】去比较，
+       从而给出"不等于 ACTIVE -> FAIL"这种看似合理、实则基于误读的结论。
+       故记缺失，让检查项走 DATA_MISSING。
+
+  ⚠️ 这层的危险在于：若两者被写成同一种处置，不会有任何异常或崩溃 ——
+     只是结论悄悄变错。故必须有样本把"分岔"钉死。
+
+  构造：同一组件里 type 与 oper-status 各给一个设备上不存在的取值，
+  另配一个正常的 description，使该组件仍可被定位。
+
+  期望：
+     type       == ComponentType.OTHER
+     operStatus == null
+     命中 missingPaths: |state/oper-status
+     不命中 missingPaths: |state/type   ← 本样本的核心
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-500</name>
+  <config><name>PORT-1-1-500</name></config>
+  <state><name>PORT-1-1-500</name>
+   <description>P1OM256</description>
+   <!-- ⚠️ 设备上不存在的类型取值（§11 B2：全集未知）-->
+   <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:SOME_FUTURE_CARD</type>
+   <!-- ⚠️ 设备上不存在的工作状态取值 -->
+   <oper-status xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:SOME_FUTURE_STATE</oper-status>
+  </state>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+    <input-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></input-power>
+    <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+   </state></optical-port>
+ </component></components>
+</data>

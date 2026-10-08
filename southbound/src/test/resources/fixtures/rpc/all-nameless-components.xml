@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: components 根存在但【全部 component 条目都无 name】（P1-5 的一半）
+
+  ⚠️ name 是模型主键（§13.2 必）：无 name 的组件无法被任何检查项定位，
+     也无法进 opticalPorts 映射。
+
+  契约策略是【部分容忍、全失才抛】：
+     - 部分条目无 name -> 跳过该条并计数，不抛（一条畸形条目不该让 652KB 响应整体作废）
+     - 【全部】条目都无 name -> 抛 ParseException
+       理由：全都没有 name 说明响应结构与 §3 模型不符，属结构性错误；
+             静默返回空表会让"设备无板卡"这一错误结论被当成正常结果。
+
+  本文件正是后半支：两个 component 都无 name -> 期望抛 ParseException。
+  前半支见 partial-nameless-components.xml。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform">
+  <component>
+   <config><admin-state>ENABLED</admin-state></config>
+   <state>
+    <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:OCS</type>
+    <description>P1OM256</description>
+    <oper-status xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:ACTIVE</oper-status>
+   </state>
+  </component>
+  <component>
+   <config><admin-state>ENABLED</admin-state></config>
+   <state>
+    <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:OCS</type>
+    <description>P1OMC</description>
+    <oper-status xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:ACTIVE</oper-status>
+   </state>
+  </component>
+ </components>
+</data>
