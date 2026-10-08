@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: thresholds 位置回归 —— 【有 config/thresholds 但无 optical-port】的板卡
+
+  ⚠️⚠️ 为什么这份样本非有不可（Lead 采纳 A 的建议）：
+
+  实现里曾有真 bug：记录"整块 optical-port 容器缺席"时【误记了 config/thresholds】。
+  后果是「确有阈值配置的板卡」被误报为缺失。
+
+  而该 bug 的发生条件是「有 thresholds、无 optical-port」这个组合 ——
+  在补这份样本之前，全部 fixture 里【该组合不存在】：
+      board-ocs-1-1.xml             thresholds=0  optical-port=0
+      full-components-response.xml  thresholds=4  optical-port=4
+      其余端口样本：有阈值且都有 optical-port
+  故 bug 即使复发，也没有任何断言会红。
+
+  构造：一块【有阈值配置的板卡】——无 optical-port 容器，但 config 下有 thresholds。
+  样本值取自业务口的阈值形态（134.0/0.0，0.1dBm -> 13.4/0.0 dBm）。
+
+  期望：
+    - opticalPorts 中【不含】OCS-1-2（板卡没有 optical-port 容器）
+    - 命中 missingPaths 的【不得】包含 OCS-1-2|config/thresholds
+      ⚠️ 这就是本条的核心断言：thresholds 挂在 component/config 下（§3 augment 路径 +
+         §4.1 样本印证），与 optical-port 是两棵子树，二者存在与否互不相关。
+         只有"确有阈值配置的板卡"才能暴露"把两者绑在一起"的错法。
+
+  顺带守住的不变量：thresholds 的解析【不得依赖 optical-port 是否存在】。
+     本文件里 thresholds 存在于一个根本没有 optical-port 的组件上；
+     若实现把阈值解析放在 optical-port 分支里，就会读到空列表。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>OCS-1-2</name>
+  <config><name>OCS-1-2</name><admin-state>ENABLED</admin-state>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+   </thresholds></config>
+  <state><name>OCS-1-2</name><admin-state>ENABLED</admin-state>
+   <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:OCS</type>
+   <description>P1OM256</description>
+   <oper-status xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:ACTIVE</oper-status>
+   <temperature><instant>61.0</instant><min>61.0</min><max>61.0</max><interval>900000000000</interval></temperature>
+  </state>
+ </component></components>
+</data>

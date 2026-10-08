@@ -1,5 +1,6 @@
 package com.nmlite.southbound.parse
 
+import com.nmlite.southbound.model.MissingPathKey
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -308,12 +309,17 @@ class BoardAndLightSourceTest {
             5.8, port!!.outputPower!!.instant, Tolerance.DBM,
             "ST1 有 output-power = 5.8 dBm（dBm，不归一化）",
         )
-        // ⚠️ ST1 无 input-power。这里【只】断言字段为 null，【不】对 missingPaths 下结论。
-        //    统一口径（Lead 已裁决）：解析层只做存在性判断——叶不在响应里就记 missingPaths；
-        //    「角色正常缺失(SKIPPED_ROLE) vs 异常缺失(DATA_MISSING)」的判定是【检查层】的职责
-        //    （§15 红线 5：角色由配置给出，不得按名字前缀猜，解析层拿不到该配置）。
-        //    故解析层记或不记都可能是正确实现，测试在此下结论等于猜谜。
+        // ⚠️ ST1 无 input-power 叶 → 与 MONT 无 output-power 同属「叶不存在」，
+        //    按统一口径（Lead 已裁决）【必须命中】missingPaths。
+        //    解析层只表达「该叶本次未返回」；「光源口本就没有 input-power」属【角色语义】，
+        //    解析层无法合法产出（要判"该有哪些叶"就只能按端口名猜角色，§15 红线 5 禁止），
+        //    由检查层查 §14 配置决定 SKIPPED_ROLE / DATA_MISSING。
         assertNull(port.inputPower, "ST1 是光源口，无 input-power")
+        assertTrue(
+            MissingPathKey.of("PORT-1-11-ST1", LeafPath.INPUT_POWER) in result.missingPaths,
+            "★ ST1 无 input-power 叶 -> 必须命中 missingPaths，与 MONT 口径一致。" +
+                "实际=${result.missingPaths}",
+        )
     }
 
     @Test
@@ -358,4 +364,41 @@ class BoardAndLightSourceTest {
         )
     }
 
+    @Test
+    @DisplayName("全量响应聚合：组件/光口/缺失三者的计数与键隔离")
+    fun `fullResponseAggregation`() {
+        val result = parser().parseComponents(Fixtures.read(Fixtures.FULL_COMPONENTS))
+
+        assertEquals(
+            setOf("OCS-1-1", "MCU-1-71", "PORT-1-1-1", "PORT-1-1-MONT", "PORT-1-1-MONR", "PORT-1-1-NOINPUT"),
+            result.components.map { it.name }.toSet(),
+            "全量样本含 6 个组件",
+        )
+        assertEquals(
+            setOf("PORT-1-1-1", "PORT-1-1-MONT", "PORT-1-1-MONR", "PORT-1-1-NOINPUT"),
+            result.opticalPorts.keys,
+            "★ 只有确有 optical-port 容器的组件才进 opticalPorts；板卡不得进入",
+        )
+
+        // ⚠️ 刻意【不】断言 missingPaths 的总条数：
+        //    按统一口径（解析层只表达"本次未返回"、不判角色），未返回的被建模叶
+        //    一律记入，故这个集合的大小取决于"模型里被显式建模的叶有多少"，
+        //    会随契约增删字段而变动。把它写死会让每加一个字段就红一次，
+        //    且红的原因与本次改动无关 —— 那是脆弱的断言，不是严格的断言。
+        //    这里只钉【键的语义】，不钉【集合的基数】：判据在下方逐条给出。
+        assertTrue(
+            MissingPathKey.of("PORT-1-1-NOINPUT", LeafPath.INPUT_POWER) in result.missingPaths,
+            "PORT-1-1-NOINPUT 的 input-power 叶不存在 -> 必须命中",
+        )
+        assertFalse(
+            MissingPathKey.of("PORT-1-1-1", LeafPath.INPUT_POWER) in result.missingPaths,
+            "★ 键隔离：PORT-1-1-1 的 input-power 本次有返回，不得因同响应内另一口缺失而被牵连。" +
+                "若命中，说明缺失记录丢了组件名分量（只记叶路径）",
+        )
+        assertTrue(
+            MissingPathKey.of("PORT-1-1-MONT", LeafPath.OUTPUT_POWER) in result.missingPaths,
+            "★ 统一口径：MONT 无 output-power 叶 -> 命中 missingPaths。" +
+                "角色语义（纯接收口本就没有）不在解析层表达，由检查层查 §14 配置判定",
+        )
+    }
 }

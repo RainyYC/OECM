@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 命名空间隔离 —— 同一 local name 在两个 ns 下各放一份，值不同
+
+  ⚠️ 与 wrong-namespace.xml 的分工：
+     - wrong-namespace.xml 钉「错误 ns 的叶不得被读到」（值只有一份）
+     - 本文件钉「正确 ns 那份被读到、【错的那份被无视】」（值有两份且不同）
+
+  这一条同时能钉死两种错法：
+     错法 A「只按 local name 匹配」→ 可能取到错误 ns 的 99.0
+     错法 B「取第一个匹配的节点」  → 会取到【先出现】的错误 ns 那份（99.0）
+
+  构造（顺序刻意把错误 ns 放在前面，使"取第一个"必然取错）：
+     错误 ns(platform)            input-power = 99.0   ← 放在前面
+     正确 ns(transport-line-common) input-power = 6.0   ← 放在后面
+     再加上正确 ns 的 output-power = -60.0 作为"正常叶"对照
+
+  期望：
+     inputPower.instant == 6.0  （必须是【正确 ns】那份，不是 99.0）
+     outputPower.instant == -60.0
+     且 input-power / output-power 都【不】命中 missingPaths
+
+  ⚠️ 99.0 是刻意选的"离谱但合法"的值：它若被读到，会让检查项 3 认为该口有强光，
+     而真实值是 6.0。两者都不触发任何异常，属静默取错值。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-401</name>
+  <config><name>PORT-1-1-401</name>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+   </thresholds></config>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+    <!-- ⚠️ 先出现的【错误 ns】版本：取第一个匹配的实现会取到这它 -->
+    <input-power xmlns="http://openconfig.net/yang/platform"><instant>99.0</instant><min>99.0</min><max>99.0</max><interval>900000000000</interval></input-power>
+    <!-- 正确 ns 版本：唯一应被采用的那份 -->
+    <input-power><instant>6.0</instant><min>5.9</min><max>6.0</max><interval>900000000000</interval></input-power>
+    <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+    <link-state xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">LINK_DOWN</link-state>
+   </state></optical-port>
+ </component></components>
+</data>

@@ -73,6 +73,22 @@ object Fixtures {
     const val MISSING_INPUT_POWER = "missing/missing-input-power.xml"
     const val PRESENT_MINUS_60 = "missing/present-value-minus-60.xml"
 
+    // --- P0-1 命名空间隔离（契约约束 4 的直接证据，A 指出此前无覆盖） ---
+    const val WRONG_NAMESPACE = "components/wrong-namespace.xml"
+    const val SAME_LOCAL_NAME_TWO_NS = "components/same-local-name-two-ns.xml"
+
+    // --- P0-2 thresholds 位置回归（"有阈值、无光口"是那个真 bug 的发生条件） ---
+    const val BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT =
+        "components/board-with-thresholds-no-optical-port.xml"
+
+    // --- P1-6 未知枚举两条处置路径的分岔 ---
+    const val UNKNOWN_ENUMS = "components/unknown-enums.xml"
+
+    // --- P1-4 / P1-5 XML 良构但结构不符 §3 模型 ---
+    const val RPC_NO_COMPONENTS_ROOT = "rpc/no-components-root.xml"
+    const val RPC_ALL_NAMELESS = "rpc/all-nameless-components.xml"
+    const val RPC_PARTIAL_NAMELESS = "rpc/partial-nameless-components.xml"
+
     /** §5.5 七类 fixtures 的全集，供「清单齐备性」测试遍历。 */
     val ALL: List<String> = listOf(
         // 1 单位反例
@@ -93,6 +109,10 @@ object Fixtures {
         MISSING_INPUT_POWER, PRESENT_MINUS_60,
         // 附：ST1 光源口 + 单板 + 全量响应
         PORT_1_11_ST1, BOARD_OCS_1_1, FULL_COMPONENTS,
+        // P0：命名空间隔离 + thresholds 位置回归
+        WRONG_NAMESPACE, SAME_LOCAL_NAME_TWO_NS, BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT,
+        // P1：未知枚举分岔 + 结构异常（良构 XML，但语义/结构不符 §3 模型）
+        UNKNOWN_ENUMS, RPC_NO_COMPONENTS_ROOT, RPC_ALL_NAMELESS, RPC_PARTIAL_NAMELESS,
     )
 }
 
@@ -214,6 +234,23 @@ object Tolerance {
 
     /** 温度（摄氏度）容差 —— 温度不做归一化，仅防浮点表示误差。 */
     const val CELSIUS = 1e-9
+}
+
+/**
+ * missingPaths 的 leafPath 字面量（B 侧书写来源）。
+ *
+ * ⚠️ 与 A 的 LeafPaths.kt 逐字一致 —— 这是 A/B 解耦点。
+ *    两边各自手写拼串正是 README-P1 §2 禁止的；此处集中定义，
+ *    使"路径拼错"表现为一处编译错误，而不是"断言莫名其妙地红"。
+ *
+ * ⚠️ 粒度：到容器名，【不含 /instant】（Lead 裁决）。
+ */
+object LeafPath {
+    const val INPUT_POWER = "optical-port/state/input-power"
+    const val OUTPUT_POWER = "optical-port/state/output-power"
+    const val SENTRY_CONFIG = "optical-port/config/sentry-config"
+    const val LASER_BIAS_CURRENT = "transceiver/state/laser-bias-current"
+    const val THRESHOLDS = "config/thresholds"
 }
 
 /** 测试用 XML 工具：只做「读原文 + 取叶文本」，不参与被测语义。 */

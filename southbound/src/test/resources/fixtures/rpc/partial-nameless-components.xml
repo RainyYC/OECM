@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: components 里【部分】条目无 name（P1-5 的另一半）
+
+  ⚠️ 与 all-nameless-components.xml 配对，形成双向：
+     全部无 name -> 抛 ParseException
+     部分无 name -> 跳过该条、不抛（且其余照常解析）
+
+  为什么必须成对测：只测一支时，另一种策略都不会红。
+     若实现改成"遇到无名条目就抛"，只有本文件能抓到；
+     若实现改成"全都静默返回空表"，只有 all-nameless 那份能抓到。
+
+  构造：三个条目 —— 第 2 个无 name（畸形），另两个正常。
+  期望：
+     - 不抛异常
+     - components 恰有 2 个，即 OCS-1-1 与 PORT-1-1-1
+       （无名条目被跳过，而不是被赋予空名或占位名）
+     - 两个正常组件的字段照常解析（证明跳过是【局部】的，没有污染其它条目）
+
+  ⚠️ 另钉：无名条目不得以空串 name 进入结果 —— 空串会成为无法定位的"幽灵组件"，
+     且 MissingPathKey.of 会拒绝空组件名（构造缺失键时抛 IllegalArgumentException）。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform">
+
+  <component>
+   <name>OCS-1-1</name>
+   <config><name>OCS-1-1</name><admin-state>ENABLED</admin-state></config>
+   <state><name>OCS-1-1</name>
+    <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:OCS</type>
+    <description>P1OM256</description>
+    <oper-status xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:ACTIVE</oper-status>
+   </state>
+  </component>
+
+  <!-- ⚠️ 畸形条目：无 name（config 与 state 下都没有） -->
+  <component>
+   <config><admin-state>ENABLED</admin-state></config>
+   <state>
+    <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:OCS</type>
+    <oper-status xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:ACTIVE</oper-status>
+   </state>
+  </component>
+
+  <component>
+   <name>PORT-1-1-1</name>
+   <config><name>PORT-1-1-1</name>
+    <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+     <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+    </thresholds></config>
+   <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+     <input-power><instant>6.0</instant><min>5.9</min><max>6.0</max><interval>900000000000</interval></input-power>
+     <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+    </state></optical-port>
+  </component>
+
+ </components>
+</data>

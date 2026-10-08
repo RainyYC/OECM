@@ -9,10 +9,17 @@
     - 【仅】input-power（2.4 dBm），纯接收
     - 【无】output-power / properties / sentry-config
 
-  ⚠️ 同时提供 §3.2 的【第三态】样本：
-     字段为 null（无 output-power）但【不命中】missingPaths
-     —— 表示该端口角色本就没有这个叶，属正常，与「本次未返回」不同。
-     本文件正是第三态的载体：MON 口的 outputPower == null 且不得进 missingPaths。
+  ⚠️ 本文件是【端口角色变体】的载体；角色语义【不由解析层表达】。
+     统一口径（Lead 已裁决）：解析层只表达「该叶本次未返回」——
+     本文件里 output-power / sentry-config 等叶不存在，故它们【都会命中】
+     missingPaths；解析层【不】判断"MONT 是纯接收口、本就没有这些叶"。
+     理由：要产出"角色本就没有"这个结论，解析层必须判断"该口该有哪些叶"，
+     而它唯一的依据只能是端口名 —— 正是 §15 红线 5 禁止的（不得按名字前缀猜，
+     命名规则泛化性未知 §11 B3）。越权判角色会双向误报。
+     角色维度只在检查层存在，依据是 §14 配置，由检查层区分
+     SKIPPED_ROLE（角色本无此叶）与 DATA_MISSING（异常缺失）。
+
+     下面「三组阈值互异、仅 input-power」这部分不受影响，仍然有效。
 
   断言见 PortRoleVariantTest
 -->

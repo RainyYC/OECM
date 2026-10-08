@@ -1,7 +1,9 @@
 package com.nmlite.southbound.parse
 
+import com.nmlite.southbound.model.MissingPathKey
 import com.nmlite.southbound.model.OpticalPort
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -113,13 +115,14 @@ class PortRoleVariantTest {
     }
 
     @Test
-    @DisplayName("★ MONT/MONR 无 output-power / sentry —— §5.5 点名「此前遗漏」（properties 属 Component，另在 BoardComponentTest 覆盖）")
+    @DisplayName("★ MONT/MONR 无 output-power / sentry，且这些缺席【命中】missingPaths（角色语义归检查层）")
     fun `monitorAndMontHaveNoOutputPropertiesOrSentry`() {
         for ((fixture, name, expectedInput) in listOf(
             Triple(Fixtures.PORT_1_1_MONT, "PORT-1-1-MONT", 2.4),
             Triple(Fixtures.PORT_1_1_MONR, "PORT-1-1-MONR", 3.4),
         )) {
-            val p = port(fixture, name)
+            val result = parser().parseComponents(Fixtures.read(fixture))
+            val p = result.opticalPorts[name]!!
 
             assertNull(p.outputPower, "$name 不得有 output-power（纯接收口，§1.3）")
             assertTrue(
@@ -129,6 +132,26 @@ class PortRoleVariantTest {
             assertEquals(
                 expectedInput, p.inputPower!!.instant, Tolerance.DBM,
                 "$name 的 input-power 应为 $expectedInput dBm",
+            )
+
+            // ⚠️ 统一口径（Lead 已裁决）：这些叶缺席 → 解析层【如实记入】missingPaths。
+            //    "$name 是纯接收口、本就没有 output-power" 属【角色语义】，
+            //    解析层要产出该结论就只能按端口名推断角色 —— §15 红线 5 明令禁止。
+            //    角色维度由检查层查 §14 配置判定（SKIPPED_ROLE / DATA_MISSING）。
+            //    这里断言"命中"，钉的是解析层【不越权判角色】；
+            //    若哪天有人把解析层改成"识别 MON 角色后不记缺失"，本断言会立刻红。
+            assertTrue(
+                MissingPathKey.of(name, LeafPath.OUTPUT_POWER) in result.missingPaths,
+                "$name 无 output-power 叶 -> 必须命中 missingPaths（解析层只表达「本次未返回」）。" +
+                    "实际=${result.missingPaths}",
+            )
+            assertTrue(
+                MissingPathKey.of(name, LeafPath.SENTRY_CONFIG) in result.missingPaths,
+                "$name 无 sentry-config -> 必须命中 missingPaths。实际=${result.missingPaths}",
+            )
+            assertFalse(
+                MissingPathKey.of(name, LeafPath.INPUT_POWER) in result.missingPaths,
+                "$name 的 input-power 本次有返回，不得命中",
             )
         }
     }

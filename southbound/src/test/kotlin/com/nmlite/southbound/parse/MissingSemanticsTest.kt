@@ -23,9 +23,19 @@ import org.junit.jupiter.api.Test
  *   两种错法都【不抛异常】，只静默给出相反结论。故必须【双向】断言 ——
  *   只测一个方向等于没测：一个把两件事【都】归为同类的实现，能轻松通过单向测试。
  *
- * 还有第三态（§3.2）：字段为 null 但【未】命中 missingPaths
- *   —— 表示该端口角色【本就没有】这个叶（如 MON 口无 output-power），
- *      与「本次未返回」不同，检查项的处置也不同。
+ * ⚠️ 解析层的缺失只有【两态】（Lead 已裁决，见 master de1a292 与契约注释）：
+ *     1) 叶节点不存在  → 字段 null + 命中 missingPaths
+ *     2) 叶存在且有值  → 字段有值 + 不命中（-60.0 也是值，是「无光」的真实测量值）
+ *
+ *   曾设想过"第三态"：字段 null 但【不】命中 missingPaths，用以表达
+ *   「该端口角色本就没有这个叶」（如 MON 口无 output-power）。**该态在解析层不成立**——
+ *   要让"不命中"成立，解析层必须判断"这个口该有哪些叶"，即预知端口角色，
+ *   而它唯一的依据只能是端口名，正是 §15 红线 5 明令禁止的
+ *   （不得按名字前缀猜；命名规则泛化性未知 §11 B3）。
+ *   越权判角色的后果是【双向误报】：正常角色被误报为 DATA_MISSING，
+ *   或真实缺失被"解释"成角色特性而漏报。
+ *   故角色维度只存在于【检查层】，其依据是 §14 配置，而不是"该叶在不在 missingPaths 里"。
+ *   SKIPPED_ROLE 与 DATA_MISSING 的区分由 P3 检查层用例覆盖。
  *
  * ⚠️ 键构造【只能】用 MissingPathKey.of(comp, leafPath)。禁止手写 "comp|path"——
  *    手写拼串会绕过 of() 的空值与分隔符校验，使 A/B 的解耦点失效。
@@ -43,8 +53,8 @@ class MissingSemanticsTest {
         return p!!
     }
 
-    private val inputPowerLeaf = "optical-port/state/input-power"
-    private val outputPowerLeaf = "optical-port/state/output-power"
+    private val inputPowerLeaf = LeafPath.INPUT_POWER
+    private val outputPowerLeaf = LeafPath.OUTPUT_POWER
 
     // ========================================================================
     // 正向：节点【不存在】-> null + 命中 missingPaths
@@ -154,55 +164,69 @@ class MissingSemanticsTest {
     }
 
     // ========================================================================
-    // 第三态：字段 null 但未命中 missingPaths
+    // 角色维度的取代物：解析层只表达"本次未返回"
     // ========================================================================
 
     @Test
-    @DisplayName("★ 第三态：MON 口无 output-power，字段 null 但【不】命中 missingPaths")
-    fun `thirdStateNullWithoutMissingPath`() {
+    @DisplayName("★ MON 无 output-power 叶 -> 字段 null 且【命中】missingPaths（角色语义归检查层）")
+    fun `monAbsentOutputPowerHitsMissingPaths`() {
         val result = parser().parseComponents(Fixtures.read(Fixtures.PORT_1_1_MONT))
         val port = result.opticalPorts["PORT-1-1-MONT"]!!
 
-        // 第三态的本质：null 有两种来源，missingPaths 是区分它们的唯一手段
         assertNull(
             port.outputPower,
-            "MONT 是纯接收口，本就没有 output-power 叶",
+            "MONT 的响应里没有 output-power 叶，字段为 null",
         )
-        assertFalse(
+        assertTrue(
             MissingPathKey.of("PORT-1-1-MONT", outputPowerLeaf) in result.missingPaths,
-            "★ 第三态：角色本就没有此叶 -> 字段 null 但【不得】命中 missingPaths。" +
-                "与第一态（本次未返回）的区别【只能】靠 missingPaths 表达；" +
-                "若命中，检查项会把「正常角色」误报成 DATA_MISSING。实际 missingPaths=${result.missingPaths}",
+            "★ 解析层只表达「该叶本次未返回」，因此【必须命中】missingPaths。" +
+                "「MONT 是纯接收口、本就没有 output-power」属【角色语义】，" +
+                "解析层无法合法产出该结论：它要判断「这个口该有哪些叶」就只能看端口名，" +
+                "而 §15 红线 5 明令禁止按名字前缀猜角色（§11 B3 泛化性未知）。" +
+                "该语义由检查层查 §14 配置决定（SKIPPED_ROLE / DATA_MISSING）。" +
+                "实际 missingPaths=${result.missingPaths}",
         )
 
         // 对照：同口的 input-power 是有的，故也不是"整口缺失"
         assertNotNull(port.inputPower, "MONT 的 input-power 存在")
         assertEquals(2.4, port.inputPower!!.instant, Tolerance.DBM)
+        assertFalse(
+            MissingPathKey.of("PORT-1-1-MONT", inputPowerLeaf) in result.missingPaths,
+            "input-power 本次有返回，不得命中",
+        )
     }
 
     @Test
-    @DisplayName("三态互斥且穷尽：null+命中 / 有值+不命中 / null+不命中")
-    fun `threeStatesAreMutuallyExclusive`() {
-        // 第一态：叶不存在 -> null + 命中
+    @DisplayName("两态互斥且穷尽：叶不存在 -> null+命中 / 叶存在有值 -> 有值+不命中")
+    fun `twoStatesAreMutuallyExclusive`() {
+        // 态 1：叶不存在 -> null + 命中
         val absent = parser().parseComponents(Fixtures.read(Fixtures.MISSING_INPUT_POWER))
         assertNull(absent.opticalPorts["PORT-1-1-300"]!!.inputPower)
         assertTrue(MissingPathKey.of("PORT-1-1-300", inputPowerLeaf) in absent.missingPaths)
 
-        // 第二态：有值（-60.0 也是值）-> 不命中
+        // 态 2：叶存在且有值（-60.0 也是值）-> 不命中
         val present = parser().parseComponents(Fixtures.read(Fixtures.PRESENT_MINUS_60))
         assertNotNull(present.opticalPorts["PORT-1-1-301"]!!.inputPower)
         assertFalse(MissingPathKey.of("PORT-1-1-301", inputPowerLeaf) in present.missingPaths)
 
-        // 第三态：null + 不命中
-        val role = parser().parseComponents(Fixtures.read(Fixtures.PORT_1_1_MONT))
-        assertNull(role.opticalPorts["PORT-1-1-MONT"]!!.outputPower)
-        assertFalse(MissingPathKey.of("PORT-1-1-MONT", outputPowerLeaf) in role.missingPaths)
+        // ⚠️ 原「第三态」（null + 不命中）已废弃：它要求解析层预知端口角色，
+        //    违反 §15 红线 5。故这里不再有第三个分支。
+        //    角色维度（"这个口本该有什么叶"）的区分依据是 §14 配置，
+        //    属检查层职责，将在 P3 检查层用例中覆盖 SKIPPED_ROLE / DATA_MISSING。
 
-        // 关键不变量：null 的字段【不能】全都命中 missingPaths（那就退化成两态了）
+        // 关键不变量：区分两态的依据是「叶在不在响应里」，与【值】无关 ——
+        // null 必然伴随缺失记录，有值必然没有。二者严格互补，不存在第三种组合。
         assertTrue(
-            MissingPathKey.of("PORT-1-1-MONT", outputPowerLeaf) !in role.missingPaths,
-            "若所有 null 字段都命中 missingPaths，第三态就消失了，" +
-                "检查项将无法区分「角色本无此叶」与「本次未返回」",
+            absent.missingPaths.isNotEmpty(),
+            "态 1 的响应必然产生缺失记录（叶不存在）",
+        )
+        assertTrue(
+            MissingPathKey.of("PORT-1-1-300", inputPowerLeaf) in absent.missingPaths,
+            "null 字段（叶不存在）必然伴随缺失记录",
+        )
+        assertFalse(
+            MissingPathKey.of("PORT-1-1-301", inputPowerLeaf) in present.missingPaths,
+            "有值字段必然【不】伴随缺失记录 —— 哪怕值是 -60.0",
         )
     }
 
