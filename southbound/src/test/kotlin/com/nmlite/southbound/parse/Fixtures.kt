@@ -216,6 +216,23 @@ object Tolerance {
     const val CELSIUS = 1e-9
 }
 
+/**
+ * missingPaths 的 leafPath 字面量（B 侧书写来源）。
+ *
+ * ⚠️ 与 A 的 LeafPaths.kt 逐字一致 —— 这是 A/B 解耦点。
+ *    两边各自手写拼串正是 README-P1 §2 禁止的；此处集中定义，
+ *    使"路径拼错"表现为一处编译错误，而不是"断言莫名其妙地红"。
+ *
+ * ⚠️ 粒度：到容器名，【不含 /instant】（Lead 裁决）。
+ */
+object LeafPath {
+    const val INPUT_POWER = "optical-port/state/input-power"
+    const val OUTPUT_POWER = "optical-port/state/output-power"
+    const val SENTRY_CONFIG = "optical-port/config/sentry-config"
+    const val LASER_BIAS_CURRENT = "transceiver/state/laser-bias-current"
+    const val THRESHOLDS = "config/thresholds"
+}
+
 /** 测试用 XML 工具：只做「读原文 + 取叶文本」，不参与被测语义。 */
 object XmlProbe {
 
