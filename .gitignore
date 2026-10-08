@@ -1,6 +1,10 @@
 # --- Gradle ---
 # 本机 ~/.gradle 只读，构建缓存被重定向到工作区内（见 gradlew），故必须在版本控制外。
-.gradle-home/
+#
+# ⚠️ .gradle-home 后面【不带】尾斜杠。带斜杠的规则只匹配真实目录，而各 worktree 里的
+#    .gradle-home 是指向主工作区缓存的【符号链接】——带斜杠时匹配不到，
+#    会以未跟踪文件的形式混进 git status，进而可能被提交。
+.gradle-home
 .gradle/
 build/
 */build/
@@ -9,6 +13,10 @@ build/
 # --- Kotlin ---
 # 本机 ~/.kotlin 只读，Kotlin 编译期临时目录落到工作区内。
 .kotlin/
+
+# --- 成员临时目录（不属交付物）---
+.probe/
+.scratch/
 
 # --- IDE ---
 .idea/
