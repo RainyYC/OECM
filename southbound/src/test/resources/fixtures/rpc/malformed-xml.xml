@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 结构性错误 —— 畸形 XML（标签未闭合）
+
+  ⚠️ 期望：抛 ParseException，【不得】返回空结果或部分结果。
+
+  理由同 rpc-error-reply.xml：畸形回复是【结构性错误】（契约约束 3 明确
+  "只有结构性错误（畸形 XML、rpc-error）才抛 ParseException"），
+  把它静默降级成空列表会让上层以为设备正常。
+
+  注意与"未识别枚举值 / 缺失叶"的区别：那两类【不得】抛异常，
+  应记入 missingPaths 或归兜底枚举（§11 B2/B3 全集未知）。
+  本文件专门提供"该抛"的那一侧样本，与
+  missing-input-power.xml（该记 missingPaths 而非抛）形成对照。
+-->
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="104">
+ <data>
+  <components xmlns="http://openconfig.net/yang/platform">
+   <component><name>PORT-1-1-1</name>
+    <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+      <input-power><instant>6.0</instant></input-power>
+    </state>
+  </component>
+ </components>
+ </data>
+</rpc-reply>

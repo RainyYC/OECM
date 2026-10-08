@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 交叉 —— 同一口出现在多条 link 且角色不同（§13.3 第 4 条「取最严重」）
+
+  场景构造（依据 §13.2 注释：「同一口可在不同 link 中扮演不同角色，
+  且作为 dst 的口不唯一（list key 是 src-port）」）：
+
+    link#1: PORT-1-1-200 -> PORT-1-1-100   TWO_WAY   两端 UP
+    link#2: PORT-1-1-100 -> PORT-1-1-201   ONE_WAY   src-dst=LINK_DOWN
+
+  PORT-1-1-100 在 link#1 里是【dst】（TWO_WAY -> 应激活，负责 dst→src = UP），
+  在 link#2 里是【src】（ONE_WAY -> 应激活，负责 src→dst = DOWN）。
+  -> 存在至少一个应激活方向为 DOWN -> 取最严重 -> CrossDown。
+
+  ⚠️ 本样本钉三件只靠单 link 样本抓不到的事：
+   1. 【多 link 裁决】取最严重，而非"第一条说了算"或"最后一条覆盖"。
+   2. 【双向索引】PORT-1-1-100 只作为 dst 出现在 link#1、作为 src 出现在 link#2；
+      若实现只按 list key(src-port) 建索引，就会漏掉它作为 dst 的那条，
+      从而漏报 —— 这正是 §13.2 强调"不能只按 src-port 建索引"的原因。
+   3. 【角色随 link 变化】同一个口在不同 link 里应激活方向不同，
+      不能给口算一个"全局角色"。
+
+  期望（契约修正后，按「ONE_WAY 只判 src→dst、TWO_WAY 两端都判」推演）：
+    PORT-1-1-100 -> CrossDown，理由 link#2 的 PORT-1-1-100->PORT-1-1-201 方向为 DOWN
+                    （link#1 里它是 dst，那一路是 UP，取最严重）
+    PORT-1-1-200 -> ActiveCross（link#1 前向 src→dst = UP，其自身无故障）
+    PORT-1-1-201 -> CrossDown（link#2 是 ONE_WAY，201 虽为收端，
+                    但该 link 的应激活方向 src→dst 就是 DOWN）
+    ⚠️ 201 的结论是会随 ONE_WAY 语义变化而变的那一个：
+       旧版实现（按端口角色裁剪方向）会给 ActiveCross，新版按 §13.3 严格判 src→dst 给 CrossDown。
+       断言刻意钉死新版，使语义回退时能被立刻发现。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross">
+  <link>
+   <src-port>PORT-1-1-200</src-port><dst-port>PORT-1-1-100</dst-port>
+   <cross-mode>TWO_WAY</cross-mode>
+   <src-dst-state>LINK_UP</src-dst-state>
+   <dst-src-state>LINK_UP</dst-src-state>
+  </link>
+  <link>
+   <src-port>PORT-1-1-100</src-port><dst-port>PORT-1-1-201</dst-port>
+   <cross-mode>ONE_WAY</cross-mode>
+   <src-dst-state>LINK_DOWN</src-dst-state>
+   <dst-src-state>LINK_DOWN</dst-src-state>
+  </link>
+ </links>
+</data>

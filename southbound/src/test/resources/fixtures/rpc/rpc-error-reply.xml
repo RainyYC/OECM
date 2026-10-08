@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: RPC 回复 —— 含 rpc-error（§5.5 第 6 类）
+
+  ⚠️ 期望：parseComponents / parseCrossLinks / parseAlarms 必须抛 ParseException，
+     【不得】返回"脏数据"（空列表、部分解析结果、null）。
+
+  为什么这条是硬要求（而不是"优雅降级"）：
+    一个含 rpc-error 的回复表示【本次请求失败】。若实现把它解析成"0 个端口 / 0 条告警"，
+    后果是灾难性的静默失效：
+      - 检查项 7「当前告警」读到空告警列表 -> 判 PASS（其实根本没取到数据）
+      - 检查项 11 读到空交叉列表 -> 所有口判 Idle -> 套用无光判据 -> 满屏误报
+    即：把"请求失败"伪装成"设备无异常/设备空闲"，与缺失语义的失效模式同类，
+    但不抛异常。故必须显式抛 ParseException，让上层有机会重试或报纳管异常。
+
+  错误样例取自「按 name 精确过滤」的实测错误形态（§4.6 提到过类似报文），
+  这里用的是 NETCONF 标准的 invalid-value 形态。
+-->
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="102">
+ <rpc-error>
+  <error-type>protocol</error-type>
+  <error-tag>invalid-value</error-tag>
+  <error-severity>error</error-severity>
+  <error-path xmlns:oc-platform="http://openconfig.net/yang/platform">
+    /oc-platform:components/oc-platform:component[oc-platform:name='PORT-1-1-1']
+  </error-path>
+  <error-message xml:lang="en">Invalid value for the requested node.</error-message>
+  <error-info>
+    <bad-element>components</bad-element>
+  </error-info>
+ </rpc-error>
+</rpc-reply>

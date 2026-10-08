@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 交叉 —— links 容器【不存在】（§5.5 第 4 类形态之二）
+
+  ⚠️ 与 links-empty-container.xml 的关键差别：这里连 <links/> 节点都没有。
+
+  语义（§4.5 实测闭合）：整条 link 缺席 = 无交叉。
+  存在性语义必须被正确区分：
+      absent          = 未知/无交叉 -> Idle
+      present + LINK_DOWN = DOWN（真实故障，必须上报）
+  ⚠️ 禁止把「读不到」解析成 DOWN —— 会把「设备没返回 links」变成满屏交叉故障。
+
+  本文件刻意【不含任何 links 元素】，只留一个 data 根，模拟设备省略空容器。
+  期望：parseCrossLinks 返回空列表（而非抛异常、而非 missingPaths 污染），
+        且对任意端口 classify 都得 Idle。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform">
+  <component><name>PORT-1-1-1</name>
+   <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+     <input-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></input-power>
+    </state></optical-port>
+  </component>
+ </components>
+</data>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 交叉 —— ONE_WAY，src-dst=UP 且返向 dst-src=DOWN（§5.5 第 4 类核心样本）
+
+  来源：§4.5「ONE_WAY 跨端口」（PORT-1-1-254 -> PORT-1-1-255）实测：
+        src-dst-state=LINK_UP、dst-src-state=LINK_DOWN。
+
+  ⚠️⚠️ 这是本阶段【最贵的一条语义】，也是 §5.5 点名「不得产出 CrossDown」的样本：
+
+      ONE_WAY 的返向 dst-src-state=LINK_DOWN 是【设计正常态，不是故障】。
+
+  若实现不区分方向、把两个 state 叶一起判定 -> 会看到 DOWN -> 上报 CrossDown
+  -> **ONE_WAY 业务全量误报**（§13.3 第 1 条）。
+
+  期望：
+    - PORT-1-1-254（src）：应激活方向 src→dst = LINK_UP -> ActiveCross
+    - PORT-1-1-255（dst）：返向 dst-src 虽为 LINK_DOWN，但 ONE_WAY 只判 src→dst，
+      而前向是 UP -> ActiveCross
+    两个口都【不得】得到 CrossDown —— 这就是本样本钉的东西。
+
+  ⚠️ 注意 ONE_WAY 与 TWO_WAY 的【关键差别】（契约修正后）：
+     - ONE_WAY：只判 src→dst。故本样本两个口都不得报 DOWN（返向 DOWN 是设计正常态）。
+     - TWO_WAY：两端都判。故 two-way-src-dst-down.xml 里两端【都】会报 CrossDown。
+    若实现把 ONE_WAY 也当两端判 -> 本样本红（全量误报）；
+    若把 TWO_WAY 也当只判一端 -> two-way-src-dst-down.xml 红（漏报）。
+    两个样本成对，才能同时钉死这两个方向。
+
+  ⚠️ 另注：本 link 的 dst-src-state 虽是 LINK_DOWN，但它【不是】"该口读不到"，
+     所以也不得归 Unknown。DOWN 只统计【应激活方向】。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross">
+  <link>
+   <src-port>PORT-1-1-254</src-port><dst-port>PORT-1-1-255</dst-port>
+   <cross-mode>ONE_WAY</cross-mode>
+   <src-dst-state>LINK_UP</src-dst-state>
+   <src-dst-absolute-atten>60.0</src-dst-absolute-atten><src-dst-relative-atten>60.0</src-dst-relative-atten>
+   <dst-src-state>LINK_DOWN</dst-src-state>
+   <dst-src-absolute-atten>60.0</dst-src-absolute-atten><dst-src-relative-atten>60.0</dst-src-relative-atten>
+  </link>
+ </links>
+</data>

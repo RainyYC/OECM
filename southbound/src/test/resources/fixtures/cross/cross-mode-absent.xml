@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 交叉 —— cross-mode 叶缺失（§4.5 传播时序陷阱）
+
+  §4.5 实测：commit 后 src-port/dst-port/state 叶【即时出现】，
+  而 cross-mode 与衰减类 config 叶在 ~1s 内陆续出现（首读可能缺失）。
+  故 CrossLink.crossMode 可空，且标注"以台账为准"。
+
+  ⚠️ 本条不能省的理由：cross-mode 缺失时实现必须【仍能判定】，
+     不能因为缺 mode 就整条跳过或抛异常。
+     本样本刻意让两个 state 叶都齐全（都是 §4.5 认定的"恒在"叶），
+     只有 cross-mode 缺席。
+
+  期望：
+    - 【解析层】crossMode == null —— 解析器【不得】自作主张把缺失兜底成 TWO_WAY。
+      理由：兜底是【判据层】的语义决策（YANG 里 cross-mode 的 default 是 TWO_WAY），
+      解析层的职责是如实表达"设备没返回"，兜底会让"真缺失"与"确实是 TWO_WAY"
+      在模型里不可区分。
+    - 【判据层】CrossClassifier 对 crossMode == null 按 TWO_WAY 处理
+      （与 CrossClassifierTest 的 `missing cross mode falls back to two way` 一致，
+      也符合 §3 YANG 的 default "TWO_WAY"）。
+      本样本两个 state 叶都是 UP -> 两端均 ActiveCross。
+    两层分工是本样本的核心：解析层不兜底、判据层才兜底。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross">
+  <link>
+   <src-port>PORT-1-1-254</src-port><dst-port>PORT-1-1-255</dst-port>
+   <src-dst-state>LINK_UP</src-dst-state>
+   <dst-src-state>LINK_UP</dst-src-state>
+  </link>
+ </links>
+</data>
