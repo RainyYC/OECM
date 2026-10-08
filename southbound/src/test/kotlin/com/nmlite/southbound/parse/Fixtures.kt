@@ -73,6 +73,14 @@ object Fixtures {
     const val MISSING_INPUT_POWER = "missing/missing-input-power.xml"
     const val PRESENT_MINUS_60 = "missing/present-value-minus-60.xml"
 
+    // --- P0-1 命名空间隔离（契约约束 4 的直接证据，A 指出此前无覆盖） ---
+    const val WRONG_NAMESPACE = "components/wrong-namespace.xml"
+    const val SAME_LOCAL_NAME_TWO_NS = "components/same-local-name-two-ns.xml"
+
+    // --- P0-2 thresholds 位置回归（"有阈值、无光口"是那个真 bug 的发生条件） ---
+    const val BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT =
+        "components/board-with-thresholds-no-optical-port.xml"
+
     /** §5.5 七类 fixtures 的全集，供「清单齐备性」测试遍历。 */
     val ALL: List<String> = listOf(
         // 1 单位反例
@@ -93,6 +101,8 @@ object Fixtures {
         MISSING_INPUT_POWER, PRESENT_MINUS_60,
         // 附：ST1 光源口 + 单板 + 全量响应
         PORT_1_11_ST1, BOARD_OCS_1_1, FULL_COMPONENTS,
+        // P0：命名空间隔离 + thresholds 位置回归
+        WRONG_NAMESPACE, SAME_LOCAL_NAME_TWO_NS, BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT,
     )
 }
 

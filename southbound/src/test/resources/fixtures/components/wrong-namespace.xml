@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 命名空间隔离 —— 故意把叶放【错误命名空间】（契约约束 4 的直接证据）
+
+  ⚠️ 为什么必须单独有这份样本（A 指出、Lead 采纳）：
+     其余全部 fixture 的命名空间都是【正确】的，所以一个"只按 local name 匹配"的
+     实现能在既有断言下【全部通过】—— 契约约束 4（必须按 ns + local name 匹配）
+     此前没有直接证据守护。
+
+  构造：在 optical-port/state 内，
+    - output-power   放在【错误】ns (platform) 下 —— 真正的叶应在 transport-line-common
+    - input-power    放在【正确】ns (transport-line-common) 下，作对照
+    - link-state    放在正确 ns (dc-oxc-interface) 下
+
+  期望：
+    - inputPower  == 6.0（正确 ns，必须被读到）
+    - outputPower == null 且 output-power 【命中】missingPaths
+      —— 错误 ns 下的那个 output-power 必须被【无视】，而不是被当成有效叶。
+
+  ⚠️ 若实现只比 local name：会读到 platform ns 下的 output-power = -60.0，
+     于是 outputPower != null 且不命中缺失 -> 本样本的两条断言同时红。
+     这正是本样本要钉的错法。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-400</name>
+  <config><name>PORT-1-1-400</name>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+   </thresholds></config>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+    <!-- 正确 ns：应被读到 -->
+    <input-power><instant>6.0</instant><min>5.9</min><max>6.0</max><interval>900000000000</interval></input-power>
+    <!-- ⚠️ 错误 ns：platform 而非 transport-line-common。必须被无视 -->
+    <output-power xmlns="http://openconfig.net/yang/platform"><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+    <link-state xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">LINK_DOWN</link-state>
+   </state></optical-port>
+ </component></components>
+</data>
