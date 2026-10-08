@@ -21,3 +21,6 @@ build/
 # --- 凭据（§9.2：凭据不落文档、不落配置文件）---
 *.credentials
 .env
+
+# --- git worktree（成员独立工作树，见 README）---
+.worktrees/
