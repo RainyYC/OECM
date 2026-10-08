@@ -94,7 +94,7 @@ class UnitNormalizationTest {
         }
 
         @Test
-        @DisplayName("★ 分离器样本：非 10 整数倍的原始值能抓住「先转 Double 再除」的实现")
+        @DisplayName("★ 分离器样本：已实测确认可区分的原始值能抓住「先转 Double 再除」的实现")
         fun `separatorSampleCatchesDoubleDivisionPath`() {
             val port = parsePort(Fixtures.PORT_1_1_2_SEPARATOR, "PORT-1-1-2")
             val alm = port.threshold("POWER_ALM")!!
