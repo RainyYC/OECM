@@ -1,0 +1,19 @@
+# --- Gradle ---
+# 本机 ~/.gradle 只读，构建缓存被重定向到工作区内（见 gradlew），故必须在版本控制外。
+.gradle-home/
+.gradle/
+build/
+*/build/
+!gradle/wrapper/
+
+# --- IDE ---
+.idea/
+*.iml
+.vscode/
+
+# --- OS ---
+.DS_Store
+
+# --- 凭据（§9.2：凭据不落文档、不落配置文件）---
+*.credentials
+.env

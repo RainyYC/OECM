@@ -1,0 +1,16 @@
+[versions]
+# Kotlin：经 kotlin("jvm") 插件【拉取】的版本。
+# ⚠️ 不是 Gradle 发行版【内置】的 Kotlin（那是 2.4.0，Gradle 自身使用，不可选）。
+#    两者是两回事，勿混。选 2.1.0 与本地缓存一致，减少冷下载。
+kotlin = "2.1.0"
+coroutines = "1.9.0"
+junit = "5.11.4"
+
+[libraries]
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
