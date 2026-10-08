@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 单板组件 OCS-1-1（§4.4 真机样本逐字 / §5.5 额外要求）
+
+  覆盖的是【板卡】而非端口路径，与端口类样本互补：
+    - state/type 带命名空间前缀 oc-platform-types:OCS -> ComponentType.OCS
+      （解析器必须容忍前缀，见 ComponentType.fromYang）
+    - oper-status 同理 oc-platform-types:ACTIVE
+    - description = 板型码 P1OM256（§1.2 表）——检查项 1 判它
+    - temperature 单位【摄氏度】65.5，是唯一非 dBm 的度量
+      -> 对应 Component.temperatureC，⚠️ 绝不能被当作功率去做 /10
+    - properties: sentry-period = "1-0-0-0"
+      ⚠️ value 保持 String，解析层不做语义转换（模型注释明示）
+
+  断言见 BoardComponentTest。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform">
+  <component><name>OCS-1-1</name>
+   <config><name>OCS-1-1</name><admin-state>ENABLED</admin-state></config>
+   <state><name>OCS-1-1</name><admin-state>ENABLED</admin-state>
+    <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:OCS</type>
+    <description>P1OM256</description><mfg-date>2026-08-18</mfg-date><hardware-version>VER.C</hardware-version>
+    <software-version>24.56</software-version><serial-no>102688908988</serial-no><part-no>03035SVR</part-no>
+    <oper-status xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:ACTIVE</oper-status>
+    <temperature><instant>65.5</instant><min>65.5</min><max>65.5</max><interval>900000000000</interval></temperature>
+    <allocated-power>88</allocated-power><used-power>85</used-power>
+   </state>
+   <properties><property><name>sentry-period</name><config><name>sentry-period</name><value>1-0-0-0</value></config></property></properties>
+  </component>
+ </components>
+</data>

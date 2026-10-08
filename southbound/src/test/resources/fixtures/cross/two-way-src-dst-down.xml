@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 交叉 —— TWO_WAY，src-dst 方向 LINK_DOWN（必须【上报】CrossDown）
+
+  ⚠️ 这是 one-way-reverse-down.xml 的【反向对照样本】，两者必须成对存在。
+
+  one-way-reverse-down.xml 钉的是「DOWN 不得误报」；
+  本文件钉的是「真 DOWN 不得漏报」——即证明 DOWN 判定确实【活着】。
+
+  为什么必须有它（否则测试等于没测）：
+    如果只写 one-way 那个样本，一个「永远返回 ActiveCross」的实现会全绿，
+    但它同时漏掉了全部真实故障。这类"把判据写死成通过"的实现
+    不会抛异常，只静默漏报 —— 与缺失语义的失效模式同类。
+    成对断言（真 DOWN 要报 + 设计性 DOWN 不报）才能同时钉死两个方向。
+
+  场景：TWO_WAY 双端都应激活，其中 src→dst 方向断。
+  期望（TWO_WAY = 两端都判，契约已修正）：
+    - PORT-1-1-255（src）：应激活方向 src→dst = LINK_DOWN -> CrossDown
+    - PORT-1-1-256（dst）：应激活方向 dst→src = LINK_UP，但同一 link 的【前向】DOWN
+      同样使该 link 处于故障态 -> 也报 CrossDown
+    ⚠️ 两端都报会产生 reasons 冗余（同一个 src->dst 方向标签）。
+       契约明确：该冗余属【展示层】问题，应在引擎层按"同 link 同方向"去重，
+       【不得】在分类层让某端不负责 —— 否则那一端对故障免疫，故障会被静默吞掉。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross">
+  <link>
+   <src-port>PORT-1-1-255</src-port><dst-port>PORT-1-1-256</dst-port>
+   <cross-mode>TWO_WAY</cross-mode>
+   <src-dst-state>LINK_DOWN</src-dst-state>
+   <src-dst-absolute-atten>60.0</src-dst-absolute-atten><src-dst-relative-atten>60.0</src-dst-relative-atten>
+   <dst-src-state>LINK_UP</dst-src-state>
+   <dst-src-absolute-atten>60.0</dst-src-absolute-atten><dst-src-relative-atten>60.0</dst-src-relative-atten>
+  </link>
+ </links>
+</data>

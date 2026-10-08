@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: RPC 回复 —— edit-config 成功的 <ok/>（对照组）
+
+  ⚠️ 与 get-reply-no-ok.xml 成对：两者都是【成功】回复，但形态不同。
+     - get      -> 有 <data>，【无】<ok/>
+     - edit-config -> 【只有】<ok/>，无 <data>
+
+  本样本钉的是解析器不得把「有 <ok/> 但无 <data>」当成错误，
+  也不得尝试从 <ok/> 里解析出组件（会得到空列表并可能误报缺失）。
+
+  用途目前限于解析层的健壮性对照；写路径本身不在 P1 范围（§2 TODO #8）。
+-->
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="103">
+ <ok/>
+</rpc-reply>

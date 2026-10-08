@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 交叉 —— links 容器【为空】（§5.5 第 4 类形态之一）
+
+  ns = urn:huawei:params:xml:ns:yang:oxc-cross（§3 huawei-dc-oxc-cross）
+  结构：container links { list link { key "src-port"; ... } }
+
+  ⚠️ 本形态对应真机现状：当前设备 links = 0 条（§4.5）。
+  ⚠️⚠️ 与 links-absent.xml 是【两种不同形态】，但【都必须归 Idle】：
+       - 容器存在、里面没有 link  -> 本文件
+       - 容器整个不存在            -> links-absent.xml
+
+  为什么必须两种都测（§5.5 明确要求）：
+    解析器对「空容器」与「缺容器」的处理路径不同（前者要读一个存在的节点、
+    后者要处理节点缺失）。若实现把「缺容器」记为 missingPaths 或抛异常，
+    在真实设备上（links=0 时设备可能整个省略 links 容器）就会误报数据缺失，
+    而只写「空容器」样本时这个错法【永远不会红】。
+
+  两者【都】必须让 CrossClassifier.classify 返回 Idle —— 即套用无光判据。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross"/>
+</data>

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 当前告警 —— 【非空】（§5.5 第 5 类：设备当前无告警，需手写）
+
+  ⚠️ 这份样本是【手写】的，不是真机 read-back。理由与边界：
+    §11 B1 明确「type-id 精确字符串全集未知，31 项黑名单全部来自公司清单，
+    从未在设备上见过」。故本文件里的 type-id 属【构造样本】，
+    用途是验证【解析路径与黑名单匹配逻辑】，不能当作"设备真会出现这些告警"的证据。
+
+  命名空间：system = http://openconfig.net/yang/system（§2 告警模板）。
+  路径：system/alarms/alarm/state/type-id（§2 检查项 7）。
+
+  构造的三个告警刻意覆盖三种情形：
+    1. R_LOS           —— 黑名单内（§14 配置里第 31 项）-> 检查项 7 应 FAIL
+    2. IN_PWR_LOW      —— 黑名单内 -> 应 FAIL
+    3. OPTICAL_FAULT_X —— 【不在】黑名单内 -> 不得判 FAIL
+
+  ⚠️ 第 3 条是本样本最重要的目的：只写黑名单内的告警时，
+     一个「见告警就报」的实现会全绿，但它会把所有非黑名单告警也误报。
+     §14 的 mode: fail_if_present 语义是「黑名单内的出现才失败」，
+     不是「有任何告警就失败」。故必须有一个【黑名单外】的样本做对照。
+
+  ⚠️ 另注：severity 与 type-id 是不同字段。§14 黑名单按 type-id 匹配，
+     不得按 severity 判（severity=minor 的 R_LOS 依然是黑名单项）。
+     故这里刻意让第 1 条 severity=minor、第 2 条 severity=major，
+     证明匹配只看 type-id。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <system xmlns="http://openconfig.net/yang/system">
+  <alarms>
+   <alarm>
+    <type-id>R_LOS</type-id>
+    <state>
+     <type-id>R_LOS</type-id>
+     <severity>minor</severity>
+     <resource>PORT-1-1-77</resource>
+     <time>2026-08-18T09:14:22Z</time>
+    </state>
+   </alarm>
+   <alarm>
+    <type-id>IN_PWR_LOW</type-id>
+    <state>
+     <type-id>IN_PWR_LOW</type-id>
+     <severity>major</severity>
+     <resource>PORT-1-1-88</resource>
+     <time>2026-08-18T09:15:01Z</time>
+    </state>
+   </alarm>
+   <alarm>
+    <type-id>OPTICAL_FAULT_X</type-id>
+    <state>
+     <type-id>OPTICAL_FAULT_X</type-id>
+     <severity>warning</severity>
+     <resource>PORT-1-11-ST1</resource>
+     <time>2026-08-18T09:16:40Z</time>
+    </state>
+   </alarm>
+  </alarms>
+ </system>
+</data>

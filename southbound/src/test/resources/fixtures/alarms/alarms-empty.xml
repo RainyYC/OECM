@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 当前告警 —— 【空】（§4.3 真机样本逐字）
+
+  设备当前 alarms 为空（§1.4-5：返回空 <data/>，正常）。
+
+  ⚠️ 本样本要钉的不是"能解析空"，而是【空 ≠ 数据缺失】：
+     告警为空是【确定的"无告警"结论】，不是"没读到"。
+     若实现把空告警列表也记进 missingPaths，检查项 7 会报 DATA_MISSING 而非 PASS。
+     "空集"与"未知"是两种不同结论 —— 这一点与 §13.1-2 的存在性语义同类。
+
+  §4.3 的真机形态是 <data><data/></data>，此处保留该嵌套形态，
+  同时提供 alarms 容器存在但无 alarm 的形态（两者都应得空列表、无缺失）。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><data/></data>

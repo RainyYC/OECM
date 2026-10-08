@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 单位反例 PORT-1-1-256（§5.5 第 1 类 / §1.4-6 强制条款）
+
+  ⚠️⚠️ 本样本存在的【唯一目的】是证明两条解析路径互不通用：
+
+    <input-power><instant>-60.0</instant>          <- dBm，真实测量值「无光」
+    <infiber-absolute-atten>60.0</infiber-absolute-atten>  <- 0.1dBm，即 6.0 dBm
+
+  两个数字的绝对值相等（60.0），但：
+    - 是【不同物理量】：功率 vs 衰减
+    - 走【不同解析入口】：input-power 不归一化；*-atten 必须 movePointLeft(1)
+    - 数值相等纯属【快照巧合】，不得据此断言二者同源
+
+  错误实现与后果：
+    (a) 对 input-power 也做 /10      -> -6.0 dBm，「无光」被抬到有光量级 -> 漏报
+    (b) 对 atten 不做 /10            -> 60.0 dBm，物理上不可能
+    (c) 共用一个 parseDecimal 入口   -> 上述两种错误必占其一，且【不抛异常】
+
+  断言见 UnitNormalizationTest.inverseSamplePinpointsTwoDistinctEntryPoints
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-256</name>
+  <config><name>PORT-1-1-256</name>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+   </thresholds></config>
+  <properties><property><name>rx-port-fault</name><config><name>rx-port-fault</name><value>false</value></config><state><name>rx-port-fault</name><value>false</value></state></property>
+   <property><name>tx-port-fault</name><config><name>tx-port-fault</name><value>false</value></config><state><name>tx-port-fault</name><value>false</value></state></property></properties>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><config>
+    <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>out</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+    <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>in</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+   </config><state>
+    <input-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></input-power>
+    <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+    <link-state xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">LINK_DOWN</link-state>
+    <infiber-absolute-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</infiber-absolute-atten>
+    <infiber-relative-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</infiber-relative-atten>
+    <outfiber-absolute-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</outfiber-absolute-atten>
+    <outfiber-relative-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</outfiber-relative-atten>
+   </state></optical-port>
+ </component></components>
+</data>

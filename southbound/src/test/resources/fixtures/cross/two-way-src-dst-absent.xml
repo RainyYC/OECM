@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 交叉 —— link 存在但 state 叶【读不到】（absent ≠ LINK_DOWN）
+
+  ⚠️ §4.5 已实测闭合：link 存在时两个 state 叶【恒在】，不会只有一端。
+     但"恒在"是设备当前行为，不是解析器可以依赖的前提——
+
+  §13.2 LinkState 注释与 §5 都明确：
+      absent = 未知，【禁止】解析成 DOWN 或 UP。
+
+  本样本模拟 state 叶缺失（如固件行为变化 / 部分 read-back），
+  期望：对应方向归 Unknown（报"数据缺失"），【而非】CrossDown。
+
+  为什么这条不能省：
+    把"读不到"当成 DOWN 是很自然的错法（null -> false -> 故障），
+    它会不抛异常地把每一次固件行为变化变成满屏交叉故障；
+    反之把它当成 UP 则会漏报。两者都只静默给出相反结论。
+
+  期望：
+    - PORT-1-1-255（src）：src→dst 读不到 -> Unknown（不是 CrossDown、不是 ActiveCross）
+    - PORT-1-1-256（dst，TWO_WAY）：dst→src = LINK_UP -> ActiveCross
+      ⚠️ 按 CrossClassifier 的裁决顺序，Unknown 只在【所有】应激活方向都读不到时才返回；
+         故本样本中两口的结论【不同】，正好钉死"Unknown 不扩散"。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross">
+  <link>
+   <src-port>PORT-1-1-255</src-port><dst-port>PORT-1-1-256</dst-port>
+   <cross-mode>TWO_WAY</cross-mode>
+   <dst-src-state>LINK_UP</dst-src-state>
+   <dst-src-absolute-atten>60.0</dst-src-absolute-atten><dst-src-relative-atten>60.0</dst-src-relative-atten>
+  </link>
+ </links>
+</data>

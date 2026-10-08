@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 缺失语义【反向】—— input-power 节点【存在且值 = -60.0】
+  → 真实测量值 + 【不】命中 missingPaths
+  （§5.5 第 7 类 / §3.2 双向静默失效的【错法 2】）
+
+  ⚠️⚠️ 与 missing-input-power.xml 成对。本文件针对错法 2。
+
+  这里的 -60.0 是 dBm 的【真实测量值】，语义是"无光"（§1.4-6：这是物理下界形态，
+  MML 侧对应 -600）。它【不是】哨兵值、【不是】缺失标记。
+
+  §13.1-2 明确：不得用哨兵值代替 null。反过来同样成立 ——
+  不得把一个合法的测量值当成 null 的替身。
+
+  期望：
+    - opticalPorts["PORT-1-1-301"].inputPower != null
+    - .instant == -60.0（精确相等，-60.0 可被二进制浮点精确表示，无需容差）
+    - min == -60.0 / max == -60.0 / intervalNanos == 900000000000L
+    - MissingPathKey.of("PORT-1-1-301", "optical-port/state/input-power") ∉ missingPaths
+      ⚠️ 这一条是【本文件存在的全部理由】
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-301</name>
+  <config><name>PORT-1-1-301</name>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+   </thresholds></config>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+    <input-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></input-power>
+    <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+    <link-state xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">LINK_DOWN</link-state>
+   </state></optical-port>
+ </component></components>
+</data>

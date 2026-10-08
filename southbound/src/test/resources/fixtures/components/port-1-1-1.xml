@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 业务口 PORT-1-1-1 —— 最完整形态（§4.1 真机样本逐字）
+
+  本样本钉死两件事：
+  1. thresholds 是 0.1dBm：high=134.0 -> 13.4 dBm（不是 134 dBm！）。
+     若实现按 dBm 直读，会得到 134 dBm——比光通信功率量级高约十个数量级。
+  2. 功率叶（input/output-power）与衰减叶（*-atten）【同在 <state> 容器内但单位不同】：
+     input-power=6.0 是 dBm，而 infiber-absolute-atten=60.0 是 0.1dBm(=6.0 dBm)。
+     ⚠️ 陷阱本体：任何「统一 parseDecimal 后比较」的实现必然出错。
+
+  命名空间刻意显式写出（而非靠继承），因为 §1.4-6 的陷阱正源于
+  同一容器内不同单位的叶来自不同 ns（dc-oxc-interface vs transport-line-common）。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-1</name>
+  <config><name>PORT-1-1-1</name>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+   </thresholds></config>
+  <properties><property><name>rx-port-fault</name><config><name>rx-port-fault</name><value>false</value></config><state><name>rx-port-fault</name><value>false</value></state></property>
+   <property><name>tx-port-fault</name><config><name>tx-port-fault</name><value>false</value></config><state><name>tx-port-fault</name><value>false</value></state></property></properties>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><config>
+    <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>out</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+    <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>in</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+   </config><state>
+    <input-power><instant>6.0</instant><min>5.9</min><max>6.0</max><interval>900000000000</interval></input-power>
+    <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+    <link-state xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">LINK_DOWN</link-state>
+    <infiber-absolute-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</infiber-absolute-atten>
+    <infiber-relative-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</infiber-relative-atten>
+    <outfiber-absolute-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</outfiber-absolute-atten>
+    <outfiber-relative-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</outfiber-relative-atten>
+   </state></optical-port>
+ </component></components>
+</data>

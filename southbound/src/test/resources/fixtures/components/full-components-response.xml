@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 全量 <components/> 响应（§4.8 硬约束：检查路径【只允许一次全量 get】）
+
+  用途：把单口样本合成一份【多组件】响应，用来钉三件单口样本覆盖不到的错法：
+
+  1. 【客户端过滤】。§1.4-2：设备不支持叶子值过滤，必须拉全量 + 客户端按 name
+     前缀 PORT- 过滤。本文件混入板卡（OCS-1-1 / MCU-1-71）与端口，
+     断言 opticalPorts 的 key 集合【只含确有 optical-port 容器的组件】，
+     而 components 含全部——若实现把板卡也塞进 opticalPorts（或反之）会红。
+
+  2. 【missingPaths 的聚合语义】。本文件里 PORT-1-1-MONT / MONR 无 output-power
+     属【第三态】（角色本就没有，不该进 missingPaths），
+     而 PORT-1-1-NOINPUT 是 input-power 容器【整块不存在】（第一态，必须进）。
+
+  3. 【同名叶跨组件的键隔离】。多个口都有 input-power；
+     某口缺失时，键必须精确指向【该口】——
+     MissingPathKey.of(comp, leaf) 的 comp 分量就是为这个存在的。
+     若实现漏了 comp 分量（只记叶路径），PORT-1-1-NOINPUT 的缺失会误染到 PORT-1-1-1。
+
+  期望（与断言一一对应）：
+    components         : 5 个（OCS-1-1 / MCU-1-71 / PORT-1-1-1 / PORT-1-1-MONT / PORT-1-1-MONR / PORT-1-1-NOINPUT）= 6
+    opticalPorts       : 仅 4 个 PORT-*（板卡无 optical-port 容器）
+    missingPaths       : 恰好 1 条 = PORT-1-1-NOINPUT|optical-port/state/input-power
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform">
+
+  <component><name>OCS-1-1</name>
+   <config><name>OCS-1-1</name><admin-state>ENABLED</admin-state></config>
+   <state><name>OCS-1-1</name><admin-state>ENABLED</admin-state>
+    <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:OCS</type>
+    <description>P1OM256</description><mfg-date>2026-08-18</mfg-date><hardware-version>VER.C</hardware-version>
+    <software-version>24.56</software-version><serial-no>102688908988</serial-no><part-no>03035SVR</part-no>
+    <oper-status xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:ACTIVE</oper-status>
+    <temperature><instant>65.5</instant><min>65.5</min><max>65.5</max><interval>900000000000</interval></temperature>
+    <allocated-power>88</allocated-power><used-power>85</used-power>
+   </state>
+   <properties><property><name>sentry-period</name><config><name>sentry-period</name><value>1-0-0-0</value></config></property></properties>
+  </component>
+
+  <component><name>MCU-1-71</name>
+   <config><name>MCU-1-71</name><admin-state>ENABLED</admin-state></config>
+   <state><name>MCU-1-71</name>
+    <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:CONTROLLER_CARD</type>
+    <description>P1CTU</description>
+    <oper-status xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:ACTIVE</oper-status>
+    <temperature><instant>48.0</instant><min>48.0</min><max>48.5</max><interval>900000000000</interval></temperature>
+   </state>
+  </component>
+
+  <!-- 完整业务口：input 有光，atten 为 0.1dBm -->
+  <component>
+   <name>PORT-1-1-1</name>
+   <config><name>PORT-1-1-1</name>
+    <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+     <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+    </thresholds></config>
+   <properties><property><name>rx-port-fault</name><config><name>rx-port-fault</name><value>false</value></config><state><name>rx-port-fault</name><value>false</value></state></property>
+    <property><name>tx-port-fault</name><config><name>tx-port-fault</name><value>false</value></config><state><name>tx-port-fault</name><value>false</value></state></property></properties>
+   <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><config>
+     <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>out</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+     <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>in</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+    </config><state>
+     <input-power><instant>6.0</instant><min>5.9</min><max>6.0</max><interval>900000000000</interval></input-power>
+     <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+     <link-state xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">LINK_DOWN</link-state>
+     <infiber-absolute-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</infiber-absolute-atten>
+     <infiber-relative-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</infiber-relative-atten>
+     <outfiber-absolute-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</outfiber-absolute-atten>
+     <outfiber-relative-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</outfiber-relative-atten>
+    </state></optical-port>
+  </component>
+
+  <!-- 监控口：第三态 —— 无 output-power，但【不得】进 missingPaths -->
+  <component>
+   <name>PORT-1-1-MONT</name>
+   <config><name>PORT-1-1-MONT</name>
+    <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+     <threshold-type>POWER_ALM</threshold-type><high-threshold-val>50.0</high-threshold-val><low-threshold-val>-70.0</low-threshold-val>
+    </thresholds></config>
+   <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+     <input-power><instant>2.4</instant><min>2.3</min><max>2.4</max><interval>900000000000</interval></input-power>
+    </state></optical-port>
+  </component>
+
+  <component>
+   <name>PORT-1-1-MONR</name>
+   <config><name>PORT-1-1-MONR</name>
+    <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+     <threshold-type>POWER_ALM</threshold-type><high-threshold-val>50.0</high-threshold-val><low-threshold-val>-70.0</low-threshold-val>
+    </thresholds></config>
+   <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+     <input-power><instant>3.4</instant><min>3.3</min><max>3.4</max><interval>900000000000</interval></input-power>
+    </state></optical-port>
+  </component>
+
+  <!-- 第一态：input-power 容器【整块不存在】 -> 必须进 missingPaths -->
+  <component>
+   <name>PORT-1-1-NOINPUT</name>
+   <config><name>PORT-1-1-NOINPUT</name>
+    <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+     <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+    </thresholds></config>
+   <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+     <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+     <link-state xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">LINK_DOWN</link-state>
+    </state></optical-port>
+  </component>
+
+ </components>
+</data>

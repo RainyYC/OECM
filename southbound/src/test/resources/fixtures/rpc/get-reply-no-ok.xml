@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: RPC 回复 —— 成功的 <get>（§5.5 第 6 类 / §1.4-4）
+
+  ⚠️⚠️ 设备行为边界（实测）：成功 <get> 回复【无 <ok/>】。
+      <ok/> 是 edit-config 的回复，不是 get 的。
+
+  这条最容易写错的地方：把「没有 <ok/>」当成失败/异常。
+  若实现按 RFC 客户端直觉去校验 <ok/>，那么【每一次成功的 get 都会被判失败】——
+  且不抛明显异常，只是"拿不到数据"。
+
+  期望：parseComponents 正常返回，【不抛 ParseException】，
+        且 missingPaths 不因缺 <ok/> 而被污染。
+-->
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="101">
+ <data>
+  <components xmlns="http://openconfig.net/yang/platform"><component>
+   <name>PORT-1-1-1</name>
+   <config><name>PORT-1-1-1</name>
+    <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+     <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+    </thresholds></config>
+   <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+     <input-power><instant>6.0</instant><min>5.9</min><max>6.0</max><interval>900000000000</interval></input-power>
+     <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+    </state></optical-port>
+  </component></components>
+ </data>
+</rpc-reply>

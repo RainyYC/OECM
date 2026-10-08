@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 交叉 —— TWO_WAY 双端 UP（§4.5 真机 read-back，非手写推测）
+
+  来源：§4.5「TWO_WAY 跨端口」真机样本 PORT-1-1-255 -> PORT-1-1-256，两口均无外光。
+
+  期望：对 PORT-1-1-255 与 PORT-1-1-256 两个口，
+        CrossClassifier.classify 都得 ActiveCross（应激活方向均 UP -> 跳过无光判据）。
+
+  ⚠️ 本样本同时钉住 §13.3 第 2 条：判定【只】看 cross 的 state 叶。
+     这两个口的 input-power 都是 -60.0（无光），按 §2-3 快照判据属"异常"，
+     但它们是活跃交叉口 -> 必须跳过无光判据，【不得】上报。
+     若实现拿光功率当交叉判据（或反之），本样本会红。
+     §4.5 实测：交叉 state=LINK_UP 时该口 link-state 仍可为 LINK_DOWN、光功率 -60.0，
+     两者相互独立。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross">
+  <link>
+   <src-port>PORT-1-1-255</src-port><dst-port>PORT-1-1-256</dst-port>
+   <cross-mode>TWO_WAY</cross-mode>
+   <src-dst-state>LINK_UP</src-dst-state>
+   <src-dst-absolute-atten>60.0</src-dst-absolute-atten><src-dst-relative-atten>60.0</src-dst-relative-atten>
+   <dst-src-state>LINK_UP</dst-src-state>
+   <dst-src-absolute-atten>60.0</dst-src-absolute-atten><dst-src-relative-atten>60.0</dst-src-relative-atten>
+  </link>
+ </links>
+</data>
