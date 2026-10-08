@@ -527,14 +527,6 @@ class NetconfXmlParserImpl : NetconfXmlParser {
     }
 
     /**
-     * 记录 transceiver/state/laser-bias-current 的存在性。
-     *
-     * ⚠️ 契约缺口（已报告 Lead）：§2-5 检查项需要 laser-bias-current（ST1-4 全部 > 0），
-     *    但 §13.2 的 OpticalPort / Component 都没有承载该值的字段。
-     *    解析层在此只做"存在性"登记：叶不存在时记 missingPaths，
-     *    取值本身无处安放 → 检查项 5 目前无法实现。不改契约，只如实暴露。
-     */
-    /**
      * 记录"整块 optical-port 容器缺席"时的全部叶缺失。
      *
      * ⚠️ 只记 [LeafPaths] 中已建模的叶，不记无关叶（模型的冻结范围就是这些）。
@@ -568,8 +560,9 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      *
      * 归属：字段挂 Component（transceiver 与 optical-port 是兄弟节点，见 §4.2 样本）。
      *
-     * 存在性：按「解析层只做存在性判断」的统一口径，叶不在响应里就记 missingPaths，
-     *    不区分"该口角色本就没有"（判定责任在检查层，查 §14 配置）。
+     * 存在性：叶不在响应里就记 missingPaths（残缺语义见文件头与 [MissingTracker]）。
+     *    注意这里【不】判断"该口角色本就没有此叶"——解析层产出的 missingPaths
+     *    只有一种语义：该叶本次未返回。
      */
     private fun parseLaserBiasCurrentMa(compEl: Element, compName: String, missing: MissingTracker): Double? {
         val instant = compEl
