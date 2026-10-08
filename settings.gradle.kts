@@ -1,6 +1,18 @@
 rootProject.name = "nmlite"
 
 // ============================================================================
+// 依赖源统一在 settings 声明，模块不得自建仓库。
+// 理由：单一事实源 + 用 FAIL_ON_PROJECT_REPOS 强制约束（避免某个模块偷偷
+// 引入内网仓库或镜像，破坏"依赖可复现"这一前提）。
+// ============================================================================
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        mavenCentral()
+    }
+}
+
+// ============================================================================
 // P1 只落 3 个模块。§6.1 列的 8 个模块是【最终形态】，空模块只增加构建时间与
 // 维护面，故 host / session / plugin-loader / web / persistence / app 留待 P2 建。
 //

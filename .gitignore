@@ -6,6 +6,10 @@ build/
 */build/
 !gradle/wrapper/
 
+# --- Kotlin ---
+# 本机 ~/.kotlin 只读，Kotlin 编译期临时目录落到工作区内。
+.kotlin/
+
 # --- IDE ---
 .idea/
 *.iml
