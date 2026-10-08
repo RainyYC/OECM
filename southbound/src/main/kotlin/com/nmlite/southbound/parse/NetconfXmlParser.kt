@@ -22,18 +22,25 @@ import com.nmlite.southbound.model.OpticalPort
 /**
  * 单次解析的产物：模型对象 + 本次未返回的叶路径。
  *
- * ⚠️ 解析层【只做存在性判断】，不判断「该不该缺」：
- *    叶不在响应里 → 字段 null，且**如实记入** [missingPaths]。
- *    解析层【不】区分「角色正常缺失」（如 MON 口无 output-power）
- *    与「异常缺失」——它没有端口角色知识，也不该有。
+ * ⚠️ [missingPaths] 只有【一种】语义：**该叶本次未返回**。
+ *    它【不】表达角色语义，也不区分「角色本无此叶」与「异常缺失」。
  *
- *    依据 §15 红线 5：端口角色的判定规则由【配置】给出，不得按名字前缀猜
- *    （命名规则泛化性未知，§11 B3）。故角色语义只存在于检查层。
+ *    为什么第三态不属于解析层：若要求「字段 null 且不命中 missingPaths」表示
+ *    「角色本就没有此叶」（如 MONT 口无 output-power），解析层就必须预知
+ *    「这个口该有哪些叶」——其唯一依据是**端口名**，而 §15 红线 5 明令
+ *    不得按名字前缀猜（命名规则泛化性未知，§11 B3）。
+ *    故该状态【无法在解析层合法产出】。
  *
  *    判定责任分工：
- *      - 解析层：叶是否出现（存在性）
- *      - 检查层：查 §14 配置 → 该角色本就不该有此叶 = SKIPPED_ROLE
- *                             否则                  = DATA_MISSING（§13.4）
+ *      - 解析层：叶是否存在。不存在 → null 且如实记入 missingPaths。
+ *      - 检查层：查 §14 配置。该角色本就不该有此叶 → SKIPPED_ROLE；
+ *                              否则                  → DATA_MISSING（§13.4）。
+ *        注意：检查层判断「角色本无此叶」的依据是**配置**，
+ *        不是「该叶不在 missingPaths 里」。
+ *
+ *    举例（MONT 口只有 input-power、无 output-power 叶）：
+ *      opticalPorts["PORT-1-1-MONT"].outputPower == null，且该键命中 missingPaths。
+ *      检查层据 §14 得知 MONT 是纯接收口 → 报 SKIPPED_ROLE，而不是 DATA_MISSING。
  */
 data class ParseOutcome<T>(
     val value: T,
