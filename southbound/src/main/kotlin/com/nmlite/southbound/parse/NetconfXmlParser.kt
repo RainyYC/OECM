@@ -22,10 +22,18 @@ import com.nmlite.southbound.model.OpticalPort
 /**
  * 单次解析的产物：模型对象 + 本次未返回的叶路径。
  *
- * ⚠️ [missingPaths] 与模型字段是【互补而非冗余】的关系：
- *    - 模型字段为 null 且命中 missingPaths  → 叶未返回（"未知"）
- *    - 模型字段为 null 但未命中 missingPaths → 该端口角色本就没有此叶（如 MON 无 output）
- *    两者对检查项的处置可能不同（前者报 DATA_MISSING，后者属正常）。
+ * ⚠️ 解析层【只做存在性判断】，不判断「该不该缺」：
+ *    叶不在响应里 → 字段 null，且**如实记入** [missingPaths]。
+ *    解析层【不】区分「角色正常缺失」（如 MON 口无 output-power）
+ *    与「异常缺失」——它没有端口角色知识，也不该有。
+ *
+ *    依据 §15 红线 5：端口角色的判定规则由【配置】给出，不得按名字前缀猜
+ *    （命名规则泛化性未知，§11 B3）。故角色语义只存在于检查层。
+ *
+ *    判定责任分工：
+ *      - 解析层：叶是否出现（存在性）
+ *      - 检查层：查 §14 配置 → 该角色本就不该有此叶 = SKIPPED_ROLE
+ *                             否则                  = DATA_MISSING（§13.4）
  */
 data class ParseOutcome<T>(
     val value: T,
