@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 哨兵光源口 PORT-1-11-ST1（§4.2 真机样本逐字 / §5.5 额外要求）
+
+  ⚠️ 本样本的独特价值：它是【transceiver 命名空间】的唯一载体。
+
+  实测特征：
+    - laser-bias-current 位于 transceiver ns
+      (http://openconfig.net/yang/platform/transceiver)/state 下，
+      而【不是】optical-port 下。检查项 5「TKP1OMC 激光器开关」读的就是它
+      （ST1-4 全部 >0 = LASER open；=0 = close）。
+      若实现只在 optical-port 子树里找，永远读不到 -> 检查项 5 静默失效。
+    - 【有】output-power（5.8 dBm），【无】input-power —— 光源口是纯发射。
+    - 还带 state/temperature（25.3 C）—— 注意这与功率不同单位，
+      模型中对应 Component.temperatureC，不得混入光功率字段。
+
+  断言见 SentryLightSourceTest。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-11-ST1</name><config><name>PORT-1-11-ST1</name></config>
+  <state><temperature><instant>25.3</instant><min>25.3</min><max>25.5</max><interval>900000000000</interval></temperature></state>
+  <transceiver xmlns="http://openconfig.net/yang/platform/transceiver"><state>
+    <laser-bias-current><instant>5.3</instant><min>4.5</min><max>5.8</max><interval>900000000000</interval></laser-bias-current>
+  </state></transceiver>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+    <output-power><instant>5.8</instant><min>5.7</min><max>5.8</max><interval>900000000000</interval></output-power>
+  </state></optical-port>
+ </component></components>
+</data>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 端口角色变体 —— 哨兵接收口 PORT-1-1-SR1
+  （§5.5 第 3 类「端口角色变体（此前遗漏）」/ §1.3 角色表）
+
+  实测特征（此前【只在 §1.3 角色表出现，未进任何 fixture】，实现者易漏）：
+    - 阈值 POWER_ALM = 80.0/-20.0 (0.1dBm) -> 8.0/-2.0 dBm
+      ⚠️ 与业务口 PORT-1-1-1 的 134.0/0.0 不同 —— 若实现把阈值硬编码成业务口那组，
+         本样本会立刻抓到。
+    - 【仅】input-power（5.3 dBm），纯接收
+    - 【无】output-power / properties / sentry-config
+
+  这就是 §5.5 说的「端口角色变体此前遗漏」：只写业务口样本时，
+  「SR/MON 口没有 output-properties-sentry」这条事实【没有任何断言覆盖】，
+  实现者漏掉它不会红。
+
+  断言见 PortRoleVariantTest
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-SR1</name>
+  <config><name>PORT-1-1-SR1</name>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>80.0</high-threshold-val><low-threshold-val>-20.0</low-threshold-val>
+   </thresholds></config>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+    <input-power><instant>5.3</instant><min>5.2</min><max>5.3</max><interval>900000000000</interval></input-power>
+   </state></optical-port>
+ </component></components>
+</data>

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 缺失语义【正向】—— input-power 节点【不存在】→ null + 命中 missingPaths
+  （§5.5 第 7 类 / §3.2 双向静默失效的【错法 1】）
+
+  ⚠️⚠️ 本文件与 present-value-minus-60.xml 是【必须成对】的样本。
+     只测一个方向等于没测 —— 两种错法都不抛异常，只给出相反结论：
+
+      错法 1：把「叶不存在」补成 -60.0
+              -> 检查项 3 全部"通过" -> 【漏报】真实的无光故障
+      错法 2：把「值 = -60.0」当成缺失
+              -> 检查项 3 永远判不出异常 -> 【漏报】
+
+  本文件针对错法 1。构造要点：input-power 整个容器缺席，
+  但该口【其它叶正常】（thresholds 在、output-power 在、link-state 在）——
+  这就排除了"整个 optical-port 都没返回"的解释，使缺失必须是【精确到叶】的。
+
+  期望：
+    - opticalPorts["PORT-1-1-300"].inputPower == null
+    - MissingPathKey.of("PORT-1-1-300", "optical-port/state/input-power") ∈ missingPaths
+      ⚠️ leafPath 到叶名、【不含 /instant】（Lead 已裁决，与 README-P1 第 62 行逐字一致）
+    - outputPower 仍为真实值（-60.0），且【不】在 missingPaths 中
+      -> 证明 missingPaths 是【逐叶】的，不是"整个口记为缺失"
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-300</name>
+  <config><name>PORT-1-1-300</name>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.0</high-threshold-val><low-threshold-val>0.0</low-threshold-val>
+   </thresholds></config>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+    <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+    <link-state xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">LINK_DOWN</link-state>
+    <infiber-absolute-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</infiber-absolute-atten>
+   </state></optical-port>
+ </component></components>
+</data>

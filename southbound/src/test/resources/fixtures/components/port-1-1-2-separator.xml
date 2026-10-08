@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 阈值归一化的【真探针】—— Double 路径分离器
+
+  ⚠️⚠️ 为什么必须有这个文件（文档级前提错误，已由 Lead 复核确认）：
+
+  §5.5 说「134.0 -> 13.4 无法用二进制浮点精确表示，直接 assertThat(x).isEqualTo(13.4)
+  在 Double 路径下会失败」。**结论对，理由不成立。**
+
+  实测：134.0 是 10 的【整数倍】，于是
+      Double.parseDouble("134.0") / 10.0  ==  13.4 字面量  ->  true（逐位相同）
+      new BigDecimal("134.0").movePointLeft(1).doubleValue()  ->  同一个 double
+  即 PORT-1-1-1 那个样本**抓不到「先转 Double 再除」这个错实现**——两条路径产出
+  完全相同的 double（13.4000000000000003552713678800500929355621337890625）。
+
+  全量程扫描（Dbm range -600..600，步长 0.1，共 12001 个原始值）：
+     Double/10 与 BigDecimal.movePointLeft(1) **不一致的有 3564 个**（约 30%）。
+  决定性因素是「原始值是否为 10 的整数倍」，而非数值范围。
+
+  本文件用的三个原始值都是【非整数倍】，两路可区分（实测）：
+     high-threshold-val = 134.6  ->  BD 13.46    vs Double 13.459999999999999
+     low-threshold-val  = -60.6  ->  BD -6.06    vs Double -6.0600000000000005
+     PORT_INFIBER_LOSS  = -61.9 / -69.8 -> BD -6.19/-6.98 vs Double -6.1899999999999995/-6.9799999999999995
+
+  ⚠️ 反例（不要用）：137.3 -> 13.73 两路相同，抓不到错实现。
+
+  分工：
+    - port-1-1-1.xml 的 134.0 -> 13.4：钉「量级正确、不是 134 dBm」（§5.5 点名，不能省）
+    - 本文件：钉「实现必须走 BigDecimal.movePointLeft(1)，不得先转 Double 再除」
+
+  断言见 UnitNormalizationTest`SeparatorSampleCatchesDoubleDivisionPath
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-2</name>
+  <config><name>PORT-1-1-2</name>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>134.6</high-threshold-val><low-threshold-val>-60.6</low-threshold-val>
+   </thresholds>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>PORT_INFIBER_LOSS</threshold-type><high-threshold-val>-61.9</high-threshold-val><low-threshold-val>-69.8</low-threshold-val>
+   </thresholds></config>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+    <input-power><instant>-60.6</instant><min>-60.6</min><max>-60.6</max><interval>900000000000</interval></input-power>
+    <output-power><instant>-60.6</instant><min>-60.6</min><max>-60.6</max><interval>900000000000</interval></output-power>
+    <link-state xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">LINK_DOWN</link-state>
+    <infiber-absolute-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">-69.8</infiber-absolute-atten>
+   </state></optical-port>
+ </component></components>
+</data>

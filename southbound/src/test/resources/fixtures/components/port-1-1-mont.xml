@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 端口角色变体 —— 监控口 PORT-1-1-MONT（§5.5 第 3 类）
+
+  实测特征：
+    - 阈值 POWER_ALM = 50.0/-70.0 (0.1dBm) -> 5.0/-7.0 dBm
+      ⚠️ 这是【第三组】阈值。至此三组并存：业务口 134.0/0.0、SR1 80.0/-20.0、MON 50.0/-70.0。
+         任何硬编码阈值的实现都会被这三组样本之一抓到。
+    - 【仅】input-power（2.4 dBm），纯接收
+    - 【无】output-power / properties / sentry-config
+
+  ⚠️ 同时提供 §3.2 的【第三态】样本：
+     字段为 null（无 output-power）但【不命中】missingPaths
+     —— 表示该端口角色本就没有这个叶，属正常，与「本次未返回」不同。
+     本文件正是第三态的载体：MON 口的 outputPower == null 且不得进 missingPaths。
+
+  断言见 PortRoleVariantTest
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-MONT</name>
+  <config><name>PORT-1-1-MONT</name>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>50.0</high-threshold-val><low-threshold-val>-70.0</low-threshold-val>
+   </thresholds></config>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+    <input-power><instant>2.4</instant><min>2.3</min><max>2.4</max><interval>900000000000</interval></input-power>
+   </state></optical-port>
+ </component></components>
+</data>

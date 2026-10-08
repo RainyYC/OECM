@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  fixtures: 端口角色变体 —— 监控口 PORT-1-1-MONR（§1.3 角色表）
+
+  与 MONT 同构，仅 input-power 值不同（3.4 dBm，§1.3 实测）。
+  单独建样本的理由：MONR 与 MONT 的【阈值相同但功率不同】，
+  若实现错误地把 input-power 也当 0.1dBm 归一化，两个样本会同时红；
+  而只写一个样本时，「两个口读到同一个值」这类索引错误抓不到。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+ <components xmlns="http://openconfig.net/yang/platform"><component>
+  <name>PORT-1-1-MONR</name>
+  <config><name>PORT-1-1-MONR</name>
+   <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <threshold-type>POWER_ALM</threshold-type><high-threshold-val>50.0</high-threshold-val><low-threshold-val>-70.0</low-threshold-val>
+   </thresholds></config>
+  <optical-port xmlns="http://openconfig.net/yang/transport-line-common"><state>
+    <input-power><instant>3.4</instant><min>3.3</min><max>3.4</max><interval>900000000000</interval></input-power>
+   </state></optical-port>
+ </component></components>
+</data>
