@@ -1,0 +1,301 @@
+/*
+ * NMLite — app
+ * 启动配置：从文件 / 环境读，装配期校验
+ *
+ * ============================================================================
+ * 【为什么配置是"扁平键值 + 环境覆盖"，而不是又一个 YAML】
+ *
+ * §14.3 的 YAML 是**判据配置**（检查项/阈值/告警黑名单），它属于检查引擎，
+ * 且解析器目前不在本仓（见 §5 优先级 3 的遗留）。启动层的配置是另一类东西：
+ * 目录在哪、审计写哪、并发上限多少、白名单允许哪些网段。这类配置的特点是
+ * "key 少、必须能被运维一眼看懂、必须能被环境变量覆盖（容器部署）"。
+ *
+ * 故这里用 `.properties`（JDK 自带解析，离线可用、零依赖）+ `NMLITE_*` 环境覆盖。
+ * **不是**为了少写代码——而是不想让启动层依赖一个"将来会变"的 YAML 解析器。
+ * ============================================================================
+ * 【§9.2：凭据不进配置文件 —— 这条在这里是"可执行的"，不只是注释】
+ *
+ * 本加载器会**拒绝**任何看起来是凭据的配置键（password / secret / token / credential …），
+ * 直接让进程起不来，并说明正确做法（环境变量 / 凭据库）。
+ * 理由：写进配置文件的凭据会进 git、进备份、进镜像快照，
+ * 而且每一份副本的生命周期都长于这次部署；"把口令临时写在配置里"从来不是临时的。
+ * 让它在启动时**响亮地失败**，比在评审时靠人看要可靠得多。
+ * ============================================================================
+ */
+package com.nmlite.app
+
+import com.nmlite.host.whitelist.DeviceWhitelist
+import com.nmlite.session.SessionConfig
+import com.nmlite.session.SessionConfigLoader
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Properties
+
+/** 配置错误：启动期即失败（不进入"带着错配置跑起来"的状态）。 */
+class ConfigException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/** 纳管白名单配置（§9.7）。 */
+data class AdmissionConfig(
+    val segments: List<String> = emptyList(),
+    val vendors: Map<String, List<String>> = emptyMap(),
+) {
+    /** 什么都没配 = 拒绝一切（fail-closed，见 [DeviceWhitelist.preCheck] 的说明）。 */
+    val isEmpty: Boolean get() = segments.isEmpty() && vendors.isEmpty()
+
+    fun toWhitelist(): DeviceWhitelist =
+        if (isEmpty) DeviceWhitelist.denyAll() else DeviceWhitelist.of(segments, vendors)
+}
+
+/** demo 模式的参数（mock 设备 + 示例样本）。 */
+data class DemoConfig(
+    /** mock 设备监听端口：0 = 系统分配（默认，避免与真机/其它实例撞端口）。 */
+    val port: Int = 0,
+    val username: String = DEFAULT_USERNAME,
+    val password: String = DEFAULT_PASSWORD,
+    /** 样本目录覆盖（默认用 app jar 内的 `samples/`）。 */
+    val samplesDir: String? = null,
+    /**
+     * demo 时额外装载的插件 jar（可选）。
+     *
+     * ⚠️ 它不是"另一个插件目录"：装配仍会扫描 plugins/。指定它是为了让
+     *    "拿一个刚构建出来的插件 jar 验一遍热插拔链路"不必先手工拷文件。
+     */
+    val pluginJar: String? = null,
+) {
+    /**
+     * ⚠️ 口令**没有**配置键，且不加：本加载器会拒绝任何凭据类键（见文件头 §9.2）。
+     *    mock 设备的口令是进程内测试常量（[DEFAULT_PASSWORD]），没有保护价值，
+     *    也没有"运维需要改它"的场景；为它开一个例外只会削弱那条规则。
+     */
+    companion object {
+        /**
+         * ⚠️ 这两个常量是 **mock 设备**的账号口令，不是真机凭据：
+         *    mock 设备跑在进程内、监听回路地址，它的口令没有保护价值。
+         *    §9.2 的凭据防线针对的是真机（不进配置文件、只经环境/凭据库）。
+         */
+        const val DEFAULT_USERNAME: String = "mockuser"
+        const val DEFAULT_PASSWORD: String = "mockpass"
+    }
+}
+
+/**
+ * 生效配置（装配的唯一输入）。
+ *
+ * @param auditPath null = 内存审计（demo 与测试），非 null = append-only 落盘（生产）
+ * @param sessionRaw `session.*` 原始键值，交给 [SessionConfigLoader] 解析
+ * @param pluginRaw `plugin.<id>.<key>` 原始键值，作为插件配置源（命名空间由 loader 隔离）
+ * @param source 诊断：本次配置来自哪些位置（打印在 `config show` 里）
+ */
+data class AppConfig(
+    val pluginsDir: Path,
+    val auditPath: Path?,
+    val maxConcurrent: Int,
+    val deviceCapacity: Int,
+    val sessionRaw: Map<String, String>,
+    val pluginRaw: Map<String, String>,
+    val admission: AdmissionConfig,
+    val demo: DemoConfig,
+    val source: String,
+) {
+    /** 会话配置：解析失败即启动失败（错误在装配期暴露，不留到第一次连设备）。 */
+    fun sessionConfig(): SessionConfig = SessionConfigLoader.from(sessionRaw)
+
+    /** 待设备侧确认的会话项（§11 的 [待验] 项），启动时应当打印出来而不是静默使用。 */
+    fun sessionPendingVerification(): List<String> =
+        SessionConfigLoader.pendingVerification(sessionConfig()).map { "${it.key}=${it.value}（${it.note}）" }
+}
+
+/**
+ * 配置键表 —— **唯一事实源**。
+ *
+ * ⚠️ 放在一个 object 里而不是散在各处字符串里的理由：拼错的 key 不会报错，
+ *    它只会**静默失效**（用了默认值），而"我明明配了却不生效"是运维最难查的形态之一。
+ */
+object ConfigKeys {
+    const val PLUGINS_DIR = "nmlite.plugins.dir"
+    const val AUDIT_PATH = "nmlite.audit.path"
+    const val MAX_CONCURRENT = "nmlite.scheduler.maxConcurrent"
+    const val DEVICE_CAPACITY = "nmlite.scheduler.deviceCapacity"
+    const val ADMISSION_SEGMENTS = "admission.segments"
+    const val DEMO_PORT = "nmlite.demo.port"
+    const val DEMO_USERNAME = "nmlite.demo.username"
+    const val DEMO_SAMPLES_DIR = "nmlite.demo.samplesDir"
+    const val DEMO_PLUGIN_JAR = "nmlite.demo.pluginJar"
+
+    /** 插件配置前缀：`plugin.<插件 id>.<键>`（命名空间由 loader 的读侧隔离）。 */
+    const val PLUGIN_PREFIX = "plugin."
+
+    /** 会话配置前缀（键集合由 session 模块的 SessionConfigKeys 定义）。 */
+    const val SESSION_PREFIX = "session."
+
+    /** 白名单厂商型号的键前缀：`admission.vendors.<vendor>.models`。 */
+    const val VENDOR_MODELS_PREFIX = "admission.vendors."
+
+    const val VENDOR_MODELS_SUFFIX = ".models"
+
+    /** 环境变量覆盖的映射（容器部署用；环境变量优先于文件）。 */
+    val ENV: Map<String, String> = mapOf(
+        PLUGINS_DIR to "NMLITE_PLUGINS_DIR",
+        AUDIT_PATH to "NMLITE_AUDIT_PATH",
+        MAX_CONCURRENT to "NMLITE_MAX_CONCURRENT",
+        DEVICE_CAPACITY to "NMLITE_DEVICE_CAPACITY",
+        ADMISSION_SEGMENTS to "NMLITE_ADMISSION_SEGMENTS",
+        DEMO_PORT to "NMLITE_DEMO_PORT",
+        DEMO_USERNAME to "NMLITE_DEMO_USERNAME",
+        DEMO_SAMPLES_DIR to "NMLITE_DEMO_SAMPLES_DIR",
+        DEMO_PLUGIN_JAR to "NMLITE_DEMO_PLUGIN_JAR",
+    )
+}
+
+/** 配置加载器。 */
+object AppConfigLoader {
+
+    /** 默认配置文件（存在则自动读取；不存在不是错误——环境变量足以完成装配）。 */
+    const val DEFAULT_FILE: String = "app.properties"
+
+    /** 凭据键的识别（§9.2）。刻意宽松：宁可误拒一个键，也不能漏放一个口令。 */
+    private val CREDENTIAL_KEY = Regex(
+        "(?i)(password|passwd|pwd|secret|token|credential|private[-_.]?key|api[-_.]?key)",
+    )
+
+    /**
+     * 读取配置。
+     *
+     * @param configPath `--config=` / `NMLITE_CONFIG` 指定的文件；null = 查找 [DEFAULT_FILE]
+     * @param env 环境变量视图（注入以便测试）
+     * @param propertiesText 直接给定配置文件内容（测试用；null = 走文件系统）
+     */
+    fun load(
+        configPath: Path? = null,
+        env: Map<String, String> = emptyMap(),
+        propertiesText: String? = null,
+        baseDir: Path = Path.of("."),
+    ): AppConfig {
+        val sources = ArrayList<String>()
+        val props = Properties()
+
+        val file: Path? = when {
+            propertiesText != null -> null
+            configPath != null -> configPath
+            env["NMLITE_CONFIG"]?.isNotBlank() == true -> Path.of(env.getValue("NMLITE_CONFIG"))
+            Files.isRegularFile(baseDir.resolve(DEFAULT_FILE)) -> baseDir.resolve(DEFAULT_FILE)
+            else -> null
+        }
+
+        when {
+            propertiesText != null -> {
+                props.load(propertiesText.byteInputStream(Charsets.UTF_8))
+                sources += "内联（测试）"
+            }
+            file != null -> {
+                if (!Files.isRegularFile(file)) {
+                    throw ConfigException("配置文件不存在：${file.toAbsolutePath()}")
+                }
+                Files.newInputStream(file).use { props.load(it) }
+                sources += "文件 ${file.toAbsolutePath()}"
+            }
+        }
+        if (sources.isEmpty()) sources += "默认值"
+
+        // ---- §9.2：凭据不得出现在配置文件里 ----
+        val offenders = props.keys.map { it.toString() }.filter { CREDENTIAL_KEY.containsMatchIn(it) }
+        if (offenders.isNotEmpty()) {
+            throw ConfigException(
+                "配置文件里出现凭据类键：$offenders —— §9.2 要求「凭据不落文档、不落配置文件」。" +
+                    "请改为环境变量或凭据库注入（设备口令见 CredentialStore.fromEnvironment，" +
+                    "命名约定 NMLITE_DEVICE_<HOST>_USERNAME/_PASSWORD）。" +
+                    "把口令写进配置会让它进 git / 备份 / 镜像快照，而每一份副本都比这次部署活得久。",
+            )
+        }
+
+        fun raw(key: String): String? {
+            val envName = ConfigKeys.ENV[key]
+            if (envName != null) {
+                val v = env[envName]
+                if (!v.isNullOrBlank()) {
+                    sources += "环境 $envName"
+                    return v
+                }
+            }
+            return props.getProperty(key)?.takeIf { it.isNotBlank() }
+        }
+
+        val pluginsDir = Path.of(raw(ConfigKeys.PLUGINS_DIR) ?: "plugins")
+        val auditRaw = raw(ConfigKeys.AUDIT_PATH)
+        val auditPath = when (auditRaw?.lowercase()) {
+            null, "memory", "none" -> null
+            else -> Path.of(auditRaw)
+        }
+        val maxConcurrent = intOf(raw(ConfigKeys.MAX_CONCURRENT) ?: "4", ConfigKeys.MAX_CONCURRENT)
+        val deviceCapacity = intOf(raw(ConfigKeys.DEVICE_CAPACITY) ?: "1", ConfigKeys.DEVICE_CAPACITY)
+        if (maxConcurrent < 1) {
+            throw ConfigException("有界并发上限必须 ≥ 1（${ConfigKeys.MAX_CONCURRENT}=$maxConcurrent）")
+        }
+        if (deviceCapacity < 1) {
+            throw ConfigException(
+                "每设备容量必须 ≥ 1（${ConfigKeys.DEVICE_CAPACITY}=$deviceCapacity）。" +
+                    "默认 1 = §6.4 严格串行；加大容量需要设备侧确认读侧是否容忍并发（§11.3-C2）",
+            )
+        }
+
+        val sessionRaw = props.stringPropertyNames()
+            .filter { it.startsWith(ConfigKeys.SESSION_PREFIX) }
+            .associateWith { props.getProperty(it) }
+        val pluginRaw = props.stringPropertyNames()
+            .filter { it.startsWith(ConfigKeys.PLUGIN_PREFIX) }
+            .associateWith { props.getProperty(it) }
+
+        val admission = AdmissionConfig(
+            segments = csvOf(raw(ConfigKeys.ADMISSION_SEGMENTS)),
+            vendors = vendorsOf(props),
+        )
+
+        val demo = DemoConfig(
+            port = intOf(raw(ConfigKeys.DEMO_PORT) ?: "0", ConfigKeys.DEMO_PORT),
+            username = raw(ConfigKeys.DEMO_USERNAME) ?: DemoConfig.DEFAULT_USERNAME,
+            samplesDir = raw(ConfigKeys.DEMO_SAMPLES_DIR),
+            pluginJar = raw(ConfigKeys.DEMO_PLUGIN_JAR),
+        )
+
+        return AppConfig(
+            pluginsDir = pluginsDir,
+            auditPath = auditPath,
+            maxConcurrent = maxConcurrent,
+            deviceCapacity = deviceCapacity,
+            sessionRaw = sessionRaw,
+            pluginRaw = pluginRaw,
+            admission = admission,
+            demo = demo,
+            source = sources.distinct().joinToString(" + "),
+        )
+    }
+
+    private fun intOf(text: String, key: String): Int =
+        text.trim().toIntOrNull() ?: throw ConfigException("$key 需要一个整数（原样收到：$text）")
+
+    private fun csvOf(text: String?): List<String> =
+        text?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+
+    /**
+     * `admission.vendors.<vendor>.models=a,b,c` → `{vendor: [a,b,c]}`。
+     *
+     * ⚠️ 厂商键统一小写：与 [DeviceWhitelist] 的归一化一致（设备回复的大小写不可控）。
+     */
+    private fun vendorsOf(props: Properties): Map<String, List<String>> {
+        val out = LinkedHashMap<String, List<String>>()
+        for (name in props.stringPropertyNames().sorted()) {
+            if (!name.startsWith(ConfigKeys.VENDOR_MODELS_PREFIX) ||
+                !name.endsWith(ConfigKeys.VENDOR_MODELS_SUFFIX)
+            ) {
+                continue
+            }
+            val vendor = name
+                .removePrefix(ConfigKeys.VENDOR_MODELS_PREFIX)
+                .removeSuffix(ConfigKeys.VENDOR_MODELS_SUFFIX)
+                .lowercase()
+            if (vendor.isBlank()) continue
+            out[vendor] = csvOf(props.getProperty(name))
+        }
+        return out
+    }
+}

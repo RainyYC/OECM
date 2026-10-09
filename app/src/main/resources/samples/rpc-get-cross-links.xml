@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  demo 样本：交叉 links 的请求（§2 filter 策略 2：交叉不在 components 子树下，故需单独一次 RPC）
+-->
+<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="2">
+  <get>
+    <filter type="subtree">
+      <links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross"/>
+    </filter>
+  </get>
+</rpc>
