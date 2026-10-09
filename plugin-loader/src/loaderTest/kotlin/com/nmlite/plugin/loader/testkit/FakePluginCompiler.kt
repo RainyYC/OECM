@@ -114,10 +114,39 @@ object FakePluginCompiler {
 
         compile(sourceFile, classesDir)
 
+        if (spec.brokenClass) dropMissingNestedClass(classesDir, fqcn)
+
         val jarPath = workDir.resolve(spec.id + ".jar")
         pack(classesDir, jarPath, spec, fqcn)
         return jarPath
     }
+
+    /**
+     * 剔除嵌套类 `Missing_<CLS>` 的 class 文件 —— 制造一个**真实的**坏 jar。
+     *
+     * ⚠️⚠️ 【为什么"引用一个不存在的类"不能靠 `NoSuchClass_@@CLS@@()` 实现】
+     *   那样 javac 会在编译期报 `cannot find symbol`，夹具当场炸——
+     *   **根本到不了运行期**，而本用例要验的恰恰是"运行期类加载失败 → DISABLED，
+     *   不拖垮核心"这条路。编译期失败会让这条契约永远没有证据。
+     *
+     *   正确做法（也是真实坏 jar 的形态，如打包时漏了一个内部类）：
+     *   模板里**声明**一个嵌套类并引用它，于是 javac 编得过；
+     *   打包前把这个嵌套类的 .class 从产物里删掉，jar 里就缺少了自己引用的类。
+     *   症状与"插件针对旧 SPI 编译、引用了已删除的类型"完全一致：
+     *   类能加载、能实例化，执行到那一行才抛 `NoClassDefFoundError`。
+     */
+    private fun dropMissingNestedClass(classesDir: Path, fqcn: String) {
+        val pkgDir = classesDir.resolve(fqcn.substringBeforeLast('.').replace('.', '/'))
+        val file = pkgDir.resolve(nestedMissingClassName(fqcn) + ".class")
+        check(Files.deleteIfExists(file)) {
+            "夹具缺陷：坏 jar 用例要求剔除 $file，但编译产物里没有它——" +
+                "模板里的嵌套类名与 nestedMissingClassName() 的推导必须一致。"
+        }
+    }
+
+    /** 坏 jar 模板里那个嵌套类的名字（不含外层类前缀）。 */
+    private fun nestedMissingClassName(fqcn: String): String =
+        fqcn.substringAfterLast('.') + "$" + "Missing_" + fqcn.substringAfterLast('.')
 
     /** 插件类的全限定名。 */
     fun fqcnOf(id: String): String =
@@ -195,11 +224,15 @@ object FakePluginCompiler {
         val requiresLiteral = spec.requires.joinToString(", ") { "\"" + it + "\"" }
         val declaredSpi = spec.spiVersion ?: "1.0.0"
 
-        val descriptorCode = DESCRIPTOR_TEMPLATE
-            .replace("@@PROVIDES@@", providesLiteral)
-            .replace("@@REQUIRES@@", requiresLiteral)
-            .replace("@@ID@@", spec.id)
-            .replace("@@DECLARED_SPI@@", declaredSpi)
+        val descriptorCode = renderTemplate(
+            DESCRIPTOR_TEMPLATE,
+            mapOf(
+                "@@PROVIDES@@" to providesLiteral,
+                "@@REQUIRES@@" to requiresLiteral,
+                "@@ID@@" to spec.id,
+                "@@DECLARED_SPI@@" to declaredSpi,
+            ),
+        )
 
         val brokenMember = if (spec.brokenClass) BROKEN_MEMBER_TEMPLATE else ""
 
@@ -227,14 +260,49 @@ object FakePluginCompiler {
             ""
         }
 
-        return JAVA_TEMPLATE
-            .replace("@@PKG@@", pkg)
-            .replace("@@CLS@@", cls)
-            .replace("@@BROKEN_MEMBER@@", brokenMember)
-            .replace("@@START_BODY@@", startBody)
-            .replace("@@STOP_BODY@@", stopBody)
-            .replace("@@DESCRIPTOR_CODE@@", descriptorCode)
+        return renderTemplate(
+            JAVA_TEMPLATE,
+            mapOf(
+                "@@PKG@@" to pkg,
+                "@@CLS@@" to cls,
+                "@@BROKEN_MEMBER@@" to brokenMember,
+                "@@START_BODY@@" to startBody,
+                "@@STOP_BODY@@" to stopBody,
+                "@@DESCRIPTOR_CODE@@" to descriptorCode,
+            ),
+        )
     }
+
+    /**
+     * 渲染模板：**反复**应用替换，直到不再有占位符，并在末尾断言这一点。
+     *
+     * ⚠️⚠️ 【为什么不能单趟替换：占位符会嵌套】
+     *   `@@BROKEN_MEMBER@@` 的值里含 `@@CLS@@`（见 BROKEN_MEMBER_TEMPLATE）。
+     *   单趟替换（先把 @@CLS@@ 换成类名、再插入含 @@CLS@@ 的片段）会漏掉嵌入的那个，
+     *   于是生成 `new NoSuchClass_@@CLS@@()`——而症状是 javac 报「需要<标识符>」，
+     *   与真正的原因（夹具没做替换）毫无关系。本用例就曾这样红过，且排查耗时。
+     *
+     *   反复替换 + 末尾断言把这类缺陷变成**夹具层的显式失败**：
+     *   模板里新增一个占位符而忘了登记替换表时，报错直接指向"模板与替换表不同步"，
+     *   而不是让错误在下游以别的形态出现。
+     */
+    private fun renderTemplate(template: String, values: Map<String, String>): String {
+        var current = template
+        var rounds = 0
+        while (current.contains("@@") && rounds++ < MAX_RENDER_ROUNDS) {
+            val next = values.entries.fold(current) { acc, (token, value) -> acc.replace(token, value) }
+            if (next == current) break // 再跑也不会变（模板里有个未登记占位符）
+            current = next
+        }
+        check(!current.contains("@@")) {
+            "假插件模板渲染后仍残留占位符（夹具缺陷：模板与替换表不同步）：" +
+                current.substringAfter("@@").take(40)
+        }
+        return current
+    }
+
+    /** 替换轮数上限（防"值里含占位符"造成的死循环；模板嵌套不会超过两层）。 */
+    private val MAX_RENDER_ROUNDS = 8
 
     /**
      * 描述符构造代码模板。
@@ -265,11 +333,19 @@ object FakePluginCompiler {
      *
      * ⚠️ 它必须出现在**方法体**里：若写成字段类型，类校验阶段就会失败，
      *    连实例化都过不去，测的就不是"运行期类加载失败"这条路径了。
+     *
+     * ⚠️⚠️ 【这里的类必须**编译期存在、打包时被剔除**，不能写成"引用一个不存在的类"】
+     *   写 `new NoSuchClass_X()` 会让 javac 报 `cannot find symbol`，
+     *    夹具在编译期就失败——那条契约（§6.3 坏 jar 不拖垮核心）因此**永远没有证据**。
+     *    故这里声明一个嵌套类并引用它，由 [dropMissingNestedClass] 在打包前剔除它的
+     *    class 文件：jar 缺少自己引用的类，运行到该行才抛 NoClassDefFoundError。
      */
     private val BROKEN_MEMBER_TEMPLATE: String = listOf(
         "",
+        "    /** 夹具：下面这个嵌套类的 class 会被从 jar 里剔除（见 FakePluginCompiler）。 */",
+        "    private static final class Missing_@@CLS@@ { }",
         "    private static Object broken() {",
-        "        return new NoSuchClass_@@CLS@@();",
+        "        return new Missing_@@CLS@@();",
         "    }",
     ).joinToString("\n")
 
@@ -343,6 +419,16 @@ object FakePluginCompiler {
         "    }",
         "",
         "    public CoreContext context() { return ctx; }",
+        "",
+        "    /**",
+        "     * 夹具：把核心给的受管执行器交出来。",
+        "     *",
+        "     * ⚠️ 存在的理由：插件被卸载/核心 shutdown 后，它的 ClassLoader 已关，",
+        "     *    测试**不能再调本类自己的方法**（会去加载新的匿名内部类 → NoClassDefFoundError）。",
+        "     *    但受管执行器的实现类在核心侧（plugin-api 接口 + plugin-loader 实现），",
+        "     *    测试拿到这个句柄后可以直接对它断言\"提交被拒绝\"——那是核心强制回收的直接证据。",
+        "     */",
+        "    public ManagedExecutor executor() { return executor; }",
         "",
         "    public boolean submissionRejected() {",
         "        ManagedExecutor e = executor;",

@@ -62,6 +62,23 @@ class FakePluginSnapshot(private val instance: Plugin) {
     fun context(): com.nmlite.plugin.CoreContext =
         cls.getMethod("context").invoke(instance) as com.nmlite.plugin.CoreContext
 
+    /**
+     * 插件持有的**受管执行器**（核心交给它的那个，不是插件自己实现的）。
+     *
+     * ⚠️⚠️ 【为什么需要这个句柄，而不能用 [callBoolean] 去问插件】
+     *   [callBoolean] 调用的是**插件类自己的**方法，方法体里 new 的匿名 Runnable
+     *   （`PluginClass$2`）属于插件的 ClassLoader。卸载/核心 shutdown 之后 ClassLoader 已关，
+     *   若那个匿名类此前**从未被加载过**，这次调用会去加载它 → `NoClassDefFoundError`
+     *   （它只在"卸载前已经调过一次同方法"的情况下侥幸能过）。
+     *
+     *   而这个句柄指向的是**核心侧**的对象（ManagedExecutor 的实现在 plugin-loader 模块，
+     *   接口在 plugin-api），它的类由核心的 ClassLoader 加载，与插件 ClassLoader 的关闭无关。
+     *   故对它的断言是"关后仍可观测核心侧事实"的正确形态——
+     *   也正因此，"资源是否被回收"只能落在核心侧（§6.3）。
+     */
+    fun managedExecutor(): com.nmlite.plugin.ManagedExecutor =
+        cls.getMethod("executor").invoke(instance) as com.nmlite.plugin.ManagedExecutor
+
     /** 插件实例（供需要直接交互的场景）。 */
     fun plugin(): Plugin = instance
 }
