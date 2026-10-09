@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.PathSensitivity
 // ============================================================================
 // southbound — NETCONF 传输抽象 + 解析器（P1 主体）
 //
@@ -15,4 +16,29 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+    // 仅测试：解析 goal-V2.2.md 里的 §14 YAML 配置块，以校验其合规性。
+    // 用 kaml 的【树 API】(parseToYamlNode)，不用 @Serializable —— 避免引入
+    // kotlin serialization 编译器插件（那会改动全项目的编译配置）。
+    testImplementation("com.charleskorn.kaml:kaml-jvm:0.79.0")
+}
+
+// ============================================================================
+// ConfigComplianceTest 会读取仓库根的 goal-V2.2.md。
+//
+// ⚠️ 必须把该文件声明为测试任务的【显式输入】。否则 Gradle 不知道测试依赖它，
+//    文档改动后 test 任务会被判为 UP-TO-DATE 而【根本不再执行】——
+//    于是测试用上一次的结果"通过"，而实际内容早已改变。
+//    这比不写测试更危险：它会给出虚假的通过信号。
+//
+// ⚠️ 同时用系统属性下发绝对路径，而不是让测试自己向上找。
+//    原因：Gradle 执行测试时的工作目录是模块目录（southbound/），
+//    向上查找可能撞到仓库之外的同名文件，从而静默校验了错误的对象。
+// ============================================================================
+val specDoc = rootProject.file("goal-V2.2.md")
+
+tasks.withType<Test>().configureEach {
+    inputs.file(specDoc)
+        .withPropertyName("specDoc")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("nmlite.specDoc", specDoc.absolutePath)
 }
