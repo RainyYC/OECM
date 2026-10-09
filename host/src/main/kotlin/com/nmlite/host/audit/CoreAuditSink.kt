@@ -50,12 +50,30 @@ class CoreAuditSink(
     /**
      * 插件调用的入口 —— **只能描述"做了什么"**，"是谁"由核心补全。
      *
+     * ⚠️⚠️ 【主体解析：这是"插件事件主体退化成 core"那处缺陷的修复点】
+     *
+     * 插件事件里带着**加载器写死**的 `subject.plugin`（核心已知身份，插件不可伪造，
+     * 见 [PluginAuditKeys]）。这里用它构造 [Subject.Plugin]，
+     * 而不是沿用构造期那个"核心上下文"的 actor：
+     * 沿用会让每条插件事件的主体都是核心自己，§9.1 的 who 对插件事件**按主体查不到**。
+     *
+     * ⚠️ 三个细节：
+     *  1. detail 里**没有** `subject.plugin` 时沿用 [actor] —— 那是核心自己的事件
+     *     （核心经 [appendWithActor] 记录），不能硬套成插件主体。
+     *  2. 解析失败**不伪造**任何主体名（不填 "core" / "unknown"）：
+     *     审计里出现一个查不到来源的主体，比少一条插件归属更坏。
+     *  3. 派生出的 actor **不带**通道字段（sessionId / rpcMessageId）：
+     *     构造期 actor 的通道是"核心上下文"的通道，不是这条事件的通道；
+     *     凭空认领一条可对齐的通道，比没有通道更坏（见 [Actor] 的说明）。
+     *
      * ⚠️ detail 里的凭据脱敏在 [FileAuditLog.append] 的 [Redactor.redactMap] 兜底；
      *    此处不再重复做（双重脱敏会让 `***` 这个字符串本身被登记进凭据注册表，
      *    是一个微妙的 bug）。
      */
     override fun append(event: AuditEvent) {
-        appendWithActor(actor, event.action, event.result, event.detail)
+        val subject = PluginSubjects.fromDetail(event.detail)
+        val effectiveActor = if (subject != null) Actor(subject) else actor
+        appendWithActor(effectiveActor, event.action, event.result, event.detail)
     }
 
     /**
