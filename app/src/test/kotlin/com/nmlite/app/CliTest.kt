@@ -1,0 +1,114 @@
+package com.nmlite.app
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+/**
+ * 命令解析。
+ *
+ * ⚠️ 为什么给"参数解析"单独写一组测试：它是**纯函数**，出错方式却是最坏的——
+ *    参数名拼错、默认值悄悄变、未知命令被当成默认命令跑起来。
+ *    这类错误不会抛异常，只会让运维"敲了命令但跑的不是那个东西"。
+ */
+class CliTest {
+
+    @Test
+    @DisplayName("无参数 = serve（默认命令）；显式 serve 可带有限等待")
+    fun `默认命令与 serve`() {
+        val d = assertInstanceOf(Invocation.Run::class.java, Cli.parse(emptyList()))
+        assertEquals(Command.Serve(null), d.command)
+
+        val s = assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("serve")))
+        assertEquals(Command.Serve(null), s.command)
+
+        val w = assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("serve", "--wait-millis=150")))
+        assertEquals(Command.Serve(150L), w.command)
+    }
+
+    @Test
+    @DisplayName("plugins / demo / config 子命令；help 走用法分支")
+    fun `命令集合`() {
+        assertEquals(
+            Command.PluginsList,
+            assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("plugins", "list"))).command,
+        )
+        assertEquals(
+            Command.Demo,
+            assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("demo"))).command,
+        )
+        assertEquals(
+            Command.ConfigShow,
+            assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("config", "show"))).command,
+        )
+        assertEquals(
+            Command.Help,
+            assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("help"))).command,
+        )
+        assertInstanceOf(Invocation.Usage::class.java, Cli.parse(listOf("--help")))
+    }
+
+    @Test
+    @DisplayName("--config 两种写法都认；环境变量 NMLITE_CONFIG 是默认值")
+    fun `配置文件路径来源`() {
+        assertEquals(
+            java.nio.file.Path.of("/etc/nmlite.properties"),
+            assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("--config=/etc/nmlite.properties"))).configPath,
+        )
+        assertEquals(
+            java.nio.file.Path.of("/etc/a.properties"),
+            assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("--config", "/etc/a.properties"))).configPath,
+        )
+        // 环境变量提供默认值，命令行可覆盖它
+        assertEquals(
+            java.nio.file.Path.of("/env.properties"),
+            assertInstanceOf(
+                Invocation.Run::class.java,
+                Cli.parse(listOf("plugins", "list"), mapOf("NMLITE_CONFIG" to "/env.properties")),
+            ).configPath,
+        )
+        assertEquals(
+            java.nio.file.Path.of("/cli.properties"),
+            assertInstanceOf(
+                Invocation.Run::class.java,
+                Cli.parse(
+                    listOf("--config=/cli.properties", "plugins", "list"),
+                    mapOf("NMLITE_CONFIG" to "/env.properties"),
+                ),
+            ).configPath,
+        )
+    }
+
+    @Test
+    @DisplayName("非法写法一律拒绝（未知命令/未知选项/缺值/负数/多余参数），且不接受静默降级")
+    fun `非法输入被拒绝`() {
+        val bad = listOf(
+            listOf("bogus"),
+            listOf("--nope"),
+            listOf("--config"),
+            listOf("plugins"),
+            listOf("plugins", "rm"),
+            listOf("plugins", "list", "extra"),
+            listOf("config"),
+            listOf("demo", "extra"),
+            listOf("serve", "--wait-millis"),
+            listOf("serve", "--wait-millis=abc"),
+            listOf("serve", "--wait-millis=-1"),
+            listOf("serve", "--other=1"),
+        )
+        for (args in bad) {
+            assertInstanceOf(Invocation.Invalid::class.java, Cli.parse(args), "这些参数应当被拒：$args")
+        }
+    }
+
+    @Test
+    @DisplayName("用法文本覆盖全部命令（否则运维只能去翻代码）")
+    fun `用法文本完整`() {
+        val text = Cli.usage()
+        for (needle in listOf("serve", "plugins list", "demo", "config show", "help", "--config", "§9.2")) {
+            assertTrue(text.contains(needle), "用法里缺少「$needle」：\n$text")
+        }
+    }
+}

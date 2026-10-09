@@ -1,0 +1,335 @@
+/*
+ * NMLite — app
+ * 装配：把核心五项接成一个可运行进程（§6.1 / §6.2 / §6.3）
+ *
+ * ============================================================================
+ * 【装配顺序不是随意的，它由依赖方向决定】
+ *
+ *   host（配置 / 凭据 / 审计 / 调度 / 白名单）
+ *     └─▶ session（会话仲裁）          依赖：host 的审计出口 + southbound 传输
+ *           └─▶ plugin-loader           依赖：审计 / 配置 / 会话（经 CoreServices 注入）
+ *                 └─▶ 加载 plugins/ 下的插件
+ *
+ * 反过来装配会在运行期炸：loader 需要 SessionProvider 才能支撑插件的 acquireSession，
+ * 而 SessionProvider 的实现必须已经有一个可用的仲裁器。
+ *
+ * ============================================================================
+ * 【关闭顺序与 §6.3 的卸载时序】
+ *
+ *   watcher.close()        —— 先停止"新变化进来"（否则一边卸载一边装载）
+ *   loader.shutdown()      —— onStop → 核心强制回收受管资源 → onUnload → 关 ClassLoader
+ *   scheduler.shutdown()   —— 取消所有排队/执行中的任务（§6.4 的长任务）
+ *   arbiter.closeAll()     —— 关全部设备会话
+ *   scope.cancel()         —— 撤掉本进程的协程作用域
+ *   audit 收尾             —— 落一条 app.stop，并**校验哈希链**（§9.1 append-only）
+ *
+ * 这条顺序与"资源被谁持有"对齐：越靠近外部的先停，越底层的后停。
+ * 反过来的后果是：插件还在跑，而它依赖的会话已经被关掉了。
+ * ============================================================================
+ */
+package com.nmlite.app
+
+import com.nmlite.host.audit.Actor
+import com.nmlite.host.audit.AuditLog
+import com.nmlite.host.audit.CoreAuditSink
+import com.nmlite.host.audit.FileAuditLog
+import com.nmlite.host.audit.InMemoryAuditLog
+import com.nmlite.host.audit.Subject
+import com.nmlite.host.schedule.JobScheduler
+import com.nmlite.host.security.Log
+import com.nmlite.host.security.Logs
+import com.nmlite.host.whitelist.DeviceWhitelist
+import com.nmlite.plugin.loader.CoreServices
+import com.nmlite.plugin.loader.PluginConfigSource
+import com.nmlite.plugin.loader.PluginLoader
+import com.nmlite.plugin.PluginState
+import com.nmlite.plugin.PluginStatus
+import com.nmlite.plugin.loader.PluginsDirectoryWatcher
+import com.nmlite.session.ManagedResourceRegistry
+import com.nmlite.session.ManagedSessionFactory
+import com.nmlite.session.SessionArbiter
+import com.nmlite.session.SessionConfig
+import com.nmlite.session.SessionFactory
+import com.nmlite.session.WriteChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import java.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 装配期的可注入点。
+ *
+ * ⚠️ 这些参数**只服务于测试与演练**，生产路径一个都不要传：
+ *    每个可注入点都是一个"可以装错"的地方（例如换掉 SessionFactory 就能绕过 §6.4 的会话仲裁）。
+ *    故它们被收在一个显式的 data class 里，而不是散成若干可选参数——
+ *    这样"生产装配没有传任何覆盖"这件事是**一眼可见**的。
+ */
+data class AssemblyOverrides(
+    val clock: Clock = Clock.systemUTC(),
+    /** 自定义会话工厂（测试用 fake transport；生产传 null = 真实 SSH）。 */
+    val sessionFactory: SessionFactory? = null,
+    /** 是否启动插件目录监听（测试可关掉，避免后台线程干扰断言）。 */
+    val startWatcher: Boolean = true,
+    /** 是否在装配时扫描并启动 plugins/ 下的插件。 */
+    val discoverPlugins: Boolean = true,
+    /** 调度器/加载器共用的协程作用域（null = 本装配自建并负责取消）。 */
+    val scope: CoroutineScope? = null,
+    /** 环境变量视图（凭据注入用；生产传 `System.getenv()`）。 */
+    val env: Map<String, String> = emptyMap(),
+)
+
+/**
+ * 已装配的进程。
+ *
+ * ⚠️ 本类**不做业务**：它只持有各组件并负责"起"与"停"。
+ *    任何判据/设备域逻辑出现在这里都是放错了层（§6.2）。
+ */
+class AppRuntime internal constructor(
+    val config: AppConfig,
+    val audit: AuditLog,
+    val coreAudit: CoreAuditSink,
+    val scheduler: JobScheduler,
+    val whitelist: DeviceWhitelist,
+    val sessionConfig: SessionConfig,
+    val arbiter: SessionArbiter,
+    val sessionResources: ManagedResourceRegistry,
+    val writeChannel: WriteChannel,
+    val managedSessions: ManagedSessionFactory,
+    val loader: PluginLoader,
+    val watcher: PluginsDirectoryWatcher?,
+    private val scope: CoroutineScope,
+    private val clock: Clock,
+) : AutoCloseable {
+
+    private val log: Log = Logs.logger("app.runtime")
+    private val closed = AtomicBoolean(false)
+
+    /** 本次装配成功启动的插件 id（诊断/报告用）。 */
+    val startedPluginIds: List<String> =
+        loader.statuses().filter { it.state == PluginState.STARTED }.map { it.id }.sorted()
+
+    /** `plugins list` 的文本渲染（格式见 [PluginListRenderer]）。 */
+    fun renderPlugins(): String = PluginListRenderer.render(loader.statuses(), config.pluginsDir)
+
+    /** 能力注册表快照的文本（`plugins list` 的第二段）。 */
+    fun renderCapabilities(): String = PluginListRenderer.renderCapabilities(
+        loader.registry.snapshot().sortedBy { it.capability.name },
+    )
+
+    override fun close() {
+        // 幂等：Ctrl-C 与正常退出路径都会调用它（§6.3 的卸载路径必须能重复触碰）。
+        if (!closed.compareAndSet(false, true)) return
+
+        log.info("开始关闭：停止插件目录监听")
+        runCatching { watcher?.close() }.onFailure { log.warn("关闭插件目录监听失败", it) }
+
+        log.info("按 §6.3 时序停止插件并回收受管资源")
+        runCatching { loader.shutdown() }.onFailure { log.error("关闭插件加载器失败", it) }
+
+        runCatching { kotlinx.coroutines.runBlocking { scheduler.shutdown() } }
+            .onFailure { log.error("关闭调度器失败", it) }
+
+        runCatching { kotlinx.coroutines.runBlocking { arbiter.closeAll() } }
+            .onFailure { log.error("关闭会话仲裁失败", it) }
+
+        scope.cancel()
+
+        // 审计收尾：落一条 stop，并**校验哈希链**（§9.1）。
+        // ⚠️ 校验失败必须报出来而不是吞掉——它是"审计证据可能被动过"的唯一信号。
+        runCatching {
+            coreAudit.appendWithActor(
+                actor = Actor(Subject.System("app-stop")),
+                action = "app.stop",
+                result = "ok",
+                detail = mapOf(
+                    "startedPlugins" to startedPluginIds.joinToString(","),
+                    "managedResources" to loader.totalManagedResources().toString(),
+                ),
+            )
+            val report = audit.verifyIntegrity()
+            log.info("审计链校验：$report（已落盘记录数=${audit.size}）")
+        }.onFailure { log.error("审计收尾失败", it) }
+
+        log.info("关闭完成：受管资源剩余=${loader.totalManagedResources()} 设备会话=${arbiter.deviceCount}")
+    }
+
+    companion object {
+
+        /** 装配一个完整进程。任何一步失败都直接抛——"半个核心"跑起来只会更难查。 */
+        fun assemble(
+            config: AppConfig,
+            overrides: AssemblyOverrides = AssemblyOverrides(),
+        ): AppRuntime {
+            val log = Logs.logger("app.assemble")
+            val clock = overrides.clock
+            val scope = overrides.scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+            // ── 1. host：审计 ────────────────────────────────────────────────
+            val audit: AuditLog = config.auditPath?.let { FileAuditLog(it) } ?: InMemoryAuditLog()
+            val coreAudit = CoreAuditSink(audit, Actor(Subject.System("core")), clock)
+            log.info(
+                "审计出口：${if (config.auditPath != null) "落盘 ${config.auditPath}" else "内存（demo/测试；重启即失）"}",
+            )
+
+            // ── 2. host：白名单（§9.7）───────────────────────────────────────
+            val whitelist: DeviceWhitelist = config.admission.toWhitelist()
+            if (config.admission.isEmpty) {
+                log.warn(
+                    "纳管白名单为空 → fail-closed：**拒绝一切设备接入**（§9.7）。" +
+                        "这是安全默认值：误配必须表现为连不上，而不是全放行。",
+                )
+            }
+            if (whitelist.invalidEntries.isNotEmpty()) {
+                // 非法条目必须被报出来（静默丢弃会让运维以为"配了就生效"）。
+                log.warn("白名单里有无法解析的条目（已忽略，但请修正）：${whitelist.invalidEntries}")
+            }
+
+            // ── 3. host：调度（§6.4 / §9.6）─────────────────────────────────
+            val scheduler = JobScheduler(
+                scope = scope,
+                maxConcurrent = config.maxConcurrent,
+                audit = audit,
+                clock = clock,
+                deviceCapacity = config.deviceCapacity,
+            )
+            if (config.deviceCapacity > 1) {
+                log.warn(
+                    "每设备执行容量 = ${config.deviceCapacity}（>1）：**已放宽 §6.4 的严格串行**。" +
+                        "只有在设备侧确认『读侧容忍并发』之后才允许这样配（§11.3-C2 仍是未验证项）。" +
+                        "若这不是一次有意的、有依据的决定，请改回 1。",
+                )
+            }
+
+            // ── 4. session：会话仲裁（§6.2 核心第 4 项）─────────────────────
+            val sessionConfig = config.sessionConfig()
+            config.sessionPendingVerification().forEach { log.warn("会话配置含待设备侧确认项：$it") }
+            val sessionFactory = overrides.sessionFactory
+                ?: CredentialSessionFactory(env = overrides.env, clock = clock)
+            val arbiter = SessionArbiter(factory = sessionFactory, config = sessionConfig, clock = clock)
+            val sessionResources = ManagedResourceRegistry()
+            val writeChannel = WriteChannel(
+                arbiter = arbiter,
+                audit = AuditWriteSink(coreAudit),
+                clock = clock,
+                config = sessionConfig,
+            )
+            val managedSessions = ManagedSessionFactory(arbiter, sessionResources, writeChannel)
+
+            // ── 5. plugin-loader：能力注册表 + 目录监听 + 装载 ───────────────
+            val services = CoreServices(
+                audit = coreAudit,
+                configSource = PluginConfigSource { config.pluginRaw },
+                sessionProvider = CoreSessionProvider(managedSessions),
+                clock = clock,
+            )
+            val loader = PluginLoader(pluginsDir = config.pluginsDir, services = services)
+            val started: List<String> = if (overrides.discoverPlugins) {
+                val ids = loader.discoverAndStart()
+                log.info("插件目录 ${config.pluginsDir.toAbsolutePath()}：已启动 ${ids.size} 个插件 $ids")
+                ids
+            } else {
+                emptyList()
+            }
+            val watcher = if (overrides.startWatcher) {
+                PluginsDirectoryWatcher(loader).also { it.start() }
+            } else {
+                null
+            }
+
+            coreAudit.appendWithActor(
+                actor = Actor(Subject.System("app-start")),
+                action = "app.start",
+                result = "ok",
+                detail = mapOf(
+                    "pluginsDir" to config.pluginsDir.toString(),
+                    "configSource" to config.source,
+                    "maxConcurrent" to config.maxConcurrent.toString(),
+                    "deviceCapacity" to config.deviceCapacity.toString(),
+                    "startedPlugins" to started.joinToString(","),
+                ),
+            )
+
+            return AppRuntime(
+                config = config,
+                audit = audit,
+                coreAudit = coreAudit,
+                scheduler = scheduler,
+                whitelist = whitelist,
+                sessionConfig = sessionConfig,
+                arbiter = arbiter,
+                sessionResources = sessionResources,
+                writeChannel = writeChannel,
+                managedSessions = managedSessions,
+                loader = loader,
+                watcher = watcher,
+                scope = scope,
+                clock = clock,
+            )
+        }
+    }
+}
+
+/** `plugins list` 的文本渲染。 */
+object PluginListRenderer {
+
+    /**
+     * 渲染插件列表。
+     *
+     * ⚠️ 格式是**可断言的**（不是给人随便看的）：首行是汇总（便于脚本 grep），
+     *    之后每行一个插件，列宽固定。运维/CI 靠它判断"插件到底装上没有"，
+     *    所以它必须稳定，而不是"大概长这样"。
+     *
+     * ⚠️ BLOCKED / DISABLED **必须**带原因：这两种状态运维一定要知道"为什么"
+     *    （等依赖 vs 要人工修）。只打一个状态名等于让人去翻日志。
+     */
+    fun render(statuses: List<PluginStatus>, pluginsDir: java.nio.file.Path): String {
+        val sorted = statuses.sortedBy { it.id }
+        val counts = sorted.groupingBy { it.state }.eachCount()
+        val header = buildString {
+            append("PLUGINS dir=").append(pluginsDir.toAbsolutePath())
+            append(" total=").append(sorted.size)
+            append(" started=").append(counts[PluginState.STARTED] ?: 0)
+            append(" loaded=").append(counts[PluginState.LOADED] ?: 0)
+            append(" blocked=").append(counts[PluginState.BLOCKED] ?: 0)
+            append(" disabled=").append(counts[PluginState.DISABLED] ?: 0)
+        }
+        if (sorted.isEmpty()) {
+            return header + "\n（没有发现插件：把插件 jar 放进 " + pluginsDir.toAbsolutePath() +
+                " 后重新运行，或等目录监听自动装载）"
+        }
+        val rows = sorted.map { s ->
+            listOf(s.state.name, s.id, s.reason ?: "-")
+        }
+        val w0 = maxOf(5, rows.maxOf { it[0].length })
+        val w1 = maxOf(2, rows.maxOf { it[1].length })
+        val lines = ArrayList<String>()
+        lines += header
+        lines += pad("STATE", w0) + "  " + pad("ID", w1) + "  REASON"
+        for (r in rows) {
+            lines += pad(r[0], w0) + "  " + pad(r[1], w1) + "  " + r[2]
+        }
+        return lines.joinToString("\n")
+    }
+
+    /** 渲染能力注册表（谁提供了什么）。插件没起来时这一段是定位依赖问题的关键。 */
+    fun renderCapabilities(registrations: List<com.nmlite.plugin.loader.CapabilityRegistration>): String {
+        if (registrations.isEmpty()) return "CAPABILITIES （空：没有任何插件成功注册能力）"
+        val rows = registrations.map { r ->
+            listOf(r.capability.name, r.capability.version, r.pluginId)
+        }
+        val w0 = maxOf(10, rows.maxOf { it[0].length })
+        val w1 = maxOf(7, rows.maxOf { it[1].length })
+        return buildString {
+            append("CAPABILITIES total=").append(rows.size).append('\n')
+            append(pad("NAME", w0)).append("  ").append(pad("VERSION", w1)).append("  PROVIDER\n")
+            rows.forEach { r ->
+                append(pad(r[0], w0)).append("  ").append(pad(r[1], w1)).append("  ").append(r[2]).append('\n')
+            }
+        }.trimEnd()
+    }
+
+    private fun pad(text: String, width: Int): String =
+        if (text.length >= width) text else text + " ".repeat(width - text.length)
+}

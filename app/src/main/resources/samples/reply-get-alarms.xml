@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  demo 样本：告警回复 —— **当前设备告警为空**（§4.3 实测的真机形态：返回 <data/>）
+
+  ⚠️ 空告警是**正常态**，不是错误、也不是"数据缺失"：
+     解析层返回空表且不记 missingPaths（见 NetconfXmlParserImpl.parseAlarms）。
+     把这个案例留在 demo 里是有意的——它正是"无告警被误报成缺失"的常见踩坑点。
+-->
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="3">
+  <data/>
+</rpc-reply>

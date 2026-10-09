@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  demo 样本：一次全量 get 的请求（§2 filter 策略 / §8 subtree）
+
+  ⚠️ 一次全量 get，**不**逐口过滤：§4.8 实测 284 口逐口 RPC 外推 P95 640s（10.7 分钟）。
+  ⚠️ 只支持 subtree 过滤（不支持 XPath / 叶子值过滤）——见 §1.4。
+-->
+<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1">
+  <get>
+    <filter type="subtree">
+      <components xmlns="http://openconfig.net/yang/platform"/>
+    </filter>
+  </get>
+</rpc>
