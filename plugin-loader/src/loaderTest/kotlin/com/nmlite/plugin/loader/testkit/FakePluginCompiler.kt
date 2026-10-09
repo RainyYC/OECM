@@ -236,10 +236,17 @@ object FakePluginCompiler {
 
         val brokenMember = if (spec.brokenClass) BROKEN_MEMBER_TEMPLATE else ""
 
+        // ⚠️⚠️ 【顺序有意义，别把 throw 提到前面】
+        //    failOnStart 的 throw 必须**最后**发。先前它被排在最前，于是
+        //    "申请受管资源"那一块成了 `if (true) throw ...;` 之后的**死代码**——
+        //    而 javac 21 **不报**这个 unreachable（实测：`if (true) throw X; int y=1;`
+        //    能编过），所以夹具静默地什么都没申请。
+        //    症状极隐蔽：`onStart 抛异常 → DISABLED，且已申请的资源被完整回收`
+        //    用例断言 `totalManagedResources() == 0`——一个**从未申请过资源**的
+        //    插件当然为 0，于是用例恒绿、却证明不了任何回收行为。
+        //    变异验证（把 ManagedResourceTable.releaseAll 改成只摘表不回收）
+        //    正是靠"这条用例没红"把它揪出来的。
         val startLines = ArrayList<String>()
-        if (spec.failOnStart) {
-            startLines.add("if (true) throw new IllegalStateException(\"夹具：onStart 故意失败\");")
-        }
         if (spec.leakResources) {
             startLines.add("if (ctx != null) {")
             startLines.add("    executor = ctx.newExecutor(\"worker\");")
@@ -251,6 +258,9 @@ object FakePluginCompiler {
         }
         if (spec.brokenClass) {
             startLines.add("broken();")
+        }
+        if (spec.failOnStart) {
+            startLines.add("if (true) throw new IllegalStateException(\"夹具：onStart 故意失败（资源已申请）\");")
         }
         val startBody = startLines.joinToString("\n") { if (it.isEmpty()) it else "        " + it }
 

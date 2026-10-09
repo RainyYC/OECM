@@ -10,6 +10,8 @@
 package com.nmlite.plugin.loader
 
 import com.nmlite.plugin.AuditEvent
+import com.nmlite.plugin.Capability
+import com.nmlite.plugin.CapabilityRequirement
 import com.nmlite.plugin.PluginState
 import com.nmlite.plugin.loader.testkit.FakePluginSpec
 import com.nmlite.plugin.loader.testkit.FakePluginSnapshot
@@ -22,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.Path
 
 class PluginLoaderTest : LoaderTestBase() {
 
@@ -152,6 +155,47 @@ class PluginLoaderTest : LoaderTestBase() {
         assertEquals(listOf("zzz-provider", "aaa-consumer"), started,
             "必须按拓扑序启动，而不是字典序")
         assertEquals(PluginState.STARTED, h.loader.status("aaa-consumer")?.state)
+    }
+
+    /**
+     * ★ 规划器**自身**的排序判据（与上面那条分开，理由见注释）。
+     *
+     * ⚠️⚠️ 【为什么必须单独测规划器，而不是只看加载器的启动顺序】
+     *   加载器的 reconcile 是**不动点循环**：每轮重算依赖、能启动就启动，
+     *   直到某一轮毫无进展才停。于是它会**自行**把启动序列修正成拓扑序——
+     *   哪怕规划器返回的顺序整个是反的（b/c 这轮起不来，下一轮提供方起来后
+     *   它们照样按 a→b→c 的顺序进来）。
+     *
+     *   这不是猜测：变异验证实测过——把 `DependencyPlanner.plan` 的返回值改成
+     *   `order.reversed()`，**全部 41 条用例仍然全绿**（纯等阶变异体）。
+     *   即：加载器层的顺序断言钉住的是"不动点会自我修正"，
+     *   而 §6.2 要求的"拓扑排序"这件事在**规划器层没有任何判据**。
+     *   本用例补上这一层，并故意用反拓扑序、字典序都错的输入来喂它。
+     */
+    @Test
+    fun `规划器自身给出的顺序是正拓扑序——与加载器的不动点循环无关`() {
+        fun cap(raw: String): Capability = Capability.parseOrNull(raw)!!
+        fun req(raw: String): CapabilityRequirement = CapabilityRequirement.parseOrNull(raw)!!
+
+        // 故意按"反拓扑序"喂入（c 在前、a 在后），并要求输出与输入顺序无关。
+        val nodes = listOf(
+            PlanNode("chain-c", Path.of("c.jar"), emptyList(), listOf(req("cap-b@1.x"))),
+            PlanNode("chain-b", Path.of("b.jar"), listOf(cap("cap-b@1.0.0")), listOf(req("cap-a@1.x"))),
+            PlanNode("chain-a", Path.of("a.jar"), listOf(cap("cap-a@1.0.0")), emptyList()),
+        )
+
+        val plan = DependencyPlanner.plan(nodes)
+
+        assertEquals(listOf("chain-a", "chain-b", "chain-c"), plan.idOrder,
+            "规划器必须自己排出拓扑序（提供方一定在消费方之前）——" +
+                "不能依赖加载器的不动点循环去纠正它")
+        assertEquals(emptyList<String>(), plan.blocked.map { it.id },
+            "两条依赖都有提供方时不得产生阻塞：${plan.blocked}")
+
+        // 确定性：换个输入顺序，输出必须相同（否则生产上表现为"重启后顺序变了"）。
+        val shuffled = listOf(nodes[1], nodes[2], nodes[0])
+        assertEquals(plan.idOrder, DependencyPlanner.plan(shuffled).idOrder,
+            "规划结果必须与输入顺序无关")
     }
 
     @Test
@@ -426,7 +470,30 @@ class PluginLoaderTest : LoaderTestBase() {
         //    而 §6.3 说真正泄漏的正是线程，且症状要几天后才显现。
         assertEquals(0, h.loader.totalManagedResources(),
             "onStart 失败后不得残留任何受管资源")
+
+        // ⚠️⚠️ 变异验证补强：单看 totalManagedResources() == 0 **证明不了资源被回收**，
+        //    只能证明登记表被清空。把 ManagedResourceTable.releaseAll 改成
+        //    "只从 byPlugin 摘除、不调 closeQuietly"，上面那条断言**照常通过**——
+        //    执行器与它的线程全都活着泄漏，测试却是绿的。
+        //    （顺带：夹具原先把 failOnStart 的 throw 排在"申请资源"之前，那一整块是
+        //     死代码，本用例连"申请过资源"都没做到。夹具顺序已修。）
+        //
+        //    这里**不能**再用 FakePlugins.snapshot 去要执行器句柄：onStart 失败后
+        //    插件被停用，closeClassLoaderUnlessBlocked 把 instance 置空、ClassLoader 已关，
+        //    插件侧不再有任何内省途径（§6.3 的设计事实）。
+        //    可观测的只剩**核心侧事实**：受管执行器的线程名带插件 id
+        //    （ManagedExecutorImpl 的线程工厂 → `nmlite-plugin-<插件 id>-<name>`）。
+        //    §6.3 说"真正泄漏的是线程"——那就直接数线程；线程没退出 = 回收没发生。
+        FakePlugins.awaitTrue(3000, "onStart 失败后受管执行器的线程应已退出（回收没发生？）") {
+            livePluginThreads("nmlite-plugin-flaky").isEmpty()
+        }
     }
+
+    /** 当前存活、线程名以 [prefix] 开头的线程（受管执行器的命名见 [ManagedExecutorImpl]）。 */
+    private fun livePluginThreads(prefix: String): List<String> =
+        Thread.getAllStackTraces().keys
+            .filter { it.isAlive && it.name.startsWith(prefix) }
+            .map { it.name }
 
     @Test
     fun `两个不同的 jar 声称同一个 id 时，后来的被拒且不顶掉先来的`() {
@@ -638,23 +705,45 @@ class PluginLoaderTest : LoaderTestBase() {
     fun `卸载与重载的公开 API 上不存在任何绕过依赖校验的参数`() {
         val loaderClass = PluginLoader::class.java
         val forbiddenNames = setOf("force", "forced", "ignoreDependencies", "skipDependencyCheck", "options")
+        // ★ 真正的判据：卸载/重载只应该有"指认目标"的参数，类型仅限 String / Path。
+        // 任何"放宽意图"的载体都必须**新加一个参数或改一个参数类型**才能传进来，
+        // 故这条形状断言能覆盖所有绕过入口（含带默认值的那些）。
+        val allowedTypes = setOf(String::class.java, java.nio.file.Path::class.java)
 
         loaderClass.methods
             .filter { it.name in setOf("unload", "reload", "stop") }
             .forEach { method ->
-                val paramNames = method.parameters.map { it.name.lowercase() }
-                paramNames.forEach { p ->
-                    assertFalse(
-                        p in forbiddenNames,
-                        "§6.2 定稿：不提供 force 绕过路径，但 ${method.name} 上有参数 '$p'。" +
-                            "注意带默认值的 force: Boolean = false 同样是后门。",
-                    )
-                }
-                // 参数类型也不得有 Boolean / Options 之类可携带"放宽意图"的载体。
+                // ---- 判据 A：参数个数不超过"只指认目标"所需 ----
+                val maxArity = if (method.name == "reload") 2 else 1 // reload 多一个替换 jar
+                assertTrue(
+                    method.parameterCount <= maxArity,
+                    "§6.2 定稿：不提供 force 绕过路径。${method.name} 有 " +
+                        "${method.parameterCount} 个参数（上限 $maxArity）——" +
+                        "多出来的那个就是绕过入口。实际签名：${method.toGenericString()}",
+                )
+                // ---- 判据 B：参数类型必须是 String / Path，且不得为 Boolean ----
                 method.parameterTypes.forEach { t ->
+                    assertTrue(
+                        t in allowedTypes,
+                        "${method.name} 出现了 ${t.name} 类型的参数——它不指认目标，" +
+                            "唯一用途就是携带'放宽校验'的意图。",
+                    )
                     assertFalse(
                         t == java.lang.Boolean.TYPE || t == java.lang.Boolean::class.java,
                         "${method.name} 的参数类型里出现了 Boolean —— 它唯一的用途就是开关校验。",
+                    )
+                }
+                // ---- 判据 C：形参名黑名单 ----
+                // ⚠️ 仅为纵深防御，**它本身抓不住任何东西**：Kotlin 编译默认不写
+                //    MethodParameters 属性，故 parameter.name 恒为 "arg0"，黑名单永远不命中。
+                //    这条空洞是变异验证发现的——把 unload 改成
+                //    `unload(id: String, ignoreDependencies: String? = null)`（非 Boolean，
+                //    绕过判据 B 的类型检查），本用例在补上判据 A 之前**照常绿**。
+                //    真正的牙齿是判据 A/B；C 只在未来有人开了 -java-parameters 时才生效。
+                method.parameters.filter { it.isNamePresent }.forEach { p ->
+                    assertFalse(
+                        p.name.lowercase() in forbiddenNames,
+                        "§6.2 定稿：不提供 force 绕过路径，但 ${method.name} 上有参数 '${p.name}'。",
                     )
                 }
             }
