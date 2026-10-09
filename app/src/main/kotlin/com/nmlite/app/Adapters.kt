@@ -39,6 +39,7 @@ import com.nmlite.session.WriteAuditSink
 import com.nmlite.session.WriteSubject
 import com.nmlite.southbound.model.DeviceRef
 import com.nmlite.southbound.transport.NetconfTransport
+import com.nmlite.southbound.transport.netconf.HostKeyPolicy
 import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
 import com.nmlite.southbound.transport.netconf.NetconfSshTransport
 import java.time.Clock
@@ -96,10 +97,29 @@ internal class TransportNetconfSession(
  *    要把口令变成 String（那是 southbound 冻结的签名），故这里**用完立刻擦除**
  *    中间 CharArray；String 本身的不可擦除性见 SecurityTest 的诚实性断言
  *    （"同进程代码可以拿到凭据"——这不是安全边界）。
+ *
+ * ⚠️⚠️ 【对端身份：未配置信任锚 ⇒ **拒绝连接**，不得退回"不校验"】
+ *    t12 把传输层的默认值改成 fail-closed（`HostKeyPolicy.KnownHosts(~/.ssh/known_hosts)`），
+ *    修的是"中间人可冒充设备"这个缺口：§9.2（最小权限账号）管"认证后能干什么"、
+ *    §9.7（白名单）管"连哪些地址"，**两者都拦不住中间人**。
+ *    故装配层不许"悄悄不校验"：配置没给信任锚时直接抛可读错误（见 [open]）。
+ *    这是刻意的"不方便"：把口令交给谁，必须由运维显式回答一次。
+ *
+ * ⚠️ [NetconfHostKeyException] 必须**原样透出**，绝不能被压成一句"连接失败"：
+ *    它的 message 里带对端指纹与**可直接粘进 known_hosts 的一行**，运维照着做即可；
+ *    而且它的正确处置是"停下核对"（按中间人处置），不是重试——
+ *    与"连不上/超时"（该重试）是**不同事件**（见该异常的 KDoc 表格）。
+ *    本类不做任何重试，也不包装它的信息。
  */
 internal class CredentialSessionFactory(
     private val env: Map<String, String>,
     private val clock: Clock,
+    /**
+     * 真机路径的对端信任锚。**null = 未配置 ⇒ 拒绝连任何设备**（见类注释）。
+     *
+     * ⚠️ 不要给它一个"不校验"的默认值来换取"能连上"——那正是 t12 修掉的缺口。
+     */
+    private val hostKeyPolicy: HostKeyPolicy?,
     private val credentialProvider: ((DeviceRef) -> DeviceCredential?)? = null,
     private val port: Int = NetconfConnectConfig.DEFAULT_PORT,
 ) : SessionFactory {
@@ -119,12 +139,24 @@ internal class CredentialSessionFactory(
         } finally {
             chars.fill('\u0000')
         }
+        val policy = hostKeyPolicy ?: throw ConfigException(
+            "设备 ${device.opaqueId} 无法建连：**对端主机密钥的信任锚未配置**。" +
+                "必须显式给出一个（三者互斥）：" +
+                "${ConfigKeys.HOSTKEY_KNOWN_HOSTS}=<known_hosts 路径>（推荐，与 OpenSSH 一致）、" +
+                "${ConfigKeys.HOSTKEY_FINGERPRINTS}=SHA256:...（多个用逗号分隔）、" +
+                "${ConfigKeys.HOSTKEY_TOFU}=<TOFU 信任库路径>（首次信任并落盘，适合首次纳管）。" +
+                "⚠️ 不会退回'不校验对端'：§9.2 的最小权限账号与 §9.7 的纳管白名单" +
+                "都拦不住中间人——把口令交给谁，只能靠这项校验回答。" +
+                "若这是开发/演示环境，请显式使用 HostKeyPolicy.InsecureAcceptAnyHostKey" +
+                "（名字里就写着不安全，且每条连接都会打 WARN）。",
+        )
         val transport = NetconfSshTransport(
             NetconfConnectConfig(
                 host = device.opaqueId,
                 port = port,
                 username = cred.username,
                 password = plain,
+                hostKeyPolicy = policy,
             ),
         )
         return TransportNetconfSession(device, transport, clock)
@@ -157,10 +189,12 @@ internal class CoreSessionProvider(private val sessions: ManagedSessionFactory) 
  * ⚠️ §9.1 的 who 三要素（主体 + 会话 id + message-id）在这里补齐：
  *    session 只产生"谁在什么会话下发过什么"，落盘与主体编码是 host 的事。
  *
- * ⚠️ 接缝缺口 #3：session 的 `WriteSubject.Plugin.jobId` 可空，
- *    而 host 的 `Subject.Plugin.jobId` **必填**（其 KDoc：只记 pluginId 无法回答"是哪个作业改的"）。
- *    这里**不伪造作业名**，而是降级为 `system:plugin-write:<pluginId>` 并把 pluginId
- *    放进 detail —— 保留"是哪个插件"的可追性，同时不编造一个不存在的作业。
+ * ⚠️ 【曾经的接缝缺口 #3 已消失】session 的 `WriteSubject.Plugin.jobId` 可空，
+ *    而 host 的 `Subject.Plugin.jobId` 曾经**必填** ⇒ 那时只能降级成
+ *    `system:plugin-write:<id>`（把插件伪装成系统主体）。
+ *    t10 已把 `jobId` 改为可空（null 明确表示"本次不隶属任何作业"），
+ *    故这里**直接**用 `Subject.Plugin(pluginId, jobId)`：
+ *    主体类型如实反映"是插件做的"，不伪造作业名，也不再把插件写成 System。
  */
 internal class AuditWriteSink(private val core: CoreAuditSink) : WriteAuditSink {
 
@@ -190,15 +224,8 @@ internal class AuditWriteSink(private val core: CoreAuditSink) : WriteAuditSink 
     private fun subjectOf(subject: WriteSubject): Subject = when (subject) {
         is WriteSubject.User -> Subject.User(subject.id)
         is WriteSubject.System -> Subject.System(subject.jobId)
-        is WriteSubject.Plugin -> {
-            // ⚠️ 取到局部变量再判空：jobId 是**跨模块**的公开属性，Kotlin 不做智能转换。
-            val jobId = subject.jobId
-            if (jobId != null) {
-                Subject.Plugin(subject.pluginId, jobId)
-            } else {
-                // 见类注释：降级，不伪造 jobId。
-                Subject.System("plugin-write:${subject.pluginId}")
-            }
-        }
+        // jobId 直接透传（可空）：null = "本次写不隶属任何作业"，这是**确定的事实**，
+        // 不是"不知道"。伪造一个作业名会让审计读者以为存在一个可追的作业。
+        is WriteSubject.Plugin -> Subject.Plugin(subject.pluginId, subject.jobId)
     }
 }

@@ -206,7 +206,12 @@ class AppRuntime internal constructor(
             val sessionConfig = config.sessionConfig()
             config.sessionPendingVerification().forEach { log.warn("会话配置含待设备侧确认项：$it") }
             val sessionFactory = overrides.sessionFactory
-                ?: CredentialSessionFactory(env = overrides.env, clock = clock)
+                ?: CredentialSessionFactory(
+                    env = overrides.env,
+                    clock = clock,
+                    // ⚠️ 未配置信任锚时传 null：工厂会**拒绝建连**并说明原因（不退回"不校验"）。
+                    hostKeyPolicy = config.hostKeyPolicyOrNull(),
+                )
             val arbiter = SessionArbiter(factory = sessionFactory, config = sessionConfig, clock = clock)
             val sessionResources = ManagedResourceRegistry()
             val writeChannel = WriteChannel(
@@ -219,6 +224,10 @@ class AppRuntime internal constructor(
 
             // ── 5. plugin-loader：能力注册表 + 目录监听 + 装载 ───────────────
             val services = CoreServices(
+                // ⚠️ 主体还原（插件事件 → Subject.Plugin）由 **host 的 CoreAuditSink.append**
+                //    完成，那里是**唯一**实现点（t10）。装配层不再重复做一遍：
+                //    两处实现必然漂移，而"谁负责写主体"这件事一旦有两个答案，
+                //    审计里就会出现两种主体编码。
                 audit = coreAudit,
                 configSource = PluginConfigSource { config.pluginRaw },
                 sessionProvider = CoreSessionProvider(managedSessions),

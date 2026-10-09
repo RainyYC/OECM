@@ -103,18 +103,32 @@ class AppMainTest {
     }
 
     @Test
-    @DisplayName("demo：依赖未落地时返回专用退出码；已落地时返回 0（两种情况都有可读输出）")
-    fun `demo 退出码`() {
+    @DisplayName("★ demo：依赖已落地 ⇒ 退出 0，且断言链路**真的走到了 snapshot**（组件 3 / 交叉 1 / 告警 0）")
+    fun `demo 端到端证据与退出码`() {
         val out = ArrayList<String>()
         val err = ArrayList<String>()
         val code = AppMain.run(arrayOf("demo"), env(), out::add, err::add)
-        val implemented = runCatching { startMockDevice(MockDeviceConfig()).also { it.close() } }.isSuccess
-        if (implemented) {
-            assertEquals(0, code, "依赖已落地，demo 应当成功：${out.joinToString("\n")}\n${err.joinToString("\n")}")
-            assertTrue(out.any { it.contains("无设备端到端演示") }, out.toString())
-        } else {
-            assertEquals(DemoCommand.EXIT_DEPENDENCY_MISSING, code)
-            assertTrue(out.any { it.contains("尚未落地") }, out.toString())
-        }
+        val text = out.joinToString("\n")
+
+        assertEquals(
+            0,
+            code,
+            "mock-device 与传输层都已落地，demo 必须成功：\n$text\n${err.joinToString("\n")}",
+        )
+        // ★ 断言真实证据，而不是某句文案：
+        //   阶段顺序证明链路真的走过每一段；数字来自样本（3 组件 = 1 板卡 + 2 光口、1 交叉、空告警）。
+        assertTrue(text.contains("链路阶段    : transport → parse-components → parse-cross → parse-alarms → snapshot"), text)
+        assertTrue(text.contains("组件        : 3（板卡 1 / 光口 2）"), text)
+        assertTrue(text.contains("交叉        : 1"), text)
+        assertTrue(text.contains("告警        : 0"), text)
+        assertTrue(text.contains("OCS-1-1、PORT-1-1-1、PORT-1-1-SR1"), text)
+        // ★ 三次取数：§2 表头只写了 components 那一次，实际巡检需要 components/links/alarms 三次
+        assertTrue(text.contains("mock 设备收到的 RPC 数：3"), text)
+        // ★ 诚实标注：演示路径**没有**校验对端身份（mock 用临时主机密钥），
+        //   这句话不能被悄悄删掉——它是读者判断"这段证据到底证了什么"的依据。
+        assertTrue(text.contains("本段演示未校验对端身份"), text)
+        assertTrue(text.contains("InsecureAcceptAnyHostKey"), text)
+        assertTrue(text.contains(ConfigKeys.HOSTKEY_KNOWN_HOSTS), "要指出真机路径该配哪个键：$text")
+        assertTrue(text.contains("§1 插件热插拔证据"), "§1 证据不依赖设备，任何情况下都该打印：$text")
     }
 }

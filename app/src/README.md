@@ -69,11 +69,21 @@ NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=$PWD/.run/audit.jsonl \
 | `nmlite.audit.path` | `NMLITE_AUDIT_PATH` | 内存 | 审计落盘路径；`memory`/`none` = 显式不落盘 |
 | `nmlite.scheduler.maxConcurrent` | `NMLITE_MAX_CONCURRENT` | 4 | **跨设备**并发上限（§9.6） |
 | `nmlite.scheduler.deviceCapacity` | `NMLITE_DEVICE_CAPACITY` | 1 | **每设备**容量（§6.4）。1 = 严格串行 |
+| `nmlite.device.hostKey.knownHosts` | `NMLITE_HOSTKEY_KNOWN_HOSTS` | **必配** | 真机路径的对端主机密钥信任锚（t12，fail-closed）。与 OpenSSH 一致，推荐 |
+| `nmlite.device.hostKey.fingerprints` | `NMLITE_HOSTKEY_FINGERPRINTS` | — | 改用指纹白名单（`SHA256:…`，逗号分隔）。与上一个互斥 |
+| `nmlite.device.hostKey.tofu` | `NMLITE_HOSTKEY_TOFU` | — | 首次信任并**落盘**（适合首次纳管）。与上面两个互斥 |
 | `admission.segments` | `NMLITE_ADMISSION_SEGMENTS` | 空 | 允许纳管的 IP 段（CSV，如 `10.1.0.0/16`） |
 | `admission.vendors.<厂商>.models` | — | 空 | 该厂商允许的型号（CSV） |
 | `session.*` | — | session 模块默认 | 交给 `SessionConfigLoader` 解析（如 `session.idleTimeout=30m`） |
 | `plugin.<插件 id>.<键>` | — | 空 | 插件配置（命名空间由 loader 的读侧隔离） |
 | `nmlite.demo.port` / `nmlite.demo.username` / `nmlite.demo.samplesDir` | `NMLITE_DEMO_*` | 0 / mockuser / 内置样本 | 仅 demo 用 |
+
+⚠️ **对端身份校验（t12）**：真机路径**必须**配上面三个信任锚之一，否则 app **拒绝建连**并说明原因
+（不会悄悄退回"不校验"）。§9.2 的最小权限账号与 §9.7 的纳管白名单都拦不住中间人——把口令交给谁，只能靠这项校验回答。
+被拒绝时抛的是 `NetconfHostKeyException`（**独立异常类型**，不继承"连不上"）：消息里带对端指纹与
+**可直接粘进 `known_hosts` 的一行**，照抄即可；处置是"停下核对"（按中间人处置），**不要重试**。
+`demo` 走的是 mock 设备（临时主机密钥），故**显式**用 `InsecureAcceptAnyHostKey` 并在输出里标注
+"本段演示未校验对端身份"——它只用于演示，不是 app 的默认。
 
 ⚠️ **两条安全默认值刻意"不友好"**：
 - 白名单为空 ⇒ `denyAll`，**拒绝一切设备接入**（§9.7）。误配必须表现为"连不上"，而不是"全放行"。

@@ -30,6 +30,7 @@ package com.nmlite.app
 
 import com.nmlite.host.audit.AuditLog
 import com.nmlite.mockdevice.MockDeviceConfig
+import com.nmlite.mockdevice.MockDeviceHandle
 import com.nmlite.mockdevice.startMockDevice
 import com.nmlite.plugin.PluginState
 import com.nmlite.plugin.PluginStatus
@@ -46,6 +47,7 @@ import com.nmlite.southbound.model.OpticalPort
 import com.nmlite.southbound.parse.NetconfXmlParser
 import com.nmlite.southbound.parse.NetconfXmlParserImpl
 import com.nmlite.southbound.transport.NetconfTransport
+import com.nmlite.southbound.transport.netconf.HostKeyPolicy
 import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
 import com.nmlite.southbound.transport.netconf.NetconfSshTransport
 import java.nio.file.Path
@@ -247,9 +249,16 @@ object DemoPipeline {
  * `demo` 命令。
  *
  * ⚠️ 两段的依赖不同，输出分开打印、结论分开说：
- *    §1 插件证据：不需要设备、不需要引擎 —— 今天就能跑通。
- *    §2 链路：需要 mock-device + 真实传输层（当前 `TODO()` 接缝）。
+ *    §1 插件证据：不需要设备、不需要引擎。
+ *    §2 链路：需要 mock-device + 真实传输层。
  *    退出码反映的是 §2（见 [EXIT_DEPENDENCY_MISSING]）；§1 的证据照常打印。
+ *
+ * ⚠️ [EXIT_DEPENDENCY_MISSING] 现在是什么状态：
+ *    mock-device 与 `NetconfSshTransport` 都已落地，故**正常环境下这条分支不可达**。
+ *    它保留为**诊断兜底**（将来新增的接缝若还是 `TODO()` 体，进程应当说清"卡在哪一段"
+ *    而不是抛栈），并且为了不让它变成"死代码断言"，两个依赖都做成了可注入参数
+ *    （[deviceFactory]/[transportFactory]）—— 测试可以显式注入一个抛
+ *    `NotImplementedError` 的替身来驱动它。
  */
 object DemoCommand {
 
@@ -261,6 +270,10 @@ object DemoCommand {
         runtime: AppRuntime,
         samples: SampleSet = SampleSet.fromClasspath(),
         out: (String) -> Unit = ::println,
+        /** 启动 mock 设备的入口（注入点：测试用它驱动"依赖未落地"的分支）。 */
+        deviceFactory: (MockDeviceConfig) -> MockDeviceHandle = ::startMockDevice,
+        /** 建真实传输层的入口（同上）。 */
+        transportFactory: (NetconfConnectConfig) -> NetconfTransport = ::NetconfSshTransport,
     ): Int {
         // ── §1 插件热插拔证据（P2 目标；不需要设备）──
         var installedJar: String? = null
@@ -290,7 +303,7 @@ object DemoCommand {
         // ── §2 设备无关链路（§5.1）──
         val demo = config.demo
         val handle = try {
-            startMockDevice(
+            deviceFactory(
                 MockDeviceConfig(
                     port = demo.port,
                     username = demo.username,
@@ -312,12 +325,17 @@ object DemoCommand {
         handle.use { dev ->
             val device = DeviceRef(dev.host)
             val transport = try {
-                NetconfSshTransport(
+                transportFactory(
                     NetconfConnectConfig(
                         host = dev.host,
                         port = dev.port,
                         username = dev.username,
                         password = dev.password,
+                        // ⚠️ **仅演示路径**：mock 设备用的是临时主机密钥，known_hosts 里必然没有它，
+                        //    故这里必须显式选择"不校验对端身份"。名字里的 Insecure 是刻意的——
+                        //    它绝不能被设为 app 的默认（真机路径未配置信任锚时**拒绝连接**，
+                        //    见 CredentialSessionFactory）。启用该策略时传输层会自己打 WARN。
+                        hostKeyPolicy = HostKeyPolicy.InsecureAcceptAnyHostKey,
                     ),
                 )
             } catch (e: NotImplementedError) {
@@ -336,6 +354,15 @@ object DemoCommand {
                     return EXIT_DEPENDENCY_MISSING
                 }
                 out(report.render())
+                // ⚠️ 诚实标注（与 §2 的"本段不执行检查项"同一个风格）：
+                //    演示路径**没有**校验对端身份，这是 mock 场景的必需让步，
+                //    但它不能被读者误当成"链路已验证过身份"。
+                out(
+                    "⚠️ 本段演示未校验对端身份（HostKeyPolicy.InsecureAcceptAnyHostKey，仅 mock 用）：" +
+                        "真机路径必须配信任锚（${ConfigKeys.HOSTKEY_KNOWN_HOSTS} / " +
+                        "${ConfigKeys.HOSTKEY_FINGERPRINTS} / ${ConfigKeys.HOSTKEY_TOFU}），" +
+                        "否则 §9.2 的最小权限账号与 §9.7 的白名单都拦不住中间人。",
+                )
                 if (dev.receivedRpcs.isNotEmpty()) {
                     out("")
                     out("[demo] mock 设备收到的 RPC 数：${dev.receivedRpcs.size}")
