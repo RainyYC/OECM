@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  demo 样本：告警的请求（检查项 7 的数据源；§2 表头：system/alarms 不在 components 子树下）
+
+  ⚠️ 这是**第三次** RPC。§2 表头只列了 components 的一次 4.6s/652KB，
+     实际一次巡检需要 3 次取数（components / links / alarms）——审计 C-19 已记录该表述缺失。
+-->
+<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="3">
+  <get>
+    <filter type="subtree">
+      <system xmlns="http://openconfig.net/yang/system">
+        <alarms/>
+      </system>
+    </filter>
+  </get>
+</rpc>

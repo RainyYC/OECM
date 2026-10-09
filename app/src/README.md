@@ -1,9 +1,137 @@
 # app — 启动层
 
-装配核心五项并启动，不含业务逻辑。
+装配核心五项并启动，**不含业务逻辑**（任何判据/设备域语义都属于插件与检查引擎）。
 
 - 入口：`com.nmlite.app.MainKt`
-- 运行：`./gradlew --offline :app:run --args="..."`
+- 依赖：plugin-api / plugin-loader / host / session / southbound / southbound-model / mock-device
 - 示例数据：`src/main/resources/samples/`（无设备演示用）
 
 详见 goal-V2.2.md §6.1 / §5.2。
+
+---
+
+## 怎么跑
+
+```bash
+cd <worktree>/app        # 或仓库根，加 :app 前缀
+
+# 1) 常驻（默认命令）：装配 → 监听 plugins/ → 等退出信号（Ctrl-C 走 §6.3 的回收）
+./gradlew --offline :app:run
+
+# 2) 有限等待（演练/冒烟；到点即优雅关闭）
+NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=memory \
+  ./gradlew --offline :app:run --args="serve --wait-millis=500"
+
+# 3) 看插件与能力（插件没起来时，这是定位依赖问题的第一现场）
+NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=memory \
+  ./gradlew --offline :app:run --args="plugins list"
+
+# 4) 看生效配置（含"待设备侧确认"的会话项；凭据永不打印）
+NMLITE_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="config show"
+
+# 5) demo：§1 插件热插拔证据（不需要设备/引擎）+ §2 无设备链路
+#    5a) 先把插件 jar 放进插件目录（装配时自动装载）——这是 P2 的演示主路径
+mkdir -p .run/plugins && cp ../checkitem/plugin-checkitem/build/libs/nmlite-plugin-checkitem-*.jar .run/plugins/
+NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=$PWD/.run/audit.jsonl \
+  ./gradlew --offline :app:run --args="plugins list"     # 期望：STARTED + 能力 check-item.input-power@1.0.0
+
+#    5b) 或者不拷文件，用配置指一个 jar 路径让 demo 装载
+NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=$PWD/.run/audit.jsonl \
+  NMLITE_DEMO_PLUGIN_JAR=$PWD/../checkitem/plugin-checkitem/build/libs/nmlite-plugin-checkitem-0.1.0-P1.jar \
+  ./gradlew --offline :app:run --args="demo"
+
+# 6) 测试
+./gradlew --offline :app:test --rerun-tasks
+```
+
+> ⚠️ **`:app:run` 的退出码**：app 自己的退出码会被 Gradle 转成构建失败（非 0 即 FAILED）。
+> `demo` 在 mock-device / 真实传输层尚未落地时**故意**退出 3（见下），
+> 所以那条命令现在会看到 `BUILD FAILED` —— 这是预期，不是回归。
+> 想推进它，看 `DemoPipelineTest`（用 fake transport 跑同一条链路）。
+
+### 退出码（接口，别改语义）
+
+| 码 | 含义 |
+|---|---|
+| 0 | 正常（含 `help`） |
+| 1 | 装配失败（启动异常） |
+| 2 | 参数错 / 配置错（要改命令或配置，不是改代码） |
+| 3 | `demo` 的依赖尚未落地（mock-device / 真实传输层是 `TODO()` 接缝） |
+
+## 配置
+
+形态：`.properties` 扁平键值 + `NMLITE_*` 环境变量覆盖（环境变量优先）。
+默认读工作目录下的 `app.properties`（存在才读），或用 `--config=<文件>` / `NMLITE_CONFIG` 指定。
+
+| 键 | 环境变量 | 默认 | 说明 |
+|---|---|---|---|
+| `nmlite.plugins.dir` | `NMLITE_PLUGINS_DIR` | `plugins` | 插件目录（会被监听，自动装/卸/重载） |
+| `nmlite.audit.path` | `NMLITE_AUDIT_PATH` | 内存 | 审计落盘路径；`memory`/`none` = 显式不落盘 |
+| `nmlite.scheduler.maxConcurrent` | `NMLITE_MAX_CONCURRENT` | 4 | **跨设备**并发上限（§9.6） |
+| `nmlite.scheduler.deviceCapacity` | `NMLITE_DEVICE_CAPACITY` | 1 | **每设备**容量（§6.4）。1 = 严格串行 |
+| `admission.segments` | `NMLITE_ADMISSION_SEGMENTS` | 空 | 允许纳管的 IP 段（CSV，如 `10.1.0.0/16`） |
+| `admission.vendors.<厂商>.models` | — | 空 | 该厂商允许的型号（CSV） |
+| `session.*` | — | session 模块默认 | 交给 `SessionConfigLoader` 解析（如 `session.idleTimeout=30m`） |
+| `plugin.<插件 id>.<键>` | — | 空 | 插件配置（命名空间由 loader 的读侧隔离） |
+| `nmlite.demo.port` / `nmlite.demo.username` / `nmlite.demo.samplesDir` | `NMLITE_DEMO_*` | 0 / mockuser / 内置样本 | 仅 demo 用 |
+
+⚠️ **两条安全默认值刻意"不友好"**：
+- 白名单为空 ⇒ `denyAll`，**拒绝一切设备接入**（§9.7）。误配必须表现为"连不上"，而不是"全放行"。
+- `deviceCapacity > 1` ⇒ 装配期**大声警告**：它放宽了 §6.4，而"读侧是否容忍并发"仍是未验证项（§11.3-C2）。
+
+⚠️ **凭据不进配置文件、不进命令行**（§9.2）。任何看起来像凭据的键（`password`/`secret`/`token`/
+`credential`/`private-key`…）都会让**启动失败**并指路正确做法。设备口令经
+`NMLITE_DEVICE_<HOST>_USERNAME` / `_PASSWORD` 注入（HOST 中的 `. : -` 换成 `_` 并大写，
+见 `CredentialStore.fromEnvironment`；该命名约定本身是 host 模块的**待确认项**）。
+
+## 插件怎么放
+
+把带 `META-INF/services/com.nmlite.plugin.Plugin` 的插件 jar 放进 `nmlite.plugins.dir`，
+启动时自动装载，运行中放入会被目录监听自动装载（`plugin-checkitem` 子项目产出的 jar 即是）。
+
+`plugins list` 的每一行是 `STATE  ID  REASON`：
+`BLOCKED` = 等依赖（可自愈，原因写明缺哪个能力），`DISABLED` = 要人工修（spiVersion 不兼容 / 坏 jar）。
+
+## demo 模式：两段，各自独立可跑
+
+### §1 插件热插拔证据（P2 的演示目标；不需要设备、不需要引擎）
+
+```
+插件 jar（plugins/ 目录，或 nmlite.demo.pluginJar 指定）
+   ↓ PluginLoader.install → reconcile（加载 → 依赖校验 → onLoad → onStart）
+状态走到 STARTED  +  能力注册表出现 check-item.input-power@1.0.0  +  审计落 check-item.start
+   ↓ 关闭时：onStop → onStop 审计 check-item.stop → 回收受管资源（必须归零）
+```
+
+`demo` 的 §1 段与 `plugins list` 打印的就是这条证据（P2 验收用）。
+
+### §2 设备无关链路（§5.1 的收官；需要 mock 设备 + 真实传输层）
+
+```
+进程内 mock 设备（MINA SSHD 服务端，见 mock-device）
+   ↓ 真实 NetconfSshTransport（SSH + RFC6242 chunked framing）
+三次 RPC：components / links / alarms   ← §2：三者不在同一子树
+   ↓ NetconfXmlParserImpl（单位归一化在解析层完成，§1.4-6）
+DeviceSnapshot（§13.2 / §15）→ 可读报告（组件/光口/交叉/告警/缺叶）
+```
+
+### ⚠️ demo **不**执行检查项（`CheckItem.run`）
+
+"跑出检查结果"需要**检查引擎**（§11：P3 纳管 + 12 项检查引擎），它负责按 §15 构造
+`CheckContext` 并注入快照与判据配置。而 `CheckConfigView` 目前只有接口定义、没有提供方
+（归属与接线已列入 DOC-EXCHANGE R11）。故本进程**不**自造一个 CheckContext 去凑"能跑出结果"的样子——
+那只会用替身掩盖"引擎尚不存在"的事实，且必然返工。若有人觉得"得有个东西把快照喂给插件"：
+那正是引擎该做的事，请报 lead。
+
+⚠️ mock-device 与 `NetconfSshTransport` 当前是 `TODO()` 体：本模块**按冻结签名装配**，
+依赖落地后 §2 自然打通，`demo` 不需要改一行。`DemoCommand` 会说明"卡在哪一段"并以 3 退出
+（此时 §1 证据照常打印）。
+
+## 设计约束（写给改这里的人）
+
+1. **不做业务**：这里出现判据就是放错了层。发现"只能在 app 做"的事，报 lead——它通常该在 host/session。
+2. **装配顺序由依赖方向决定**：host → session → loader → 插件；关闭顺序反向（§6.3）。
+3. **可注入点集中在 `AssemblyOverrides`**：生产装配不传任何覆盖，这一点应当一眼可见。
+4. **接缝缺口写在代码注释里**（`Adapters.kt`）：三条（`NetconfSession` 无实现、
+   `SessionProvider` 不带 pluginId、`WriteSubject.Plugin.jobId` 可空 vs `Subject.Plugin` 必填）；
+   补上之后这些适配器应当退化成一行转发。

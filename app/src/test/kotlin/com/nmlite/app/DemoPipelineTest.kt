@@ -1,0 +1,193 @@
+package com.nmlite.app
+
+import com.nmlite.mockdevice.MockDeviceConfig
+import com.nmlite.mockdevice.startMockDevice
+import com.nmlite.plugin.Reply
+import com.nmlite.plugin.Rpc
+import com.nmlite.southbound.model.DeviceRef
+import com.nmlite.southbound.parse.NetconfXmlParserImpl
+import com.nmlite.southbound.transport.NetconfTransport
+import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
+import com.nmlite.southbound.transport.netconf.NetconfSshTransport
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+/**
+ * `demo` 的端到端链路：传输层 → 解析器 → DeviceSnapshot → 插件执行 → 报告（§5.1）。
+ *
+ * ============================================================================
+ * ⚠️ 本文件分两层，**不要合并**——它们的证据强度不同：
+ *
+ *  1) [DemoPipelineTest]：用**脚本化 fake transport** 跑同一条链路。
+ *     它与真实传输层的差别只在"字节从哪来"，链路本身（三次取数、解析、组装快照、
+ *     调插件、汇总报告）完全相同。故它在今天就能给出**可复现**的证据，
+ *     不依赖 mock-device / SSH 传输是否落地。
+ *
+ *  2) [DemoMockDeviceTest]：mock 设备 + 真实 [NetconfSshTransport]。
+ *     这两个接缝当前是 `TODO()` 体，它用 `assumeTrue` 跳过（不是红），
+ *     落地后自动开始真正执行——**避免"长期红"让真问题被淹没**。
+ *
+ * ⚠️ 样本 XML 本身也要被断言：一份"看起来像"的样本如果解析器不认，
+ *    demo 会以"组件 0"安静地跑完，那种失败比崩溃更难发现（见 [SamplesTest]）。
+ * ============================================================================
+ */
+class DemoPipelineTest {
+
+    private val device = DeviceRef("oxc-demo")
+
+    @Test
+    @DisplayName("★ 链路走通：三次取数 → 解析 → 快照 → 报告，阶段顺序与数据都对得上")
+    fun `链路段落与数据`() = runBlocking {
+        val samples = SampleSet.fromClasspath()
+        val transport = ScriptedTransport(
+            mapOf(
+                "get-components" to samples.getComponentsReply,
+                "get-cross-links" to samples.getCrossLinksReply,
+                "get-alarms" to samples.getAlarmsReply,
+            ),
+        )
+
+        val report = DemoPipeline.run(device, transport, samples = samples)
+
+        // ★ 阶段顺序：证明链路真的按"传输→解析→快照"走过，而不是只打印了一个数字
+        assertEquals(
+            listOf(
+                DemoPipeline.Stage.TRANSPORT,
+                DemoPipeline.Stage.PARSE_COMPONENTS,
+                DemoPipeline.Stage.PARSE_CROSS,
+                DemoPipeline.Stage.PARSE_ALARMS,
+                DemoPipeline.Stage.SNAPSHOT,
+            ),
+            report.stages,
+        )
+        // ★ 三次取数：§2 表头只写了 components 那一次，实际巡检需要 3 次（审计 C-19）
+        assertEquals(
+            listOf("get-components", "get-cross-links", "get-alarms"),
+            transport.sent.map { it.label },
+        )
+
+        // ★ 解析结果：样本里刻意放了 3 个组件（板卡 + 业务口 + 纯接收口）
+        assertEquals(3, report.components.size)
+        assertEquals(1, report.boardCount, "OCS-1-1 是板卡（无 optical-port）")
+        assertEquals(2, report.portCount, "两个带 optical-port 的端口")
+        assertEquals(1, report.crossLinks.size, "样本里有一条 TWO_WAY 交叉")
+        assertEquals(0, report.alarms.size, "样本按 §4.3 的真机形态：当前告警为空")
+        assertTrue(
+            report.missingPaths.isNotEmpty(),
+            "PORT-1-1-SR1 没有 output-power ⇒ 必须产生 missingPaths（§13.4：该叶本次未返回）",
+        )
+        // 报告是可读的，且**明确说明**为什么不跑检查项（引擎属 P3）
+        val text = report.render()
+        assertTrue(text.contains("oxc-demo"), text)
+        assertTrue(text.contains("组件") && text.contains("交叉"), text)
+        assertTrue(text.contains("不执行检查项") && text.contains("检查引擎"), text)
+        assertTrue(text.contains("全程无真机"), text)
+        println(text)
+    }
+
+    @Test
+    @DisplayName("传输层失败向上抛（不吞）：链路失败必须看得见，不能报成『组件 0』")
+    fun `传输层失败必须暴露`() = runBlocking {
+        val samples = SampleSet.fromClasspath()
+        val transport = ScriptedTransport(mapOf("get-components" to "<rpc-reply><data/></rpc-reply>"))
+        val e = runCatching { DemoPipeline.run(device, transport, samples = samples) }.exceptionOrNull()
+        assertTrue(e != null, "缺 components 根时解析器应当抛（§13.2：静默空表会被误读成『设备无端口』）")
+        assertTrue(e!!.message!!.contains("components"), "错误消息要指出缺的是什么：${e.message}")
+    }
+
+}
+
+/** mock 设备 + 真实传输层（依赖落地后自动开始执行）。 */
+class DemoMockDeviceTest {
+
+    @Test
+    @DisplayName("demo 全链路：进程内 mock 设备 + 真实 NetconfSshTransport（依赖未落地则跳过）")
+    fun `mock 设备端到端`() = runBlocking {
+        val samples = SampleSet.fromClasspath()
+        val handle = try {
+            startMockDevice(
+                MockDeviceConfig(
+                    port = 0,
+                    responses = DemoCommand.sampleScript(samples),
+                    defaultResponse = samples.getComponentsReply,
+                ),
+            )
+        } catch (e: NotImplementedError) {
+            assumeTrue(false, "mock-device 尚未落地（TODO 体）：${e.message}")
+            return@runBlocking
+        }
+
+        handle.use { dev ->
+            val transport = try {
+                NetconfSshTransport(
+                    NetconfConnectConfig(
+                        host = dev.host,
+                        port = dev.port,
+                        username = dev.username,
+                        password = dev.password,
+                    ),
+                )
+            } catch (e: NotImplementedError) {
+                assumeTrue(false, "真实传输层尚未落地（TODO 体）：${e.message}")
+                return@runBlocking
+            }
+
+            transport.use { t ->
+                val report = DemoPipeline.run(DeviceRef(dev.host), t, samples = samples)
+                assertEquals(3, report.components.size, "mock 设备应当返回样本里的 3 个组件\n${report.render()}")
+                assertEquals(1, report.crossLinks.size)
+                assertTrue(dev.receivedRpcs.isNotEmpty(), "客户端确实发出了 RPC（真实字节，可核对形态）")
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("demo 命令在依赖未落地时给出可读原因与专用退出码（不是抛栈），且 §1 证据照常打印")
+    fun `依赖缺失时的退出码`() = runBlocking {
+        val implemented = runCatching { startMockDevice(MockDeviceConfig()).also { it.close() } }.isSuccess
+        val lines = ArrayList<String>()
+        val tmp = java.nio.file.Files.createTempDirectory("nmlite-demo-exit")
+        val config = AppConfigLoader.load(
+            propertiesText = "nmlite.plugins.dir=$tmp",
+        )
+        val runtime = AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, discoverPlugins = false))
+        val code = try {
+            DemoCommand.run(config, runtime, out = { lines += it })
+        } finally {
+            runtime.close()
+        }
+        // ★ §1（插件证据，不需要设备/引擎）必须在两种情况下都打印
+        assertTrue(lines.any { it.contains("§1 插件热插拔证据") }, lines.toString())
+        if (implemented) {
+            assertEquals(0, code, "依赖已落地时 demo 应当成功：$lines")
+        } else {
+            assertEquals(DemoCommand.EXIT_DEPENDENCY_MISSING, code)
+            assertTrue(lines.any { it.contains("尚未落地") || it.contains("依赖") }, lines.toString())
+        }
+    }
+}
+
+// ==========================================================================
+// 替身
+// ==========================================================================
+
+/** 脚本化传输层：按 RPC 的 label 返回预设 XML，并记录"发了什么"。 */
+private class ScriptedTransport(private val replies: Map<String, String>) : NetconfTransport {
+
+    val sent = ArrayList<Rpc>()
+
+    override val protocol: String = "scripted"
+
+    override suspend fun rpc(request: Rpc): Reply {
+        sent += request
+        val xml = replies[request.label]
+            ?: error("本替身没有为 label=${request.label} 准备回复（测试脚本错误，不是被测代码的问题）")
+        return Reply(xml)
+    }
+
+    override fun close() = Unit
+}
