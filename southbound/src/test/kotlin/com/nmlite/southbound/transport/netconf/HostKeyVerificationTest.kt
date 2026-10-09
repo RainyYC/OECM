@@ -205,16 +205,35 @@ class HostKeyVerificationTest {
         // ⚠️⚠️ 这条钉的是一个很隐蔽的失效模式：若把"读失败"当成"没有记录"，
         //    TOFU 会把读不到的信任库**当成首次纳管**——攻击者只要让文件不可读
         //    （改权限/挂载变化/备份还原出错），就能让它接受任意密钥。
-        //    这里刻意造"不可读但**可写**"的文件（模式 0200）：落盘不会失败，
-        //    因此拒绝只能来自"读失败必须 fail-closed"这一条规则。
+        //    这里刻意造"不可读但**可写**"的文件（模式 0200=owner 只写）：落盘不会失败，
+        //    因此拒绝只能来自"读失败必须 fail-closed"这一条规则，别的路径都解释不了它。
         val store = tempDir().resolve("tofu_unreadable")
         Files.createFile(store)
-        runCatching { Files.setPosixFilePermissions(store, PosixFilePermissions.fromString("w-------")) }
+        // ⚠️⚠️ 【不要用 runCatching 吞掉这一步】
+        //    第一版的写法是 `runCatching { setPosixFilePermissions("w-------") }`——
+        //    那个字符串只有 8 位（合法形态是 9 位 `rwxrwxrwx`），于是 setPosixFilePermissions
+        //    抛 IllegalArgumentException 被**静默吞掉**，文件仍是可读的，用例随即
+        //    `if (Files.isReadable) return` 提前返回 → 一条**永远不跑任何断言**的测试。
+        //    变异验证（把"读失败"改成"当成没有记录"）因此存活——这条空洞是那样被发现的。
+        //    现在：权限设不上就明确失败；设上了但读得到（以 root 运行）就明确**跳过**。
+        val posixSupported = java.nio.file.FileSystems.getDefault()
+            .supportedFileAttributeViews().contains("posix")
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            posixSupported,
+            "文件系统不支持 POSIX 权限位，构造不出「不可读的信任库」——本用例无法验证",
+        )
+        Files.setPosixFilePermissions(
+            store,
+            // ⚠️ 必须用 EnumSet 表达"只写"：`PosixFilePermissions.fromString("w--------")`
+            //    会抛 IllegalArgumentException（该 API 要求每个三元组形如 [r-][w-][x-]，
+            //    首字符只能是 'r' 或 '-'）。踩过一次，症状见下方注释。
+            java.util.EnumSet.of(java.nio.file.attribute.PosixFilePermission.OWNER_WRITE),
+        )
+        org.junit.jupiter.api.Assumptions.assumeFalse(
+            Files.isReadable(store),
+            "以 root 运行时权限位不生效，本用例无法验证（明确跳过，而不是给假绿灯）",
+        )
 
-        if (Files.isReadable(store)) {
-            // 以 root 运行读权限位无效，用例前提不成立——直接返回而不是给假绿灯（此时无断言可做）。
-            return
-        }
         val (v, warnings) = verifierFor(HostKeyPolicy.TrustOnFirstUse(store))
         assertFalse(
             v.verifyServerKey(null, null, realPublicKey),
