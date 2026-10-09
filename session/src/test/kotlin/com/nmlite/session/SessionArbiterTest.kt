@@ -140,6 +140,12 @@ class SessionArbiterTest {
         val a = dev("OXC-A")
         val n = 8
 
+        // ⚠️ 先做一次调用把会话建起来，再并发提交 N 个。
+        //    否则 N 个并发请求会各自建链（首次调用时 session 尚为 null），
+        //    每个会话只处理一次调用 —— 那就永远测不出"同一会话被并发使用"，
+        //    串行断言会因为"每个会话只有一次调用"而假通过。
+        arbiter.rpc(a, rpc("warmup"))
+
         val results = coroutineScope {
             (1..n).map { i -> async(Dispatchers.IO) { arbiter.rpc(a, rpc("call-$i")) } }.awaitAll()
         }
@@ -156,7 +162,8 @@ class SessionArbiterTest {
         assertEquals(1, session.peakInFlight.get(), "会话内同设备在飞峰值必须为 1")
         assertEquals(1L, arbiter.peakInFlight(a), "仲裁器观测的同设备在飞峰值必须为 1")
         assertEquals(0L, arbiter.serializationViolations)
-        assertEquals(n, session.calls.size)
+        assertEquals(n + 1, session.calls.size, "热身 + N 次调用都必须落在同一会话上")
+        assertEquals(1, factory.openCountOf(a), "并发提交期间也不得额外建链")
         assertEquals(n, results.map { it.call.messageId }.distinct().size, "message-id 必须唯一")
 
         arbiter.close()
@@ -177,13 +184,17 @@ class SessionArbiterTest {
         val a = dev("OXC-A")
         val n = 8
 
+        // ⚠️ 同样先热身：必须先有一条会话，且 N 个请求应当复用它。
+        //    否则并发请求各建一条各跑一次，"重叠"永远不可能出现
+        //    —— 那样的变异验证会因为构造问题而假红，等于什么都没验证。
+        broken.rpc(a, rpc("warmup"))
+
         coroutineScope {
             (1..n).map { i -> async(Dispatchers.IO) { broken.rpc(a, rpc("call-$i")) } }.awaitAll()
         }
 
-        // ⚠️ 退化模式下【允许多条会话】：acquire 不再受设备锁保护，
-        //    并发进入时会各自建链。这本身就是"锁没了"的证据之一。
-        //    故这里必须跨全部会话聚合，而不能断言只有一条会话。
+        // 退化模式下 acquire 失去设备锁保护，并发进入时可能各建一条会话，
+        // 故跨全部会话聚合统计重叠。
         val sessions = factory.all()
         val overlapped = sessions.filter { it.hasOverlappingCalls() }
         val peakAny = sessions.maxOf { it.peakInFlight.get() }

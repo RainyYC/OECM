@@ -171,6 +171,18 @@ internal class ManagedExecutorImpl(
         Thread(r, "managed-$pluginId-$name").apply { isDaemon = true }
     }
 
+    init {
+        // ⚠️ 执行器必须【自己登记】到记账表。
+        //    漏掉这一步的后果很隐蔽：reclaimAll 遍历该插件名下的资源时看不到它，
+        //    于是插件卸载后线程池仍在运行 —— 正是 §6.3 说的"真正泄漏的是线程"。
+        //    而这个遗漏【不会报错】：它只是让回收少收一个资源，
+        //    表现为"reload 几次后线程数只增不减"。
+        //    登记失败（插件已被回收）时立即自行关闭，不留下无人认领的线程。
+        if (!registry.register(pluginId, this)) {
+            pool.shutdownNow()
+        }
+    }
+
     /** 本执行器上已提交的任务数量（测试断言用）。 */
     val submitted: Long get() = submittedCount.get()
 
