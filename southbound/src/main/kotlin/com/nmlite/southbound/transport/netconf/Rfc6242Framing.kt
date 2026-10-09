@@ -214,89 +214,110 @@ class ChunkedFramingDecoder(
         end = live
     }
 
+    /**
+     * 把状态机推到"当前输入已不足以继续"为止。
+     *
+     * ⚠️⚠️ 【为什么是"有进展才继续"，而不是 `while (true) + 各状态自己 return`】
+     *    后者有一个致命的失效模式：**只要有一个状态在"输入不足"时忘了 return，
+     *    外层 `while (true)` 就会空转——进程挂死、没有任何输出**。
+     *    这不是假设：本实现最初就是这样，一次喂 1 字节的用例让整个测试 JVM 挂住，
+     *    构建既不失败也不结束（表现为 CI 超时），排查成本极高。
+     *
+     *    改成"每步返回是否推进"后，**在结构上不可能死循环**：
+     *    任何状态一旦没有可消费的字节就返回 false，循环立即结束。
+     *    于是同类缺陷的表现从"挂死"变成"消息解不出来"——而那是**会变红**的断言。
+     */
     private fun drain() {
-        while (true) {
-            when (state) {
-                State.EXPECT_LF_OR_HASH -> {
-                    if (start >= end) return
-                    val b = buf[start]
-                    when (b) {
-                        // 块之间的 LF 是被消费掉的（块头自身以 LF 开头）
-                        0x0A.toByte() -> start++
-                        0x23.toByte() -> { start++; state = State.SIZE_OR_END }
-                        else -> fail("块头应以 LF '#' 开始，实际首字节 0x${hex(b)}")
-                    }
-                }
+        while (step()) {
+            // 循环直到某一步没有推进（没有任何可消费的输入）
+        }
+    }
 
-                State.SIZE_OR_END -> {
-                    if (start >= end) return
-                    val b = buf[start]
-                    when {
-                        0x23.toByte() == b -> { start++; state = State.END_EXPECT_LF }
-                        b in 0x30..0x39 -> { digits.setLength(0); digits.append(b.toInt().toChar()); start++; state = State.SIZE_DIGITS }
-                        else -> fail("块大小应为十进制数字或 '#'（结束标记），实际 0x${hex(b)}")
-                    }
+    /**
+     * 推进一步状态机。
+     *
+     * @return true = 消费了字节或改变了状态（还有可能继续推进）；false = 输入不足，等下一次 feed
+     */
+    private fun step(): Boolean {
+        when (state) {
+            State.EXPECT_LF_OR_HASH -> {
+                if (start >= end) return false
+                val b = buf[start]
+                when (b) {
+                    // 块之间的 LF 是被消费掉的（块头自身以 LF 开头）
+                    0x0A.toByte() -> start++
+                    0x23.toByte() -> { start++; state = State.SIZE_OR_END }
+                    else -> fail("块头应以 LF '#' 开始，实际首字节 0x${hex(b)}")
                 }
+                return true
+            }
 
-                State.SIZE_DIGITS -> {
-                    // ⚠️⚠️ 【缓冲已空时必须立刻返回，否则空转成死循环】
-                    //    digits 是**跨 feed 保留**的，"数字只读到一半"是正常状态而非错误。
-                    //    少了这个 return，外层 while(true) 就会在
-                    //    "状态仍是 SIZE_DIGITS、缓冲已空"之间无限打转——测试进程挂死、
-                    //    没有任何输出（真踩过：一次喂 1 字节的用例暴露了它；
-                    //    一次喂整条报文则永远看不出来）。
-                    if (start >= end) return
-                    // 逐字节推进，遇到 LF 才算块头结束——未读到 LF 时**必须保留** digits，
-                    // 因为下一次 feed 会接着补上剩下的数字（"半块头"用例）。
-                    while (start < end) {
-                        val b = buf[start]
-                        if (b == 0x0A.toByte()) {
-                            start++
-                            val size = digits.toString().toIntOrNull()
-                                ?: fail("块大小不是合法十进制数：'${digits}'")
-                            if (size > maxChunkBytes) {
-                                fail("块大小 $size 超过上限 $maxChunkBytes（对端异常或非 framing 数据）")
-                            }
-                            digits.setLength(0)
-                            if (size == 0) {
-                                // 空块：合法的 chunk-data 长度 0。消息内容不变，继续等下一块。
-                                state = State.EXPECT_LF_OR_HASH
-                            } else {
-                                chunkRemaining = size
-                                state = State.BODY
-                            }
-                            break
-                        }
-                        if (b !in 0x30..0x39) fail("块大小里出现非数字字节 0x${hex(b)}")
-                        digits.append(b.toInt().toChar())
+            State.SIZE_OR_END -> {
+                if (start >= end) return false
+                val b = buf[start]
+                when {
+                    0x23.toByte() == b -> { start++; state = State.END_EXPECT_LF }
+                    b in 0x30..0x39 -> {
+                        digits.setLength(0); digits.append(b.toInt().toChar())
+                        start++; state = State.SIZE_DIGITS
+                    }
+                    else -> fail("块大小应为十进制数字或 '#'（结束标记），实际 0x${hex(b)}")
+                }
+                return true
+            }
+
+            State.SIZE_DIGITS -> {
+                // digits 是**跨 feed 保留**的："数字只读到一半"是正常状态而非错误。
+                if (start >= end) return false
+                while (start < end) {
+                    val b = buf[start]
+                    if (b == 0x0A.toByte()) {
                         start++
+                        val size = digits.toString().toIntOrNull()
+                            ?: fail("块大小不是合法十进制数：'${digits}'")
+                        if (size > maxChunkBytes) {
+                            fail("块大小 $size 超过上限 $maxChunkBytes（对端异常或非 framing 数据）")
+                        }
+                        digits.setLength(0)
+                        if (size == 0) {
+                            // 空块：合法的 chunk-data 长度 0。消息内容不变，继续等下一块。
+                            state = State.EXPECT_LF_OR_HASH
+                        } else {
+                            chunkRemaining = size
+                            state = State.BODY
+                        }
+                        return true
                     }
-                    // 数字过长（远超 Int）在 toIntOrNull 处报错，不会无限增长。
-                    if (state == State.SIZE_DIGITS && digits.length > 12) {
-                        fail("块大小数字过长：'$digits'")
-                    }
-                }
-
-                State.BODY -> {
-                    val avail = end - start
-                    if (avail <= 0) return
-                    val take = minOf(avail, chunkRemaining)
-                    message.write(buf, start, take)
-                    start += take
-                    chunkRemaining -= take
-                    if (chunkRemaining == 0) state = State.EXPECT_LF_OR_HASH
-                }
-
-                State.END_EXPECT_LF -> {
-                    if (start >= end) return
-                    if (buf[start] != 0x0A.toByte()) {
-                        fail("结束标记 '##' 之后应为 LF，实际 0x${hex(buf[start])}")
-                    }
+                    if (b !in 0x30..0x39) fail("块大小里出现非数字字节 0x${hex(b)}")
+                    digits.append(b.toInt().toChar())
                     start++
-                    completed.add(message.toByteArray())
-                    message = ByteArrayOutputStream()
-                    state = State.EXPECT_LF_OR_HASH
                 }
+                // 数字过长（远超 Int）在 toIntOrNull 处报错，不会无限增长。
+                if (digits.length > 12) fail("块大小数字过长：'$digits'")
+                return true
+            }
+
+            State.BODY -> {
+                val avail = end - start
+                if (avail <= 0) return false
+                val take = minOf(avail, chunkRemaining)
+                message.write(buf, start, take)
+                start += take
+                chunkRemaining -= take
+                if (chunkRemaining == 0) state = State.EXPECT_LF_OR_HASH
+                return true
+            }
+
+            State.END_EXPECT_LF -> {
+                if (start >= end) return false
+                if (buf[start] != 0x0A.toByte()) {
+                    fail("结束标记 '##' 之后应为 LF，实际 0x${hex(buf[start])}")
+                }
+                start++
+                completed.add(message.toByteArray())
+                message = ByteArrayOutputStream()
+                state = State.EXPECT_LF_OR_HASH
+                return true
             }
         }
     }
