@@ -177,16 +177,55 @@ class PluginLoaderTest : LoaderTestBase() {
         assertEquals(listOf<String>(), h.loader.discoverAndStart())
         assertEquals(PluginState.BLOCKED, h.loader.status("fake-consumer")?.state)
 
+        // ⚠️ 【夹具纪律：fakePlugin 只把 jar 写进目录，**不通知加载器**】
+        //    "装入"必须显式调 install——WatchService 的真实路径也是
+        //    handlePresent → install → reconcile（见 PluginsDirectoryWatcher）。
+        //    漏掉这一步，被测的就成了"加载器会不会自己扫目录"，而不是"BLOCKED 能否自愈"。
+        val providerJar = h.fakePlugin(providerSpec())
+        h.loader.install(providerJar)
+
         // 后装入提供方 → reconcile 应把消费方推进到 STARTED
-        h.fakePlugin(providerSpec())
         val started = h.loader.reconcile()
 
-        // ⚠️ 变异 → 红：让 reconcileLocked 不做 while 循环（只跑一轮）。
-        //    一轮里 consumer 已被标 BLOCKED 且不在 plan.order 里，
-        //    于是它永远停在 BLOCKED —— 本断言失败。
-        assertEquals(listOf("fake-consumer"), started, "被阻塞的消费方应在依赖具备后自愈")
+        // ⚠️ 变异 → 红：把 plan 的 order 换成"按 id 字典序"（或让 consumer 的 requires
+        //    一律判缺）。那时 consumer 排在 provider 之前被尝试启动、当场 BLOCKED，
+        //    started 只剩 provider —— 本断言失败。
+        assertEquals(listOf("fake-provider", "fake-consumer"), started,
+            "被阻塞的消费方应在依赖具备后自愈（提供方在前：同一轮内的拓扑序）")
         assertEquals(PluginState.STARTED, h.loader.status("fake-consumer")?.state)
         // 且原因被清掉（它已经不是 BLOCKED 了）
+        assertNull(h.loader.status("fake-consumer")?.reason)
+
+        // 再调和一次不得重复启动。
+        // ⚠️ 变异 → 红：去掉 tryStartLocked 开头 state==STARTED 的短路（"反正幂等"）。
+        //    那时已 STARTED 的插件会被再次启动：onLoad/onStart 被重复调用、
+        //    能力被重复注册，本断言失败。
+        assertEquals(listOf<String>(), h.loader.reconcile(), "STARTED 的插件不得被再次启动")
+    }
+
+    @Test
+    fun `提供方先启动时，后装入的消费方也能启动——规划必须知道已启动的提供方`() {
+        val h = harness()
+        h.fakePlugin(providerSpec())
+        assertEquals(listOf("fake-provider"), h.loader.discoverAndStart())
+
+        // 消费方**后装入**：此时提供方已 STARTED，故它**不在候选集里**
+        // （reconcile 的候选只有 DISCOVERED/BLOCKED）——"谁在提供这个能力"
+        // 只存在于能力注册表里，不在候选节点里。
+        val consumerJar = h.fakePlugin(consumerSpec())
+        h.loader.install(consumerJar)
+
+        val started = h.loader.reconcile()
+
+        // ⚠️⚠️ 变异 → 红：让 reconcileLocked 只把候选集交给 DependencyPlanner.plan
+        //    （即不传 startedProviders）。那时规划器按候选集算"无插件提供能力
+        //    cross-management@1.x"，消费方被标 BLOCKED 并**永远起不来**——
+        //    而它依赖的能力一直由一个正在跑的插件提供。
+        //    这是"提供方先起、后投放的插件永远装不上"的真实故障，
+        //    且原因文本还是误导性的"无插件提供能力"（见下一条用例对措辞的断言）。
+        assertEquals(listOf("fake-consumer"), started, "已启动的提供方必须参与依赖规划")
+        assertEquals(PluginState.STARTED, h.loader.status("fake-consumer")?.state,
+            "提供方正在服务，消费方不得被判成 BLOCKED")
         assertNull(h.loader.status("fake-consumer")?.reason)
     }
 
@@ -204,8 +243,15 @@ class PluginLoaderTest : LoaderTestBase() {
         //    §6.2：主版本变更意味着不兼容变更，消费方【必须】重新评审。
         assertEquals(PluginState.BLOCKED, status.state)
         val reason = status.reason ?: error("BLOCKED 必须带原因")
+        // ⚠️⚠️ 「无人提供」与「有提供方但版本不满足」必须分开措辞：
+        //    前者运维要去找/装插件，后者要升级或返工。
         assertTrue(reason.contains("1.0.0"), "原因必须给出提供方实际版本：$reason")
         assertTrue(reason.contains("2"), "原因必须给出需求的主版本：$reason")
+        // ⚠️ 变异 → 红：让 DependencyPlanner 在这一支只写"无插件提供能力 X"
+        //    （即不区分"无人提供"与"版本不满足"）。那时原因里没有提供方 id，
+        //    运维会被引导去找一个**根本不缺**的插件——本断言失败。
+        assertTrue(reason.contains("fake-provider"),
+            "有提供方时原因必须点名是它、并给出它的版本，而不是含糊地说“无人提供”：$reason")
     }
 
     @Test
@@ -308,6 +354,13 @@ class PluginLoaderTest : LoaderTestBase() {
         val broken = h.loader.status("broken-one")!!
         assertEquals(PluginState.DISABLED, broken.state)
         assertNotNull(broken.reason)
+        // ⚠️ 原因必须落在"类加载失败"这一类上，而不是"描述符/清单非法"——
+        //    否则运维会去改一个没错的清单文件。
+        //    （夹具侧的关键：坏 jar 必须是**编译得过、打包时缺类**的 jar，
+        //      而不是引用一个编译期不存在的类——后者 javac 直接报 cannot find symbol，
+        //      夹具在编译期就炸，这条契约永远没有证据。）
+        assertTrue(broken.reason!!.contains("类加载"),
+            "原因必须说明是类加载失败：${broken.reason}")
     }
 
     @Test
@@ -386,13 +439,28 @@ class PluginLoaderTest : LoaderTestBase() {
         val other = h.buildOnly(simpleSpec(id = "dup"))
         val target = h.pluginsDir.resolve("dup-copy.jar")
         Files.copy(other, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        h.loader.install(target)
+        val outcome = h.loader.install(target)
 
         // ⚠️ 变异 → 红：去掉 installLocked 里"不同 jar 同 id 则拒绝"的分支。
         //    那样后来的会顶替先来的（plugin-api 的 PluginDescriptor 注释明说
         //    "应当报错而不是让后者静默覆盖前者"）。
+        assertFalse(outcome.succeeded, "不同 jar 抢同一 id 必须被拒（不得静默覆盖）：$outcome")
+        assertTrue(outcome.status.reason!!.contains("dup"), "拒绝原因必须点名冲突的 id：${outcome.status.reason}")
+
+        // ⚠️⚠️ 这一条是本用例真正的价值：**被拒的那个 jar 不得把在册记录顶掉**。
+        //    曾经的写法是把新 jar 也写进 records[id]（DISABLED），于是**正在跑的**
+        //    那个插件从在册表里消失：状态变成新 jar 的 DISABLED、instance 丢失，
+        //    它既查不到也停不掉、卸不掉，ClassLoader 与线程再没有任何路径能回收。
+        //    在测试里的症状就是下面那次 snapshot 直接 NPE（instance 为 null）。
+        //    ⚠️ 变异 → 红：让 recordDisabled 无条件 `records[id] = rec`
+        //    （即去掉 PluginLoader.recordDisabled 里的"同 id 不同路径"守卫）。
+        assertEquals(PluginState.STARTED, h.loader.status("dup")?.state,
+            "被拒的安装不得把在册的先来者改成 DISABLED")
+
         val second = FakePlugins.snapshot(h.loader, "dup")!!
         assertTrue(first.plugin() === second.plugin(), "先来的插件不得被顶掉")
+        assertTrue(h.loader.unload("dup").succeeded,
+            "先来的插件必须仍可被卸载——在册引用没丢")
     }
 
     // ========================================================================
@@ -672,11 +740,36 @@ class PluginLoaderTest : LoaderTestBase() {
         h.loader.discoverAndStart()
         val snapOne = FakePlugins.snapshot(h.loader, "one")!!
 
+        // ⚠️⚠️ 【为什么探针换成"核心侧对象句柄"，而不是问插件自己】
+        //    shutdown 关闭插件自己的 URLClassLoader，之后**不能再调插件类的方法**：
+        //    `submissionRejected()` 的方法体里 new 的匿名 Runnable（PluginClass$2）
+        //    属于插件的 ClassLoader，若此前从未被加载过，这次调用会现场去加载它 →
+        //    NoClassDefFoundError（这正是本用例先前失败的原因）。
+        //    而这里拿到的是**核心侧**的受管执行器（接口在 plugin-api、实现在 plugin-loader），
+        //    它的类与插件 ClassLoader 的关闭无关，故"提交被拒绝"仍可观测。
+        //    这顺带印证 §6.3 的一条设计事实：插件卸载后核心无法再内省它，
+        //    "资源是否被回收"的断言只能落在核心侧。
+        val executor = snapOne.managedExecutor()
+        assertTrue(submitsSuccessfully(executor), "前提：shutdown 前执行器应可用")
+
         h.loader.shutdown()
 
         assertEquals(0, h.loader.totalManagedResources())
-        assertTrue(snapOne.callBoolean("submissionRejected"))
+        assertFalse(submitsSuccessfully(executor), "受管执行器必须已被核心关闭（提交应被拒）")
         assertEquals(0, h.loader.registry.size(), "能力登记也必须清空")
+        assertEquals(emptyList<String>(), h.loader.loadedIds(), "shutdown 后不得还有在册插件")
+
+        // ⚠️ 变异 → 红：让 shutdown 只删 records / 清 registry 而**不**调
+        //    resourceTable.releaseEverything()（"在册的都删了，资源自然也没了"）。
+        //    那时 totalManagedResources() 非 0、执行器仍可提交 —— 本用例失败。
+    }
+
+    /** 该受管执行器此刻还能否成功提交任务（提交被拒 = 已被核心回收）。 */
+    private fun submitsSuccessfully(executor: com.nmlite.plugin.ManagedExecutor): Boolean = try {
+        executor.submit(Runnable { })
+        true
+    } catch (_: RuntimeException) {
+        false
     }
 
     // ========================================================================
