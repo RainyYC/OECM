@@ -3,6 +3,8 @@ package com.nmlite.app
 import com.nmlite.plugin.PluginState
 import com.nmlite.plugin.PluginStatus
 import com.nmlite.plugin.loader.CapabilityRegistration
+import com.nmlite.host.audit.PluginSubjects
+import com.nmlite.host.audit.Subject
 import com.nmlite.plugin.Capability
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -118,17 +120,33 @@ class PluginEvidenceTest {
             val actions = runtime.audit.snapshot().map { it.action }
             assertTrue(actions.contains("check-item.start"), "缺少启动审计：$actions")
 
-            // ★ 证据 4：插件身份可追溯（loader 写死 `subject.plugin`，插件不可伪造）
-            val startRecord = runtime.audit.snapshot().first { it.action == "check-item.start" }
+            // ★ 证据 4（t10 的验收点，app 侧）：审计的**主体字段**就是那个插件
+            val records = runtime.audit.snapshot()
+            val startRecord = records.first { it.action == "check-item.start" }
+            assertEquals(
+                Subject.Plugin("plugin-checkitem"),
+                startRecord.actor.subject,
+                "who 必须是插件主体本身，而不是 system:core（那正是 t10 修的缺陷形态）",
+            )
             assertEquals(
                 "plugin-checkitem",
                 startRecord.detail["subject.plugin"],
-                "插件身份不得在审计里丢失（§9.1 的 who）",
+                "detail 里的身份仍然保留（它是核心写死、插件不可伪造的那把锁）",
             )
-            // ⚠️ 已知跨模块缺口（已上报，不在此擅自"翻译"）：记录的主体字段仍是 system:core，
-            //    因为 host 的 Subject.Plugin 要求 jobId **必填**，而 loader 的保留键策略
-            //    （subject. 前缀一律剔除）让插件无法提供 subject.jobId。
-            //    故身份目前只能从 detail 追溯。修法需要 loader/host 两侧的决定，不是 app 能定的。
+            // ★ 按主体查得到（§9.1 的 who 要能用于查询，而不是只能翻 detail）。
+            //   ⚠️ 此时只要求"启动"那条：停止审计要等 close()（见本用例末尾）。
+            val byPlugin = PluginSubjects.recordsOf(records, "plugin-checkitem")
+            assertTrue(
+                byPlugin.map { it.action }.contains("check-item.start"),
+                "按插件主体应查到启动记录：${byPlugin.map { it.action }}",
+            )
+            assertTrue(byPlugin.all { it.actor.subject is Subject.Plugin }, "按主体查到的记录主体必须都是插件")
+            // ★ 反向对照：核心自己的事件**不得**被误标成插件主体
+            assertEquals(
+                Subject.System("app-start"),
+                records.first { it.action == "app.start" }.actor.subject,
+                "非插件事件必须保持核心自己的主体（反解不出来时不得退化成占位主体）",
+            )
 
             // ★ 证据 5（P2 演示目标的可读形态）：证据对象与渲染
             val evidence = PluginEvidence.collect(runtime.loader, runtime.audit, jar.toString())
@@ -140,8 +158,18 @@ class PluginEvidenceTest {
         }
 
         // ★ 证据 6：卸载时序（§6.3）—— 停插件 + 回收全部受管资源
-        val actions = runtime.audit.snapshot().map { it.action }
-        assertTrue(actions.contains("check-item.stop"), "卸载时应落停止审计：$actions")
+        val finalRecords = runtime.audit.snapshot()
+        assertTrue(finalRecords.map { it.action }.contains("check-item.stop"), "卸载时应落停止审计")
+        // ★ 停止审计的**主体**同样必须是插件（否则"这条停止是谁做的"又只能靠 detail）
+        assertEquals(
+            Subject.Plugin("plugin-checkitem"),
+            finalRecords.first { it.action == "check-item.stop" }.actor.subject,
+        )
+        assertTrue(
+            PluginSubjects.recordsOf(finalRecords, "plugin-checkitem").map { it.action }
+                .containsAll(listOf("check-item.start", "check-item.stop")),
+            "按插件主体应查得到它的启停两条记录",
+        )
         assertEquals(0, runtime.loader.totalManagedResources(), "卸载后受管资源必须归零")
     }
 

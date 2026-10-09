@@ -24,9 +24,12 @@ package com.nmlite.app
 
 import com.nmlite.host.audit.Actor
 import com.nmlite.host.audit.CoreAuditSink
+import com.nmlite.host.audit.PluginSubjects
 import com.nmlite.host.audit.Subject
 import com.nmlite.host.security.CredentialStore
 import com.nmlite.host.security.DeviceCredential
+import com.nmlite.plugin.AuditEvent
+import com.nmlite.plugin.AuditSink
 import com.nmlite.plugin.ManagedSession
 import com.nmlite.plugin.Reply
 import com.nmlite.plugin.Rpc
@@ -157,10 +160,12 @@ internal class CoreSessionProvider(private val sessions: ManagedSessionFactory) 
  * ⚠️ §9.1 的 who 三要素（主体 + 会话 id + message-id）在这里补齐：
  *    session 只产生"谁在什么会话下发过什么"，落盘与主体编码是 host 的事。
  *
- * ⚠️ 接缝缺口 #3：session 的 `WriteSubject.Plugin.jobId` 可空，
- *    而 host 的 `Subject.Plugin.jobId` **必填**（其 KDoc：只记 pluginId 无法回答"是哪个作业改的"）。
- *    这里**不伪造作业名**，而是降级为 `system:plugin-write:<pluginId>` 并把 pluginId
- *    放进 detail —— 保留"是哪个插件"的可追性，同时不编造一个不存在的作业。
+ * ⚠️ 【曾经的接缝缺口 #3 已消失】session 的 `WriteSubject.Plugin.jobId` 可空，
+ *    而 host 的 `Subject.Plugin.jobId` 曾经**必填** ⇒ 那时只能降级成
+ *    `system:plugin-write:<id>`（把插件伪装成系统主体）。
+ *    t10 已把 `jobId` 改为可空（null 明确表示"本次不隶属任何作业"），
+ *    故这里**直接**用 `Subject.Plugin(pluginId, jobId)`：
+ *    主体类型如实反映"是插件做的"，不伪造作业名，也不再把插件写成 System。
  */
 internal class AuditWriteSink(private val core: CoreAuditSink) : WriteAuditSink {
 
@@ -190,15 +195,42 @@ internal class AuditWriteSink(private val core: CoreAuditSink) : WriteAuditSink 
     private fun subjectOf(subject: WriteSubject): Subject = when (subject) {
         is WriteSubject.User -> Subject.User(subject.id)
         is WriteSubject.System -> Subject.System(subject.jobId)
-        is WriteSubject.Plugin -> {
-            // ⚠️ 取到局部变量再判空：jobId 是**跨模块**的公开属性，Kotlin 不做智能转换。
-            val jobId = subject.jobId
-            if (jobId != null) {
-                Subject.Plugin(subject.pluginId, jobId)
-            } else {
-                // 见类注释：降级，不伪造 jobId。
-                Subject.System("plugin-write:${subject.pluginId}")
-            }
+        // jobId 直接透传（可空）：null = "本次写不隶属任何作业"，这是**确定的事实**，
+        // 不是"不知道"。伪造一个作业名会让审计读者以为存在一个可追的作业。
+        is WriteSubject.Plugin -> Subject.Plugin(subject.pluginId, subject.jobId)
+    }
+}
+
+/**
+ * 审计出口的**主体化**转发：把插件事件的 detail 里的主体还原成 [Subject.Plugin]。
+ *
+ * ⚠️ 为什么需要它（这是 t10 那条缺陷的"消费侧"）：
+ *    加载器交给插件的是 ScopedAuditSink，它把插件身份写进
+ *    `detail[PluginAuditKeys.PLUGIN]`（核心写死，插件不可伪造）。
+ *    但 detail 只是**相关标签**——按主体查审计（§9.1 的 who）时看的是 `AuditRecord.actor.subject`。
+ *    若这里直接把事件转给 [CoreAuditSink]，落盘记录的 subject 会是核心自己的默认 Actor
+ *    （`system:core`），于是"这条审计是哪个插件做的"只能靠翻 detail —— 正是缺陷的形态。
+ *    故装配层必须做这一步还原（`PluginSubjects.fromDetail` 是 host 提供的唯一反解口）。
+ *
+ * ⚠️ 反解不出来时（非插件事件）**保持核心自己的主体**，不得退化成某个 "core" 占位主体。
+ */
+
+internal class SubjectAwareAuditSink(private val core: CoreAuditSink) : AuditSink {
+
+    override fun append(event: AuditEvent) {
+        val plugin = PluginSubjects.fromDetail(event.detail)
+        if (plugin == null) {
+            // 非插件事件（核心自己的事件）：用核心的默认主体，不做任何猜测。
+            core.append(event)
+            return
         }
+        // 会话 id / message-id：插件事件不经 API 通道，故两者都为 null
+        // （Actor 强制"同进同出"，这里天然满足）。
+        core.appendWithActor(
+            actor = Actor(subject = plugin),
+            action = event.action,
+            result = event.result,
+            detail = event.detail,
+        )
     }
 }

@@ -146,27 +146,39 @@ class DemoMockDeviceTest {
     }
 
     @Test
-    @DisplayName("demo 命令在依赖未落地时给出可读原因与专用退出码（不是抛栈），且 §1 证据照常打印")
-    fun `依赖缺失时的退出码`() = runBlocking {
-        val implemented = runCatching { startMockDevice(MockDeviceConfig()).also { it.close() } }.isSuccess
+    @DisplayName("依赖缺失的兜底分支（注入抛 NotImplementedError 的替身）⇒ 退出 3 且说明卡在哪一段")
+    fun `依赖缺失时的兜底分支`() = runBlocking {
         val lines = ArrayList<String>()
         val tmp = java.nio.file.Files.createTempDirectory("nmlite-demo-exit")
-        val config = AppConfigLoader.load(
-            propertiesText = "nmlite.plugins.dir=$tmp",
-        )
+        val config = AppConfigLoader.load(propertiesText = "nmlite.plugins.dir=$tmp")
         val runtime = AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, discoverPlugins = false))
-        val code = try {
-            DemoCommand.run(config, runtime, out = { lines += it })
+        try {
+            // ★ mock 设备起不来：说清"§2 未跑"，并指出 §1 证据不受影响
+            val codeDevice = DemoCommand.run(
+                config,
+                runtime,
+                out = { lines += it },
+                deviceFactory = { throw NotImplementedError("模拟：mock-device 仍是 TODO 体") },
+            )
+            assertEquals(DemoCommand.EXIT_DEPENDENCY_MISSING, codeDevice)
+            assertTrue(lines.any { it.contains("§1 插件热插拔证据") }, "§1 证据不依赖设备，必须照常打印：$lines")
+            assertTrue(lines.any { it.contains("§2 未跑") && it.contains("mock 设备依赖尚未落地") }, lines.toString())
+
+            // ★ mock 起来了但传输层没落地：单独一段诊断（不是抛栈）
+            lines.clear()
+            val codeTransport = DemoCommand.run(
+                config,
+                runtime,
+                out = { lines += it },
+                deviceFactory = { cfg ->
+                    com.nmlite.mockdevice.startMockDevice(cfg.copy(port = 0))
+                },
+                transportFactory = { throw NotImplementedError("模拟：传输层仍是 TODO 体") },
+            )
+            assertEquals(DemoCommand.EXIT_DEPENDENCY_MISSING, codeTransport)
+            assertTrue(lines.any { it.contains("真实传输层尚未落地") }, lines.toString())
         } finally {
             runtime.close()
-        }
-        // ★ §1（插件证据，不需要设备/引擎）必须在两种情况下都打印
-        assertTrue(lines.any { it.contains("§1 插件热插拔证据") }, lines.toString())
-        if (implemented) {
-            assertEquals(0, code, "依赖已落地时 demo 应当成功：$lines")
-        } else {
-            assertEquals(DemoCommand.EXIT_DEPENDENCY_MISSING, code)
-            assertTrue(lines.any { it.contains("尚未落地") || it.contains("依赖") }, lines.toString())
         }
     }
 }

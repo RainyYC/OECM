@@ -30,6 +30,7 @@ package com.nmlite.app
 
 import com.nmlite.host.audit.AuditLog
 import com.nmlite.mockdevice.MockDeviceConfig
+import com.nmlite.mockdevice.MockDeviceHandle
 import com.nmlite.mockdevice.startMockDevice
 import com.nmlite.plugin.PluginState
 import com.nmlite.plugin.PluginStatus
@@ -247,9 +248,16 @@ object DemoPipeline {
  * `demo` 命令。
  *
  * ⚠️ 两段的依赖不同，输出分开打印、结论分开说：
- *    §1 插件证据：不需要设备、不需要引擎 —— 今天就能跑通。
- *    §2 链路：需要 mock-device + 真实传输层（当前 `TODO()` 接缝）。
+ *    §1 插件证据：不需要设备、不需要引擎。
+ *    §2 链路：需要 mock-device + 真实传输层。
  *    退出码反映的是 §2（见 [EXIT_DEPENDENCY_MISSING]）；§1 的证据照常打印。
+ *
+ * ⚠️ [EXIT_DEPENDENCY_MISSING] 现在是什么状态：
+ *    mock-device 与 `NetconfSshTransport` 都已落地，故**正常环境下这条分支不可达**。
+ *    它保留为**诊断兜底**（将来新增的接缝若还是 `TODO()` 体，进程应当说清"卡在哪一段"
+ *    而不是抛栈），并且为了不让它变成"死代码断言"，两个依赖都做成了可注入参数
+ *    （[deviceFactory]/[transportFactory]）—— 测试可以显式注入一个抛
+ *    `NotImplementedError` 的替身来驱动它。
  */
 object DemoCommand {
 
@@ -261,6 +269,10 @@ object DemoCommand {
         runtime: AppRuntime,
         samples: SampleSet = SampleSet.fromClasspath(),
         out: (String) -> Unit = ::println,
+        /** 启动 mock 设备的入口（注入点：测试用它驱动"依赖未落地"的分支）。 */
+        deviceFactory: (MockDeviceConfig) -> MockDeviceHandle = ::startMockDevice,
+        /** 建真实传输层的入口（同上）。 */
+        transportFactory: (NetconfConnectConfig) -> NetconfTransport = ::NetconfSshTransport,
     ): Int {
         // ── §1 插件热插拔证据（P2 目标；不需要设备）──
         var installedJar: String? = null
@@ -290,7 +302,7 @@ object DemoCommand {
         // ── §2 设备无关链路（§5.1）──
         val demo = config.demo
         val handle = try {
-            startMockDevice(
+            deviceFactory(
                 MockDeviceConfig(
                     port = demo.port,
                     username = demo.username,
@@ -312,7 +324,7 @@ object DemoCommand {
         handle.use { dev ->
             val device = DeviceRef(dev.host)
             val transport = try {
-                NetconfSshTransport(
+                transportFactory(
                     NetconfConnectConfig(
                         host = dev.host,
                         port = dev.port,
