@@ -93,7 +93,31 @@ object AppMain {
                         is Command.Demo -> {
                             out(runtime.renderPlugins())
                             out("")
-                            runBlocking { DemoCommand.run(config, runtime, out = out) }
+                            try {
+                                runBlocking { DemoCommand.run(config, runtime, out = out) }
+                            } catch (e: NoClassDefFoundError) {
+                                // ⚠️⚠️ 为什么这个 catch 必须在【这里】而不是 DemoCommand 里：
+                                //
+                                //   生产分发包【排除了 mock-device】（见 app/build.gradle.kts），
+                                //   而 DemoCommand.run 的【默认参数值】引用了 ::startMockDevice。
+                                //   调用时不传该参数 ⇒ Kotlin 合成的 run$default 要构造默认值 ⇒
+                                //   加载引用 MockDeviceKt 的合成类 ⇒ 抛在这里。
+                                //
+                                //   **这一步发生在函数体执行之前**，所以 DemoCommand 自己的
+                                //   try（它只捕 NotImplementedError）根本来不及捕获。
+                                //
+                                // ⚠️ 只兜"缺 mock 设备"这一种：其它 NoClassDefFoundError 原样抛出。
+                                //    否则任何真正的类加载问题都会被伪装成"demo 不可用"——
+                                //    那正是本项目反复避免的"失败不可归因"。
+                                if (e.message?.contains("mockdevice") != true) throw e
+                                out(
+                                    "[demo] 本分发不含 mock 设备：生产包在构建期已排除 mock-device" +
+                                        "（它是一个能模拟 NETCONF 设备并响应任意脚本的服务端，不适合随包发布）。" +
+                                        "demo 是开发路径，请在源码树里运行 " +
+                                        "./gradlew --offline :app:run --args=\"demo\"。",
+                                )
+                                DemoCommand.EXIT_DEPENDENCY_MISSING
+                            }
                         }
                         is Command.Serve -> {
                             out(runtime.renderPlugins())

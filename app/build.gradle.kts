@@ -1,3 +1,5 @@
+import org.gradle.jvm.application.tasks.CreateStartScripts
+
 // ============================================================================
 // app — 启动层（§6.1 / §5.2）
 //
@@ -37,6 +39,38 @@ dependencies {
 }
 
 application {
-    // 由启动层成员填入实际主类；先占位以便 :app:run 有明确目标
     mainClass.set("com.nmlite.app.MainKt")
+}
+
+// ============================================================================
+// ★ 生产分发包【排除】mock-device
+// ============================================================================
+// 为什么必须排除：
+//   mock-device 是一个**能模拟 NETCONF 设备并响应任意脚本的服务端**。它依赖是
+//   `implementation`，于是会连人带 jar 进 lib/。放在生产部署里不合适——
+//   不只是 76K 体积问题，而是"生产包里含一个可以冒充设备的东西"。
+//
+// ⚠️ 只排除【分发内容】是不够的：Gradle 生成的启动脚本（bin/app）会把
+//    runtimeClasspath 里每个 jar 显式写进 CLASSPATH。若只排除 lib/ 而不动脚本，
+//    脚本就会引用一个不存在的 jar（JVM 会忽略该条，不致命，但属于自相矛盾的产物）。
+//    故两处都要处理，保持产物自洽。
+//
+// ⚠️ 为什么不用别的办法：
+//   - 把它降为 testImplementation：不行，demo 是 :app:run 的运行期路径。
+//   - 拆成独立的 demo 分发：更干净，但改动面大；本项先取"一行 Gradle 配置"的最小代价。
+//   - 用 configurations 过滤 runtimeClasspath：会同时打断 :app:run 的 demo（那是开发路径，
+//     必须继续可用）。
+//
+// 于是结论：**开发路径（:app:run --args="demo"）不受影响，生产分发包不含模拟设备。**
+tasks.named<CreateStartScripts>("startScripts") {
+    // ⚠️ classpath 在 CreateStartScripts 上是可空的（FileCollection?），故用安全调用。
+    classpath = classpath?.filter { !it.name.startsWith("mock-device-") }
+}
+
+distributions {
+    main {
+        contents {
+            exclude("**/mock-device-*.jar")
+        }
+    }
 }
