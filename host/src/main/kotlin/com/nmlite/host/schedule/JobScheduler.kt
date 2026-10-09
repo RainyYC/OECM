@@ -3,7 +3,7 @@
  * 任务调度 —— §6.4 任务模型 + §9.6 有界并发 / 单设备失败降级
  *
  * ============================================================================
- * 【本文件的核心不变量：单设备严格串行】
+ * 【本文件的核心不变量：单设备严格串行（容量可配，*默认* 1）】
  *
  * §6.4 原文："单设备串行（**严禁同轮并发操作同一 OXC**——设备端会报
  *            '21001899 其他用户执行业务操作'）"
@@ -13,15 +13,26 @@
  * 也就是正确性直接受损。故本实现的目标是"在类型与结构上**无法**并发"，
  * 而不是"调用方记得加锁"。
  *
- * 实现选择：**每设备一个串行执行器（[DeviceQueue]）**。
+ * ⚠️ 但"并发到底可不可容忍"这件事，文档自己留了余地：
+ *    §11.3-C2 记着"**21001899 已知是【写】冲突；读侧未探明**"。
+ *    也就是说"读操作能否同轮并发"是**未验证项**，不是已知事实。
+ *    若把"容量"写死成 1，将来查明读侧可并发时就得改结构；
+ *    若把容量默认放大，则等于替设备侧拍板——在没有证据时就放宽 §6.4。
+ *    故本实现取第三条路：[DeviceExecutionGate] 提供**可配容量**，
+ *    而 [JobScheduler.deviceCapacity] 的**默认值固定为 1**。
+ *    容量 1 与"每设备单执行者"逐条等价（见 [DeviceQueue] 的说明），
+ *    §6.4 一条都没有放宽；提高容量是**显式配置**，且需要设备侧确认（§11.3-C2）。
+ *
+ * 实现选择：**每设备一个派发器 + 一个容量闸门（[DeviceQueue]）**。
  *
  *   提交任务 → 按 deviceRef 找到（或创建）该设备的队列 → 入队
- *            → 队列内**单协程按序**取出并执行 → 执行完再取下一个
+ *            → 队列内**单派发协程按序**取出 → 取得一个容量许可后交给执行协程
+ *            → 容量为 1 时：下一个许可要等这一条执行完才会释放 ⇒ 严格串行
  *
  * 为什么不是"一把大锁把同一设备的快速路径串起来"：
  *   加锁只能保证"不重叠"，但**不保证顺序**（谁先拿到锁是随机的），
  *   且会在锁上阻塞调用方线程。而队列同时给出：
- *     - 严格 FIFO（先提交先执行）—— 运维看到的顺序与提交顺序一致
+ *     - 严格 FIFO 启动顺序（先提交先开始）—— 运维看到的顺序与提交顺序一致
  *     - 不阻塞提交方（提交是 O(1) 入队，立即拿到 [Job] 句柄）
  *     - 可取消（排队的任务取消时可以直接从队列摘掉，而不必等它拿到锁）
  *
@@ -39,6 +50,10 @@
  *    而不是在提交时。否则"排队中的任务"会占用许可，
  *    让 100 个排队任务把并发额度吃光，其它设备（完全空闲的）也无法执行。
  *    这是"尾延迟放大"的经典成因。
+ *
+ * ⚠️ 本文件里有**两个**信号量，不要弄混（它们的约束对象不同，不可互相替代）：
+ *    - [JobScheduler] 的 `globalPermits`：**跨设备**，管"同时最多开多少条连接"（§9.6）
+ *    - [DeviceExecutionGate] 的每设备许可：**同设备**，管"同轮能否并发操作"（§6.4）
  *
  * ============================================================================
  * 【第三层：单设备失败降级（§9.6）】
@@ -64,8 +79,12 @@ import com.nmlite.host.security.Logs
 import com.nmlite.southbound.model.DeviceRef
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job as CoroutineJob
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -73,6 +92,7 @@ import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /** §6.4 的 Job 状态机。 */
 enum class JobState {
@@ -187,19 +207,88 @@ sealed interface JobResult {
 }
 
 /**
- * 任务调度器（§6.4 + §9.6）。
+ * **每台设备**的执行资源（§6.4 的"一问一答"闸门）—— 容量可配置，**默认 1**。
  *
+ * 它回答的问题是："同一台设备上，**同时最多有几个未完成的操作**？"
+ *   - 容量 = 1（[DEFAULT_CAPACITY]）：同一时刻只有一个操作在飞 ⇒ 严格串行，
+ *     即 §6.4 的现状语义（21001899 不会发生）
+ *   - 容量 = N > 1：至多 N 个操作在飞。**提高容量需要设备侧确认**：
+ *     §11.3-C2 明确记着"21001899 已知是【写】冲突；**读侧未探明**"，
+ *     也就是"读操作能否同轮并发"尚无证据。容量旋钮存在，不等于可以随手拧。
+ *
+ * 【为什么用 kotlinx 的 [Semaphore]，而不是 JDK 线程池】
+ *
+ * 三种可选做法与取舍：
+ *  1. `Executors.newFixedThreadPool(n).asCoroutineDispatcher()`（每设备一个线程池）
+ *     —— **不用**。§6.4 的"一问一答"是 IO 型挂起（等 SSH/NETCONF 回包），
+ *     执行期间**不需要线程**；每设备一个固定线程池意味着 300 台设备就常驻
+ *     300×n 条 OS 线程，把"同时开多少条 SSH 连接"的资源问题换成了线程数问题，
+ *     方向恰好相反（§9.6 的原文就是"不能同时开 300 条 SSH"）。
+ *     更糟的是线程池的容量语义是"线程数"，与我们要表达的"在飞操作数"不是一回事。
+ *  2. `CoroutineDispatcher.limitedParallelism(n)` —— 它限制的是**调度并行度**，
+ *     语义近似但不精确（还会引入一个 dispatcher 视图的额外层级），
+ *     且不像信号量那样能明确表达"许可在真正开始执行时才获取"。
+ *  3. [Semaphore]（**本实现的选择**）—— 与既有的 `globalPermits`（跨设备上限）
+ *     同构：都是"许可"而不是"线程"。等待许可的协程**不占线程**（挂起即可），
+ *     许可数就是"未完成操作数"的字面含义，与 §6.4「每设备一问一答 = IO 协程」
+ *     的模型自洽。它也天然满足"在真正要执行时才获取"（见文件头尾延迟说明）。
+ *
+ * ⚠️ 一个设备一个闸门实例（不是全局共享）：否则"同设备串行"又会退化成
+ *    "全局串行"或"全局并发"，二者都不是 §6.4 + §9.6 要的东西。
+ */
+internal class DeviceExecutionGate(
+    /** 容量（同时未完成的操作数上限）。 */
+    val capacity: Int,
+) {
+    init {
+        require(capacity > 0) {
+            "每设备执行容量必须为正，实际=$capacity。" +
+                "容量是「同一台设备同时最多几个未完成操作」——" +
+                "0 会让该设备**永远无法执行任何任务**（没有许可可拿），" +
+                "而负数没有意义。若要「不限制」，请显式给一个足够大的数：" +
+                "默认值故意是 1（§6.4 严格串行），加大容量必须是有意识的决定，" +
+                "且需要设备侧确认读侧是否容忍并发（§11.3-C2）。"
+        }
+    }
+
+    private val permits = Semaphore(capacity)
+
+    /** 取得一个执行许可（无许可时**挂起**，不占线程）。 */
+    suspend fun acquire() = permits.acquire()
+
+    /** 归还执行许可。 */
+    fun release() = permits.release()
+
+    companion object {
+        /**
+         * §6.4 的默认容量：**1 = 严格串行**。
+         *
+         * ⚠️ 这个常量不要"顺手"改大：它代表 §6.4 的硬约束，
+         *    而放宽它需要的证据（读侧并发是否安全）目前不存在（§11.3-C2）。
+         */
+        const val DEFAULT_CAPACITY: Int = 1
+    }
+}
+
+/**
+ * 任务调度器（§6.4 + §9.6）。
  * @param scope       调度器自身的协程作用域。其生命周期决定调度器生命周期
  *                    （核心关闭时取消它，所有排队任务随之取消）。
  * @param maxConcurrent 有界并发上限（§9.6"并发上限可配置"）。**跨设备**的并发上限。
  * @param audit       审计出口（§9.1）。任务状态迁移会落审计。
  * @param clock       可注入时钟（测试用）。
+ * @param deviceCapacity **每台设备**的执行容量（§6.4）。默认 [DeviceExecutionGate.DEFAULT_CAPACITY] = 1
+ *                    = 严格串行。它管"同设备能否同轮并发"，与 `maxConcurrent`
+ *                    （跨设备）正交（见文件头）。**加大它需要设备侧确认**：读侧是否
+ *                    容忍并发尚未探明（§11.3-C2），不要把它当成绕过 §6.4 的后门。
  */
 class JobScheduler(
     private val scope: CoroutineScope,
     private val maxConcurrent: Int,
     private val audit: AuditLog? = null,
     private val clock: Clock = Clock.systemUTC(),
+    /** 每台设备的执行容量（§6.4）。默认 1。见类 KDoc 与本参数的说明。 */
+    val deviceCapacity: Int = DeviceExecutionGate.DEFAULT_CAPACITY,
 ) {
     init {
         require(maxConcurrent > 0) {
@@ -208,6 +297,11 @@ class JobScheduler(
                 "一个默认不限会让一次批量接入开出 N 条 SSH 连接。" +
                 "注意：本上限是跨设备的（§9.6）；单设备串行由每设备队列保证（§6.4），" +
                 "两者正交，不可互相替代。"
+        }
+        // 校验放在构造期（fail-fast）：一个非法的容量不应当等到第一次提交任务时
+        // 才以"任务永远不执行"的形态暴露出来——那是最难排查的一类故障。
+        require(deviceCapacity > 0) {
+            "每设备执行容量必须为正，实际=$deviceCapacity（见 DeviceExecutionGate 的说明）。"
         }
     }
 
@@ -282,34 +376,79 @@ class JobScheduler(
         private val pending = AtomicLong(0)
 
         /**
-         * 当前正在处理的条目（若有）。
+         * **本设备**的执行资源（§6.4）。容量默认 1 ⇒ 与"每设备单执行者"等价。
          *
-         * ⚠️ 为什么必须记下来：协程的取消可以落在**任何挂起点**上，包括
-         *    "已 transitionTo(RUNNING)、但还卡在等并发许可"的那一段。
-         *    那种情形下任务已经离开队列、却还没执行 —— 既不进 [runOne] 的
-         *    catch，也不会再被 [channel] 取到。没有这个字段，它就永远停在 RUNNING，
-         *    提交方的 await 永不返回（没有异常、没有日志，只有"一直不返回"）。
+         * ⚠️ 每个 [DeviceQueue] 各持一个实例：闸门是**设备粒度**的。
+         *    若共用全局闸门，"同设备串行"就变成了"全局串行"（其它设备被白等）。
          */
-        private val inFlightItem = java.util.concurrent.atomic.AtomicReference<EnqueuedJob?>(null)
+        private val gate = DeviceExecutionGate(deviceCapacity)
 
         /**
-         * ⚠️ 启动时用 `CoroutineStart.DEFAULT`（立即开始执行）。
-         *    这条协程就是该设备的**唯一**执行者——它是"严格串行"的全部实现。
+         * 派发器**手上**的那一条：已出队、还没交给执行协程。
+         *
+         * ⚠️ 从"出队"到"有人负责"之间有一段窗口（等容量许可可能很久），
+         *    这一段里条目既不在 [channel] 里、也没在跑。没有这个字段，
+         *    此刻若队列被关闭，它就**永远停在 PENDING**（提交方 await 永不返回）。
+         *    赋值与清空都发生在**无挂起点**的区间里，故不存在"两个收尾者"的竞态，
+         *    见下面派发循环里的两处说明。
+         */
+        private val dispatching = AtomicReference<EnqueuedJob?>(null)
+
+        /**
+         * 本设备的执行作用域 —— 容量 > 1 时会有多个执行协程同时存在，
+         * 用一次 `cancel()` 就能把它们全部带走（结构化并发里"父子"关系天然如此），
+         * 而不必自己维护一堆句柄、也不必让它们散落在全局 [scope] 上
+         * （那会导致关闭时漏取消正在执行的任务）。
+         */
+        private val queueJob: CoroutineJob = SupervisorJob(scope.coroutineContext[CoroutineJob])
+        private val queueScope = CoroutineScope(scope.coroutineContext + queueJob)
+
+        /**
+         * 派发循环：**唯一**从 [channel] 取任务的地方。
+         *
+         * 它保证两件事（容量 > 1 时也不会丢）：
+         *   1. **启动顺序 == 提交顺序**：它逐条取、逐条启动，等上一条进入 RUNNING
+         *      才启动下一条（`started.await()`）。没有这个握手，容量 > 1 时
+         *      "谁先开始"就取决于调度器的随机性，而设备队列的语义正是"先提交先开始"。
+         *   2. **容量闸门在真正要执行时才拿**（`gate.acquire()`）：排队中的任务不占许可
+         *      （见文件头"尾延迟放大"）。容量为 1 时，下一轮必须先等这一条执行完
+         *      才会拿到许可 ⇒ **严格串行**，与旧的"单执行者"逐条等价。
          *
          * ⚠️ [finally] 里的收尾不可省：队列被关闭（§6.3 插件卸载 / 进程收尾）时，
-         *    仍在队列里的任务必须被交付**终态**，否则它们的 await 会永久挂起。
-         *    详见 [finishAsCancelled]。
+         *    仍在队列里、或正卡在等许可的任务必须被交付**终态**，
+         *    否则它们的 await 会永久挂起。详见 [finishAsCancelled]。
          */
-        private val worker: CoroutineJob = scope.launch {
+        private val dispatcher: CoroutineJob = queueScope.launch {
             try {
                 for (item in channel) {
                     pending.decrementAndGet()
-                    inFlightItem.set(item)
-                    runOne(item)
-                    inFlightItem.set(null)
+                    // ★ 先记账、再等许可：从出队那一刻起就必须有人对它负责（见 dispatching 说明）
+                    dispatching.set(item)
+                    gate.acquire()
+                    val started = CompletableDeferred<Unit>()
+                    // ⚠️ UNDISPATCHED：让执行体**就地**开始跑到第一个挂起点。
+                    //    两点好处：① try/finally 一定被执行（若用 DEFAULT，协程可能在
+                    //    开始执行前就被取消，于是既没执行、也没收尾）；
+                    //    ② 容量为 1 时"开始"仍发生在派发线程上，与旧实现的可观测时序一致。
+                    queueScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            runOne(item, started)
+                        } finally {
+                            // 收尾责任在这里闭环：无论 runOne 是正常返回、抛异常，
+                            // 还是被"卡在等全局许可时"取消（那种情形进不了 runOne 的 catch），
+                            // 都要保证任务到达终态、并且**恰好归还一次**许可。
+                            started.complete(Unit)
+                            gate.release()
+                            finishAsCancelled(item)
+                        }
+                    }
+                    // ★ 交棒：上面这行到这里的**没有挂起点**，所以取消不可能落在这中间，
+                    //   即"条目由派发器负责"与"条目由执行协程负责"不会同时成立、也不会都不成立。
+                    dispatching.set(null)
+                    started.await()
                 }
             } finally {
-                inFlightItem.getAndSet(null)?.let { finishAsCancelled(it) }
+                dispatching.getAndSet(null)?.let { finishAsCancelled(it) }
                 while (true) {
                     val left = channel.tryReceive().getOrNull() ?: break
                     pending.decrementAndGet()
@@ -345,7 +484,14 @@ class JobScheduler(
             check(r.isSuccess) { "任务入队失败（设备队列已关闭）：$deviceId" }
         }
 
-        private suspend fun runOne(item: EnqueuedJob) {
+        /**
+         * 执行一个条目。
+         *
+         * @param started 与派发器的握手信号：进入 RUNNING 后置位，
+         *                让派发器知道"这一条已经开始"（保持启动顺序 = 提交顺序）。
+         *                它在执行协程的 `finally` 里也会被置位（幂等），确保不会挂住派发器。
+         */
+        private suspend fun runOne(item: EnqueuedJob, started: CompletableDeferred<Unit>) {
             val job = item.job
 
             // 取消检查点 1：入队后、开始前。排队期间被取消 → 直接终态，不占用并发许可。
@@ -359,14 +505,30 @@ class JobScheduler(
             job.transitionTo(JobState.RUNNING)
             val startedAt = Instant.now(clock)
             auditTransition(job, item.label, "running")
+            // ★ 与派发器的握手：本任务已经"开始"（RUNNING 已可观测），
+            //   派发器可以启动下一条了（容量为 1 时，它拿不到许可，仍然要等本条结束）。
+            started.complete(Unit)
 
             // ★ 并发许可在**真正执行时**才获取（见文件头的说明）
             globalPermits.withPermit {
                 try {
                     item.block(item.ctx)
-                    job.transitionTo(JobState.SUCCESS)
-                    auditTransition(job, item.label, "success", startedAt)
-                    job.complete(JobResult.Success(job.id))
+                    // ★ 任务体已返回。此时要区分两种"成功返回"：
+                    //   - 期间**没有**人请求取消 → 正常完成，SUCCESS
+                    //   - 期间**有人**请求取消（[Job.cancel] 置了标志），任务体按约定
+                    //     在检查点看到 isCancelled 后正常 return → 必须记 CANCELLED。
+                    //     否则运维看到的是"我取消了，它显示成功"，而写路径上
+                    //     "已取消的写记为成功"会让 §9.5 的记账产生歧义。
+                    if (job.cancellation.isCompleted) {
+                        job.transitionTo(JobState.CANCELLED)
+                        auditTransition(job, item.label, "cancelled-cooperative", startedAt)
+                        log.info("任务被取消（任务体在检查点协作退出）device=$deviceId job=${job.id} label=${item.label}")
+                        job.complete(JobResult.Cancelled(job.id))
+                    } else {
+                        job.transitionTo(JobState.SUCCESS)
+                        auditTransition(job, item.label, "success", startedAt)
+                        job.complete(JobResult.Success(job.id))
+                    }
                 } catch (c: kotlinx.coroutines.CancellationException) {
                     // ⚠️ CancellationException 必须**先于** Throwable 捕获。
                     //    若被下面的 catch(e: Throwable) 吞掉，协程的取消语义就被破坏——
@@ -374,12 +536,15 @@ class JobScheduler(
                     //
                     // ⚠️⚠️ 但"凡是 CancellationException 就重新抛出"同样是错的：
                     //    它把**两种语义完全不同**的取消混为一谈，而第二种会导致设备队列死亡。
-                    if (worker.isActive) {
+                    //
+                    // ⚠️ 注意：这里判的是**本执行协程自身**是否还活着，不是"哪个对象被取消"：
+                    //    任务体内的 withTimeout 只取消它自己的子作用域，本协程仍然 isActive。
+                    if (currentCoroutineContext().isActive) {
                         // (2) 任务体**自己**制造的取消 —— 例如任务体内的 withTimeout 超时
                         //     （RPC 超时的常规写法）、或任务体内调用了一个被取消的子协程。
                         //     这是**任务级失败**，不是调度器被关闭。
-                        //     若照 (1) 那样重新抛出，本设备的 worker 协程会随之结束
-                        //     → 设备队列从此死亡：后续任务永远停在 PENDING、await 永不返回
+                        //     若照 (1) 那样重新抛出，本设备的执行者会随之结束
+                        //     → 队列从此死亡：后续任务永远停在 PENDING、await 永不返回
                         //     → 一次 RPC 超时等于"这台设备从此不可用"（比单次失败严重得多，
                         //       也直接违反 §9.6 单设备失败降级：失败必须被限制在单个任务内）。
                         //     故此处按任务失败处理，且**不重新抛出**。
@@ -391,7 +556,7 @@ class JobScheduler(
                         job.complete(JobResult.Failed(job.id, msg))
                         return@withPermit
                     }
-                    // (1) 真取消：worker 协程自身已被取消（shutdown / 父作用域取消）。
+                    // (1) 真取消：本执行协程（或其父，如 shutdown/父作用域取消）已被取消。
                     //     任务记为 CANCELLED 并**继续传播** —— 不传播会让 shutdown 挂住。
                     job.transitionTo(JobState.CANCELLED)
                     auditTransition(job, item.label, "cancelled")
@@ -415,16 +580,20 @@ class JobScheduler(
         fun pendingCount(): Int = pending.get().toInt()
 
         /**
-         * 关闭队列：不再接受新任务，并让 worker 收尾。
+         * 关闭队列：不再接受新任务，取消派发器与**所有**执行协程，并等它们收尾。
          *
          * ⚠️ `join()` 不能省：`cancel()` 是**异步**的，不 join 就返回会让
          *    `shutdown()` 的调用方以为"已经收尾完毕"，而任务还在从 PENDING 到
          *    CANCELLED 的路上（例如调用方紧接着去统计状态就会看到假的"仍在排队"）。
+         *
+         * ⚠️ 等的是 [queueJob]（本设备执行作用域的父 Job）而不是某一条协程：
+         *    容量 > 1 时同时有多条执行协程，只取消"某一条"会漏掉其余在飞任务。
+         *    父 Job 的 join 语义恰好是"等所有子协程结束"。
          */
         suspend fun close() {
             channel.close()
-            worker.cancel()
-            worker.join()
+            queueJob.cancel()
+            queueJob.join()
         }
     }
 
@@ -473,7 +642,9 @@ class JobScheduler(
                 //    而不是每个模块自造一套结果字符串。
                 result = when (phase) {
                     "failed" -> AuditResult.FAILED
-                    "cancelled", "cancelled-before-start" -> AuditResult.SKIPPED
+                    "cancelled", "cancelled-before-start", "cancelled-cooperative",
+                    "cancelled-at-shutdown",
+                    -> AuditResult.SKIPPED
                     else -> AuditResult.OK
                 },
                 detail = detail,
@@ -496,6 +667,19 @@ class JobScheduler(
  *     **本方法不做强制中断** —— 协作式取消是唯一的正确做法：
  *     强杀一个正在与设备进行 RPC 的协程会留下"设备侧已下发、客户端不知情"
  *     的状态，而在写路径上那意味着一条未记账的写（§9.5）。
+ *
+ * ⚠️ **"请求了取消"必须体现在结果里**：执行中的任务体看到 [TaskContext.isCancelled]
+ *    后通常**正常 return**（协作式退出，不抛异常）。若调度器只看"有没有抛异常"，
+ *    这次取消就会被记成 SUCCESS —— 运维看到"我取消了，它显示成功"，
+ *    而写路径上"已取消的写记为成功"会让 §9.5 的记账产生歧义。
+ *    故调度器在任务体返回后会**再查一次**本标志：曾置位 ⇒ 记 [JobState.CANCELLED]
+ *    （见 [JobScheduler] 内 DeviceQueue.runOne；审计相位 `cancelled-cooperative`）。
+ *
+ * ⚠️ 与"任务体自己抛 CancellationException"是**两条不同路径**，不要合并：
+ *    后者（如体内 withTimeout 超时）记 [JobState.FAILED]，因为那是"任务失败"，
+ *    不是"有人请求取消"。区分见 runOne 的 catch 分支。
+ *
+ * @return 是否受理了本次取消请求。false = 任务已到终态（取消来晚了，结果不会被改写）。
  */
 fun Job.cancel(): Boolean {
     if (state.isTerminal) return false

@@ -37,8 +37,17 @@ fun overlappingPairs(spans: List<DeviceSpan>): List<String> {
  *
  * ⚠️ 这不是"宽松的 Mock"：错误方向与真机一致。实现若并发下发同一设备，
  *    这里必须失败，而不会因为 Mock 宽容让并发实现也绿。
+ *
+ * @param enforceSerial 默认 true = 按 §6.4 拒绝并发（真实形态）。
+ *        置 false 只用于验证**容量机制本身**（[ScheduleDeviceCapacityTest]
+ *        要证明"容量为 N 时确实有 N 个在飞"）。它模拟的是 §11.3-C2 里
+ *        **尚未探明**的那个假设——"读侧容忍并发"。
+ *        ⚠️ 不要拿它当"设备允许并发"的结论：那需要设备侧证据，测试给不了。
  */
-class FakeOxc(val deviceId: String) {
+class FakeOxc(
+    val deviceId: String,
+    private val enforceSerial: Boolean = true,
+) {
     private val inFlight = AtomicInteger(0)
     private val highWaterMark = AtomicInteger(0)
     private val recorded = ConcurrentLinkedQueue<DeviceSpan>()
@@ -53,7 +62,7 @@ class FakeOxc(val deviceId: String) {
     suspend fun execute(jobId: String, body: suspend () -> Unit) {
         val now = inFlight.incrementAndGet()
         highWaterMark.accumulateAndGet(now) { a, b -> maxOf(a, b) }
-        if (now > 1) {
+        if (enforceSerial && now > 1) {
             inFlight.decrementAndGet()
             rejected += jobId
             throw IllegalStateException("21001899 其他用户执行业务操作（job=$jobId）")
