@@ -41,3 +41,10 @@ SYNC-NOTES*.md
 # --- AgentTeams 插件（运行时状态与项目级技能，非交付物）---
 .agent-teams/
 dsh-agent-teams/
+
+# --- JVM 崩溃产物 ---
+# Metaspace 耗尽时 JVM 会自动 dump 堆到工作目录（本次是 493MB）。
+# 绝不能进版本控制。
+*.hprof
+hs_err_pid*.log
+replay_pid*.log

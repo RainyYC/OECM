@@ -5,12 +5,19 @@
 kotlin = "2.1.0"
 coroutines = "1.9.0"
 junit = "5.11.4"
+# MINA SSHD：§8 指定的 NETCONF over SSH 技术栈。
+# ⚠️ 用 2.20.0（稳定版），不要用 3.0.0-Mx —— 那是里程碑版。
+sshd = "2.20.0"
+slf4j = "1.7.36"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+sshd-core = { module = "org.apache.sshd:sshd-core", version.ref = "sshd" }
+sshd-common = { module = "org.apache.sshd:sshd-common", version.ref = "sshd" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

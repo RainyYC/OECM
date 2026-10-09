@@ -13,6 +13,14 @@ dependencies {
     api(project(":southbound-model"))
     implementation(project(":plugin-api"))
     implementation(libs.kotlinx.coroutines.core)
+    // NETCONF over SSH（§8 指定的技术栈：Apache MINA SSHD）
+    // ⚠️ implementation 而非 api：MINA 是传输实现的内部细节，不应传递给消费方。
+    implementation(libs.sshd.core)
+    implementation(libs.slf4j.api)
+
+    // 传输层测试需要真的对端：mock-device 提供 MINA SSHD 服务端
+    testImplementation(project(":mock-device"))
+
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
