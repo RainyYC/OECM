@@ -127,6 +127,19 @@ class PluginLoader(
     /** 全部插件的受管资源总数（泄漏检查用：应为 0）。 */
     fun totalManagedResources(): Int = resourceTable.totalRegistered()
 
+    /**
+     * 取某插件的**实例** —— 仅供测试观测（loaderTest source set）。
+     *
+     * ⚠️ 为什么不做成公开 API：拿到插件实例意味着可以绕过 CoreContext 直接调它的
+     *    任意方法，那正是"核心与插件之间的唯一通道"要避免的。
+     *    `internal` 使它对同一编译模块（含 associate 的 loaderTest）可见，
+     *    对生产代码的其它模块不可见。
+     *
+     * ⚠️ 测试必须**在卸载前**抓住返回的引用：卸载会关闭 ClassLoader 并清空本表，
+     *    之后再取就只能得到 null。见 FakePluginSnapshot 的注释。
+     */
+    internal fun pluginInstanceForTest(id: String): Plugin? = records[id]?.instance
+
     // ========================================================================
     // 发现与装载
     // ========================================================================
