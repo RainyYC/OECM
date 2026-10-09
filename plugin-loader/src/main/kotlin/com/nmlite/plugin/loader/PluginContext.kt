@@ -26,8 +26,17 @@
  *   否则一个恶意/有 bug 的插件只要自己填 `subject` 就能顶掉核心写的）。
  *
  *   ⚠️ 这条正好呼应 task-5 里 host 模块的 Subject 设计：
- *      who 泛化为 User(id) / Plugin(pluginId, jobId) / System(jobId)。
- *      加载器这一侧能确定的只有 Plugin(pluginId)，jobId 则来自插件显式传入的用途描述。
+ *      who 泛化为 User(id) / Plugin(pluginId, jobId?) / System(jobId)。
+ *      加载器这一侧能**确定**的只有 Plugin(pluginId)，jobId 则来自插件的显式申报
+ *      （[AUDIT_CLAIM_JOB] → [AUDIT_KEY_JOB]）。
+ *
+ *   ⚠️⚠️ 【两个字段的可信度不同，不要混为一谈】
+ *      - `subject.plugin`：核心**写死**，插件不可伪造 → 它是身份，可用来追责；
+ *      - `subject.jobId`：插件**申报**、核心规范化 → 它只是相关性标签，
+ *        用于把同一作业的多条记录串起来。插件谎报作业名最多把自己的记录归错组，
+ *        不能冒充另一个插件。
+ *      把后者也当成"不可伪造的身份"是过度信任；而因为"它不完全可信"就干脆不写、
+ *      让插件主体退化成 core（本缺陷的原形态）则是因噎废食 —— 两种都错。
  */
 package com.nmlite.plugin.loader
 
@@ -46,11 +55,90 @@ import com.nmlite.southbound.model.DeviceRef
 /** 审计 detail 里表示发起插件身份的键。核心写入，插件无法覆盖。 */
 const val AUDIT_KEY_PLUGIN: String = "subject.plugin"
 
-/** 审计 detail 里表示本次用途/作业的键（对应 host 侧 Subject.Plugin 的 jobId）。 */
+/**
+ * 审计 detail 里表示本次事件所属**作业**的键（对应 host 侧 `Subject.Plugin` 的 jobId）。
+ *
+ * ⚠️⚠️ 【这个键以前只定义、从不写入 —— 那正是 §9.1 主体缺陷的一半】
+ *
+ * 现在的取值来源是**插件的作业声明**（见 [AUDIT_CLAIM_JOB]）：核心把它规范化后写入本键。
+ * 核心自己**不造**任何作业名 —— 编一个 `"unknown"` / `pluginId+"-start"` 会让审计里
+ * 出现"有作业但实际没有"的假象，比缺这个字段更坏。
+ *
+ * 作业名的**真实来源**是插件侧的 `TaskContext.jobId`（调度器分配的真作业号）：
+ * 插件在任务体内把它声明进审计事件，核心负责提升与校验。
+ * 没有作业的行为（如 onStart/onStop 这类生命周期事件）就**不写本键**，
+ * 宿主侧会把它编码成 `Subject.Plugin(pluginId, jobId = null)`。
+ */
 const val AUDIT_KEY_JOB: String = "subject.jobId"
+
+/**
+ * 插件用它**声明**"本事件属于哪个作业"的 detail 键。
+ *
+ * ⚠️ 为什么要单独一个键，而不是让插件直接填 [AUDIT_KEY_JOB]：
+ *    `subject.` 前缀是核心保留前缀（防近似键伪造，见 [RESERVED_AUDIT_PREFIX]），
+ *    插件填的 `subject.jobId` 会被一律剔除。故插件走这个**申报**键，
+ *    由核心校验后再写成核心拥有的 [AUDIT_KEY_JOB]。
+ *
+ * ⚠️ 它表达的是"相关性"而不是"身份"：插件谎报作业名最多把自己的记录归错组，
+ *    不能冒充别的插件 —— 插件身份由核心写死的 [AUDIT_KEY_PLUGIN] 承担。
+ */
+const val AUDIT_CLAIM_JOB: String = "jobId"
+
+/**
+ * 作业名不合法时的原因键（核心写入）。
+ *
+ * ⚠️ 不静默丢弃：插件申报了一个非法作业名是**插件侧的 bug**，
+ *    悄悄忽略会让"这个插件的事件为什么不带作业"变成一个查不出的现象。
+ */
+const val AUDIT_KEY_JOB_REJECTED: String = "subject.jobId.rejected"
 
 /** 审计 detail 里表示插件自行申报的动作来源（如 "onStart"）。 */
 const val AUDIT_KEY_ORIGIN: String = "origin"
+
+/** 作业名的字符集与长度上限（见 [normalizeJobLabel] 的说明）。 */
+private val JOB_LABEL_PATTERN = Regex("""^[A-Za-z0-9._:@+\-/]{1,128}$""")
+
+/**
+ * 规范化插件申报的作业名。
+ *
+ * 约束（每一条都对应一种真实的坏效果）：
+ *  - 空白/纯空白 → 视为**没有申报**（返回 null）。用空串表达"没有"是占位符习惯，
+ *    正是本缺陷要杜绝的；
+ *  - 含 `#` → 拒绝：`plugin:<id>#<job>` 是主体 id 的线级编码，
+ *    允许 `#` 会让回读（`Subject.parseOrNull`）的切分点变得依赖内容；
+ *  - 含空白或控制字符 → 拒绝：主体 id 会进日志与审计行，空白会把一个字段看起来变成两个；
+ *  - 超过 128 字符 → 拒绝：审计 detail 来自插件，长度必须由核心封顶；
+ *  - 其余（字母/数字/`. _ : @ + - /`）→ 接受，覆盖调度器的 `job-7`、
+ *    `discovery-7`、`sentry-sweep-2024-06-01T00:00Z` 等真实形态。
+ *
+ * @return 规范化的作业名；null = 没有可用的作业名（调用方**不得**填占位符）。
+ */
+fun normalizeJobLabel(raw: String?): String? {
+    val text = raw?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    return text.takeIf { JOB_LABEL_PATTERN.matches(it) }
+}
+
+/**
+ * 申报的作业名不合法时给出人可读原因；合法或未申报时返回 null。
+ *
+ * ⚠️ 与 [normalizeJobLabel] 成对使用：后者管"用不用"，前者管"为什么不用"。
+ *    把两者分开，是为了让"拒绝"这件事在审计里留下痕迹（[AUDIT_KEY_JOB_REJECTED]），
+ *    而不是让插件侧的一个 bug 消失在静默里。
+ */
+fun jobLabelRejection(raw: String?): String? {
+    val text = raw?.trim().orEmpty()
+    if (text.isEmpty()) return null // 没申报 ≠ 申报错了
+    if (normalizeJobLabel(text) != null) return null
+    return when {
+        text.contains('#') -> "作业名不得含 '#'（它是主体 id 'plugin:<id>#<job>' 的分界符）：'$text'"
+        text.length > 128 -> "作业名过长（${text.length} > 128 字符）"
+        text.any { it.isWhitespace() || it.isISOControl() } ->
+            "作业名不得含空白或控制字符（会破坏日志与审计行的字段边界）：'$text'"
+
+        else -> "作业名含不允许的字符（只允许字母/数字/. _ : @ + - /）：'$text'"
+    }
+}
 
 /**
  * 插件**不得**自行填写的键前缀与键名。
@@ -72,6 +160,15 @@ private const val RESERVED_AUDIT_PREFIX: String = "subject."
  *    "核心写的主体字段能否被插件覆盖"是本模块最容易写错、且错了也不报错的一条，
  *    用一个纯函数表达，就能用一条直白的断言钉死它。
  *
+ * 写入的三个键（前两个由核心**写死或提升**，插件无法直接提供）：
+ *  - [AUDIT_KEY_PLUGIN]：发起插件 id。核心已知身份，**不可伪造**。
+ *  - [AUDIT_KEY_JOB]：本次事件所属作业。来源是插件的**申报**
+ *    （[AUDIT_CLAIM_JOB]），经 [normalizeJobLabel] 校验后提升；**没有就完全不写**。
+ *  - [AUDIT_KEY_JOB_REJECTED]：申报不合法时的原因（见 [jobLabelRejection]）。
+ *
+ * ⚠️ 插件的申报键在提升后**从 detail 移除**：同一个信息留在两处会让人无法判断
+ *    哪个是权威（而"审计里有两个看起来都像主体的字段"正是这条防线要避免的形态）。
+ *
  * @param event 插件提交的事件。
  * @param pluginId 核心已知的插件身份。
  * @param origin 事件来源标记（如生命周期阶段），由加载器给出。
@@ -80,11 +177,25 @@ private const val RESERVED_AUDIT_PREFIX: String = "subject."
 fun subjectivizeAudit(event: AuditEvent, pluginId: String, origin: String? = null): AuditEvent {
     val detail = LinkedHashMap<String, String>()
     // 先剔除插件自填的伪主体字段，再写核心值——顺序不能反。
+    // ⚠️ 申报键 [AUDIT_CLAIM_JOB] 不在剔除之列（它正是插件表达作业的合法通道），
+    //    但它在下面被**读取后移除**，故也不会原样落进 detail。
     event.detail.forEach { (k, v) ->
         if (k.startsWith(RESERVED_AUDIT_PREFIX) || k in RESERVED_AUDIT_KEYS) return@forEach
+        if (k == AUDIT_CLAIM_JOB) return@forEach
         detail[k] = v
     }
+
     detail[AUDIT_KEY_PLUGIN] = pluginId
+
+    // ---- 作业名：提升插件的申报，**没有就完全不写**（绝不造占位符）----
+    val claimed = event.detail[AUDIT_CLAIM_JOB]
+    val jobLabel = normalizeJobLabel(claimed)
+    if (jobLabel != null) {
+        detail[AUDIT_KEY_JOB] = jobLabel
+    } else {
+        jobLabelRejection(claimed)?.let { detail[AUDIT_KEY_JOB_REJECTED] = it }
+    }
+
     if (origin != null) detail[AUDIT_KEY_ORIGIN] = origin
     return event.copy(detail = detail)
 }
