@@ -37,6 +37,41 @@
  *    检查路径只允许**一次全量 get**，客户端侧过滤。本层不强制（那属于检查引擎的编排），
  *    但 [NetconfRpcTemplates.get] 默认就是一次全量，且没有"按口循环"的 API。
  *
+ * ### 给 app / 上层的最小用法
+ *
+ * ```kotlin
+ * // 1) 构造（凭据来自环境变量/凭据库，不落配置文件）
+ * val transport = NetconfSshTransport(
+ *     NetconfConnectConfig(
+ *         host = "10.0.0.1",
+ *         port = NetconfConnectConfig.DEFAULT_PORT,   // 830（不是 SSH 的 22）
+ *         username = "netconf-ro",                    // §9.2：最小权限账号
+ *         password = System.getenv("NETCONF_PASSWORD")!!,
+ *     ),
+ * )
+ * try {
+ *     // 2) 一次全量 get（§4.8：禁止逐口）
+ *     val reply = transport.rpc(Rpc(NetconfRpcTemplates.get(), label = "get-all"))
+ *     // 3) §9.1 的审计 who = 发起方 + 会话 id + RPC message-id
+ *     val who = "session=${transport.deviceSessionId} rpc=${transport.lastRpcMessageId}"
+ *     // 4) 交给解析器：parser.parse(reply.xml)
+ * } finally {
+ *     transport.close()          // 幂等；不关会留下 SSH 线程
+ * }
+ * ```
+ *
+ * 写路径（§4.6：candidate + confirmed-commit，报文必须**空** `<confirmed/>`）：
+ * ```kotlin
+ * transport.rpc(Rpc(NetconfRpcTemplates.editConfigCandidate("<links/>")))
+ * transport.rpc(Rpc(NetconfRpcTemplates.commitConfirmed(120)))   // 120s 内不确认即自动回滚
+ * // … 校验通过后确认；校验失败则等超时回滚
+ * transport.rpc(Rpc(NetconfRpcTemplates.commitConfirming()))
+ * ```
+ *
+ * ⚠️ 写路径的失败语义：传输层**不会**自动重放写 RPC（见文件头的约束 2），
+ *    抛出 [NetconfTimeoutException] / [NetconfTransportException] 表示**结果未知**，
+ *    由上层按 §4.6 的 confirmed-commit 兜底处置（超时会回滚：宁可少改，不要多改）。
+ *
  * @param config 连接参数（含凭据，核心内部类型，见 [NetconfConnectConfig] 的说明）
  */
 package com.nmlite.southbound.transport.netconf
