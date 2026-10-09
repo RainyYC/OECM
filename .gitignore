@@ -37,3 +37,7 @@ build/
 DOC-EXCHANGE.md
 goal-V2.2.*.bak
 SYNC-NOTES*.md
+
+# --- AgentTeams 插件（运行时状态与项目级技能，非交付物）---
+.agent-teams/
+dsh-agent-teams/
