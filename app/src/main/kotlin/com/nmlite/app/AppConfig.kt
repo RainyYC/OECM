@@ -54,6 +54,13 @@ data class DemoConfig(
     val password: String = DEFAULT_PASSWORD,
     /** 样本目录覆盖（默认用 app jar 内的 `samples/`）。 */
     val samplesDir: String? = null,
+    /**
+     * demo 时额外装载的插件 jar（可选）。
+     *
+     * ⚠️ 它不是"另一个插件目录"：装配仍会扫描 plugins/。指定它是为了让
+     *    "拿一个刚构建出来的插件 jar 验一遍热插拔链路"不必先手工拷文件。
+     */
+    val pluginJar: String? = null,
 ) {
     /**
      * ⚠️ 口令**没有**配置键，且不加：本加载器会拒绝任何凭据类键（见文件头 §9.2）。
@@ -113,6 +120,7 @@ object ConfigKeys {
     const val DEMO_PORT = "nmlite.demo.port"
     const val DEMO_USERNAME = "nmlite.demo.username"
     const val DEMO_SAMPLES_DIR = "nmlite.demo.samplesDir"
+    const val DEMO_PLUGIN_JAR = "nmlite.demo.pluginJar"
 
     /** 插件配置前缀：`plugin.<插件 id>.<键>`（命名空间由 loader 的读侧隔离）。 */
     const val PLUGIN_PREFIX = "plugin."
@@ -135,6 +143,7 @@ object ConfigKeys {
         DEMO_PORT to "NMLITE_DEMO_PORT",
         DEMO_USERNAME to "NMLITE_DEMO_USERNAME",
         DEMO_SAMPLES_DIR to "NMLITE_DEMO_SAMPLES_DIR",
+        DEMO_PLUGIN_JAR to "NMLITE_DEMO_PLUGIN_JAR",
     )
 }
 
@@ -245,6 +254,7 @@ object AppConfigLoader {
             port = intOf(raw(ConfigKeys.DEMO_PORT) ?: "0", ConfigKeys.DEMO_PORT),
             username = raw(ConfigKeys.DEMO_USERNAME) ?: DemoConfig.DEFAULT_USERNAME,
             samplesDir = raw(ConfigKeys.DEMO_SAMPLES_DIR),
+            pluginJar = raw(ConfigKeys.DEMO_PLUGIN_JAR),
         )
 
         return AppConfig(

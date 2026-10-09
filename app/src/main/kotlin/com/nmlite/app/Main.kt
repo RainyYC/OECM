@@ -93,7 +93,7 @@ object AppMain {
                         is Command.Demo -> {
                             out(runtime.renderPlugins())
                             out("")
-                            runBlocking { DemoCommand.run(config, checkItemsOf(runtime), out = out) }
+                            runBlocking { DemoCommand.run(config, runtime, out = out) }
                         }
                         is Command.Serve -> {
                             out(runtime.renderPlugins())

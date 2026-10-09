@@ -2,16 +2,8 @@ package com.nmlite.app
 
 import com.nmlite.mockdevice.MockDeviceConfig
 import com.nmlite.mockdevice.startMockDevice
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.CoreContext
-import com.nmlite.plugin.PluginDescriptor
 import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Report
 import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
 import com.nmlite.southbound.model.DeviceRef
 import com.nmlite.southbound.parse.NetconfXmlParserImpl
 import com.nmlite.southbound.transport.NetconfTransport
@@ -23,7 +15,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import java.time.Duration
 
 /**
  * `demo` 的端到端链路：传输层 → 解析器 → DeviceSnapshot → 插件执行 → 报告（§5.1）。
@@ -89,49 +80,13 @@ class DemoPipelineTest {
             report.missingPaths.isNotEmpty(),
             "PORT-1-1-SR1 没有 output-power ⇒ 必须产生 missingPaths（§13.4：该叶本次未返回）",
         )
-        assertEquals(0, report.checkResults.size, "没有插件时不应凭空产生检查结果")
-
-        // 报告是可读的、且把"没跑插件"的原因说清楚
+        // 报告是可读的，且**明确说明**为什么不跑检查项（引擎属 P3）
         val text = report.render()
         assertTrue(text.contains("oxc-demo"), text)
         assertTrue(text.contains("组件") && text.contains("交叉"), text)
-        assertTrue(text.contains("没有已装载的检查项插件"), text)
+        assertTrue(text.contains("不执行检查项") && text.contains("检查引擎"), text)
         assertTrue(text.contains("全程无真机"), text)
         println(text)
-    }
-
-    @Test
-    @DisplayName("★ 插件执行段：检查项拿到的是**完整快照**，结果进报告（app 不掺判据）")
-    fun `插件执行`() = runBlocking {
-        val samples = SampleSet.fromClasspath()
-        val transport = ScriptedTransport(
-            mapOf(
-                "get-components" to samples.getComponentsReply,
-                "get-cross-links" to samples.getCrossLinksReply,
-                "get-alarms" to samples.getAlarmsReply,
-            ),
-        )
-        var seenComponents = -1
-        var seenPorts = -1
-        val plugin = FakeCheckItem(
-            id = "demo.checkitem",
-            onRun = { ctx ->
-                seenComponents = ctx.snapshot.components.size
-                seenPorts = ctx.snapshot.opticalPorts.size
-            },
-        )
-
-        val report = DemoPipeline.run(device, transport, plugins = listOf(plugin), samples = samples)
-
-        assertEquals(3, seenComponents, "插件必须拿到解析后的组件（而不是空快照）")
-        assertEquals(2, seenPorts)
-        assertEquals(emptyList<String>(), plugin.lifecycleCalls, "app 只调 run：插件生命周期归 loader 管（旁路它就是绕过能力注册与依赖检查）")
-        assertEquals(1, report.pluginReports.size)
-        assertEquals("demo.checkitem", report.pluginReports.single().first)
-        assertEquals(1, report.checkResults.size)
-        assertEquals(CheckStatus.PASS, report.checkResults.single().status)
-        assertTrue(report.stages.contains(DemoPipeline.Stage.plugin("demo.checkitem")))
-        assertTrue(report.render().contains("插件 demo.checkitem"), report.render())
     }
 
     @Test
@@ -144,14 +99,6 @@ class DemoPipelineTest {
         assertTrue(e!!.message!!.contains("components"), "错误消息要指出缺的是什么：${e.message}")
     }
 
-    @Test
-    @DisplayName("配置视图是显式的空替身（demo 不提供判据配置，插件走自己的默认值）")
-    fun `空配置视图`() {
-        val view: CheckConfigView = EmptyCheckConfig
-        assertEquals(null, view.get("any.key"))
-        assertEquals(emptyList<String>(), view.getList("any.key"))
-        assertEquals(emptyMap<String, Any?>(), view.raw())
-    }
 }
 
 /** mock 设备 + 真实传输层（依赖落地后自动开始执行）。 */
@@ -199,14 +146,22 @@ class DemoMockDeviceTest {
     }
 
     @Test
-    @DisplayName("demo 命令在依赖未落地时给出可读原因与专用退出码（不是抛栈）")
+    @DisplayName("demo 命令在依赖未落地时给出可读原因与专用退出码（不是抛栈），且 §1 证据照常打印")
     fun `依赖缺失时的退出码`() = runBlocking {
         val implemented = runCatching { startMockDevice(MockDeviceConfig()).also { it.close() } }.isSuccess
         val lines = ArrayList<String>()
-        val code = DemoCommand.run(
-            AppConfigLoader.load(propertiesText = ""),
-            out = { lines += it },
+        val tmp = java.nio.file.Files.createTempDirectory("nmlite-demo-exit")
+        val config = AppConfigLoader.load(
+            propertiesText = "nmlite.plugins.dir=$tmp",
         )
+        val runtime = AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, discoverPlugins = false))
+        val code = try {
+            DemoCommand.run(config, runtime, out = { lines += it })
+        } finally {
+            runtime.close()
+        }
+        // ★ §1（插件证据，不需要设备/引擎）必须在两种情况下都打印
+        assertTrue(lines.any { it.contains("§1 插件热插拔证据") }, lines.toString())
         if (implemented) {
             assertEquals(0, code, "依赖已落地时 demo 应当成功：$lines")
         } else {
@@ -235,64 +190,4 @@ private class ScriptedTransport(private val replies: Map<String, String>) : Netc
     }
 
     override fun close() = Unit
-}
-
-/**
- * 假检查项插件。
- *
- * ⚠️ 它**不**做任何判据：只是记录"拿到的快照长什么样"并把一条结果返回。
- *    demo 的价值正是"app 只负责把快照交给插件"，这个替身把这一点变成可断言的事实。
- */
-private class FakeCheckItem(
-    id: String,
-    private val onRun: (CheckContext) -> Unit = {},
-) : CheckItem {
-
-    override val descriptor: PluginDescriptor =
-        PluginDescriptor(id = id, spiVersion = "1.0.0")
-
-    override val id: String get() = descriptor.id
-
-    override val interval: Duration = Duration.ofMinutes(5)
-
-    /**
-     * 记录生命周期回调被调用的次数。
-     *
-     * ⚠️ 断言它**为空**：插件生命周期（onLoad/onStart/onStop/onUnload）归 plugin-loader 管，
-     *    demo 只调 `run`。若 app 自己调了 onStart，就等于绕过了能力注册与依赖检查——
-     *    那正是"插件框架的核心能力"被旁路的形态。
-     */
-    val lifecycleCalls = ArrayList<String>()
-
-    override fun onLoad(ctx: CoreContext) {
-        lifecycleCalls += "onLoad"
-    }
-
-    override fun onStart() {
-        lifecycleCalls += "onStart"
-    }
-
-    override fun onStop() {
-        lifecycleCalls += "onStop"
-    }
-
-    override fun onUnload() {
-        lifecycleCalls += "onUnload"
-    }
-
-    override suspend fun run(ctx: CheckContext): Report {
-        onRun(ctx)
-        return Report(
-            checkId = descriptor.id,
-            results = listOf(
-                CheckResult(
-                    checkId = descriptor.id,
-                    subject = ctx.snapshot.deviceRef.opaqueId,
-                    status = CheckStatus.PASS,
-                    expected = "演示用（无判据）",
-                    actual = "components=${ctx.snapshot.components.size}",
-                ),
-            ),
-        )
-    }
 }

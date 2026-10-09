@@ -1,41 +1,42 @@
 /*
  * NMLite — app
- * `demo`：无设备端到端（§5.1 的收官证明）
+ * `demo`：无设备端到端（§5.1 的收官证明）+ 插件热插拔证据（P2）
  *
  * ============================================================================
- * 【为什么这条链路值得单独做一条命令】
+ * 【本命令有两段，各自独立可跑——不要把它们混成一段】
  *
- * P1/P2 的所有测试都是"零件级"的：解析器有自己的 fixture 测试、会话有自己的
- * fake transport 测试、调度有区间断言。但**没有一处**证明这些零件能按真实形态串起来：
+ *  §1 插件热插拔证据：装载 → 能力注册 → 启动 → 落审计。
+ *     这是 **P2 的演示目标**（§6.1/§6.3 的热插拔链路成立）。它不需要设备，
+ *     也不需要检查引擎，今天就能给出可复现证据。
  *
- *     传输层 → 解析器 → DeviceSnapshot → 插件执行 → 可读报告
+ *  §2 设备无关链路：传输层 → 解析器 → DeviceSnapshot → 可读报告。
+ *     这是 §5.1「无设备开发路径」的收官。它需要 mock-device 与真实传输层，
+ *     两者当前是 `TODO()` 接缝 ⇒ 单独一段，落地后自动跑起来。
  *
- * demo 就是这一环。它跑通之后，"设备无关的端到端"（§5.1）就不再是一句声明，
- * 而是一条可以复现的命令。外网无真机、无内网，这件事对项目是硬约束，
- * 所以它不是"锦上添花的示例"，而是本阶段的验收物之一。
- *
- * ⚠️ 【本文件刻意不含任何判据】
- *    demo 只调用插件（[CheckItem]）并把结果打出来。它**不**判断"这个值正常吗"——
- *    阈值、黑名单、角色语义全部属于插件与判据配置（§2 / §6.2）。
- *    一旦这里出现一次 `if (power > 13.4)`，app 就越界成了第二个检查引擎。
- * ============================================================================
- * 【可注入的三处：传输层、样本、插件】
- *    demo 的价值在于"真实传输层"，但它的**正确性**不该依赖真机是否已实现：
- *    这三处可注入，使同一条链路能用 fake transport 在今天就被断言（见 DemoPipelineTest），
- *    等真实传输层与 mock 设备落地后，换成它们即可，链路代码一行不改。
+ * ⚠️⚠️ 【为什么本文件**不**调用 CheckItem.run()】
+ *    "跑出检查结果"需要**检查引擎**（§11 阶段计划：P3 纳管 + 12 项检查引擎），
+ *    引擎负责按 §15 的注入契约构造 CheckContext、注入一次全量 get 的快照与判据配置。
+ *    那不属于 P2，也不属于 app（app 只装配与启动）。
+ *    更实际的约束：CheckItem 的判据配置来自 plugin-api 的 `CheckConfigView`
+ *    （`raw(): Map<String, Any?>`），而它目前**只有接口定义**、没有任何提供方
+ *    （归属与接线方式已列入 DOC-EXCHANGE R11 待裁决）。
+ *    故本进程**不**自造一个 CheckContext 去凑"能跑出结果"的样子：
+ *    那样做会用 app 里的替身掩盖"引擎尚不存在"这一事实，且必然返工。
+ *    若将来有人觉得"得有个东西把快照喂给插件"——那正是引擎该做的事，
+ *    请报 lead（见本仓 DOC-EXCHANGE R11）。
  * ============================================================================
  */
 package com.nmlite.app
 
+import com.nmlite.host.audit.AuditLog
 import com.nmlite.mockdevice.MockDeviceConfig
 import com.nmlite.mockdevice.startMockDevice
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.Report
+import com.nmlite.plugin.PluginState
+import com.nmlite.plugin.PluginStatus
 import com.nmlite.plugin.Rpc
+import com.nmlite.plugin.loader.CapabilityRegistration
+import com.nmlite.plugin.loader.PluginLoader
 import com.nmlite.southbound.model.Alarm
-import com.nmlite.southbound.model.CheckResult
 import com.nmlite.southbound.model.Component
 import com.nmlite.southbound.model.CrossLink
 import com.nmlite.southbound.model.DeviceRef
@@ -47,6 +48,7 @@ import com.nmlite.southbound.parse.NetconfXmlParserImpl
 import com.nmlite.southbound.transport.NetconfTransport
 import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
 import com.nmlite.southbound.transport.netconf.NetconfSshTransport
+import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 
@@ -81,7 +83,7 @@ class SampleSet(
 }
 
 /**
- * demo 的报告（可打印、可断言）。
+ * 设备无关链路的报告（可打印、可断言）。
  *
  * ⚠️ [stages] 是"链路真的走到了哪一步"的证据：没有它，一个只打印
  *    "组件 0 / 光口 0" 的报告与"链路没跑通"在输出上无法区分。
@@ -95,65 +97,89 @@ data class DemoReport(
     val crossLinks: List<CrossLink>,
     val alarms: List<Alarm>,
     val missingPaths: Set<MissingPathKey>,
-    val pluginReports: List<Pair<String, Report>>,
-    /** 插件一步的说明（没有插件时也要说清楚"为什么没有"）。 */
-    val pluginNote: String,
 ) {
     val portCount: Int get() = opticalPorts.size
     val boardCount: Int get() = components.size - portCount
-    val checkResults: List<CheckResult> get() = pluginReports.flatMap { it.second.results }
 
     fun render(): String = buildString {
-        appendLine("=== NMLite 无设备端到端演示（§5.1）===")
+        appendLine("=== §2 设备无关链路（§5.1）：传输层 → 解析器 → 快照 → 报告 ===")
         appendLine("设备        : $device")
         appendLine("链路阶段    : ${stages.joinToString(" → ")}")
         appendLine("组件        : ${components.size}（板卡 $boardCount / 光口 $portCount）")
         appendLine("交叉        : ${crossLinks.size}")
         appendLine("告警        : ${alarms.size}（空是正常态，§4.3）")
         appendLine("未返回的叶  : ${missingPaths.size} 条（§13.4 的『该叶本次未返回』）")
-        if (components.isNotEmpty()) {
-            appendLine("组件清单    : " + components.joinToString("、") { it.name })
-        }
+        if (components.isNotEmpty()) appendLine("组件清单    : " + components.joinToString("、") { it.name })
         missingPaths.take(5).forEach { appendLine("  · 缺叶 $it") }
         if (missingPaths.size > 5) appendLine("  · …（共 ${missingPaths.size} 条）")
-        appendLine("插件执行    : $pluginNote")
-        if (pluginReports.isNotEmpty()) {
-            for ((pluginId, report) in pluginReports) {
-                appendLine("  ── 插件 $pluginId 的检查项 ${report.checkId}：${report.results.size} 条结果")
-                report.results.take(10).forEach { r ->
-                    appendLine(
-                        "     [${r.status}] ${r.subject} 期望=${r.expected ?: "-"} 实际=${r.actual ?: "-"}" +
-                            (r.detail?.let { "（$it）" } ?: ""),
-                    )
-                }
-                if (report.results.size > 10) appendLine("     …（共 ${report.results.size} 条）")
-            }
-        }
-        append("（本演示全程无真机：进程内 mock 设备 + 真实传输层 + 真实解析器）")
+        appendLine("说明        : 本段不执行检查项——「跑出检查结果」需要检查引擎（P3），")
+        appendLine("              引擎负责按 §15 构造 CheckContext 并注入快照与判据配置。")
+        append("（全程无真机：进程内 mock 设备 + 真实传输层 + 真实解析器）")
     }
 }
 
 /**
- * demo 的检查上下文（**最小替身**，不是检查引擎）。
+ * 插件热插拔证据（P2 的演示目标）：装载 → 能力注册 → 启动 → 落审计。
  *
- * ⚠️ 它是一个显式的、被标注的替身：真检查引擎（§15 的注入契约：一次全量 get →
- *    快照注入 run）属 P3。放进 app 的唯一理由是 demo 必须能调用插件；
- *    一旦引擎落地，这里应当改为"由引擎构造上下文"，本类随之删除。
+ * ⚠️ 为什么把"证据"做成一个类型而不是几行 println：
+ *    它是本阶段唯一能证明 §6.3 热插拔链路成立的**可断言**产物
+ *    （测试断言同一份数据，人看的是它的渲染）。
  */
-internal class DemoCheckContext(
-    override val snapshot: DeviceSnapshot,
-    override val config: CheckConfigView,
-    override val clock: Clock,
-) : CheckContext
+data class PluginEvidence(
+    val pluginsDir: Path,
+    val installedJar: String?,
+    val statuses: List<PluginStatus>,
+    val capabilities: List<CapabilityRegistration>,
+    val auditActions: List<String>,
+    val managedResources: Int,
+) {
+    val startedIds: List<String>
+        get() = statuses.filter { it.state == PluginState.STARTED }.map { it.id }
 
-/** 空配置视图：demo 不提供判据配置（插件的 get 会得到 null，应走自己的默认值）。 */
-internal object EmptyCheckConfig : CheckConfigView {
-    override fun get(key: String): String? = null
-    override fun getList(key: String): List<String> = emptyList()
-    override fun raw(): Map<String, Any?> = emptyMap()
+    fun render(): String = buildString {
+        appendLine("=== §1 插件热插拔证据（P2）：装载 → 能力注册 → 启动 → 落审计 ===")
+        installedJar?.let { appendLine("本次装载的jar: $it") }
+        appendLine("插件目录    : $pluginsDir")
+        if (statuses.isEmpty()) {
+            appendLine("插件状态    : （无已发现插件）")
+            appendLine("              把插件 jar 放进上面的目录，或用 nmlite.demo.pluginJar 指定一个路径")
+        } else {
+            statuses.forEach { s ->
+                appendLine("插件状态    : ${s.state}  ${s.id}  原因=${s.reason ?: "-"}")
+            }
+        }
+        if (capabilities.isEmpty()) {
+            appendLine("能力注册表  : （空：没有插件成功注册能力）")
+        } else {
+            capabilities.forEach { c ->
+                appendLine("能力注册表  : ${c.capability}  ← ${c.pluginId}")
+            }
+        }
+        appendLine("审计动作    : ${auditActions.joinToString(", ").ifEmpty { "（无）" }}")
+        appendLine("受管资源    : $managedResources 项（装载期不应持有；卸载后必须归零，§6.3）")
+        if (statuses.any { it.state == PluginState.BLOCKED || it.state == PluginState.DISABLED }) {
+            appendLine(
+                "⚠️ 有插件未启动：BLOCKED = 等依赖（可自愈），DISABLED = 需人工修（spiVersion/jar）。" +
+                    "两者都必须带原因——只打状态名等于让人去翻日志。",
+            )
+        }
+    }
+
+    companion object {
+        /** 从**活着的**加载器与审计出口收集（不重跑装配，看到的即进程真实状态）。 */
+        fun collect(loader: PluginLoader, audit: AuditLog, installedJar: String? = null): PluginEvidence =
+            PluginEvidence(
+                pluginsDir = loader.pluginsDir,
+                installedJar = installedJar,
+                statuses = loader.statuses(),
+                capabilities = loader.registry.snapshot().sortedBy { it.capability.name },
+                auditActions = audit.snapshot().map { it.action }.distinct().sorted(),
+                managedResources = loader.totalManagedResources(),
+            )
+    }
 }
 
-/** 无设备端到端链路。 */
+/** 无设备端到端链路（§5.1）。 */
 object DemoPipeline {
 
     /** 链路阶段名（断言与报告共用同一组常量，避免"报告说跑了、测试查的是别的字符串"）。 */
@@ -163,29 +189,19 @@ object DemoPipeline {
         const val PARSE_CROSS = "parse-cross"
         const val PARSE_ALARMS = "parse-alarms"
         const val SNAPSHOT = "snapshot"
-        fun plugin(id: String): String = "plugin:$id"
     }
 
     /**
      * 跑通 [device] 上的完整链路。
      *
      * @param transport 真实传输层（demo 里是 SSH；测试里可注入 fake）
-     * @param plugins 要执行的检查项（由 loader 的能力注册表来；空表示"本次没有插件可跑"）
-     * @param pluginNote 给报告用的说明（为什么跑了/没跑插件）
      */
     suspend fun run(
         device: DeviceRef,
         transport: NetconfTransport,
-        plugins: List<CheckItem> = emptyList(),
         samples: SampleSet = SampleSet.fromClasspath(),
         parser: NetconfXmlParser = NetconfXmlParserImpl(),
-        checkConfig: CheckConfigView = EmptyCheckConfig,
         clock: Clock = Clock.systemUTC(),
-        pluginNote: String = if (plugins.isEmpty()) {
-            "没有已装载的检查项插件（把插件 jar 放进 plugins/ 后重跑）"
-        } else {
-            "${plugins.size} 个检查项"
-        },
     ): DemoReport {
         val stages = ArrayList<String>()
         stages += Stage.TRANSPORT
@@ -215,15 +231,6 @@ object DemoPipeline {
             missingPaths = parsed.missingPaths + cross.missingPaths + alarms.missingPaths,
         )
 
-        // ── 3. 插件执行（判据在插件里，app 只负责调用与汇总）──
-        val reports = ArrayList<Pair<String, Report>>()
-        for (plugin in plugins) {
-            val ctx = DemoCheckContext(snapshot, checkConfig, clock)
-            val report = plugin.run(ctx)
-            reports += (plugin.descriptor.id) to report
-            stages += Stage.plugin(plugin.descriptor.id)
-        }
-
         return DemoReport(
             device = device.opaqueId,
             stages = stages,
@@ -232,32 +239,55 @@ object DemoPipeline {
             crossLinks = snapshot.crossLinks,
             alarms = snapshot.alarms,
             missingPaths = snapshot.missingPaths,
-            pluginReports = reports,
-            pluginNote = pluginNote,
         )
     }
 }
 
 /**
- * `demo` 命令：进程内起 mock 设备，用**真实传输层**跑 [DemoPipeline]。
+ * `demo` 命令。
  *
- * ⚠️ 两个接缝（southbound transport / mock-device）当前是 `TODO()` 体：
- *    本命令**照签名装配**，运行期若它们未落地，会把原因说清楚并以
- *    [EXIT_DEPENDENCY_MISSING] 退出，而不是抛一堆栈让人以为是自己配错了。
- *    这正是"先按签名写完、不阻塞"的做法——它们落地后本文件不需要改一行。
+ * ⚠️ 两段的依赖不同，输出分开打印、结论分开说：
+ *    §1 插件证据：不需要设备、不需要引擎 —— 今天就能跑通。
+ *    §2 链路：需要 mock-device + 真实传输层（当前 `TODO()` 接缝）。
+ *    退出码反映的是 §2（见 [EXIT_DEPENDENCY_MISSING]）；§1 的证据照常打印。
  */
 object DemoCommand {
 
     /** 依赖（mock-device / 真实传输层）尚未实现时的退出码。 */
     const val EXIT_DEPENDENCY_MISSING: Int = 3
 
-    /** 跑 demo 并打印报告。返回进程退出码。 */
     suspend fun run(
         config: AppConfig,
-        plugins: List<CheckItem> = emptyList(),
+        runtime: AppRuntime,
         samples: SampleSet = SampleSet.fromClasspath(),
         out: (String) -> Unit = ::println,
     ): Int {
+        // ── §1 插件热插拔证据（P2 目标；不需要设备）──
+        var installedJar: String? = null
+        config.demo.pluginJar?.let { raw ->
+            val jar = Path.of(raw)
+            val outcome = runtime.loader.install(jar)
+            installedJar = jar.toAbsolutePath().toString()
+            out("插件装载请求：$outcome")
+            // ⚠️ install() 只做"登记为 DISCOVERED"（不加载类、不调 onLoad/onStart）；
+            //    "加载 → 依赖校验 → 启动"由 reconcile() 推动（与目录监听走的是同一条路径）。
+            if (outcome.succeeded) {
+                out("依赖调和后新启动：" + runtime.loader.reconcile())
+            } else {
+                // ⚠️ 最常见的原因不是"插件坏了"，而是**同一个插件 id 被两个 jar 提供**
+                //    （plugins/ 里已经有一个，pluginJar 又指了一个不同路径的副本）。
+                //    加载器的保护是对的（拒绝后者、在册的继续服务），但若不说清楚，
+                //    那一行 "Rejected ... DISABLED" 会被误读成"插件起不来了"。
+                out(
+                    "（若原因是 id 冲突：同一个插件 id 同时由 plugins/ 里的 jar 与 nmlite.demo.pluginJar 提供；" +
+                        "在册的那个继续服务，上面『插件状态』即真实状态。）",
+                )
+            }
+        }
+        out(PluginEvidence.collect(runtime.loader, runtime.audit, installedJar).render())
+        out("")
+
+        // ── §2 设备无关链路（§5.1）──
         val demo = config.demo
         val handle = try {
             startMockDevice(
@@ -266,15 +296,14 @@ object DemoCommand {
                     username = demo.username,
                     password = demo.password,
                     responses = sampleScript(samples),
-                    // 兜底：未匹配的 RPC 回 <ok/>（与真机对未知 RPC 的行为不同，
-                    // 但这里宁可"回得清楚"也不静默——脚本化匹配规则由 mock-device 实现决定）。
                     defaultResponse = samples.getComponentsReply,
                 ),
             )
         } catch (e: NotImplementedError) {
             out(
-                "[demo] 无法启动进程内 mock 设备：依赖尚未落地（${e.message}）。" +
+                "[demo] §2 未跑：进程内 mock 设备依赖尚未落地（${e.message}）。" +
                     "本命令已按冻结签名装配完毕；mock-device 与真实传输层落地后重跑即可。" +
+                    "§1 的插件证据不依赖它们（上面已给出）。" +
                     "想现在就验证链路，请跑 :app:test 的 DemoPipelineTest（它用 fake transport）。",
             )
             return EXIT_DEPENDENCY_MISSING
@@ -292,28 +321,21 @@ object DemoCommand {
                     ),
                 )
             } catch (e: NotImplementedError) {
-                out("[demo] 真实传输层尚未落地（${e.message}）——mock 设备已起在 ${dev.host}:${dev.port}。")
+                out("[demo] §2 未跑：真实传输层尚未落地（${e.message}）——mock 设备已起在 ${dev.host}:${dev.port}。")
                 return EXIT_DEPENDENCY_MISSING
             }
 
             transport.use {
                 val report = try {
-                    DemoPipeline.run(
-                        device = device,
-                        transport = it,
-                        plugins = plugins,
-                        samples = samples,
-                    )
+                    DemoPipeline.run(device = device, transport = it, samples = samples)
                 } catch (e: NotImplementedError) {
                     out(
-                        "[demo] 链路中断在传输层/RPC 阶段：依赖尚未落地（${e.message}）。" +
-                            "mock 设备实际端口=${dev.port}——监听已建立，说明『只差传输层实现』这一结论本身是有价值的证据。",
+                        "[demo] §2 中断在传输层/RPC 阶段：依赖尚未落地（${e.message}）。" +
+                            "mock 设备实际端口=${dev.port}——监听已建立，说明『只差传输层实现』本身是有价值的证据。",
                     )
                     return EXIT_DEPENDENCY_MISSING
                 }
                 out(report.render())
-                // 附上"客户端到底发了什么"——mock 设备侧记录的是真实字节，
-                // 这是 §4.6 那类约束（如 confirmed-commit 必须为空）唯一能被验证的地方。
                 if (dev.receivedRpcs.isNotEmpty()) {
                     out("")
                     out("[demo] mock 设备收到的 RPC 数：${dev.receivedRpcs.size}")
