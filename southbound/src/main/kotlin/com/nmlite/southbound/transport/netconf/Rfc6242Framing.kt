@@ -236,10 +236,16 @@ class ChunkedFramingDecoder(
     /**
      * 推进一步状态机。
      *
-     * @return true = 消费了字节或改变了状态（还有可能继续推进）；false = 输入不足，等下一次 feed
+     * ⚠️ 每个分支的返回值必须是"**这一步真的消费了字节**"，而不是"这段代码跑过了"。
+     *    这是本类免疫死循环的关键：若某个状态在输入不足时仍然返回 true，
+     *    `drain()` 就会空转——而漏掉一个 `if (start >= end) return false`
+     *    正是最容易犯的错。故这里统一用"起始位置是否前进"来判断，而不是靠纪律。
+     *
+     * @return true = 消费了字节（还可能继续推进）；false = 输入不足，等下一次 feed
      */
     private fun step(): Boolean {
-        when (state) {
+        val before = start
+        return when (state) {
             State.EXPECT_LF_OR_HASH -> {
                 if (start >= end) return false
                 val b = buf[start]
@@ -249,7 +255,7 @@ class ChunkedFramingDecoder(
                     0x23.toByte() -> { start++; state = State.SIZE_OR_END }
                     else -> fail("块头应以 LF '#' 开始，实际首字节 0x${hex(b)}")
                 }
-                return true
+                start > before
             }
 
             State.SIZE_OR_END -> {
@@ -263,7 +269,7 @@ class ChunkedFramingDecoder(
                     }
                     else -> fail("块大小应为十进制数字或 '#'（结束标记），实际 0x${hex(b)}")
                 }
-                return true
+                start > before
             }
 
             State.SIZE_DIGITS -> {
@@ -294,18 +300,19 @@ class ChunkedFramingDecoder(
                 }
                 // 数字过长（远超 Int）在 toIntOrNull 处报错，不会无限增长。
                 if (digits.length > 12) fail("块大小数字过长：'$digits'")
-                return true
+                start > before
             }
 
             State.BODY -> {
                 val avail = end - start
                 if (avail <= 0) return false
                 val take = minOf(avail, chunkRemaining)
+                if (take <= 0) return false // 理论上不可达（size==0 已在 SIZE_DIGITS 分支处理）
                 message.write(buf, start, take)
                 start += take
                 chunkRemaining -= take
                 if (chunkRemaining == 0) state = State.EXPECT_LF_OR_HASH
-                return true
+                true
             }
 
             State.END_EXPECT_LF -> {
@@ -317,7 +324,7 @@ class ChunkedFramingDecoder(
                 completed.add(message.toByteArray())
                 message = ByteArrayOutputStream()
                 state = State.EXPECT_LF_OR_HASH
-                return true
+                start > before
             }
         }
     }
