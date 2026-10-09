@@ -129,6 +129,8 @@ class DemoMockDeviceTest {
                         port = dev.port,
                         username = dev.username,
                         password = dev.password,
+                        // mock 设备用临时主机密钥 ⇒ 演示路径显式选择不校验（真机路径不这么做）。
+                        hostKeyPolicy = com.nmlite.southbound.transport.netconf.HostKeyPolicy.InsecureAcceptAnyHostKey,
                     ),
                 )
             } catch (e: NotImplementedError) {

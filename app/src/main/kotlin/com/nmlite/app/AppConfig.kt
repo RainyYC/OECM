@@ -27,6 +27,7 @@ package com.nmlite.app
 import com.nmlite.host.whitelist.DeviceWhitelist
 import com.nmlite.session.SessionConfig
 import com.nmlite.session.SessionConfigLoader
+import com.nmlite.southbound.transport.netconf.HostKeyPolicy
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
@@ -44,6 +45,34 @@ data class AdmissionConfig(
 
     fun toWhitelist(): DeviceWhitelist =
         if (isEmpty) DeviceWhitelist.denyAll() else DeviceWhitelist.of(segments, vendors)
+}
+
+/**
+ * 真机路径的对端主机密钥信任锚（t12 的 fail-closed 修复在装配层的接法）。
+ *
+ * 三种载体互斥（同时给两种 = 信任决定含糊，启动期直接拒绝）：
+ *   - `nmlite.device.hostKey.knownHosts=<path>` → [HostKeyPolicy.KnownHosts]（与 OpenSSH 一致，推荐）
+ *   - `nmlite.device.hostKey.fingerprints=SHA256:...,SHA256:...` → [HostKeyPolicy.Fingerprints]
+ *   - `nmlite.device.hostKey.tofu=<path>` → [HostKeyPolicy.TrustOnFirstUse]（首次信任并落盘）
+ *
+ * ⚠️ 三选一都**没有** = 不连任何设备（拒连并说明原因）。这不是保守过头：
+ *    §9.2（最小权限账号）限制的是"认证后能干什么"，§9.7（白名单）限制的是"连哪些地址"，
+ *    两者**都拦不住中间人**——管理面把口令交给谁，只能靠对端身份校验来回答。
+ */
+data class HostKeyConfig(
+    val knownHostsPath: String? = null,
+    val fingerprints: List<String> = emptyList(),
+    val tofuPath: String? = null,
+) {
+    val isConfigured: Boolean
+        get() = knownHostsPath != null || fingerprints.isNotEmpty() || tofuPath != null
+
+    fun policyOrNull(): HostKeyPolicy? = when {
+        knownHostsPath != null -> HostKeyPolicy.KnownHosts(java.nio.file.Path.of(knownHostsPath))
+        fingerprints.isNotEmpty() -> HostKeyPolicy.Fingerprints(fingerprints.toSet())
+        tofuPath != null -> HostKeyPolicy.TrustOnFirstUse(java.nio.file.Path.of(tofuPath))
+        else -> null
+    }
 }
 
 /** demo 模式的参数（mock 设备 + 示例样本）。 */
@@ -95,8 +124,24 @@ data class AppConfig(
     val pluginRaw: Map<String, String>,
     val admission: AdmissionConfig,
     val demo: DemoConfig,
+    /** 真机路径的对端主机密钥信任锚（null = **未配置**，见 [hostKeyPolicyOrNull]）。 */
+    val hostKey: HostKeyConfig,
     val source: String,
 ) {
+    /**
+     * 真机路径的主机密钥策略。
+     *
+     * ⚠️⚠️ **未配置时返回 null，调用方必须拒绝连接**，不得退回"不校验"：
+     *    传输层的默认值（`HostKeyPolicy.DEFAULT`）是严格的 known_hosts，
+     *    但"默认"不是"配置过"——运维可能不知道这条链路需要信任锚。
+     *    退回不校验会把 t12 刚修好的中间人缺口重新打开，且**没有任何征兆**。
+     *
+     * ⚠️ 为什么 app 不替运维选一个默认路径：信任锚是**运维的信任决定**
+     *    （信任哪台设备、信到什么程度），不是实现细节。TOFU 是比"不校验"好得多的
+     *    中间档，但它同样要运维显式选（见 [HostKeyConfig] 的说明）。
+     */
+    fun hostKeyPolicyOrNull(): HostKeyPolicy? = hostKey.policyOrNull()
+
     /** 会话配置：解析失败即启动失败（错误在装配期暴露，不留到第一次连设备）。 */
     fun sessionConfig(): SessionConfig = SessionConfigLoader.from(sessionRaw)
 
@@ -117,6 +162,9 @@ object ConfigKeys {
     const val MAX_CONCURRENT = "nmlite.scheduler.maxConcurrent"
     const val DEVICE_CAPACITY = "nmlite.scheduler.deviceCapacity"
     const val ADMISSION_SEGMENTS = "admission.segments"
+    const val HOSTKEY_KNOWN_HOSTS = "nmlite.device.hostKey.knownHosts"
+    const val HOSTKEY_FINGERPRINTS = "nmlite.device.hostKey.fingerprints"
+    const val HOSTKEY_TOFU = "nmlite.device.hostKey.tofu"
     const val DEMO_PORT = "nmlite.demo.port"
     const val DEMO_USERNAME = "nmlite.demo.username"
     const val DEMO_SAMPLES_DIR = "nmlite.demo.samplesDir"
@@ -140,6 +188,9 @@ object ConfigKeys {
         MAX_CONCURRENT to "NMLITE_MAX_CONCURRENT",
         DEVICE_CAPACITY to "NMLITE_DEVICE_CAPACITY",
         ADMISSION_SEGMENTS to "NMLITE_ADMISSION_SEGMENTS",
+        HOSTKEY_KNOWN_HOSTS to "NMLITE_HOSTKEY_KNOWN_HOSTS",
+        HOSTKEY_FINGERPRINTS to "NMLITE_HOSTKEY_FINGERPRINTS",
+        HOSTKEY_TOFU to "NMLITE_HOSTKEY_TOFU",
         DEMO_PORT to "NMLITE_DEMO_PORT",
         DEMO_USERNAME to "NMLITE_DEMO_USERNAME",
         DEMO_SAMPLES_DIR to "NMLITE_DEMO_SAMPLES_DIR",
@@ -245,6 +296,24 @@ object AppConfigLoader {
             .filter { it.startsWith(ConfigKeys.PLUGIN_PREFIX) }
             .associateWith { props.getProperty(it) }
 
+        val hostKey = HostKeyConfig(
+            knownHostsPath = raw(ConfigKeys.HOSTKEY_KNOWN_HOSTS),
+            fingerprints = csvOf(raw(ConfigKeys.HOSTKEY_FINGERPRINTS)),
+            tofuPath = raw(ConfigKeys.HOSTKEY_TOFU),
+        )
+        val trustAnchors = listOfNotNull(
+            hostKey.knownHostsPath?.let { "knownHosts=$it" },
+            hostKey.fingerprints.takeIf { it.isNotEmpty() }?.let { "fingerprints=${it.size} 个" },
+            hostKey.tofuPath?.let { "tofu=$it" },
+        )
+        if (trustAnchors.size > 1) {
+            throw ConfigException(
+                "对端主机密钥的信任锚给了多个（${trustAnchors.joinToString("；")}）：" +
+                    "信任必须只有一个载体，否则一旦它们结论不同，没人说得清该信谁。" +
+                    "请只保留一个（推荐 ${ConfigKeys.HOSTKEY_KNOWN_HOSTS}）。",
+            )
+        }
+
         val admission = AdmissionConfig(
             segments = csvOf(raw(ConfigKeys.ADMISSION_SEGMENTS)),
             vendors = vendorsOf(props),
@@ -266,6 +335,7 @@ object AppConfigLoader {
             pluginRaw = pluginRaw,
             admission = admission,
             demo = demo,
+            hostKey = hostKey,
             source = sources.distinct().joinToString(" + "),
         )
     }

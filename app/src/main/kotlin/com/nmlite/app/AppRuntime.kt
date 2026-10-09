@@ -206,7 +206,12 @@ class AppRuntime internal constructor(
             val sessionConfig = config.sessionConfig()
             config.sessionPendingVerification().forEach { log.warn("会话配置含待设备侧确认项：$it") }
             val sessionFactory = overrides.sessionFactory
-                ?: CredentialSessionFactory(env = overrides.env, clock = clock)
+                ?: CredentialSessionFactory(
+                    env = overrides.env,
+                    clock = clock,
+                    // ⚠️ 未配置信任锚时传 null：工厂会**拒绝建连**并说明原因（不退回"不校验"）。
+                    hostKeyPolicy = config.hostKeyPolicyOrNull(),
+                )
             val arbiter = SessionArbiter(factory = sessionFactory, config = sessionConfig, clock = clock)
             val sessionResources = ManagedResourceRegistry()
             val writeChannel = WriteChannel(

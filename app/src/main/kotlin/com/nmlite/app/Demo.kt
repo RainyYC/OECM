@@ -47,6 +47,7 @@ import com.nmlite.southbound.model.OpticalPort
 import com.nmlite.southbound.parse.NetconfXmlParser
 import com.nmlite.southbound.parse.NetconfXmlParserImpl
 import com.nmlite.southbound.transport.NetconfTransport
+import com.nmlite.southbound.transport.netconf.HostKeyPolicy
 import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
 import com.nmlite.southbound.transport.netconf.NetconfSshTransport
 import java.nio.file.Path
@@ -330,6 +331,11 @@ object DemoCommand {
                         port = dev.port,
                         username = dev.username,
                         password = dev.password,
+                        // ⚠️ **仅演示路径**：mock 设备用的是临时主机密钥，known_hosts 里必然没有它，
+                        //    故这里必须显式选择"不校验对端身份"。名字里的 Insecure 是刻意的——
+                        //    它绝不能被设为 app 的默认（真机路径未配置信任锚时**拒绝连接**，
+                        //    见 CredentialSessionFactory）。启用该策略时传输层会自己打 WARN。
+                        hostKeyPolicy = HostKeyPolicy.InsecureAcceptAnyHostKey,
                     ),
                 )
             } catch (e: NotImplementedError) {
@@ -348,6 +354,15 @@ object DemoCommand {
                     return EXIT_DEPENDENCY_MISSING
                 }
                 out(report.render())
+                // ⚠️ 诚实标注（与 §2 的"本段不执行检查项"同一个风格）：
+                //    演示路径**没有**校验对端身份，这是 mock 场景的必需让步，
+                //    但它不能被读者误当成"链路已验证过身份"。
+                out(
+                    "⚠️ 本段演示未校验对端身份（HostKeyPolicy.InsecureAcceptAnyHostKey，仅 mock 用）：" +
+                        "真机路径必须配信任锚（${ConfigKeys.HOSTKEY_KNOWN_HOSTS} / " +
+                        "${ConfigKeys.HOSTKEY_FINGERPRINTS} / ${ConfigKeys.HOSTKEY_TOFU}），" +
+                        "否则 §9.2 的最小权限账号与 §9.7 的白名单都拦不住中间人。",
+                )
                 if (dev.receivedRpcs.isNotEmpty()) {
                     out("")
                     out("[demo] mock 设备收到的 RPC 数：${dev.receivedRpcs.size}")
