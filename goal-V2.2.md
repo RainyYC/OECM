@@ -55,7 +55,32 @@
    - 反例样本（务必写入 fixtures）：`PORT-1-1-256` 的 `input-power=-60.0`（dBm），而同响应中 `infiber-absolute-atten=60.0`（0.1dBm = 6.0dBm）。**两者是不同物理量（功率 vs 衰减），数值相等属快照巧合**；不得据此断言二者同源、也不得用同一个解析函数处理。
    - MML 侧换算：MML 光功率粒度 0.1dBm（`-600`）↔ NETCONF dBm（`-60.0`）。
    - **证据强度（勿误当实测）**：`thresholds/*-val` 的"0.1dBm"属 **[既定]**——由 YANG 的 `Dbm` typedef 推出，**非真机比对得出**。其独立旁证是**物理合理性**：§4.1 样本 `high-threshold-val=134.0`，若按 dBm 直读则是 **134 dBm**，比整个光通信功率量级高约十个数量级，**物理上不可能存在**；归一化后为 **13.4 dBm**，才是光模块 POWER_ALM 高阈值的合理量级。**这条结论安全的原因是"另一种解释物理上不成立"，而不是"文档这么写了"。**
-   - **实现注意（浮点）**：必须用 `BigDecimal.movePointLeft(1)` 归一化，**不要先转 Double 再除**。`60.0 → 6.0` 恰好可精确表示，但 `134.0 → 13.4` **无法**用二进制浮点精确表示——若先转 Double，`13.4` 会带上误差并污染断言。统一走 BigDecimal，出口再转目标类型。
+   - **实现注意（浮点）——必须用 `BigDecimal.movePointLeft(1)`，不要先转 Double 再除。**
+     - **正确的理由**：0.1dBm → dBm 若走 Double 路径（`Double.parseDouble(text) / 10.0`），在**相当一部分**取值上会得到与十进制结果**位模式不同**的 double。Dbm 全量程（-600.0..600.0 步长 0.1，共 **12001** 个取值）中 **3564** 个可区分；落在关心区间 `-70..134` 内的有 **578** 个。
+     - **❌ 已作废的错误理由（V2.2 订正，勿再引用）**：曾写"`134.0 → 13.4` 无法用二进制浮点精确表示，故直接 `isEqualTo(13.4)` 会失败"。**该陈述不成立**——实测 `134.0/10.0 == 13.4` 判 `true`（两者位模式均为 `0x402acccccccccccd`）。
+     - **⚠️ 由此推出的后果（重要）**：**§4.1 样本用到的全部阈值（`134.0` / `80.0` / `-20.0` / `50.0` / `-70.0`）都是 10 的整数倍，两条路径逐位相同，测不出"先转 Double 再除"这个错实现。** 不能只用这些样本来验证归一化路径。
+     - **⚠️ 且不存在简单的十进制规律**可判定"哪个值可区分"。曾误以为"非 10 的整数倍即可分离"，**该规律实测被推翻**。
+       **违反次数取决于"10 的倍数"的两种读法（已实测复现，勿再重算对账）：**
+
+       | 「X 是 10 的倍数」的定义 | 符合个数 | 规律违反次数 |
+       |---|---|---|
+       | A：X 是 10 的倍数（`-600.0`/`-590.0`…`600.0`） | 121 | **8316** / 12001 |
+       | B：X 是整数（`-600.0`/`-599.0`…`600.0`） | 1201 | **7236** / 12001 |
+
+       差异恰为 `1201 − 121 = 1080`；两种定义下"是倍数**且**可区分"的取值**均为 0**（**可区分的整数一个都没有**）。
+       → **无论用哪种定义，规律都错得离谱（占比 60%~69%），必须废弃。这两个数字不承载任何论点，不要只引用其中一个。**
+       明确反例：`137.3`（按两种定义都不是 10 的倍数）**不可区分**；`60.7`、`-69.4` 同样不可区分。
+     - **实测确认可用的分离器样本**（单测必须至少覆盖其中若干）：
+
+       | XML 原始文本（0.1dBm） | 期望（BigDecimal） | Double 路径实际 |
+       |---|---|---|
+       | `-60.6` | `-6.06` | `-6.0600000000000005` |
+       | `-69.8` | `-6.98` | `-6.9799999999999995` |
+       | `134.6` | `13.46` | `13.459999999999999` |
+       | `60.6` | `6.06` | `6.0600000000000005` |
+       | `300.6` | `30.06` | `30.060000000000002` |
+
+     - 实现要求：**直接用 XML 文本构造 `BigDecimal(text)`**（字符串构造器），**不得** `BigDecimal.valueOf(Double.parseDouble(text))`；出口 `toDouble()` 时才做一次正确舍入。
    - ⚠️ 陷阱：功率与衰减叶子**位于同一 `<state>` 容器内但单位不同**，任何"统一 parseDecimal 后比较"的实现必然出错。
 
 ### 1.5 NETCONF 能力与模块清单
@@ -87,20 +112,27 @@
 > ⚠️ **`rx-port-fault=true`（灭灯）不影响交叉 state**（故障口参与交叉仍 `LINK_UP`）→ **不得用灭灯作为 DOWN 的代理判据**，灭灯与交叉活性是两套独立检测。
 > 当前设备 `links=0`，生产分支未运行；**已用真实样本（§4.5）建立 fixture，不再依赖手写猜测**。
 
-| # | 检查项 | 取数叶子（components/component/…下） | 巡检快照判据 |
+| # | 检查项 | 取数叶子（**含数据根**） | 巡检快照判据 |
 |---|---|---|---|
-| 1 | 单板配置/逻辑板 ×6板 | state/description（+config/name 存在） | == 板型码（§1.2 表） |
-| 2 | 单板工作状态 ×6板 | state/oper-status | == oc-platform-types:ACTIVE |
-| 3 | TKP1OM256 输入光功率 | optical-port/state/input-power/instant（dBm） | 空闲业务口272个==-60.0；SR/MON 4个 !=-60.0；交叉口按上述分类处理 |
-| 4 | TKP1OM256 输出光功率 | optical-port/state/output-power/instant | 空闲业务口全部==-60.0；交叉口按上述分类处理 |
-| 5 | TKP1OMC 激光器开关 | **transceiver**（ns=`http://openconfig.net/yang/platform/transceiver`）/state/laser-bias-current/instant | ST1-4 全部>0（=LASER open；=0=close） |
-| 6 | TKP1OMC 输出光功率 | optical-port/state/output-power/instant（ST1-4） | 全部!=-60.0；MONT/MONR 纯接收跳过 |
-| 7 | 当前告警 | system/alarms/alarm/state/type-id | 不在黑名单（见下） |
+| 1 | 单板配置/逻辑板 ×6板型 / **10 个组件实例** | `components` / state/description（+config/name 存在） | == 板型码（§1.2 表） |
+| 2 | 单板工作状态 ×6板型 / **10 个组件实例** | `components` / state/oper-status | == oc-platform-types:ACTIVE |
+| 3 | TKP1OM256 输入光功率 | `components` / optical-port/state/input-power/instant（dBm） | 空闲业务口272个==-60.0；SR1/SR2+MONT/MONR(1-1) 共 4 个 !=-60.0；**ST1-4 无 input 叶、1-11 板 MONT/MONR 无光数据 → 本项 SKIPPED_ROLE**；交叉口按上述分类处理 |
+| 4 | TKP1OM256 输出光功率 | `components` / optical-port/state/output-power/instant | 空闲**业务口**（272）全部==-60.0；**ST1-4 归检查项 6，不在本项范围**；MONT/MONR 跳过；交叉口按上述分类处理 |
+| 5 | TKP1OMC 激光器开关 | `components` / **transceiver**（ns=`http://openconfig.net/yang/platform/transceiver`）/state/laser-bias-current/instant（**mA，不归一化**） | ST1-4 全部>0（=LASER open；=0=close） |
+| 6 | TKP1OMC 输出光功率 | `components` / optical-port/state/output-power/instant（ST1-4，dBm） | 全部!=-60.0；MONT/MONR 纯接收跳过 |
+| 7 | 当前告警 | **`system`** / alarms/alarm/state/type-id | 不在黑名单（见下） |
 | 8 | 主动开始哨兵检测 | **写路径，本次不在范围内**（见下方 TODO） | — 引擎仅保留配置入口，**默认 disabled** |
-| 9 | 哨兵检测状态 | `optical-port/config/sentry-config[dir=in\|out]/sentry-state` — 注意 `sentry-config` 是 **list，key = `dir`**，故**每个口恒有 in/out 两条** | 全部==NORMAL（依赖 #8，同样默认 disabled） |
-| 10 | 哨兵/MON灭灯 | properties/property[name=rx-port-fault\|tx-port-fault]/state/value | 全部==false（272口）；**容忍交叉作业后的 `sentry-state=OXC_EXIST` 过渡态**（见 §4.7）。⚠️ 灭灯 ≠ 交叉 DOWN，两套独立检测，不得互为代理 |
-| 11 | TKP1OMC 光口使用 | 数据源 = `huawei-dc-oxc-cross` 的 `<links/>`（口在 src/dst 即"有使用"）；语义已实测（§4.5） | 在任一 link 的 src 或 dst 中即视为"已使用" |
+| 9 | 哨兵检测状态 | `components` / `optical-port/config/sentry-config[dir=in\|out]/sentry-state` — 注意 `sentry-config` 是 **list，key = `dir`**，`sentry-state` 与 key 叶 **同级**；**每个口恒有 in/out 两条** | 全部==NORMAL，但**必须容忍 `OXC_EXIST` 过渡态**（见 §4.7）；依赖 #8，同样默认 disabled |
+| 10 | 哨兵/MON灭灯 | `components` / properties/property[name=rx-port-fault\|tx-port-fault]/state/value | 全部==false（**272 业务口**；网管口 `PORT-1-71/72-NM` **无此 property**，不属本项范围，见 §1.3）。⚠️ 灭灯 ≠ 交叉 DOWN，两套独立检测，不得互为代理 |
+| 11 | TKP1OMC 光口使用 | **`links`**（ns=`urn:huawei:params:xml:ns:yang:oxc-cross`，独立数据根，与 `components` 并列） | 在任一 link 的 src 或 dst 中即视为"已使用" |
 | 12 | N 项（温度门限、LOS门限、历史告警、光纤质量、连通性校验、LS&连纤发现、交叉管理、被动 FIBER_MISCONNECT） | 不映射，仅告警兜底 | — |
+
+> ⚠️ **数据根说明（V2.2 新增，勿漏读）**：上表列名此前写作"components/component/…下"，**这是误导性 scope 约束** —— 检查项 7 在 `system` 根、检查项 11 在 `links` 根，**均不在 `components` 子树内**。
+> → **一次巡检 = 3 次 RPC**，由核心合并注入 `DeviceSnapshot`，**不是一次 get 拿全**：
+> 1. `<get><filter type="subtree"><components xmlns="http://openconfig.net/yang/platform"/></filter></get>` → `snapshot.components` / `snapshot.opticalPorts`（实测 4.6s / ~652KB，§4.8）
+> 2. `<get><filter type="subtree"><system xmlns="http://openconfig.net/yang/system"><alarms/></system></filter></get>` → `snapshot.alarms`
+> 3. `<get><filter type="subtree"><links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross"/></filter></get>` → `snapshot.crossLinks`
+> ⚠️ 4.6s / 652KB 只指第 1 次；不要把 §4.8 的数字当成整个巡检的成本。
 
 **告警黑名单（31，type-id 不该出现）**：`BD_LEDTEST, BD_STATUS, NO_BD_PARA, NO_ELABEL, TEMP_OVER, NO_BD_POWER, PATCH_INIT_FAIL, HARD_BAD, HARD_ERR, SWDL_BD_MATCH_FAIL, SWDL_BD_NOT_MATCH, IN_PWR_HIGH, IN_PWR_LOW, MODULE_ADJUST_FAIL, NEBD_OXC_DIF, FIBER_INSERT_LOSS_HIGH, OXC_PATH_ERR, OXC_PORT_ERR, BACKUP_PORTS_EXHAUST, FIBER_MISCONNECT, COMMUN_FAIL, PORT_MODULE_OFFLINE, OUT_PWR_HIGH, OUT_PWR_LOW, TF, TD, LSR_WILL_DIE, LASER_MODULE_MISMATCH, MOD_COM_FAIL, STORAGE_FAIL, R_LOS`（⚠️ type-id 精确字符串需在设备出现真实告警时核对）。
 
@@ -327,7 +359,8 @@ module huawei-dc-oxc-types {
 
 ### 4.7 哨兵判定受交叉作业影响的实测事实
 建/删交叉后，该口 `sentry-config/sentry-state` 由 `NORMAL` 变为 **`OXC_EXIST`**（持续数分钟，随巡检回落）。
-→ §2-10「全部 == NORMAL」判据**必须容忍 `OXC_EXIST` 过渡态**（任何交叉作业/发现算法跑完后短时内会出现），否则误报。建议：交叉作业完成后**延迟 6~10 分钟**再跑该检查，或把 `OXC_EXIST` 归入"待巡检收敛"而非异常。
+→ **§2-9**「全部 == NORMAL」判据**必须容忍 `OXC_EXIST` 过渡态**（任何交叉作业/发现算法跑完后短时内会出现），否则误报。建议：交叉作业完成后**延迟 6~10 分钟**再跑该检查，或把 `OXC_EXIST` 归入"待巡检收敛"而非异常。
+> ⚠️ **V2.2 订正**：原文此处误写为"§2-10"（灭灯检查），且 §14 把 `tolerate_sentry_states` 挂在了 `id: "10"` 下——而灭灯的取数是 `rx-port-fault`/`tx-port-fault` property，**其 metric 里根本没有 `sentry-state`，容忍配置无处生效**。容忍配置属 **§2-9**。§2-10 中"灭灯 ≠ 交叉 DOWN，两套独立检测"一句是**正确的**，保留在 §2-10。
 
 ### 4.8 延迟实测（filter 策略的硬约束依据）
 | 操作 | 实测 |
@@ -345,7 +378,7 @@ module huawei-dc-oxc-types {
 4. 开发顺序：解析器（单测过）→ 检查项 → mock server → 纳管/检查引擎 → 交叉管理插件 → 发现 → 前端。
 5. **fixtures 必备清单（V2.1；V2.2 补充）**：
    - **单位反例**：`PORT-1-1-256`（功率 `-60.0` dBm vs 衰减 `60.0`(0.1dBm) → `6.0` dBm，值相等但路径与解析入口互不通用）。
-   - **阈值归一化**：`PORT-1-1-1` 的 `thresholds=134.0/0.0`(0.1dBm) → **`13.4/0.0` dBm**。⚠️ **断言必须用 BigDecimal 或与 `13.4` 做容差比较**——`13.4` 无法用二进制浮点精确表示，直接 `assertThat(x).isEqualTo(13.4)` 在 Double 路径下会失败。
+   - **阈值归一化**：`PORT-1-1-1` 的 `thresholds=134.0/0.0`(0.1dBm) → **`13.4/0.0` dBm**。⚠️ **该样本不可用于验证归一化路径**（10 的整数倍，Double 与 BigDecimal 两条路径逐位相同，见 §1.4-6）；**必须另加分离器样本**（`-60.6` / `-69.8` / `134.6` / `60.6` / `300.6`）才能钉死"先转 Double 再除"这个错实现。
    - **端口角色变体（此前遗漏）**：SR1 阈值 `80.0/-20.0` → `8.0/-2.0` dBm + 仅 `input-power`(5.3)；MON 阈值 `50.0/-70.0` → `5.0/-7.0` dBm + 仅 `input-power`(2.4)；MONT/MONR **无 output / properties / sentry**。这些值此前只在 §1.3 角色表中出现，**未进任何 fixture**，实现者易漏。
    - **交叉三分类**：既要有"`links` 容器为空"、也要有"`links` 容器不存在"两种形态，**二者均归 `Idle`**；另需 TWO_WAY 双端 UP、ONE_WAY（`src-dst`=UP + 返向=DOWN，**不得**产出 `CrossDown`）。
    - **告警非空样本**（当前设备无告警，需手写）。
@@ -490,6 +523,7 @@ P0 定稿（本文）→ P1 南向 + 解析器（含单位归一化）+ fixtures
 
 ## 11. 未验证项总表（**唯一权威清单**；正文其他位置的"待确认"以本表为准）
 
+> **P1 不阻塞说明**：P1 的产物（解析器 / fixtures / 冻结模型）在 fake transport 上开发（§5-1），**不接触真机**，故本表全部 [待验] 设备事实项**均不阻塞 P1**。
 > **读法**：本表区分三类内容，全文档都按此约定——
 > - **[实测]** 真机上实际下发/读取得到的结果（含 §4.5、§4.6、§4.8），可作事实依赖。
 > - **[既定]** 内网既定语义或公司清单，不得由实现者改写，但其"在线适用性"可能需调整（如巡检快照判据 + 交叉感知）。
@@ -515,7 +549,7 @@ P0 定稿（本文）→ P1 南向 + 解析器（含单位归一化）+ fixtures
 | B3 | **命名规则是否泛化** | [待验] | 296 组件 / 284 口是**这一台**的配置形态。`PORT-1-1-*`、`MCU-1-71` 的生成规则未知 → 解析器可能被写成只认单机 |
 | B4 | **整机型号字符串缺失** | [待验] | 纳管白名单需"厂商+型号+IP段"，现仅有板卡型号（TKP1OM256…），无整机型号 |
 
-### 11.3 NFR / 会话（P1–P2 即会用到）
+### 11.3 NFR / 会话（**P3 前置**，见 §10）
 
 | # | 未验证项 | 级别 | 需要什么 |
 |---|---|---|---|
@@ -524,27 +558,35 @@ P0 定稿（本文）→ P1 南向 + 解析器（含单位归一化）+ fixtures
 | C3 | **断连后 candidate 是否保留** | [待验] | SSH 断开重连后未提交内容是否还在 → 决定写路径恢复逻辑 |
 | C4 | **设备时钟 / NTP 偏差** | [待验] | 审计时间戳需设备侧与管理侧对齐，需偏差量级 |
 
-### 11.4 需要设计实验（非"跑条命令"）的两项
+### 11.4 会话归属（**P2 前必须定**）
+
+| # | 未验证项 | 级别 | 需要什么 |
+|---|---|---|---|
+| **C5** | **交换机（`huawei-ifm`/`huawei-lldp`/`huawei-system`）是否纳入核心的会话仲裁** —— 决定 §7 的 `queryPortStatus` / `queryLldpNeighbors` / `getSysName` 的**接口归属**（独立能力接口 vs 驱动实现） | [待验] | 先定"交换机是否走核心会话"。**此项 P2 就会先撞到 §6.2 红线，不必等到 P5**。※ 本行只记问题、不预设方案，避免现在冻结签名 |
+
+> ⚠️ 此项决定 §7 三个交换机侧方法（`queryPortStatus` / `queryLldpNeighbors` / `getSysName`）的**接口归属**：独立能力接口（如 `SwitchService`），还是由发现插件自带的驱动实现。**关键在于"自带驱动"是否意味着自建 SSH 连接** —— 若是，则直接违反 §6.2 红线，§9 的单会话/串行化/写审计同时失效。**本行只记问题、不预设方案**，避免现在冻结签名。
+
+### 11.5 需要设计实验（非"跑条命令"）的两项
 
 | # | 未验证项 | 级别 | 做法与影响 |
 |---|---|---|---|
 | D1 | **`ONE_WAY` 且 `src-dst-state=LINK_DOWN` 现实中是否会发生** | [待验] | 建 ONE_WAY 交叉 → 拔收端光纤 → 观察 state 是否翻转。**结论直接决定该分支是"检查失败"还是"仅提示"** |
 | D2 | **`OXC_EXIST` 的影响面** | [实测/待验] | 仅被操作的那几口，还是全设备端口？决定 §2-10 是"全局延迟 6~10 分钟"还是"容忍名单" |
 
-### 11.5 哨兵（§2-8/9，默认 disabled，若将来启用）
+### 11.6 哨兵（§2-8/9，默认 disabled，若将来启用）
 
 | # | 未验证项 | 级别 | 需要什么 |
 |---|---|---|---|
 | E1 | 整个 `START` 写流程 | [待验] | 报文形态、按口还是按板、6min 巡检实测耗时、失败表现、**是否必须物理接好 MPO 光纤**才不报 hard err |
 
-### 11.6 §7 发现算法（外网实现，必然会撞上）
+### 11.7 §7 发现算法（外网实现，必然会撞上）
 
 | # | 未验证项 | 级别 | 需要什么 |
 |---|---|---|---|
 | F1 | **光路稳定时间无实测依据** | [既定/待验] | 文档中 500ms / 3s 是内网算法取值，**非实测**。这是发现算法能否收敛的关键参数 |
 | F2 | **交换机侧模型零样本** | [待验] | `huawei-ifm` / `huawei-lldp` / `huawei-system` 的查询报文与真实响应样本，目前一个都没有 |
 
-### 11.7 工程侧（已知风险，非设备问题）
+### 11.8 工程侧（已知风险，非设备问题）
 
 | # | 项 | 级别 | 处理 |
 |---|---|---|---|
@@ -555,7 +597,7 @@ P0 定稿（本文）→ P1 南向 + 解析器（含单位归一化）+ fixtures
 
 > **优先级建议（若只做一轮探测）**：A1+A2（错误码与删除语义）→ B1（历史告警日志）→ C1+C2+C3（会话）→ B2+B4（顺手取）→ D1（需现场动手，单独安排）。
 
-### 11.8 已闭环（曾列为风险，现已确认）
+### 11.9 已闭环（曾列为风险，现已确认）
 
 | 项 | 结论 |
 |---|---|
@@ -642,8 +684,9 @@ data class CrossLink(
     val srcPort: String,               // 必, src-port (list key)
     val dstPort: String,               // 必, dst-port
     val crossMode: CrossMode?,         // 选, cross-mode; 受 ≤1s 传播延迟影响 → 以台账为准（§4.5）
-    val srcDstState: LinkState,        // 必, src-dst-state
-    val dstSrcState: LinkState,        // 必, dst-src-state。⚠️ ONE_WAY 时返向恒为 LINK_DOWN，属正常态！
+    val srcDstState: LinkState?,       // src-dst-state。⚠️ 可空：≤1s 传播延迟（§4.5）下首读可能缺失；
+                                       //    null = 未知，【禁止】当作 LINK_DOWN（absent ≠ DOWN）
+    val dstSrcState: LinkState?,       // dst-src-state。⚠️ ONE_WAY 时返向恒为 LINK_DOWN，属【正常态】！
     val srcDstAbsoluteAttenDbm: Double?,  // 选, 0.1dBm → ÷10
     val srcDstRelativeAttenDbm: Double?,
     val dstSrcAbsoluteAttenDbm: Double?,
@@ -662,7 +705,7 @@ data class Alarm(
 
 // ===== 端口使用判定（检查项 11）=====
 // 某端口"已使用" ⟺ 出现在任一 CrossLink 的 src 或 dst
-// ⚠️ key 是 src-port，作为 dst 的口不唯一 → 必须建双向索引（§2.5）
+// ⚠️ key 是 src-port，作为 dst 的口不唯一 → 必须建双向索引（§2 检查项 11 / §13.3 buildPortIndex）
 fun isPortUsed(port: String, links: List<CrossLink>) =
     links.any { it.srcPort == port || it.dstPort == port }
 ```
@@ -684,26 +727,48 @@ fun classify(port: String, links: List<CrossLink>): CrossVerdict {
     val downs = mutableListOf<String>()
     val unknowns = mutableListOf<String>()
     for (l in involved) {
-        // 应激活方向：TWO_WAY 两端都判；ONE_WAY 只判 src→dst
+        // 应激活方向：TWO_WAY 两端都判；ONE_WAY 只判 src→dst。
+        // ⚠️ 不要按"端口在该 link 中的角色"裁剪方向。设 ONE_WAY link A→B：
+        //    src→dst 就是这条链路唯一的应激活方向，而【B 是收端、是唯一受损方】。
+        //    前向 DOWN 时报 B 为 CrossDown 是正确结论。若让 B 免责（返回 ActiveCross），
+        //    则 B 既跳过无光判据又不上报 —— 当 A 侧也未上报时该故障被【静默吞掉】。
+        //    分类层问的是"这个口好不好"，让 B 对 A→B 免责等于对 B 的故障免疫。
+        //    TWO_WAY 双端各报一次的 reasons 冗余属展示层问题，应在引擎层按
+        //    "同 link 同方向"去重，不该在分类层让某一端不负责。
         val directions = if (l.crossMode == CrossMode.ONE_WAY) listOf(true) else listOf(true, false)
         for (isForward in directions) {
-            val st = if (isForward) l.srcDstState else l.dstSrcState
-            if (st == LinkState.LINK_DOWN) downs += "${l.srcPort}->${l.dstPort}"
+            // ⚠️ state 用【可空】类型：absent ≠ DOWN（§4.5）。V2.2 订正——
+            //    此前 §13.2 把两个 state 声明为非空 LinkState，导致下面的 unknowns 分支
+            //    是不可达的死代码，非空类型会逼实现者给"读不到"编一个值（§13.1-2 禁止）。
+            val st: LinkState? = if (isForward) l.srcDstState else l.dstSrcState
+            // ⚠️ label 必须按【真实方向】标注（V2.2 订正，此前返向分支仍写 src->dst，
+            //    方向标错会误导排查）。
+            val label = if (isForward) "${l.srcPort}->${l.dstPort}" else "${l.dstPort}->${l.srcPort}"
+            when (st) {
+                LinkState.LINK_DOWN -> downs += label
+                null -> unknowns += label          // 读不到 ≠ DOWN
+                LinkState.LINK_UP -> Unit
+            }
         }
     }
+    // 多结果裁决：取最严重，且【Down 优先于 Unknown】。
+    //   理由：若某方向确知 DOWN 而另一条 link 读不到，报 CrossDown 而非 Unknown——
+    //   Down 是可行动的确定结论；因另一条读不到就降级成 Unknown 会【漏报真实故障】。
+    //   Unknown 仅用于"所有应激活方向都读不到"的情形。
     return when {
+        downs.isNotEmpty() -> CrossVerdict.CrossDown(downs)
         unknowns.isNotEmpty() -> CrossVerdict.Unknown(unknowns)
-        downs.isNotEmpty() -> CrossVerdict.CrossDown(downs)     // 多结果取最严重
         else -> CrossVerdict.ActiveCross
     }
 }
 ```
 
-**不可违反的四条**：
+**不可违反的五条**：
 1. **`ONE_WAY` 只判 `src-dst` 方向**——返向 `dst-src-state=LINK_DOWN` 是设计正常态，若一并判定会导致 ONE_WAY 业务**全量误报**。
-2. **只看 cross 的 state 叶**——端口自身 `optical-port/state/link-state` 与光功率**不参与** UP/DOWN 判定（两者相互独立，已实测）。
-3. **灭灯（`rx-port-fault=true`）不得作为 DOWN 的代理判据**——故障口参与交叉仍可为 `LINK_UP`。
-4. **多结果取最严重**：端口同时处于多条 link 时，任一**应激活方向**为 DOWN 即上报。
+2. **但收端同样对 `src→dst` 负责**——不得因某口是 `ONE_WAY` 的 `dst` 就免除其判定；收端是这条链路的唯一受损方。
+3. **只看 cross 的 state 叶**——端口自身 `optical-port/state/link-state` 与光功率**不参与** UP/DOWN 判定（两者相互独立，已实测）。
+4. **灭灯（`rx-port-fault=true`）不得作为 DOWN 的代理判据**——故障口参与交叉仍可为 `LINK_UP`。
+5. **多结果取最严重，且 Down 优先于 Unknown**：端口同时处于多条 link 时，任一**应激活方向**为 DOWN 即上报；只有全部应激活方向都读不到时才报 `Unknown`。
 
 ### 13.4 检查结果模型（供检查引擎与前端共用）
 
@@ -726,32 +791,117 @@ enum class CheckStatus { PASS, FAIL, SKIPPED_IDLE_CROSS, SKIPPED_ROLE, PENDING_C
 ## 14. 判据配置 schema（§9.3「配置化」的形状）
 
 > **实现契约**：12 项判据的阈值、黑名单、交叉感知参数**全部从配置读**；代码中的默认值仅为兜底，且必须在启动日志中打印实际生效值。
+> ⚠️ **V2.2 修订**：本条此前存在四处缺陷（见文末"V2.2 修订记录"），已按 §15 红线补全 `rule.kind` 词汇表、拆分 `where`/`subject`、修正角色名、迁移 `tolerate_sentry_states`。
+
+### 14.1 `rule.kind` 词汇表（**闭集**；实现必须拒绝未列出的 kind）
+
+| kind | 适用量纲 | 语义 | 用于 |
+|---|---|---|---|
+| `equals` | 字符串 / 枚举 | 取值 == `value` | 检查项 1（板型码）、2（oper-status） |
+| `not_equals` | dBm | 取值 != `value_dbm` | 检查项 3 的哨兵接收/监控口分流（`SR1`/`SR2`/`MONT`/`MONR`） |
+| `equals_when_idle` | dBm | 端口空闲时 == `value_dbm`；交叉态由 `cross_aware` 接管 | 检查项 3、4 |
+| `blacklist_absent` | 枚举集合 | 集合中**不含**黑名单任一取值 | 检查项 7 |
+| `all_false` | 布尔 | 全为 false | 检查项 10 |
+| `present_in_any_link` | 端口名 | 出现在任一 link 的 src 或 dst | 检查项 11 |
+| `greater_than_zero` | mA（**不归一化**） | 取值 > 0 | 检查项 5 |
+
+> **量纲与字段名绑定**：`value_dbm` 仅用于 dBm 类 kind；字符串/枚举用 `value`；布尔与集合类 kind 无取值字段。
+> → **严禁**把字符串塞进 `value_dbm`（这正是此前 schema 无法表达检查项 1/2 的成因）。
+> **未列出的 kind 必须启动即报错**（与"未知 check id / 未知 metric"同级）。
+
+### 14.2 `where`（筛选）与 `subject`（结果主体）**必须分开**
+
+⚠️ **这两个是不同的东西，此前混用 `subject` 一词导致检查项 3 的配置指向板卡、metric 却取端口**：
+- **`where`** = **筛选条件**（选哪些对象），如 `board_model` / `port_role`。
+- **`subject`** = **结果主体类型**（`CheckResult.subject` 填什么），取值仅 `board` / `port` / `alarm` / `link`。
+
+| 检查项 | `subject`（结果粒度） | 条数 |
+|---|---|---|
+| 1、2 | `board`（板卡组件名） | **10**（6 板型 / 10 实例） |
+| 3、4、6、9、10 | `port` | 依 `where` 而定 |
+| 5 | `port` | ST1-4 共 4 |
+| 7 | `alarm`（type-id 或资源） | 依据实际告警 |
+| 11 | `port` | 284 |
+
+### 14.3 完整配置
 
 ```yaml
 version: 1
-# 全局：单位一律 dBm（配置里也必须是 dBm，与业务层一致）
 defaults:
-  power_no_light_dbm: -60.0        # "无光"基准
-  missing_data_policy: report      # report | pass | fail  —— 建议 report
+  # ⚠️ 阈值一律 dBm（必须是业务层单位）。非 dBm 量（mA / °C / 字符串 / 枚举）用各自的 kind 与字段。
+  power_no_light_dbm: -60.0
+  missing_data_policy: report      # report | pass | fail —— 强烈建议 report
   convergence_delay_sec: 600       # 交叉作业后跳过哨兵检查的等待（§4.7）
 
 checks:
+  # ---- 板卡（10 个组件实例，§1.2）----
+  - id: "1"
+    name: 单板配置/逻辑板
+    enabled: true
+    where: { component_type: [OCS, CONTROLLER_CARD, FAN, POWER_SUPPLY] }
+    subject: board
+    metric: components.state.description
+    rule: { kind: equals, value: null }     # value 由 §1.2 板型码表按槽位提供（见 implementation_note）
+
+  - id: "2"
+    name: 单板工作状态
+    enabled: true
+    where: { component_type: [OCS, CONTROLLER_CARD, FAN, POWER_SUPPLY] }
+    subject: board
+    metric: components.state.oper_status
+    rule: { kind: equals, value: "oc-platform-types:ACTIVE" }
+    # ⚠️ oper-status 全集未知（§11 B2）。若将来发现合法非 ACTIVE 值，改为白名单 kind。
+
+  # ---- 光功率（交叉感知）----
   - id: "3"
     name: TKP1OM256 输入光功率
     enabled: true
-    subject: { component_type: OCS, board_model: P1OM256, port_role: [BUSINESS] }
+    subject: port
+    # ⚠️ 角色名必须逐字取自 §15 的【闭集】（BUSINESS/SR1/SR2/MONT/MONR/ST1..ST4）。
+    #    曾写 [BUSINESS, SR, MON]：`SR`/`MON` 均不在闭集内 → §14.4-4 会直接判配置错误；
+    #    且 `MON` 在 §1.3 中根本不存在（只有 MONT/MONR）→ 按字面匹配无端口命中，
+    #    这些口既不在外层集合、也不在 override，结果【根本不被检查而报告无 FAIL】。
+    where: { port_role: [BUSINESS, SR1, SR2, MONT, MONR] }
     metric: optical_port.state.input_power.instant
-    rule:
-      kind: equals_when_idle
-      value_dbm: -60.0
-      role_overrides:                # SR/MON 口不适用"无光"判据
-        - { port_role: [SR, MON], rule: { kind: not_equals, value_dbm: -60.0 } }
-    cross_aware: true                # → 走 §13.3 三分类；CrossDown 时上报，ActiveCross 时跳过
+    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+    role_overrides:
+      # ⚠️ override 的角色集【必须被外层 where 覆盖】，否则 §14.4-5 判错（死配置）。
+      #    此处 [SR1,SR2,MONT,MONR] ⊆ 外层 [BUSINESS,SR1,SR2,MONT,MONR] ✓
+      - { port_role: [SR1, SR2, MONT, MONR], rule: { kind: not_equals, value_dbm: -60.0 } }
+    cross_aware: true
+    # ST1-4 无 input 叶、1-11 板 MONT/MONR 无光数据 → 由角色配置排除，落 SKIPPED_ROLE
 
+  - id: "4"
+    name: TKP1OM256 输出光功率
+    enabled: true
+    subject: port
+    where: { port_role: [BUSINESS] }      # ST1-4 归检查项 6，不在此列
+    metric: optical_port.state.output_power.instant
+    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+    cross_aware: true
+
+  - id: "5"
+    name: TKP1OMC 激光器开关
+    enabled: true
+    subject: port
+    where: { board_model: P1OMC, port_role: [ST1, ST2, ST3, ST4] }
+    metric: transceiver.state.laser_bias_current.instant
+    rule: { kind: greater_than_zero }     # 量纲 mA，【不归一化】
+
+  - id: "6"
+    name: TKP1OMC 输出光功率
+    enabled: true
+    subject: port
+    where: { board_model: P1OMC, port_role: [ST1, ST2, ST3, ST4] }
+    metric: optical_port.state.output_power.instant
+    rule: { kind: not_equals, value_dbm: -60.0 }
+
+  # ---- 告警 ----
   - id: "7"
     name: 当前告警
     enabled: true
-    metric: system.alarms
+    subject: alarm
+    metric: system.alarms.alarm.state.type_id
     rule:
       kind: blacklist_absent
       blacklist: [BD_LEDTEST, BD_STATUS, NO_BD_PARA, NO_ELABEL, TEMP_OVER, NO_BD_POWER,
@@ -760,32 +910,64 @@ checks:
                   OXC_PATH_ERR, OXC_PORT_ERR, BACKUP_PORTS_EXHAUST, FIBER_MISCONNECT, COMMUN_FAIL,
                   PORT_MODULE_OFFLINE, OUT_PWR_HIGH, OUT_PWR_LOW, TF, TD, LSR_WILL_DIE,
                   LASER_MODULE_MISMATCH, MOD_COM_FAIL, STORAGE_FAIL, R_LOS]
-      # ⚠️ 31 项全部未经真机核对（§11 B1）；核对前 enabled: false 或仅作提示
+      # ⚠️ 31 项全部未经真机核对（§11 B1）→ 核对前建议 enabled: false 或仅作提示
       mode: fail_if_present
+
+  # ---- 哨兵 ----
+  - id: "8"
+    name: 主动开始哨兵检测
+    enabled: false                          # 写路径，本次不实现（§2 TODO）
+
+  - id: "9"
+    name: 哨兵检测状态
+    enabled: false                          # 依赖 #8
+    subject: port
+    metric: optical_port.config.sentry_config.sentry_state
+    rule: { kind: equals, value: NORMAL }
+    # ⚠️ 容忍配置属于【本项】，此前被误挂在 id: "10"（灭灯）下 —— 灭灯的 metric 里
+    #    没有 sentry-state，容忍无处生效，等于 OXC_EXIST 不被任何机制容忍（§4.7）。
+    tolerate_sentry_states: [OXC_EXIST]
 
   - id: "10"
     name: 哨兵/MON 灭灯
     enabled: true
-    metric: properties.rx-port-fault, properties.tx-port-fault
+    subject: port
+    where: { port_role: [BUSINESS] }        # 网管口无此 property，不在范围
+    metric: properties.rx_port_fault, properties.tx_port_fault
     rule: { kind: all_false }
-    tolerate_sentry_states: [OXC_EXIST]     # §4.7 过渡态
     # ⚠️ 灭灯与交叉活性无关，禁止与 checks[3/4] 结果互相推导
-
-  - id: "8"
-    name: 主动开始哨兵检测
-    enabled: false                          # 写路径，本次不实现（§2 TODO）
-  - id: "9"
-    name: 哨兵检测状态
-    enabled: false                          # 依赖 #8
 
   - id: "11"
     name: TKP1OMC 光口使用
     enabled: true
-    metric: cross_links                       # §13.2 isPortUsed
+    subject: port
+    metric: cross_links                     # §13.2 isPortUsed / §13.3 双向索引
     rule: { kind: present_in_any_link }
+
+  - id: "12"
+    name: N 项（不映射）
+    enabled: false                          # 仅告警兜底，见 §2-12
 ```
 
-**配置层必须做到**：① 单位校验（拒绝非 dBm 阈值，或显式声明并转换）；② 未知 check id / 未知 metric 启动即报错；③ 每条配置变更落审计。
+### 14.4 配置层必须做到（**启动即校验，失败即拒绝启动**）
+
+1. **量纲校验**：`value_dbm` 必须为 dBm；**拒绝把非 dBm 阈值写进 `value_dbm`**（mA / °C / 字符串 / 枚举各有其 kind 与字段）。
+2. **`rule.kind` 闭集校验**：未在 §14.1 词汇表中的 kind → 报错。
+3. **未知 check id / 未知 metric** → 报错。
+4. **⚠️ `port_role` 闭集校验（V2.2 新增，重要）**：`where` / `role_overrides` 中的角色名必须是 **§15 闭集**中的合法值 —— `BUSINESS` / `SR1` / `SR2` / `MONT` / `MONR` / `ST1` / `ST2` / `ST3` / `ST4`。
+   ⚠️ 注意是 `SR1`/`SR2` 而**不是 `SR`**，是 `MONT`/`MONR` 而**不是 `MON`**。**闭集外角色名、或某条 role 规则在所有端口上零命中 → 必须报配置错误，不得静默通过。**
+   → 这条专门堵住"角色名写错导致整组端口不被检查、而报告全绿"的静默失效（曾出现 `[SR, MON]`：`MON` 在 §1.3 中不存在）。
+5. **`where` 与 `role_overrides` 的 scope 一致性校验**：override 的角色集必须被外层 `where` 覆盖；否则该 override 永不触发 → 报错。此前 `subject` 限定 `[BUSINESS]` 而 override 写 `[SR, MON]`，两层 scope 互斥、override 是死配置。
+6. **`subject` 粒度校验**：检查项 1/2 必须为 `board`（产出 10 条），其余按 §14.2 表校验；条数异常（如板卡数 != 10）必须报错而非静默。
+7. 每条配置变更落审计。
+
+> **V2.2 修订记录**（相对上一版 schema）：
+> 1. 补 `rule.kind` 闭集词汇表（此前**无任何 kind 定义**，无法实现"未知即报错"）与量纲绑定。
+> 2. 拆分 `where`（筛选）与 `subject`（结果主体）：此前 `subject` 指向板卡而 `metric` 取端口，二者对不上。
+> 3. 角色名 `[SR, MON]` → **`[BUSINESS, SR1, SR2, MONT, MONR]`**（`SR`/`MON` 均不在 §15 闭集内；`MON` 在 §1.3 中根本不存在，会导致哨兵/监控口的判据全部落空且报告无 FAIL）。同时保证 override 角色集被外层 `where` 覆盖（§14.4-5）。
+> 4. `tolerate_sentry_states` 从 `id: "10"` 迁至 `id: "9"`（灭灯的 metric 不含 sentry-state，容忍无处生效）。
+> 5. 补检查项 1/2/4/5/6/9/12 的条目：此前仅 6/12 项有配置，与 §9.3"全部可配置"矛盾。
+> 6. 补 `port_role` 闭集与"零命中即报错"校验（§14.4-4/5），堵住静默失效。
 
 ---
 
@@ -812,7 +994,9 @@ data class DeviceSnapshot(
     val opticalPorts: Map<String, OpticalPort>,   // key = component name
     val crossLinks: List<CrossLink>,
     val alarms: List<Alarm>,
-    val missingPaths: Set<String>,                // 本次未返回的叶路径 → 供 DATA_MISSING 判定
+    val missingPaths: MissingPaths,               // = Set<MissingPathKey>，供 DATA_MISSING 判定。
+    // ⚠️ 不是 Set<String>：键格式是【模型的一部分】。唯一构造入口 MissingPathKey.of(component, leafPath)，
+    //    固定格式 "componentName|leafPath"。用裸 String 会让"唯一构造入口"退化为口头约定，编译器拦不住。
     // ⚠️ key 格式必须与解析器实现约定一致（属模型的一部分，不是实现细节）：
     //    建议 "componentName|leafPath"，如 "PORT-1-1-SR1|optical-port/state/input-power"。
     //    纯叶路径无法区分"哪个组件缺字段"，纯组件名无法区分"缺哪个字段"。
@@ -824,7 +1008,12 @@ data class DeviceSnapshot(
 2. **不得**在 `run` 内做跨设备的横向比较（设备间快照不同时，比较无意义）。
 3. **不得**把 `SKIPPED_*` 静默吞掉——跳过原因必须进结果（"跳过"与"通过"是不同结论）。
 4. 判据阈值**只能**来自 `ctx.config`，不得硬编码。
-5. 端口角色（BUSINESS / SR / MON / MONT / MONR / ST1-4）的判定规则由配置给出，不得在代码里按名字前缀猜（泛化性未知，§11 B3）。
+5. **端口角色取闭集，且判定规则由配置给出**，不得在代码里按名字前缀猜（泛化性未知，§11 B3）。
+   - 闭集（V2.2 订正）：`BUSINESS` / `SR1` / `SR2` / `MONT` / `MONR` / `ST1` / `ST2` / `ST3` / `ST4`。
+   - ⚠️ **不存在名为 `MON` 的角色**（§1.3 只有 `MONT` / `MONR`）；此前 §14 写 `[SR, MON]`，按字面匹配**无任何端口命中**，导致这些口既不在 `subject` 也不在 `role_overrides` → **根本不被检查而报告无 FAIL**。
+   - ⚠️ **网管口 `PORT-1-71/72-NM`（见 §1.2）不属于本闭集**，不要为它引入 `MGMT` 之类的角色名。理由：① §1.3 的角色表只覆盖 282 个光口，网管口不参与任何光功率/灭灯判据（见 §14 检查项 10 的注释）；② **给闭集加一个在现实中零命中的合法值，恰好会制造它要堵的那类静默失效**——按字面写 `port_role: [MGMT]` 能通过闭集校验，却永远匹配不到任何端口。
+   - ⚠️ `ST1-4` 是**集合记法**，不是端口名；须写为 `ST1`..`ST4`。
+   - **配置里出现闭集外的角色名，或某条角色规则在所有端口上零命中 → 必须报配置错误**（§14.4-4）。
 
 ---
 
