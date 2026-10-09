@@ -280,4 +280,28 @@ class ManagedResourcesTest {
         assertEquals(1, host.openCountOf(fake.device), "两个插件共用同一设备的同一会话")
         arbiter.close()
     }
+
+    // ========================================================================
+    // 坑 4 回归：执行器必须【自登记】
+    // ========================================================================
+
+    @Test
+    @DisplayName("坑 4 回归（§6.3）：ManagedExecutorImpl 必须自己登记进记账表，reclaimAll 才收得到它")
+    fun executorRegistersItselfSoReclaimCanReachIt() {
+        val registry = ManagedResourceRegistry()
+        val exec = ManagedExecutorImpl("plugin-A", "leaky-pool", registry)
+
+        // ⚠️ 直接钉住"登记过"这件事：漏登记的后果不是报错，而是 reclaimAll 遍历不到它，
+        //    插件卸载后线程池继续跑（§6.3：真正泄漏的是线程）。
+        //    交接记录（坑 4）正是被这一条逼出来的修复，故它在回归断言里必须有位置。
+        assertEquals(1, registry.sizeOf("plugin-A"), "执行器未自登记 → 回收永远收不到它")
+        assertEquals(1, registry.reclaimAll("plugin-A"), "回收必须真的收到这个执行器")
+
+        // 可观察后果：回收后提交的任务不得执行（不只是标记 closed）
+        val ran = AtomicInteger(0)
+        exec.submit { ran.incrementAndGet() }
+        Thread.sleep(60)
+        assertEquals(0, ran.get(), "回收后执行器仍在执行任务 → 线程泄漏")
+        assertEquals(0, registry.liveCount)
+    }
 }
