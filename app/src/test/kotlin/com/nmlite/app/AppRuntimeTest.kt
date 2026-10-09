@@ -2,6 +2,7 @@ package com.nmlite.app
 
 import com.nmlite.host.audit.TamperReport
 import com.nmlite.host.whitelist.AdmissionDecision
+import com.nmlite.session.TransportNetconfSession
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -100,6 +101,7 @@ class AppRuntimeTest {
                 startWatcher = false,
                 sessionFactory = { device ->
                     opened++
+                    // 与生产路径同一个实现（session 模块的适配器）——装配层只是换了传输层替身
                     TransportNetconfSession(device, FailingTransport())
                 },
             ),
