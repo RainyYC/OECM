@@ -23,6 +23,13 @@ package com.nmlite.southbound.transport.netconf
  * @param idleTimeoutMillis 空闲超时
  *   ⚠️ **[待验] §11 C1**：真机的空闲踢出时间未探明，此处为保守默认值。
  *      未探明前不得当成实测事实引用；会话层应把它做成可配置项。
+ * @param hostKeyPolicy **对端主机密钥校验策略**（防中间人冒充设备）。
+ *   ⚠️⚠️ 默认 [HostKeyPolicy.DEFAULT] = 严格 `known_hosts`（`~/.ssh/known_hosts`）：
+ *   **默认会校验**，未知主机或密钥变更一律拒绝（fail-closed）。
+ *   没在 known_hosts 里登记过的设备**连不上**——这是期望行为（那台设备还没被信任过），
+ *   不是故障。拒绝时抛 [NetconfHostKeyException]，信息里带对端指纹与可直接粘贴的 known_hosts 行。
+ *   ⚠️ 之所以不默认用 [HostKeyPolicy.TrustOnFirstUse]：TOFU 的**第一次**连接是无保护的，
+ *   把"第一次不受保护"设成全局默认，等于"看起来像校验了"——正是本任务要防的假安全。
  */
 data class NetconfConnectConfig(
     val host: String,
@@ -31,6 +38,11 @@ data class NetconfConnectConfig(
     val password: String,
     val connectTimeoutMillis: Long = 10_000,
     val idleTimeoutMillis: Long = 300_000,
+    /**
+     * 追加式改动（在末尾、带默认值）：既有调用方（app / mock 联调 / 测试）继续编译。
+     * ⚠️ 但**行为**变了：以前不校验对端身份，现在默认严格校验。
+     */
+    val hostKeyPolicy: HostKeyPolicy = HostKeyPolicy.DEFAULT,
 ) {
     init {
         require(host.isNotBlank()) { "host 不得为空" }
@@ -42,9 +54,18 @@ data class NetconfConnectConfig(
      * ⚠️ 刻意覆写 toString 以**遮蔽口令**：否则一条 println/日志就会泄漏凭据，
      *    而 §9.2 要求"日志脱敏在日志框架层实现"——这里做的是最后一道兜底，
      *    不能替代日志层的脱敏（调用点漏一处即泄漏，故两道都要有）。
+     *
+     * ⚠️ 【新增字段怎么处理：明说"不打印什么"，避免"不一致的遮蔽"误导人】
+     *    - `hostKeyPolicy` 用 [HostKeyPolicy.describe] 的简写：known_hosts / TOFU 只打印
+     *      **文件名**（完整路径会泄漏账号名与目录布局，诊断时文件名已够）；
+     *      指纹白名单只打印**个数**（指纹是公钥摘要、本身不是秘密，但每条日志甩一串指纹
+     *      只是噪音——要看细节请读抛出的 [NetconfHostKeyException]，那里有完整指纹）。
+     *    - password **始终** `***`，任何分支都不打印。
+     *    即：本 toString 里没有"看着像遮蔽、其实没遮"的字段。
      */
     override fun toString(): String =
-        "NetconfConnectConfig(host=$host, port=$port, username=$username, password=***)"
+        "NetconfConnectConfig(host=$host, port=$port, username=$username, password=***, " +
+            "hostKey=${hostKeyPolicy.describe()})"
 
     companion object {
         /** §1.2 实测：NETCONF over SSH 用 830（不是 SSH 的 22）。 */
