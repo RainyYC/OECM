@@ -368,4 +368,63 @@ class SpiContractTest {
             )
         }
     }
+
+    @Test
+    @DisplayName("★★ §6.3 三类受管资源必须齐全 —— 缺一类就有一条泄漏路径")
+    fun `core context exposes all three managed resource kinds`() {
+        // ⚠️ 这条断言的由来：初版 CoreContext 只实现了 executor 工厂，
+        //    漏了 §6.3 明确要求的"受管 WatchService"与"受管会话"。
+        //    而 §6.3 的原话是"真正泄漏的是线程与监听器，不是类本身"——
+        //    WatchService 与 Session 各自持线程/连接，正是最容易泄漏的两类。
+        //    故这里把"三类齐全"钉成契约，防止将来重构时又少一类。
+        val methods = CoreContext::class.java.declaredMethods.map { it.name.substringBefore('-') }.toSet()
+        assertTrue(methods.contains("newExecutor"), "缺受管 executor 工厂，实际方法=$methods")
+        assertTrue(methods.contains("newWatchService"), "缺受管 WatchService 工厂（§6.3），实际方法=$methods")
+        assertTrue(methods.contains("acquireSession"), "缺受管会话工厂（§6.3），实际方法=$methods")
+
+        // 且三类资源都必须实现 ManagedResource（否则核心无法在 onStop 时统一回收）
+        for (res in listOf(ManagedExecutor::class.java, ManagedWatchService::class.java, ManagedSession::class.java)) {
+            assertTrue(
+                ManagedResource::class.java.isAssignableFrom(res),
+                "${res.simpleName} 必须实现 ManagedResource —— 否则核心无法在 onStop 时强制回收它",
+            )
+        }
+    }
+
+    @Test
+    @DisplayName("★ 受管资源【不得】暴露底层原语 —— 否则插件可绕过核心的生命周期管理")
+    fun `managed resources do not leak raw primitives`() {
+        // 这些底层类型一旦出现在受管资源的公开签名里，插件就能拿到并自行控制生命周期，
+        // onStop 时的强制回收就失效了。
+        val forbidden = setOf(
+            "java.util.concurrent.ExecutorService",
+            "java.util.concurrent.ScheduledExecutorService",
+            "java.util.concurrent.Executor",
+            "java.nio.file.WatchService",
+            "java.net.Socket",
+            "java.nio.channels.Channel",
+        )
+        val toCheck = listOf(
+            ManagedExecutor::class.java,
+            ManagedWatchService::class.java,
+            ManagedSession::class.java,
+            ManagedTask::class.java,
+            ManagedWatch::class.java,
+        )
+        for (cls in toCheck) {
+            for (m in cls.declaredMethods) {
+                assertFalse(
+                    m.returnType.name in forbidden,
+                    "${cls.simpleName}.${m.name.substringBefore('-')} 返回了底层原语 ${m.returnType.name}。" +
+                        "受管资源只能暴露【受管】能力，不能把底层对象交出去",
+                )
+                for (pt in m.parameterTypes) {
+                    assertFalse(
+                        pt.name in forbidden,
+                        "${cls.simpleName}.${m.name.substringBefore('-')} 接受底层原语 ${pt.name}",
+                    )
+                }
+            }
+        }
+    }
 }

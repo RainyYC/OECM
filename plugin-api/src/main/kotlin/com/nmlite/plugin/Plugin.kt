@@ -127,6 +127,84 @@ interface ManagedTask : ManagedResource {
 }
 
 /**
+ * 受管目录监听器（§6.3 明确要求的第二类受管资源）。
+ *
+ * ⚠️ 【为什么 WatchService 必须受管 —— 它是"监听器型泄漏"的典型】
+ *    §6.3 原话："真正泄漏的是**线程与监听器**，不是类本身。"
+ *    `WatchService` 内部持有一个守护线程，且注册的 `WatchKey` 会引用监听路径。
+ *    插件若自行 `FileSystems.getDefault().newWatchService()`：
+ *      - 卸载后线程仍在跑（无法被核心取消）
+ *      - 该线程持有插件的 `Watchable` 与闭包 → **ClassLoader 也无法回收**
+ *    结果是每次 reload 泄漏一个线程，且症状要到运行数天后才显现。
+ *
+ * ⚠️ 【刻意不暴露裸 WatchService】：不给 `val raw: WatchService`，
+ *    只给"注册"与"取事件"两个入口。理由同 [ManagedExecutor]。
+ */
+interface ManagedWatchService : ManagedResource {
+
+    /**
+     * 注册一个目录，返回可取消的监听句柄。
+     *
+     * @param kinds 感兴趣的事件类型（创建/修改/删除）。
+     */
+    fun register(dir: java.nio.file.Path, vararg kinds: java.nio.file.WatchEvent.Kind<*>): ManagedWatch
+
+    companion object {
+        const val KIND = "watch-service"
+    }
+}
+
+/** 单个目录的监听句柄。取消后该目录不再产生事件。 */
+interface ManagedWatch : ManagedResource {
+    fun cancel()
+
+    companion object {
+        const val KIND = "watch"
+    }
+}
+
+/**
+ * 受管设备会话（§6.3 明确要求的第三类受管资源）。
+ *
+ * ⚠️ 【这是"插件结构上不得持有连接"在类型上的体现】
+ *    本接口只暴露 [rpc] / [sessionId] / [device]，**不暴露任何底层连接对象**
+ *    （没有 Socket、没有 SSH Channel、没有 Candidate 句柄）。
+ *    插件能做的只有"通过核心收发 RPC"，会话的建立、复用、串行化、
+ *    以及写路径的 candidate/confirmed-commit 全部由核心的 session 模块掌握。
+ *
+ * ⚠️ [sessionId] 是 §9.1 审计 "who" 的组成部分（who = 发起方 + 会话 id + message-id），
+ *    故必须可读 —— 但它只用于标识，不含凭据。
+ *
+ * ⚠️ 再次强调边界（见 [CoreContext] 的说明）：本接口是"不递刀"，不是安全边界。
+ *    同进程代码无法被阻止访问内存；真正的防线在进程外（§9.2/§9.7/§9.8）。
+ */
+interface ManagedSession : ManagedResource {
+
+    /** 本会话对应的设备（不透明引用）。 */
+    val device: com.nmlite.southbound.model.DeviceRef
+
+    /** 会话标识，供审计记录 who 用。**不含凭据**。 */
+    val sessionId: String
+
+    /**
+     * 经本会话收发一次 RPC。
+     *
+     * ⚠️ 单设备串行由核心保证（§6.4：并发操作同一 OXC 会触发 21001899）。
+     *    调用方无需自行加锁 —— 但也不应假定"立即返回"，
+     *    同一设备的多个请求会在核心侧排队。
+     *
+     * ⚠️ 写操作**不得**经此接口直接下发：写路径必须走核心的写记账通道
+     *    （§9.1 要求插件无法绕过的写审计；§9.5 要求 candidate + confirmed-commit）。
+     *    本方法用于**读**与"经核心编排的写"。
+     */
+    suspend fun rpc(request: Rpc): Reply
+
+    companion object {
+        const val KIND = "session"
+    }
+}
+
+/**
  * 插件配置视图。
  *
  * ⚠️ 每个插件有【独立命名空间】（§6.3），插件 A 读不到插件 B 的配置。
@@ -143,8 +221,17 @@ interface PluginConfig {
  *
  * ⚠️ 【这个接口刻意很窄】。它不提供：
  *   - 裸 ExecutorService / ScheduledExecutorService（只有 [newExecutor]）
- *   - 任何设备连接或凭据（设备访问一律经由 [DeviceRef]，会话由核心解析）
+ *   - 裸 WatchService（只有 [newWatchService]）
+ *   - 任何设备连接对象或凭据（设备访问一律经由 [DeviceRef] + [acquireSession]，
+ *     且拿到的 [ManagedSession] 不含底层连接）
  *   - 对其它插件的直接引用（只经由 [capabilities] 查能力）
+ *
+ * ⚠️ 【三类受管资源（§6.3）必须齐全，缺一类就有一条泄漏路径】
+ *   文档原文要求 CoreContext 暴露"受管 executor、受管 WatchService、受管会话"。
+ *   初版实现只做了 executor —— 后两类是 Lead 复核 §6.3 时补上的。
+ *   为什么不能少：**真正泄漏的是线程与监听器，不是类本身**。
+ *   WatchService 与 Session 各自持有线程/连接，插件若自行创建，
+ *   卸载后既无法被核心回收，又会通过引用阻止 ClassLoader 回收类。
  *
  * ⚠️⚠️ 【但必须说清：这条窄接口是"不主动递刀"，不是"安全边界"】
  *
@@ -189,6 +276,28 @@ interface CoreContext {
      *    插件【不需要】（也无法）自己 shutdown —— 它拿不到底层 ExecutorService。
      */
     fun newExecutor(name: String): ManagedExecutor
+
+    /**
+     * 申请一个受管目录监听器（§6.3 要求的第二类受管资源）。
+     *
+     * ⚠️ 插件**不得**自行创建裸 `WatchService`：它内部持有线程，
+     *    卸载后无法被核心回收，且会通过闭包阻止 ClassLoader 回收（§6.3）。
+     */
+    fun newWatchService(name: String): ManagedWatchService
+
+    /**
+     * 获取一个受管设备会话（§6.3 要求的第三类受管资源）。
+     *
+     * ⚠️ 会话的建立/复用/串行化全由核心决定：同一 [com.nmlite.southbound.model.DeviceRef]
+     *    的多次调用**返回同一底层会话**（§9.6 每设备单会话复用）。
+     *    插件拿到的只是"可用它收发 RPC"的门面，拿不到连接本身。
+     *
+     * @param purpose 用途描述，进审计与日志，便于定位"谁在打这台设备"。
+     */
+    suspend fun acquireSession(
+        dev: com.nmlite.southbound.model.DeviceRef,
+        purpose: String,
+    ): ManagedSession
 
     /**
      * 查询能力注册表。
