@@ -331,6 +331,62 @@ class MockDeviceProtocolTest {
     inner class Misc {
 
         @Test
+        @DisplayName("⚠️ 回归：带注释的完整回复不得被当成 data 片段（否则 filter 一上数据全空）")
+        fun `commented full reply is not re-wrapped`() {
+            val commented = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!--
+                  demo 样本：全量 <get> 的回复（就是 app 用的那种形态）
+
+                  这里故意再写一句 <?xml 与 <rpc-reply>，让"按文本猜形态"的实现现形。
+                -->
+                <rpc-reply xmlns="${NetconfXml.BASE_NS}" message-id="1">
+                  <data>
+                    <components xmlns="http://openconfig.net/yang/platform">
+                      <component><name>PORT-1-1-1</name><power>-60.0</power></component>
+                      <component><name>PORT-1-1-2</name><power>-61.0</power></component>
+                    </components>
+                  </data>
+                </rpc-reply>
+            """.trimIndent()
+            val p = protocol(responses = mapOf("<components" to commented), dataXml = null)
+
+            val reply = p.handleRpc(
+                rpc("""<get><filter type="subtree"><components xmlns="http://openconfig.net/yang/platform"/></filter></get>"""),
+            ).reply
+
+            val data = dataOf(reply)
+            // ① 不得再套一层 <data><rpc-reply><data>…：data 的直接子元素就该是 components。
+            assertEquals(
+                listOf("components"),
+                NetconfXml.childElements(data).map { NetconfXml.name(it) },
+                "完整回复被误判成片段时会多包一层 <rpc-reply>，实际：$reply",
+            )
+            // ② 数据必须真的在（不是空 <data/>）。
+            val components = NetconfXml.firstChild(data, "components")!!
+            assertEquals(
+                listOf("PORT-1-1-1", "PORT-1-1-2"),
+                NetconfXml.childrenNamed(components, "component").map {
+                    NetconfXml.firstChild(it, "name")!!.textContent
+                },
+                "带注释的完整回复经 filter 之后数据不能为空：$reply",
+            )
+            // ③ 完整回复路径的 message-id 回显（这条路径此前从未在带注释的输入上跑过）。
+            assertEquals("102", replyRoot(reply).getAttribute("message-id"), "实际：${reply.take(200)}")
+            // ④ 声明 + 注释 + rpc-reply 的输入仍要是合法 XML（注释不能被吞掉导致文档损坏）。
+            assertNotNull(NetconfXml.parse(reply).documentElement)
+        }
+
+        @Test
+        @DisplayName("配错的响应脚本（非法 XML）回 rpc-error 并点名规则 key，而不是把会话线程抛崩")
+        fun `invalid xml fixture is reported instead of killing the session`() {
+            val p = protocol(responses = mapOf("tag:get" to "<components><unclosed></components>"))
+            val reply = p.handleRpc(rpc("<get/>")).reply
+            assertEquals("operation-failed", errorTagOf(reply))
+            assertTrue(errorMessageOf(reply).contains("tag:get"), "错误信息要点名是哪条规则配错了：$reply")
+        }
+
+        @Test
         @DisplayName("message-id 必须回显客户端的那个（不回显就测不出客户端是否在校验）")
         fun `message id is echoed`() {
             val reply = protocol().handleRpc(rpc("<get/>", id = "987654")).reply

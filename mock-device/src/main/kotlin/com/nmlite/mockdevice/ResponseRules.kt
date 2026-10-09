@@ -21,10 +21,15 @@
  *    要测"客户端是否校验 message-id"，就必须有一个能故意回错 id 的口子。
  *
  * 回复（value）的两种形态：
- *   ① 完整回复：根元素是 `<rpc-reply>`（或带 XML 声明）→ 原样发出，只回显 message-id；
+ *   ① 完整回复：**根元素**是 `<rpc-reply>`（带不带 XML 声明、有没有注释、有没有命名空间前缀都算）
+ *      → 原样发出，只回显 message-id；
  *   ② data 片段：其它情况 → 视为设备数据，包成
  *      `<rpc-reply message-id="…"><data>…</data></rpc-reply>`；
  *      若请求是 `<get>`/`<get-config>` 且带子树 filter，**filter 会真实生效**。
+ *
+ * ⚠️ 形态判定一律按 XML 结构（[isFullReply]），不得用字符串前缀/子串猜：
+ *    规则匹配里的 `contains`/裸 key 是**用户显式要求**的文本匹配（那是匹配语言），
+ *    而"这段内容是什么形态"是协议判断，混淆两者会静默走错分支。
  */
 package com.nmlite.mockdevice
 
@@ -87,10 +92,26 @@ internal class ResponseRules(private val responses: Map<String, String>) {
         xml.replace(Regex("""\s+xmlns(:\w+)?="[^"]*""""), "")
 
     companion object {
-        /** 判定一个回复值是否为"完整回复"（而不是 data 片段）。 */
-        fun isFullReply(value: String): Boolean {
-            val stripped = value.trim().replace(Regex("^<\\?xml[^>]*\\?>\\s*"), "")
-            return stripped.startsWith("<rpc-reply")
-        }
+        /**
+         * 判定一个回复值是否为"完整回复"（而不是 data 片段）：**按根元素名判，不按字符串前缀判**。
+         *
+         * ⚠️ 这里曾经是：
+         *     `value.trim().replace(Regex("^<\\?xml[^>]*\\?>\\s*"), "").startsWith("<rpc-reply")`
+         * 它只剥 XML 声明、不剥注释，于是 app 的样本文件（声明 + 十几行文档注释 + `<rpc-reply>`）
+         * 被判成 data 片段 → 被再包一层 `<data><rpc-reply><data>…` → 又因为请求带子树 filter、
+         * 而 `<components/>` 与 `<rpc-reply>` 不匹配 → 数据全空。失败信息里只有"data 下没有子元素"，
+         * 与真实原因（一个字符串前缀判断）隔了三层，排查代价极高。
+         *
+         * 为什么不选"改成剥注释后再前缀匹配"：那仍然是"枚举已知的 XML 前言写法"——声明的属性变体、
+         * 处理指令、前导空白、命名空间前缀（`<nc:rpc-reply>`）、BOM 都会继续制造同类缺陷。
+         * 按结构判定只有一条规则："解析成功且根元素 localName 是 rpc-reply"，对**所有合法写法**都成立。
+         *
+         * 代价/边界（有意接受）：
+         *  - 判定要建一次 DOM（多一次解析）。mock 一次 RPC 才命中一条脚本文，量级无关紧要。
+         *  - 解析失败一律返回 false（不抛异常）。"完整回复"本身就是一份 XML 文档，解析不成功
+         *    不可能是一份完整回复；此时按 data 片段处理，若片段也不合法，会走
+         *    `MockDeviceProtocol.renderScripted` 的 rpc-error 分支（带规则 key），而不是炸掉会话。
+         */
+        fun isFullReply(value: String): Boolean = NetconfXml.rootElementName(value) == "rpc-reply"
     }
 }

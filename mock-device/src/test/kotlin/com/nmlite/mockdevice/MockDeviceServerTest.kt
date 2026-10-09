@@ -245,6 +245,78 @@ class MockDeviceServerTest {
     }
 
     @Test
+    @DisplayName("⚠️ 端到端回归：responses 里放【带注释的完整回复】（app 样本的形态），get+filter 必须拿回真数据")
+    fun `commented full reply survives the whole ssh path`() {
+        // 与 app 的 DemoCommand.sampleScript 同构：key 用裸子串 "<components"，value 是样本文件原文
+        // （声明 + 多行文档注释 + <rpc-reply>）。这正是集成时被打不通的那条路径。
+        val commentedReply = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!--
+              demo 样本：全量 <get> 的回复（形状与 §4.1 真机样本一致，规模缩小到 3 个组件）
+
+              ⚠️ 注释里故意出现 <?xml 与 <rpc-reply> 字样：按文本猜形态的判定会被它们带偏。
+            -->
+            <rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1">
+              <data>
+                <components xmlns="http://openconfig.net/yang/platform">
+                  <component><name>OCS-1-1</name></component>
+                  <component>
+                    <name>PORT-1-1-1</name>
+                    <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+                      <state><input-power><instant>6.0</instant><min>5.9</min></input-power></state>
+                    </optical-port>
+                  </component>
+                  <component><name>PORT-1-1-SR1</name></component>
+                </components>
+              </data>
+            </rpc-reply>
+        """.trimIndent()
+
+        val dev = startMockDevice(
+            MockDeviceConfig(
+                responses = mapOf("<components" to commentedReply),
+                defaultResponse = commentedReply,
+            ),
+        )
+        dev.use {
+            Client(dev).use { client ->
+                client.readEom()
+                client.sendHello()
+                // 与 app 的 rpc-get-components.xml 同形：get + subtree filter（openconfig 命名空间）。
+                client.sendRpc(
+                    rpc(
+                        """<get><filter type="subtree"><components xmlns="http://openconfig.net/yang/platform"/></filter></get>""",
+                    ),
+                )
+                val reply = client.readFramed()
+
+                // ① 线上回复必须是合法 XML，且 data 里有 components（不是空 <data/>）。
+                val doc = NetconfXml.parse(reply)
+                val data = NetconfXml.firstChild(doc.documentElement, "data")!!
+                val components = NetconfXml.firstChild(data, "components")
+                assertNotNull(
+                    components,
+                    "data 下必须有 <components>；若为空说明完整回复被当成了 data 片段再包一层，" +
+                        "filter 就匹配不到任何东西。实际：${reply.take(400)}",
+                )
+                assertEquals(
+                    listOf("OCS-1-1", "PORT-1-1-1", "PORT-1-1-SR1"),
+                    NetconfXml.childrenNamed(components!!, "component").map {
+                        NetconfXml.firstChild(it, "name")!!.textContent
+                    },
+                    "三个组件必须都在（数据没被 filter 滤空）",
+                )
+                // ② 不得出现"回复里再嵌一个 rpc-reply"的形态。
+                assertEquals(null, NetconfXml.firstChild(data, "rpc-reply"), "不得把完整回复再包一层 data")
+                // ③ 完整回复路径的 message-id 回显（此前这条路径从未在带注释输入上跑过）。
+                assertEquals("102", doc.documentElement.getAttribute("message-id"), "实际：${reply.take(200)}")
+                // ④ 设备侧记账：客户端发的确实是带 filter 的那条 RPC。
+                assertTrue(dev.receivedRpcs.single().contains("openconfig.net/yang/platform"))
+            }
+        }
+    }
+
+    @Test
     @DisplayName("§4.6 复现：<confirmed>true</confirmed> 在【线上】必须被拒，空 <confirmed/> 必须被接受")
     fun `confirmed must be an empty element on the wire`() {
         val dev = startMockDevice(MockDeviceConfig(dataXml = data))

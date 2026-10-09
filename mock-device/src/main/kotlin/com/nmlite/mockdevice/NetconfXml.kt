@@ -32,10 +32,37 @@ internal object NetconfXml {
 
     /** 严格解析：报文不合法时抛异常（由调用方转成 `malformed-message`）。 */
     fun parse(xml: String): Document {
+        // 去掉 UTF-8 BOM：它是编码产物、不属于文档内容，但以字符流喂给解析器时
+        // U+FEFF 会被当成"文档里有非法字符"而拒收。所有解析入口统一在这里剥，避免各处漏剥。
+        val text = xml.removePrefix("\uFEFF")
         val builder = newBuilder().newDocumentBuilder()
         builder.setErrorHandler(null) // 默认即抛异常；显式写出来表明"不忽略"
-        return builder.parse(InputSource(StringReader(xml)))
+        return builder.parse(InputSource(StringReader(text)))
     }
+
+    /**
+     * 尽力解析：不是合法 XML 时返回 null，**不抛异常**。
+     *
+     * ⚠️ 这专门给"判定/探测"用途（如"这个值是完整回复还是数据片段"）：判定函数在任何
+     *    输入下都不得炸，否则一条配错的夹具会把整个会话线程带走，而调用方只会看到"连接断了"。
+     */
+    fun parseOrNull(xml: String): Document? =
+        try {
+            parse(xml)
+        } catch (e: Exception) {
+            null
+        }
+
+    /**
+     * 取一段文本的**根元素 localName**；不是合法 XML 时返回 null（不抛异常）。
+     *
+     * 为什么要有它：任何"这段文本是什么形态"的判断都必须按 XML 结构走。
+     * 用字符串前缀猜（`startsWith("<rpc-reply")`）只对"作者心里的那种写法"成立——
+     * 声明、注释、处理指令、前导空白、命名空间前缀，任意一种合法写法都会让猜测落空，
+     * 而落空的后果不是"报错"，是**静默走错分支**（详见 ResponseRules.isFullReply 的注释）。
+     */
+    fun rootElementName(xml: String): String? =
+        parseOrNull(xml)?.documentElement?.let { name(it) }
 
     /**
      * 解析一段**片段**（可能没有唯一根元素、可能带 XML 声明）。
@@ -140,7 +167,10 @@ internal object NetconfXml {
             val doc = parse(replyXml)
             val root = doc.documentElement ?: return replyXml
             root.setAttribute("message-id", messageId)
-            serialize(doc, withDeclaration = replyXml.contains("<?xml"))
+            // ⚠️ 一律补上 XML 声明，**不再**用 `replyXml.contains("<?xml")` 猜"输入里有没有声明"：
+            //    那是和前一个缺陷同类的"用文本猜结构"（注释里写一句 `<?xml` 就能骗过它）。
+            //    真机回复本来就带声明，补上是更接近真机的行为。
+            serialize(doc, withDeclaration = true)
         } catch (e: Exception) {
             // 脚本化回复本身不是合法 XML —— 那是夹具写错了，直接抛比静默返回更容易发现。
             throw IllegalArgumentException("脚本文回复不是合法 XML，无法回显 message-id：${e.message}", e)

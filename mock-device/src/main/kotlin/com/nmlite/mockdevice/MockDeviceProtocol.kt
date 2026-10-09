@@ -182,7 +182,18 @@ internal class MockDeviceProtocol(
             )
 
             // 未实现的操作走 defaultResponse（冻结配置里给的语义就是"无匹配时的默认回复"）。
-            else -> RpcOutcome(NetconfXml.withMessageId(config.defaultResponse, messageId))
+            else -> RpcOutcome(defaultResponseReply(messageId))
+        }
+
+    /**
+     * `defaultResponse` 的渲染：配错了（不是合法 XML）要回 rpc-error 点名它，
+     * 而不是让 IllegalArgumentException 把会话线程带走、客户端只看到"连接断了"。
+     */
+    private fun defaultResponseReply(messageId: String?): String =
+        try {
+            NetconfXml.withMessageId(config.defaultResponse, messageId)
+        } catch (e: Exception) {
+            errorReply(messageId, "operation-failed", "defaultResponse 不是合法 XML：${e.message}", null)
         }
 
     private fun getReply(op: Element, filter: Element?, messageId: String?): RpcOutcome {
@@ -329,7 +340,21 @@ internal class MockDeviceProtocol(
         // data 片段：包成 rpc-reply/data；<get> 的子树 filter 会真实生效。
         val fragment = NetconfXml.newDocument()
         val data = NetconfXml.baseElement(fragment, "data")
-        NetconfXml.parseFragment(hit.value).forEach { data.appendChild(fragment.importNode(it, true)) }
+        val elements = try {
+            NetconfXml.parseFragment(hit.value)
+        } catch (e: Exception) {
+            // ⚠️ 这是"判定函数不抛异常"的下游配套：值既不是完整 <rpc-reply>、又不是合法 XML 片段时，
+            //    原实现会把异常抛出 RPC 处理循环（不是 FramingException/IOException，无人接），
+            //    结果是会话线程死掉、通道被静默关闭——客户端只看到"连接断了"，根本不知道
+            //    是自己配的回复脚本写错了。这里改成回一条带**规则 key** 的 rpc-error，把错误指回源头。
+            return errorReply(
+                messageId,
+                "operation-failed",
+                "responses['${hit.rule}'] 的回复既不是完整 <rpc-reply>，也不是合法的 XML 片段：${e.message}",
+                null,
+            )
+        }
+        elements.forEach { data.appendChild(fragment.importNode(it, true)) }
         val filtered = if (opName == "get" || opName == "get-config") {
             SubtreeFilter.apply(data, filter, fragment)
         } else {
