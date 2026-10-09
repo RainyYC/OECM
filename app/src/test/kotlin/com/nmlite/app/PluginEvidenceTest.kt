@@ -120,7 +120,9 @@ class PluginEvidenceTest {
             val actions = runtime.audit.snapshot().map { it.action }
             assertTrue(actions.contains("check-item.start"), "缺少启动审计：$actions")
 
-            // ★ 证据 4（t10 的验收点，app 侧）：审计的**主体字段**就是那个插件
+            // ★ 证据 4（t10 的验收点）：审计的**主体字段**就是那个插件。
+            //   还原实现在 host 的 `CoreAuditSink.append`（唯一实现点），
+            //   这里验的是"app 装配出来的出口确实接上了它"。
             val records = runtime.audit.snapshot()
             val startRecord = records.first { it.action == "check-item.start" }
             assertEquals(

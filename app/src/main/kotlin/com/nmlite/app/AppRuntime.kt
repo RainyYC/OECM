@@ -224,9 +224,11 @@ class AppRuntime internal constructor(
 
             // ── 5. plugin-loader：能力注册表 + 目录监听 + 装载 ───────────────
             val services = CoreServices(
-                // ⚠️ 给插件的审计出口必须是**主体化**的那一层（见 SubjectAwareAuditSink）：
-                //    直接给 coreAudit 会让插件事件的落盘主体是 system:core（§9.1 的 who 丢失）。
-                audit = SubjectAwareAuditSink(coreAudit),
+                // ⚠️ 主体还原（插件事件 → Subject.Plugin）由 **host 的 CoreAuditSink.append**
+                //    完成，那里是**唯一**实现点（t10）。装配层不再重复做一遍：
+                //    两处实现必然漂移，而"谁负责写主体"这件事一旦有两个答案，
+                //    审计里就会出现两种主体编码。
+                audit = coreAudit,
                 configSource = PluginConfigSource { config.pluginRaw },
                 sessionProvider = CoreSessionProvider(managedSessions),
                 clock = clock,

@@ -1,6 +1,10 @@
 package com.nmlite.app
 
 import com.nmlite.host.security.CredentialStore
+import com.nmlite.mockdevice.MockDeviceConfig
+import com.nmlite.mockdevice.startMockDevice
+import com.nmlite.plugin.Rpc
+import com.nmlite.southbound.transport.netconf.NetconfHostKeyException
 import com.nmlite.host.security.resetForTest
 import com.nmlite.southbound.model.DeviceRef
 import com.nmlite.southbound.transport.netconf.HostKeyPolicy
@@ -118,5 +122,49 @@ class HostKeyPolicyWiringTest {
         }.exceptionOrNull()
         assertInstanceOf(ConfigException::class.java, both, "两个信任锚应当被拒：$both")
         assertTrue(both!!.message!!.contains("信任"), both.message)
+    }
+
+    @Test
+    @DisplayName("★ 对端身份可疑时：NetconfHostKeyException **原样透出**（含指纹与可粘贴的 known_hosts 行），不被压成一句『连接失败』")
+    fun `主机密钥拒绝原样透出`() = runBlocking {
+        val handle = startMockDevice(MockDeviceConfig(port = 0, username = "netops", password = "s3cret"))
+        handle.use { dev ->
+            val key = dev.host.uppercase().replace('.', '_').replace(':', '_').replace('-', '_')
+            // 故意给一个不匹配的指纹 ⇒ 命中"指纹不在白名单"这条拒绝路径
+            val session = CredentialSessionFactory(
+                env = mapOf(
+                    "NMLITE_DEVICE_${key}_USERNAME" to dev.username,
+                    "NMLITE_DEVICE_${key}_PASSWORD" to dev.password,
+                ),
+                clock = java.time.Clock.systemUTC(),
+                hostKeyPolicy = HostKeyPolicy.Fingerprints(setOf("SHA256:definitely-not-the-mock-key")),
+                port = dev.port,
+            ).open(DeviceRef(dev.host))
+
+            val e = runCatching {
+                session.rpc(Rpc("<rpc xmlns=\"urn:ietf:params:xml:ns:netconf:base:1.0\" message-id=\"1\"><get/></rpc>"))
+            }.exceptionOrNull()
+
+            // ★ 必须是那个**独立类型**——它的正确处置是"停下核对"，不是重试
+            val hostKey = assertInstanceOf(NetconfHostKeyException::class.java, e) as NetconfHostKeyException
+            assertTrue(hostKey.fingerprint.startsWith("SHA256:"), "要带对端实际指纹：${hostKey.fingerprint}")
+            assertTrue(hostKey.knownHostsLine.isNotBlank(), "要带可直接粘进 known_hosts 的一行")
+            val message = hostKey.message!!
+            assertTrue(
+                message.contains(hostKey.fingerprint),
+                "消息被压缩了：运维拿不到指纹，只能靠猜。实际消息=$message",
+            )
+            assertTrue(
+                message.contains(hostKey.knownHostsLine),
+                "消息里必须能直接抄到 known_hosts 行（照抄即可连上）：$message",
+            )
+            // 与"连不上"是不同事件：消息里要说清这是对端身份问题
+            assertTrue(
+                message.contains("指纹") || message.contains("主机密钥"),
+                "消息要表明这是对端身份问题，而不是网络问题：$message",
+            )
+            println(message.lines().joinToString("\n"))
+            session.close()
+        }
     }
 }

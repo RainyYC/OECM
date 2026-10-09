@@ -116,16 +116,17 @@ class AuditBridgeTest {
     // ======================================================================
 
     @Test
-    @DisplayName("★ 插件事件 ⇒ 主体是 Subject.Plugin；带申报作业名时一并带上")
+    @DisplayName("★ 插件事件 ⇒ 主体是 Subject.Plugin（host 的 CoreAuditSink 还原）；带申报作业名时一并带上")
     fun `插件事件的主体还原`() {
         val (core, log) = sink()
-        val bridge = SubjectAwareAuditSink(core)
 
-        bridge.append(AuditEvent(action = "check-item.start", result = "ok", detail = mapOf(
+        // ⚠️ 刻意用 `core.append(event)`（而不是 app 里的某个包装类）：装配层**没有**自己的还原实现，
+        //    这里验的就是"host 那个唯一实现点"在 app 的装配里确实生效。
+        core.append(AuditEvent(action = "check-item.start", result = "ok", detail = mapOf(
             "subject.plugin" to "plugin-checkitem",
             "checkId" to "3",
         )))
-        bridge.append(AuditEvent(action = "check-item.run", result = "ok", detail = mapOf(
+        core.append(AuditEvent(action = "check-item.run", result = "ok", detail = mapOf(
             "subject.plugin" to "plugin-checkitem",
             "subject.jobId" to "sweep-7",
         )))
@@ -145,10 +146,9 @@ class AuditBridgeTest {
     @DisplayName("★ 反向对照：非插件事件保持核心自己的主体，不得被误标/退化成占位主体")
     fun `非插件事件的主体不被改写`() {
         val (core, log) = sink()
-        val bridge = SubjectAwareAuditSink(core)
 
-        bridge.append(AuditEvent(action = "app.start", result = "ok"))
-        bridge.append(AuditEvent(action = "weird", result = "ok", detail = mapOf("subject.plugin" to "   ")))
+        core.append(AuditEvent(action = "app.start", result = "ok"))
+        core.append(AuditEvent(action = "weird", result = "ok", detail = mapOf("subject.plugin" to "   ")))
 
         val subjects = log.snapshot().map { it.actor.subject }
         assertEquals(
