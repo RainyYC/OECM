@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  demo 样本：全量 <get> 的回复（形状与 §4.1 真机样本一致，规模缩小到 3 个组件）
+
+  刻意包含三种形态，让 demo 报告能体现"设备无关"链路真的解析出了语义：
+    1. OCS-1-1          —— 板卡（无 optical-port）
+    2. PORT-1-1-1       —— 业务口：功率叶 + 衰减叶（**同一 state 容器内两种单位**）
+    3. PORT-1-1-SR1     —— 纯接收口：只有 input-power ⇒ 必然产生 missingPaths
+                           （§13.4 的"该叶本次未返回"，不是"角色本无此叶"）
+
+  ⚠️ thresholds 是 0.1dBm：134.0 → 13.4 dBm（§1.4-6）。若解析层直读，报告里的阈值会大十倍。
+  ⚠️ 单位归一化在解析层完成，本文件故意保留真机原样（0.1dBm / 0.1dB），不做预除。
+-->
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1">
+  <data>
+    <components xmlns="http://openconfig.net/yang/platform">
+      <component>
+        <name>OCS-1-1</name>
+        <config>
+          <name>OCS-1-1</name>
+        </config>
+      </component>
+      <component>
+        <name>PORT-1-1-1</name>
+        <config>
+          <name>PORT-1-1-1</name>
+          <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+            <threshold-type>POWER_ALM</threshold-type>
+            <high-threshold-val>134.0</high-threshold-val>
+            <low-threshold-val>0.0</low-threshold-val>
+          </thresholds>
+        </config>
+        <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <state>
+            <input-power>
+              <instant>6.0</instant>
+              <min>5.9</min>
+              <max>6.0</max>
+              <interval>900000000000</interval>
+            </input-power>
+            <output-power>
+              <instant>-60.0</instant>
+              <min>-60.0</min>
+              <max>-60.0</max>
+              <interval>900000000000</interval>
+            </output-power>
+            <link-state xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">LINK_DOWN</link-state>
+            <infiber-absolute-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</infiber-absolute-atten>
+            <infiber-relative-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</infiber-relative-atten>
+            <outfiber-absolute-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</outfiber-absolute-atten>
+            <outfiber-relative-atten xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">60.0</outfiber-relative-atten>
+          </state>
+        </optical-port>
+      </component>
+      <component>
+        <name>PORT-1-1-SR1</name>
+        <config>
+          <name>PORT-1-1-SR1</name>
+          <thresholds xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+            <threshold-type>POWER_ALM</threshold-type>
+            <high-threshold-val>80.0</high-threshold-val>
+            <low-threshold-val>-20.0</low-threshold-val>
+          </thresholds>
+        </config>
+        <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <state>
+            <input-power>
+              <instant>5.3</instant>
+              <min>5.2</min>
+              <max>5.3</max>
+              <interval>900000000000</interval>
+            </input-power>
+          </state>
+        </optical-port>
+      </component>
+    </components>
+  </data>
+</rpc-reply>
