@@ -14,8 +14,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * §6.4 单设备严格串行 —— task-5 交接里"零测试"的两块之一。
@@ -46,7 +44,7 @@ class ScheduleSerialTest {
         val scheduler = JobScheduler(scope, maxConcurrent = 8)
         try {
             val device = DeviceRef("oxc-serial")
-            val oxc = FakeOxc()
+            val oxc = FakeOxc(device.opaqueId)
             val n = 6
 
             // 一次性并发提交 N 个任务到**同一设备**（不是串行提交，故"队列"确实是实现必须提供的东西）
@@ -75,15 +73,7 @@ class ScheduleSerialTest {
             // ★ 核心断言 3：每个任务的实际执行区间两两不重叠
             val spans = oxc.spans()
             assertEquals(n, spans.size, "执行区间数应为 $n（每个任务各一段），实际 ${spans.size}")
-            val overlaps = mutableListOf<String>()
-            for (a in spans.indices) {
-                for (b in a + 1 until spans.size) {
-                    val x = spans[a]
-                    val y = spans[b]
-                    val disjoint = x.endNanos <= y.startNanos || y.endNanos <= x.startNanos
-                    if (!disjoint) overlaps += "$x 与 $y 重叠"
-                }
-            }
+            val overlaps = overlappingPairs(spans)
             assertEquals(emptyList<String>(), overlaps, "存在重叠的执行区间：$overlaps")
 
             // ★ 顺序（本实现的文档化性质）：设备队列 FIFO，执行顺序 == 提交顺序
@@ -100,46 +90,6 @@ class ScheduleSerialTest {
         } finally {
             scheduler.shutdown()
             scope.cancel()
-        }
-    }
-}
-
-/** 一次设备操作的执行区间。 */
-data class DeviceSpan(val jobId: String, val startNanos: Long, val endNanos: Long) {
-    val durationNanos: Long get() = endNanos - startNanos
-}
-
-/**
- * 假 OXC —— 按 §6.4 的真机语义实现"禁止同轮并发操作同一台设备"：
- * 进入时在飞计数 >1 即抛出 21001899（不等价于真机全貌，但**错误方向一致**：
- * 实现若并发下发，这里必须失败，而不会因为 Mock 宽容而假通过）。
- */
-class FakeOxc {
-    private val inFlight = AtomicInteger(0)
-    private val highWaterMark = AtomicInteger(0)
-    private val recorded = ConcurrentLinkedQueue<DeviceSpan>()
-    private val rejected = ConcurrentLinkedQueue<String>()
-
-    fun maxInFlight(): Int = highWaterMark.get()
-
-    fun spans(): List<DeviceSpan> = recorded.toList()
-
-    fun rejections(): List<String> = rejected.toList()
-
-    suspend fun execute(jobId: String, body: suspend () -> Unit) {
-        val now = inFlight.incrementAndGet()
-        highWaterMark.accumulateAndGet(now) { a, b -> maxOf(a, b) }
-        if (now > 1) {
-            inFlight.decrementAndGet()
-            rejected += jobId
-            throw IllegalStateException("21001899 其他用户执行业务操作（job=$jobId）")
-        }
-        val start = System.nanoTime()
-        try {
-            body()
-        } finally {
-            recorded += DeviceSpan(jobId, start, System.nanoTime())
-            inFlight.decrementAndGet()
         }
     }
 }

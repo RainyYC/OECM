@@ -258,10 +258,15 @@ class JobScheduler(
      *    这里按**设备**取消，另一个天然有用的维度是"按插件"——
      *    那需要 CoreContext 记录 jobId → pluginId 的映射，属于 plugin-loader 的职责，
      *    本类只提供 [cancel] 原语。
+     *
+     * ⚠️ 返回时**所有任务都已到终态**（排队中被取消的记为 CANCELLED 并交付结果）：
+     *    这样调用方（卸载流程）可以立即断言"没有任务还挂在 PENDING"，
+     *    而不必自己加 sleep 或重试。
      */
     suspend fun shutdown() {
-        queues.values.forEach { it.close() }
+        val all = queues.values.toList()
         queues.clear()
+        all.forEach { it.close() }
     }
 
     /** 排队中或执行中的任务数（观测用）。 */
@@ -277,14 +282,56 @@ class JobScheduler(
         private val pending = AtomicLong(0)
 
         /**
+         * 当前正在处理的条目（若有）。
+         *
+         * ⚠️ 为什么必须记下来：协程的取消可以落在**任何挂起点**上，包括
+         *    "已 transitionTo(RUNNING)、但还卡在等并发许可"的那一段。
+         *    那种情形下任务已经离开队列、却还没执行 —— 既不进 [runOne] 的
+         *    catch，也不会再被 [channel] 取到。没有这个字段，它就永远停在 RUNNING，
+         *    提交方的 await 永不返回（没有异常、没有日志，只有"一直不返回"）。
+         */
+        private val inFlightItem = java.util.concurrent.atomic.AtomicReference<EnqueuedJob?>(null)
+
+        /**
          * ⚠️ 启动时用 `CoroutineStart.DEFAULT`（立即开始执行）。
          *    这条协程就是该设备的**唯一**执行者——它是"严格串行"的全部实现。
+         *
+         * ⚠️ [finally] 里的收尾不可省：队列被关闭（§6.3 插件卸载 / 进程收尾）时，
+         *    仍在队列里的任务必须被交付**终态**，否则它们的 await 会永久挂起。
+         *    详见 [finishAsCancelled]。
          */
         private val worker: CoroutineJob = scope.launch {
-            for (item in channel) {
-                pending.decrementAndGet()
-                runOne(item)
+            try {
+                for (item in channel) {
+                    pending.decrementAndGet()
+                    inFlightItem.set(item)
+                    runOne(item)
+                    inFlightItem.set(null)
+                }
+            } finally {
+                inFlightItem.getAndSet(null)?.let { finishAsCancelled(it) }
+                while (true) {
+                    val left = channel.tryReceive().getOrNull() ?: break
+                    pending.decrementAndGet()
+                    finishAsCancelled(left)
+                }
             }
+        }
+
+        /**
+         * 把一条**尚未执行**的条目收尾为 [JobState.CANCELLED] 并交付结果。
+         *
+         * ⚠️ 不这样做的话，"关闭"表现为**静默的永久挂起**而不是一个失败：
+         *    调用方拿不到异常、看不到日志，只有一个永不返回的 await。
+         *    而 §6.3 要求"插件卸载时核心强制回收其任务"——回收必须是**可观测**的。
+         */
+        private fun finishAsCancelled(item: EnqueuedJob) {
+            val job = item.job
+            // 已被 [runOne] 收尾过的（CANCELLED/FAILED/SUCCESS）不在本方法的职责内。
+            if (job.state.isTerminal) return
+            job.transitionTo(JobState.CANCELLED)
+            auditTransition(job, item.label, "cancelled-at-shutdown")
+            job.complete(JobResult.Cancelled(job.id))
         }
 
         fun enqueue(item: EnqueuedJob) {
@@ -321,9 +368,31 @@ class JobScheduler(
                     auditTransition(job, item.label, "success", startedAt)
                     job.complete(JobResult.Success(job.id))
                 } catch (c: kotlinx.coroutines.CancellationException) {
-                    // ⚠️ CancellationException 必须**先于** Throwable 捕获并重新抛出/记为 CANCELLED。
+                    // ⚠️ CancellationException 必须**先于** Throwable 捕获。
                     //    若被下面的 catch(e: Throwable) 吞掉，协程的取消语义就被破坏——
                     //    父作用域的取消会"看起来"被正常处理，导致 shutdown 挂住。
+                    //
+                    // ⚠️⚠️ 但"凡是 CancellationException 就重新抛出"同样是错的：
+                    //    它把**两种语义完全不同**的取消混为一谈，而第二种会导致设备队列死亡。
+                    if (worker.isActive) {
+                        // (2) 任务体**自己**制造的取消 —— 例如任务体内的 withTimeout 超时
+                        //     （RPC 超时的常规写法）、或任务体内调用了一个被取消的子协程。
+                        //     这是**任务级失败**，不是调度器被关闭。
+                        //     若照 (1) 那样重新抛出，本设备的 worker 协程会随之结束
+                        //     → 设备队列从此死亡：后续任务永远停在 PENDING、await 永不返回
+                        //     → 一次 RPC 超时等于"这台设备从此不可用"（比单次失败严重得多，
+                        //       也直接违反 §9.6 单设备失败降级：失败必须被限制在单个任务内）。
+                        //     故此处按任务失败处理，且**不重新抛出**。
+                        val msg = "任务被取消（来自任务体内部的超时/取消，非调度器关闭）：" +
+                            (c.message ?: c::class.qualifiedName ?: "未知原因")
+                        job.transitionTo(JobState.FAILED, msg)
+                        auditTransition(job, item.label, "failed", startedAt, msg)
+                        log.warn("任务因体内取消而失败 device=$deviceId job=${job.id} label=${item.label}（设备队列继续服务）", c)
+                        job.complete(JobResult.Failed(job.id, msg))
+                        return@withPermit
+                    }
+                    // (1) 真取消：worker 协程自身已被取消（shutdown / 父作用域取消）。
+                    //     任务记为 CANCELLED 并**继续传播** —— 不传播会让 shutdown 挂住。
                     job.transitionTo(JobState.CANCELLED)
                     auditTransition(job, item.label, "cancelled")
                     job.complete(JobResult.Cancelled(job.id))
@@ -345,9 +414,17 @@ class JobScheduler(
 
         fun pendingCount(): Int = pending.get().toInt()
 
-        fun close() {
+        /**
+         * 关闭队列：不再接受新任务，并让 worker 收尾。
+         *
+         * ⚠️ `join()` 不能省：`cancel()` 是**异步**的，不 join 就返回会让
+         *    `shutdown()` 的调用方以为"已经收尾完毕"，而任务还在从 PENDING 到
+         *    CANCELLED 的路上（例如调用方紧接着去统计状态就会看到假的"仍在排队"）。
+         */
+        suspend fun close() {
             channel.close()
             worker.cancel()
+            worker.join()
         }
     }
 
