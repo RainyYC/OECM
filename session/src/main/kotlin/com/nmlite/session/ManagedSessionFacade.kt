@@ -58,9 +58,26 @@ internal class ManagedSessionFacade(
      * ⚠️ §9.1 的 who 需要它。取的是**当前**底层会话的 id——
      *    若发生空闲重连，这里会变成新 id，这正是审计想要的
      *    （它记录"这条 RPC 走的是哪个连接"）。
+     *
+     * ⚠️ 当前会话已被丢弃时（失败/重连中）**回退到最近一次下发的会话 id**：
+     *    审计要记的是"那条 RPC 走了哪个连接"，而失败后 currentSessionId 变 null，
+     *    直接返回 "none" 会把可对账的信息丢掉。只有在从未下发过时才返回 "none"
+     *    （文案刻意不是 "unknown"：它是"确实还没有会话"，不是"我们不知道"）。
      */
     override val sessionId: String
-        get() = arbiter.currentSessionId(device) ?: "none"
+        get() = arbiter.currentSessionId(device)
+            ?: arbiter.lastCall(device)?.sessionId
+            ?: "none"
+
+    /**
+     * 最近一次经本设备下发的调用凭证（会话 id + message-id）。
+     *
+     * ⚠️ 这是 §9.1 who 三要素里"会话 id + message-id"的取值口：
+     *    插件经 [ManagedSession.rpc] 只拿到 [Reply]（契约冻结，不含 message-id），
+     *    故核心适配层在转发之后用本方法补齐 who，而**不让插件自报**
+     *    （自报的 id 无法对账，§9.1 的注释已说明）。
+     */
+    fun lastCall(): SessionCall? = arbiter.lastCall(device)
 
     /** 租约是否仍有效。 */
     val isActive: Boolean get() = !closed.get()

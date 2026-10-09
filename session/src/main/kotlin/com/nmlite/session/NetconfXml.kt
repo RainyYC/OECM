@@ -40,6 +40,63 @@ object NetconfXml {
     /** 正确的 confirmed 形态：空元素，无文本内容，无属性。 */
     const val CONFIRMED_EMPTY = "<confirmed/>"
 
+    /**
+     * message-id 占位符。
+     *
+     * ⚠️ 生成的报文先带占位符，由 [SessionArbiter] 在**下发前**用真实分配到的
+     *    message-id 替换（[withMessageId]）。为什么不在生成时写死：
+     *    message-id 必须与实际下发顺序一致（§9.1 的 who 要能在设备日志里对账），
+     *    而生成报文时还不知道它是第几条。
+     */
+    const val MESSAGE_ID_PLACEHOLDER = "__MID__"
+
+    /**
+     * 把 [SessionArbiter] 分配到的 message-id 写进报文。
+     *
+     * ⚠️ 这一步不是装饰：只分配不落报文时，审计里的 message-id 是一个**本地序号**，
+     *    与设备日志里的 message-id 毫无关系 —— "去设备日志里找那条 RPC"这一步就断了，
+     *    而这一步正是 §9.1 要求记 message-id 的全部理由。
+     *
+     * 两条路径都必须覆盖，缺一条就会留下"审计对不上设备日志"的窗口：
+     *  1. 本模块生成的报文带 [MESSAGE_ID_PLACEHOLDER] → 替换占位符；
+     *  2. **插件自带的报文没有占位符**（例如 `ManagedSession.rpc` 转发的读请求）
+     *     → 给根元素 `<rpc>` 补上 `message-id="N"`。
+     *     这不是可选的：RFC 6241 要求 `<rpc>` 必须带 message-id，
+     *     且插件路径正是 §9.1 who 最需要的一路（"哪个插件、哪条消息"）。
+     *
+     * ⚠️ message-id 属于**会话层**的关联标识（由客户端栈生成、逐条递增），
+     *    不属于调用方的业务报文。故调用方若自带了一个 message-id，
+     *    这里会以仲裁器分配的为准**覆盖**它 —— 否则审计里的 id 与设备日志里的
+     *    id 是两个不同的数，who 就无法对账，而这恰恰是本方法存在的唯一理由。
+     *
+     * ⚠️ 不是 `<rpc>` 形态的报文（裸 XML 片段）原样返回：本模块不为非 NETCONF
+     *    报文凭空造一个根元素。
+     */
+    fun withMessageId(rpc: Rpc, messageId: Long): Rpc {
+        val replaced = rpc.xml.replace(MESSAGE_ID_PLACEHOLDER, messageId.toString())
+        val normalized = withRootMessageId(replaced, messageId)
+        return if (normalized == rpc.xml) rpc else rpc.copy(xml = normalized)
+    }
+
+    /** 给根元素 `<rpc>` 挂上/覆盖 `message-id`；非 `<rpc>` 报文原样返回。 */
+    private fun withRootMessageId(xml: String, messageId: Long): String {
+        val rootStart = xml.indexOf("<rpc")
+        if (rootStart < 0) return xml
+        // ⚠️ 只在**根元素**的起始标签内改：报文体里若出现字符串 "message-id"
+        //    （例如被配置的节点名），改它就越权改了业务报文。
+        val rootEnd = xml.indexOf('>', rootStart)
+        if (rootEnd < 0) return xml
+        val head = xml.substring(0, rootEnd)
+        val tail = xml.substring(rootEnd)
+        val attr = Regex("""\s+message-id\s*=\s*"[^"]*"""")
+        val newHead = if (attr.containsMatchIn(head)) {
+            attr.replaceFirst(head, " message-id=\"$messageId\"")
+        } else {
+            "$head message-id=\"$messageId\""
+        }
+        return newHead + tail
+    }
+
     /** 读配置（备份用）。datastore = running（读侧写 running 是正常的）。 */
     fun getConfig(paths: List<String>): Rpc {
         require(paths.isNotEmpty()) { "备份路径不得为空" }

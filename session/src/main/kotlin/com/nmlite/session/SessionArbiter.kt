@@ -65,12 +65,35 @@ import java.util.concurrent.atomic.AtomicLong
  * ⚠️ messageId 由仲裁器在**发出前**分配（单调递增，从 1 开始），而不是让调用方
  *    自报——自报的 id 无法保证唯一，也无法保证与实际下发顺序一致，
  *    审计就失去了对账能力。
+ *
+ * ⚠️ **并且它必须真的写进报文**（[NetconfXml.withMessageId]）。
+ *    只分配不落报文时，审计里的 id 与设备日志里的 message-id 对不上，
+ *    "去设备日志里找那条 RPC"这一步就断了——而这一步正是 who 的用途。
  */
 data class SessionCall(
     val device: DeviceRef,
     val sessionId: String,
     val messageId: Long,
 )
+
+/** 主动健康巡检的结果（[SessionArbiter.probe] / [SessionArbiter.sweepIdleSessions]）。 */
+sealed interface SessionProbeResult {
+    /** 该设备当前没有存活会话：**不为了巡检而建链**（建链本身有代价，见 §11 C3）。 */
+    data object NoSession : SessionProbeResult
+
+    /** 会话仍可用（probe 成功），闲置计时已被刷新。 */
+    data class Alive(val call: SessionCall) : SessionProbeResult
+
+    /**
+     * 会话已被设备静默踢掉（probe 失败）。
+     *
+     * ⚠️ 这正是"主动巡检"要解决的那个窗口：设备静默踢会话后，
+     *    若只在下次使用时才发现，那么**下一次真实业务调用**就是那次失败，
+     *    表现为"偶发失败、重试即好"——最容易被当成设备抖动而放过。
+     *    巡检把这个失败提前到后台，代价是一次可以丢弃的探针 RPC。
+     */
+    data class Dead(val sessionId: String, val error: String) : SessionProbeResult
+}
 
 /** RPC 结果 + 调用凭证。写路径需要凭证做审计，故暴露给上层。 */
 data class SessionRpcResult(
@@ -110,6 +133,17 @@ internal class DeviceState {
 
     /** 累计串行违规次数——非零即说明 I2 被破坏。 */
     val overlaps = AtomicLong(0)
+
+    /**
+     * 最近一次下发的调用凭证（**含失败的那次**）。
+     *
+     * ⚠️ 为什么失败的那次也要记：§9.1 的价值在追责，"这条写失败了，
+     *    失败在设备侧对应哪条 message-id"恰恰是最需要它的现场。
+     *    成功路径的凭证可以从 [SessionRpcResult] 拿到，失败路径拿不到
+     *    （异常替代了返回值），故必须在**分配时**就留痕。
+     */
+    @Volatile
+    var lastCall: SessionCall? = null
 }
 
 /**
@@ -155,6 +189,16 @@ class SessionArbiter(
     fun openCountOf(device: DeviceRef): Long = devices[device]?.opens?.get() ?: 0
 
     /**
+     * 最近一次下发（含失败）的调用凭证。
+     *
+     * ⚠️ §9.1：本节把 who 的"会话 id + message-id"两项交给审计侧——
+     *    插件经 [com.nmlite.plugin.ManagedSession] 只拿到 [Reply]，
+     *    拿不到 message-id；核心侧（适配层）在收到插件的 RPC 之后，
+     *    可用本方法补齐 who 的这两项，而不必让插件自报（自报无法对账）。
+     */
+    fun lastCall(device: DeviceRef): SessionCall? = devices[device]?.lastCall
+
+    /**
      * 当前会话 id（无会话时为 null）。
      *
      * ⚠️ 供 §9.1 的审计取 who 的会话字段，以及受管会话门面取 sessionId
@@ -194,23 +238,23 @@ class SessionArbiter(
     /** [rpc] 的实体。**不持锁**，是否加锁由 [rpc] 决定（见 [SimulationMode]）。 */
     private suspend fun body(device: DeviceRef, state: DeviceState, request: Rpc): SessionRpcResult =
         permits.withPermit {
-            val started = state.inFlight.incrementAndGet()
-            state.peak.accumulateAndGet(started, ::maxOf)
-            // ⚠️ 自检：同设备并发进入即违反 I2。这里【记录】而非抛异常——
-            //    这条防线的作用是让测试与生产监控看得见，不是运行时纠正
-            //    （纠正会把并发静默变成串行，反而把设计缺陷藏起来）。
-            if (started > 1) state.overlaps.incrementAndGet()
+            enterDevice(state)
             try {
                 val session = acquire(device, state)
                 val messageId = messageIds.incrementAndGet()
+                // ⚠️ 分配的 message-id 必须真的进报文：否则审计里的 id 与设备日志
+                //    里的 message-id 对不上，§9.1 的 who 就只剩一个本地序号。
+                val wire = NetconfXml.withMessageId(request, messageId)
+                val call = SessionCall(device, session.sessionId, messageId)
+                state.lastCall = call
                 val reply = withTimeout(config.requestTimeout.toMillis()) {
-                    session.rpc(request)
+                    session.rpc(wire)
                 }
                 // ⚠️ 两个时间戳各有用途，都要更新：
                 //    lastUsedAt（墙钟）供审计与展示；lastUseNanos（单调）供空闲判定。
                 session.lastUsedAt = clock.instant()
                 state.lastUseNanos = nanoTime()
-                SessionRpcResult(SessionCall(device, session.sessionId, messageId), reply)
+                SessionRpcResult(call, reply)
             } catch (e: Throwable) {
                 // ⚠️ 失败即弃会话：设备侧可能处于半开状态。半开会话上继续下发，
                 //    失败会以"下一次调用报错"的形式出现，排查成本极高。
@@ -221,6 +265,22 @@ class SessionArbiter(
                 state.inFlight.decrementAndGet()
             }
         }
+
+    /**
+     * 进入设备（计数 + 串行违规自检）。
+     *
+     * ⚠️ 抽出来的理由：[body] 与 [probeBody] 是**同一类下发**，
+     *    探针也必须算进 in-flight 与峰值——否则巡检在后台打设备时，
+     *    "同设备严格串行"的监控指标会看不见它，而探针同样是 RPC。
+     */
+    private fun enterDevice(state: DeviceState) {
+        val started = state.inFlight.incrementAndGet()
+        state.peak.accumulateAndGet(started, ::maxOf)
+        // ⚠️ 自检：同设备并发进入即违反 I2。这里【记录】而非抛异常——
+        //    这条防线的作用是让测试与生产监控看得见，不是运行时纠正
+        //    （纠正会把并发静默变成串行，反而把设计缺陷藏起来）。
+        if (started > 1) state.overlaps.incrementAndGet()
+    }
 
     /**
      * 降级版：[rpc] 的失败返回 null，不抛异常。
@@ -238,6 +298,96 @@ class SessionArbiter(
         } catch (e: Throwable) {
             null
         }
+
+    /**
+     * 主动健康巡检单个设备（§9.6 的"空闲重连"补齐项，HANDOFF §4.1 第二条缺口）。
+     *
+     * ============================================================================
+     * 为什么需要它 —— 空闲重连原本只在"下次使用时"才发生
+     * ============================================================================
+     * 旧实现的空闲判定只在 [rpc] 里跑：设备静默踢掉会话后，我们仍在复用死连接，
+     * 直到**下一次真实业务调用**失败才发现。那次失败落在一个真实请求上，
+     * 表现为"偶发失败、重试即好"——正好是最容易被当成设备抖动放过的形态。
+     *
+     * 本方法把发现时机提前到后台：由调度器按 [SessionConfig.effectiveHealthProbeInterval]
+     * 调用 [sweepIdleSessions]，让失败发生在**可以丢弃的探针**上。
+     *
+     * ⚠️ 边界（必须说清，否则会被当成"SSH keepalive"）：
+     *    - 这是 **NETCONF 层探针**：真的往设备发一条 RPC。SSH 层的 keepalive
+     *      属于传输实现（P3/P5），且 §11 C1 未定"设备多久踢空闲会话"，
+     *      故本层不假装能靠 keepalive 解决（那需要真机数据）。
+     *    - **没有会话就不探**（[SessionProbeResult.NoSession]）：为巡检而建链
+     *      会把"空闲设备"变成"被我们周期性打搅的设备"，且有代价（§11 C3）。
+     *    - 探针与业务 RPC 走**同一把设备锁与同一套全局许可**，
+     *      故不破坏 I2/I3 与"有界并发"。
+     *
+     * @param request 探针报文，由调用方给（不同设备类别的轻量读不一样）。
+     */
+    suspend fun probe(device: DeviceRef, request: Rpc): SessionProbeResult {
+        val state = devices[device] ?: return SessionProbeResult.NoSession
+        return state.lock.withLock { probeBody(device, state, request) }
+    }
+
+    /**
+     * 巡检所有**已达间隔的**空闲会话。
+     *
+     * @param probeOf 给某设备挑一条探针报文；返回 null 表示"该设备无可用探针"（跳过）。
+     *   由调用方决定探针形态，本模块不硬编码任何业务报文（§4.8：报文形态是有代价的）。
+     *   探针提供方自身抛异常时按"跳过该设备"处理：一次探针构造失败
+     *   不得让整轮巡检停摆（与 §9.6 单设备失败降级同一条原则）。
+     * @return 被判定为死会话的设备（**非空即表示有设备静默踢过我们**，应告警）。
+     */
+    suspend fun sweepIdleSessions(probeOf: (DeviceRef) -> Rpc?): List<SessionProbeResult.Dead> {
+        val interval = config.effectiveHealthProbeInterval
+        val targets = devices.entries
+            .filter { (_, st) -> st.session?.isOpen == true && isIdleFor(st, interval) }
+            .map { it.key }
+
+        val dead = mutableListOf<SessionProbeResult.Dead>()
+        for (device in targets) {
+            val request = runCatching { probeOf(device) }.getOrNull() ?: continue
+            val result = probe(device, request)
+            if (result is SessionProbeResult.Dead) dead += result
+        }
+        return dead
+    }
+
+    /** [probe] 的实体。**调用时必须已持有该设备的锁**。 */
+    private suspend fun probeBody(
+        device: DeviceRef,
+        state: DeviceState,
+        request: Rpc,
+    ): SessionProbeResult = permits.withPermit {
+        val session = state.session
+        if (session == null) return@withPermit SessionProbeResult.NoSession
+        if (!session.isOpen) {
+            discard(device, state)
+            return@withPermit SessionProbeResult.NoSession
+        }
+        val sessionId = session.sessionId
+        enterDevice(state)
+        try {
+            val messageId = messageIds.incrementAndGet()
+            val call = SessionCall(device, sessionId, messageId)
+            state.lastCall = call
+            withTimeout(config.requestTimeout.toMillis()) {
+                session.rpc(NetconfXml.withMessageId(request, messageId))
+            }
+            session.lastUsedAt = clock.instant()
+            state.lastUseNanos = nanoTime()
+            SessionProbeResult.Alive(call)
+        } catch (e: CancellationException) {
+            // 取消不是设备故障（同 [rpcOrNull]）：但连接状态未知，仍要弃会话。
+            discard(device, state)
+            throw e
+        } catch (e: Throwable) {
+            // 探针失败 = 会话已死（或设备不可达）：丢弃，让下次业务调用重建。
+            discard(device, state)
+            SessionProbeResult.Dead(sessionId, e.message ?: e::class.simpleName.orEmpty())
+        } finally {
+            state.inFlight.decrementAndGet()
+        }
+    }
 
     /**
      * 取得该设备满足条件的会话，必要时重建。
@@ -276,10 +426,13 @@ class SessionArbiter(
      *    [DeviceState.lastUseNanos] 的初值是最小值，故从未使用过的会话
      *    （理论不可达：acquire 后立刻赋值）会被判为超时，这是安全的方向。
      */
-    private fun isIdle(state: DeviceState): Boolean {
+    private fun isIdle(state: DeviceState): Boolean = isIdleFor(state, config.idleTimeout)
+
+    /** 该设备的会话是否已闲置超过 [threshold]（单调时钟，不碰墙钟）。 */
+    private fun isIdleFor(state: DeviceState, threshold: java.time.Duration): Boolean {
         val last = state.lastUseNanos
         if (last == Long.MIN_VALUE) return true
-        return nanoTime() - last >= config.idleTimeout.toNanos()
+        return nanoTime() - last >= threshold.toNanos()
     }
 
     private fun discard(device: DeviceRef, state: DeviceState) {
