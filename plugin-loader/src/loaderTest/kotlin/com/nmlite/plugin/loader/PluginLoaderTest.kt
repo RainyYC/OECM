@@ -223,7 +223,7 @@ class PluginLoaderTest : LoaderTestBase() {
     }
 
     @Test
-    fun `能力查询在提供方缺席时返回 null 而不是抛异常（§6.2）`() {
+    fun `能力查询在提供方缺席时返回 null 而不是抛异常（§6-2）`() {
         val h = harness()
         h.fakePlugin(simpleSpec())
         h.loader.discoverAndStart()

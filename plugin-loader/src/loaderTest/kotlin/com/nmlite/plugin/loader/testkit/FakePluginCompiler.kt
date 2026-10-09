@@ -212,7 +212,7 @@ object FakePluginCompiler {
             startLines.add("    executor = ctx.newExecutor(\"worker\");")
             startLines.add("    periodic = executor.scheduleAtFixedRate(Duration.ZERO, Duration.ofMillis(30),")
             startLines.add("        new Runnable() { public void run() { ticks++; } });")
-            startLines.add("    ctx.audit().append(new AuditEvent(\"fake.start\", \"ok\",")
+            startLines.add("    ctx.getAudit().append(new AuditEvent(\"fake.start\", \"ok\",")
             startLines.add("        java.util.Collections.<String, String>emptyMap()));")
             startLines.add("}")
         }
