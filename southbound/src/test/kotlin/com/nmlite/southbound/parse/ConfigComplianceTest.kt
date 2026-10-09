@@ -35,8 +35,9 @@ import java.nio.file.Paths
  *
  * ## 边界（诚实声明）
  *
- * - §14.4-6「`subject` 粒度校验」要求"板卡数 != 10 必须报错"，这**需要真实设备快照**，
- *   本阶段无法验证；测试只校验 `subject` 取值属 {board, port, alarm, link}。
+ * - §14.4-6「`subject` 粒度校验」：测试校验 `subject` 取值属 {board, port, alarm, link}，
+ *   并**额外校验组件实例数可由 §1.2 推导为 10**（见第九节）。
+ *   ⚠️ 但"运行时设备实际返回的板卡数 != 10 应报错"仍需真实设备快照，本阶段无法验证。
  * - §14.4-3「未知 metric 报错」需 metric 闭集，文档尚未给出完整词汇表，故只做非空校验。
  * - §14.4-4 的"零命中"半句需要端口角色全集，本阶段以「角色名 ∈ §15 闭集」近似。
  */
@@ -142,6 +143,47 @@ class ConfigComplianceTest {
     }
 
     private fun checkId(c: YamlMap): String = c.scalarAt("id") ?: "(无 id)"
+
+    // ========================================================================
+    // §1.2 板卡表的提取（供 D3 的实例计数）
+
+    /** §1.2 表的一行：板型码、槽位列表、state/type。 */
+    private data class BoardRow(
+        val mmlModel: String,
+        val slots: List<String>,
+        val yangType: String,
+    ) {
+        /** 该行的组件实例数 = 槽位个数（"71,72" → 2 个实例）。 */
+        val instanceCount: Int get() = slots.size
+    }
+
+    /**
+     * 解析 §1.2 板卡表。
+     *
+     * ⚠️ 按【章节锚点】定位，与 §14.3 的 YAML 提取同理：
+     *    文档里有多个表格，按序号取会随增删错位。
+     */
+    private fun boardRows(): List<BoardRow> {
+        val lines = Files.readAllLines(locateDoc(), Charsets.UTF_8)
+        val start = lines.indexOfFirst { it.trim().startsWith("### 1.2") }
+        assumeTrue(start >= 0, "文档中找不到 §1.2 板卡表")
+
+        val out = mutableListOf<BoardRow>()
+        for (i in (start + 1) until lines.size) {
+            val l = lines[i].trim()
+            if (l.startsWith("### ")) break          // 下一节即停
+            if (!l.startsWith("|")) continue
+            val cells = l.trim('|').split('|').map { it.trim() }
+            if (cells.size < 6) continue
+            if (cells[0] == "MML 型号" || cells[0].all { it == '-' }) continue  // 表头/分隔行
+            out += BoardRow(
+                mmlModel = cells[0],
+                slots = cells[1].split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                yangType = cells[4].substringAfterLast(':'),
+            )
+        }
+        return out
+    }
 
     // ========================================================================
     // 一、§14.4-2：rule.kind 闭集校验
@@ -357,5 +399,67 @@ class ConfigComplianceTest {
             }
         }
         assertTrue(bad.isEmpty(), "文档配置里又出现了历史错值：$bad")
+    }
+
+    // ========================================================================
+    // 九、D3（V2.2 补）：检查项 1/2 的组件实例数必须【由 §1.2 推导】而非硬编码
+    // ========================================================================
+
+    @Test
+    @DisplayName("★ D3：§1.2 推导出的实例数必须等于 §14.4-6 声称的 10（且不得按表行数取 6）")
+    fun `board instance count is derived not hardcoded`() {
+        val rows = boardRows()
+        assertTrue(rows.isNotEmpty(), "§1.2 表未解析出任何行")
+
+        // §14.3 检查项 1/2 的 where 选定的组件类型
+        val rows1and2 = checks(parseConfig()).filter { checkId(it) == "1" || checkId(it) == "2" }
+        assertEquals(2, rows1and2.size, "应能取到检查项 1 与 2")
+        val selectedTypes = rows1and2.first().mapAt("where")?.stringListAt("component_type")
+            ?: error("检查项 1 的 where 缺少 component_type")
+
+        // 按 where 选出的类型过滤 §1.2 的行 —— 这就是"按实例计数"的正确做法
+        val selected = rows.filter { it.yangType in selectedTypes }
+        val instanceCount = selected.sumOf { it.instanceCount }
+        val rowCount = selected.size
+
+        println(
+            "§1.2 推导：板型行数=$rowCount，组件实例数=$instanceCount；" +
+                "where 选定类型=$selectedTypes；各行=" +
+                selected.joinToString(", ") { "${it.mmlModel}(${it.instanceCount})" },
+        )
+
+        // ⚠️ 核心断言：实例数是 10，而【表行数是 6】。
+        //    §14.4-6 明确要求"校验应比对选出的组件实例数，不要按表行数校验"。
+        //    若有人按行数（6）校验，或漏查 CTU/FAN/PAH 的第二块，这里都会红。
+        assertEquals(
+            10, instanceCount,
+            "按 §1.2 推导的组件实例数应为 10（1+1+2+2+2+2）。" +
+                "若得到 6，是把表行数（板型数）当成了实例数——§14.4-6 明确禁止",
+        )
+        assertEquals(
+            6, rowCount,
+            "§1.2 应为 6 个板型行（6 板型 / 10 实例是这道校验的关键区别）",
+        )
+    }
+
+    @Test
+    @DisplayName("★ D3：10 这个数字必须能从文档推导，不得作为常量散落在实现里")
+    fun `ten is reproducible from the document`() {
+        val rows = boardRows().filter {
+            it.yangType in setOf("OCS", "CONTROLLER_CARD", "FAN", "POWER_SUPPLY")
+        }
+        // 逐行展示推导过程，失败时可直接看出哪一行被漏算
+        val detail = rows.joinToString(" + ") { "${it.mmlModel}x${it.instanceCount}" }
+        val total = rows.sumOf { it.instanceCount }
+        println("推导：$detail = $total")
+        assertEquals(10, total, "推导式 $detail 应等于 10")
+
+        // 每一行都必须真的是多实例或单实例，且槽位解析正确
+        for (r in rows) {
+            assertTrue(
+                r.slots.isNotEmpty(),
+                "板型 ${r.mmlModel} 的槽位解析为空 —— 表格式可能已变，本测试需同步更新",
+            )
+        }
     }
 }
