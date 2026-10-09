@@ -15,10 +15,59 @@
 plugins { alias(libs.plugins.kotlin.jvm) }
 
 dependencies {
+    // api 而非 implementation 的既有选择由 task-4 决定，本任务不动。
     api(project(":plugin-api"))
     implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+
+    // ⚠️ 只加测试依赖，不动 main 的 dependencies（与 task-4 的写范围严格区分）。
+    //    当前【不需要】任何新增测试依赖：
+    //    假插件是 Java 源码，由测试运行时用 JDK 自带的 javax.tools.JavaCompiler
+    //    编译（见 test/kotlin/.../JavaPluginPackager.kt），零联网、零下载。
+    //    这条注释是刻意的——下一个人看到这块空着时，应当先看到"为什么空着"，
+    //    而不是下意识补一个 kotlin-compiler-embeddable 进来。
+}
+
+// ============================================================================
+// 假插件源码目录（task-7 的载体，供本模块的热插拔测试使用）
+//
+// ⚠️ 为什么放在 `src/test/resources/fake-plugins/`，而不是 `src/test/fake-plugins/`
+//    并自己声明一个 resources.srcDir：
+//
+//    试过后者，结果是把每个插件目录【平铺】到了资源根（`build/resources/test/`
+//    下直接就是 fake-broken-class/、fake-provider/ …，而不是 fake-plugins/ 下的子树），
+//    于是打包器按 `/fake-plugins` 定位源码根必然落空。
+//    要修就得再补一层目录或改定位逻辑——都是为了让一个本不必要的自定义配置成立。
+//
+//    `src/test/resources/fake-plugins/` 是 Gradle 的默认布局，
+//    资源路径天然就是 `/fake-plugins`，零配置、零歧义。
+//
+// ⚠️ 放在 resources 下的 .java 文件【不会】被编译（test 源集只收 src/test/java
+//    与 src/test/kotlin），这正是需要的：fake-broken-class 是刻意编译失败的，
+//    若它被当测试源码编译，整个模块的测试编译会直接崩，且报错指向
+//    「测试代码有语法错误」——与真实原因（载体被误当源码）完全无关。
+//    这一点已被实测确认：compileTestJava 报 NO-SOURCE。
+//
+// ⚠️ 用 resources 而不是 java srcDir 的第二个理由：
+//    打包器需要读 .java 的【源文本】（它用 javac 在运行时编译），
+//    resources 会原样复制文本文件，正是所需；java srcDir 只产出 .class，
+//    源文本在运行时不可得。
+// ============================================================================
+// ============================================================================
+// ⚠️ Gradle 的 test 任务在「测试代码未变 / 输入未变」时会被判为 UP-TO-DATE，
+//    测试【根本不再执行】，于是用上一次的结果「通过」。
+//    这与 P1 期间 ConfigComplianceTest 踩到的坑同类（见 DOC-EXCHANGE R6 二）。
+//
+//    假插件源码位于 src/test/resources/fake-plugins，Gradle 已把它当作测试资源追踪，
+//    改动会触发重跑。这里再显式声明一次输入，把「改了假插件就必须重跑」
+//    变成显式契约而不是依赖默认行为：默认行为依赖 sourceSets 的配置，
+//    而那个配置是最容易被后续改动无意破坏的东西。
+// ============================================================================
+tasks.withType<Test>().configureEach {
+    inputs.dir(layout.projectDirectory.dir("src/test/resources/fake-plugins"))
+        .withPropertyName("fakePlugins")
+        .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
 }
