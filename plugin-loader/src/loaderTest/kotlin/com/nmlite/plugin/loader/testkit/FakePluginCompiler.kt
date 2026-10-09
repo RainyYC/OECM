@@ -70,6 +70,10 @@ import javax.tools.ToolProvider
  *        ⚠️ 默认 true，且**故意不自己关**——它扮演的正是 §6.3 要防的那种
  *        "不自觉的插件作者"。回收必须由核心强制完成，否则本测试树就测不到
  *        那条防线（测试自己关掉了资源，等于把被测行为抹掉了）。
+ * @param auditJobId 插件在 onStart 的审计事件里**声明的作业名**（detail 的 `jobId` 键）。
+ *        null = 不声明（生命周期事件的正常形态，§9.1 的 who 里就是"没有作业"）。
+ *        ⚠️ 用 `String?` 而不是"布尔 + 固定值"：非法形态（含 `#`、超长、带空白）
+ *        也要能造出来，否则加载器的作业名校验就没有证据。
  */
 data class FakePluginSpec(
     val id: String,
@@ -82,6 +86,7 @@ data class FakePluginSpec(
     val silentNoService: Boolean = false,
     val manifestIdOverride: String? = null,
     val leakResources: Boolean = true,
+    val auditJobId: String? = null,
 )
 
 /** 编译失败时抛出，**带 javac 的原始诊断**（夹具问题的唯一线索，不能吞）。 */
@@ -252,8 +257,17 @@ object FakePluginCompiler {
             startLines.add("    executor = ctx.newExecutor(\"worker\");")
             startLines.add("    periodic = executor.scheduleAtFixedRate(Duration.ZERO, Duration.ofMillis(30),")
             startLines.add("        new Runnable() { public void run() { ticks++; } });")
-            startLines.add("    ctx.getAudit().append(new AuditEvent(\"fake.start\", \"ok\",")
-            startLines.add("        java.util.Collections.<String, String>emptyMap()));")
+            // ⚠️ 审计的 detail 由夹具决定：声明了作业就带 `jobId`，没声明就是空 detail。
+            //    这两种形态分别对应 §9.1 的"插件作业事件"与"插件生命周期事件"。
+            val claim = spec.auditJobId
+            if (claim == null) {
+                startLines.add("    ctx.getAudit().append(new AuditEvent(\"fake.start\", \"ok\",")
+                startLines.add("        java.util.Collections.<String, String>emptyMap()));")
+            } else {
+                startLines.add("    java.util.Map<String, String> auditDetail = new java.util.LinkedHashMap<String, String>();")
+                startLines.add("    auditDetail.put(\"jobId\", \"" + javaStringEscape(claim) + "\");")
+                startLines.add("    ctx.getAudit().append(new AuditEvent(\"fake.start\", \"ok\", auditDetail));")
+            }
             startLines.add("}")
         }
         if (spec.brokenClass) {
@@ -313,6 +327,28 @@ object FakePluginCompiler {
 
     /** 替换轮数上限（防"值里含占位符"造成的死循环；模板嵌套不会超过两层）。 */
     private val MAX_RENDER_ROUNDS = 8
+
+    /**
+     * 把任意字符串安全地嵌进 Java 字符串字面量。
+     *
+     * ⚠️ 必要性：本夹具要能造出**非法**的作业名（含 `#`、含空白、超长），
+     *    这些值直接用双引号包起来会生成语法错误的 Java（夹具炸 → 报错指向
+     *    "夹具源码编译失败"，与真正被测的东西无关）。转义后夹具永远编得过，
+     *    非法值才会走到被测的校验逻辑里。
+     */
+    private fun javaStringEscape(s: String): String = buildString {
+        for (c in s) {
+            when {
+                c == '\\' -> append("\\\\")
+                c == '"' -> append("\\\"")
+                c == '\n' -> append("\\n")
+                c == '\r' -> append("\\r")
+                c == '\t' -> append("\\t")
+                c.code < 0x20 -> append(String.format("\\u%04x", c.code))
+                else -> append(c)
+            }
+        }
+    }
 
     /**
      * 描述符构造代码模板。
