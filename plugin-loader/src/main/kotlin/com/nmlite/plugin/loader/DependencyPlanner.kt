@@ -44,6 +44,31 @@ data class PlanNode(
     val requires: List<CapabilityRequirement>,
 )
 
+/**
+ * 一个**已经启动**的提供方 —— 它的能力当前正由能力注册表对外服务。
+ *
+ * ⚠️⚠️ 【为什么规划器必须知道它，而它不在 nodes 里】
+ *   [DependencyPlanner.plan] 的 `nodes` 是**候选**（尚未启动的插件），
+ *   而"某能力已被一个正在跑的插件提供"这件事只存在于注册表里。
+ *   若不把它喂进规划器，就会出现一类**真实且致命的误判**：
+ *
+ *     提供方已启动并正在服务 → 运维后投放一个消费方 jar → 加载器 install + reconcile
+ *     → 候选集里只有消费方自己 → 规划器按候选集算"没人提供 cross-management@1.x"
+ *     → 消费方被标 BLOCKED（原因还是误导性的"无插件提供能力"）
+ *     → 它**永远不会启动**，直到重启核心。而它依赖的能力一直在跑。
+ *
+ *   同一个缺口还有第二种症状（诊断质量）：BLOCKED 的原因把"无人提供"与
+ *   "有提供方但主版本不满足"混为一谈，而这两者的运维处置完全不同
+ *   （前者要装插件，后者要升级或返工）——见 [plan] 里对外的分支。
+ *
+ * @param pluginId 提供方插件 id（人可读的原因里必须点名它）。
+ * @param capability 提供方声明的能力（**含实际版本**，原因里必须给出它）。
+ */
+data class ExternalProvider(
+    val pluginId: String,
+    val capability: Capability,
+)
+
 /** 一个因依赖问题被阻塞的节点。 */
 data class PlanBlock(
     val id: String,
@@ -84,13 +109,20 @@ object DependencyPlanner {
      * @param nodes 全部待规划节点。同一 id 重复出现时**保留第一个**并忽略后者——
      *              重复 id 的检测在加载器侧（它更清楚哪个 jar 是"已经在跑的那个"），
      *              本函数不重复承担该职责。
+     * @param startedProviders **已启动**提供方提供的、当前已在服务的能力（能力名 → 提供方）。
+     *        它们不是候选节点（已经在跑，不需要排序），但**必须参与依赖判定**：
+     *        候选节点的 requires 若被其中之一满足，它就不该被阻塞（见 [ExternalProvider]）。
+     *        默认空 map 表示"没有任何已启动的提供方"，此时行为与只有候选集时完全一致。
      * @return 拓扑序 + 阻塞清单。
      *
      * ⚠️ 【确定性】输出必须与输入顺序无关，否则测试会偶发失败、
      *    而生产上表现为"重启后插件加载顺序变了"——后者极难定位。
      *    故各处的"就绪集合"都按 id 排序后再取。
      */
-    fun plan(nodes: List<PlanNode>): PlanningResult {
+    fun plan(
+        nodes: List<PlanNode>,
+        startedProviders: Map<String, ExternalProvider> = emptyMap(),
+    ): PlanningResult {
         // 去重：同 id 保留首个。
         val byId = LinkedHashMap<String, PlanNode>()
         nodes.forEach { if (!byId.containsKey(it.id)) byId[it.id] = it }
@@ -114,9 +146,24 @@ object DependencyPlanner {
             node.requires.forEach { req ->
                 val providerId = providerOf[req.name]
                 if (providerId == null) {
-                    // ⚠️ 文案必须点出"缺哪个能力哪个版本"（task 验收要求），
-                    //    因为运维拿到 BLOCKED 后唯一的动作就是"去找这个能力的插件"。
-                    missing += "无插件提供能力 ${req}（被插件 ${node.id} 依赖）"
+                    // 候选集里没有提供方。**这不等于没人提供**——必须再问一次"已启动的插件"
+                    // （startedProviders）。两件事要分开说，理由见 ExternalProvider 的注释。
+                    val external = startedProviders[req.name]
+                    if (external == null) {
+                        // ⚠️ 文案必须点出"缺哪个能力哪个版本"（task 验收要求），
+                        //    因为运维拿到 BLOCKED 后唯一的动作就是"去找这个能力的插件"。
+                        missing += "无插件提供能力 ${req}（被插件 ${node.id} 依赖）"
+                    } else if (!req.isSatisfiedBy(external.capability)) {
+                        // ⚠️⚠️ 【与"无人提供"分开措辞是本分支存在的全部理由】
+                        //    有提供方但主版本不满足，运维要做的是**升级/返工**，
+                        //    而不是"再去找一个插件"——含糊成"无插件提供能力"会让它
+                        //    朝完全错误的方向排查。故此处必须点名提供方与其**实际版本**。
+                        //    与 PluginLoader.unsatisfiedRequirements 的措辞保持一致
+                        //    （那是同一个判断的另一处落点，两处都不得退化成含糊说法）。
+                        missing += "能力 ${req.name} 的提供方（插件 ${external.pluginId}）版本为 " +
+                            "${external.capability.version}，不满足 ${node.id} 要求的 ${req}"
+                    }
+                    // 满足 → 没有入边：提供方已在跑，不存在"谁先启动"的排序问题。
                     return@forEach
                 }
                 if (providerId == node.id) {

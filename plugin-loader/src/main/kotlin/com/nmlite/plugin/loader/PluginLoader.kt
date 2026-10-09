@@ -286,7 +286,19 @@ class PluginLoader(
                 PlanNode(rec.id, rec.jarPath, d.provides, d.requires)
             }.filterNotNull()
 
-            val plan = DependencyPlanner.plan(nodes)
+            // ⚠️⚠️ 【候选集之外还必须喂"已启动提供方"】
+            //    candidates 只含 DISCOVERED / BLOCKED 的插件，而已在跑（STARTED）的提供方
+            //    不在其中——它提供的能力只存在于注册表里。若不喂进去，会出现两类缺陷：
+            //      1. **后装入的消费方永远起不来**：提供方已启动，运维后投放消费方 jar，
+            //         候选集里只有消费方 → 规划器判"无插件提供能力" → 永久 BLOCKED。
+            //      2. **诊断缺失**：有提供方但主版本不满足时，原因退化成"无插件提供能力"，
+            //         而运维据此会去找一个根本不缺的插件。
+            //    两者都是"候选集 ≠ 全部事实"造成的，故事实必须显式喂给规划器。
+            val startedProviders = registry.snapshot().associate {
+                it.capability.name to ExternalProvider(it.pluginId, it.capability)
+            }
+
+            val plan = DependencyPlanner.plan(nodes, startedProviders)
             var progressed = false
 
             // 先按拓扑序尝试启动可行的。
@@ -831,6 +843,22 @@ class PluginLoader(
 
     /** 记录一个 DISABLED 的坏 jar（探查阶段就失败，连 PluginRecord 都还没建）。 */
     private fun recordDisabled(id: String, jarPath: Path, reason: String): Rejected {
+        // ⚠️⚠️ 【绝不用一个 DISABLED 记录覆盖另一个路径上的在册记录】
+        //    records 的键是插件 id，而"两个不同 jar 声称同一个 id"是本方法最危险的调用点：
+        //    后一个 jar 被拒是**正确**的，但把它写进 records[id] 会把**正在跑的那个插件**
+        //    从在册表里抹掉——症状是它既查不到（status 变成新 jar 的 DISABLED）
+        //    也停不掉、卸不掉（没有任何路径再能到达它），其 ClassLoader 与线程随之永久泄漏。
+        //    故这里的判据是"路径不同即拒绝写入"，被拒的 jar 只体现在返回值里
+        //    （调用方/WatchService 会把它记进 observedActions，运维仍能看到原因）。
+        val incumbent = records[id]
+        if (incumbent != null && incumbent.jarPath != jarPath) {
+            return rejected(
+                id,
+                "$reason（注意：在册记录未被改动——插件 $id 仍由 " +
+                    "${incumbent.jarPath.fileName} 提供，当前状态 ${incumbent.state}）",
+            )
+        }
+
         val rec = PluginRecord(id = id, jarPath = jarPath)
         rec.state = PluginState.DISABLED
         rec.reason = reason
