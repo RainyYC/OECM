@@ -20,7 +20,6 @@ package com.nmlite.southbound.transport.netconf
 import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.channel.ChannelSubsystem
 import org.apache.sshd.client.channel.ClientChannel
-import org.apache.sshd.client.keyverifier.AcceptAllServerKeyVerifier
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -40,13 +39,14 @@ internal fun interface NetconfChannelFactory {
 /**
  * MINA SSHD 实现：SSH 建连 → 口令认证 → 打开 `netconf` subsystem 通道。
  *
- * ⚠️⚠️ 【已知缺口：不校验主机密钥】
- *    这里用 [AcceptAllServerKeyVerifier]，即**不校验**设备公钥 → 理论上可被中间人。
- *    之所以这样定，是因为冻结的 [NetconfConnectConfig] 里**没有**known_hosts/指纹字段，
- *    本层无从校验；而"先连上"是 P3 打通真实路径的前提。
- *    真正要闭掉它，需要给 config 加一个"期望指纹/known_hosts 路径"（**改冻结签名，
- *    需 lead 批准**）。在此之前，防线只有 §9.2（最小权限账号）与 §9.7（纳管白名单）——
- *    这两条都拦不住中间人，故本缺口**必须**在集成时上报，不能当成已解决。
+ * ⚠️⚠️ 【对端身份校验：默认 fail-closed】
+ *    主机密钥由 [HostKeyPolicy] 决定怎么校验（默认 `KnownHosts(~/.ssh/known_hosts)`，
+ *    即**默认会校验**）。这条防线是必须的：§9.2（最小权限账号）限制的是认证后能做什么、
+ *    §9.7（纳管白名单）限制的是连哪些地址，**都拦不住中间人**——
+ *    而中间人拿到的是我们主动递过去的口令。
+ *
+ *    ⚠️ 校验失败时抛 [NetconfHostKeyException]（而不是笼统的"连接失败"）：
+ *       它的正确处置是**停下核对**，与"超时重试""口令错了"完全不同。
  *
  * ⚠️ 每次 [open] 都新建一个 [SshClient]（也就是一个新的后台线程组）。
  *    不用共享单例的理由：共享客户端在 stop() 时会连带杀掉别人的会话，
@@ -54,11 +54,15 @@ internal fun interface NetconfChannelFactory {
  */
 internal class SshNetconfChannelFactory(
     private val config: NetconfConnectConfig,
+    /** 告警出口：逃生口（[HostKeyPolicy.InsecureAcceptAnyHostKey]）启用时必须告警。测试可注入断言。 */
+    private val warn: (String) -> Unit = HostKeyVerifiers.defaultWarn,
 ) : NetconfChannelFactory {
 
     override fun open(): NetconfChannel {
         val client = SshClient.setUpDefaultClient()
-        client.serverKeyVerifier = AcceptAllServerKeyVerifier.INSTANCE
+        // 按配置的策略校验对端公钥；拒绝的现场留在 verifier 里，由下面的 catch 转成专门异常。
+        val hostKeyVerifier = HostKeyVerifiers.create(config.hostKeyPolicy, config.host, config.port, warn)
+        client.serverKeyVerifier = hostKeyVerifier
         try {
             client.start()
         } catch (t: Throwable) {
@@ -82,6 +86,20 @@ internal class SshNetconfChannelFactory(
             return SshNetconfChannel(client, session, channel)
         } catch (t: Throwable) {
             runCatching { client.stop() }
+            // ⚠️ 先看是不是主机密钥被拒：MINA 把所有握手失败都包成笼统异常，
+            //    不看现场就会把"身份可疑"误报成"连不上"，让人去重试一个可能是劫持者的对端。
+            hostKeyVerifier.rejection()?.let { r ->
+                throw NetconfHostKeyException(
+                    host = r.host,
+                    port = r.port,
+                    fingerprint = r.fingerprint,
+                    reason = r.reason,
+                    knownHostsLine = r.knownHostsLine,
+                    trustStore = r.trustStore,
+                    policyDescription = r.policyDescription,
+                    cause = t,
+                )
+            }
             // ⚠️ 凭据经 config.toString() 已被遮蔽（见 NetconfConnectConfig），
             //    此处也不得把 password 拼进任何消息。
             throw NetconfConnectException(

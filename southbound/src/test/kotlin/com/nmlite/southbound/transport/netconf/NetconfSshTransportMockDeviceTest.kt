@@ -36,6 +36,14 @@ class NetconfSshTransportMockDeviceTest {
   <component><name>PORT-1-1-1</name><power>-60.0</power></component>
 </components>"""
 
+    /**
+     * 本文件测的是 framing / 报文形态，**不是**主机密钥校验（那有专门的文件）。
+     *
+     * ⚠️ 必须**显式**给出策略：t12 之后默认是严格的 known_hosts（fail-closed），
+     *    不加这一行的话这里会全部因为"未登记的主机"而失败——而那是**期望行为**。
+     *    这里用逃生口是因为 mock 每次启动都生成新的主机密钥、且它只在回环地址上跑；
+     *    即便如此也刻意写明它不安全，避免被当成范例抄到生产代码里。
+     */
     private fun transportFor(dev: com.nmlite.mockdevice.MockDeviceHandle) = NetconfSshTransport(
         NetconfConnectConfig(
             host = dev.host,
@@ -44,6 +52,8 @@ class NetconfSshTransportMockDeviceTest {
             password = dev.password,
             connectTimeoutMillis = 5_000,
             idleTimeoutMillis = 5_000,
+            // ⚠️ 不安全，仅测试：不校验对端身份（详见 HostKeyVerificationMockDeviceTest）
+            hostKeyPolicy = HostKeyPolicy.InsecureAcceptAnyHostKey,
         ),
     )
 
