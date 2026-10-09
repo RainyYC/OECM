@@ -116,7 +116,7 @@
 |---|---|---|---|
 | 1 | 单板配置/逻辑板 ×6板型 / **10 个组件实例** | `components` / state/description（+config/name 存在） | == 板型码（§1.2 表） |
 | 2 | 单板工作状态 ×6板型 / **10 个组件实例** | `components` / state/oper-status | == oc-platform-types:ACTIVE |
-| 3 | TKP1OM256 输入光功率 | `components` / optical-port/state/input-power/instant（dBm） | 空闲业务口272个==-60.0；SR1/SR2+MONT/MONR(1-1) 共 4 个 !=-60.0；**ST1-4 无 input 叶、1-11 板 MONT/MONR 无光数据 → 本项 SKIPPED_ROLE**；交叉口按上述分类处理 |
+| 3 | TKP1OM256 输入光功率 | `components` / optical-port/state/input-power/instant（dBm） | 空闲业务口272个==-60.0；**1-1 板的 `SR1`/`SR2`/`MONT`/`MONR` 共 4 个** !=-60.0（其中 SR1/SR2 为 2 个、`PORT-1-1-MONT`/`MONR` 为 2 个）；**ST1-4 无 input 叶、1-11 板 `PORT-1-11-MONT`/`MONR` 无光数据 → 本项 SKIPPED_ROLE**；交叉口按上述分类处理 |
 | 4 | TKP1OM256 输出光功率 | `components` / optical-port/state/output-power/instant | 空闲**业务口**（272）全部==-60.0；**ST1-4 归检查项 6，不在本项范围**；MONT/MONR 跳过；交叉口按上述分类处理 |
 | 5 | TKP1OMC 激光器开关 | `components` / **transceiver**（ns=`http://openconfig.net/yang/platform/transceiver`）/state/laser-bias-current/instant（**mA，不归一化**） | ST1-4 全部>0（=LASER open；=0=close） |
 | 6 | TKP1OMC 输出光功率 | `components` / optical-port/state/output-power/instant（ST1-4，dBm） | 全部!=-60.0；MONT/MONR 纯接收跳过 |
@@ -562,9 +562,12 @@ P0 定稿（本文）→ P1 南向 + 解析器（含单位归一化）+ fixtures
 
 | # | 未验证项 | 级别 | 需要什么 |
 |---|---|---|---|
-| **C5** | **交换机（`huawei-ifm`/`huawei-lldp`/`huawei-system`）是否纳入核心的会话仲裁** —— 决定 §7 的 `queryPortStatus` / `queryLldpNeighbors` / `getSysName` 的**接口归属**（独立能力接口 vs 驱动实现） | [待验] | 先定"交换机是否走核心会话"。**此项 P2 就会先撞到 §6.2 红线，不必等到 P5**。※ 本行只记问题、不预设方案，避免现在冻结签名 |
+| **C5** | **交换机（`huawei-ifm`/`huawei-lldp`/`huawei-system`）是否纳入核心的会话仲裁** —— 决定 §7 的 `queryPortStatus` / `queryLldpNeighbors` / `getSysName` 的**接口归属**（独立能力接口 vs 驱动实现） | [待验] | **分两段定：P2 定红线，P3 定签名。** P2 只会撞到「插件不得自建会话」（§6.2），**不会撞到签名**；签名可留到 P3 前置（发现算法属 P5，但接口形态应先定）。※ 本行只记问题、不预设方案，避免现在冻结签名 |
 
 > ⚠️ 此项决定 §7 三个交换机侧方法（`queryPortStatus` / `queryLldpNeighbors` / `getSysName`）的**接口归属**：独立能力接口（如 `SwitchService`），还是由发现插件自带的驱动实现。**关键在于"自带驱动"是否意味着自建 SSH 连接** —— 若是，则直接违反 §6.2 红线，§9 的单会话/串行化/写审计同时失效。**本行只记问题、不预设方案**，避免现在冻结签名。
+
+> **两种回答都指向同一结论**（V2.2 补，来自实现侧的分析）：① 若"自带驱动"= 自建 SSH → **违反 §6.2**；② 若"自带驱动"= 仅声明 SPI、会话仍由核心开 → **必须有新接口**。故**无论内网怎么答，结论都是"要新接口且不许自建会话"**，差别只在签名挂能力接口还是 `SouthboundProvider` 实现上。**
+> → 实现侧倾向：**独立能力接口（`SwitchService`）**，理由同 §6.2 对 `CrossService` 的裁决（面向交换机而非 OXC，塞进 `CrossService` 会重蹈"通用接口硬绑单一业务域"）。
 
 ### 11.5 需要设计实验（非"跑条命令"）的两项
 
@@ -639,8 +642,11 @@ P0 定稿（本文）→ P1 南向 + 解析器（含单位归一化）+ fixtures
 data class Component(
     val name: String,                  // 必, key. 如 "PORT-1-1-256" / "OCS-1-1"
     val description: String?,          // 板卡:必 / 端口:选 —— state/description = 板型码（如 "P1OM256"）；端口类组件可能为空，故类型可空
-    val type: ComponentType?,          // 必, state/type; 取值见 §1.2（oc-platform-types:*）
-    val operStatus: OperStatus?,       // 必, state/oper-status; 已知仅 ACTIVE，全集见 §11 B2
+    // ⚠️ V2.2 订正：端口类组件【不含】state/type、state/description、state/oper-status
+    //    （§4.1 真机样本 PORT-1-1-1 三者皆无），故一律标注「板卡:必 / 端口:选」而非「必」。
+    //    后果提示：端口组件的 type 将为 null；端到端摘要里显示为未知属【预期】，不是解析缺陷。
+    val type: ComponentType?,          // 板卡:必 / 端口:选 —— state/type; 取值见 §1.2（oc-platform-types:*）
+    val operStatus: OperStatus?,       // 板卡:必 / 端口:选 —— state/oper-status; 已知仅 ACTIVE，全集见 §11 B2
     val adminState: AdminState?,       // 选, state/admin-state (ENABLED/DISABLED)
     val hardwareVersion: String?,      // 选
     val softwareVersion: String?,      // 选
@@ -825,6 +831,9 @@ enum class CheckStatus { PASS, FAIL, SKIPPED_IDLE_CROSS, SKIPPED_ROLE, PENDING_C
 
 ### 14.3 完整配置
 
+> ⚠️ **本节代码块受自动化校验约束**：实现侧已就本节的 YAML 编写文档自合规测试（读 `goal-V2.2.md` 本节、按 §14.1/§14.4 规则校验，含 `SR`/`MON`/`MGMT` 防回归）。**修改本节示例前请先确认该测试仍通过** —— 历史上本节出现过"示例违反本节规则"的问题（`[SR, MON]` 违反闭集校验与 scope 校验）。
+> ※ 测试读取的是**本文件**，故本节改动会触发重跑（已声明为 Gradle 测试输入）。
+
 ```yaml
 version: 1
 defaults:
@@ -958,7 +967,9 @@ checks:
    ⚠️ 注意是 `SR1`/`SR2` 而**不是 `SR`**，是 `MONT`/`MONR` 而**不是 `MON`**。**闭集外角色名、或某条 role 规则在所有端口上零命中 → 必须报配置错误，不得静默通过。**
    → 这条专门堵住"角色名写错导致整组端口不被检查、而报告全绿"的静默失效（曾出现 `[SR, MON]`：`MON` 在 §1.3 中不存在）。
 5. **`where` 与 `role_overrides` 的 scope 一致性校验**：override 的角色集必须被外层 `where` 覆盖；否则该 override 永不触发 → 报错。此前 `subject` 限定 `[BUSINESS]` 而 override 写 `[SR, MON]`，两层 scope 互斥、override 是死配置。
-6. **`subject` 粒度校验**：检查项 1/2 必须为 `board`（产出 10 条），其余按 §14.2 表校验；条数异常（如板卡数 != 10）必须报错而非静默。
+6. **`subject` 粒度校验**：检查项 1/2 必须为 `board`，其余按 §14.2 表校验；条数异常必须报错而非静默。
+   - **「10」的来源公式（V2.2 补）**：不是硬编码常量，而是 **按 §1.2 的组件实例计数** —— `TKP1OM256`×1 + `TKP1OMC`×1 + `TKP1CTU`×2（槽位 71,72）+ `tkp1fanr`×2（94,95）+ `tkp1fan`×2（96,97）+ `tkp1pah`×2（110,113） = **10 个实例**。
+   - ⚠️ §1.2 表是 **6 行（6 个板型）**，实例数才是 10。**校验应比对"选出的组件实例数"，不要按表行数（6）校验**；实现上宜由 `where` 选出的实际组件集计数，而非写死 10。
 7. 每条配置变更落审计。
 
 > **V2.2 修订记录**（相对上一版 schema）：
