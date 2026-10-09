@@ -85,17 +85,38 @@ object CredentialStore {
      *
      * 约定环境变量名：
      *   `NMLITE_DEVICE_<HOST>_USERNAME` / `NMLITE_DEVICE_<HOST>_PASSWORD`
-     * 其中 `<HOST>` 是 host 字符串中的 `.` 与 `:` 替换为 `_`、转大写。
+     * 其中 `<HOST>` 是 host 字符串中的 `.`、`:`、`-` 替换为 `_`、并转大写。
+     *
+     * ⚠️⚠️ 【这是本模块自拟的临时约定，尚未获得文档/运维确认 —— 不要当成"标准做法"】
+     *
+     * 依据核查（2026-10，接手者复核）：
+     *   - `goal-V2.2.md` §9.2 只说"经环境变量或凭据库注入"，**没有规定命名**；
+     *     全文检索 `NMLITE_` 零命中（该串只出现在本文件的注释里）。
+     *   - 除本文件与测试外，**全仓没有任何调用点**（P3 之前不会接真实会话）。
+     *   - 故它既不是文档要求，也没有被任何实现依赖。保留 / 改名 / 改形态
+     *     现在的成本都接近 0 —— 但 P3 一接上真实部署就会变成有成本。
+     *     **决策点：在 P3 接入真实会话前由运维/文档侧定稿。**
+     *
+     * ⚠️ 已知限制（非单射）：`.`/`:`/`-` 全部映射为 `_`，因此
+     *    `10.1.0.1`、`10-1-0-1`、`10:1:0:1` 会**撞同一个键**。
+     *    后果不是"读不到凭据"，而是**读到另一台设备的凭据**——
+     *    拿着设备 A 的口令去连设备 B。这比"读不到"更坏（它会真的去尝试）。
+     *    下划线替换只能保证"运维好写"，不保证"一对一"。
+     *    若采纳本约定，运维侧应只对 IP 字面地址使用它（IP 不含 `-`/`:`），
+     *    或在命名规则里为特殊字符规定可逆转义。
      *
      * ⚠️ 为什么用拼名约定而不是一个 JSON：
      *    - JSON 凭据文件 = 又一份落盘的配置，违背 §9.2 的"不落配置文件"
      *    - 拼名约定让"凭据在环境里"这件事在 `env | grep` 上一目了然
-     *    - 缺点：host 含特殊字符时命名会撞，本模块用简单替换 + 调用方自行确保唯一
      *
-     * @return 注入成功则返回该凭据；环境变量缺失则返回 null（不报错——
-     *         "该设备没配凭据"是合法状态，白名单与发现流程会处理）。
+     * ⚠️ [env] 参数只是为了**可测**（`System.getenv` 在进程内不可注入）：
+     *    生产代码不要传它。默认值即真实环境变量。
+     *
+     * @return 注入成功则返回该凭据；环境变量缺失（或只配了一半）则返回 null
+     *         —— 不报错也不降级为"空口令"："该设备没配凭据"是合法状态，
+     *         白名单与发现流程会处理它。
      */
-    fun fromEnvironment(host: String): DeviceCredential? {
+    fun fromEnvironment(host: String, env: (String) -> String? = System::getenv): DeviceCredential? {
         val key = envKey(host)
         val user = env(key + "_USERNAME") ?: return null
         val pass = env(key + "_PASSWORD") ?: return null
@@ -140,10 +161,14 @@ object CredentialStore {
         Redactor.unregisterAll()
     }
 
+    /**
+     * 环境变量键的派生（见 [fromEnvironment] 的"已知限制"：本映射**不是单射**）。
+     *
+     * 保持 private：命名约定若要改，改动点必须只有一处。
+     * 测试通过 [fromEnvironment] 的 [env] 注入来钉住它，而不是绕过对象状态直接调它。
+     */
     private fun envKey(host: String): String =
         "NMLITE_DEVICE_" + host.uppercase().replace('.', '_').replace(':', '_').replace('-', '_')
-
-    private fun env(name: String): String? = System.getenv(name)
 }
 
 /**
