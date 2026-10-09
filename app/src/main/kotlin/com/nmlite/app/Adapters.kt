@@ -10,14 +10,17 @@
  *
  *   plugin-loader  ──需要──▶ SessionProvider（它的接口，实现在 app）
  *   session        ──需要──▶ WriteAuditSink（它的接口，实现在 app）
- *   session        ──需要──▶ NetconfSession（它的接口，实现在 app）
- *   southbound     ──提供──▶ NetconfTransport（真实传输层）
+ *   southbound     ──提供──▶ NetconfTransport（真实传输层，由 app 按凭据与信任锚建出来）
+ *                            → 交给 **session 模块自己的** NetconfSession 适配器（t14 归位）
  *
- * ⚠️ 【这些适配器是"接缝缺口"的清单，不是设计偏好】
- *    理想情况下 session 模块自己应当有 "NetconfTransport → NetconfSession" 与
- *    "SessionProvider" 的适配；它们不在那里的原因见每条注释。
- *    本模块把它们写在这里并**上报 lead**，而不是去改别人模块（写范围纪律）。
- *    一旦 session 侧补上，这里应当退化成一行转发。
+ * ⚠️ 【这份清单在缩短，而不是变长——这是判断归位是否正确的标志】
+ *    原先把三类适配都放在装配层的理由各不相同，逐条复核后：
+ *      · "NetconfTransport → NetconfSession" ——**理由不成立**（session 已依赖 southbound），
+ *        已归位到 `com.nmlite.session.TransportNetconfSession`：适配器与它的端口
+ *        （NetconfSession 接口）现在同处一个模块，第二个消费 session 的地方不必再抄一遍；
+ *      · "SessionProvider"（缺 pluginId）与 "WriteAuditSink" —— 仍需要装配层转接，
+ *        原因见各自的 KDoc（属真正的跨模块接缝：兄弟模块不得互相依赖）。
+ *    ⚠️ 归位**不改变依赖方向**：没有新增任何模块依赖边。
  * ============================================================================
  */
 package com.nmlite.app
@@ -32,63 +35,17 @@ import com.nmlite.plugin.Reply
 import com.nmlite.plugin.Rpc
 import com.nmlite.plugin.loader.SessionProvider
 import com.nmlite.session.ManagedSessionFactory
+import com.nmlite.session.TransportNetconfSession
 import com.nmlite.session.NetconfSession
 import com.nmlite.session.SessionFactory
 import com.nmlite.session.WriteAuditRecord
 import com.nmlite.session.WriteAuditSink
 import com.nmlite.session.WriteSubject
 import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.transport.NetconfTransport
 import com.nmlite.southbound.transport.netconf.HostKeyPolicy
 import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
 import com.nmlite.southbound.transport.netconf.NetconfSshTransport
 import java.time.Clock
-import java.time.Instant
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
-
-/**
- * 把 [NetconfTransport] 适配成会话层的 [NetconfSession]。
- *
- * ⚠️ 接缝缺口 #1：session 模块只有 [NetconfSession] 接口，**没有任何实现**
- *    （真实 SSH 属 P3 的 southbound/transport 成员）。装配层必须提供它，
- *    否则会话仲裁器无法建链。这是"接线"而不是业务，故放在 app。
- *
- * ⚠️ [sessionId] 的取值：审计（§9.1）的 who 需要它，且必须**能区分"这条 RPC 走了哪个连接"**。
- *    故用"进程内自增序号 + 设备"而不是设备地址本身——同一台设备重连后是新会话，
- *    审计要能看出这一点（否则"长会话复用掩盖发起方"的问题会以另一种形式回来）。
- */
-internal class TransportNetconfSession(
-    override val device: DeviceRef,
-    private val transport: NetconfTransport,
-    private val clock: Clock = Clock.systemUTC(),
-    sessionId: String = "sess-" + SEQ.incrementAndGet() + "@" + device.opaqueId,
-) : NetconfSession {
-
-    private val closed = AtomicBoolean(false)
-
-    override val sessionId: String = sessionId
-
-    override val openedAt: Instant = Instant.now(clock)
-
-    override var lastUsedAt: Instant = openedAt
-
-    override val isOpen: Boolean get() = !closed.get()
-
-    override suspend fun rpc(request: Rpc): Reply {
-        val reply = transport.rpc(request)
-        lastUsedAt = Instant.now(clock)
-        return reply
-    }
-
-    override fun close() {
-        if (closed.compareAndSet(false, true)) transport.close()
-    }
-
-    companion object {
-        private val SEQ = AtomicLong(0)
-    }
-}
 
 /**
  * 默认的 [SessionFactory]：从**环境变量/凭据库**取凭据后建真实 SSH 连接。
@@ -159,6 +116,7 @@ internal class CredentialSessionFactory(
                 hostKeyPolicy = policy,
             ),
         )
+        // 会话适配器归位在 session 模块（t14）；app 这一半只负责凭据与对端信任锚（§9.2 / §9.7）——那两件事只有装配层知道。
         return TransportNetconfSession(device, transport, clock)
     }
 }
