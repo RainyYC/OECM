@@ -32,9 +32,12 @@ import com.nmlite.plugin.Capability
 import com.nmlite.plugin.CoreContext
 import com.nmlite.plugin.CrossService
 import com.nmlite.plugin.ManagedExecutor
+import com.nmlite.plugin.ManagedSession
+import com.nmlite.plugin.ManagedWatchService
 import com.nmlite.plugin.Plugin
 import com.nmlite.plugin.PluginConfig
 import com.nmlite.plugin.PluginDescriptor
+import com.nmlite.southbound.model.DeviceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -811,6 +814,17 @@ private class DummyCoreContext(private val plugin: Plugin) : CoreContext {
 
     override fun newExecutor(name: String): ManagedExecutor =
         error("自检不使用受管资源——验证受管资源回收是 loader 测试的范围，见 FAKE-PLUGINS.md")
+
+    // ⚠️ 下面两个是【集成时补的】，不在本分支最初编写时存在：
+    //    CoreContext 的 newWatchService / acquireSession 是在另一条提交线
+    //    （plugin-api 补齐 §6.3 三类受管资源）上加的，而本分支分叉较早，
+    //    当时 CoreContext 只有 newExecutor。合并后才暴露为编译错误。
+    //    自检不需要这两类资源，故与 newExecutor 同样直接 error。
+    override fun newWatchService(name: String): ManagedWatchService =
+        error("自检不使用受管 WatchService——同 newExecutor")
+
+    override suspend fun acquireSession(dev: DeviceRef, purpose: String): ManagedSession =
+        error("自检不访问设备——会话的建立、复用与串行化由核心 session 模块负责")
 
     override fun <T : Any> capabilities(capability: Class<T>): T? = null
 
