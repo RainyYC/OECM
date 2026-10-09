@@ -71,3 +71,29 @@ tasks.withType<Test>().configureEach {
         .withPropertyName("fakePlugins")
         .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
 }
+
+// ============================================================================
+// 与 loaderTest（p2-loader 分支的互补夹具）的关系 —— 结论与依据见 HANDOFF §9
+//
+// 决定：**保持两套 source set，不合并**（理由见 HANDOFF §9.2）。
+//   - `src/test/`（本分支，task-7）：14 个预置假插件 jar 的 catalog + 载体自检，
+//     刻意【不】依赖 plugin-loader 的实现，故也【不】做 associateWith(main)。
+//   - `src/loaderTest/`（p2-loader 分支，task-4）：就地编译、专测加载器不变量的
+//     夹具，需要 `associateWith(main)` 才看得见 main 里的 internal（资源回收断言）。
+//
+// ⚠️ 两套 source set 带来一个副作用：`./gradlew build` 默认只跑 `test`，
+//    合并后 loaderTest 若不进 check，「构建绿」就覆盖不到加载器那 40 条——
+//    这正是 loader HANDOFF §2.1/§6.2 自己标注的证据缺口（它也说"统一入口只需一行"）。
+//
+//    故这里在【loaderTest 任务存在时】把它挂进 check：
+//      - 本分支（尚无常量）→ findByName 返回 null，这三行是惰性的，不改变任何行为；
+//      - 合并后 → 一条 `./gradlew :plugin-loader:check` 同时覆盖两套夹具，
+//        "构建绿≠全绿"这个缺口自动关闭。
+//    若 loader 侧认为它仍应保持"显式跑"（其原意是避免两方失败互相混淆），
+//    删掉下面的 tasks.named("check") 块即可，两套夹具的共存不受影响。
+//    ⚠️ 用 findByName 而不是直接 dependsOn("loaderTest")：后者会在未合并时
+//       让整个模块的构建因"未知任务"而失败，这正是必须避免的。
+// ============================================================================
+tasks.named("check") {
+    tasks.findByName("loaderTest")?.let { dependsOn(it) }
+}

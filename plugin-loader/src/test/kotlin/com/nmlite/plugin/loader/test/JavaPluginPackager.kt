@@ -234,7 +234,14 @@ object JavaPluginPackager {
         val base = locateSourceRoot()
         val out = outputDir()
         val stubClasses = compileStubs(base, out)
-        val p = buildOne(base, out, name, buildTag, stubClasses)
+        // ⚠️⚠️ 变体必须写到【自己的】工作目录，绝不能复用 out/<name>/。
+        //    这里曾出过 bug（HANDOFF 4.1 根因 B）：variantOf 与 buildAll 抢同一个
+        //    out/<name>/<name>.jar，于是 variantOf 把 catalog 里那个 jar 【原地覆盖】，
+        //    两个 buildTag 读出来是同一个值——reload 断言区分不了新旧版本，
+        //    失败信息还表现成"v2 vs v2"这种自相矛盾的形态。
+        //    目录里带上 buildTag 才能做到"同一个插件的多个版本共存"，
+        //    这也是变体可以反复产出的前提（buildOne 会先删空工作目录）。
+        val p = buildOne(base, out, name, buildTag, stubClasses, variantWorkDir(buildTag, name))
         require(!p.isBroken) { "$name 是刻意坏的插件，不能作为 reload 的素材" }
         return p.jar
     }
@@ -272,16 +279,35 @@ object JavaPluginPackager {
 
     // ── 内部 ─────────────────────────────────────────────────────────────────
 
+    /**
+     * 变体的工作目录（相对 [outputDir]）。
+     *
+     * 形如 `_variants/<sanitized-buildTag>/<name>`，于是：
+     *   - 与 `buildAll` 的 `out/<name>/` 彻底分开，不会互相覆盖；
+     *   - 同一插件的不同 buildTag 各自独立，可同时存在（reload 要同时拿到新旧两个 jar）；
+     *   - buildTag 可能由调用方任意给（含路径分隔符等），故先转义成安全字符，
+     *     避免一个手滑的 tag 把产物写到 `out/` 之外。
+     */
+    private fun variantWorkDir(buildTag: String, name: String): String {
+        val safeTag = buildTag.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return "_variants/$safeTag/$name"
+    }
+
+    /**
+     * @param outSubdir 产物工作目录（相对 `out`）。默认 `name`（即 `out/<name>/`）；
+     *   `variantOf` 会传入 `_variants/...`，避免与 catalog 抢同一个路径。
+     */
     private fun buildOne(
         base: Path,
         out: Path,
         name: String,
         buildTag: String,
         stubClasses: Path,
+        outSubdir: String = name,
     ): BuiltPlugin {
         val srcDir = base.resolve(name)
         val kind = brokenKindOf(name)
-        val work = out.resolve(name)
+        val work = out.resolve(outSubdir)
         work.toFile().deleteRecursively()
         val classesDir = work.resolve("classes")
         Files.createDirectories(classesDir)

@@ -722,6 +722,46 @@ class SelfCheckTest {
                 "reload 测试将无法区分「加载了新 jar」与「旧 jar 被重新实例化」",
         )
     }
+
+    @Test
+    @Order(7)
+    @DisplayName("★ variantOf 不覆盖 catalog 的 jar（根因 B 的回归防线）")
+    fun variantOfDoesNotOverwriteCatalogJar() {
+        // ⚠️ 与上一条不是同一件事，故必须分开断言：
+        //    上一条只断言「两个 tag 不同」。若将来有人把 variantOf 改回写进 out/<name>/，
+        //    上一条也会红——但它红在「读到的是同一个文件」这个间接现象上，归因要绕一圈。
+        //    这里直接钉【文件身份】：catalog 的 jar 必须逐字节不变，
+        //    且同一插件的多个 buildTag 变体必须能同时存在
+        //    （reload 场景要求新旧两个 jar 同时在手，而不是"后一个覆盖前一个"）。
+        val catalogJar = catalog["fake-simple"].jar
+        val before = Files.readAllBytes(catalogJar)
+
+        val v2 = JavaPluginPackager.variantOf("fake-simple", "v2-overwrite-guard")
+        val v3 = JavaPluginPackager.variantOf("fake-simple", "v3-overwrite-guard")
+
+        assertTrue(Files.exists(v2) && Files.exists(v3), "变体 jar 未产出：$v2 / $v3")
+        assertTrue(
+            before.contentEquals(Files.readAllBytes(catalogJar)),
+            "variantOf 原地覆盖了 catalog 的 jar（$catalogJar）——" +
+                "reload 断言会拿到被覆盖的 jar，以「新旧版本一样」的形态失败（HANDOFF 4.1 根因 B）",
+        )
+        assertTrue(v2 != catalogJar && v3 != catalogJar, "变体必须是独立文件，不能指向 catalog 的 jar")
+        assertTrue(v2 != v3, "两个 buildTag 的变体必须是不同文件：$v2")
+        assertFalse(
+            Files.readAllBytes(v2).contentEquals(Files.readAllBytes(v3)),
+            "两个变体的字节码相同——只改文件名不足以让 reload 区分新旧 jar",
+        )
+
+        // 变体 jar 里读回来的 tag 必须是它自己那一个（证明内容真的被重新编译，
+        // 而不是同一个已编译产物被拷来拷去）。
+        assertEquals(
+            JavaPluginPackager.DEFAULT_BUILD_TAG,
+            invokeString(loadFromJar(catalogJar).plugins.single(), "fakeBuildTag"),
+            "catalog 的 jar 竟然不是默认构建标记——它被 variantOf 污染了",
+        )
+        assertEquals("v2-overwrite-guard", invokeString(loadFromJar(v2).plugins.single(), "fakeBuildTag"))
+        assertEquals("v3-overwrite-guard", invokeString(loadFromJar(v3).plugins.single(), "fakeBuildTag"))
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
