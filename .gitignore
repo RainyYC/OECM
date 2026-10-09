@@ -32,3 +32,8 @@ build/
 
 # --- git worktree（成员独立工作树，见 README）---
 .worktrees/
+
+# 交流频道与同步产物（不入交付物）
+DOC-EXCHANGE.md
+goal-V2.2.*.bak
+SYNC-NOTES*.md
