@@ -89,7 +89,8 @@ class PluginEvidenceTest {
         val pluginsDir = tmp.resolve("plugins")
         Files.createDirectories(pluginsDir)
         val config = AppConfigLoader.load(
-            propertiesText = "nmlite.plugins.dir=$pluginsDir\nnmlite.audit.path=${tmp.resolve("audit.jsonl")}",
+            propertiesText = "nmlite.plugins.dir=${pluginsDir.asPropsValue()}\n" +
+                    "nmlite.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}",
         )
         val runtime = AppRuntime.assemble(
             config,

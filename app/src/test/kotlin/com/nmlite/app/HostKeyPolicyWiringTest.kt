@@ -102,7 +102,7 @@ class HostKeyPolicyWiringTest {
         val fp = assertInstanceOf(HostKeyPolicy.Fingerprints::class.java, fingerprints.hostKeyPolicyOrNull())
         assertEquals(setOf("SHA256:aaa", "SHA256:bbb"), fp.allowed)
 
-        val tofu = AppConfigLoader.load(propertiesText = "${ConfigKeys.HOSTKEY_TOFU}=${tmp.resolve("tofu")}")
+        val tofu = AppConfigLoader.load(propertiesText = "${ConfigKeys.HOSTKEY_TOFU}=${tmp.resolve("tofu").asPropsValue()}")
         assertInstanceOf(HostKeyPolicy.TrustOnFirstUse::class.java, tofu.hostKeyPolicyOrNull())
 
         // 未配置 ⇒ null：调用方据此**拒绝建连**，不得把 null 当成"不校验"

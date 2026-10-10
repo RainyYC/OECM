@@ -5,6 +5,7 @@ import com.nmlite.host.whitelist.AdmissionRequest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -143,5 +144,51 @@ class AppConfigTest {
     fun `未知键被忽略`() {
         val c = load("future.key=1\nanother.unknown=x")
         assertEquals(Path.of("plugins"), c.pluginsDir)
+    }
+
+    // ========================================================================
+    // ⚠️⚠️ Windows 上真实踩到的坑：properties 的【反斜杠转义】
+    //
+    // java.util.Properties.load 把 `\` 当转义引导符。运维在 app.properties 里写
+    // 一个 Windows 路径，值会被改坏，而**没有任何错误**——症状是"插件 0 个"。
+    // 故这里把"值里含控制字符"当配置错误直接拒绝。
+    //
+    // 下面故意用【真实的】Windows 路径字面量，而不是"造一个控制字符"——
+    // 前者才是运维会写的东西，也才证明这道防线拦的是真问题。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★ Windows 反斜杠路径被转义吃坏 ⇒ 拒绝而非静默用错值（\\n 变真换行）")
+    fun `反斜杠路径被转义吃坏时拒绝`() {
+        // 运维写的：nmlite.plugins.dir=C:\nmlite\plugins
+        // Properties 解析出：C:<LF>mliteplugins  —— 值里混进了一个真换行
+        val e = assertThrows(ConfigException::class.java) {
+            load("nmlite.plugins.dir=C:\\nmlite\\plugins")
+        }
+        assertTrue(e.message!!.contains("控制字符"), "原因要说清是控制字符：${e.message}")
+        assertTrue(e.message!!.contains("正斜杠"), "要给可执行的出路（正斜杠）：${e.message}")
+    }
+
+    @Test
+    @DisplayName("★ 反斜杠路径被转义吃坏 ⇒ 拒绝（\\t 变真制表符）")
+    fun `反斜杠路径被转义吃坏时拒绝_制表符`() {
+        assertThrows(ConfigException::class.java) {
+            load("nmlite.plugins.dir=C:\\temp\\x")
+        }
+    }
+
+    @Test
+    @DisplayName("正斜杠路径照常可用（这就是给 Windows 运维的建议，必须真的能走通）")
+    fun `正斜杠路径可用`() {
+        val c = load("nmlite.plugins.dir=C:/nmlite/plugins")
+        assertEquals(Path.of("C:/nmlite/plugins"), c.pluginsDir)
+    }
+
+    @Test
+    @DisplayName("转义后的反斜杠也照常可用（properties 的正当写法，不该被误杀）")
+    fun `转义反斜杠可用`() {
+        // properties 里写 C:\\nmlite\\plugins（双反斜杠）→ 解析出 C:\nmlite\plugins
+        val c = load("nmlite.plugins.dir=C:\\\\nmlite\\\\plugins")
+        assertEquals("C:\\nmlite\\plugins", c.pluginsDir.toString())
     }
 }

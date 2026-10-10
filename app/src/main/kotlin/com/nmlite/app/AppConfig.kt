@@ -248,6 +248,36 @@ object AppConfigLoader {
         }
         if (sources.isEmpty()) sources += "默认值"
 
+        // ---- ⚠️ 反斜杠转义陷阱（Windows）：值里出现控制字符 ⇒ 路径已被 Properties 吃坏 ----
+        //
+        // java.util.Properties.load 把 `\` 当【转义引导符】。以下全部是实测结果：
+        //     C:\nmlite\plugins  →  C:<LF>mliteplugins   （\n 是已知转义）
+        //     C:\temp\x          →  C:<TAB>empx          （\t 是已知转义）
+        //     C:\Users\rainy     →  C:Users<CR>ainy      （\r 是已知转义）
+        //     C:\data\x          →  C:datax              （未知转义 ⇒ 反斜杠被【静默丢掉】）
+        //
+        // 症状极隐蔽：运维在 app.properties 里写 Windows 路径 → 值被改坏 →
+        // 插件目录找不到 → 报"0 个插件"而**没有任何错误**。
+        //
+        // 故把"值里含控制字符"直接当配置错误拒绝 —— 本应用没有任何一个配置值
+        // 需要控制字符，所以这是个安全的不变量。
+        //
+        // ⚠️ 它只能抓住前三种（含已知转义的）。第四种（未知转义、纯丢反斜杠）
+        //    无法与"运维真的就想要 C:datax"区分 —— 那条只能靠文档与"用正斜杠"的建议兜。
+        val controlCharKeys = props.stringPropertyNames().filter { k ->
+            props.getProperty(k)?.any { it.code < 0x20 } == true
+        }
+        if (controlCharKeys.isNotEmpty()) {
+            throw ConfigException(
+                "配置值里出现控制字符：$controlCharKeys —— 最可能是 Windows 路径的反斜杠" +
+                    "被 properties 转义吃掉了。properties 格式里 `\\` 是转义引导符：" +
+                    "`\\n`/`\\t`/`\\r` 会变成真正的控制字符，未知转义（如 `\\U`、`\\p`）" +
+                    "则静默丢掉反斜杠。两条出路：" +
+                    "① 路径写【正斜杠】（Windows 同样接受）：`C:/nmlite/plugins`；" +
+                    "② 改用环境变量（不做转义处理）：`NMLITE_PLUGINS_DIR=C:\\nmlite\\plugins`。",
+            )
+        }
+
         // ---- §9.2：凭据不得出现在配置文件里 ----
         val offenders = props.keys.map { it.toString() }.filter { CREDENTIAL_KEY.containsMatchIn(it) }
         if (offenders.isNotEmpty()) {

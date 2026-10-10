@@ -152,7 +152,7 @@ class DemoMockDeviceTest {
     fun `依赖缺失时的兜底分支`() = runBlocking {
         val lines = ArrayList<String>()
         val tmp = java.nio.file.Files.createTempDirectory("nmlite-demo-exit")
-        val config = AppConfigLoader.load(propertiesText = "nmlite.plugins.dir=$tmp")
+        val config = AppConfigLoader.load(propertiesText = "nmlite.plugins.dir=${tmp.asPropsValue()}")
         val runtime = AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, discoverPlugins = false))
         try {
             // ★ mock 设备起不来：说清"§2 未跑"，并指出 §1 证据不受影响
