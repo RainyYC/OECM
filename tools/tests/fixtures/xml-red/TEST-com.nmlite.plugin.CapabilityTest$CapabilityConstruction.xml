@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="Capability 构造与解析" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-10-10T13:35:18.063Z" hostname="rainy-aosc" time="0.028">
+  <properties/>
+  <testcase name="toString is name at version()" classname="com.nmlite.plugin.CapabilityTest$CapabilityConstruction" time="0.018"/>
+  <testcase name="parseOrNull 拒绝无 @ 或空段" classname="com.nmlite.plugin.CapabilityTest$CapabilityConstruction" time="0.002"/>
+  <testcase name="rejects blank name and malformed version()" classname="com.nmlite.plugin.CapabilityTest$CapabilityConstruction" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
