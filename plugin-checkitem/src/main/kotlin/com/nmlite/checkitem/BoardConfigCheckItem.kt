@@ -333,6 +333,21 @@ object BoardConfigJudge {
  */
 class BoardConfigCheckItem : BaseCheckItemPlugin() {
 
+    /**
+     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
+     *
+     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
+     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
+     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
+     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
+     */
+    override val configKeys: Set<String> = setOf(
+        "board_expectations", // 组件名 → 期望板型码（判据值的唯一来源，§14.3 检查项 1）
+        "expected_component_count", // §14.4-6 的实例数校验（按选出的实例集比，不是硬编码 10）
+        "require_config_name", // 要求 config/name 子判据（§2 的契约缺口，见该检查项 KDoc）
+        "missing_data_policy", // 叶缺失时的处置策略（也可由 defaults 提供）
+    )
+
     override val spec: CheckItemPluginSpec get() = BoardConfigSpec.PLUGIN
 
     override fun evaluate(ctx: CheckContext): List<CheckResult> =

@@ -342,6 +342,20 @@ object BoardStatusJudge {
  */
 class BoardStatusCheckItem : BaseCheckItemPlugin() {
 
+    /**
+     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
+     *
+     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
+     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
+     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
+     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
+     */
+    override val configKeys: Set<String> = setOf(
+        "board_components", // 参与检查的板卡组件名单（判据来源）
+        "expected_component_count", // 实例数校验（§14.4-6）
+        "missing_data_policy", // 叶缺失时的处置策略
+    )
+
     override val spec: CheckItemPluginSpec get() = BoardStatusSpec.PLUGIN
 
     override fun evaluate(ctx: CheckContext): List<CheckResult> =

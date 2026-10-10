@@ -55,6 +55,20 @@ import java.time.Duration
  */
 class InputPowerCheckItem : CheckItem {
 
+    /**
+     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
+     *
+     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
+     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
+     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
+     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
+     */
+    override val configKeys: Set<String> = setOf(
+        "role_rules", // 端口 → 角色的判定规则（§15 红线 5，缺了本项拒绝运行；R11 待裁决）
+        "not_applicable_ports", // 设计上就没有 input 叶的口（1-11 板 MONT/MONR，落 SKIPPED_ROLE）
+        "missing_data_policy", // 叶缺失时的处置策略
+    )
+
     override val id: String = CheckItemSpec.CHECK_ID
 
     override val descriptor: PluginDescriptor = CheckItemSpec.DESCRIPTOR

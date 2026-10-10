@@ -157,8 +157,16 @@ internal fun runItem(
 ): List<CheckResult> {
     item.onLoad(ctx)
     item.onStart()
+    // ⚠️ 用**记录视图**跑：跑完断言"实际读到的键 ⊆ 声明的键"（见 ConfigKeyRecorder.kt）。
+    //    每个既有用例都因此成为 configKeys 契约的守卫：漏声明会在这里立刻变红，
+    //    而不是等到宿主把合法配置报成"不认识"或放过一个笔误。
+    val view = RecordingCheckConfigView(config)
     return kotlinx.coroutines.runBlocking {
-        item.run(FakeCheckContext(snapshot, config)).results
+        try {
+            item.run(FakeCheckContext(snapshot, view)).results
+        } finally {
+            assertDeclaresEveryAccessedKey(item, view)
+        }
     }
 }
 
