@@ -36,6 +36,7 @@ package com.nmlite.host.config
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlList
 import com.charleskorn.kaml.YamlMap
+import com.charleskorn.kaml.YamlNull
 import com.charleskorn.kaml.YamlNode
 import com.charleskorn.kaml.YamlScalar
 import com.nmlite.plugin.CheckConfigView
@@ -338,6 +339,13 @@ object ChecksConfigYaml {
         errors: MutableList<ValidationError>,
     ): String? = when (node) {
         null -> null
+        // ⚠️⚠️ kaml 把 YAML 的 `key: null` / `key:` 表示成**独立的 YamlNull 节点**，
+        //    而不是内容为 "null" 的 YamlScalar。把前者当"类型错"会误伤**合法配置**：
+        //    §14.3 的检查项 1 就是 `rule: { kind: equals, value: null }`
+        //    （期望值由板型码表按槽位提供）—— 这条曾经被本解析器判成"必须是标量"而拒掉，
+        //    是"文档里的真实样例"这条端到端测试抓出来的。
+        //    显式 null 在**原始节点**里仍与"键不存在"可区分（见 ConfigValue）。
+        is YamlNull -> null
         is YamlScalar -> node.content
         else -> {
             errors += ValidationError(id, field, "$field 必须是标量，实际是 ${node::class.simpleName}")
