@@ -28,10 +28,12 @@ import com.nmlite.southbound.model.OperStatus
 import com.nmlite.southbound.model.OpticalPort
 import com.nmlite.southbound.model.OpticalPower
 import com.nmlite.southbound.model.PortLinkState
+import com.nmlite.southbound.model.RemoteSwitchPort
 import com.nmlite.southbound.model.SentryConfig
 import com.nmlite.southbound.model.SentryDirection
 import com.nmlite.southbound.model.SentryState
 import com.nmlite.southbound.model.Threshold
+import com.nmlite.southbound.model.TopologyEntry
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.xml.sax.SAXException
@@ -132,7 +134,147 @@ class NetconfXmlParserImpl : NetconfXmlParser {
     }
 
     // ========================================================================
-    // 3. 告警解析
+    // 3. 拓扑解析（huawei-dc-oxc-topology）
+    // ========================================================================
+
+    /**
+     * 解析 `topologies` 响应。
+     *
+     * ⚠️ 为什么必须按命名空间定位：`topology` / `switch-port` 这类名字在其它根下也可能
+     *    出现（running 顶层有 4 根），按 local name 匹配会**误取而不报错**——
+     *    那类错误在判据上表现为"拓扑看着有、其实取的是别的东西"。
+     *
+     * ⚠️ 存在性语义（与 links/alarms 同一口径）：
+     *    - `topologies` 容器不存在 → 返回空表（**不是异常**）：本叶不可用由上层处置，
+     *      解析层的职责只是如实反映"响应里没有它"；
+     *    - 容器存在但没有条目 → 空表。
+     *    两者都由取数层（engine）负责"取不到就拒绝产出快照"——
+     *    解析层在这里抛异常会让"设备确实没有拓扑"变成整份响应作废，那是两回事。
+     */
+    override fun parseTopologies(xml: String): ParseOutcome<List<TopologyEntry>> {
+        val data = parseEnvelope(xml)
+        val missing = MissingTracker()
+
+        val topologiesEl = data.childElements()
+            .firstOrNull { it.matches(Q(NS_HW_DC_OXC_TOPOLOGY, "topologies")) }
+            ?: return ParseOutcome(emptyList(), missing.toSet())
+
+        val entries = ArrayList<TopologyEntry>()
+        var keyless = 0
+        for (topoEl in topologiesEl.children(Q(NS_HW_DC_OXC_TOPOLOGY, "topology"))) {
+            // ⚠️ oxc-port 是 list key，也是 missing 记录的 componentName 来源，故先取。
+            val oxcPort = topoEl.childText(Q(NS_HW_DC_OXC_TOPOLOGY, "oxc-port"))
+            if (oxcPort.isNullOrBlank()) {
+                // 没有 list key 的条目无法被任何检查项定位（既不能进快照，也无法记缺失：
+                // MissingPathKey 拒绝空白组件名）。跳过并计数，不抛——
+                // 一条畸形条目不该让整份响应作废（契约约束 3）。
+                keyless++
+                continue
+            }
+
+            val key = oxcPort.trim()
+            val remote = parseSwitchPort(topoEl, key, missing)
+            entries += TopologyEntry(oxcPort = key, remote = remote)
+        }
+
+        // 有条目但全部没有 list key = 响应结构与 §3 模型不符，属结构性错误 → 抛。
+        // （部分缺失则容忍：好过整份响应作废。与 components 的无 name 条目同一口径。）
+        if (keyless > 0 && entries.isEmpty()) {
+            throw ParseException("topologies 下共 $keyless 个 topology 条目，但均无 oxc-port（list key 缺失）")
+        }
+
+        return ParseOutcome(entries, missing.toSet())
+    }
+
+    /**
+     * 解析远端交换机端口（`switch-port` / grouping remote-info）。
+     *
+     * ⚠️⚠️ 本方法**不把零值当信息**：现场"远端未填"表现为**字段存在但值为零/空**
+     *    （`ne-ip = 0:0:0:0:0:0:0:0`、`sn-id` 空、`pod/frame/slot/subcard/port` 全 0）。
+     *    若照单收下，检查层会拿到一个"指向 0 号框 0 号槽 0 号口"的**看似真实**的远端对象，
+     *    而"未填"与"真的连到 0 号口"在处置上完全相反。
+     *    故这里把原始取值交给 [RemoteSwitchPort.ofRaw] 统一判定：全零/空 ⇒ `null`。
+     *
+     * ⚠️ 与 missingPaths 的分工：**叶缺席**才记 missing（含整个 switch-port 容器缺席），
+     *    叶存在但值为零/空**不**记 —— 它不是"未返回"，而是设备明确返回了零值。
+     *    两者都导致 `remote == null`，但据此可分辨，供检查层写更精确的 detail。
+     */
+    private fun parseSwitchPort(
+        topoEl: Element,
+        oxcPort: String,
+        missing: MissingTracker,
+    ): RemoteSwitchPort? {
+        val switchEl = topoEl.child(Q(NS_HW_DC_OXC_TOPOLOGY, "switch-port"))
+        if (switchEl == null) {
+            recordSwitchPortAbsent(oxcPort, missing)
+            return null
+        }
+
+        /**
+         * 字符串叶。
+         *
+         * ⚠️ 用 [Element.has] 区分两种"拿不到值"，它们的诊断意义不同：
+         *    · 节点**不存在**  → 记缺失（"该叶本次未返回"）；
+         *    · 节点存在但**文本为空**（`<sn-id/>`）→ **不**记缺失：空串是 `type string` 的合法取值，
+         *      而且现场真机就是这么写的（`sn-id` 空）。把它记成"未返回"会让
+         *      "设备明确返回了空值"与"设备没返这个叶"混为一谈。
+         *    两者在模型层都落成"该字段无信息"（[RemoteSwitchPort.of]），所以判据不受影响，
+         *    但排查时能分清。
+         */
+        fun stringLeaf(name: String, path: String): String? {
+            val q = Q(NS_HW_DC_OXC_TOPOLOGY, name)
+            if (!switchEl.has(q)) {
+                missing.record(oxcPort, path)
+                return null
+            }
+            return switchEl.childText(q)
+        }
+
+        /**
+         * 整数叶（uint16）。
+         *
+         * ⚠️ 节点不存在、或文本为空、或文本不是数字 —— **都**记缺失（契约约束 3 的口径：
+         *    未识别值走 missingPaths，不抛异常）。理由与字符串叶不同：uint16 的**空值/非数字
+         *    都不是合法取值**，我们没有类型去表达它，只能如实说"这个叶本次不可用"。
+         * ⛔ 注意"值是 `0`"**不**记缺失 —— 0 是设备明确给出的值，只是按 YANG 的
+         *    `default "0"` 语义表示"未指定"；那份判定归 [RemoteSwitchPort.of]。
+         */
+        fun uintLeaf(name: String, path: String): Int? {
+            val q = Q(NS_HW_DC_OXC_TOPOLOGY, name)
+            if (!switchEl.has(q)) {
+                missing.record(oxcPort, path)
+                return null
+            }
+            val v = switchEl.childText(q)?.toIntOrNull()
+            if (v == null) missing.record(oxcPort, path)
+            return v
+        }
+
+        return RemoteSwitchPort.of(
+            snId = stringLeaf("sn-id", LeafPaths.TOPOLOGY_REMOTE_SN_ID),
+            neIp = stringLeaf("ne-ip", LeafPaths.TOPOLOGY_REMOTE_NE_IP),
+            podId = uintLeaf("pod-id", LeafPaths.TOPOLOGY_REMOTE_POD_ID),
+            frameId = uintLeaf("frame-id", LeafPaths.TOPOLOGY_REMOTE_FRAME_ID),
+            slotId = uintLeaf("slot-id", LeafPaths.TOPOLOGY_REMOTE_SLOT_ID),
+            subcardId = uintLeaf("subcard-id", LeafPaths.TOPOLOGY_REMOTE_SUBCARD_ID),
+            portId = uintLeaf("port-id", LeafPaths.TOPOLOGY_REMOTE_PORT_ID),
+        )
+    }
+
+    /** 整个 switch-port 容器缺席：其下全部被建模的叶都记缺失。 */
+    private fun recordSwitchPortAbsent(oxcPort: String, missing: MissingTracker) {
+        missing.record(oxcPort, LeafPaths.TOPOLOGY_SWITCH_PORT)
+        missing.record(oxcPort, LeafPaths.TOPOLOGY_REMOTE_SN_ID)
+        missing.record(oxcPort, LeafPaths.TOPOLOGY_REMOTE_NE_IP)
+        missing.record(oxcPort, LeafPaths.TOPOLOGY_REMOTE_POD_ID)
+        missing.record(oxcPort, LeafPaths.TOPOLOGY_REMOTE_FRAME_ID)
+        missing.record(oxcPort, LeafPaths.TOPOLOGY_REMOTE_SLOT_ID)
+        missing.record(oxcPort, LeafPaths.TOPOLOGY_REMOTE_SUBCARD_ID)
+        missing.record(oxcPort, LeafPaths.TOPOLOGY_REMOTE_PORT_ID)
+    }
+
+    // ========================================================================
+    // 4. 告警解析
     // ========================================================================
 
     override fun parseAlarms(xml: String): ParseOutcome<List<Alarm>> {

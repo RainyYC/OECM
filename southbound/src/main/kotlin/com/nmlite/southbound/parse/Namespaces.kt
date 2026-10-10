@@ -40,7 +40,7 @@ internal const val NS_HW_DC_OXC_INTERFACE = "urn:huawei:params:xml:ns:yang:dc-ox
 /** huawei-dc-oxc-cross —— links / link / 交叉 state 叶。 */
 internal const val NS_HW_DC_OXC_CROSS = "urn:huawei:params:xml:ns:yang:oxc-cross"
 
-/** huawei-dc-oxc-topology —— topologies（本阶段不解析，仅登记以免误用）。 */
+/** huawei-dc-oxc-topology —— topologies/topology（OXC 端口 ↔ 远端 NE 映射，第 4 个数据源）。 */
 internal const val NS_HW_DC_OXC_TOPOLOGY = "urn:huawei:params:xml:ns:yang:oxc-topology"
 
 /** huawei-dc-oxc-types —— 仅定义 typedef，不出现在 wire 上。 */

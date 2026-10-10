@@ -113,6 +113,29 @@ internal object LeafPaths {
     const val LINK_DST_SRC_REL_ATTEN = "links/link/dst-src-relative-atten"
 
     // ========================================================================
+    // 拓扑（huawei-dc-oxc-topology 的 topologies/topology/...）
+    // ⚠️ 键的 componentName 用 list key = oxc-port（与 links 用 src-port 同一惯例）。
+    // ========================================================================
+
+    /** list key：oxc-port（leafref 到组件名；**不透明字符串**，不 parse 槽位语义）。 */
+    const val TOPOLOGY_OXC_PORT = "topologies/topology/oxc-port"
+
+    /** switch-port 容器本身（远端信息）。现场形态是"存在但全零"，缺席也归"远端未填"。 */
+    const val TOPOLOGY_SWITCH_PORT = "topologies/topology/switch-port"
+
+    // --- 远端信息 7 叶（YANG grouping remote-info）---
+    // ⚠️ 这里记的是"叶本次未返回"，与"叶存在但值为零"是两件事：
+    //    两者都导致 remote == null，但只有前者会进 missingPaths，据此可分辨
+    //    "设备没返这个叶"与"设备返了零值/空串"。
+    const val TOPOLOGY_REMOTE_SN_ID = "topologies/topology/switch-port/sn-id"
+    const val TOPOLOGY_REMOTE_NE_IP = "topologies/topology/switch-port/ne-ip"
+    const val TOPOLOGY_REMOTE_POD_ID = "topologies/topology/switch-port/pod-id"
+    const val TOPOLOGY_REMOTE_FRAME_ID = "topologies/topology/switch-port/frame-id"
+    const val TOPOLOGY_REMOTE_SLOT_ID = "topologies/topology/switch-port/slot-id"
+    const val TOPOLOGY_REMOTE_SUBCARD_ID = "topologies/topology/switch-port/subcard-id"
+    const val TOPOLOGY_REMOTE_PORT_ID = "topologies/topology/switch-port/port-id"
+
+    // ========================================================================
     // 告警（system/alarms/alarm/...）
     // ========================================================================
 
