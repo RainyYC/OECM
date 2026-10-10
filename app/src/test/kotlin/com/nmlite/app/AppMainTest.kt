@@ -131,4 +131,61 @@ class AppMainTest {
         assertTrue(text.contains(ConfigKeys.HOSTKEY_KNOWN_HOSTS), "要指出真机路径该配哪个键：$text")
         assertTrue(text.contains("§1 插件热插拔证据"), "§1 证据不依赖设备，任何情况下都该打印：$text")
     }
+
+    @Test
+    @DisplayName("★ 插件运维命令的**参数错误**：退出 2 + 用法打到 stderr（缺 jar / 缺 id）")
+    fun `插件运维命令参数错误退出码`() {
+        for (args in listOf(
+            arrayOf("plugins", "install"),
+            arrayOf("plugins", "unload"),
+            arrayOf("plugins", "reload"),
+            arrayOf("plugins", "install", "/x.jar", "extra"),
+        )) {
+            val out = ArrayList<String>()
+            val err = ArrayList<String>()
+            assertEquals(
+                AppMain.EXIT_CONFIG_ERROR,
+                AppMain.run(args, env(), out::add, err::add),
+                "参数 $args 应当退 2",
+            )
+            assertTrue(err.any { it.contains("参数错误") }, err.toString())
+            assertTrue(err.any { it.contains("用法") }, "参数错时必须把用法打出来：$err")
+            assertEquals(0, out.size, "参数错不得往 stdout 写东西：$out")
+        }
+    }
+
+    @Test
+    @DisplayName("★ 插件运维命令走真装配：install 退 0 且已启动、unload 未知 id 退 2 且只写 stderr、unload 成功退 0")
+    fun `插件运维命令端到端`() {
+        val tmpPlugins = tmp.resolve("plugins-op")
+        java.nio.file.Files.createDirectories(tmpPlugins)
+        val e = env() + mapOf("NMLITE_PLUGINS_DIR" to tmpPlugins.toString())
+        val jar = TestPluginJars.build(tmp, "cli-stub.jar", id = "cli-stub")
+
+        val out1 = ArrayList<String>()
+        val err1 = ArrayList<String>()
+        assertEquals(0, AppMain.run(arrayOf("plugins", "install", jar.toString()), e, out1::add, err1::add), err1.toString())
+        assertTrue(out1.any { it.contains("成功") && it.contains("cli-stub") && it.contains("STARTED") }, out1.toString())
+
+        // 失败必须走 stderr（脚本常用 >/dev/null 只留错误；混在 stdout 会被静默丢掉）
+        val out2 = ArrayList<String>()
+        val err2 = ArrayList<String>()
+        assertEquals(2, AppMain.run(arrayOf("plugins", "unload", "no-such-id"), e, out2::add, err2::add))
+        assertTrue(err2.any { it.contains("没有这个目标") }, err2.toString())
+        assertEquals(0, out2.size, out2.toString())
+
+        // ★ 第三步刻意走**插件目录**这条路：每次 AppMain.run 都是一次新的装配（一次性进程），
+        //   上一步 install 的状态**不会**留在下一步里（这正是本命令"作用域"要说明的事，
+        //   也由这条断言在端到端层面钉住）。故把 jar 放进插件目录，让新进程在装配时装载它。
+        java.nio.file.Files.copy(jar, tmpPlugins.resolve(jar.fileName), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        val out3 = ArrayList<String>()
+        val err3 = ArrayList<String>()
+        assertEquals(0, AppMain.run(arrayOf("plugins", "unload", "cli-stub"), e, out3::add, err3::add), err3.toString())
+        assertTrue(out3.any { it.contains("已卸载") }, out3.toString())
+
+        // 并且：卸载只影响本进程 —— 新起一次进程，插件又被目录监听装载回来了（状态不跨进程）
+        val out4 = ArrayList<String>()
+        assertEquals(0, AppMain.run(arrayOf("plugins", "list"), e, out4::add, { _ -> }))
+        assertTrue(out4.any { it.contains("STARTED") && it.contains("cli-stub") }, out4.toString())
+    }
 }

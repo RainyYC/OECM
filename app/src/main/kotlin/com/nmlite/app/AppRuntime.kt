@@ -110,8 +110,17 @@ class AppRuntime internal constructor(
     val startedPluginIds: List<String> =
         loader.statuses().filter { it.state == PluginState.STARTED }.map { it.id }.sorted()
 
-    /** `plugins list` 的文本渲染（格式见 [PluginListRenderer]）。 */
-    fun renderPlugins(): String = PluginListRenderer.render(loader.statuses(), config.pluginsDir)
+    /**
+     * `plugins list` 的文本渲染（格式见 [PluginListRenderer]）。
+     *
+     * ⚠️ 展示的是**加载器在册的那个 jar 路径**（`loader.jarOf`）。
+     *    今天它等于运维投进来的原件路径；等"加载副本"改造落地后，
+     *    加载路径与原件路径会分开 —— 那时必须改造**原件路径**这一个字段
+     *    （"这个插件是从哪来的"才是运维要的答案，副本路径是实现细节）。
+     *    见 [PluginListRenderer.render] 的注释与已上报的接缝缺口。
+     */
+    fun renderPlugins(): String =
+        PluginListRenderer.render(loader.statuses(), config.pluginsDir, jarOf = loader::jarOf)
 
     /** 能力注册表快照的文本（`plugins list` 的第二段）。 */
     fun renderCapabilities(): String = PluginListRenderer.renderCapabilities(
@@ -292,8 +301,20 @@ object PluginListRenderer {
      *
      * ⚠️ BLOCKED / DISABLED **必须**带原因：这两种状态运维一定要知道"为什么"
      *    （等依赖 vs 要人工修）。只打一个状态名等于让人去翻日志。
+     *
+     * ⚠️ [jarOf] 给出"这个插件是从哪个 jar 来的"。Windows 上运维换版本时，
+     *    第一个问题就是"现在跑的是哪个文件"——而这在"加载副本"改造后会与直觉不符
+     *    （目录里看到的可能是原件，进程里跑的是副本）。
+     *    故这里显式声明：展示的应当是**原件路径**（"从哪来"），不是加载副本。
+     *    ⚠️ 接缝缺口（已上报 lead，未改 plugin-loader）：当前加载器只暴露 `jarOf(id)`，
+     *    且"加载副本"改造尚未落地，故它此刻就是原件路径；改造落地后需要加载器
+     *    额外暴露原件路径，否则本列会退化成实现细节。
      */
-    fun render(statuses: List<PluginStatus>, pluginsDir: java.nio.file.Path): String {
+    fun render(
+        statuses: List<PluginStatus>,
+        pluginsDir: java.nio.file.Path,
+        jarOf: (String) -> java.nio.file.Path? = { null },
+    ): String {
         val sorted = statuses.sortedBy { it.id }
         val counts = sorted.groupingBy { it.state }.eachCount()
         val header = buildString {
@@ -309,15 +330,17 @@ object PluginListRenderer {
                 " 后重新运行，或等目录监听自动装载）"
         }
         val rows = sorted.map { s ->
-            listOf(s.state.name, s.id, s.reason ?: "-")
+            // 来源 jar：取不到就显示 "-"（不是空串：空列会让列对齐看不出来）
+            listOf(s.state.name, s.id, s.reason ?: "-", jarOf(s.id)?.toString() ?: "-")
         }
         val w0 = maxOf(5, rows.maxOf { it[0].length })
         val w1 = maxOf(2, rows.maxOf { it[1].length })
+        val w2 = maxOf(6, rows.maxOf { it[2].length })
         val lines = ArrayList<String>()
         lines += header
-        lines += pad("STATE", w0) + "  " + pad("ID", w1) + "  REASON"
+        lines += pad("STATE", w0) + "  " + pad("ID", w1) + "  " + pad("REASON", w2) + "  JAR"
         for (r in rows) {
-            lines += pad(r[0], w0) + "  " + pad(r[1], w1) + "  " + r[2]
+            lines += pad(r[0], w0) + "  " + pad(r[1], w1) + "  " + pad(r[2], w2) + "  " + r[3]
         }
         return lines.joinToString("\n")
     }

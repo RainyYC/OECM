@@ -26,6 +26,13 @@ NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=memory \
 NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=memory \
   ./gradlew --offline :app:run --args="plugins list"
 
+# 3b) 插件运维三条命令（**Windows 上换版本的正解**：先卸再装，不必去覆盖被占用的文件）
+JAR=../plugin-checkitem/build/libs/nmlite-plugin-checkitem-0.1.0-P1.jar
+NMLITE_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="plugins install $JAR"
+NMLITE_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="plugins unload plugin-checkitem"
+NMLITE_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="plugins reload plugin-checkitem $JAR"
+#    重载不给 jar ⇒ 重读原路径：plugins reload plugin-checkitem
+
 # 4) 看生效配置（含"待设备侧确认"的会话项；凭据永不打印）
 NMLITE_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="config show"
 
@@ -51,12 +58,41 @@ NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=$PWD/.run/audit.jsonl \
 
 ### 退出码（接口，别改语义）
 
-| 码 | 含义 |
+| 码 | 含义 | 下一步动作 |
+|---|---|---|
+| 0 | 正常（含 `help`） | 无需动作 |
+| 1 | 装配失败（启动异常） | 看日志/配置 |
+| 2 | 参数错 / 配置错（含 `plugins unload <不存在的 id>`、jar 不存在或不是 `.jar`） | **改命令行** |
+| 3 | `demo` 的依赖尚未落地（mock-device / 真实传输层是 `TODO()` 接缝时的兜底） | 等接缝落地 |
+| 4 | **插件操作被拒**：`Blocked`（有活着的依赖方，输出里列出是谁）或 `Rejected`（坏 jar / id 冲突，等不会好） | **改系统状态**：先卸依赖方 / 去修 jar |
+
+⚠️ 2 与 4 的分界是刻意保留的：脚本据此能区分"重试到条件具备"（4；卸掉依赖方后重试有意义）与"改完再说"（2）。
+`plugins install` 若装载登记成功但因缺依赖无法启动，也算 **4**（"装上了但没跑起来"对运维不是成功）。
+
+### ⚠️ 这三条命令的**作用域**（务必先读）
+
+它们作用于**本进程的加载器**。而 `:app:run --args="plugins install X"` 是**一次性进程**：
+装完、报告、退出，插件状态随之消失——**正在服务的那台进程并没有被打到**
+（两个进程之间目前没有任何通道）。所以真实的运维路径分两种：
+
+| 目标 | 做法 |
 |---|---|
-| 0 | 正常（含 `help`） |
-| 1 | 装配失败（启动异常） |
-| 2 | 参数错 / 配置错（要改命令或配置，不是改代码） |
-| 3 | `demo` 的依赖尚未落地（mock-device / 真实传输层是 `TODO()` 接缝） |
+| 让**运行中的服务**生效 | 把 jar 放进 `nmlite.plugins.dir`（服务的目录监听会装载它）。这也是 Windows 上换版本唯一可行的做法：**新的用一个新文件名放进去**，不必覆盖那个被占用的旧文件；卸载同理——等"加载副本"改造落地后原文件可删，删了即卸载 |
+| **本进程内**生效（控制台 / CI 诊断 / 未来接进程内命令通道） | 直接敲这三条命令 |
+
+已上报 lead：要让命令对运行中的服务生效，需要一个设计决策（进程内命令通道，
+或让 install 同时把 jar 落盘到插件目录）。app 模块不擅自选。
+
+### 插件运维命令的输出
+
+三条命令都按**结局**分别说话（不压成一句"成功/失败"）：
+
+| 结局 | 输出要点 | 退出码 |
+|---|---|---|
+| `Ok` | 插件 id、最终状态、是否已推到稳态 | 0（`unload` 期望终态是"已卸载"，同样 0） |
+| `Blocked` | 原因 + **列出阻塞它的依赖方**（区分"活着的阻塞方"与"仅作提示的未启动依赖方"）+ 下一步 | 4 |
+| `Rejected` | 原因（id 冲突 / 坏 jar）+ 在册插件状态未变（继续服务） | 4 |
+| `NotFound` | 明确说"没有这个目标" + **列出当前在册 id** 便于对照 | 2 |
 
 ## 配置
 

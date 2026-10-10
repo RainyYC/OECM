@@ -18,8 +18,28 @@ import java.nio.file.Path
 /** 启动层支持的命令。刻意保持最小集合（不做 Web、不做交互式 shell）。 */
 sealed interface Command {
 
-    /** `plugins list` —— 列出已发现/已装载插件与状态（含 BLOCKED/DISABLED 的原因）。 */
+    /** `plugins list` —— 列出已发现/已装载插件与状态（含 BLOCKED/DISABLED 的原因与来源 jar）。 */
     data object PluginsList : Command
+
+    /**
+     * `plugins install <jar>` —— 装载一个插件 jar。
+     *
+     * ⚠️ 存在的理由（Windows 运维）：正在运行的插件 jar 会被占用（JarFile 不带
+     *    FILE_SHARE_DELETE），"拷进目录"这条路在 Windows 上可能根本走不通；
+     *    而且它没有回执。这条命令给出明确的结果与退出码。
+     */
+    data class PluginsInstall(val jar: Path) : Command
+
+    /** `plugins unload <id>` —— 卸载（§6.3 时序在加载器内完成）。 */
+    data class PluginsUnload(val id: String) : Command
+
+    /**
+     * `plugins reload <id> [<新 jar>]` —— 重载；不传新 jar 则由加载器重读原路径。
+     *
+     * 这是"Windows 上换插件版本"的正解：先卸（关 ClassLoader）再指向新 jar 装载，
+     * 而不是在进程外去覆盖一个被占用的文件。
+     */
+    data class PluginsReload(val id: String, val jar: Path? = null) : Command
 
     /** `demo` —— 无设备端到端：进程内起 mock 设备，用真实传输层跑到报告。 */
     data object Demo : Command
@@ -62,10 +82,21 @@ object Cli {
 
         命令：
           serve [--wait-millis=N]   装配后常驻：监听 plugins/，等待退出信号（默认命令）
-          plugins list              列出已发现/已装载插件及其状态与原因
+          plugins list              列出已发现/已装载插件（状态/原因/来源 jar）与能力注册表
+          plugins install <jar>     装载一个插件 jar
+          plugins unload <id>       卸载插件（onStop → 回收受管资源 → onUnload → 关 ClassLoader）
+          plugins reload <id> [jar] 重载插件；不给 jar 则重读原路径
           demo                      无设备端到端：进程内 mock 设备 + 真实传输层 → 报告
           config show               打印生效配置（凭据永不打印，§9.2）
           help                      本用法
+
+        退出码：
+          0  成功
+          1  装配失败（启动期异常）
+          2  参数或配置错（缺参数、jar 不存在/不是 .jar、插件 id 打错）
+          3  demo 的依赖未落地（mock-device / 传输层仍是 TODO 体时的兜底）
+          4  插件操作被拒：Blocked（有活着的依赖方，先去卸它）或 Rejected（坏 jar / id 冲突，需人工修）
+              ⇒ 4 与 2 的区别是「该改系统状态」还是「该改命令行」
 
         全局选项：
           --config=<文件>           配置文件路径（键值形式，见 app/src/README.md）
@@ -124,13 +155,7 @@ object Cli {
                 if (unknown != null) return Invocation.Invalid("serve 不认识参数：$unknown")
                 Command.Serve(wait)
             }
-            "plugins" -> {
-                if (rest.drop(1).firstOrNull() != "list") {
-                    return Invocation.Invalid("plugins 只支持子命令 list（原样收到：${rest.drop(1)}）")
-                }
-                if (rest.size > 2) return Invocation.Invalid("plugins list 不接受多余参数：${rest.drop(2)}")
-                Command.PluginsList
-            }
+            "plugins" -> parsePlugins(rest.drop(1)) ?: return Invocation.Invalid(pluginsUsageError(rest.drop(1)))
             "demo" -> {
                 val extra = rest.drop(1)
                 if (extra.isNotEmpty()) return Invocation.Invalid("demo 不接受参数：$extra")
@@ -145,5 +170,32 @@ object Cli {
             else -> return Invocation.Invalid("未知命令：${rest.first()}")
         }
         return Invocation.Run(command, configPath)
+    }
+
+    /** `plugins` 的子命令解析。返回 null 表示参数不合法（调用方给具体提示 + 用法）。 */
+    private fun parsePlugins(args: List<String>): Command? = when (args.firstOrNull()) {
+        "list" -> if (args.size == 1) Command.PluginsList else null
+        "install" -> if (args.size == 2) Command.PluginsInstall(Path.of(args[1])) else null
+        "unload" -> if (args.size == 2) {
+            args[1].takeIf { it.isNotBlank() }?.let { Command.PluginsUnload(it) }
+        } else {
+            null
+        }
+        "reload" -> when (args.size) {
+            2 -> Command.PluginsReload(args[1])
+            3 -> Command.PluginsReload(args[1], Path.of(args[2]))
+            else -> null
+        }
+        else -> null
+    }
+
+    /** 参数不合法时给出**具体**的提示，而不是笼统一句"用法错误"。 */
+    private fun pluginsUsageError(args: List<String>): String = when (args.firstOrNull()) {
+        null -> "plugins 需要子命令：list / install <jar> / unload <id> / reload <id> [<jar>]"
+        "list" -> "plugins list 不接受多余参数：${args.drop(1)}"
+        "install" -> "plugins install 需要一个 jar 路径（原样收到：${args.drop(1)}）"
+        "unload" -> "plugins unload 需要一个插件 id（原样收到：${args.drop(1)}）"
+        "reload" -> "plugins reload 需要一个插件 id，可选一个新 jar（原样收到：${args.drop(1)}）"
+        else -> "未知的 plugins 子命令：${args.first()}（支持 list / install / unload / reload）"
     }
 }

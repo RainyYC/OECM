@@ -81,7 +81,8 @@ object AppMain {
                 out(renderConfig(config))
                 EXIT_OK
             }
-            is Command.PluginsList, is Command.Demo, is Command.Serve ->
+            is Command.PluginsList, is Command.PluginsInstall, is Command.PluginsUnload,
+            is Command.PluginsReload, is Command.Demo, is Command.Serve ->
                 withRuntime(config, env, err) { runtime ->
                     when (val cmd = inv.command) {
                         is Command.PluginsList -> {
@@ -90,6 +91,13 @@ object AppMain {
                             out(runtime.renderCapabilities())
                             EXIT_OK
                         }
+                        // ⚠️ 三条运维命令：用既有的 install/unload/reload（不新造 API）。
+                        //    输出与退出码由 PluginsOps 统一渲染/映射（见那里的注释：
+                        //    被拒=4「改系统状态」，找不到=2「改命令行」）。
+                        is Command.PluginsInstall -> report(PluginsOps.install(runtime.loader, cmd.jar), out, err)
+                        is Command.PluginsUnload -> report(PluginsOps.unload(runtime.loader, cmd.id), out, err)
+                        is Command.PluginsReload ->
+                            report(PluginsOps.reload(runtime.loader, cmd.id, cmd.jar), out, err)
                         is Command.Demo -> {
                             out(runtime.renderPlugins())
                             out("")
@@ -129,9 +137,25 @@ object AppMain {
                         }
                         is Command.Help -> EXIT_OK
                         is Command.ConfigShow -> EXIT_OK
+                        is Command.PluginsInstall, is Command.PluginsUnload, is Command.PluginsReload -> EXIT_OK
                     }
                 }
         }
+    }
+
+    /**
+     * 打印一次插件运维操作的结果：成功走 stdout，失败走 stderr（并返回对应退出码）。
+     *
+     * ⚠️ 失败走 stderr 而不是 stdout：运维脚本常用 `>/dev/null` 只留错误；
+     *    把"操作被拒"打在 stdout 会让它被静默丢掉。
+     */
+    private fun report(
+        result: PluginOpsReport,
+        out: (String) -> Unit,
+        err: (String) -> Unit,
+    ): Int {
+        if (result.ok) out(result.text) else err(result.text)
+        return result.exitCode
     }
 
     /**
