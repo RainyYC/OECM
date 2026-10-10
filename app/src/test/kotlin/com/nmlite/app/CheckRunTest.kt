@@ -302,6 +302,111 @@ class CheckRunTest {
         assertTrue(text.contains("when_unused=skip"), "本次示例选的是 skip，报告里要看得见：$text")
     }
 
+    // ========================================================================
+    // 插件声明的配置键：接线必须落到**最终输出**上
+    // ========================================================================
+
+    @Test
+    fun `★ 端到端：配置层不再报"不认识的键"（插件声明真的传到了 host）`() {
+        // ⚠️ 【为什么断言必须落在输出上，而不是"参数传没传"】
+        //    host 侧的声明机制（`CheckItem.configKeys` → `declaredPluginKeys`）早就修好了，
+        //    它的单元测试也全绿；但 `check run` **没有接线**，于是运行时的三条假警报照旧：
+        //      [check.board_expectations] / [check.properties] / [rule.when_unused]
+        //    ——"参数传了"与"输出干净"是两回事，前者绿着的时候端到端是坏的。
+        //    故本用例只看**命令的最终输出**。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code\n$text\n${errors.joinToString("\n")}")
+
+        // ---- ★ 核心断言：一条"不认识的键"都不该有 ----
+        val unknownKeyLines = lines.filter { it.contains("不认识的键") }
+        assertTrue(
+            unknownKeyLines.isEmpty(),
+            "配置层报出了${unknownKeyLines.size}条'不认识的键'——说明插件声明没传到 host，" +
+                "合法键被当笔误（这正是本用例要防的端到端退化）：\n${unknownKeyLines.joinToString("\n")}\n$text",
+        )
+        // ---- 也不能是靠"过渡兜底集"蒙对的：那会让笔误检测永远失效（兜底集永远不含新键）----
+        assertTrue(
+            lines.none { it.contains("过渡兜底集") },
+            "有键是靠过渡兜底集识别出来的 ⇒ 有在册插件没声明自己的键（契约不完整）：\n$text",
+        )
+
+        // ---- 反空转：样本里必须**真的**有那三个曾被误报的键 ----
+        //    （若有人把 board_expectations / properties / when_unused 从样本里删掉，
+        //      上面两条断言会因为"没什么可报"而假绿——这里把这一点钉死。）
+        val sampleText = sampleYamlText()
+        listOf("board_expectations", "properties", "when_unused").forEach { key ->
+            assertTrue(
+                sampleText.contains(key),
+                "样本配置里应有 $key（它曾经被误报成'不认识的键'；删掉它会让本用例失去意义）",
+            )
+        }
+        // 那三个键所属的项确实跑了（不是 NO_IMPLEMENTATION）
+        listOf("1", "10", "11").forEach { id ->
+            assertTrue(Regex("""\[$id] .*—— 跑过""").containsMatchIn(text), "第 $id 项应跑过\n$text")
+        }
+    }
+
+    @Test
+    fun `★ 反向：配置里注入一个真笔误（properties → propertes）必须被报出来`() {
+        // ⚠️【为什么这条必须有】只断言"警告为 0"是不够的：把声明集**放大到无限**
+        //    （或干脆让配置层什么都放行）也能让上面那条变绿。必须证明"真笔误仍会被抓到"，
+        //    否则我们只是把假警报换成了"笔误静默通过"——那比假警报更坏。
+        //
+        // ⚠️ 笔误的选择：**不能**碰 `rule.kind` 之类的宿主已知键——
+        //    那样会先被 §14.4 的 kind 闭集校验判"整份配置不合法"，走到的是另一条路径
+        //    （整轮拒绝），测不到"未知键"提示。这里改的是检查项 10 的插件域键
+        //    （`properties` → `propertes`）：它只影响键的分类，不触发任何其它校验。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+
+        val typo = dir.resolve("checks-typo.yaml")
+        Files.writeString(typo, sampleYamlText().replace("    properties: [rx-port-fault, tx-port-fault]", "    propertes: [rx-port-fault, tx-port-fault]"))
+        val cfg = writeConfig(dir, typo)
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        val unknownKeyLines = lines.filter { it.contains("不认识的键") }
+        assertEquals(
+            1, unknownKeyLines.size,
+            "注入一个笔误后应恰好报出 1 条'不认识的键'（多了说明样本本身有别的问题）：\n$text\n${errors.joinToString("\n")}",
+        )
+        assertTrue(
+            unknownKeyLines.first().contains("propertes"),
+            "警告要点名那个拼错的键：${unknownKeyLines.first()}",
+        )
+    }
+
+    /** 样本配置原文（`app/src/main/resources/checks-sample.yaml`）——笔误就在它上面注入。 */
+    private fun sampleYamlText(): String {
+        val fromClasspath = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
+            "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
+        }
+        return Files.readString(Path.of(fromClasspath.toURI()))
+    }
+
     @Test
     fun `★ 端到端：整个 check run 只发生三次 RPC（禁止逐口）`() {
         // ⚠️ 这条与下面那条不同：下面钉的是"引擎内部的 loader 发三次"，

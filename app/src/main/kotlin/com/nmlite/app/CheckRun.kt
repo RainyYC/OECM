@@ -118,7 +118,26 @@ internal object CheckRunCommand {
         }
         var allowed = decision as ConnectDecision.Allowed
 
-        // ---- ③ §14 判据配置 ----
+        // ---- ③ 在册检查项（**必须先于配置解析**）----
+        // ⚠️⚠️ 顺序是这个命令里最容易被搞错的一处，理由不是风格：
+        //     §14 配置层要靠**插件自己的声明**（[CheckItem.configKeys]）才能把三类键分开——
+        //       · 宿主解释的键（id/name/where/rule/…）：正常校验；
+        //       · 插件声明的键（board_expectations / properties / rule.when_unused …）：透传，**不报警**；
+        //       · 其余：原样透传 + 警告（这是**发现笔误**的唯一防线）。
+        //     若先解析配置、后解析插件，声明就传不进去，配置层只能退回"过渡兜底集"
+        //     （只有 role_rules / not_applicable_ports），于是**合法键会被报成笔误**、
+        //     而拼错的键照样检测不到。实测：三条假警报 [check.board_expectations] /
+        //     [check.properties] / [rule.when_unused] 正是这么来的（host 层早已修好，
+        //     端到端却没接线 —— host 的测试全绿，命令的输出全错）。
+        //
+        // ⚠️ 插件**未启动/未提供**时的行为必须与接线前**完全一致**：那时声明集为空，
+        //     配置层退回兜底集，报出的警告与退出码都不变（见 [ChecksConfigYaml.FALLBACK_CHECK_KEYS]）。
+        val available: Map<String, CheckItem> = runtime.loader.registry.snapshot()
+            .mapNotNull { it.provider as? CheckItem }
+            .associateBy { it.id }
+        val declaredKeys = ChecksConfigYaml.declaredKeysOf(available.values)
+
+        // ---- ④ §14 判据配置 ----
         val checksPath = config.checksConfigPath
         if (checksPath == null) {
             err(
@@ -128,19 +147,28 @@ internal object CheckRunCommand {
             )
             return AppMain.EXIT_CONFIG_ERROR
         }
-        val parsed = ChecksConfigYaml.parseFile(checksPath)
+        val parsed = ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = declaredKeys)
         if (!parsed.ok) {
             err("判据配置不合法：$checksPath")
             parsed.errors.forEach { err("  - $it") }
             return AppMain.EXIT_CONFIG_ERROR
         }
         parsed.warnings.forEach { out("[判据配置] 警告：$it") }
+        // ⚠️ 把"靠过渡兜底集认出来的键"显式打出来（不拦路）：它是"某个在册插件**忘了声明**
+        //    自己的键"的唯一可见信号。没有这一行，接线退化的形态是**静默**的——
+        //    合法键被报成笔误（假警报，本次就是这样被 Lead 抓到的），或者更糟：
+        //    一个插件不声明，它的键就被兜底集放行，而兜底集**永远不含新键**，
+        //    于是"拼错的键检测不到"这条防线悄悄失效，报告全绿却没查。
+        if (parsed.passedThroughByFallback.isNotEmpty()) {
+            out(
+                "[判据配置] 提示：${parsed.passedThroughByFallback.sorted()} 是靠**过渡兜底集**识别的" +
+                    "（不是插件声明）——说明有在册插件没有声明自己的配置键（或该项没有插件提供）。" +
+                    "宿主侧的「读到的 ⊆ 声明的」契约因此不完整：这些键不会参与笔误检测。",
+            )
+        }
         val document = parsed.document!!
 
-        // ---- ④ 建计划（§2 十二项）----
-        val available: Map<String, CheckItem> = runtime.loader.registry.snapshot()
-            .mapNotNull { it.provider as? CheckItem }
-            .associateBy { it.id }
+        // ---- ⑤ 建计划（§2 十二项）----
         val plan = CheckPlan.build(
             available = available,
             configFor = { document.viewFor(it) },
@@ -163,7 +191,7 @@ internal object CheckRunCommand {
         val notStarted = runtime.loader.statuses().filter { it.state != com.nmlite.plugin.PluginState.STARTED }
         out("插件状态：已启动=${started.map { it.id }}；未启动=${notStarted.map { "${it.id}(${it.state}${it.reason?.let { r -> ": " + r } ?: ""})" }}")
 
-        // ---- ⑤ 演示路径：起进程内 mock 设备 ----
+        // ---- ⑥ 演示路径：起进程内 mock 设备 ----
         var mock: MockDeviceHandle? = null
         if (useMockDevice) {
             mock = startMockDevice(
@@ -181,7 +209,7 @@ internal object CheckRunCommand {
             )
         }
 
-        // ---- ⑥ 取快照 + 跑检查项 ----
+        // ---- ⑦ 取快照 + 跑检查项 ----
         val deviceRef = DeviceRef(allowed.profile.id)
         val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
         try {
