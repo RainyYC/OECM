@@ -60,6 +60,30 @@ import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 import java.time.Clock
 
+/**
+ * 一次巡检的结果。
+ *
+ * ⚠️ 刻意把"**产出了报告**（哪怕里面有 FAIL）"与"**没能产出报告**"分成两个分支：
+ *    前者是业务结论，后者是运维要处理的事故。两条调用路径对它们的处置**相反**：
+ *      · `check run`：报告有 FAIL ⇒ 退出码 6（终态）；没产出 ⇒ 5/7（终态）。
+ *      · `serve --check`：报告有 FAIL ⇒ **继续常驻**（有 FAIL 不影响服务该不该跑）；
+ *        没产出 ⇒ 与 `check run` **同样的退出码**退出（服务起不来就别假装起来了）。
+ *    若把两者混成一个"成功/失败"，`serve` 必然会把业务结论当成启动失败。
+ */
+internal sealed interface InspectionOutcome {
+
+    /** 产出了报告（`report` 里**可能有 FAIL** —— 那是业务结论，不是失败）。 */
+    data class Reported(
+        val report: InspectionReport,
+        val profile: DeviceProfile,
+        val checksPath: Path,
+        val runs: List<com.nmlite.engine.CheckRun>,
+    ) : InspectionOutcome
+
+    /** 没能产出报告（档案/准入/配置/快照）。[exitCode] **沿用** `check run` 的既有约定。 */
+    data class Unavailable(val exitCode: Int) : InspectionOutcome
+}
+
 /** `check run` 的实现。 */
 internal object CheckRunCommand {
 
@@ -86,6 +110,56 @@ internal object CheckRunCommand {
         out: (String) -> Unit,
         err: (String) -> Unit,
         clock: Clock = Clock.systemUTC(),
+        transportFactory: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
+            { profile, credential, policy -> buildTransport(profile, credential, policy) },
+    ): Int = when (
+        val outcome = inspect(config, runtime, deviceId, useMockDevice, env, out, err, clock, transportFactory)
+    ) {
+        is InspectionOutcome.Unavailable -> outcome.exitCode
+        is InspectionOutcome.Reported -> {
+            // ⚠️ 顺序与拆分前**逐字一致**：先提示 HTTP 面可读，再打报告，最后打判据来源。
+            //    `check run` 的输出是被测试与运维脚本依赖的（改顺序会让"报告在哪一行"变），
+            //    故抽取时不敢顺手调整。
+            val web = runtime.webApi
+            if (web != null) {
+                out("")
+                out(
+                    "最近一次报告可经只读 HTTP 面取用：" +
+                        "http://127.0.0.1:${web.port}${WebApiRoutes.PATH_INSPECTION_REPORT}" +
+                        "（Bearer 令牌见 ${config.web.authFile}）",
+                )
+            }
+            out("")
+            out(CheckReportRenderer.render(outcome.report, CheckPlan.TWELVE, outcome.profile, outcome.checksPath))
+            // ⚠️ 判据来源必须紧跟报告：报告只在 FAIL 行里带 expected，**全部通过**的项
+            //    （例如 #4/#6 在这份样本上）看不出自己用的是哪条判据——而 #4 与 #6
+            //    读同一个叶、判据方向相反，方向抄反会让两份报告同时全反且不报错。
+            out("")
+            CriteriaView.render(outcome.report, outcome.runs).forEach { out(it) }
+            if (outcome.report.hasFailure()) EXIT_CHECKS_HAVE_FAIL else AppMain.EXIT_OK
+        }
+    }
+
+    /**
+     * 跑一次巡检并**返回结果**（不打印报告、不决定退出码）—— 供 `check run` 与 `serve --check` 共用。
+     *
+     * ⚠️ 抽出来的理由不是"复用代码"，而是**复用同一条安全路径**：
+     *    档案解析 → 准入判定（§9.7 三维 + 信任锚 + 凭据）→ 在册检查项 → §14 校验 → 计划 →
+     *    传输 → 引擎。若 `serve --check` 自己再拼一遍，两条路径会在某次改动后分叉，
+     *    而分叉的症状是"某个入口绕过了准入判定"—— 那是最不该各写一份的东西。
+     *
+     * ⚠️ 它仍会打印**过程**信息（计划/插件状态/警告/取数失败原因）：那是命令的行为，
+     *    与"报告怎么渲染"不同（后者由调用方决定，因为两条路径对 FAIL 的处置不同）。
+     */
+    fun inspect(
+        config: AppConfig,
+        runtime: AppRuntime,
+        deviceId: String,
+        useMockDevice: Boolean,
+        env: Map<String, String>,
+        out: (String) -> Unit,
+        err: (String) -> Unit,
+        clock: Clock = Clock.systemUTC(),
         /**
          * 传输工厂。默认就是真实 SSH 传输（[buildTransport]）。
          *
@@ -95,7 +169,7 @@ internal object CheckRunCommand {
          */
         transportFactory: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
             { profile, credential, policy -> buildTransport(profile, credential, policy) },
-    ): Int {
+    ): InspectionOutcome {
         // ---- ① 档案 ----
         val registered = config.devices.firstOrNull { it.id == deviceId }
         if (registered == null) {
@@ -105,7 +179,7 @@ internal object CheckRunCommand {
                         .joinToString("、")
                 }",
             )
-            return AppMain.EXIT_CONFIG_ERROR
+            return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
         }
 
         // ---- ② 准入判定（§9.7 三维 + 信任锚 + 凭据）----
@@ -114,7 +188,7 @@ internal object CheckRunCommand {
         if (decision is ConnectDecision.Refused) {
             err("设备 '$deviceId' 被拒接入（${decision.reason}）：${decision.detail}")
             err("处置：${decision.fixHint}")
-            return EXIT_DEVICE_REFUSED
+            return InspectionOutcome.Unavailable(EXIT_DEVICE_REFUSED)
         }
         var allowed = decision as ConnectDecision.Allowed
 
@@ -150,7 +224,7 @@ internal object CheckRunCommand {
                     "（或环境变量 NMLITE_CHECKS_CONFIG）。" +
                     "⚠️ 判据与阈值**只能**来自配置（§15 红线 4），不存在'用内置默认值先跑一遍'的路径。",
             )
-            return AppMain.EXIT_CONFIG_ERROR
+            return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
         }
         val parsed = ChecksConfigYaml.parseFile(
             checksPath,
@@ -160,7 +234,7 @@ internal object CheckRunCommand {
         if (!parsed.ok) {
             err("判据配置不合法：$checksPath")
             parsed.errors.forEach { err("  - $it") }
-            return AppMain.EXIT_CONFIG_ERROR
+            return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
         }
         parsed.warnings.forEach { out("[判据配置] 警告：$it") }
         // ⚠️ 把"靠过渡兜底集认出来的键"显式打出来（不拦路）：它是"某个在册插件**忘了声明**
@@ -191,7 +265,7 @@ internal object CheckRunCommand {
                     "⚠️ 这里刻意**不**用「空配置」继续跑：那会让插件读不到阈值却仍可能产出全绿结果——" +
                     "没有任何可信度的报告比没有报告更危险。未实现/已关闭的项不要求配置（它们不会被执行）。",
             )
-            return AppMain.EXIT_CONFIG_ERROR
+            return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
         }
         out("检查计划：${plan.runs.size} 项（§2 全部十二项），插件提供 ${available.keys.sorted()}")
         // ⚠️ 把插件状态一并打出来：报告里"没有插件提供"时，运维的第一问是"插件装上了吗、
@@ -231,30 +305,18 @@ internal object CheckRunCommand {
             } catch (e: SnapshotUnavailableException) {
                 err("本次**无法产出结论**：${e.message}")
                 err("处置：${snapshotFixHint(e.step)}")
-                return EXIT_SNAPSHOT_UNAVAILABLE
+                return InspectionOutcome.Unavailable(EXIT_SNAPSHOT_UNAVAILABLE)
             }
             // 报告入内存，供只读 HTTP 面取用。
-            // ⚠️ 这里**只存不触发**：谁在什么时候巡检仍由显式的 `check run` 决定
+            // ⚠️ 这里**只存不触发**：谁在什么时候巡检仍由显式的 `check run` / `serve --check` 决定
             //    （见 ReportHub 的文件头：HTTP 面能触发巡检 = 任何持令牌者都能让设备被巡检）。
             runtime.reportHub.put(report)
-            val web = runtime.webApi
-            if (web != null) {
-                out("")
-                out(
-                    "最近一次报告可经只读 HTTP 面取用：" +
-                        "http://127.0.0.1:${web.port}${WebApiRoutes.PATH_INSPECTION_REPORT}" +
-                        "（Bearer 令牌见 ${config.web.authFile}）",
-                )
-            }
-
-            out("")
-            out(CheckReportRenderer.render(report, CheckPlan.TWELVE, allowed.profile, checksPath))
-            // ⚠️ 判据来源必须紧跟报告：报告只在 FAIL 行里带 expected，**全部通过**的项
-            //    （例如 #4/#6 在这份样本上）看不出自己用的是哪条判据——而 #4 与 #6
-            //    读同一个叶、判据方向相反，方向抄反会让两份报告同时全反且不报错。
-            out("")
-            CriteriaView.render(report, plan.runs).forEach { out(it) }
-            return if (report.hasFailure()) EXIT_CHECKS_HAVE_FAIL else AppMain.EXIT_OK
+            return InspectionOutcome.Reported(
+                report = report,
+                profile = allowed.profile,
+                checksPath = checksPath,
+                runs = plan.runs,
+            )
         } finally {
             runCatching { transport.close() }
             mock?.let { runCatching { it.close() } }

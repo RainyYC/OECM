@@ -151,6 +151,13 @@ object AppMain {
                             } else {
                                 out("只读 HTTP 面：未启用（${ConfigKeys.WEB_ENABLED}=true 可打开）")
                             }
+                            // `serve --check=<设备id>`：启动时跑一次巡检（把报告留在内存供 HTTP 面取用）。
+                            // ⚠️ 只有"没能产出报告"才退出（沿用 check run 的退出码）；
+                            //    "报告里有 FAIL"是业务结论，必须继续常驻（见 ServeCommand 的说明）。
+                            val stop = ServeCommand.startupCheckIfRequested(config, runtime, cmd, env, out, err)
+                            if (stop != null) {
+                                return@withRuntime stop
+                            }
                             // serve 的语义就是"等到退出信号"：Ctrl-C 由 JVM 的 shutdown hook 收尾。
                             awaitShutdown(cmd.waitMillis)
                             EXIT_OK

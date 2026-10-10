@@ -65,18 +65,51 @@ data class InspectionReport(
      *    DISABLED_BY_CONFIG 是运维自己的选择；NO_IMPLEMENTATION 是待补齐；
      *    FAILED 是缺陷；SKIPPED_BY_ITEM 是检查项自己判定的"本设备不适用"。
      */
-    enum class NotRunReason {
+    enum class NotRunReason(
+        /**
+         * **给使用者看的含义**（一句话说清"这意味着什么"）。
+         *
+         * ⚠️⚠️ 与 [owner] 一起构成这四类的**唯一事实来源**。
+         *    在没有这两个字段之前，前端/插件只能**转述本枚举的 KDoc** ——
+         *    而转述会漂移：文档改了、前端那句没改，面板上就开始撒谎。
+         *    故把"含义 + 该谁处理"做成**数据**，由 API 直接给出。
+         */
+        val meaning: String,
+
+        /**
+         * **该谁处理**（`运维` / `插件作者` / `核心`…）。
+         *
+         * ⚠️ 四类的处置责任不同，这正是"不能只给一个自由文本原因"的理由：
+         *    DISABLED_BY_CONFIG 是运维自己的选择（改配置）；
+         *    NO_IMPLEMENTATION 要补插件（插件作者/交付方）；
+         *    FAILED 是缺陷（插件作者，且要看 detail）；
+         *    SKIPPED_BY_ITEM 是检查项按配置判定的"本设备不适用"（运维核对配置）。
+         */
+        val owner: String,
+    ) {
         /** 配置里关掉了（§2 的 #8/#9 默认如此） */
-        DISABLED_BY_CONFIG,
+        DISABLED_BY_CONFIG(
+            meaning = "配置里把这一项关掉了，本次**没有执行**（§2 的 #8/#9 默认如此：写路径未启用）。",
+            owner = "运维",
+        ),
 
         /** 没有插件提供这一项 */
-        NO_IMPLEMENTATION,
+        NO_IMPLEMENTATION(
+            meaning = "没有任何插件提供这一项，本次没有执行。",
+            owner = "交付方（需补一个提供该能力的插件）",
+        ),
 
         /** 执行中抛异常（**隔离**：一项失败不得让整轮巡检中断，§6.3 的同类立场） */
-        FAILED,
+        FAILED(
+            meaning = "这一项在执行中抛异常，本次没有结论（**其他项不受影响**，已按失败隔离继续跑完）。",
+            owner = "插件作者（看 detail 里的异常类型与消息）",
+        ),
 
         /** 检查项自己判定"本设备不适用"（如 §2 的 ST1-4 无 input 叶） */
-        SKIPPED_BY_ITEM,
+        SKIPPED_BY_ITEM(
+            meaning = "检查项跑完了但一条结果都没有 —— 它按配置判定「本设备不适用」。",
+            owner = "运维（若不符合预期，核对本项的 where/角色配置）",
+        ),
     }
 }
 
