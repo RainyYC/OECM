@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  部分条目缺 list key：跳过无 key 的那条，保留有 key 的（与 components 的无 name 条目同一口径）。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+<topologies xmlns="urn:huawei:params:xml:ns:yang:oxc-topology">
+  <topology>
+    <switch-port>
+      <sn-id/>
+      <ne-ip>0:0:0:0:0:0:0:0</ne-ip>
+      <pod-id>0</pod-id>
+      <frame-id>0</frame-id>
+      <slot-id>0</slot-id>
+      <subcard-id>0</subcard-id>
+      <port-id>0</port-id>
+    </switch-port>
+    <oxc-port></oxc-port>
+  </topology>
+  <topology>
+    <switch-port>
+      <sn-id/>
+      <ne-ip>0:0:0:0:0:0:0:0</ne-ip>
+      <pod-id>0</pod-id>
+      <frame-id>0</frame-id>
+      <slot-id>0</slot-id>
+      <subcard-id>0</subcard-id>
+      <port-id>0</port-id>
+    </switch-port>
+    <oxc-port>PORT-1-1-1</oxc-port>
+  </topology>
+</topologies>
+</data>

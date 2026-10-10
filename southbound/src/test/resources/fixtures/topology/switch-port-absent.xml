@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  `switch-port` 容器**缺席**（不是"存在但全零"）：两者都导致 remote == null，
+    但只有缺席会进 missingPaths —— 据此可分辨"设备没返这个容器"与"设备返了零值"。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+<topologies xmlns="urn:huawei:params:xml:ns:yang:oxc-topology">
+  <topology>
+    <oxc-port>PORT-1-1-1</oxc-port>
+  </topology>
+</topologies>
+</data>

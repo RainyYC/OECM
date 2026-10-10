@@ -55,6 +55,8 @@ class EndToEndSnapshotDemoTest {
         val componentsOut = p.parseComponents(Fixtures.read(Fixtures.FULL_COMPONENTS))
         val linksOut = p.parseCrossLinks(Fixtures.read(Fixtures.CROSS_TWO_WAY_BOTH_UP))
         val alarmsOut = p.parseAlarms(Fixtures.read(Fixtures.ALARMS_NONEMPTY))
+        // 第 4 个数据源（topologies）：现场"已布纤、未开通"的唯一证据源（#3 误报的根因）
+        val topologiesOut = p.parseTopologies(Fixtures.read(Fixtures.TOPOLOGY_LIVE_SHAPE))
 
         // 补齐单板样本（FULL_COMPONENTS 里没有带 thresholds 的板卡形态）
         val boardOut = p.parseComponents(Fixtures.read(Fixtures.BOARD_OCS_1_1))
@@ -87,6 +89,7 @@ class EndToEndSnapshotDemoTest {
             addAll(sr1Out.missingPaths)
             addAll(montOut.missingPaths)
             addAll(linksOut.missingPaths)
+            addAll(topologiesOut.missingPaths)
             addAll(alarmsOut.missingPaths)
         }
 
@@ -96,6 +99,7 @@ class EndToEndSnapshotDemoTest {
             components = mergedComponents,
             opticalPorts = mergedPorts,
             crossLinks = linksOut.value,
+            topologies = topologiesOut.value,
             alarms = alarmsOut.value,
             missingPaths = mergedMissing,
         )
@@ -115,6 +119,26 @@ class EndToEndSnapshotDemoTest {
             assertEquals(key, port.ownerComponent, "opticalPorts 的 key 必须等于 ownerComponent")
             assertNotNull(snap.component(key), "opticalPorts 的 key $key 必须能在 components 中找到")
         }
+    }
+
+    @Test
+    @DisplayName("★★ 交叉与拓扑是**两个独立事实**：links=0 的同时 126 个口仍有拓扑登记（现场形态）")
+    fun `crossEmptyButTopologiesPresentIsARealState`() {
+        // 这一条直接来自内网真机只读核查：links = 0、topologies = 126、带光 130 口，
+        // 且"拓扑 126 口"与"带光 126 口"完全重合（交集 126 / 拓扑−带光 = 0）。
+        // ⇒ "已布纤、未开通"是**真实成立**的状态；只从 links 推"空闲"就会全量误报（#3 的 126 条）。
+        // ⚠️ 本断言只钉**数据事实**：快照必须同时给出这两个事实。
+        //    至于"这个口该不该判异常"，是检查项按 §14 配置做的判断（本笔不碰）。
+        val p = parser
+        val links = p.parseCrossLinks(Fixtures.read(Fixtures.CROSS_EMPTY_CONTAINER))
+        val topologies = p.parseTopologies(Fixtures.read(Fixtures.TOPOLOGY_LIVE_SHAPE))
+
+        assertTrue(links.value.isEmpty(), "前提：这批数据里没有任何交叉")
+        assertTrue(topologies.value.isNotEmpty(), "同时存在拓扑登记 —— 两者不矛盾，而是两个独立事实")
+        assertTrue(
+            topologies.value.all { it.remote == null },
+            "内网现场形态：远端字段全为零值/空 ⇒ 远端未填（不是'连到 0 号口'）",
+        )
     }
 
     @Test
@@ -235,7 +259,8 @@ class EndToEndSnapshotDemoTest {
         appendLine("=".repeat(78))
         appendLine("设备      : ${snap.deviceRef.opaqueId}")
         appendLine("快照时刻  : ${snap.takenAt}")
-        appendLine("RPC 次数  : 3（components / links / alarms —— 三者不在同一子树下）")
+        appendLine("RPC 次数  : 4（components / links / topologies / alarms —— 四者不在同一子树下）")
+        appendLine("拓扑登记  : ${snap.topologies.size} 条（远端已知 ${snap.topologies.count { it.hasRemote }} 条）")
         appendLine()
 
         appendLine("-".repeat(78))

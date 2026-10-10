@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  RPC 成功，但响应里**没有** topologies 容器 ⇒ 空表，且**不是**异常。
+    解析层只如实反映"响应里没有它"；"取不到该不该拒绝产出快照"是取数层（engine）的职责。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+<components xmlns="http://openconfig.net/yang/platform"/>
+</data>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  容器存在但没有条目 ⇒ 空表（与"容器不存在"同为空表，但语义上是"设备明确说没有拓扑"）。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+<topologies xmlns="urn:huawei:params:xml:ns:yang:oxc-topology"/>
+</data>
