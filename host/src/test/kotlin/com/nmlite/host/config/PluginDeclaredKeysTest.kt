@@ -200,6 +200,72 @@ class PluginDeclaredKeysTest {
     }
 
     // ======================================================================
+    // 2b. 内层插件键：`rule.when_unused`（检查项 11，t24 实跑报的第三条假警报）
+    // ======================================================================
+
+    @Test
+    @DisplayName("★ 内层插件键按**路径**声明：`rule.when_unused` 不再告警（而 `rule.kind` 仍是宿主 known）")
+    fun `内层插件键按路径声明`() {
+        val cfg = """
+            checks:
+              - id: "11"
+                subject: port
+                metric: cross_links
+                rule: { kind: present_in_any_link, when_unused: skip }
+        """.trimIndent()
+
+        // 未声明 ⇒ 与 lead 实跑一致：报在 `rule` 节里，且**给出路径**
+        val undeclared = ChecksConfigYaml.parse(cfg)
+        assertEquals(1, undeclared.warnings.size, undeclared.warnings.toString())
+        assertTrue(undeclared.warnings.single().contains("rule.when_unused"), undeclared.warnings.toString())
+
+        // 按路径声明 ⇒ 不再告警，且 passedThrough 记的是**完整路径**
+        val declared = ChecksConfigYaml.parse(cfg, declaredPluginKeys = mapOf("11" to setOf("rule.when_unused")))
+        assertEquals(emptyList<String>(), declared.warnings, declared.warnings.toString())
+        assertEquals(mapOf("11" to listOf("rule.when_unused")), declared.passedThrough)
+    }
+
+    @Test
+    @DisplayName("★★ 声明内层键**不会**把整个 `rule` 变成透传：§14.4-2 的 kind 闭集校验照旧生效")
+    fun `声明内层键不影响闭集校验`() {
+        val badKind = """
+            checks:
+              - id: "11"
+                subject: port
+                metric: cross_links
+                rule: { kind: 我编的kind, when_unused: skip }
+        """.trimIndent()
+
+        val parsed = ChecksConfigYaml.parse(badKind, declaredPluginKeys = mapOf("11" to setOf("rule.when_unused")))
+
+        assertFalse(parsed.ok, "kind 不在 §14.1 闭集里必须仍然报错（这正是『别把整个 rule 标成透传』的理由）")
+        assertTrue(
+            parsed.errors.any { it.field == "rule.kind" },
+            "错误要落在 rule.kind 上：${parsed.errors}",
+        )
+        // 而 `rule.when_unused` 这条合法内层键不该出现在警告里
+        assertFalse(parsed.warnings.any { it.contains("when_unused") }, parsed.warnings.toString())
+    }
+
+    @Test
+    @DisplayName("★ 反例：把整个 `rule` 声明成透传**也**不能消掉内层未知键（声明粒度是路径）")
+    fun `整对象声明无效`() {
+        val parsed = ChecksConfigYaml.parse(
+            """
+            checks:
+              - id: "11"
+                subject: port
+                metric: cross_links
+                rule: { kind: present_in_any_link, 拼错的键: 1 }
+            """.trimIndent(),
+            // 有人可能想"图省事"声明整个 rule —— 本层刻意不认这种写法
+            declaredPluginKeys = mapOf("11" to setOf("rule")),
+        )
+        assertEquals(1, parsed.warnings.size, parsed.warnings.toString())
+        assertTrue(parsed.warnings.single().contains("rule.拼错的键"), parsed.warnings.toString())
+    }
+
+    // ======================================================================
     // 3. 用**真实插件**的声明跑一遍 lead 报的那两条 [需要 testImplementation(:plugin-checkitem)]
     //
     // ⚠️ 这一组刻意保留对具体插件的测试依赖，理由：它是唯一能证明
@@ -228,6 +294,9 @@ class PluginDeclaredKeysTest {
             parsed.passedThroughByFallback,
             "真实插件都已声明，兜底集不该再被用到（这是删除 HANDOFF 兜底键的依据）",
         )
+
+        // 三条假警报（board_expectations / properties / rule.when_unused）都该消失
+        assertEquals(emptyList<String>(), parsed.warnings)
 
         // ★ 反向：同一条链上，真笔误依然会被抓出来
         val typo = reportedConfig.replace("properties:", "propertes:")
@@ -269,5 +338,10 @@ class PluginDeclaredKeysTest {
             metric: properties.rx_port_fault
             rule: { kind: all_false }
             properties: [rx_port_fault, tx_port_fault]
+          - id: "11"
+            enabled: true
+            subject: port
+            metric: cross_links
+            rule: { kind: present_in_any_link, when_unused: skip }
     """.trimIndent()
 }

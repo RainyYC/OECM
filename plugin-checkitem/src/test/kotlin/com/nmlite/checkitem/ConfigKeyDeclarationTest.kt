@@ -137,15 +137,40 @@ class ConfigKeyDeclarationTest {
     }
 
     @Test
-    @DisplayName("声明的键都是 snake_case（防风格漂移：§14.3 的键名一律小写下划线）")
+    @DisplayName("声明的键是**路径**，且每一段都是 snake_case（防风格漂移：§14.3 一律小写 + 下划线）")
     fun `键名风格一致`() {
         implementedItems().forEach { item ->
             item.configKeys.forEach { key ->
-                assertTrue(
-                    Regex("^[a-z][a-z0-9_]*$").matches(key),
-                    "检查项 ${item.id} 的键名 `$key` 不符合 §14.3 的命名风格（小写 + 下划线）",
-                )
+                key.split('.').forEach { segment ->
+                    assertTrue(
+                        Regex("^[a-z][a-z0-9_]*$").matches(segment),
+                        "检查项 ${item.id} 的键路径 `$key` 的 `$segment` 段不符合 §14.3 的命名风格",
+                    )
+                }
             }
         }
+    }
+
+    @Test
+    @DisplayName("★ 声明可以指向**内层**（检查项 11 的 rule.when_unused）：宿主已解释的对象内部也守得住")
+    fun `内层键也要声明`() {
+        val item = implementedItems().single { it.id == "11" }
+        assertTrue(
+            "rule.when_unused" in item.configKeys,
+            "检查项 11 的必填键 `rule.when_unused` 在宿主已解释的 rule 对象内部，必须按**路径**声明：${item.configKeys}",
+        )
+
+        // 守卫必须能发现"读了内层键却没声明"——记录视图要能追到内层
+        val view = RecordingCheckConfigView(
+            mapOf("rule" to mapOf("kind" to "present_in_any_link", "when_unused" to "skip")),
+        )
+        view.raw()["rule"].let { it as Map<*, *> }.get("when_unused")
+        assertTrue("rule.when_unused" in view.accessed, "记录视图必须追到内层路径：${view.accessed}")
+
+        val sloppy = object : CheckItem by item {
+            override val configKeys: Set<String> = item.configKeys - "rule.when_unused"
+        }
+        val e = assertThrows<IllegalStateException> { assertDeclaresEveryAccessedKey(sloppy, view) }
+        assertTrue(e.message!!.contains("rule.when_unused"), "报错要给出**路径**：${e.message}")
     }
 }
