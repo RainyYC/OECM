@@ -63,9 +63,15 @@ tasks.named<Jar>("jar") {
 data class ExtraPluginJar(val slug: String, val taskName: String, val baseName: String)
 
 val extraPluginJars = listOf(
+    // ---- 组件级（检查项 1 / 2 / 10）----
     ExtraPluginJar("board-config", "boardConfigPluginJar", "nmlite-plugin-checkitem-board-config"),
     ExtraPluginJar("board-status", "boardStatusPluginJar", "nmlite-plugin-checkitem-board-status"),
     ExtraPluginJar("port-fault-led", "portFaultLedPluginJar", "nmlite-plugin-checkitem-port-fault-led"),
+    // ---- 光口级（检查项 4 / 5 / 6 / 11）----
+    ExtraPluginJar("output-power", "outputPowerPluginJar", "nmlite-plugin-checkitem-output-power"),
+    ExtraPluginJar("source-output-power", "sourceOutputPowerPluginJar", "nmlite-plugin-checkitem-source-output-power"),
+    ExtraPluginJar("laser-bias-current", "laserBiasPluginJar", "nmlite-plugin-checkitem-laser-bias-current"),
+    ExtraPluginJar("port-usage", "portUsagePluginJar", "nmlite-plugin-checkitem-port-usage"),
 )
 
 val extraJarTasks = extraPluginJars.map { spec ->
