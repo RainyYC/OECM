@@ -1,0 +1,232 @@
+package com.nmlite.app
+
+import com.nmlite.plugin.PluginState
+import com.nmlite.plugin.loader.PluginLoader
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * 插件运维三条命令（install / unload / reload）。
+ *
+ * ⚠️ 这组测试盯的不是"命令能跑"，而是**四类结局各说对了话、各给了对的退出码**：
+ *      Ok / Blocked / Rejected / NotFound
+ *    把它们压成"成功/失败"是本任务明确要防的形态——`Blocked` 的运维动作是
+ *    "先去卸那个依赖方"（要打印是谁），`Rejected` 是"去修 jar"（等不会好），
+ *    `NotFound` 是"改命令行"。三者混在一起，运维只能反复重试同一件事。
+ *
+ * ⚠️ 用的是**真 jar**（[TestPluginJars] 生成）与**真加载器**：§6.3 的热插拔机制
+ *    （URLClassLoader / ServiceLoader / 依赖拓扑）正是最容易出问题的地方，
+ *    mock 掉加载器就等于只测了自己写的分支。
+ */
+class PluginsOpsTest {
+
+    @TempDir
+    lateinit var tmp: Path
+
+    private lateinit var pluginsDir: Path
+    private lateinit var loader: PluginLoader
+
+    private fun loader(): PluginLoader {
+        pluginsDir = Files.createDirectories(tmp.resolve("plugins"))
+        loader = PluginLoader(pluginsDir)
+        return loader
+    }
+
+    // ======================================================================
+    // install
+    // ======================================================================
+
+    @Test
+    @DisplayName("install 成功：退出 0，输出含插件 id 与 STARTED 状态")
+    fun `install 成功路径`() {
+        val l = loader()
+        val jar = TestPluginJars.build(tmp, "stub-ok.jar", id = "stub-ok")
+
+        val report = PluginsOps.install(l, jar)
+
+        assertEquals(PluginsOps.EXIT_OK, report.exitCode, report.text)
+        assertTrue(report.text.contains("结果      : 成功"), report.text)
+        assertTrue(report.text.contains("stub-ok"), report.text)
+        assertTrue(report.text.contains("STARTED"), report.text)
+        assertEquals(PluginState.STARTED, l.status("stub-ok")?.state)
+        // 命令级证据：装完真的在册
+        assertTrue(l.loadedIds().contains("stub-ok"))
+        println(report.text)
+    }
+
+    @Test
+    @DisplayName("★ install id 冲突：退出 4、说明冲突、**在册的继续服务**（状态不变）")
+    fun `install id 冲突`() {
+        val l = loader()
+        val first = TestPluginJars.build(tmp, "first.jar", id = "stub-dup")
+        assertEquals(PluginsOps.EXIT_OK, PluginsOps.install(l, first).exitCode)
+        val incumbentState = l.status("stub-dup")!!.state
+
+        // 另一个文件、同一个 id（运维误把旧版本又投了一次的典型形态）
+        val second = TestPluginJars.build(tmp, "second.jar", id = "stub-dup")
+        val report = PluginsOps.install(l, second)
+
+        assertEquals(PluginsOps.EXIT_REJECTED, report.exitCode, report.text)
+        assertTrue(report.text.contains("操作被拒"), report.text)
+        assertTrue(report.text.contains("冲突"), "要说清是 id 冲突：${report.text}")
+        assertTrue(report.text.contains("需人工干预"), "Rejected 的含义是等一等不会好：${report.text}")
+        // ★ 在册的没被顶掉，也没变成 DISABLED
+        assertEquals(incumbentState, l.status("stub-dup")!!.state, "在册插件的状态不得被改动")
+        assertEquals(PluginState.STARTED, l.status("stub-dup")!!.state)
+        println(report.text)
+    }
+
+    @Test
+    @DisplayName("install 路径不是 jar / 不存在：退出 2（参数错），并说明原因")
+    fun `install 非法路径`() {
+        val l = loader()
+        val notJar = Files.writeString(tmp.resolve("not-a-jar.txt"), "hello")
+
+        for (bad in listOf(notJar, tmp.resolve("nope.jar"))) {
+            val report = PluginsOps.install(l, bad)
+            assertEquals(AppMain.EXIT_CONFIG_ERROR, report.exitCode, report.text)
+            assertTrue(report.text.contains("没有这个目标") || report.text.contains("不是 .jar"), report.text)
+        }
+        assertEquals(emptyList<String>(), l.loadedIds())
+    }
+
+    // ======================================================================
+    // unload
+    // ======================================================================
+
+    @Test
+    @DisplayName("unload 成功：退出 0，插件离开在册")
+    fun `unload 成功路径`() {
+        val l = loader()
+        val jar = TestPluginJars.build(tmp, "stub-byebye.jar", id = "stub-byebye")
+        PluginsOps.install(l, jar)
+
+        val report = PluginsOps.unload(l, "stub-byebye")
+
+        assertEquals(PluginsOps.EXIT_OK, report.exitCode, report.text)
+        assertTrue(report.text.contains("结果      : 成功"), report.text)
+        assertTrue(!l.loadedIds().contains("stub-byebye"), "卸载后不得仍在册：${l.loadedIds()}")
+        println(report.text)
+    }
+
+    @Test
+    @DisplayName("★ unload 被依赖的插件：退出 4、列出阻塞方、且**在册状态未变**（操作被拒 ≠ 插件变了状态）")
+    fun `unload 被依赖的插件必须列出阻塞方`() {
+        val l = loader()
+        // 提供方与消费方：消费方 requires 提供方的能力 ⇒ 提供方被依赖
+        val provider = TestPluginJars.build(
+            tmp, "stub-provider.jar", id = "stub-provider", provides = listOf("stub-cap@1.0.0"),
+        )
+        val consumer = TestPluginJars.build(
+            tmp, "stub-consumer.jar", id = "stub-consumer", requires = listOf("stub-cap@1.x"),
+        )
+        assertEquals(PluginsOps.EXIT_OK, PluginsOps.install(l, provider).exitCode)
+        assertEquals(PluginsOps.EXIT_OK, PluginsOps.install(l, consumer).exitCode)
+        val providerStateBefore = l.status("stub-provider")!!.state
+        val consumerStateBefore = l.status("stub-consumer")!!.state
+        assertEquals(PluginState.STARTED, consumerStateBefore, "消费方应当已启动（依赖满足）")
+
+        val report = PluginsOps.unload(l, "stub-provider")
+
+        assertEquals(PluginsOps.EXIT_REJECTED, report.exitCode, report.text)
+        // ★ 运维需要知道"先卸谁"——这正是 §6.2 依赖不变量的可操作形式
+        assertTrue(report.text.contains("阻塞方"), report.text)
+        assertTrue(report.text.contains("stub-consumer"), "必须列出阻塞它的依赖方：${report.text}")
+        assertTrue(report.text.contains("stub-cap@1"), "要点明是哪个能力（需求形式 name@1.x）：${report.text}")
+        assertTrue(report.text.contains("先卸"), "要给出下一步动作：${report.text}")
+
+        // ★ 操作被拒 = 什么都没发生（不是"插件进入了 BLOCKED 状态"）
+        assertEquals(providerStateBefore, l.status("stub-provider")!!.state, "被拒的操作不得改动目标状态")
+        assertEquals(PluginState.STARTED, l.status("stub-provider")!!.state)
+        assertEquals(consumerStateBefore, l.status("stub-consumer")!!.state)
+        println(report.text)
+    }
+
+    @Test
+    @DisplayName("unload 不存在的 id：退出 2，明确说『没有这个目标』并列出在册 id")
+    fun `unload 不存在的 id`() {
+        val l = loader()
+        PluginsOps.install(l, TestPluginJars.build(tmp, "stub-known.jar", id = "stub-known"))
+
+        val report = PluginsOps.unload(l, "plugin.nope")
+
+        assertEquals(AppMain.EXIT_CONFIG_ERROR, report.exitCode, report.text)
+        assertTrue(report.text.contains("没有这个目标"), report.text)
+        assertTrue(report.text.contains("plugin.nope"), report.text)
+        assertTrue(report.text.contains("当前在册") && report.text.contains("stub-known"), "要列出在册 id 便于对照：${report.text}")
+        println(report.text)
+    }
+
+    // ======================================================================
+    // reload
+    // ======================================================================
+
+    @Test
+    @DisplayName("reload 成功（重读原路径）：退出 0，仍在册且状态 STARTED")
+    fun `reload 重读原路径`() {
+        val l = loader()
+        val jar = TestPluginJars.build(tmp, "stub-reload.jar", id = "stub-reload")
+        PluginsOps.install(l, jar)
+
+        val report = PluginsOps.reload(l, "stub-reload")
+
+        assertEquals(PluginsOps.EXIT_OK, report.exitCode, report.text)
+        assertTrue(report.text.contains("重读原路径"), report.text)
+        assertEquals(PluginState.STARTED, l.status("stub-reload")?.state, report.text)
+        println(report.text)
+    }
+
+    @Test
+    @DisplayName("★ reload 换用新 jar：退出 0，且**在册的来源路径真的换成了新 jar**（Windows 换版本的正解）")
+    fun `reload 换用新 jar`() {
+        val l = loader()
+        val oldJar = TestPluginJars.build(tmp, "stub-v1.jar", id = "stub-upgrade")
+        PluginsOps.install(l, oldJar)
+        assertEquals(oldJar, l.jarOf("stub-upgrade"))
+
+        // 新版本放在**另一个文件**里（进程不用去覆盖那个被占用的旧文件）
+        val newJar = TestPluginJars.build(tmp, "stub-v2.jar", id = "stub-upgrade")
+        val report = PluginsOps.reload(l, "stub-upgrade", newJar)
+
+        assertEquals(PluginsOps.EXIT_OK, report.exitCode, report.text)
+        assertTrue(report.text.contains("换用新 jar"), report.text)
+        assertTrue(report.text.contains(newJar.toString()), report.text)
+        assertEquals(newJar, l.jarOf("stub-upgrade"), "重载后应当在册的是新 jar")
+        assertEquals(PluginState.STARTED, l.status("stub-upgrade")?.state)
+        println(report.text)
+    }
+
+    @Test
+    @DisplayName("reload 不存在的 id：退出 2（与 unload 同一档：id 打错属于改命令行）")
+    fun `reload 不存在的 id`() {
+        val l = loader()
+        val report = PluginsOps.reload(l, "nope")
+        assertEquals(AppMain.EXIT_CONFIG_ERROR, report.exitCode, report.text)
+        assertTrue(report.text.contains("没有这个目标"), report.text)
+    }
+
+    // ======================================================================
+    // plugins list：来源 jar
+    // ======================================================================
+
+    @Test
+    @DisplayName("★ plugins list 显示来源 jar（运维第一个问题是『现在跑的是哪个文件』）")
+    fun `plugins list 带来源 jar`() {
+        val l = loader()
+        val jar = TestPluginJars.build(tmp, "stub-listed.jar", id = "stub-listed")
+        PluginsOps.install(l, jar)
+
+        val text = PluginListRenderer.render(l.statuses(), pluginsDir, jarOf = l::jarOf)
+
+        assertTrue(text.contains("JAR"), text)
+        assertTrue(text.contains(jar.toString()), "来源 jar 必须出现在列表里：$text")
+        assertNotNull(l.jarOf("stub-listed"))
+        println(text)
+    }
+}

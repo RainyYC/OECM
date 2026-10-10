@@ -186,20 +186,26 @@ class PluginEvidenceTest {
             val p = Path.of(raw)
             if (Files.isRegularFile(p)) return p
         }
-        // ⚠️ 测试 JVM 的工作目录是**模块目录**（app/），而 checkitem 是 app 工作树的兄弟目录，
-        //    故相对路径有两级差；两个候选都试，避免绑死在 Gradle 的某一个工作目录约定上。
+        // ⚠️ 测试 JVM 的工作目录是**模块目录**（app/），而 checkitem 可能位于：
+        //    - 兄弟 worktree：<repo>/.worktrees/<其它>/plugin-checkitem/build/libs
+        //    - 主工作区：    <repo>/plugin-checkitem/build/libs（该分支合并后就在这）
+        //    故从 cwd 逐级上溯去找，而不是写死一个相对路径（写死会在换 worktree 布局时静默跳过）。
         val cwd = Path.of("").toAbsolutePath().normalize()
-        val candidates = listOf(
-            cwd.resolve("../checkitem/plugin-checkitem/build/libs"),
-            cwd.resolve("../../checkitem/plugin-checkitem/build/libs"),
-            cwd.resolve("../../../checkitem/plugin-checkitem/build/libs"),
-        )
-        for (libs in candidates) {
-            if (!Files.isDirectory(libs)) continue
-            Files.list(libs).use { stream ->
-                val found = stream.filter { it.fileName.toString().endsWith(".jar") }.sorted().findFirst().orElse(null)
-                if (found != null) return found
+        var dir: Path? = cwd
+        repeat(6) {
+            val base = dir ?: return@repeat
+            val candidates = listOf(
+                base.resolve("plugin-checkitem/build/libs"),
+                base.resolve("checkitem/plugin-checkitem/build/libs"),
+            )
+            for (libs in candidates) {
+                if (!Files.isDirectory(libs)) continue
+                Files.list(libs).use { stream ->
+                    val found = stream.filter { it.fileName.toString().endsWith(".jar") }.sorted().findFirst().orElse(null)
+                    if (found != null) return found
+                }
             }
+            dir = base.parent
         }
         return null
     }

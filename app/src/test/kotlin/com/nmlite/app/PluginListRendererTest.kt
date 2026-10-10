@@ -77,12 +77,17 @@ class PluginListRendererTest {
         assertEquals(once, twice, "排序后输出必须逐字符稳定（否则脚本没法比对）")
         val detailRows = once.lines().filter { it.startsWith("STARTED") || it.startsWith("BLOCKED") }
         assertEquals(2, detailRows.size)
-        // 原因列应当从同一列开始（列对齐）：行的"原因起点" = 总长 - 原因长度
-        val reasonStarts = detailRows.map { line ->
+        // 列对齐：以**表头**给出的列起点为准（行内可能含空格，不能按最后一段反推）
+        val header = once.lines().first { it.startsWith("STATE") }
+        val reasonCol = header.indexOf("REASON")
+        val jarCol = header.indexOf("JAR")
+        assertTrue(reasonCol > 0 && jarCol > reasonCol, "表头列缺失或顺序不对：$header")
+        detailRows.forEach { line ->
             val reason = if (line.startsWith("STARTED")) "-" else "缺少 x@1.x"
-            line.length - reason.length
+            assertEquals(reasonCol, line.indexOf(reason), "原因列未对齐：$line")
         }
-        assertEquals(1, reasonStarts.distinct().size, "原因列未对齐：$detailRows")
+        // 未提供 jarOf 时，来源列显示 "-"（不是空串：空列看不出对齐）
+        assertTrue(detailRows.all { it.trimEnd().endsWith("-") }, "JAR 列应显示占位：$detailRows")
     }
 
     @Test
