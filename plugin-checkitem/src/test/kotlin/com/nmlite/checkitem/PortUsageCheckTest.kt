@@ -2,12 +2,14 @@
  * NMLite — plugin-checkitem (test)
  * 检查项 11（TKP1OMC 光口使用）的判定断言
  *
- * ⚠️ 本组要钉三件容易被"看起来合理"的写法搞砸的事：
- *  ① **双向**：§13.2 的 list key 是 src-port，只按 key 索引会漏掉"仅作 dst 出现"的口；
- *  ② **口径**：§2 没定义"未使用"该判什么，裁决结果是**缺省仅报告观测值**
- *     （`CheckStatus.OBSERVED`），**不据此判故障**。故这里既钉"观测不是结论"，
- *     也钉"严格模式（`rule.when_unused: fail`）必须由配置显式选择、缺省路径不经过它"；
- *  ③ **空 links 表**（= 无交叉的确定事实）在两种口径下都要给出**明确结论**，而不是崩或消失。
+ * ⚠️ 本组要钉四件容易被"看起来合理"的写法搞砸的事：
+ *  ① **数据源是 topologies 而不是 links**：后者判"在不在交叉里"，会让极性选择的爆炸半径
+ *     失真 126 倍（现场 links=0 而 topologies=126）。旧 kind 必须被**明确拒绝**；
+ *  ② **两个独立事实都进观测**：布纤登记（topologies）× 交叉（links）——
+ *     "**已布纤但无交叉**"（现场形态）与"未布纤"在处置上完全不同，必须分得开；
+ *  ③ **口径**：缺省仅报告观测值（`CheckStatus.OBSERVED`），严格模式
+ *     （`rule.when_unused: fail`）必须由配置显式选择、缺省路径不经过它；
+ *  ④ **空 topologies 表**在两种口径下都要给出**明确结论**，而不是崩或消失。
  */
 package com.nmlite.checkitem
 
@@ -30,43 +32,80 @@ class PortUsageCheckTest {
         UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2"), UsageFx.port("PORT-1-1-3")), links)
 
     @Nested
-    @DisplayName("判定：在任一 link 的 src 或 dst 中即视为已使用")
+    @DisplayName("判定：在布纤登记（topologies）中即为「已使用 / 已布纤」")
     inner class Judging {
 
         @Test
-        @DisplayName("★ 作为 src 出现 → 观测 USED（OBSERVED，不是 PASS）")
-        fun `src is used`() {
-            val snapshot = smallSnapshot(listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")))
+        @DisplayName("★ 在布纤登记中 → OBSERVED + PATCHED_NOT_CROSSED（现场 126 口的形态）")
+        fun `patched but not crossed`() {
+            val snapshot = UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1")), fiber = listOf("PORT-1-1-1"))
+            val r = bySubject(runPortUsage(snapshot, CfgUsage.check11())).getValue("PORT-1-1-1")
+
+            assertEquals(CheckStatus.OBSERVED, r.status)
+            assertEquals("PATCHED_NOT_CROSSED", r.actual, "已布纤、无交叉 —— 这正是现场形态：${r.detail}")
+            assertTrue(r.detail!!.contains("未开通业务"), "要写清它的运维含义：${r.detail}")
+        }
+
+        @Test
+        @DisplayName("★ 已布纤且已有交叉 → PATCHED_AND_CROSSED（两个事实都报）")
+        fun `patched and crossed`() {
+            val snapshot = UsageFx.snapshot(
+                listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2")),
+                links = listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")),
+                fiber = listOf("PORT-1-1-1", "PORT-1-1-2"),
+            )
+            val r = bySubject(runPortUsage(snapshot, CfgUsage.check11())).getValue("PORT-1-1-1")
+            assertEquals("PATCHED_AND_CROSSED", r.actual, r.detail!!)
+            assertTrue(r.detail!!.contains("正常在用"), r.detail!!)
+        }
+
+        @Test
+        @DisplayName("★ 未布纤、无交叉 → UNPATCHED")
+        fun `unpatched`() {
+            val snapshot = UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1")))
+            val r = bySubject(runPortUsage(snapshot, CfgUsage.check11())).getValue("PORT-1-1-1")
+            assertEquals("UNPATCHED", r.actual, r.detail!!)
+        }
+
+        @Test
+        @DisplayName("★ 未布纤却有交叉 → UNPATCHED_BUT_CROSSED：只记录，**不判**（无文档依据）")
+        fun `unpatched but crossed`() {
+            val snapshot = UsageFx.snapshot(
+                listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2")),
+                links = listOf(Fx.oneWay("PORT-1-1-1", "PORT-1-1-2")),
+            )
+            val r = bySubject(runPortUsage(snapshot, CfgUsage.check11())).getValue("PORT-1-1-1")
+            assertEquals(CheckStatus.OBSERVED, r.status, "只如实记录，不判故障：${r.detail}")
+            assertEquals("UNPATCHED_BUT_CROSSED", r.actual)
+            assertTrue(r.detail!!.contains("没有文档结论"), "要说清为什么只记录：${r.detail}")
+        }
+
+        @Test
+        @DisplayName("★ 双向/存在性不再是判据依据：links 里的口若未布纤，仍只是观测（不影响布纤判定）")
+        fun `links no longer decide usage`() {
+            val snapshot = UsageFx.snapshot(
+                listOf(UsageFx.port("PORT-1-1-1")),
+                links = listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-1")),
+            )
+            val r = bySubject(runPortUsage(snapshot, CfgUsage.check11())).getValue("PORT-1-1-1")
+            assertEquals(
+                "UNPATCHED_BUT_CROSSED", r.actual,
+                "以 links 判「使用」会让极性爆炸半径失真 126 倍；这里必须仍按**未布纤**记：${r.detail}",
+            )
+        }
+
+        @Test
+        @DisplayName("★ 悬空登记（topologies 有、components 没有）→ PATCHED_NOT_IN_COMPONENTS")
+        fun `patched but component missing`() {
+            val snapshot = UsageFx.snapshot(
+                listOf(UsageFx.port("PORT-1-1-1")),
+                fiber = listOf("PORT-1-1-1", "PORT-9-9-9"),
+            )
             val results = bySubject(runPortUsage(snapshot, CfgUsage.check11()))
-            assertEquals(CheckStatus.OBSERVED, results.getValue("PORT-1-1-1").status)
-            assertEquals("USED", results.getValue("PORT-1-1-1").actual)
-        }
-
-        @Test
-        @DisplayName("★ 仅作为 dst 出现也算已使用（key 是 src-port，双向索引不能漏）")
-        fun `dst only is used too`() {
-            // PORT-1-1-3 只在 dst 侧出现，任何 link 的 src 都不是它。
-            val links = listOf(Fx.oneWay("PORT-1-1-1", "PORT-1-1-3"))
-            val results = bySubject(runPortUsage(smallSnapshot(links), CfgUsage.check11()))
-            assertEquals(
-                CheckStatus.OBSERVED,
-                results.getValue("PORT-1-1-3").status,
-                "§13.2：list key 是 src-port，作为 dst 的口不唯一——只按 key 索引会漏掉它",
-            )
-            assertEquals("USED", results.getValue("PORT-1-1-3").actual)
-        }
-
-        @Test
-        @DisplayName("★ 只看存在性：方向 state 全 DOWN 也不影响「已使用」的结论")
-        fun `down states do not change usage`() {
-            val links = listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2", LinkState.LINK_DOWN, LinkState.LINK_DOWN))
-            val results = bySubject(runPortUsage(smallSnapshot(links), CfgUsage.check11()))
-            assertEquals(
-                CheckStatus.OBSERVED,
-                results.getValue("PORT-1-1-1").status,
-                "本项观测「在不在 link 里」，UP/DOWN 是检查项 3/4 的事（§13.3），不得混用",
-            )
-            assertTrue(results.getValue("PORT-1-1-1").detail!!.contains("存在性"), results.getValue("PORT-1-1-1").detail!!)
+            val r = results.getValue("PORT-9-9-9")
+            assertEquals("PATCHED_NOT_IN_COMPONENTS", r.actual, r.detail!!)
+            assertEquals(CheckStatus.OBSERVED, r.status, "只如实记录（t29 模型层明确：悬空登记不判异常）")
+            assertTrue(r.detail!!.contains("悬空登记") || r.detail!!.contains("设备保留了已下电板"), r.detail!!)
         }
     }
 
@@ -75,19 +114,22 @@ class PortUsageCheckTest {
     inner class Policy {
 
         @Test
-        @DisplayName("★★ 缺省（不写 when_unused）→ USED/UNUSED 都是 OBSERVED，且不是 PASS/FAIL/SKIPPED")
+        @DisplayName("★★ 缺省（不写 when_unused）→ 已布纤/未布纤都是 OBSERVED，且不是 PASS/FAIL/SKIPPED")
         fun `default is observation only`() {
-            val snapshot = smallSnapshot(listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")))
+            val snapshot = UsageFx.snapshot(
+                listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2"), UsageFx.port("PORT-1-1-3")),
+                fiber = listOf("PORT-1-1-1"),
+            )
             val results = bySubject(runPortUsage(snapshot, CfgUsage.check11()))
 
-            // 已使用的口：仍是观测（本项在观测口径下**不判**"这个口没问题"）
+            // 已布纤的口：仍是观测（本项在观测口径下**不判**"这个口没问题"）
             val used = results.getValue("PORT-1-1-1")
-            assertEquals(CheckStatus.OBSERVED, used.status, "已使用也只是观测事实：${used.detail}")
-            assertEquals("USED", used.actual)
-            // 未使用的口：同样是观测，**不是 FAIL**
+            assertEquals(CheckStatus.OBSERVED, used.status, "已布纤也只是观测事实：${used.detail}")
+            assertEquals("PATCHED_NOT_CROSSED", used.actual)
+            // 未布纤的口：同样是观测，**不是 FAIL**
             val unused = results.getValue("PORT-1-1-3")
-            assertEquals(CheckStatus.OBSERVED, unused.status, "未使用不天然意味着 FAIL：${unused.detail}")
-            assertEquals("UNUSED", unused.actual)
+            assertEquals(CheckStatus.OBSERVED, unused.status, "未布纤不天然意味着 FAIL：${unused.detail}")
+            assertEquals("UNPATCHED", unused.actual)
 
             // ★ 与相邻三类的边界（模型侧只保证枚举不同，这里保证本项**真的**没用错）
             listOf(used, unused).forEach { r ->
@@ -105,7 +147,10 @@ class PortUsageCheckTest {
         @Test
         @DisplayName("★ 口径已定：detail 里不得再出现「未定义 / 待验」这类会误导的标注")
         fun `no stale pending marker`() {
-            val snapshot = smallSnapshot(listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")))
+            val snapshot = UsageFx.snapshot(
+                listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2")),
+                fiber = listOf("PORT-1-1-1"),
+            )
             val results = runPortUsage(snapshot, CfgUsage.check11())
             results.forEach { r ->
                 assertFalse(
@@ -117,12 +162,15 @@ class PortUsageCheckTest {
         }
 
         @Test
-        @DisplayName("★ 严格模式（when_unused=fail）是显式选择：已使用 → PASS，未使用 → FAIL")
+        @DisplayName("★ 严格模式（when_unused=fail）是显式选择：已布纤 → PASS，未布纤 → FAIL")
         fun `strict mode is explicit`() {
-            val snapshot = smallSnapshot(listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")))
+            val snapshot = UsageFx.snapshot(
+                listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2"), UsageFx.port("PORT-1-1-3")),
+                fiber = listOf("PORT-1-1-1"),
+            )
             val results = bySubject(runPortUsage(snapshot, CfgUsage.check11(whenUnused = "fail")))
 
-            assertEquals(CheckStatus.PASS, results.getValue("PORT-1-1-1").status, "严格模式下「都应被使用」⇒ 已使用满足判据")
+            assertEquals(CheckStatus.PASS, results.getValue("PORT-1-1-1").status, "严格模式下「都应已布纤」⇒ 在登记中即满足判据")
             val unused = results.getValue("PORT-1-1-3")
             assertEquals(CheckStatus.FAIL, unused.status)
             assertTrue(unused.detail!!.contains("when_unused=fail"), unused.detail!!)
@@ -139,7 +187,10 @@ class PortUsageCheckTest {
         @Test
         @DisplayName("★★ 同一份快照：不写键 → OBSERVED，写 fail → FAIL（缺省路径不经过严格模式）")
         fun `default path does not go through strict mode`() {
-            val snapshot = smallSnapshot(listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")))
+            val snapshot = UsageFx.snapshot(
+                listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2"), UsageFx.port("PORT-1-1-3")),
+                fiber = listOf("PORT-1-1-1"),
+            )
             val byDefault = bySubject(runPortUsage(snapshot, CfgUsage.check11())).getValue("PORT-1-1-3")
             val strict = bySubject(runPortUsage(snapshot, CfgUsage.check11(whenUnused = "fail"))).getValue("PORT-1-1-3")
 
@@ -152,21 +203,32 @@ class PortUsageCheckTest {
         }
 
         @Test
-        @DisplayName("★ 空 links 表（= 无交叉的确定事实）→ 缺省下全部 OBSERVED(UNUSED)，不崩、不消失")
-        fun `empty links under observation`() {
+        @DisplayName("★ 空 topologies 表（= 设备没有布纤登记）→ 缺省下全部 OBSERVED(UNPATCHED)，不崩、不消失")
+        fun `empty topologies under observation`() {
             val results = runPortUsage(smallSnapshot(emptyList()), CfgUsage.check11())
-            assertEquals(3, results.size, "空 links 也要每个口一条观测结论，不能崩、不能少")
+            assertEquals(3, results.size, "空表也要每个口一条观测结论，不能崩、不能少")
             assertTrue(results.all { it.status == CheckStatus.OBSERVED }, "$results")
-            assertTrue(results.all { it.actual == "UNUSED" }, "$results")
-            assertTrue(results.all { it.detail!!.contains("空表") }, "detail 要说明 links 为空：${results.first().detail}")
+            assertTrue(results.all { it.actual == "UNPATCHED" }, "$results")
+            val detail = results.first().detail!!
+            assertTrue(detail.contains("topologies 共 0 条"), "detail 要交代布纤登记为空：$detail")
         }
 
         @Test
-        @DisplayName("★ 空 links 表 + 严格模式 → 全部 FAIL（结论明确，且是配置选择的后果）")
-        fun `empty links under strict mode`() {
+        @DisplayName("★ 空 topologies 表 + 严格模式 → 全部 FAIL（结论明确，且是配置选择的后果）")
+        fun `empty topologies under strict mode`() {
             val results = runPortUsage(smallSnapshot(emptyList()), CfgUsage.check11(whenUnused = "fail"))
             assertEquals(3, results.size)
             assertTrue(results.all { it.status == CheckStatus.FAIL }, "$results")
+        }
+
+        @Test
+        @DisplayName("★ 旧 kind（present_in_any_link）被明确拒绝：它判的是 links，不是布纤登记")
+        fun `legacy kind is refused`() {
+            val ex = assertThrows(CheckConfigException::class.java) {
+                runPortUsage(smallSnapshot(emptyList()), CfgUsage.check11(kind = "present_in_any_link"))
+            }
+            assertTrue(ex.message!!.contains("present_in_topologies"), "要给出替代 kind：${ex.message}")
+            assertTrue(ex.message!!.contains("失真"), "要说清以 links 判的后果（爆炸半径失真）：${ex.message}")
         }
 
         @Test
