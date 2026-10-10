@@ -99,6 +99,15 @@ class AppRuntime internal constructor(
     val managedSessions: ManagedSessionFactory,
     val loader: PluginLoader,
     val watcher: PluginsDirectoryWatcher?,
+    /** 最近一次巡检报告的存放点（只读 HTTP 面的数据来源；见 [ReportHub]）。 */
+    val reportHub: ReportHub,
+    /**
+     * 只读 HTTP 面（`nmlite.web.enabled=false` 时为 null）。
+     *
+     * ⚠️ 默认**关闭**：默认打开会让每次装配（含全部测试）都去占一个端口，
+     *    于是"端口被别的进程占用"会变成与本次改动无关的偶发失败。
+     */
+    val webApi: com.nmlite.host.web.WebServer?,
     private val scope: CoroutineScope,
     private val clock: Clock,
 ) : AutoCloseable {
@@ -130,6 +139,10 @@ class AppRuntime internal constructor(
     override fun close() {
         // 幂等：Ctrl-C 与正常退出路径都会调用它（§6.3 的卸载路径必须能重复触碰）。
         if (!closed.compareAndSet(false, true)) return
+
+        // ⚠️ HTTP 面**最先**停：它可能在返回报告，而报告引用的引擎/会话随后就要关了。
+        //    顺序反了不会报错，只会留下"正在返回一份内部已失效的报告"的窗口。
+        runCatching { webApi?.close() }.onFailure { log.warn("关闭 HTTP 面失败", it) }
 
         log.info("开始关闭：停止插件目录监听")
         runCatching { watcher?.close() }.onFailure { log.warn("关闭插件目录监听失败", it) }
@@ -256,6 +269,24 @@ class AppRuntime internal constructor(
                 null
             }
 
+            // ---- 只读 HTTP 面（默认关闭）----
+            // ⚠️ 放在 app.start 审计**之前**：端口实际是多少要能进那条审计（§9.1），
+            //    否则"HTTP 面到底起在哪个端口"只能靠 stdout 猜。
+            val reportHub = ReportHub(clock)
+            val webApi: com.nmlite.host.web.WebServer? = try {
+                startWebApi(config, audit, reportHub, clock)
+            } catch (e: Throwable) {
+                // ⚠️ 装配后半段失败 ⇒ 把已经起来的**重资源**收回去，然后把失败抛出去。
+                //    不降级（例如"换个端口"）：那会让运维按配置去连一个没人监听的端口。
+                log.error("只读 HTTP 面启动失败，装配中止", e)
+                runCatching { loader.shutdown() }
+                runCatching { kotlinx.coroutines.runBlocking { scheduler.shutdown() } }
+                runCatching { kotlinx.coroutines.runBlocking { arbiter.closeAll() } }
+                runCatching { watcher?.close() }
+                scope.cancel()
+                throw e
+            }
+
             coreAudit.appendWithActor(
                 actor = Actor(Subject.System("app-start")),
                 action = "app.start",
@@ -266,6 +297,8 @@ class AppRuntime internal constructor(
                     "maxConcurrent" to config.maxConcurrent.toString(),
                     "deviceCapacity" to config.deviceCapacity.toString(),
                     "startedPlugins" to started.joinToString(","),
+                    // 只记"起了/没起 + 实际端口"：令牌与鉴权细节不进这条审计
+                    "webApi" to (webApi?.let { "http://127.0.0.1:${it.port}${WebApiRoutes.PATH_INSPECTION_REPORT}" } ?: "off"),
                 ),
             )
 
@@ -282,9 +315,45 @@ class AppRuntime internal constructor(
                 managedSessions = managedSessions,
                 loader = loader,
                 watcher = watcher,
+                reportHub = reportHub,
+                webApi = webApi,
                 scope = scope,
                 clock = clock,
             )
+        }
+
+        /**
+         * 起只读 HTTP 面（§6.1 的 host 职责之一）。
+         *
+         * 装配层的三件事：令牌文件（首次生成 0600）→ 服务（回环 + 鉴权 + 审计）→ 注册只读路由。
+         * ⚠️ 路由**只有一条**：返回最近一次巡检报告。本笔不注册任何能触发设备写的路由
+         *    （用户已裁定"Agent 可写但每次单次审批"，那需要审批链，是另一笔）。
+         */
+        private fun startWebApi(
+            config: AppConfig,
+            audit: AuditLog,
+            reportHub: ReportHub,
+            clock: Clock,
+        ): com.nmlite.host.web.WebServer? {
+            // ⚠️ companion 里没有实例的 log，故这里取同一名字的 logger（装配期的日志归 app.assemble）。
+            val log = Logs.logger("app.assemble")
+            if (!config.web.enabled) {
+                log.info("只读 HTTP 面未启用（${ConfigKeys.WEB_ENABLED}=false）")
+                return null
+            }
+            val file = com.nmlite.host.web.ApiTokenFile.loadOrCreate(config.web.authFile)
+            val server = com.nmlite.host.web.HttpApiServer(
+                requestedPort = config.web.port,
+                verifier = file.verifier(),
+                audit = com.nmlite.host.web.ApiAccessAudit(audit, clock),
+            )
+            WebApiRoutes.register(server, reportHub)
+            val port = server.start()
+            log.info(
+                "只读 HTTP 面已就绪：http://127.0.0.1:$port${WebApiRoutes.PATH_INSPECTION_REPORT}" +
+                    "（令牌文件 ${config.web.authFile.toAbsolutePath()}；⚠️ 本笔只有只读路由）",
+            )
+            return server
         }
     }
 }
