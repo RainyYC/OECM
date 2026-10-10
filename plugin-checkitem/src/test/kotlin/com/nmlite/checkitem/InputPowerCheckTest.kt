@@ -152,6 +152,24 @@ class InputPowerCheckTest {
         )
     }
 
+    @Test
+    @DisplayName("★★ 基础判据不能写成 not_equals：那等于「所有口都该有光」，与现场相反")
+    fun baseRuleMustBeSetBased() {
+        // ⚠️ 缺口是**变异验证发现的**：`not_equals` 在 allowedKinds 里（要给 role_overrides 用），
+        //    于是只靠 allowedKinds 挡不住"把基础判据写成 not_equals"——
+        //    而那会让"不在布纤登记中"的口也期望有光（现场 126 个已布纤口之外的都反了）。
+        //    requiredBaseKind 就是为这条存在的，这个用例是它的证据。
+        val ex = assertThrows(CheckConfigException::class.java) {
+            Fx.runCheck(siteLikeSnapshot(), Cfg.check3(kind = "not_equals", withOverrides = false))
+        }
+        assertTrue(ex.message!!.contains("基础判据"), ex.message!!)
+        assertTrue(ex.message!!.contains("power_by_fiber_presence"), "要给出正确的 kind：${ex.message}")
+        assertTrue(
+            ex.message!!.contains("role_overrides"),
+            "要指路：例外集（常亮口）请用 role_overrides 表达：${ex.message}",
+        )
+    }
+
     // ========================================================================
     // 例外集：必须来自配置（不得硬编码）
     // ========================================================================
