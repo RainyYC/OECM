@@ -41,7 +41,7 @@ class CheckConfigValidationTest {
     fun validConfigParses() {
         val cfg = read(Cfg.check3())
 
-        assertEquals(RuleKind.EQUALS_WHEN_IDLE, cfg.baseRule.kind)
+        assertEquals(RuleKind.POWER_BY_FIBER_PRESENCE, cfg.baseRule.kind)
         assertEquals(-60.0, cfg.baseRule.thresholdDbm)
         assertEquals(
             setOf(PortRole.BUSINESS, PortRole.SR1, PortRole.SR2, PortRole.MONT, PortRole.MONR),
@@ -53,7 +53,9 @@ class CheckConfigValidationTest {
             cfg.overrides[0].roles,
         )
         assertEquals(RuleKind.NOT_EQUALS, cfg.overrides[0].rule.kind)
-        assertTrue(cfg.crossAware)
+        // ⚠️ #3 现在**拒绝** cross_aware（"空闲"从交叉成员推出来这件事已被真机证据证伪），
+        //    故 Cfg.check3 缺省不写它，解析结果必须是 false。这一条同时是"防线还在"的证据。
+        assertFalse(cfg.crossAware, "检查项 3 的配置不该带 cross_aware（profile 会拒绝它）")
         assertEquals(Cfg.DEVICE_ROLE_TABLE.size, cfg.roleRules.size)
         assertEquals(Cfg.NOT_APPLICABLE.toSet(), cfg.notApplicablePorts)
         assertEquals(MissingDataPolicy.REPORT, cfg.missingDataPolicy)
@@ -85,7 +87,7 @@ class CheckConfigValidationTest {
         val cfg = read(Cfg.check3())
         assertEquals(RuleKind.NOT_EQUALS, cfg.ruleFor(PortRole.SR1).kind)
         assertEquals(RuleKind.NOT_EQUALS, cfg.ruleFor(PortRole.MONR).kind)
-        assertEquals(RuleKind.EQUALS_WHEN_IDLE, cfg.ruleFor(PortRole.BUSINESS).kind, "未声明 override 的角色用 rule")
+        assertEquals(RuleKind.POWER_BY_FIBER_PRESENCE, cfg.ruleFor(PortRole.BUSINESS).kind, "未声明 override 的角色用 rule")
     }
 
     @Test

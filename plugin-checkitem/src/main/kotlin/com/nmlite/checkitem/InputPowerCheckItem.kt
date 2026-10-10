@@ -175,7 +175,9 @@ class InputPowerCheckItem : CheckItem {
                 "onStop 之后不得再跑（插件=${descriptor.id}）"
         }
 
-        val config = CheckConfigReader.read(ctx.config)
+        // ⚠️ 配置按本项的口径校验（必须"按布纤登记分集合"，且不接受 cross_aware）——
+        //    见 [CheckItemSpec.PROFILE]：这套口径是对 §14.1 的扩展，理由在那儿写清。
+        val config = CheckConfigReader.read(ctx.config, CheckItemSpec.PROFILE)
         val snapshot = ctx.snapshot
         val index = InputPowerJudge.crossIndex(snapshot)
 

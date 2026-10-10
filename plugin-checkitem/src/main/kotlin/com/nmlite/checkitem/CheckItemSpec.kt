@@ -79,6 +79,25 @@ object CheckItemSpec {
      */
     val INTERVAL: Duration = Duration.ofMinutes(5)
 
+    /**
+     * 本检查项的**配置校验口径**（§14.4）。
+     *
+     * ⚠️ 只允许"按布纤登记分集合"的基础判据（[RuleKind.POWER_BY_FIBER_PRESENCE]）：
+     *    `equals_when_idle` 的"空闲"是从交叉成员推出来的，而真机证据（links=0 而
+     *    topologies=126，两个事实互相独立）**证伪了该推导**；照旧口径判会得到 126 条误报。
+     *    `not_equals` 仍允许，但**只用于 `role_overrides`**（SR/MON 这类常亮口）——
+     *    例外集必须来自配置，不得硬编码（§15 红线 4/5）。
+     * ⚠️ `allowCrossAware = false`：交叉感知是同一个被证伪推导的配套开关，
+     *    与本项的判据会给出互相矛盾的期望。
+     */
+    val PROFILE: CheckConfigProfile = CheckConfigProfile(
+        label = "检查项 3",
+        allowedKinds = listOf(RuleKind.POWER_BY_FIBER_PRESENCE, RuleKind.NOT_EQUALS),
+        requiredBaseKind = RuleKind.POWER_BY_FIBER_PRESENCE,
+        allowCrossAware = false,
+        whereGaps = mapOf("board_model" to ConfigCommon.BOARD_MODEL_GAP),
+    )
+
     /** 插件提供的能力（与 properties 文件里的 `provides` 必须逐字一致）。 */
     val CAPABILITY: Capability = Capability(CAPABILITY_NAME, CAPABILITY_VERSION)
 

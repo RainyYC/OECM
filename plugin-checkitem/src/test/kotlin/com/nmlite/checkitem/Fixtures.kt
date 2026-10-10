@@ -29,6 +29,7 @@ import com.nmlite.southbound.model.DeviceSnapshot
 import com.nmlite.southbound.model.LinkState
 import com.nmlite.southbound.model.MissingPathKey
 import com.nmlite.southbound.model.OpticalPort
+import com.nmlite.southbound.model.TopologyEntry
 import com.nmlite.southbound.model.OpticalPower
 import com.nmlite.southbound.model.PortLinkState
 import java.time.Clock
@@ -157,6 +158,13 @@ internal object Fx {
     fun snapshot(
         ports: List<PortFx> = emptyList(),
         links: List<CrossLink> = emptyList(),
+        /**
+         * 布纤登记（第 4 个数据源 `topologies`）：**检查项 3 的判据依据**。
+         *
+         * ⚠️ 与 [links] 是**两个独立事实**：现场 `links`=0 而 `topologies`=126
+         *    （"已布纤、未开通"），故夹具里两者可以自由组合。
+         */
+        fiber: List<String> = emptyList(),
         extraComponents: List<Component> = emptyList(),
         missing: Set<MissingPathKey> = emptySet(),
     ): DeviceSnapshot {
@@ -190,6 +198,8 @@ internal object Fx {
             components = components,
             opticalPorts = optical,
             crossLinks = links,
+            // 布纤登记：只给 oxc-port（远端未填是现场形态，本判据不读远端）
+            topologies = fiber.map { TopologyEntry(oxcPort = it) },
             alarms = emptyList(),
             missingPaths = missing,
         )
@@ -273,11 +283,11 @@ internal object Cfg {
     @Suppress("LongParameterList")
     fun check3(
         valueDbm: Double? = -60.0,
-        kind: String = "equals_when_idle",
+        kind: String = "power_by_fiber_presence",
         whereRoles: List<String>? = listOf("BUSINESS", "SR1", "SR2", "MONT", "MONR"),
         overrideValueDbm: Double? = -60.0,
         overrideRoles: List<String>? = listOf("SR1", "SR2", "MONT", "MONR"),
-        crossAware: Boolean = true,
+        crossAware: Boolean? = null,
         roleRules: List<Map<String, Any?>>? = DEVICE_ROLE_TABLE,
         notApplicable: List<String>? = NOT_APPLICABLE,
         missingDataPolicy: String? = null,
@@ -294,6 +304,9 @@ internal object Cfg {
 
         if (whereRoles != null) out["where"] = mapOf(whereKey to whereRoles)
 
+        // ⚠️ 例外集（SR/MON 这类**常亮**口）**必须来自配置**（§15 红线 4/5）：
+        //    这里用 role_overrides 换成 not_equals。withOverrides=false 时**不写**，
+        //    于是那 4 个口按基础判据判（"期望无光"）——用于证伪"代码里悄悄豁免了它们"。
         if (withOverrides && overrideRoles != null) {
             val ovRule = linkedMapOf<String, Any?>("kind" to "not_equals")
             if (overrideValueDbm != null) ovRule["value_dbm"] = overrideValueDbm
@@ -302,7 +315,7 @@ internal object Cfg {
             )
         }
 
-        out["cross_aware"] = crossAware
+        if (crossAware != null) out["cross_aware"] = crossAware
         if (roleRules != null) out["role_rules"] = roleRules
         if (notApplicable != null) out["not_applicable_ports"] = notApplicable
 
@@ -311,7 +324,6 @@ internal object Cfg {
         if (missingDataPolicy != null) defaults["missing_data_policy"] = missingDataPolicy
         if (missingDataPolicy != null) out["missing_data_policy"] = missingDataPolicy
         if (includeDefaults) out["defaults"] = defaults
-
         return out
     }
 }
