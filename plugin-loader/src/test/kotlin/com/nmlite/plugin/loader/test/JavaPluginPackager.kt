@@ -199,9 +199,9 @@ object JavaPluginPackager {
      *
      * @param buildTag 写进 `@FAKE_BUILD_TAG@` 的值；reload 场景用它区分新旧 jar。
      */
-    fun buildAll(buildTag: String = DEFAULT_BUILD_TAG): FakePluginCatalog {
+    fun buildAll(buildTag: String = DEFAULT_BUILD_TAG, outDir: Path = outputDir()): FakePluginCatalog {
         val base = locateSourceRoot()
-        val out = outputDir()
+        val out = outDir
         Files.createDirectories(out)
 
         // ⚠️ 桩类先编译，且【只】作用于编译期——它的 .class 绝不进任何 jar。
@@ -230,9 +230,9 @@ object JavaPluginPackager {
      *    而后者在观测上与前者【完全一样】——除非代码内容本身可辨识。
      *    构建标记让内容可辨识，于是"reload 后 buildTag 变了"成为可断言的事实。
      */
-    fun variantOf(name: String, buildTag: String): Path {
+    fun variantOf(name: String, buildTag: String, outDir: Path = outputDir()): Path {
         val base = locateSourceRoot()
-        val out = outputDir()
+        val out = outDir
         val stubClasses = compileStubs(base, out)
         // ⚠️⚠️ 变体必须写到【自己的】工作目录，绝不能复用 out/<name>/。
         //    这里曾出过 bug（HANDOFF 4.1 根因 B）：variantOf 与 buildAll 抢同一个
@@ -255,11 +255,18 @@ object JavaPluginPackager {
      *    "坏插件确实坏了"这句话就无从验证——只能说"它失败了"，
      *    而无法区分"因为它坏"与"因为断言写错了"。
      */
-    fun misDeclaredVariant(name: String): Path {
-        val catalog = buildAll()
-        val good = catalog[name]
+    fun misDeclaredVariant(name: String, outDir: Path = outputDir()): Path {
+        // ⚠️ 这里曾经调用 `buildAll()` —— 本意只是"拿一个本来好的 jar 改坏声明"，
+        //    代价却是**把全部假插件的固定路径产物原地重写一遍**。
+        //    在 Windows 上那是致命的：先前用例用 URLClassLoader 打开过那些 jar
+        //    （见 loadFromJar 的注释：它刻意不关 CL），打开着的文件不可删/不可覆盖，
+        //    于是 writeJar 里的 deleteIfExists 直接被 OS 拒绝。
+        //    现在只**按需构建这一个**插件，且写到调用方给的目录（测试传临时目录）。
+        val base = locateSourceRoot()
+        val stubClasses = compileStubs(base, outDir)
+        val good = buildOne(base, outDir, name, DEFAULT_BUILD_TAG, stubClasses)
         require(!good.isBroken) { "$name 本身就是坏插件" }
-        val out = outputDir().resolve("_variants")
+        val out = outDir.resolve("_variants")
         Files.createDirectories(out)
         val target = out.resolve("$name-misdeclared.jar")
         val entries = readJar(good.jar)
@@ -394,8 +401,18 @@ object JavaPluginPackager {
 
         if (compiled) {
             // 全部编译产物进 jar（含 FakePluginBase）。
+            // ⚠️⚠️ 【必须 sorted()：这是"打包可复现"这条性质的前提，不是风格问题】
+            //    `Files.walk` 的顺序是**文件系统给的**，不保证稳定——同一个 classesDir
+            //    在一次运行里可能是 A→B，换个目录（或换个文件系统/平台）就可能是 B→A。
+            //    条目写进 LinkedHashMap ⇒ 条目顺序 = jar 字节。于是"同一输入产出相同 jar"
+            //    在**换目录之后**就不成立了：本仓实测过这个失效——
+            //    两次打包分别是 `FakePluginBase.class` 在前与在后，总大小相同、字节不同。
+            //    为什么这件事要紧：内容哈希被用来判断"插件 jar 是否变了"（加载副本、
+            //    reload 判定），字节随目录漂移会让这些判断在别的机器上得出不同结论。
+            //    ⚠️ 它此前之所以一直绿，是因为两次打包都写进**同一个目录**，
+            //       枚举顺序恰好一致——断言其实只覆盖了"同目录两次"。
             Files.walk(classesDir).use { s ->
-                s.filter { Files.isRegularFile(it) }.forEach { f ->
+                s.filter { Files.isRegularFile(it) }.sorted().forEach { f ->
                     entries[classesDir.relativize(f).toString().replace(File.separatorChar, '/')] =
                         Files.readAllBytes(f)
                 }
@@ -622,6 +639,27 @@ object JavaPluginPackager {
      * ⚠️ 产物刻意放在 build 下、【不】放回 resources：放回去会被 Gradle 的 resource
      *    处理当成输入，下一次跑测试时把上一次的 jar 也扫进源目录。
      */
+    /**
+     * 造一个"可写可删"的独立产物目录（系统临时目录下，**本进程不负责删除**）。
+     *
+     * ⚠️⚠️ 【为什么需要它，以及为什么[不能]用 JUnit 的 @TempDir】
+     *    [loadFromJar] **刻意不关闭 URLClassLoader**（调用方还要读描述符、调方法，
+     *    设计意图写在它的注释里）。在 Windows 上，只要 CL 还开着某个 jar，
+     *    删除或覆盖那个 jar 就会被 OS 拒绝（`JarFile` 不带 `FILE_SHARE_DELETE`）。
+     *    Linux 的 unlink 对已打开文件是允许的，所以这个约束在 Linux 上完全隐形。
+     *
+     *    于是"会被重写/删除的产物"必须与"已经被装载过的产物"分开：
+     *      · 不能放回共享的 [outputDir]（`build/fake-plugins`）——那里既有**只读**的
+     *        全类共用的 catalog jar，也有会被反复重建的变体；混在一起就是本 bug 的成因；
+     *      · 也**不能**放 JUnit 的 @TempDir —— 那个扩展会在用例结束后递归删除，
+     *        被打开的 jar 删不掉 ⇒ 失败发生在清理阶段（报错指向 @TempDir，不是被测代码），
+     *        本仓在 Windows 上就是这么栽的 4 个用例。
+     *    故这里的目录**只创建、不删除**：交给 OS 的临时目录回收机制。
+     *    代价是临时目录里会留几个小 jar，换来的是"与文件句柄的释放时机彻底解耦"。
+     */
+    fun tempOutputDir(): Path =
+        Files.createTempDirectory("nmlite-fake-plugins-").also { Files.createDirectories(it) }
+
     fun outputDir(): Path {
         val root = locateSourceRoot()
         // root = <module>/build/resources/test/fake-plugins

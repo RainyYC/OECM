@@ -4,6 +4,7 @@ import com.nmlite.plugin.PluginState
 import com.nmlite.plugin.loader.PluginLoader
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -32,10 +33,36 @@ class PluginsOpsTest {
     private lateinit var pluginsDir: Path
     private lateinit var loader: PluginLoader
 
-    private fun loader(): PluginLoader {
+    private fun newLoader(): PluginLoader {
         pluginsDir = Files.createDirectories(tmp.resolve("plugins"))
         loader = PluginLoader(pluginsDir)
         return loader
+    }
+
+    /**
+     * ★ 每个用例收尾必须关掉加载器（走 onStop → onUnload → 关 ClassLoader）。
+     *
+     * ⚠️⚠️ 【为什么这不是"清理洁癖"，而是 Windows 上必须的】
+     *    Java 的 `JarFile` 默认**不带 `FILE_SHARE_DELETE`**：在 Windows 上，只要有
+     *    URLClassLoader 打开着某个 jar，**删除/覆盖那个 jar 就会被 OS 拒绝**（AccessDenied）。
+     *    Linux 的 `unlink` 对已打开的文件是允许的，所以本地/外网 CI 全绿——
+     *    这正是"Windows 特有失败"的成因，也是它一直没被发现的原因。
+     *
+     *    本组的 jar 全在 `@TempDir` 下，JUnit 的 TempDir 扩展会在用例结束后**递归删除**它。
+     *    插件还 STARTED ⇒ ClassLoader 还开着 ⇒ 副本 jar 还被持有 ⇒ 删除失败。
+     *    ⚠️ 该异常的形态很不直观：它发生在 **extension 的清理阶段**（不是断言阶段），
+     *       报错指向 `@TempDir` 而不是被测代码。
+     *
+     * ⚠️ 关加载器同时让"资源回收"这件事在每个用例里都被走一遍（§6.3），
+     *    顺带把"装完不关"这种测试习惯本身也钉住。**先提交再变异**地验过：
+     *    去掉本方法后，下面哪条用例会红取决于 OS——故这里只声称"逻辑上不再依赖释放时机"。
+     */
+    @AfterEach
+    fun closeLoader() {
+        // 只关本用例真的建过的那一个：`lateinit` 未初始化说明用例在装入前就失败了。
+        if (::loader.isInitialized) {
+            loader.shutdown()
+        }
     }
 
     // ======================================================================
@@ -45,7 +72,7 @@ class PluginsOpsTest {
     @Test
     @DisplayName("install 成功：退出 0，输出含插件 id 与 STARTED 状态")
     fun `install 成功路径`() {
-        val l = loader()
+        val l = newLoader()
         val jar = TestPluginJars.build(tmp, "stub-ok.jar", id = "stub-ok")
 
         val report = PluginsOps.install(l, jar)
@@ -67,7 +94,7 @@ class PluginsOpsTest {
     @Test
     @DisplayName("★ install id 冲突：退出 4、说明冲突、**在册的继续服务**（状态不变）")
     fun `install id 冲突`() {
-        val l = loader()
+        val l = newLoader()
         val first = TestPluginJars.build(tmp, "first.jar", id = "stub-dup")
         assertEquals(PluginsOps.EXIT_OK, PluginsOps.install(l, first).exitCode)
         val incumbentState = l.status("stub-dup")!!.state
@@ -89,7 +116,7 @@ class PluginsOpsTest {
     @Test
     @DisplayName("install 路径不是 jar / 不存在：退出 2（参数错），并说明原因")
     fun `install 非法路径`() {
-        val l = loader()
+        val l = newLoader()
         val notJar = Files.writeString(tmp.resolve("not-a-jar.txt"), "hello")
 
         for (bad in listOf(notJar, tmp.resolve("nope.jar"))) {
@@ -107,7 +134,7 @@ class PluginsOpsTest {
     @Test
     @DisplayName("unload 成功：退出 0，插件离开在册")
     fun `unload 成功路径`() {
-        val l = loader()
+        val l = newLoader()
         val jar = TestPluginJars.build(tmp, "stub-byebye.jar", id = "stub-byebye")
         PluginsOps.install(l, jar)
 
@@ -123,7 +150,7 @@ class PluginsOpsTest {
     @Test
     @DisplayName("★ unload 被依赖的插件：退出 4、列出阻塞方、且**在册状态未变**（操作被拒 ≠ 插件变了状态）")
     fun `unload 被依赖的插件必须列出阻塞方`() {
-        val l = loader()
+        val l = newLoader()
         // 提供方与消费方：消费方 requires 提供方的能力 ⇒ 提供方被依赖
         val provider = TestPluginJars.build(
             tmp, "stub-provider.jar", id = "stub-provider", provides = listOf("stub-cap@1.0.0"),
@@ -156,7 +183,7 @@ class PluginsOpsTest {
     @Test
     @DisplayName("unload 不存在的 id：退出 2，明确说『没有这个目标』并列出在册 id")
     fun `unload 不存在的 id`() {
-        val l = loader()
+        val l = newLoader()
         PluginsOps.install(l, TestPluginJars.build(tmp, "stub-known.jar", id = "stub-known"))
 
         val report = PluginsOps.unload(l, "plugin.nope")
@@ -175,7 +202,7 @@ class PluginsOpsTest {
     @Test
     @DisplayName("reload 成功（重读原路径）：退出 0，仍在册且状态 STARTED")
     fun `reload 重读原路径`() {
-        val l = loader()
+        val l = newLoader()
         val jar = TestPluginJars.build(tmp, "stub-reload.jar", id = "stub-reload")
         PluginsOps.install(l, jar)
 
@@ -190,7 +217,7 @@ class PluginsOpsTest {
     @Test
     @DisplayName("★ reload 换用新 jar：退出 0，且**在册的来源路径真的换成了新 jar**（Windows 换版本的正解）")
     fun `reload 换用新 jar`() {
-        val l = loader()
+        val l = newLoader()
         val oldJar = TestPluginJars.build(tmp, "stub-v1.jar", id = "stub-upgrade")
         PluginsOps.install(l, oldJar)
         assertEquals(oldJar, l.jarOf("stub-upgrade"))
@@ -210,7 +237,7 @@ class PluginsOpsTest {
     @Test
     @DisplayName("reload 不存在的 id：退出 2（与 unload 同一档：id 打错属于改命令行）")
     fun `reload 不存在的 id`() {
-        val l = loader()
+        val l = newLoader()
         val report = PluginsOps.reload(l, "nope")
         assertEquals(AppMain.EXIT_CONFIG_ERROR, report.exitCode, report.text)
         assertTrue(report.text.contains("没有这个目标"), report.text)
@@ -223,7 +250,7 @@ class PluginsOpsTest {
     @Test
     @DisplayName("★ plugins list 显示来源 jar（运维第一个问题是『现在跑的是哪个文件』）")
     fun `plugins list 带来源 jar`() {
-        val l = loader()
+        val l = newLoader()
         val jar = TestPluginJars.build(tmp, "stub-listed.jar", id = "stub-listed")
         PluginsOps.install(l, jar)
 

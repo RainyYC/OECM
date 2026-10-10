@@ -133,7 +133,28 @@ private fun loadFromJar(jar: Path): LoadOutcome {
 class SelfCheckTest {
 
     /** 打包一次，全类复用。jar 内容不可变，复用是安全的。 */
-    private val catalog: FakePluginCatalog = JavaPluginPackager.buildAll()
+    private val catalog: FakePluginCatalog = JavaPluginPackager.buildAll(outDir = JavaPluginPackager.outputDir())
+
+    /**
+     * **会被重写/删除**的产物一律落在这里（系统临时目录，本进程不删）。
+     *
+     * ⚠️⚠️ 【为什么不能沿用固定路径 `build/fake-plugins`】
+     *    [loadFromJar] 刻意**不关闭** URLClassLoader（设计意图见它的注释：调用方还要用
+     *    插件实例，关了就取不到类了）。Windows 上 `JarFile` 不带 `FILE_SHARE_DELETE`，
+     *    打开着的 jar **不可删、不可覆盖**：
+     *      · `misDeclaredVariant` 曾调用 `buildAll()` ⇒ 把全部固定路径产物原地重写 → 被拒
+     *      · `packagingIsReproducible` 再跑一次 `buildAll()` ⇒ 同上
+     *      · 变体构建再跑一次 `compileStubs`/`buildOne` ⇒ 覆盖同名 jar → 同上
+     *    于是 4 个用例在 Windows 上集体失败，而 Linux 上 unlink 对已打开文件是允许的，
+     *    所以外网 CI 全绿——**这正是"Windows 特有失败"一直没被发现的原因**。
+     *
+     *    ⚠️ 也**不能**用 JUnit 的 `@TempDir`：它会在用例结束后递归删除，被打开的 jar
+     *       删不掉 ⇒ 失败发生在**清理阶段**（报错指向 @TempDir 而不是被测代码，形态很不直观）。
+     *
+     *    故策略是：**被装载过的产物永不删除/覆盖**，可变产物另起目录，只创建不删除，
+     *    交给 OS 回收。这样测试的通过与否**不再依赖文件句柄的释放时机**。
+     */
+    private val mutableOut: Path = JavaPluginPackager.tempOutputDir()
 
     @BeforeAll
     fun reportCatalog() {
@@ -245,7 +266,10 @@ class SelfCheckTest {
         // ⚠️ 这条守的是「基于内容判断 jar 是否变了」能不能成立。
         //    若 jar 里带时间戳，每次跑出来的字节都不同，
         //    reload/替换场景里「内容是否真的换了」的判断就会失真。
-        val again = JavaPluginPackager.buildAll()
+        // ⚠️ 重跑到 mutableOut：这里是"再打一次包"，绝不能再写回 catalog 那批固定路径的 jar
+        //    （它们已被 loadFromJar 打开，Windows 上覆盖会被拒）。
+        //    复现性照样被验证：比的是"同一输入两次产出"的字节，与落在哪个目录无关。
+        val again = JavaPluginPackager.buildAll(outDir = mutableOut)
         for (p in catalog.all) {
             val a = Files.readAllBytes(p.jar)
             val b = Files.readAllBytes(again[p.name].jar)
@@ -562,19 +586,18 @@ class SelfCheckTest {
     fun controlNoServiceDeclaration() {
         // 目的：证明「恰好 1 个实例」这条断言有【区分力】。
         // 这里的 0 说明加载路径确实在数，而不是无论输入都返回 1。
-        val empty = Files.createTempFile("nmlite-no-service-", ".jar")
-        try {
-            JarOutputStream(Files.newOutputStream(empty)).use { jos ->
-                jos.putNextEntry(JarEntry("readme.txt"))
-                jos.write("no service declaration here".toByteArray())
-                jos.closeEntry()
-            }
-            val outcome = loadFromJar(empty)
-            assertEquals(0, outcome.plugins.size, "没有 services 声明的 jar 不该被发现任何插件")
-            assertTrue(outcome.errors.isEmpty(), "没有声明不该报错：" + outcome.describe())
-        } finally {
-            Files.deleteIfExists(empty)
+        // ⚠️ 造在 mutableOut 里，且**不删除**：loadFromJar 打开的 CL 会持有这个 jar，
+        //    Windows 上删不掉（原先这里用 try/finally 删，结果 finally 抛异常，
+        //    而且异常发生在"测试已经断言完"之后，形态上很像清理框架的问题）。
+        val empty = mutableOut.resolve("no-service-declaration.jar")
+        JarOutputStream(Files.newOutputStream(empty)).use { jos ->
+            jos.putNextEntry(JarEntry("readme.txt"))
+            jos.write("no service declaration here".toByteArray())
+            jos.closeEntry()
         }
+        val outcome = loadFromJar(empty)
+        assertEquals(0, outcome.plugins.size, "没有 services 声明的 jar 不该被发现任何插件")
+        assertTrue(outcome.errors.isEmpty(), "没有声明不该报错：" + outcome.describe())
     }
 
     @Test
@@ -583,7 +606,7 @@ class SelfCheckTest {
         // 目的：证明「坏插件必须失败」这条断言有区分力——
         // 拿一个【本来是好】的 jar，只改声明，它就应当失败。
         // 若它仍然成功或静默返回空，说明失败检测本身有问题。
-        val misdeclared = JavaPluginPackager.misDeclaredVariant("fake-simple")
+        val misdeclared = JavaPluginPackager.misDeclaredVariant("fake-simple", mutableOut)
         val outcome = loadFromJar(misdeclared)
         assertTrue(
             outcome.plugins.isEmpty(),
@@ -602,7 +625,7 @@ class SelfCheckTest {
         // 好 jar → 1 个实例且无错；改坏的 jar → 0 个实例且有错。
         // 两边结论相反，说明断言真的在区分，而不是恒真或恒假。
         val good = loadFromJar(catalog["fake-simple"].jar)
-        val bad = loadFromJar(JavaPluginPackager.misDeclaredVariant("fake-simple"))
+        val bad = loadFromJar(JavaPluginPackager.misDeclaredVariant("fake-simple", mutableOut))
         assertEquals(1, good.plugins.size, "好 jar 应当被发现：" + good.describe())
         assertEquals(0, bad.plugins.size, "改坏的 jar 不该被发现：" + bad.describe())
         assertTrue(good.errors.isEmpty(), "好 jar 不该有错误：" + good.describe())
@@ -715,7 +738,7 @@ class SelfCheckTest {
     fun buildTagDistinguishesVariants() {
         // 只改文件名不足以区分新旧 jar：字节码相同时观测到的行为完全一样。
         // 构建标记让代码内容可辨识，从而「reload 后换了新 jar」成为可断言的事实。
-        val v2 = JavaPluginPackager.variantOf("fake-simple", "v2-selftest")
+        val v2 = JavaPluginPackager.variantOf("fake-simple", "v2-selftest", mutableOut)
         assertTrue(Files.exists(v2))
         val tag1 = invokeString(loadFromJar(catalog["fake-simple"].jar).plugins.single(), "fakeBuildTag")
         val tag2 = invokeString(loadFromJar(v2).plugins.single(), "fakeBuildTag")
@@ -739,8 +762,8 @@ class SelfCheckTest {
         val catalogJar = catalog["fake-simple"].jar
         val before = Files.readAllBytes(catalogJar)
 
-        val v2 = JavaPluginPackager.variantOf("fake-simple", "v2-overwrite-guard")
-        val v3 = JavaPluginPackager.variantOf("fake-simple", "v3-overwrite-guard")
+        val v2 = JavaPluginPackager.variantOf("fake-simple", "v2-overwrite-guard", mutableOut)
+        val v3 = JavaPluginPackager.variantOf("fake-simple", "v3-overwrite-guard", mutableOut)
 
         assertTrue(Files.exists(v2) && Files.exists(v3), "变体 jar 未产出：$v2 / $v3")
         assertTrue(
