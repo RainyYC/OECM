@@ -219,7 +219,7 @@ class CheckRunTest {
     }
 
     @Test
-    fun `★ 光口级四项跑出结论：#4 与 #6 同一个叶、方向相反，#5 带 mA 量纲，#11 来自 links（观测值）`() {
+    fun `★ 光口级四项跑出结论：#4 与 #6 同一个叶、方向相反，#5 带 mA 量纲，#11 来自 topologies（观测值）`() {
         // ⚠️ 【这条用例存在的理由】
         //   1. 检查项 4 与 6 读**同一个叶**（optical-port/state/output-power）而判据方向**相反**
         //      （#4 空闲业务口 == -60.0；#6 的 ST1-4 != -60.0）。方向抄反会让**两份报告同时全反**
@@ -261,19 +261,33 @@ class CheckRunTest {
         // #6 / #5：ST1-4 四个口都应有结论
         assertTrue(block("6").contains("PASS=4"), "#6 应判 ST1-4 四个口（输出光功率 != -60.0）：${block("6")}")
         assertTrue(block("5").contains("PASS=4"), "#5 应判 ST1-4 四个口（激光器电流 > 0）：${block("5")}")
-        // #11：**全部是观测值**（缺省口径）——两个口 USED、其余 UNUSED，都不判故障
+        // #11：**全部是观测值**（缺省口径），且观测值给出"布纤登记 × 交叉"两个独立事实。
+        // ⚠️ 期望值按插件侧语义推导（本样本：components 里 11 个 PORT-* + topologies 里多一个
+        //    悬空的 PORT-9-9-9 = 12 个口）。这几条断言在 host 支持新 rule.kind 之前
+        //    无法端到端观察到（见 checks-sample.yaml 顶部的"已知阻塞"）。
         assertTrue(
-            block("11").contains("OBSERVED=11"),
-            "#11 缺省应把每个口都记为观测值（本样本 11 个口）：${block("11")}",
+            block("11").contains("OBSERVED=12"),
+            "#11 缺省应把每个候选口都记为观测值（11 个组件口 + 1 个悬空登记）：${block("11")}",
         )
         assertTrue(
             !block("11").contains("FAIL="),
-            "#11 缺省不得判故障（R15：未使用不天然意味着 FAIL）：${block("11")}",
+            "#11 缺省不得判故障（R15：未布纤不天然意味着 FAIL）：${block("11")}",
         )
         assertTrue(
-            block("11").contains("· OBSERVED PORT-1-1-255：USED") &&
-                block("11").contains("· OBSERVED PORT-1-1-1：UNUSED"),
-            "观测值要逐条打印（USED 与 UNUSED 都要看得见）：${block("11")}",
+            block("11").contains("· OBSERVED PORT-1-1-255：PATCHED_AND_CROSSED"),
+            "已布纤且已有交叉要如实报出：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-1-1-1：PATCHED_NOT_CROSSED"),
+            "**已布纤但无交叉**（现场 126 口的形态）必须与「未布纤」分得开：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-1-1-3：UNPATCHED"),
+            "未布纤要如实报出：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-9-9-9：PATCHED_NOT_IN_COMPONENTS"),
+            "悬空登记（拓扑有、组件没有）也必须有观测结论：${block("11")}",
         )
 
         // ---- 判据来源小节：#4/#6 的"同一个叶、方向相反" ----
@@ -405,7 +419,10 @@ class CheckRunTest {
             obsRows.none { it.contains("✗") || it.contains("✓") },
             "观测行不得用通过/失败的符号：\n${obsRows.take(3).joinToString("\n")}",
         )
-        assertTrue(obsRows.any { it.contains("USED") } && obsRows.any { it.contains("UNUSED") }, "两种观测都要出现：\n${obsRows.take(5).joinToString("\n")}")
+        assertTrue(
+            obsRows.any { it.contains("PATCHED_") } && obsRows.any { it.contains("UNPATCHED") },
+            "观测值要同时出现「已布纤」与「未布纤」两类：\n${obsRows.take(5).joinToString("\n")}",
+        )
 
         // ② 计数行里观测值**不**混进 PASS/FAIL
         assertTrue(

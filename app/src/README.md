@@ -183,6 +183,29 @@ NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
 这一段**只呈现不解释**（语义在各检查项 README 与 §2 原文里，复述一遍必然分叉），
 也**不重复实现配置校验**（那是插件的事，§14.4）。未跑的项不列：它们永远不会读配置。
 
+### ⚠️ 已知阻塞：示例配置的 #3 / #11 现在会让 `check run` 拒绝整轮（原因在 host）
+
+`checks-sample.yaml` 的 #3 / #11 用了**插件扩展的** `rule.kind`
+（`power_by_fiber_presence` / `present_in_topologies`），而 host 的 §14.4-2 校验用的是
+**写死的 §14.1 闭集**（`ChecksConfigValidator.validKinds`），于是整份配置被判不合法：
+
+```
+rule.kind=power_by_fiber_presence 不在 §14.1 词汇表 [...] 内（§14.4-2）
+rule.kind=present_in_topologies   不在 §14.1 词汇表 [...] 内（§14.4-2）
+```
+
+⇒ `check run` 以退出码 2（配置错误）拒绝整轮。**这是对的**（不静默降级），
+但端到端因此跑不出 #3/#11 的新形态，直到 host 支持"插件声明的 rule.kind"
+（形如 t25 给**配置键**做的插件声明机制；或至少把这两个扩展 kind 加进 `validKinds`）。
+
+⚠️ **不要**为了"让它能跑"而退回旧 kind：`equals_when_idle` + `cross_aware` 的"空闲"是拿
+**交叉成员**推的，已被真机只读核查证伪（现场 `links`=0 而 `topologies`=126，
+拓扑 126 口与带光 126 口完全重合）——照它跑会得到 **126 条误报**。
+"能跑但结论全错"比"跑不起来"更危险。
+
+插件侧的语义与边界仍有完整证据：`plugin-checkitem` 的 `InputPowerCheckTest` /
+`PortUsageCheckTest`（含"现场形态 → 全 PASS、无一条 FAIL"这条治误报的正面证据）。
+
 ### 观测值（OBSERVED）在报告里怎么读
 
 §13.4 的 `CheckStatus` 有一个**不是结论**的取值：`OBSERVED`（观测值）。
@@ -209,6 +232,9 @@ NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
 | ST2/3/4 **没有** temperature、255/256 **没有** link-state/衰耗 | 文档未给出这些口的值 → **故意留空**（编一个值会被后来的人当成实测数据） |
 | 板卡 oper-status 只有 `ACTIVE` | §11.2-B2 里唯一观测到的取值（故 #2 只有 PASS，这是真机事实的边界） |
 
+⚠️ 检查项 11 的**数据源已从 `links` 改为 `topologies`**（维护侧裁决）："已使用/已布纤"
+的正确语义是**布纤登记成员**；以 links 判会让极性选择的爆炸半径失真 126 倍。
+观测值里同时给出"布纤登记 × 交叉"两个独立事实（如 `PATCHED_NOT_CROSSED` = 已布纤但无交叉）。
 ⚠️ 检查项 11 的口径（曾作为 **DOC-EXCHANGE R15** 上报）**已裁决**：
 §2-11 只说"在任一 link 的 src 或 dst 中即视为已使用"，未说"不在任何 link 中"判什么；
 裁决结果是维护侧建议、用户确认的口径 —— **缺省仅报告 USED / UNUSED 的观测值，不据此判故障**。

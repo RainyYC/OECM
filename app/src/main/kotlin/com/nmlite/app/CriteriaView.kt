@@ -75,7 +75,7 @@ internal object CriteriaView {
             parts += "判据=（配置里没有 rule）"
         } else {
             val ruleText = ArrayList<String>()
-            (rule["kind"] as? String)?.let { ruleText += "kind=$it" }
+            (rule["kind"] as? String)?.let { ruleText += "kind=$it${kindGloss(it)}" }
             VALUE_KEYS.forEach { key ->
                 rule[key]?.let { v -> ruleText += "$key=${renderValue(v)}" }
             }
@@ -105,6 +105,23 @@ internal object CriteriaView {
         (raw["board_expectations"] as? List<*>)?.let { parts += "board_expectations=${it.size} 条" }
         (raw["not_applicable_ports"] as? List<*>)?.let { parts += "not_applicable_ports=${renderValue(it)}" }
         return parts.joinToString("；")
+    }
+
+    /**
+     * 判据 kind 的**一句话注解**（只给读者一个方向，不替代语义）。
+     *
+     * ⚠️ 为什么只注这几个、而且不写完整语义：判据的权威定义在**插件**（`plugin-checkitem` 的
+     *    各检查项 README 与 KDoc）。这里重复一遍完整语义必然分叉，而分叉的后果是
+     *    "报告里的解释与实现不一致"——比没有注解更坏。故只给"往哪个方向读"的提示，
+     *    并**只给会让人误读的那几个 kind**：`power_by_fiber_presence` 与
+     *    `present_in_topologies` 是新扩展（名字里没有"光功率/使用"这类常识线索），
+     *    `equals_when_idle` 的"空闲"曾被真机证据证伪（不注一句容易被读成"交叉里的空闲"）。
+     */
+    private fun kindGloss(kind: String): String = when (kind) {
+        "power_by_fiber_presence" -> "（在布纤登记中 ⇒ 期望有光；不在 ⇒ 期望无光）"
+        "present_in_topologies" -> "（是否在布纤登记中；缺省仅报告观测值）"
+        "equals_when_idle" -> "（空闲 ⇒ 期望无光）"
+        else -> ""
     }
 
     /** 集合用 `[a, b]`，标量原样；**不做单位换算、不做数值格式化**（避免"看起来处理过"）。 */
