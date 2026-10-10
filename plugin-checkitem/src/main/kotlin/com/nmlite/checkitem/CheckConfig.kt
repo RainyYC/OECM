@@ -104,6 +104,10 @@ object Section14_1Kinds {
     val EXTENSIONS: List<String> = listOf(
         "power_by_fiber_presence", // #3：按布纤登记分集合判输入光功率
         "present_in_topologies", // #11：该口是否已在布纤登记中
+        // ⚠️ #2 的 `in_whitelist`：它**一直是**插件侧扩展，但此前从没登记过，
+        //    于是"插件实现了、配置却写不出来"（宿主 §14.4-2 只认 §14.1 已知集，
+        //    配置一写就在启动期被拒）。声明机制落地后它才第一次真的可用。
+        "in_whitelist",
     )
 
     /** 词汇表全集（原文 + 本插件扩展）——错误消息里列它，让运维知道能写什么。 */

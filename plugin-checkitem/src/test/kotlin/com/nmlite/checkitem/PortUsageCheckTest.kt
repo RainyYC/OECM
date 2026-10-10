@@ -210,7 +210,10 @@ class PortUsageCheckTest {
             assertTrue(results.all { it.status == CheckStatus.OBSERVED }, "$results")
             assertTrue(results.all { it.actual == "UNPATCHED" }, "$results")
             val detail = results.first().detail!!
-            assertTrue(detail.contains("topologies 共 0 条"), "detail 要交代布纤登记为空：$detail")
+            assertTrue(
+            detail.contains("布纤登记=不在") && detail.contains("topologies 0 条"),
+            "detail 要交代布纤登记为空（含条数）：$detail",
+        )
         }
 
         @Test

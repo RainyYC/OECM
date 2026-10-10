@@ -341,6 +341,16 @@ class BoardConfigCheckItem : BaseCheckItemPlugin() {
      *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
+    /**
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     *
+     * 检查项 "1"：本项只实现 §14.1 的 `equals`（期望板型码逐实例给在 `board_expectations`）。
+     *
+     * ⚠️ 与 [configKeys] 同形的契约：**声明了就必须真的用**（否则宿主的校验会说谎）、
+     *    **用了就必须声明**（否则合法配置在启动期被拒，插件装了却用不了自己的判据）。
+     */
+    override val ruleKinds: Set<String> = setOf("equals")
+
     override val configKeys: Set<String> = setOf(
         "board_expectations", // 组件名 → 期望板型码（判据值的唯一来源，§14.3 检查项 1）
         "expected_component_count", // §14.4-6 的实例数校验（按选出的实例集比，不是硬编码 10）

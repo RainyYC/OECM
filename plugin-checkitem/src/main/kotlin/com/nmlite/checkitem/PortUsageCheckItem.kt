@@ -95,8 +95,8 @@ object PortUsageKeys {
 
     /** 口径说明（校验消息与结果 detail 共用同一段文案，避免两处措辞分叉）。 */
     const val POLICY_DECIDED: String =
-        "口径已裁决（DOC-EXCHANGE R15）：**缺省仅报告 USED/UNUSED 的观测值，不据此判故障**" +
-            "——未使用不天然意味着 FAIL，也不天然意味着不适用。"
+        "口径已裁决（DOC-EXCHANGE R15）：**缺省仅报告观测值（布纤登记 × 交叉），不据此判故障**" +
+            "——未布纤不天然意味着 FAIL，也不天然意味着不适用。"
 }
 
 /**
@@ -346,13 +346,14 @@ object PortUsageJudge {
         val fact = UsageFact.of(patched, crossed, inComponents)
 
         val expected = "在布纤登记（topologies）中"
+        // ⚠️ 逐行 detail 保持**短**：一份报告里同一句解释重复 12 遍会淹掉真正的差异
+        //    （"两个数据源互相推不出来"这类说明属于**每项一次**的层级，已由 [POLICY_DECIDED]
+        //    与报告的状态口径一节承担）。行内只留：形态含义 + 三个计数。
         val detailOf = buildString {
             append(fact.note)
-            append("。事实 ①布纤登记=${if (patched) "在" else "不在"}（topologies 共 ${snapshot.topologies.size} 条）")
-            append("；②交叉=${if (crossed) "有" else "无"}（links 共 ${snapshot.crossLinks.size} 条）")
-            append("；③组件=${if (inComponents) "在" else "不在"}。")
-            append("⚠️ ①② 取自**两个独立数据源**，互相推不出来：带光（光纤已插且远端有光）与")
-            append("交叉（矩阵内导通）是独立事实，现场前者 126 个而后者 0 条。")
+            append("（①布纤登记=${if (patched) "在" else "不在"}/topologies ${snapshot.topologies.size} 条；")
+            append("②交叉=${if (crossed) "有" else "无"}/links ${snapshot.crossLinks.size} 条；")
+            append("③组件=${if (inComponents) "在" else "不在"}）")
         }
 
         return when (config.unusedPolicy) {
@@ -415,6 +416,18 @@ class PortUsageCheckItem : BaseCheckItemPlugin() {
      *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
+    /**
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     *
+     * 检查项 "11"：本插件补充的 `present_in_topologies`（是否在**布纤登记**中）。
+     * ⚠️ 与 §14.1 的 `present_in_any_link` **不是**同一个判据：后者判"在不在交叉里"，
+     *    而"已使用/已布纤"的正确语义是 topologies 成员（维护侧裁决 + 真机证据）。
+     *
+     * ⚠️ 与 [configKeys] 同形的契约：**声明了就必须真的用**（否则宿主的校验会说谎）、
+     *    **用了就必须声明**（否则合法配置在启动期被拒，插件装了却用不了自己的判据）。
+     */
+    override val ruleKinds: Set<String> = setOf("present_in_topologies")
+
     override val configKeys: Set<String> = setOf(
         // ⚠️ 路径形态：这个键在宿主**已解释的** `rule` 对象**内部**
         //    （`rule` 是 §14.1 `kind` 闭集词汇表所在地）。声明它**不会**把整个 `rule`

@@ -63,6 +63,18 @@ class InputPowerCheckItem : CheckItem {
      *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
+    /**
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     *
+     * 检查项 3：本项的**基础判据** `power_by_fiber_presence` 是本插件对 §14.1 的扩展
+     * （按布纤登记分集合）；`not_equals` 供 `role_overrides` 用（SR/MON 这类常亮口）。
+     * 两者的语义与理由见 [RuleKind]。
+     *
+     * ⚠️ 与 [configKeys] 同形的契约：**声明了就必须真的用**（否则宿主的校验会说谎）、
+     *    **用了就必须声明**（否则合法配置在启动期被拒，插件装了却用不了自己的判据）。
+     */
+    override val ruleKinds: Set<String> = setOf("power_by_fiber_presence", "not_equals")
+
     override val configKeys: Set<String> = setOf(
         "role_rules", // 端口 → 角色的判定规则（§15 红线 5，缺了本项拒绝运行；R11 待裁决）
         "not_applicable_ports", // 设计上就没有 input 叶的口（1-11 板 MONT/MONR，落 SKIPPED_ROLE）

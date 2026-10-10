@@ -25,7 +25,31 @@ package com.nmlite.checkitem
 import com.nmlite.plugin.CheckContext
 import com.nmlite.southbound.model.CheckResult
 
-/** 检查项 4 的插件身份（与本插件 jar 的清单文件逐字一致）。 */
+/**
+ * 检查项 4：TKP1OM256 输出光功率（空闲业务口 == -60.0 dBm）。
+ *
+ * ============================================================================
+ * ⚠️⚠️ 【脆弱点：本项是"**交叉 DOWN 单独立项上报**"这条检测的**唯一载体**】
+ *
+ * 交叉态的三分类（活跃 → 跳过 / DOWN → 单独立项 FAIL / 未知 → 缺失）由共用判定体
+ * [PortPowerJudge] 在 `cross_aware && kind == equals_when_idle` 时执行。
+ * 检查项 3（输入光功率）**已经不再走这条路**：它的判据改成按布纤登记分集合
+ * （`power_by_fiber_presence`），而"空闲"当初是从交叉成员推出来的那条推导
+ * 被真机证据证伪（现场 links=0 而 topologies=126）——故 #3 的 profile 连 `cross_aware`
+ * 都拒绝。⇒ **今天只有本项还在覆盖"交叉 DOWN"**。
+ *
+ * 为什么这构成脆弱点："只剩一处覆盖"的检测，任何一次改动都可能把它**静默清空**——
+ * 改的人只会看到"#4 的配置改了一下"，不会看到"交叉 DOWN 从此没人报"。
+ * 故在此显式写明，并要求：
+ *   · 改动本项的 kind / `cross_aware` / 范围（BUSINESS）时，先确认交叉 DOWN 仍有归属；
+ *   · 将来 P4 的**交叉管理**（§2 的 #12）落地后，这条应有**独立归属**
+ *     （它本来是设备域事实，寄生在"光功率"项下只是权宜）。
+ *
+ * ⚠️ 反过来，#4 的 `equals_when_idle` 语义**在真机上是对的**（与 #3 不同）：
+ *    输出有光要求 OXC 真的把光切过去 ⇒ "不在交叉里 ⇒ 不输出"对**输出**成立
+ *    （输入的光来自设备之外，故对输入不成立）。#4 实测 PASS=272 / SKIP_ROLE=12。
+ * ============================================================================
+ */
 object OutputPowerSpec {
     const val PLUGIN_ID: String = "plugin-checkitem-output-power"
     const val CHECK_ID: String = "4"
@@ -64,6 +88,16 @@ class OutputPowerCheckItem : BaseCheckItemPlugin() {
      *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
+    /**
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     *
+     * 检查项 "4"：§14.1 的 `equals_when_idle`（"空闲 ⇒ 不输出"）。
+     *
+     * ⚠️ 与 [configKeys] 同形的契约：**声明了就必须真的用**（否则宿主的校验会说谎）、
+     *    **用了就必须声明**（否则合法配置在启动期被拒，插件装了却用不了自己的判据）。
+     */
+    override val ruleKinds: Set<String> = setOf("equals_when_idle")
+
     override val configKeys: Set<String> = setOf(
         "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
         "not_applicable_ports", // 设计上就没有该叶的口（落 SKIPPED_ROLE）
