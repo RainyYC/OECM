@@ -96,6 +96,7 @@ grep -rhoE "^\s*@(Test|ParameterizedTest|RepeatedTest)\b" --include="*.kt" <模�
 |---|---|
 | **[`docs/内网验证清单.md`](docs/内网验证清单.md)** | **内网/真机待验证项**（怎么取、取回来改什么） |
 | [`docs/运行与运维.md`](docs/运行与运维.md) | 跨平台构建、分发结构、运维模型、配置、未闭合项 |
+| [`docs/Agent集成设计.md`](docs/Agent集成设计.md) | **DSH 作为 Agent 面**的集成设计（对规格的三条补充约束，待维护侧确认） |
 | [`docs/P2-验收清单.md`](docs/P2-验收清单.md) | P2 验收标准、集成约束、基线数字、检查工具自身的坑 |
 | [`docs/P1-一致性核对.md`](docs/P1-一致性核对.md) | P1 的 21 条一致性问题 |
 | [`docs/handoff/`](docs/handoff/) | 各模块的交接记录 |
