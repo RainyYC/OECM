@@ -62,6 +62,16 @@ class PluginsOpsTest {
         // 只关本用例真的建过的那一个：`lateinit` 未初始化说明用例在装入前就失败了。
         if (::loader.isInitialized) {
             loader.shutdown()
+            // ★ 断言"收尾真的发生了"：去掉上面那行 shutdown，这里立刻红。
+            //   ⚠️ 为什么必须断言：那 7 个 Windows 失败的触发条件（jar 被打开 ⇒ 删不掉）
+            //   在 Linux 上不存在，本机复现不了失败——若不断言，收尾逻辑可以悄悄失效而无人发现。
+            //   shutdown 会把每个插件走完 onStop → onUnload → 关 ClassLoader 并移出在册表，
+            //   故"在册表为空"就是"ClassLoader 已关"的可观测侧面。
+            assertEquals(
+                emptyList<Any>(),
+                loader.statuses(),
+                "加载器没有真正收尾：Windows 上 jar 会一直被锁，测试临时目录删不掉（那 7 个失败的真因）",
+            )
         }
     }
 
