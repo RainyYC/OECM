@@ -52,6 +52,10 @@ class TempRepo:
         self.write("red.sh", RED, exec=True)
         self.write("green.sh", GREEN, exec=True)
         self.write("badcompile.sh", BAD_COMPILE, exec=True)
+        # ⚠️ 测试命令写出来的产物（结果目录、假 gradlew 的参数记录）必须被忽略：
+        #    真实仓库里 Gradle 的结果目录在 build/ 下、本来就忽略；临时仓库要显式写上，
+        #    否则工具会（**正确地**）判"还原后工作区不干净"——那不是工具的问题，是用例的。
+        self.write(".gitignore", "results/\ngradlew-args.txt\nbuild/\n")
         self._git("add", "-A")
         self._git("commit", "-qm", "init")
 
@@ -256,12 +260,22 @@ class DefaultInvocation(MutateTestBase):
 
     def test_默认会加_rerun_tasks_并推导编译任务(self) -> None:
         # 用假的 gradlew 记录收到的参数（不真跑 Gradle：被测的是**驱动传了什么**）
-        self.repo.write("gradlew",
-                        "#!/bin/sh\necho \"$@\" >> gradlew-args.txt\nexit 0\n", exec=True)
-        # ⚠️ 假 gradlew 要往仓库里写它收到的参数 ⇒ 加进 .gitignore。
-        #    否则跑完它会留下**未跟踪文件**，而工具会（正确地）判"还原后不干净"——
-        #    那不是工具的问题，是这条用例自己制造的残留。
-        self.repo.write(".gitignore", "gradlew-args.txt\n")
+        # 假 gradlew：记录收到的参数；**跑测试任务时**像 Gradle 那样写出结果 XML。
+        # ⚠️ 为什么要写 XML：默认路径（`--test`）的判据是**机器可读的 XML**，
+        #    不写的话工具会（正确地）判"没有测试结果 XML ⇒ 变异无效"——
+        #    那样这条用例就只能验参数、验不到判据。
+        self.repo.write(
+            "gradlew",
+            "#!/bin/sh\n"
+            "echo \"$@\" >> gradlew-args.txt\n"
+            "if [ \"$2\" = \":app:test\" ]; then\n"
+            "  mkdir -p app/build/test-results/test\n"
+            "  printf '%s' '<testsuite name=\"x\" tests=\"3\" skipped=\"0\" failures=\"0\" errors=\"0\"/>' "
+            "> app/build/test-results/test/TEST-x.xml\n"
+            "fi\n"
+            "exit 0\n",
+            exec=True,
+        )
         self.repo._git("add", "-A")
         self.repo._git("commit", "-qm", "gradlew shim")
 
@@ -274,9 +288,12 @@ class DefaultInvocation(MutateTestBase):
         self.assertLess(args.index("--offline :app:compileTestKotlin"),
                         args.index("--offline :app:test --rerun-tasks"),
                         "编译必须在测试之前")
-        self.assertEqual([], self.repo.porcelain(), "假 gradlew 改了工作区？不该")
-        # 假 gradlew 两次都退 0 ⇒ 变异存活（顺带验了存活路径）
-        self.assertEqual("survived", self.repo.log_lines()[0]["verdict"])
+        self.assertEqual([], self.repo.porcelain(), "假 gradlew 写出来的结果目录应当被 .gitignore 覆盖")
+        # 两次都退 0，且结果 XML 里有 3 条用例 ⇒ 存活；条数来自 XML（机器可读）
+        line = self.repo.log_lines()[0]
+        self.assertEqual("survived", line["verdict"])
+        self.assertEqual(3, line["executed"], "默认路径的用例条数也必须来自 XML")
+        self.assertEqual("xml", line["verdict_source"], "给了 --test 就应当走 XML 判据")
 
 
 # ===========================================================================
@@ -422,6 +439,170 @@ class WorksInGitWorktree(unittest.TestCase):
             self.assertEqual("", status, f"worktree 应当干净：{status}")
         finally:
             shutil.rmtree(base, ignore_errors=True)
+
+
+# ===========================================================================
+# ③c ★ 真实 Gradle 判据（fixture 驱动）—— 上一轮的 19 例**测不到**的那条路径
+#
+# ⚠️⚠️ 为什么必须有这一组：上一轮所有用例都用 shim 脚本冒充测试命令，
+#     **永远不会产生真实的 Gradle 输出** ⇒ "Gradle 输出里含 NO-SOURCE 噪声"这件事
+#     在测试环境里根本不存在 ⇒ 19 例全绿，而工具对**任何** Gradle 目标恒报"变异无效"。
+#     这与 worktree 那条教训是同一个：**测试环境的保真度决定它能发现什么**。
+#     故这里喂的是**真实 Gradle 输出**（逐字存下来的 artifact）与**真实结果 XML**。
+# ===========================================================================
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def load_gradle_module():
+    """把 tools/mutate.py 当模块导入（它是脚本，没有包结构）。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mutate_tool", TOOL)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class RealGradleFixtures(unittest.TestCase):
+    """判据函数对**真实 Gradle 输出**的行为（纯函数级，秒级）。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = load_gradle_module()
+
+    def fixture(self, name: str) -> str:
+        f = FIXTURES / name
+        self.assertTrue(f.is_file(), f"缺 fixture：{f}")
+        return f.read_text(encoding="utf-8")
+
+    def test_真实全绿输出里含_NO_SOURCE_但不得判成没跑测试(self) -> None:
+        # ★ 这条就是本缺陷的回归防线：
+        #   真实输出里有 6 处 `> Task :x:processResources NO-SOURCE`，
+        #   而裸 NO-SOURCE 子串匹配会让它被判成"0 条测试"。
+        text = self.fixture("gradle-plugin-api-test-ok.txt")
+        self.assertIn("NO-SOURCE", text, "fixture 必须含噪声行，否则这条用例没有区分力")
+        self.assertGreaterEqual(text.count("NO-SOURCE"), 3, "噪声应当有多处")
+        self.assertFalse(
+            self.mod.looks_like_no_tests_ran(text),
+            "真实全绿输出被判成'没跑测试'——裸 NO-SOURCE 子串匹配的旧缺陷复发了",
+        )
+
+    def test_真实红色的输出也不得判成没跑测试(self) -> None:
+        text = self.fixture("gradle-plugin-api-test-red.txt")
+        self.assertIn("tests completed", text)
+        self.assertFalse(self.mod.looks_like_no_tests_ran(text))
+
+    def test_真实的没有测试必须仍被判成没跑(self) -> None:
+        # 负向对照（反向）：真的 0 条测试要**仍然**判 invalid，否则就是把判据改成恒 false 来"修好"。
+        text = self.fixture("gradle-no-tests-ran.txt")
+        self.assertIn("No tests found for given includes", text)
+        self.assertTrue(self.mod.looks_like_no_tests_ran(text))
+
+    def test_XML_求和是机器可读的(self) -> None:
+        files, tests, bad = self.mod.read_xml_totals([FIXTURES / "xml-ok"])
+        self.assertEqual(8, files, "结果 XML 应当有 8 个（fixture 是真实产物）")
+        self.assertEqual(32, tests)
+        self.assertEqual(0, bad)
+        files, tests, bad = self.mod.read_xml_totals([FIXTURES / "xml-red"])
+        self.assertEqual(32, tests)
+        self.assertEqual(4, bad, "真实红的那次是 32 条里 4 条失败——数必须来自 XML 而不是文本")
+
+
+class XmlVerdictEndToEnd(MutateTestBase):
+    """端到端：判据确实按结果 XML 裁决。
+
+    ⚠️ 设计要点：结果 XML 必须由**测试命令自己写出来**，而不是事先摆好——
+        因为工具会在跑之前**删掉旧结果**（这是它防"过期 XML 假读数"的手段）。
+        真实 Gradle 正是"跑的过程中写 XML"，这里的 shim 照做，才fidelity 一致。
+    """
+
+    RESULTS = "results"   # 仓库里的结果目录（工具跑前会删它，shim 再写出来）
+
+    def shim(self, gradle_output: str | None, xml_src: Path | None, exit_code: int) -> None:
+        """造一个"像 Gradle 那样"的 shim：打输出 → 写结果 XML → 按码退出。"""
+        lines = ["#!/bin/sh", "set -e", f'mkdir -p "{self.RESULTS}"']
+        if gradle_output:
+            lines.append(f"cat {FIXTURES / gradle_output}")
+        if xml_src is not None:
+            lines.append(f'cp -r {xml_src}/. "{self.RESULTS}/"')
+        # `set -e` 下 cat/cp 失败会提前退出；退出码用显式 exit 控制
+        lines.append(f"exit {exit_code}")
+        self.repo.write("fake-gradle.sh", "\n".join(lines) + "\n", exec=True)
+        self.repo._git("add", "-A")
+        self.repo._git("commit", "-qm", f"fake gradle: {gradle_output} / {xml_src} / exit {exit_code}")
+
+    def run_xml(self, name: str, expect: int | None = None) -> subprocess.CompletedProcess:
+        return self.repo.run(
+            "run", "--name", name, "--file", "src.py",
+            "--replace", "return 1", "--with", "return 2",
+            "--test-cmd", "./fake-gradle.sh", "--verdict-source", "xml",
+            "--results-dir", str(self.repo.dir / self.RESULTS),
+            "--compile-cmd", "./green.sh", expect=expect,
+        )
+
+    # ------------------------------------------------------------------ 正文
+
+    def test_真实全绿的输出_文本判据不得判无效(self) -> None:
+        # ★ 本缺陷的回归防线：判据里若还留着裸 NO-SOURCE，这条会红。
+        self.shim("gradle-plugin-api-test-ok.txt", None, 0)
+        p = self.repo.run("run", "--name", "G1", "--file", "src.py",
+                          "--replace", "return 1", "--with", "return 2",
+                          "--test-cmd", "./fake-gradle.sh", "--verdict-source", "text",
+                          "--compile-cmd", "./green.sh")
+        self.assertNotIn("变异无效", p.stdout, f"真实全绿输出被判无效：\n{p.stdout}")
+        self.assertIn("变异存活", p.stdout)
+
+    def test_XML_模式_全绿判存活且条数来自_XML(self) -> None:
+        self.shim("gradle-plugin-api-test-ok.txt", FIXTURES / "xml-ok", 0)
+        p = self.run_xml("G2")
+        self.assertIn("变异存活", p.stdout)
+        self.assertIn("8 个文件 / 32 条用例 / 0 条失败", p.stdout)
+        self.assertEqual("survived", self.repo.log_lines()[0]["verdict"])
+        self.assertEqual("xml", self.repo.log_lines()[0]["verdict_source"])
+
+    def test_XML_模式_真红判被捕获且失败数来自_XML(self) -> None:
+        self.shim("gradle-plugin-api-test-red.txt", FIXTURES / "xml-red", 1)
+        p = self.run_xml("G3", expect=0)
+        self.assertIn("变异被捕获", p.stdout)
+        self.assertIn("4 条失败（执行 32）", p.stdout, "条数必须来自 XML（机器可读），不是文本解析")
+        self.assertEqual(4, self.repo.log_lines()[0]["failures"])
+        self.assertEqual(32, self.repo.log_lines()[0]["executed"])
+
+    def test_XML_模式_没有_XML_判无效(self) -> None:
+        # ① 没有 XML：测试任务很可能压根没跑
+        self.shim("gradle-no-tests-ran.txt", None, 1)
+        p = self.run_xml("G4", expect=3)
+        self.assertIn("没有测试结果 XML", p.stdout)
+        self.assertIn("不是一回事", p.stdout, "必须说清与'tests=0'的区别")
+        self.assertEqual("invalid", self.repo.log_lines()[0]["verdict"])
+        self.assertFalse(self.repo.log_lines()[0]["test_ran"])
+
+    def test_XML_模式_tests为0_的报法与没有XML不同(self) -> None:
+        # ② XML 在、但 tests=0：跑了却没执行任何用例 —— 与"没有 XML"**分开报**
+        zero_src = Path(tempfile.mkdtemp(prefix="nmlite-zero-xml-"))
+        try:
+            shutil.copytree(FIXTURES / "xml-ok", zero_src, dirs_exist_ok=True)
+            for xml in zero_src.rglob("*.xml"):
+                xml.write_text(
+                    xml.read_text(encoding="utf-8").replace('tests="', 'tests="0" data-orig="'),
+                    encoding="utf-8",
+                )
+            self.shim(None, zero_src, 0)
+            p = self.run_xml("G5", expect=3)
+        finally:
+            shutil.rmtree(zero_src, ignore_errors=True)
+        self.assertIn("tests=0", p.stdout)
+        self.assertIn("没有执行任何用例", p.stdout)
+        self.assertNotIn("没有测试结果 XML", p.stdout, "两种情况的报法必须不同")
+        self.assertTrue(self.repo.log_lines()[0]["test_ran"], "这一档是'跑了但没执行'，不是'没跑'")
+
+    def test_xml_模式解析不出结果目录时拒绝_不静默退化(self) -> None:
+        p = self.repo.run("run", "--name", "G6", "--file", "src.py",
+                          "--replace", "return 1", "--with", "return 2",
+                          "--test-cmd", "./green.sh", "--verdict-source", "xml",
+                          "--compile-cmd", "./green.sh", expect=5)
+        self.assertIn("--results-dir", p.stderr)
 
 
 # ===========================================================================

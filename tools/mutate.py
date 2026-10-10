@@ -406,23 +406,18 @@ def cmd_run(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_USAGE
-        xml_dirs = [repo / "build" / "test-results"]  # 占位：下面用 derive 覆盖
-        xml_dirs = derive_results_dirs(repo, args.test)
-        if not xml_dirs:
-            parent = repo / (re.fullmatch(r":([A-Za-z0-9_.-]+):", args.test).group(1)
-                             if re.fullmatch(r":([A-Za-z0-9_.-]+):[A-Za-z0-9_-]+", args.test) else "")
-            cand = parent / "build" / "test-results"
-            if cand.is_dir():
-                xml_dirs = [cand]
-        if not xml_dirs:
-            # 结果目录**还不存在**是正常的（第一次跑之前它不存在）⇒ 用约定路径，
-            # 跑完之后再读；读不到就是"没产出 XML"——那正是要判 invalid 的情况之一。
-            m = re.fullmatch(r":([A-Za-z0-9_.-]+):([A-Za-z0-9_-]+)", args.test)
-            if not m:
-                print(f"✗ 无法从 `--test {args.test}` 推导结果目录；请给 --results-dir",
-                      file=sys.stderr)
-                return EXIT_USAGE
-            xml_dirs = [repo / m.group(1) / "build" / "test-results" / m.group(2)]
+        # 约定路径：Gradle 把结果写在 `<模块>/build/test-results/<任务>`。
+        # ⚠️ 该目录在"第一次跑之前"可能还不存在——这是正常的，
+        #    故这里**不检查存在性**；跑完之后读不到 XML 就判 invalid（那正是要报的情况之一）。
+        m = re.fullmatch(r":([A-Za-z0-9_.-]+):([A-Za-z0-9_-]+)", args.test)
+        if not m:
+            print(
+                f"✗ 无法从 `--test {args.test}` 推导结果目录（期望形态 `:模块:任务`）。\n"
+                "  处置：显式给 `--results-dir <目录>`。",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
+        xml_dirs = [repo / m.group(1) / "build" / "test-results" / m.group(2)]
     if source == VERDICT_SOURCE_XML:
         print(f"判据计划  : 读测试结果 XML（{xml_dirs[0] if xml_dirs else '?'}…）——")
         print("            机器可读：不受 Gradle 输出文案影响（裸 NO-SOURCE 曾导致恒判'无效'）")
