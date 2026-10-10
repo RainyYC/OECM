@@ -16,6 +16,13 @@ mutate.py —— 变异驱动（把"先提交再变异"从纪律落成工具强�
    把它记成"被捕获"是本会话踩过的另一类假读数。故工具**先编译再跑测试**，
    编译不过就判 `invalid`，并明确写"不计入结果"。
 
+②' **判据优先机器可读信号**（曾经的伤疤，见 README「判据的已知易错点」）：
+   Gradle 任务读 `build/test-results/**/*.xml` 的 `tests` 求和（0 条 ⇒ invalid），
+   **不读** Gradle 的输出文本——因为每个"没有 Java 源"的任务都会打
+   `> Task :x:processResources NO-SOURCE`，任何 Gradle 运行都含它。
+   曾经用裸 `NO-SOURCE` 做子串匹配 ⇒ **对任何 Gradle 目标恒报"变异无效"**。
+   非 Gradle 的 `--test-cmd` 仍用文本判据，但已收窄（裸 NO-SOURCE 已删除）。
+
 ③ **"绿"（变异存活）为什么是**有价值的结果**：它意味着**断言没覆盖到这条路径**——
    是发现缺口的信号，不是工具失败。故工具给它一条显著的成功式横幅，并给出退出码语义
    （见下），而不是混进"失败"里。
@@ -240,21 +247,87 @@ def run_cmd(cmd: str, repo: Path, timeout: int) -> tuple[int, str]:
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
-# "一条测试都没跑起来"的标志。⚠️ 这类"红"不能算"被捕获"：
-#   它就发生在本次任务里——我用 `python3 -m unittest discover`（默认 pattern 是 `test*.py`）
-#   但文件叫 `mutate_test.py` ⇒ 发现 0 条 ⇒ unittest 退出 5 ⇒
-#   工具报"被捕获"，而实际上**什么都没验**。这与"编译失败被当成被捕获"是同一家族：
-#   **红的来源不是断言**。故这里把它单独判成 invalid。
-NO_TESTS_MARKERS = (
-    "Ran 0 tests",                  # unittest
-    "no tests found", "NO-SOURCE",  # Gradle 没找到测试源
-    "Test events were not received",  # Gradle 测试 JVM 没起来
+# ============================================================================
+# 判据（裁决"这次变异算不算被捕获"）——**优先机器可读信号**
+#
+# ⚠️⚠️ 【为什么改成读 XML，而不是读输出文本】
+#   本工具在同一处已经栽了**三次**，病灶是同一个：**判据靠读文本，而文本里有无关的噪声**。
+#     ① `unittest discover` 默认 pattern 不匹配 ⇒ 发现 0 条 ⇒ 假"被捕获"
+#     ② worktree 里 `.git` 是文件 ⇒ 崩在 finally（与读文本无关，但同属"环境假设"）
+#     ③ **裸 `NO-SOURCE` 子串** ⇒ 恒报"变异无效"：Gradle 给每个"没有 Java 源"的任务
+#        都打 `> Task :x:processResources NO-SOURCE`，于是**任何** Gradle 运行都命中它
+#        ⇒ 对**任何** Gradle 目标恒判"0 条测试"。内网成员与 Lead 实测复现过
+#        （工具说"没跑起来"，而同一份输出里明明有 `114 tests completed, 2 failed`）。
+#    ①②③ 的教训：**别去猜文本，去读机器可读的事实**。
+#    Gradle 侧的机器可读事实就是 `build/test-results/**/*.xml` 的 `tests` 属性：
+#    它由测试框架自己写、不受 Gradle 输出文案影响，且能区分两种**含义不同**的情况：
+#      · XML 存在但 `tests="0"`  ⇒ 测试跑了，但一条用例都没执行
+#      · XML 根本不存在          ⇒ 测试任务很可能压根没跑（`No tests found` / NO-SOURCE / 早失败）
+#    ⚠️ 文本判据**保留但收窄**（`--test-cmd` 走非 Gradle 时还需要它）：
+#       裸的 `NO-SOURCE` 已删除——它必须与"**测试任务本身**被标 NO-SOURCE"区分开。
+# ============================================================================
+
+VERDICT_SOURCE_XML = "xml"
+VERDICT_SOURCE_TEXT = "text"
+
+# 非 Gradle（`--test-cmd`）场景的文本标志。⚠️ 每条都要**尽量不容易被无关噪声命中**。
+NO_TESTS_MARKERS_TEXT = (
+    "ran 0 tests",                      # unittest 的汇总行
+    "no tests found",                   # Gradle: `No tests found for given includes: [...]`
+    "test events were not received",    # Gradle: 测试 JVM 没起来
+)
+
+# 只有**测试任务自己**被标 NO-SOURCE 才算"没测试"（而不是 processResources 之类的无关任务）。
+# ⚠️ 裸 `NO-SOURCE` 会命中 `> Task :x:processResources NO-SOURCE` —— 那是本缺陷的成因。
+NO_TESTS_PATTERN_TEXT = (
+    re.compile(r">\s*Task\s+\S*:test\S*\s+NO-SOURCE", re.I),
 )
 
 
 def looks_like_no_tests_ran(output: str) -> bool:
+    """文本判据（**只**用于非 Gradle 的 `--test-cmd`）。
+
+    ⚠️ 用它之前先问：有没有机器可读的信号？有就别用这个。
+    """
     low = output.lower()
-    return any(m.lower() in low for m in NO_TESTS_MARKERS)
+    if any(m in low for m in NO_TESTS_MARKERS_TEXT):
+        return True
+    return any(p.search(output) for p in NO_TESTS_PATTERN_TEXT)
+
+
+def read_xml_totals(results_dirs: list[Path]) -> tuple[int, int, int]:
+    """机器可读判据：把测试结果 XML 的 `tests` / `failures+errors` 求和。
+
+    返回 (xml 文件数, tests 总数, failures+errors 总数)。
+
+    ⚠️ 只读 `tests=` 与 `failures=`/`errors=` 这几个属性，**不解析**用例名与堆栈：
+        本工具只需要"跑了几条、红了几条"，多解析一分就多一分对 JUnit XML 方言的假设。
+    ⚠️ 忽略 `binary/` 之类的非 XML 内容（Gradle 会在结果目录里放二进制输出）。
+    """
+    files = 0
+    tests = 0
+    bad = 0
+    for d in results_dirs:
+        if not d.is_dir():
+            continue
+        for xml in sorted(d.rglob("*.xml")):
+            text = xml.read_text(encoding="utf-8", errors="replace")
+            m = re.search(r"<testsuite\b[^>]*>", text)
+            if not m:
+                continue
+            head = m.group(0)
+            files += 1
+            tests += int((re.search(r'\btests="(\d+)"', head) or
+                          re.search(r'\btests="(\d+)"', text) or
+                          _ZERO).group(1))
+            for attr in ("failures", "errors"):
+                mm = re.search(rf'\b{attr}="(\d+)"', head)
+                if mm:
+                    bad += int(mm.group(1))
+    return files, tests, bad
+
+
+_ZERO = re.compile(r"(0)")
 
 
 def count_test_failures(output: str) -> tuple[int, int]:
@@ -315,6 +388,44 @@ def cmd_run(args: argparse.Namespace) -> int:
     if not test_cmd:
         print("✗ 必须给出测试：`--test ':app:test'` 或 `--test-cmd '<命令>'`", file=sys.stderr)
         return EXIT_USAGE
+
+    # 判据来源：能给 Gradle 任务名就用**机器可读**的 XML（默认），否则用收窄后的文本。
+    source = args.verdict_source
+    if source == "auto":
+        source = VERDICT_SOURCE_XML if args.test else VERDICT_SOURCE_TEXT
+
+    # XML 模式必须有能解析出来的结果目录；**不静默退化**成文本判据——
+    # 那正是本缺陷的成因（拿文本当事实）。宁可报错让人显式给 --results-dir。
+    xml_dirs: list[Path] = [Path(d) for d in (args.results_dir or [])]
+    if source == VERDICT_SOURCE_XML and not xml_dirs:
+        if not args.test:
+            print(
+                "✗ 判据来源选了 xml，但既没给 --test（无法推导结果目录）也没给 --results-dir。\n"
+                "  处置：给 `--test ':模块:任务'`（自动推导 build/test-results/<任务>），"
+                "或显式 `--results-dir <目录>`；也可 `--verdict-source text` 走文本判据。",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
+        xml_dirs = [repo / "build" / "test-results"]  # 占位：下面用 derive 覆盖
+        xml_dirs = derive_results_dirs(repo, args.test)
+        if not xml_dirs:
+            parent = repo / (re.fullmatch(r":([A-Za-z0-9_.-]+):", args.test).group(1)
+                             if re.fullmatch(r":([A-Za-z0-9_.-]+):[A-Za-z0-9_-]+", args.test) else "")
+            cand = parent / "build" / "test-results"
+            if cand.is_dir():
+                xml_dirs = [cand]
+        if not xml_dirs:
+            # 结果目录**还不存在**是正常的（第一次跑之前它不存在）⇒ 用约定路径，
+            # 跑完之后再读；读不到就是"没产出 XML"——那正是要判 invalid 的情况之一。
+            m = re.fullmatch(r":([A-Za-z0-9_.-]+):([A-Za-z0-9_-]+)", args.test)
+            if not m:
+                print(f"✗ 无法从 `--test {args.test}` 推导结果目录；请给 --results-dir",
+                      file=sys.stderr)
+                return EXIT_USAGE
+            xml_dirs = [repo / m.group(1) / "build" / "test-results" / m.group(2)]
+    if source == VERDICT_SOURCE_XML:
+        print(f"判据计划  : 读测试结果 XML（{xml_dirs[0] if xml_dirs else '?'}…）——")
+        print("            机器可读：不受 Gradle 输出文案影响（裸 NO-SOURCE 曾导致恒判'无效'）")
 
     compile_cmds = list(args.compile_cmd or [])
     if not compile_cmds and args.test:
@@ -379,7 +490,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             return EXIT_INVALID
         else:
             # ---- ③ 清旧结果（过期 XML = 假读数）----
-            dirs = [Path(d) for d in (args.results_dir or [])] or derive_results_dirs(repo, args.test or "")
+            dirs = xml_dirs
             removed = []
             for d in dirs:
                 if d.is_dir():
@@ -392,24 +503,69 @@ def cmd_run(args: argparse.Namespace) -> int:
 
             # ---- ④ 跑测试 ----
             rc, out = run_cmd(test_cmd, repo, args.timeout)
-            fails, executed = count_test_failures(out)
             print(f"退出码    : {rc}")
-            if looks_like_no_tests_ran(out):
-                outcome = {
-                    "verdict": VERDICT_INVALID,
-                    "failures": None, "executed": 0, "test_ran": False,
-                    "detail": "测试没跑起来（0 条），它的红不能算作'被捕获'",
-                }
-                print()
-                print("结果      : ⚠ 变异无效（测试没跑起来 / 0 条），**不计入结果**")
-                print("为什么    : 这类'红'来自**红的来源不是断言**——")
-                print("            比如 `unittest discover` 的默认 pattern 是 `test*.py`，")
-                print("            文件名不匹配就发现 0 条并以非零码退出。把它记成'断言有牙'")
-                print("            与'编译失败被当成被捕获'是同一类假读数。")
-                print("处置      : 先把测试命令单独跑一遍，确认它真的跑了用例。")
-                print(tail(out, 10))
-                return EXIT_INVALID
-            if rc == 0:
+
+            # ---- ④b 裁决：Gradle 走**机器可读**的 XML；非 Gradle 走**收窄后的**文本 ----
+            if source == VERDICT_SOURCE_XML:
+                xml_files, xml_tests, xml_bad = read_xml_totals(dirs)
+                print(f"判据来源  : 测试结果 XML（{xml_files} 个文件 / {xml_tests} 条用例 / "
+                      f"{xml_bad} 条失败或错误）")
+                if xml_files == 0:
+                    outcome = {
+                        "verdict": VERDICT_INVALID,
+                        "failures": None, "executed": 0, "test_ran": False,
+                        "detail": "没有测试结果 XML：测试任务很可能压根没跑",
+                    }
+                    print()
+                    print("结果      : ⚠ 变异无效（**没有测试结果 XML**），不计入结果")
+                    print("为什么    : 测试任务没产出结果 XML ⇒ 它很可能压根没跑")
+                    print("            （Gradle 的 `No tests found for given includes` / 任务被跳过 / 早失败）。")
+                    print("            ⚠️ 这与'XML 存在但 tests=0'**不是一回事**：前者是'没跑'，")
+                    print("               后者是'跑了但一条用例都没有'——两者都要查，但方向不同。")
+                    print("            ⚠️ 这也是为什么判据必须读 XML：Gradle 的输出里**每个**")
+                    print("               '没有 Java 源'的任务都会打 NO-SOURCE，读文本必然误判。")
+                    print("处置      : 先把测试命令单独跑一遍，确认它真的执行了用例。")
+                    print(tail(out, 10))
+                    return EXIT_INVALID
+                if xml_tests == 0:
+                    outcome = {
+                        "verdict": VERDICT_INVALID,
+                        "failures": None, "executed": 0, "test_ran": True,
+                        "detail": f"测试结果 XML 存在（{xml_files} 个）但 tests=0：一条用例都没执行",
+                    }
+                    print()
+                    print("结果      : ⚠ 变异无效（**XML 里 tests=0**），不计入结果")
+                    print(f"为什么    : {xml_files} 个结果 XML 都在，但累计 tests=0 ⇒")
+                    print("            测试任务跑了却没有执行任何用例（过滤器写错/用例被全部排除）。")
+                    print("            此时'绿'或'红'都不代表任何断言被验过。")
+                    print("处置      : 检查测试过滤器；确认这份命令在你机器上真的跑用例。")
+                    print(tail(out, 10))
+                    return EXIT_INVALID
+                fails, executed = xml_bad, xml_tests
+                green = rc == 0 and xml_bad == 0
+                counted = True
+            else:
+                fails, executed = count_test_failures(out)
+                print("判据来源  : 输出文本（收窄后的标志；⚠️ 仅用于非 Gradle 的 --test-cmd）")
+                if looks_like_no_tests_ran(out):
+                    outcome = {
+                        "verdict": VERDICT_INVALID,
+                        "failures": None, "executed": 0, "test_ran": False,
+                        "detail": "测试没跑起来（0 条），它的红不能算作'被捕获'",
+                    }
+                    print()
+                    print("结果      : ⚠ 变异无效（测试没跑起来 / 0 条），**不计入结果**")
+                    print("为什么    : 这类'红'来自**红的来源不是断言**——")
+                    print("            比如 `unittest discover` 的默认 pattern 是 `test*.py`，")
+                    print("            文件名不匹配就发现 0 条并以非零码退出。把它记成'断言有牙'")
+                    print("            与'编译失败被当成被捕获'是同一类假读数。")
+                    print("处置      : 先把测试命令单独跑一遍，确认它真的跑了用例。")
+                    print(tail(out, 10))
+                    return EXIT_INVALID
+                green = rc == 0
+                counted = fails > 0 or executed > 0
+
+            if green:
                 outcome = {
                     "verdict": VERDICT_SURVIVED,
                     "failures": 0, "executed": executed, "test_ran": True,
@@ -428,7 +584,6 @@ def cmd_run(args: argparse.Namespace) -> int:
             else:
                 # ⚠️ 解析不到失败条数时记 None，**不记 0**：0 是"量出来的"，None 是"没量到"。
                 #    把"没量到"写成 0 就是在报告里写一个编造的数字（本项目的红线之一）。
-                counted = fails > 0 or executed > 0
                 outcome = {
                     "verdict": VERDICT_CAPTURED,
                     "failures": fails if counted else None,
@@ -472,6 +627,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 "test": test_cmd,
                 "files": touched,
                 "compile": compile_detail,
+                "verdict_source": source,
                 **outcome,
             })
             print(f"日志      : 已追加 1 行 → {log_path}（只追加、不改写）")
@@ -552,7 +708,11 @@ def main(argv: list[str]) -> int:
     r.add_argument("--test", help="测试任务，如 ':app:test'（自动加 --rerun-tasks 并推导编译任务）")
     r.add_argument("--test-cmd", help="完整测试命令（覆盖 --test；给非 Gradle 的测试用）")
     r.add_argument("--compile-cmd", action="append", help="编译门命令，可重复（覆盖自动推导）")
-    r.add_argument("--results-dir", action="append", help="跑之前要删掉的旧结果目录，可重复")
+    r.add_argument("--results-dir", action="append",
+                   help="测试结果目录（XML 判据的来源；跑之前会删掉里面的旧结果），可重复")
+    r.add_argument("--verdict-source", choices=("auto", "xml", "text"), default="auto",
+                   help="裁决依据：auto=有 --test 就读结果 XML、否则读收窄后的文本；"
+                        "xml=只认机器可读的 XML；text=只读输出文本（非 Gradle 场景）")
     r.add_argument("--timeout", type=int, default=1800, help="单条命令超时秒数（默认 1800）")
     r.add_argument("--fail-on-survived", action="store_true",
                    help="变异存活时返回 1（给 CI 用；默认返回 0，因为'存活'是有价值的发现）")

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="PluginDescriptor 校验" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-10-10T13:35:18.110Z" hostname="rainy-aosc" time="0.015">
+  <properties/>
+  <testcase name="★ 拒绝重复声明同名能力 —— 否则注册表无法裁决谁提供它" classname="com.nmlite.plugin.CapabilityTest$DescriptorValidation" time="0.012"/>
+  <testcase name="rejects blank id and malformed spiVersion()" classname="com.nmlite.plugin.CapabilityTest$DescriptorValidation" time="0.002"/>
+  <testcase name="accepts multiple distinct capabilities()" classname="com.nmlite.plugin.CapabilityTest$DescriptorValidation" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

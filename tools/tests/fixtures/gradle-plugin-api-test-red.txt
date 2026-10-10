@@ -1,0 +1,139 @@
+[gradlew] gradle     = /home/rainy/.gradle/wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv/gradle-9.7.1/bin/gradle
+[gradlew] user home  = /home/rainy/NMLite/.worktrees/mutate/.gradle-home
+Starting a Gradle Daemon, 5 busy and 1 incompatible and 14 stopped Daemons could not be reused, use --status for details
+> Task :plugin-api:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :southbound-model:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :southbound-model:processResources NO-SOURCE
+> Task :plugin-api:processResources NO-SOURCE
+> Task :plugin-api:processTestResources NO-SOURCE
+> Task :southbound-model:compileKotlin
+> Task :southbound-model:compileJava NO-SOURCE
+> Task :southbound-model:classes UP-TO-DATE
+> Task :southbound-model:jar
+> Task :plugin-api:compileKotlin
+> Task :plugin-api:compileJava NO-SOURCE
+> Task :plugin-api:classes UP-TO-DATE
+> Task :plugin-api:jar
+> Task :plugin-api:compileTestKotlin
+> Task :plugin-api:compileTestJava NO-SOURCE
+> Task :plugin-api:testClasses UP-TO-DATE
+
+> Task :plugin-api:test FAILED
+
+CapabilityTest > Capability 构造与解析 > toString is name at version() PASSED
+
+CapabilityTest > Capability 构造与解析 > parseOrNull 拒绝无 @ 或空段 PASSED
+
+CapabilityTest > Capability 构造与解析 > rejects blank name and malformed version() PASSED
+
+CapabilityTest > 版本兼容语义（最要紧的一组） > ★ 能力名不同即不满足 —— 版本对得上但名字不同是两回事 PASSED
+
+CapabilityTest > 版本兼容语义（最要紧的一组） > ★ 需求必须表达范围而非确切版本 —— 否则出补丁版就要同步升级所有消费方 FAILED
+    org.opentest4j.AssertionFailedError: expected: <true> but was: <false>
+        at app//org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+        at app//org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+        at app//org.junit.jupiter.api.AssertTrue.failNotTrue(AssertTrue.java:63)
+        at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:36)
+        at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:31)
+        at app//org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:183)
+        at app//com.nmlite.plugin.CapabilityTest$CompatibilitySemantics.requirement is a range not an exact version(CapabilityTest.kt:117)
+
+CapabilityTest > 版本兼容语义（最要紧的一组） > ★ 主版本不同即不满足：非破坏性升级不该被拦住，但破坏性升级必须拦住 FAILED
+    org.opentest4j.AssertionFailedError: expected: <false> but was: <true>
+        at app//org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+        at app//org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+        at app//org.junit.jupiter.api.AssertFalse.failNotFalse(AssertFalse.java:63)
+        at app//org.junit.jupiter.api.AssertFalse.assertFalse(AssertFalse.java:36)
+        at app//org.junit.jupiter.api.AssertFalse.assertFalse(AssertFalse.java:31)
+        at app//org.junit.jupiter.api.Assertions.assertFalse(Assertions.java:231)
+        at app//com.nmlite.plugin.CapabilityTest$CompatibilitySemantics.different major is rejected(CapabilityTest.kt:99)
+
+CapabilityTest > 版本兼容语义（最要紧的一组） > ★ 主版本相同即满足：1.x 的消费方接受 1.0.0 / 1.9.9 FAILED
+    org.opentest4j.AssertionFailedError: expected: <true> but was: <false>
+        at app//org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+        at app//org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+        at app//org.junit.jupiter.api.AssertTrue.failNotTrue(AssertTrue.java:63)
+        at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:36)
+        at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:31)
+        at app//org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:183)
+        at app//com.nmlite.plugin.CapabilityTest$CompatibilitySemantics.same major is satisfied(CapabilityTest.kt:91)
+
+CapabilityTest > 版本兼容语义（最要紧的一组） > parseOrNull handles both x-suffix and full version() PASSED
+
+CapabilityTest > PluginDescriptor 校验 > ★ 拒绝重复声明同名能力 —— 否则注册表无法裁决谁提供它 PASSED
+
+CapabilityTest > PluginDescriptor 校验 > rejects blank id and malformed spiVersion() PASSED
+
+CapabilityTest > PluginDescriptor 校验 > accepts multiple distinct capabilities() PASSED
+
+CapabilityTest > PluginStatus 必须带原因 > 其它状态不需要原因 PASSED
+
+CapabilityTest > PluginStatus 必须带原因 > ★ BLOCKED / DISABLED 必须附原因 —— 否则运维分不清'该等'还是'该修' PASSED
+
+CapabilityTest > Version 解析 > parses major minor patch() PASSED
+
+CapabilityTest > Version 解析 > 拒绝非三段式 —— 避免 '1.2' / 'v1.2.3' 这类半合法写法混入 PASSED
+
+CapabilityTest > Version 解析 > compares by major then minor then patch() PASSED
+
+CheckItemConfigKeysTest > ★ 不覆写 configKeys 的既有实现 ⇒ 默认**空集**（扩展不破坏既有插件，也不抛异常） PASSED
+
+CheckItemConfigKeysTest > 声明是只读属性（插件不能在运行期改口，否则宿主的校验会跟着变） PASSED
+
+CheckItemConfigKeysTest > 覆写后就是插件自己的声明（宿主按 checkId 取用） PASSED
+
+CheckItemRuleKindsTest > ★ 声明只报**自己真的实现**的 kind（它不表达「§14.1 的那些我不认」） PASSED
+
+CheckItemRuleKindsTest > ★ 不覆写 ruleKinds 的既有实现 ⇒ 默认**空集**（扩展不破坏既有插件，也不抛异常） PASSED
+
+CheckItemRuleKindsTest > 声明是只读属性（插件不能在运行期改口，否则宿主的校验会跟着变） PASSED
+
+CheckItemRuleKindsTest > 覆写后就是插件自己的声明（宿主按 checkId 取用，放行 §14.4-2） PASSED
+
+SpiContractTest > ★ DeviceDriver 签名里不得出现凭据【类型】—— 插件结构上不得持有凭据 PASSED
+
+SpiContractTest > ★ 受管资源【不得】暴露底层原语 —— 否则插件可绕过核心的生命周期管理 PASSED
+
+SpiContractTest > ★ CheckContext 不得提供任何发 RPC 的能力（§15 红线 1） PASSED
+
+SpiContractTest > ★ CoreContext 不得暴露裸 Executor —— 泄漏防线在 API 层面（§6.3） PASSED
+
+SpiContractTest > ★ DeviceRef 必须是不透明引用 —— 只有 id，不含地址/凭据 PASSED
+
+SpiContractTest > ★★ §6.3 三类受管资源必须齐全 —— 缺一类就有一条泄漏路径 PASSED
+
+SpiContractTest > 能力常量与能力接口一致，避免各处硬编码字符串 FAILED
+    org.opentest4j.AssertionFailedError: expected: <true> but was: <false>
+        at app//org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+        at app//org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+        at app//org.junit.jupiter.api.AssertTrue.failNotTrue(AssertTrue.java:63)
+        at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:36)
+        at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:31)
+        at app//org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:183)
+        at app//com.nmlite.plugin.SpiContractTest.capability constants are consistent(CapabilityTest.kt:313)
+
+SpiContractTest > ★ CrossService 是【独立】能力接口，不是 DeviceDriver / SouthboundProvider 的方法 PASSED
+
+SpiContractTest > ★★ 结构性保证：plugin-api 里【不存在】凭据类型 —— 插件想持有也拿不到类型 PASSED
+
+32 tests completed, 4 failed
+
+[Incubating] Problems report is available at: file:///home/rainy/NMLite/.worktrees/mutate/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':plugin-api:test'.
+> There were failing tests. See the report at: file:///home/rainy/NMLite/.worktrees/mutate/plugin-api/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 17s
+6 actionable tasks: 6 executed
