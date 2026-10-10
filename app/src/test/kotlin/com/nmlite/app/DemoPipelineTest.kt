@@ -40,6 +40,40 @@ class DemoPipelineTest {
     private val device = DeviceRef("oxc-demo")
 
     @Test
+    @DisplayName("★ 样本集有**四**对（含 topologies）：缺一对会让 mock 把那次 RPC 落到默认回复")
+    fun `sample set covers four data sources`() {
+        val samples = SampleSet.fromClasspath()
+
+        // ① 四对请求/回复都非空（缺失即 error，不是降级——见 SampleSet.fromClasspath）
+        listOf(
+            "components" to (samples.getComponentsRpc to samples.getComponentsReply),
+            "cross-links" to (samples.getCrossLinksRpc to samples.getCrossLinksReply),
+            "topologies" to (samples.getTopologiesRpc to samples.getTopologiesReply),
+            "alarms" to (samples.getAlarmsRpc to samples.getAlarmsReply),
+        ).forEach { (name, pair) ->
+            assertTrue(pair.first.isNotBlank(), "$name 的请求样本应非空")
+            assertTrue(pair.second.isNotBlank(), "$name 的回复样本应非空")
+        }
+        // ② 请求确实打的是各自的数据根（不是复制粘贴的同一份）
+        assertTrue(samples.getTopologiesRpc.contains("oxc-topology"), samples.getTopologiesRpc)
+        assertTrue(samples.getTopologiesReply.contains("<topologies"), samples.getTopologiesReply)
+        assertTrue(samples.getTopologiesReply.contains("<oxc-port>"), samples.getTopologiesReply)
+
+        // ③ mock 脚本必须**同时**给出 topologies 的两种键（子树名与原文）：
+        //    少给 = 那次 RPC 落到 defaultResponse（`<ok/>`）⇒ 引擎按"设备没有拓扑登记"处理，
+        //    而 mock 上就会静默少一个数据源（这正是本次要补的缺口）。
+        val script = DemoCommand.sampleScript(samples)
+        assertTrue(script["<topologies"] == samples.getTopologiesReply, "应给出 `<topologies` 键")
+        assertTrue(script["topologies"] == samples.getTopologiesReply, "应给出 `topologies` 键")
+        // ④ 四个数据源各自都要有键（不然又会静默少一个）
+        listOf("components", "links", "topologies", "alarms").forEach { root ->
+            assertTrue(script.containsKey(root) && script.containsKey("<$root"), "脚本缺 $root 的键：${script.keys}")
+        }
+        // ⑤ 顺序无关但**语义不能串**：topologies 的键不得指向别的根
+        assertTrue(script["topologies"]!!.contains("oxc-topology"), "topologies 键指向了别的数据源")
+    }
+
+    @Test
     @DisplayName("★ 链路走通：三次取数 → 解析 → 快照 → 报告，阶段顺序与数据都对得上")
     fun `链路段落与数据`() = runBlocking {
         val samples = SampleSet.fromClasspath()
