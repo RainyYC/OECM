@@ -247,6 +247,30 @@ data class CheckConfig(
         overrides.firstOrNull { role in it.roles }?.rule ?: baseRule
 }
 
+
+/**
+ * 一个检查项的配置profile：把"读取器与检查项无关的部分"参数化。
+ *
+ * ⚠️ 为什么要有它：检查项 4（输出光功率）与检查项 3 的配置形状逐字相同（dBm 类 rule +
+ *    where.port_role + role_overrides + cross_aware），差别只有三处**校验口径**：
+ *      - 错误信息里点名的检查项编号（运维要能定位到哪一项配错了）；
+ *      - 允许的 `rule.kind`（检查项 4 只允许 equals_when_idle，检查项 6 只允许 not_equals
+ *        —— 抄错方向会得到一份**全反**的报告，故按项收紧是必要的防线）；
+ *      - 是否允许 cross_aware（交叉感知只对空光判据有意义）。
+ *    用 profile 而不是复制一份读取器：读取器里那些 §14.4 校验（闭集、scope 一致性、
+ *    角色可产出、缺失策略）是四条检查项共用的红线，复制必然分叉。
+ */
+data class CheckConfigProfile(
+    /** 错误信息里点名的检查项（如"检查项 4"）。 */
+    val label: String = "检查项 3",
+    /** 本项实现的 `rule.kind`（其余 kind 一律拒绝，并列出 §14.1 全集）。 */
+    val allowedKinds: List<RuleKind> = RuleKind.entries.toList(),
+    /** 是否允许 `cross_aware`（只对 equals_when_idle 有意义）。 */
+    val allowCrossAware: Boolean = true,
+    /** `where` 里"判不了但有明确原因"的键 → 解释文本（如 board_model）。 */
+    val whereGaps: Map<String, String> = emptyMap(),
+)
+
 /**
  * 从 [CheckConfigView] 读取并校验配置。
  *
@@ -255,14 +279,16 @@ data class CheckConfig(
  */
 object CheckConfigReader {
 
-    fun read(view: CheckConfigView): CheckConfig = read(view.raw())
+    fun read(view: CheckConfigView, profile: CheckConfigProfile = CheckConfigProfile()): CheckConfig =
+        read(view.raw(), profile)
 
-    fun read(raw: Map<String, Any?>): CheckConfig {
+    fun read(raw: Map<String, Any?>, profile: CheckConfigProfile = CheckConfigProfile()): CheckConfig {
         val defaults = raw[CheckConfigKeys.DEFAULTS].asMapOrNull()
         val baseRule = parseRule(
             raw[CheckConfigKeys.RULE].asMapOrNull(),
             defaults,
             CheckConfigKeys.RULE,
+            profile,
         )
 
         // ---- where（筛选）----
@@ -270,7 +296,8 @@ object CheckConfigReader {
         ConfigCommon.rejectUnsupportedWhereKeys(
             where,
             supported = setOf(CheckConfigKeys.PORT_ROLE),
-            itemScopeText = "检查项 3 是**端口粒度**（§14.2 subject=port），只支持 where.port_role。",
+            itemScopeText = "${profile.label} 是**端口粒度**（§14.2 subject=port），只支持 where.port_role。",
+            knownGaps = profile.whereGaps,
         )
         val scopeRoles = where?.get(CheckConfigKeys.PORT_ROLE)
             ?.let { ConfigCommon.parseRoleList(it, "${CheckConfigKeys.WHERE}.${CheckConfigKeys.PORT_ROLE}") }
@@ -290,7 +317,7 @@ object CheckConfigReader {
                 if (roles.isEmpty()) {
                     throw CheckConfigException("$path.${CheckConfigKeys.PORT_ROLE} 不得为空：空集永远不会命中任何端口")
                 }
-                RoleOverride(roles, parseRule(node[CheckConfigKeys.RULE].asMapOrNull(), defaults, "$path.rule"))
+                RoleOverride(roles, parseRule(node[CheckConfigKeys.RULE].asMapOrNull(), defaults, "$path.rule", profile))
             }
 
         // §14.4-5 scope 一致性：override 的角色集必须被外层 where 覆盖，否则是死配置。
@@ -321,7 +348,7 @@ object CheckConfigReader {
         // §14.4-4：where 声明的角色必须"能产生"，否则该组端口永不被检查。
         ConfigCommon.assertRolesProducible(scopeRoles, roleRules)
 
-        // ---- not_applicable_ports（§2 检查项 3 点名的"设计上无 input 叶"）----
+        // ---- not_applicable_ports（§2 各检查项点名的"设计上无该叶"的口）----
         val notApplicable = ConfigCommon.parseNotApplicablePorts(
             raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
             CheckConfigKeys.NOT_APPLICABLE_PORTS,
@@ -330,11 +357,21 @@ object CheckConfigReader {
         // ---- defaults.missing_data_policy ----
         val policy = ConfigCommon.parseMissingDataPolicy(raw, defaults)
 
+        val crossAware = raw[CheckConfigKeys.CROSS_AWARE].asBoolOrNull() ?: false
+        if (crossAware && !profile.allowCrossAware) {
+            throw CheckConfigException(
+                "${CheckConfigKeys.CROSS_AWARE}=true 对 ${profile.label} 无效：交叉感知只作用于" +
+                    "**空光判据**（kind=equals_when_idle，见 §2 的交叉感知分类规则）；" +
+                    "本项是 not_equals（该有光的口），把交叉态套上去会让一条活跃交叉把" +
+                    "「该有光却没光」这个真故障也一并跳过。请删掉该键。",
+            )
+        }
+
         return CheckConfig(
             baseRule = baseRule,
             scopeRoles = scopeRoles,
             overrides = overrides,
-            crossAware = raw[CheckConfigKeys.CROSS_AWARE].asBoolOrNull() ?: false,
+            crossAware = crossAware,
             roleRules = roleRules,
             notApplicablePorts = notApplicable,
             missingDataPolicy = policy,
@@ -345,23 +382,31 @@ object CheckConfigReader {
     // 子节点解析
     // ========================================================================
 
-    private fun parseRule(node: Map<String, Any?>?, defaults: Map<String, Any?>?, path: String): PortRule {
+    private fun parseRule(
+        node: Map<String, Any?>?,
+        defaults: Map<String, Any?>?,
+        path: String,
+        profile: CheckConfigProfile,
+    ): PortRule {
         if (node == null) {
             throw CheckConfigException(
                 "缺少 $path：判据必须由配置给出（§15 红线 4）。本插件不提供代码内默认判据。",
             )
         }
         val kindRaw = node[CheckConfigKeys.KIND].asStringOrNull()?.trim().orEmpty()
+        val allowedWire = profile.allowedKinds.map { it.wire }
         if (kindRaw.isEmpty()) {
             throw CheckConfigException(
                 "$path.${CheckConfigKeys.KIND} 不得为空。§14.1 词汇表全集=${Section14_1Kinds.ALL}；" +
-                    "检查项 3 用 ${Section14_1Kinds.IMPLEMENTED_BY_THIS_CHECK}",
+                    "${profile.label} 用 $allowedWire",
             )
         }
-        val kind = RuleKind.of(kindRaw) ?: throw CheckConfigException(
-            "$path.${CheckConfigKeys.KIND}=$kindRaw 不在本检查项实现的 kind " +
-                "${RuleKind.WIRE_NAMES} 内。§14.1 词汇表全集=${Section14_1Kinds.ALL}——" +
-                "若这里出现 all_false / blacklist_absent 等，通常是**把别的检查项的配置抄错了行**。",
+        val kind = RuleKind.of(kindRaw)?.takeIf { it in profile.allowedKinds } ?: throw CheckConfigException(
+            "$path.${CheckConfigKeys.KIND}=$kindRaw 不在 ${profile.label} 实现的 kind " +
+                "$allowedWire 内。§14.1 词汇表全集=${Section14_1Kinds.ALL}——" +
+                "若这里出现 all_false / blacklist_absent 等，通常是**把别的检查项的配置抄错了行**；" +
+                "若出现本项**另一个方向**的 kind（检查项 4 要 equals_when_idle / 检查项 6 要 not_equals），" +
+                "抄错方向会得到一份**全反**的报告，故按项收紧。",
         )
 
         val fromRule = node[CheckConfigKeys.VALUE_DBM].asDoubleOrNull()
