@@ -51,6 +51,18 @@ internal class PluginRecord(
     val id: String,
     /** jar 路径。DISABLED 的坏 jar 也保留它，运维才能定位是哪个文件。 */
     val jarPath: Path,
+    /**
+     * **实际被类加载器打开的副本路径**（[PluginJarCache] 在私有目录里生成）。
+     *
+     * ⚠️⚠️ 与 [jarPath] 的分工**不得混淆**：
+     *    - [jarPath] 是**运维可见的原件**：展示、watcher 匹配、`jarToId` 的 id 冲突判定
+     *      都用它。若把它的含义悄悄换成副本，"同一个 id 由两个 jar 提供"的拒绝逻辑
+     *      与运维看到的路径就会对不上（报错里会出现一个他没见过的哈希文件名）。
+     *    - 本字段是**类加载器真正打开的**那个文件，在私有目录里，随时可删可换。
+     *
+     * 卸载时在类加载器关闭**之后**删除并把这里置回 null（见 PluginLoader 的清理路径）。
+     */
+    @Volatile var loadedJarPath: Path? = null,
     /** 描述符。仅在成功读到/实例化后才有值。 */
     @Volatile var descriptor: PluginDescriptor? = null,
     /** 插件实例。 */
