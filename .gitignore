@@ -56,3 +56,6 @@ replay_pid*.log
 # 内网回信（加密件与解密后内容）—— 不得入库
 msg.txt
 .msg-decrypted.md
+
+# t33 验收夹具的临时目录（NMLite 配置 + **真令牌文件** + 报告 JSON）：绝不进版本控制。
+.probe-run/
