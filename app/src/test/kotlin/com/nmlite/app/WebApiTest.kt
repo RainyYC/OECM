@@ -137,6 +137,10 @@ class WebApiTest {
 
         assertFalse(config.web.enabled, "默认必须是关闭")
         assertEquals(HttpApiServer.DEFAULT_PORT, config.web.port, "默认端口与 host 同源")
+        // ⚠️ 这一条是**变异验证发现缺口后补的**：上面两条走的是**配置加载器**的默认，
+        //    而加载器总是显式赋值 ⇒ 把数据类的默认改成 true 时，上面两条仍会绿。
+        //    "默认关闭"这条性质有两个入口（加载器 + 数据类），两个都要钉住。
+        assertFalse(WebApiConfig().enabled, "数据类的默认也必须是关闭（直接构造的用法同样不能占端口）")
         AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = emptyMap())).use { runtime ->
             assertNull(runtime.webApi, "未启用时不得起 HTTP 面")
         }
