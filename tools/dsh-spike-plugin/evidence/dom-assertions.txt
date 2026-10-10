@@ -1,0 +1,79 @@
+# 逐条验收证据（原始输出，逐字抄自 agent-browser）
+
+环境（见 README §6）：
+
+- 启动：`DSH_HOME=/home/rainy/NMLite/.probe-dsh node <0.2.0-rc.2>/lib/bin.js --profile spike --port 3099 --no-open`
+- 浏览器：`agent-browser`（`HOME`/`XDG_RUNTIME_DIR`/`TMPDIR` 都指向 `.probe-dsh`，否则它建不了 socket）
+- 页面：`http://127.0.0.1:3099/?token=<启动日志里的 token>`
+
+## 启动日志（唯一一行输出，无报错）
+
+```
+dsh web: http://127.0.0.1:3099/?token=8dIrlpsYmKNa2mfS-Utc6OH1gDn_JAVaWQECVBB4T-k
+```
+
+## 服务端清单收录（目标 1 的硬证据）
+
+服务端渲染的 HTML 里，插件 preload 列表**含**我们的包：
+
+```
+plugins/??@deepseek-ai/dsh-client-ui-open-in-app/client.js,…,@deepseek-ai/dsh-client-ui-trajectory/client.js,
+nmlite-dsh-spike/client.js,@deepseek-ai/dsh-session-log-export/client.js,…&rev=0f7c94fd2914
+```
+
+（注意它是一条**合并**请求；单独取 `plugins/nmlite-dsh-spike/client.js` 是 404 —— 见 README §5.3。）
+
+## DOM 断言（目标 2/3/4）
+
+同一次浏览器会话内依次执行，输出逐字如下：
+
+```
+① 侧栏入口数=1
+② 点击前主面板数=0
+③ 点击后 activePanel="page"
+④ 面板数=1
+⑤ 标题="NMLite spike OK"
+⑥ 时钟="now = 2026-10-10T12:25:20.579Z"
+⑦ 计数按钮初始="点击计数：0"
+⑧ 点一次后="点击计数：1"
+⑨ 页面错误=（空）
+⑩ 控制台尾部=（空）
+✓ Screenshot saved to /home/rainy/NMLite/.probe-dsh/logs/panel-rendered.png
+```
+
+对应命令（`$T` = token）：
+
+```bash
+agent-browser open "http://127.0.0.1:3099/?token=$T"          # 关弹窗后进入应用
+agent-browser eval '[...document.querySelectorAll("button")].find(x=>x.textContent.trim()==="继续")?.click()'
+agent-browser eval 'document.querySelectorAll("button[aria-label=\"NMLite\"]").length'          # ① → 1
+agent-browser eval 'document.querySelectorAll("[data-nmlite-spike=\"panel-root\"]").length'     # ② → 0
+agent-browser eval 'document.querySelector("button[aria-label=\"NMLite\"]").click()'
+agent-browser eval 'document.querySelector("button[aria-label=\"NMLite\"]").getAttribute("aria-current")'  # ③ → "page"
+agent-browser eval 'document.querySelectorAll("[data-nmlite-spike=\"panel-root\"]").length'     # ④ → 1
+agent-browser eval 'document.querySelector("[data-nmlite-spike=\"title\"]").textContent'        # ⑤
+agent-browser eval 'document.querySelector("[data-nmlite-spike=\"clock\"]").textContent'        # ⑥（每秒刷新）
+agent-browser eval 'document.querySelector("[data-nmlite-spike=\"counter\"]").textContent'      # ⑦
+agent-browser eval 'document.querySelector("[data-nmlite-spike=\"counter\"]").click()'          # ⑧（React 状态）
+agent-browser errors ; agent-browser console                                                    # ⑨⑩（都为空）
+```
+
+## 关于"真实鼠标点击"的诚实记录
+
+```
+$ agent-browser click 'button[aria-label="NMLite"]'
+✓ Done
+$ agent-browser eval 'document.querySelector("button[aria-label=\"NMLite\"]").getAttribute("aria-current")'
+null            # ← 真实鼠标点击没让面板选中
+```
+
+改用页面内 `.click()` 后同一选择器立刻 `"page"` 且面板渲染（上面的 ③④）。
+对照组：同一次会话里用 `.click()` 点内置「插件」入口也能正常切面板
+（`aria-current="page"`，面板内容变成插件管理页）⇒ 判定为**测试工具的命中问题**
+（首启弹窗/提示层遮挡坐标），不是插件问题；但仍列为 README §5 的"未覆盖"。
+
+## 截图
+
+- `sidebar-entry.png`：侧栏出现 `NMLite` 入口（自绘 SVG 图标，位于内置「插件」之上）
+- `panel-rendered.png`：点开后主面板渲染 `NMLite spike OK` / `P6 客户端插件产物协议验证` /
+  `now = …` / `点击计数：1`（画面里那个 API Key 弹窗是 DSH 自己的首启引导，与本插件无关）
