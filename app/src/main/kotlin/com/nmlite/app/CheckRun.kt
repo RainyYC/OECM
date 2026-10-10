@@ -429,7 +429,8 @@ internal object CheckReportRenderer {
         CheckStatus.FAIL -> "判据未通过（退出码 ${CheckRunCommand.EXIT_CHECKS_HAVE_FAIL}）。"
 
         CheckStatus.OBSERVED ->
-            "**观测值，不是结论**：本项对对象做了观测并如实记下（如 USED / UNUSED），" +
+            "**观测值，不是结论**：本项对对象做了观测并如实记下（取值由各检查项自定，" +
+                "如布纤登记 × 交叉的 PATCHED_NOT_CROSSED / UNPATCHED），" +
                 "但**未据此判故障**。不得读成「通过」（不是 PASS），不得读成「故障」（不是 FAIL），" +
                 "也不得读成「跳过」（不是 SKIPPED_*：本项评估了，只是不判）。" +
                 "⚠️ 它在「已跑」的项里——与 notRun 无关。"
