@@ -52,3 +52,7 @@ replay_pid*.log
 # P6 spike：临时 DSH_HOME（隔离实验用：profile / pnpm store / 浏览器 HOME 都在里面）。
 # 任务说明称"已在 .gitignore 里"，实测**没有**——本次补上（里面有 token、cookie、截图）。
 .probe-dsh/
+
+# 内网回信（加密件与解密后内容）—— 不得入库
+msg.txt
+.msg-decrypted.md
