@@ -1,7 +1,9 @@
 # plugin-checkitem — 检查项插件
 
-四个**真实的、可热插拔的** `CheckItem` 实现（§2 检查项 **1 / 2 / 3 / 10**）：
-单板配置/逻辑板、单板工作状态、TKP1OM256 输入光功率（交叉感知三分类）、哨兵/MON 灭灯。
+八个**真实的、可热插拔的** `CheckItem` 实现（§2 检查项 **1 / 2 / 3 / 4 / 5 / 6 / 10 / 11**）：
+单板配置/逻辑板、单板工作状态、TKP1OM256 输入光功率（交叉感知三分类）、
+TKP1OM256 输出光功率、TKP1OMC 激光器开关、TKP1OMC 输出光功率、哨兵/MON 灭灯、
+TKP1OMC 光口使用（数据源是 `links`）。
 构建产物是**每项一个 jar**（可投放进 `plugins/` 目录、由 plugin-loader 在运行时装载）——
 它是"插件化架构是否真的成立"的验收载体，也是"12 项检查引擎"的主体。
 
@@ -23,29 +25,37 @@
 | `nmlite-plugin-checkitem-board-config-<v>.jar` | `plugin-checkitem-board-config` | `check-item.board-config` | 1 |
 | `nmlite-plugin-checkitem-board-status-<v>.jar` | `plugin-checkitem-board-status` | `check-item.board-status` | 2 |
 | `nmlite-plugin-checkitem-port-fault-led-<v>.jar` | `plugin-checkitem-port-fault-led` | `check-item.port-fault-led` | 10 |
+| `nmlite-plugin-checkitem-output-power-<v>.jar` | `plugin-checkitem-output-power` | `check-item.output-power` | 4 |
+| `nmlite-plugin-checkitem-source-output-power-<v>.jar` | `plugin-checkitem-source-output-power` | `check-item.source-output-power` | 6 |
+| `nmlite-plugin-checkitem-laser-bias-current-<v>.jar` | `plugin-checkitem-laser-bias-current` | `check-item.laser-bias-current` | 5 |
+| `nmlite-plugin-checkitem-port-usage-<v>.jar` | `plugin-checkitem-port-usage` | `check-item.port-usage` | 11 |
 
 - 主 jar 落在 `build/libs/`（app 侧集成测试按名字找它，**保持不变**）；
-- 另外三个落在 `build/plugin-jars/`（刻意不与主 jar 混放：混放会让"取 build/libs 里第一个 jar"
+- 另外七个落在 `build/plugin-jars/`（刻意不与主 jar 混放：混放会让"取 build/libs 里第一个 jar"
   的调用方取到不确定的产物）；
 - 每个插件的清单/SPI 声明放在 `src/plugin-jars/<slug>/META-INF/...`，
   **不在** `src/main/resources`（否则会被一起打进主 jar，出现"一个 jar 里三份清单"的歧义）。
 
 ```bash
-./gradlew --offline :plugin-checkitem:pluginJars   # 主 jar + 三个单项 jar 一起打
+./gradlew --offline :plugin-checkitem:pluginJars   # 主 jar + 七个单项 jar 一起打
 ls plugin-checkitem/build/libs plugin-checkitem/build/plugin-jars
-# 把四个 jar 一起放进 plugins/，交给 plugin-loader（PluginLoader(pluginsDir, coreSpiVersion)）
+# 把八个 jar 一起放进 plugins/，交给 plugin-loader（PluginLoader(pluginsDir, coreSpiVersion)）
 ```
 
-实测（真加载器 + 四个 jar，`:app:run --args="plugins list"`）：
+实测（真加载器 + 八个 jar，`:app:run --args="plugins list"`）：
 
 ```
-PLUGINS dir=... total=4 started=4 loaded=0 blocked=0 disabled=0
-CAPABILITIES total=4
-NAME                       VERSION  PROVIDER
-check-item.board-config    1.0.0    plugin-checkitem-board-config
-check-item.board-status    1.0.0    plugin-checkitem-board-status
-check-item.input-power     1.0.0    plugin-checkitem
-check-item.port-fault-led  1.0.0    plugin-checkitem-port-fault-led
+PLUGINS dir=... total=8 started=8 loaded=0 blocked=0 disabled=0
+CAPABILITIES total=8
+NAME                            VERSION  PROVIDER
+check-item.board-config         1.0.0    plugin-checkitem-board-config
+check-item.board-status         1.0.0    plugin-checkitem-board-status
+check-item.input-power          1.0.0    plugin-checkitem
+check-item.laser-bias-current   1.0.0    plugin-checkitem-laser-bias-current
+check-item.output-power         1.0.0    plugin-checkitem-output-power
+check-item.port-fault-led       1.0.0    plugin-checkitem-port-fault-led
+check-item.port-usage           1.0.0    plugin-checkitem-port-usage
+check-item.source-output-power  1.0.0    plugin-checkitem-source-output-power
 ```
 
 装载成功的三个可观测证据：
@@ -141,17 +151,22 @@ checks:
 - `where` 里出现 `board_model` / `component_type` 等本项不认识的筛选键 → 拒绝：
   静默忽略筛选键会让检查范围超出运维的意图，而报告里看不出来。
 
-## 四个检查项的判据来源（哪一个配置键）
+## 八个检查项的判据来源（哪一个配置键）
 
 | # | 检查项 | 数据源 | 判据键（**判据值只能来自配置**） | 范围键 |
 |---|---|---|---|---|
 | 1 | 单板配置/逻辑板 | `components[].description`（= `state/description`） | `rule.kind: equals` + **`board_expectations[].description`**（逐实例的期望板型码，§1.2 表） | `where.component_type` |
 | 2 | 单板工作状态 | `components[].operStatus`（= `state/oper-status`） | `rule.kind: equals` + `rule.value`，**或** `rule.kind: in_whitelist` + `rule.values[]`（`[待验] §11.2-B2`） | `where.component_type`（+ `board_components[]` 显式名单） |
 | 3 | 输入光功率 | `opticalPorts[].inputPower` | `rule.kind: equals_when_idle` + `rule.value_dbm`（+ `role_overrides[].rule`） | `where.port_role` + `role_rules` |
+| 4 | TKP1OM256 **输出**光功率 | `opticalPorts[].outputPower`（= `optical-port/state/output-power`） | `rule.kind: equals_when_idle` + `rule.value_dbm`（+ `role_overrides[].rule`） | `where.port_role` + `role_rules` |
+| 5 | TKP1OMC 激光器开关 | `components[].laserBiasCurrentMa`（= **`transceiver`**/state/laser-bias-current，与 `optical-port` **兄弟**） | `rule.kind: greater_than_zero`（**mA，不归一化**；§14.1 无取值字段） | `where.port_role` + `role_rules` |
+| 6 | TKP1OMC **输出**光功率 | `opticalPorts[].outputPower`（同上，**仅 ST1-4**） | `rule.kind: not_equals` + `rule.value_dbm`（**与 #4 方向相反**） | `where.port_role` + `role_rules` |
 | 10 | 哨兵/MON 灭灯 | `components[].properties`（`properties/property[name]/state/value`） | `rule.kind: all_false` + **`properties[]`**（精确 YANG property 名，§2：`rx-port-fault`/`tx-port-fault`） | `where.port_role` + `role_rules` |
+| 11 | TKP1OMC 光口使用 | **`crossLinks`**（= `links`，**独立数据根**，与 `components` 并列） | `rule.kind: present_in_any_link` + **`rule.when_unused: fail\|skip`**（§2 未定义，必填） | 缺省**全部** `PORT-*`（§14.2：284）；可选 `where.port_role` + `role_rules` |
 
-四个检查项共享的键：`defaults.missing_data_policy`（缺省 `report`）、
+八个检查项共享的键：`defaults.missing_data_policy`（缺省 `report`）、
 `role_rules` / `not_applicable_ports`（端口类）、`where.*`、`rule.kind`。
+判定体也**只有一份**：检查项 3/4/6 共用 `PortPowerJudge`（按叶参数化，叶不同而已）。
 
 **检查项 1 的两个补充键**：`board_expectations[]`（判据值表）、`expected_component_count`（可选自查）。
 **检查项 2 的一个补充键**：`board_components[]`（可选显式名单，用于把 `state/type` 缺失的板纳入范围）。
@@ -164,6 +179,9 @@ checks:
 | `[待验] §11.2-B2` | 检查项 2 的 kind/取值/每条结果 detail | 设备侧 `oper-status` 全集未知，仅见 `ACTIVE`：判 `== ACTIVE` 还是 `∈ 白名单` 未裁决 | 由配置选择形态（两种都实现）；真机事实到手后把选定的形态回填进 §14.1/§14.3，并删除本标注 |
 | 契约缺口（无编号） | 检查项 1 的 `require_config_name` | §2 的「+config/name 存在」子判据在 §13.2 的 `Component` 上**没有可读字段**，missingPaths 也没有该路径 → 本项只实现 `description == 板型码` | 模型侧补 `configName` 字段或缺失路径常量后，再实现该子判据 |
 | `[待验]`（模型侧） | 检查项 2 的白名单取值校验 | 配置里写模型 `OperStatus` 未收录的取值会被拒绝；真机若确有该合法值，需先补进 §13.2 的模型 | 补模型枚举 → 配置即可写 |
+| **`[待验] §2-11 极性`** | 检查项 11 的文件头、校验消息、每条结果 detail | §2 只说"在任一 link 的 src/dst 中即视为已使用"，**未定义"未使用"该判 FAIL 还是跳过** | 已做成必填键 `rule.when_unused: fail\|skip`（缺配置即拒绝运行，不替文档裁决）；文档裁决后收窄 schema 并删除本标注 |
+| `[待验] §13.2 单位` | 检查项 5 的文件头、结果 detail | `laser-bias-current` 的单位（**mA**）在 §13.2 标注为"属【待验】：真机仅见 5.3/2.7/7.3/8.1 量级" | `> 0` 判据不受影响；真机核对后若单位不同，改报告量纲即可 |
+| **§2/§14.3 判据 vs §13.2 模型（缺口）** | `where.board_model`（#1/#4/#5/#6/#11 共用文案 `ConfigCommon.BOARD_MODEL_GAP`） | §14.3 给 #5/#6 的 where 写了 `board_model: P1OMC`，但 §13.2 的 `Component`/`OpticalPort` **没有"端口 → 所属板卡"的关联**，且端口名是不透明字符串、不得 parse 槽位语义（§11 B3） | 本实现**指名到键地拒绝**（不静默忽略）；模型侧补 port→board 关联后即可支持 |
 
 ## 判定语义（§2 / §13.3）
 
@@ -203,6 +221,33 @@ checks:
 2. `rule.kind=equals` → `== rule.value`；`rule.kind=in_whitelist` → `∈ rule.values[]`
 3. 结果 detail 一律带 `[待验] §11.2-B2`（这个结论依赖尚未闭环的真机事实）
 
+### 检查项 4（TKP1OM256 输出光功率）
+
+与检查项 3 逐字同构（同一份判定体 `PortPowerJudge`），只有两点不同：
+叶是 `output-power`；`where.port_role` 是 `[BUSINESS]`（§14.3）。
+候选集、交叉三分类（空闲→套判据 / 活跃→`SKIPPED_IDLE_CROSS` / DOWN→单独立项 / 未知→缺失）、
+缺失语义、`role_overrides` 全部一致。**ST1-4 落 `SKIPPED_ROLE`**（§2 明确归检查项 6）。
+
+⚠️ #4 与 **#6** 读同一个叶、方向相反（`== -60.0` vs `!= -60.0`）：抄错会让**两份报告同时全反**。
+三道防线：`profile.allowedKinds` 按项收紧（连 `role_overrides` 一起管）、
+`SourceOutputPowerCheckTest` 里"同一快照、两项结论相反"的对照断言、共用判定体。
+
+### 检查项 5（TKP1OMC 激光器开关）
+
+`components` / **`transceiver`**/state/laser-bias-current（**与 `optical-port` 是兄弟节点**，§1.4 实测）
+→ ST1-4 全部 `> 0`（`>0` = LASER open；`=0` = close）。
+
+⚠️ **量纲是 mA，不做 0.1 归一化**（§1.4-6 点名的非 dBm 叶）。这条最阴：判据是 `> 0`，
+误按 0.1dBm ÷10 **不改变判定结果**，只把报告量纲写错十倍——故用
+`actual == "5.3 mA"` 把它钉死，并把"mA、不归一化"写进文件头/校验消息/每条 detail。
+`rule` 里出现 `value_dbm`/`value` 会被拒绝（`greater_than_zero` 在 §14.1 无取值字段）。
+
+### 检查项 6（TKP1OMC 输出光功率）
+
+`components` / `optical-port/state/output-power`（**仅 ST1-4**）→ 全部 `!= -60.0`。
+MONT/MONR 与业务口落 `SKIPPED_ROLE`。**不做交叉感知**：ST1-4 是光源口、不参与交叉，
+`cross_aware: true` 会被拒绝（否则一条活跃交叉会把"光源不出光"这个真故障一并跳过）。
+
 ### 检查项 10（哨兵/MON 灭灯）
 
 候选集 = 组件名以 `PORT-` 开头（§2 的 filter 策略 1）∪ `role_rules` 精确点名的口。逐口：
@@ -215,6 +260,20 @@ checks:
    任一缺失 → 按 `missing_data_policy`；否则 `PASS`
 
 ⚠️ 本项**不读** `crossLinks`：灭灯 ≠ 交叉 DOWN，两套独立检测不得互为代理（§2 / §13.3）。
+
+### 检查项 11（TKP1OMC 光口使用）
+
+数据源是 **`links`**（独立数据根，模型里是 `DeviceSnapshot.crossLinks`），不是 `components`。
+判定复用 `CrossClassifier.isPortUsed`（§13.2 为它定义了双向索引——list 的 key 是 src-port，
+只按 key 索引会漏掉"仅作 dst 出现"的口）。**只看存在性**：方向 state 的 UP/DOWN 不参与
+（那是检查项 3/4 的交叉三分类）。
+
+范围缺省 = **全部 `PORT-*`**（§1.3 的 284 个，含网管口；§14.2 表也是 284）。
+`links` 为空表是**确定事实**（= 无任何交叉）：此时每个口都会得到明确结论（按极性落 FAIL 或
+`SKIPPED_ROLE`），不会崩、也不会整条消失。
+
+⚠️ **"未使用"的处置 §2 没有定义** → 必填配置 `rule.when_unused: fail|skip`，缺了就拒绝运行
+（见 `[待验] §2-11 极性`）。
 范围之外的口（监控/哨兵/光源/网管口）落 `SKIPPED_ROLE` 而不是 DATA_MISSING——
 范围判定先于"组件在不在快照里"。
 
@@ -230,7 +289,7 @@ checks:
 ./gradlew --offline :plugin-checkitem:test
 ```
 
-**144 个用例 0 失败 0 跳过**（声明数 == 执行数，逐文件核对），分组：
+**219 个用例 0 失败 0 跳过**（声明数 == 执行数，逐文件核对），分组：
 
 | 测试类 | 条数 | 覆盖 |
 |---|---|---|
@@ -240,6 +299,10 @@ checks:
 | `InputPowerCheckTest` | 23 | 检查项 3：三分类、ONE_WAY 方向、角色分流、缺失语义、阈值来自配置 |
 | `CheckConfigValidationTest` | 25 | §14.4 各类拒绝路径（kind 闭集、角色闭集、scope 一致性、角色规则自洽） |
 | `PluginWiringTest` | 17 | 检查项 3 的 SPI 发现、清单一致、依赖卫生、生命周期 |
-| `CheckItemPluginWiringTest` | 18 | 三个新插件的身份不重复、每个 jar 的清单/SPI 与代码一致、生命周期五条、无设备访问面 |
+| `OutputPowerCheckTest` | 24 | 检查项 4：272 口范围、ST1-4/MON 跳过、交叉三分类、方向（==）、阈值来自配置 |
+| `SourceOutputPowerCheckTest` | 16 | 检查项 6：ST1-4 范围、**与 #4 的方向对照**、方向（!=）、cross_aware 被拒 |
+| `LaserBiasCheckTest` | 16 | 检查项 5：mA 量纲不归一化、=0 即 close、transceiver 兄弟关系、缺失语义 |
+| `PortUsageCheckTest` | 18 | 检查项 11：src/dst 双向、两种极性、**空 links 表的结论**、284 口范围、死配置 |
+| `CheckItemPluginWiringTest` | 19 | 各检查项插件的身份不重复、每个 jar 的清单/SPI 与代码一致、生命周期五条、无设备访问面 |
 
 变异验证（把实现改坏 → 确认断言真的会红 → 还原）记录在 `MUTATION-NOTES.md`。

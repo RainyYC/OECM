@@ -215,18 +215,40 @@ internal object ConfigCommon {
      * 静默忽略筛选键会让检查范围**超出**运维的意图（例如把 board_model 的限定丢掉），
      * 而报告里看不出来——故当场拒绝（§14.4「启动即校验」）。
      */
-    fun rejectUnsupportedWhereKeys(where: Map<String, Any?>?, supported: Set<String>, itemScopeText: String) {
+    fun rejectUnsupportedWhereKeys(
+        where: Map<String, Any?>?,
+        supported: Set<String>,
+        itemScopeText: String,
+        knownGaps: Map<String, String> = emptyMap(),
+    ) {
         where ?: return
         val unsupported = where.keys - supported
-        if (unsupported.isNotEmpty()) {
-            throw CheckConfigException(
-                "where 含本检查项无法执行的筛选键：${unsupported.sorted()}。" +
-                    itemScopeText +
-                    "静默忽略筛选键会让检查范围超出运维的意图（例如把 board_model 的限定丢掉），" +
-                    "而报告里看不出来——故这里当场拒绝（§14.4「启动即校验」）。",
-            )
-        }
+        if (unsupported.isEmpty()) return
+        // 有些键不是"不认识"而是"模型里根本判不了"（如 §14.3 的 where.board_model：
+        // §13.2 没有"端口 → 所属板卡"的关联，且禁止从端口名 parse 槽位语义）。
+        // 对这类键给出**指名到键**的解释，否则运维只看到"不支持的筛选键"，会以为是实现漏了。
+        val gapText = knownGaps.filterKeys { it in unsupported }.values.joinToString("")
+        throw CheckConfigException(
+            "where 含本检查项无法执行的筛选键：${unsupported.sorted()}。" +
+                itemScopeText +
+                gapText +
+                "静默忽略筛选键会让检查范围超出运维的意图（例如把 board_model 的限定丢掉），" +
+                "而报告里看不出来——故这里当场拒绝（§14.4「启动即校验」）。",
+        )
     }
+
+    /**
+     * §2 / §14.3 的 `where.board_model` 为什么在本模块判不了（四处检查项共用同一段说明）。
+     *
+     * ⚠️ 这是一处 **§2 判据 vs §13.2 模型** 的不一致（已上报 DOC-EXCHANGE），
+     *    不是本实现的偷懒：模型里没有任何"端口 → 所属板卡"的关联字段，
+     *    而 §13.2 明确端口名是不透明字符串、**不得**从中 parse 槽位/板卡语义（§11 B3）。
+     */
+    const val BOARD_MODEL_GAP: String =
+        "⚠️ 其中 board_model 是**模型侧缺口**，不是本项漏实现：§13.2 的 Component / OpticalPort " +
+            "都没有『端口 → 所属板卡』的关联，而 §13.2 又明确端口名是不透明字符串、" +
+            "不得从中 parse 槽位/板卡语义（§11 B3）。故本项无法按板型筛选——" +
+            "请改用 where.port_role（本机 ST1-4 就只在 OCS-1-11 上，角色闭集已表达该事实）。"
 
     // ------------------------------------------------------------------ 规则
 

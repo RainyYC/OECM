@@ -1,6 +1,6 @@
 /*
  * NMLite — plugin-checkitem (test)
- * 三个新检查项（#1 / #2 / #10）的接线与生命周期断言（§6.2 / §6.3 / §15）
+ * 各检查项插件（#1/#2/#4/#5/#6/#10/#11）的接线与生命周期断言（§6.2 / §6.3 / §15）
  *
  * ============================================================================
  * 【为什么必须是独立于 PluginWiringTest 的一个文件】
@@ -53,9 +53,15 @@ class CheckItemPluginWiringTest {
     )
 
     private val extras = listOf(
+        // ---- 组件级（§2 检查项 1 / 2 / 10）----
         ExtraPlugin("board-config", BoardConfigSpec.PLUGIN, BoardConfigCheckItem::class.java, "1"),
         ExtraPlugin("board-status", BoardStatusSpec.PLUGIN, BoardStatusCheckItem::class.java, "2"),
         ExtraPlugin("port-fault-led", PortFaultLedSpec.PLUGIN, PortFaultLedCheckItem::class.java, "10"),
+        // ---- 光口级（§2 检查项 4 / 5 / 6 / 11）----
+        ExtraPlugin("output-power", OutputPowerSpec.PLUGIN, OutputPowerCheckItem::class.java, "4"),
+        ExtraPlugin("source-output-power", SourceOutputPowerSpec.PLUGIN, SourceOutputPowerCheckItem::class.java, "6"),
+        ExtraPlugin("laser-bias-current", LaserBiasSpec.PLUGIN, LaserBiasCheckItem::class.java, "5"),
+        ExtraPlugin("port-usage", PortUsageSpec.PLUGIN, PortUsageCheckItem::class.java, "11"),
     )
 
     // ========================================================================
@@ -75,7 +81,10 @@ class CheckItemPluginWiringTest {
 
             val ids = listOf(CheckItemSpec.CHECK_ID) + extras.map { it.checkId }
             assertEquals(ids.size, ids.distinct().size, "§2 检查项编号重复：$ids")
-            assertEquals(listOf("3", "1", "2", "10"), ids, "编号必须逐字等于 §2 表的序号")
+            assertEquals(
+                setOf("1", "2", "3", "4", "5", "6", "10", "11"), ids.toSet(),
+                "编号必须逐字等于 §2 表的序号（本轮补齐光口级 4/5/6/11 后，仅剩 #7/#8/#9/#12 未实现）",
+            )
         }
 
         @Test
@@ -177,7 +186,7 @@ class CheckItemPluginWiringTest {
     // ========================================================================
 
     @Nested
-    @DisplayName("生命周期：三个新插件与检查项 3 同规")
+    @DisplayName("生命周期：各检查项与检查项 3 同规")
     inner class Lifecycle {
 
         @Test
@@ -206,12 +215,7 @@ class CheckItemPluginWiringTest {
         fun `run requires started state`() {
             extras.forEach { e ->
                 val snapshot = BoardFx.snapshot(BoardFx.healthyComponents())
-                val cfg = when (e.checkId) {
-                    "1" -> CfgBoards.check1()
-                    "2" -> CfgStatus.check2()
-                    else -> CfgLed.check10()
-                }
-                val ctx = FakeCheckContext(snapshot, cfg)
+                val ctx = FakeCheckContext(snapshot, healthyConfigFor(e.checkId))
 
                 val neverLoaded = e.implClass.getDeclaredConstructor().newInstance()
                 val e1 = assertThrows(IllegalStateException::class.java) {
@@ -314,7 +318,15 @@ class CheckItemPluginWiringTest {
                 "com.nmlite.plugin.DeviceDriver",
             )
             extras.forEach { e ->
-                val classes = listOf(e.implClass, BoardConfigJudge::class.java, BoardStatusJudge::class.java, PortFaultLedJudge::class.java)
+                val classes = listOf(
+                    e.implClass,
+                    BoardConfigJudge::class.java,
+                    BoardStatusJudge::class.java,
+                    PortFaultLedJudge::class.java,
+                    PortPowerJudge::class.java,
+                    LaserBiasJudge::class.java,
+                    PortUsageJudge::class.java,
+                )
                 classes.forEach { cls ->
                     val offenders = mutableListOf<String>()
                     for (f in cls.declaredFields) if (f.type.name in deviceAccessTypes) offenders += "字段 ${f.name}"
@@ -350,11 +362,7 @@ class CheckItemPluginWiringTest {
                 val item = e.implClass.getDeclaredConstructor().newInstance()
                 item.onLoad(FakeCoreContext(descriptor = e.spec.descriptor))
                 item.onStart()
-                val cfg = when (e.checkId) {
-                    "1" -> CfgBoards.check1()
-                    "2" -> CfgStatus.check2()
-                    else -> CfgLed.check10(roleRules = CfgLed.BUSINESS_ROLE_ONLY)
-                }
+                val cfg = healthyConfigFor(e.checkId)
                 val report = kotlinx.coroutines.runBlocking {
                     item.run(FakeCheckContext(BoardFx.snapshot(BoardFx.healthyComponents()), cfg))
                 }
@@ -399,7 +407,12 @@ class CheckItemPluginWiringTest {
     private fun healthyConfigFor(checkId: String): Map<String, Any?> = when (checkId) {
         "1" -> CfgBoards.check1()
         "2" -> CfgStatus.check2()
-        else -> CfgLed.check10(roleRules = CfgLed.BUSINESS_ROLE_ONLY)
+        "10" -> CfgLed.check10(roleRules = CfgLed.BUSINESS_ROLE_ONLY)
+        "4" -> CfgOutPower.check4()
+        "5" -> CfgLaser.check5()
+        "6" -> CfgOutPower.check6()
+        "11" -> CfgUsage.check11()
+        else -> error("接线测试未覆盖检查项 $checkId：新增检查项时请同时补 Cfg 构造")
     }
 
     private fun classpathText(resource: String): String {
