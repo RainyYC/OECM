@@ -399,6 +399,47 @@ class CheckRunTest {
         )
     }
 
+    @Test
+    fun `★ 接线退化可观测：没有插件声明时退回兜底集，并显式提示"有插件没声明"`() {
+        // ⚠️【这条为什么必要】上面第一条断言"0 条不认识的键"，但它无法区分两种世界：
+        //    · 声明传到了（对）；· 配置层干脆什么都放行（错，且更危险——笔误从此静默通过）。
+        //    本用例把**没有声明**的世界跑一遍：退回兜底集 ⇒ 那三个键照旧报"不认识"
+        //    （与接线前的行为一致），**并且**打出一行提示说明"这些键不是靠声明认出来的"。
+        //    有了它，"某个插件忘了声明"在运行时就自报家门，而不是靠人肉看输出（今天就是这样被抓到的）。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        // 刻意**不装任何插件**：声明集为空 = 最典型的"接线退化"世界
+        val pluginsDir = dir.resolve("plugins")
+        Files.createDirectories(pluginsDir)
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        // ① 退回兜底集 ⇒ 旧行为原样保留（不该因为这次接线让"没声明的插件"更严或更松）
+        val unknownKeyLines = lines.filter { it.contains("不认识的键") }
+        assertTrue(
+            unknownKeyLines.isNotEmpty(),
+            "没有声明时应退回兜底集（role_rules/not_applicable_ports），其余插件域键照旧报'不认识'：\n$text",
+        )
+        assertTrue(
+            unknownKeyLines.any { it.contains("board_expectations") } && unknownKeyLines.any { it.contains("properties") },
+            "兜底集不含 board_expectations / properties ⇒ 它们必须被报出来：\n${unknownKeyLines.joinToString("\n")}",
+        )
+        // ② 并且**自报家门**：靠兜底集识别这件事必须可见（否则接线退化是静默的）
+        assertTrue(
+            lines.any { it.contains("过渡兜底集") },
+            "应提示'这些键是靠过渡兜底集识别的'——它是'某插件没声明'的唯一运行时信号：\n$text",
+        )
+        assertTrue(errors.isEmpty() || errors.none { it.contains("不认识的键") }, "未知键只是警告，不该进 stderr 拦路：$errors")
+    }
+
     /** 样本配置原文（`app/src/main/resources/checks-sample.yaml`）——笔误就在它上面注入。 */
     private fun sampleYamlText(): String {
         val fromClasspath = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
