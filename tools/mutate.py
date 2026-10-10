@@ -211,6 +211,23 @@ def run_cmd(cmd: str, repo: Path, timeout: int) -> tuple[int, str]:
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
+# "一条测试都没跑起来"的标志。⚠️ 这类"红"不能算"被捕获"：
+#   它就发生在本次任务里——我用 `python3 -m unittest discover`（默认 pattern 是 `test*.py`）
+#   但文件叫 `mutate_test.py` ⇒ 发现 0 条 ⇒ unittest 退出 5 ⇒
+#   工具报"被捕获"，而实际上**什么都没验**。这与"编译失败被当成被捕获"是同一家族：
+#   **红的来源不是断言**。故这里把它单独判成 invalid。
+NO_TESTS_MARKERS = (
+    "Ran 0 tests",                  # unittest
+    "no tests found", "NO-SOURCE",  # Gradle 没找到测试源
+    "Test events were not received",  # Gradle 测试 JVM 没起来
+)
+
+
+def looks_like_no_tests_ran(output: str) -> bool:
+    low = output.lower()
+    return any(m.lower() in low for m in NO_TESTS_MARKERS)
+
+
 def count_test_failures(output: str) -> tuple[int, int]:
     """从 Gradle/JUnit 输出里数"红了几条"。
 
@@ -348,6 +365,21 @@ def cmd_run(args: argparse.Namespace) -> int:
             rc, out = run_cmd(test_cmd, repo, args.timeout)
             fails, executed = count_test_failures(out)
             print(f"退出码    : {rc}")
+            if looks_like_no_tests_ran(out):
+                outcome = {
+                    "verdict": VERDICT_INVALID,
+                    "failures": None, "executed": 0, "test_ran": False,
+                    "detail": "测试没跑起来（0 条），它的红不能算作'被捕获'",
+                }
+                print()
+                print("结果      : ⚠ 变异无效（测试没跑起来 / 0 条），**不计入结果**")
+                print("为什么    : 这类'红'来自**红的来源不是断言**——")
+                print("            比如 `unittest discover` 的默认 pattern 是 `test*.py`，")
+                print("            文件名不匹配就发现 0 条并以非零码退出。把它记成'断言有牙'")
+                print("            与'编译失败被当成被捕获'是同一类假读数。")
+                print("处置      : 先把测试命令单独跑一遍，确认它真的跑了用例。")
+                print(tail(out, 10))
+                return EXIT_INVALID
             if rc == 0:
                 outcome = {
                     "verdict": VERDICT_SURVIVED,

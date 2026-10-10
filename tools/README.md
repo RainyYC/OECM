@@ -108,7 +108,7 @@ python3 tools/mutate.py run --name T-guard --file tools/mutate.py \
 ## 测试它自己
 
 ```bash
-python3 -m unittest discover -s tools/tests -v      # 16 例，秒级
+python3 -m unittest discover -s tools/tests -v      # 16 例，秒级（文件名以 test_ 开头，默认 pattern 即可发现）
 ```
 
 ⚠️ **每条用例都在独立的临时 git 仓库里跑**（`git init` 到临时目录并提交），

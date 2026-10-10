@@ -213,6 +213,42 @@ class NoStaleResults(MutateTestBase):
 
 
 # ===========================================================================
+# ③b "测试没跑起来"的红也不算被捕获（红的来源不是断言）
+# ===========================================================================
+
+class NoTestsRanIsNotCaptured(MutateTestBase):
+
+    def test_发现0条测试的红色不算被捕获(self) -> None:
+        # ⚠️ 这条判据来自本任务的真实踩坑：`unittest discover` 的默认 pattern 是 `test*.py`，
+        #    文件名写成交互式习惯的 `xxx_test.py` 就发现 0 条 ⇒ 退出 5 ⇒
+        #    工具报"被捕获"，而实际上**什么都没验**。
+        self.repo.write("no-tests.sh",
+                        "#!/bin/sh\necho 'Ran 0 tests in 0.000s'\nexit 5\n", exec=True)
+        self.repo._git("add", "-A")
+        self.repo._git("commit", "-qm", "no tests shim")
+
+        p = self.repo.run("run", "--name", "N1", "--file", "src.py",
+                          "--replace", "return 1", "--with", "return 2",
+                          "--test-cmd", "./no-tests.sh", "--compile-cmd", "./green.sh",
+                          expect=3)
+        self.assertIn("测试没跑起来", p.stdout)
+        self.assertIn("不计入结果", p.stdout)
+        # ⚠️ 判据要精确到"结论行"：解释文字里会引用"编译失败被当成被捕获"这句话，
+        #    用裸的"被捕获"会误伤（第一版就是这么红的——用例自己也踩了断言半径的坑）。
+        self.assertNotIn("★ 变异被捕获", p.stdout)
+        self.assertEqual("invalid", self.repo.log_lines()[0]["verdict"])
+
+    def test_正常的红不会被这条判据误伤(self) -> None:
+        # 负向对照：普通失败命令（没有任何"0 条"标记）仍然要被判为"被捕获"，
+        # 否则这条判据会把真红也归成无效。
+        p = self.repo.run("run", "--name", "N2", "--file", "src.py",
+                          "--replace", "return 1", "--with", "return 2",
+                          "--test-cmd", "./red.sh", "--compile-cmd", "./green.sh")
+        self.assertIn("被捕获", p.stdout)
+        self.assertEqual("captured", self.repo.log_lines()[0]["verdict"])
+
+
+# ===========================================================================
 # ④ 默认命令形态：真实默认路径（--test 推导 + --rerun-tasks）也要被测到
 # ===========================================================================
 
