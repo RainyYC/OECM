@@ -1,0 +1,26 @@
+# ============================================================================
+# 换行规范化
+# ----------------------------------------------------------------------------
+# 为什么需要这个文件：本仓库现在同时有 bash 与 Windows 批处理两种入口。
+#
+# ⚠️ Windows 的 .bat / .cmd 必须用 CRLF。cmd.exe 对 LF-only 的文件在
+#    某些结构（带括号的 if 块、goto 标签）上会解析错误，症状是脚本
+#    "莫名其妙半途退出"或行为诡异——而看内容完全正常，极难排查。
+#    所以不能靠各人本机的 core.autocrlf 设置碰运气，要在这里钉死。
+#
+# 其余文件一律 LF：Kotlin/Java/Markdown 都不挑，统一了 diff 才干净。
+# ============================================================================
+* text=auto eol=lf
+
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+
+# bash 入口必须 LF，否则 Linux 上会因 shebang 行尾的 CR 而报
+#   /usr/bin/env: 'bash\r': No such file or directory
+gradlew   text eol=lf
+
+# 二进制，不要做任何转换
+*.jar   binary
+*.png   binary
+*.jpg   binary
+*.hprof binary

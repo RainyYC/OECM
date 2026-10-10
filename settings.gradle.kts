@@ -1,6 +1,31 @@
 rootProject.name = "nmlite"
 
 // ============================================================================
+// JDK 版本前置校验
+// ----------------------------------------------------------------------------
+// 为什么需要它：本仓库**不再**在 gradle.properties 里钉 org.gradle.java.home。
+//   原先那里写着绝对路径 /usr/lib/java（Linux 开发机），后果是任何别的平台
+//   clone 下来都得先手改一行才能构建——跨平台仓库不该这样。
+//
+//   改为信任 Gradle 的默认查找（JAVA_HOME → PATH）。代价是"用错 JDK"不再被
+//   那一行挡住，所以在这里补一道**可读**的校验：
+//   否则症状会是一堆 target 版本 / 字节码版本相关的编译错误，很难一眼归因到 JDK。
+// ============================================================================
+val requiredJdk = JavaVersion.VERSION_21
+check(JavaVersion.current().isCompatibleWith(requiredJdk)) {
+    """
+    |本构建需要 JDK $requiredJdk 或更高，当前是 ${JavaVersion.current()}。
+    |Gradle 正在使用的 JVM：${System.getProperty("java.home")}
+    |
+    |处理方式（任选其一）：
+    |  1. 设环境变量 JAVA_HOME 指向 JDK $requiredJdk
+    |  2. 在 <GRADLE_USER_HOME>/gradle.properties 里写：
+    |       org.gradle.java.home=<JDK $requiredJdk 的路径>
+    |     （本机 gradlew 把 GRADLE_USER_HOME 指到工作区内的 .gradle-home，已被 gitignore）
+    """.trimMargin()
+}
+
+// ============================================================================
 // 依赖源统一在 settings 声明，模块不得自建仓库。
 // 理由：单一事实源 + 用 FAIL_ON_PROJECT_REPOS 强制约束（避免某个模块偷偷
 // 引入内网仓库或镜像，破坏"依赖可复现"这一前提）。
