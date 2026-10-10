@@ -18,16 +18,23 @@
  *    但 **links 为空表**是确定事实（= 无任何交叉），本项必须给出明确结论而不是崩。
  *
  * ============================================================================
- * ⚠️⚠️ 【判据极性：§2 没有定义，本实现不自行裁决】
+ * ⚠️ 【口径：**缺省仅报告观测值**，不据此判故障（DOC-EXCHANGE R15 已裁决）】
  *
- *   §2 只说"在任一 link 中即视为已使用"，**没说**"不在任何 link 中"该判什么：
- *   是 `FAIL`（发现闲置/误配）还是"跳过"？两种解释都会改变报告结论的语义：
- *   当前生产设备 `links=0`（§4.5），选 `fail` 会产出 284 条 FAIL，
- *   选 `skip` 会产出 284 条 SKIPPED_ROLE —— 都不是"看起来中性"的结果。
+ *   §2 只说"在任一 link 中即视为已使用"，**没说**"不在任何 link 中"该判什么。
+ *   这个问题曾作为 R15 上报；裁决结果是维护侧建议、用户确认的口径：
+ *     **默认仅报告 USED / UNUSED 的观测值，不据此判故障。**
+ *     **未使用并不天然意味着 FAIL，也不天然意味着不适用。**
  *
- *   故本项把它做成**必填配置** `rule.when_unused: fail | skip`：缺了就**拒绝运行**
- *   （不猜、不回落默认值），并在三处标注 `[待验] §2 未定义"未使用"的处置`：
- *   文件头、校验消息、每条结果的 detail。文档侧裁决后再收窄 schema。
+ *   故本项缺省产出 `CheckStatus.OBSERVED`（§13.4 的新增取值，见该取值的 KDOC）：
+ *   每个口一条"观测事实"，`actual = USED | UNUSED`，**不判通过、不判故障、也不算跳过**
+ *   ——"跳过"的语义是"没评估"，而本项**评估了**。
+ *
+ *   ⚠️ 完整的解法是"给出**期望占用端口集**，再比缺失/意外占用"（维护侧原话）；
+ *      那需要一份配置里的期望集，本项**没有**实现它——现在的观察口径不需要期望集，
+ *      而任何"未使用 ⇒ FAIL"的判据都需要。这一点在配置里写清（见 [PortUsageKeys.WHEN_UNUSED]）。
+ *
+ *   ⚠️ `rule.when_unused: fail` 保留为**可选的严格模式**（显式选择才生效）：
+ *      它的语义是"在册光口都应被交叉使用"，缺省路径**不经过它**。
  * ============================================================================
  */
 package com.nmlite.checkitem
@@ -56,34 +63,43 @@ object PortUsageKeys {
     const val KIND_PRESENT_IN_ANY_LINK: String = "present_in_any_link"
 
     /**
-     * **插件侧补充的键**（§2 未定义，见文件头）：`rule.when_unused` ∈ {fail, skip}。
+     * **插件侧补充的键**（可选）：`rule.when_unused` —— 显式的**严格模式**。
      *
-     * ⚠️ [待验] §2 只说"在任一 link 的 src/dst 中即已使用"，未定义"未使用"的处置；
-     *    本实现不自行裁决，要求配置显式给出。
+     * ⚠️ 缺省**不写**这个键 = 仅报告观测值（口径已由用户裁决，见文件头）。
+     *    写 `fail` ⇒ 未使用的口判 FAIL（语义："在册光口都应被交叉使用"）。
+     *    ⚠️ 旧的 `skip` 取值**已删除**：观测口径下它语义更弱（SKIPPED_* 表示"没评估"，
+     *    而本项评估了），留着会让人以为"跳过"仍是可选的正确口径。
      */
     const val WHEN_UNUSED: String = "when_unused"
 
-    /** 未使用 ⇒ FAIL（把它当作闲置/误配来发现）。 */
+    /** 严格模式的取值：未使用 ⇒ FAIL。 */
     const val UNUSED_FAIL: String = "fail"
 
-    /** 未使用 ⇒ SKIPPED_ROLE（只记录"未使用"这一事实，不判故障）。 */
-    const val UNUSED_SKIP: String = "skip"
+    /** 已删除的旧取值（保留常量只为把错误消息说清楚——它曾被写入示例配置）。 */
+    const val UNUSED_SKIP_LEGACY: String = "skip"
 
-    /** [待验] 标注（三处共用同一段文案）。 */
-    const val PENDING_POLARITY: String =
-        "[待验] §2 未定义「未使用」的处置：原文只说「在任一 link 的 src 或 dst 中即视为已使用」。"
+    /** 口径说明（校验消息与结果 detail 共用同一段文案，避免两处措辞分叉）。 */
+    const val POLICY_DECIDED: String =
+        "口径已裁决（DOC-EXCHANGE R15）：**缺省仅报告 USED/UNUSED 的观测值，不据此判故障**" +
+            "——未使用不天然意味着 FAIL，也不天然意味着不适用。"
 }
 
-/** 未使用端口的处置（**必须**由配置给出，见 [PortUsageKeys.WHEN_UNUSED]）。 */
-enum class UnusedPolarity(val wire: String) {
+/**
+ * 未使用端口在**严格模式**下的处置。
+ *
+ * ⚠️ 缺省是 [OBSERVE]（不写 `rule.when_unused` 就是它）：仅报告观测值。
+ *    [FAIL] 必须由配置**显式**选择，缺省路径不经过它。
+ */
+enum class UnusedPolicy(val wire: String) {
+    /** 仅报告观测值：`OBSERVED` + `actual = UNUSED`，不判故障。 */
+    OBSERVE("observe"),
+
+    /** 严格模式：未使用 ⇒ FAIL（显式配置 `rule.when_unused: fail`）。 */
     FAIL(PortUsageKeys.UNUSED_FAIL),
-    SKIP(PortUsageKeys.UNUSED_SKIP),
     ;
 
     companion object {
         val WIRE_NAMES: List<String> = entries.map { it.wire }
-
-        fun of(raw: String?): UnusedPolarity? = entries.firstOrNull { it.wire == raw?.trim() }
     }
 }
 
@@ -94,8 +110,8 @@ data class PortUsageConfig(
     /** 角色判定规则（仅当 [scopeRoles] 非空时必需）。 */
     val roleRules: List<RoleRule>,
     val notApplicablePorts: Set<String>,
-    /** 未使用端口的处置（**必填**，见文件头的 [待验] 说明）。 */
-    val unusedPolarity: UnusedPolarity,
+    /** 未使用端口的处置（**缺省 = 仅报告观测值**，见 [UnusedPolicy]）。 */
+    val unusedPolicy: UnusedPolicy = UnusedPolicy.OBSERVE,
 ) {
     val scopeText: String get() = scopeRoles.map { it.wireName }.sorted().joinToString(",")
 
@@ -123,8 +139,8 @@ object PortUsageReader {
         val ruleNode = raw[CheckConfigKeys.RULE].asMapOrNull()
             ?: throw CheckConfigException(
                 "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
-                    "检查项 11 的形态是 {kind: ${PortUsageKeys.KIND_PRESENT_IN_ANY_LINK}, " +
-                    "${PortUsageKeys.WHEN_UNUSED}: ${UnusedPolarity.WIRE_NAMES}}。",
+                    "检查项 11 的形态是 {kind: ${PortUsageKeys.KIND_PRESENT_IN_ANY_LINK}}" +
+                    "（可选 ${PortUsageKeys.WHEN_UNUSED}: ${UnusedPolicy.WIRE_NAMES.first()} 走严格模式）。",
             )
         val kindRaw = ruleNode[CheckConfigKeys.KIND].asStringOrNull()?.trim().orEmpty()
         if (kindRaw != PortUsageKeys.KIND_PRESENT_IN_ANY_LINK) {
@@ -136,16 +152,27 @@ object PortUsageReader {
             )
         }
 
-        // ⚠️ 极性必须显式给出：§2 未定义，不猜、不回落默认值。
-        val polarityRaw = ruleNode[PortUsageKeys.WHEN_UNUSED].asStringOrNull()
-        val polarity = UnusedPolarity.of(polarityRaw) ?: throw CheckConfigException(
-            "${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED} 必须是 " +
-                "${UnusedPolarity.WIRE_NAMES} 之一（实际：'${polarityRaw ?: "缺省"}'）。" +
-                PortUsageKeys.PENDING_POLARITY +
-                "本实现不自行选择极性：选 fail 会让当前设备（links=0，§4.5）产出全部光口 FAIL，" +
-                "选 skip 会让它们全部落 SKIPPED_ROLE —— 两者语义完全不同，" +
-                "故必须由配置显式给出，文档侧裁决后再收窄 schema。",
-        )
+        // ⚠️ 严格模式是**可选**的：缺省（不写这个键）= 仅报告观测值。
+        //    §2 未定义的"未使用该判什么"已由用户裁决为"不判故障"，故这里**不再要求必填**；
+        //    显式写 fail 才是严格模式，且缺省路径不经过它。
+        val policyRaw = ruleNode[PortUsageKeys.WHEN_UNUSED].asStringOrNull()?.trim()
+        val policy = when (policyRaw) {
+            null -> UnusedPolicy.OBSERVE
+            UnusedPolicy.FAIL.wire -> UnusedPolicy.FAIL
+            PortUsageKeys.UNUSED_SKIP_LEGACY -> throw CheckConfigException(
+                "${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
+                    "${PortUsageKeys.UNUSED_SKIP_LEGACY} 已删除：它当初只是「极性未定」时的临时措施。" +
+                    PortUsageKeys.POLICY_DECIDED +
+                    "观测口径下「跳过」反而更弱也更误导（SKIPPED_* 的语义是「没评估」，而本项评估了）。" +
+                    "请删掉这个键（缺省就是观测），或改成 ${UnusedPolicy.FAIL.wire}（严格模式：未使用 ⇒ FAIL）。",
+            )
+
+            else -> throw CheckConfigException(
+                "${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}='$policyRaw' 不是合法取值；" +
+                    "只接受 ${UnusedPolicy.FAIL.wire}（严格模式），或不写这个键（缺省 = 仅报告观测值）。" +
+                    PortUsageKeys.POLICY_DECIDED,
+            )
+        }
 
         // 角色规则：只在"限定角色"时才有意义；给了却不限定角色 = 死配置（§14.4-5 同类）。
         val roleRulesNode = raw[CheckConfigKeys.ROLE_RULES]
@@ -172,7 +199,7 @@ object PortUsageReader {
                 raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
                 CheckConfigKeys.NOT_APPLICABLE_PORTS,
             ),
-            unusedPolarity = polarity,
+            unusedPolicy = policy,
         )
     }
 }
@@ -234,48 +261,59 @@ object PortUsageJudge {
         val links = snapshot.crossLinks
         val used = CrossClassifier.isPortUsed(port, links)
 
-        if (used) {
-            return CheckResult(
-                checkId = CHECK_ID,
-                subject = port,
-                status = CheckStatus.PASS,
-                expected = "出现在任一 link 的 src 或 dst",
-                actual = "已使用",
-                detail = "在本次快照的 ${links.size} 条 links 中，该口出现在某条 link 的 src 或 dst。" +
-                    "⚠️ 本项只看**存在性**：方向 state（src-dst / dst-src）与 UP/DOWN 不参与判定——" +
-                    "那是检查项 3/4 的交叉三分类（§13.3），两件事不得互相推导",
-            )
-        }
-
-        val linksNote = if (links.isEmpty()) {
+        val expected = "出现在任一 link 的 src 或 dst"
+        val actual = if (used) "USED" else "UNUSED"
+        val fact = if (used) {
+            "在本次快照的 ${links.size} 条 links 中，该口出现在某条 link 的 src 或 dst"
+        } else if (links.isEmpty()) {
             "本次快照的 links 为**空表** = 设备上没有任何交叉（§4.5 的存在性语义：整条 link 缺席 = 无交叉）"
         } else {
             "该口未出现在本次快照的 ${links.size} 条 links 中的任何 src/dst"
         }
-        return when (config.unusedPolarity) {
-            UnusedPolarity.FAIL -> CheckResult(
+        val scopeNote = "⚠️ 本项只看**存在性**：方向 state（src-dst / dst-src）与 UP/DOWN 不参与观测——" +
+            "那是检查项 3/4 的交叉三分类（§13.3），两件事不得互相推导"
+
+        return when (config.unusedPolicy) {
+            // ---- 缺省：仅报告观测值（不判故障）----
+            UnusedPolicy.OBSERVE -> CheckResult(
                 checkId = CHECK_ID,
                 subject = port,
-                status = CheckStatus.FAIL,
-                expected = "出现在任一 link 的 src 或 dst",
-                actual = "未使用",
-                detail = "未使用（按配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                    "${UnusedPolarity.FAIL.wire} 判 FAIL）：$linksNote。" +
-                    PortUsageKeys.PENDING_POLARITY,
+                status = CheckStatus.OBSERVED,
+                expected = expected,
+                actual = actual,
+                detail = "观测值（**不是结论**）：$fact。$scopeNote。" +
+                    PortUsageKeys.POLICY_DECIDED +
+                    "⚠️ 本项因此对 USED / UNUSED 都落 OBSERVED：不得读成通过（不是 PASS），" +
+                    "不得读成故障（不是 FAIL），也不得读成跳过（不是 SKIPPED_*——本项评估了，" +
+                    "而 SKIPPED_* 的语义是「没评估」）。",
             )
 
-            UnusedPolarity.SKIP -> CheckResult(
-                checkId = CHECK_ID,
-                subject = port,
-                status = CheckStatus.SKIPPED_ROLE,
-                expected = "出现在任一 link 的 src 或 dst",
-                actual = "未使用",
-                detail = "未使用，但按配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                    "${UnusedPolarity.SKIP.wire} 不判故障（只记录事实）：$linksNote。" +
-                    "⚠️ 跳过是**结论**，必须如实进报告（§15 红线 3）——" +
-                    "尤其 links 为空表时，全部光口都会走到这一档。" +
-                    PortUsageKeys.PENDING_POLARITY,
-            )
+            // ---- 显式严格模式：在册光口都应被交叉使用 ----
+            UnusedPolicy.FAIL -> if (used) {
+                CheckResult(
+                    checkId = CHECK_ID,
+                    subject = port,
+                    status = CheckStatus.PASS,
+                    expected = expected,
+                    actual = actual,
+                    detail = "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
+                        "${UnusedPolicy.FAIL.wire}）：该口被交叉使用 ⇒ 满足判据。$fact。$scopeNote",
+                )
+            } else {
+                CheckResult(
+                    checkId = CHECK_ID,
+                    subject = port,
+                    status = CheckStatus.FAIL,
+                    expected = expected,
+                    actual = actual,
+                    detail = "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
+                        "${UnusedPolicy.FAIL.wire}）：未使用 ⇒ FAIL。$fact。" +
+                        "⚠️ 这个 FAIL 是**配置选择**的结果，不是 §2 的默认口径——" +
+                        "§2 只说「在任一 link 的 src 或 dst 中即视为已使用」，「未使用不天然意味着 FAIL」。" +
+                        "若要看真正的验收判据，需要给出**期望占用端口集**再比缺失/意外占用（尚未实现）。" +
+                        "缺省（不写该键）时为仅报告观测值。",
+                )
+            }
         }
     }
 }
@@ -299,7 +337,7 @@ class PortUsageCheckItem : BaseCheckItemPlugin() {
         // ⚠️ 路径形态：这个键在宿主**已解释的** `rule` 对象**内部**
         //    （`rule` 是 §14.1 `kind` 闭集词汇表所在地）。声明它**不会**把整个 `rule`
         //    变成透传：`rule.kind` 仍是宿主已知键，§14.4-2 的闭集校验照旧生效。
-        "rule.when_unused", // 未使用端口的处置（fail | skip），本项**必填**
+        "rule.when_unused", // 可选：显式严格模式（fail）。缺省不写 = 仅报告观测值
         "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
         "not_applicable_ports", // 不走光口的口不参与"是否在用"的判定（落 SKIPPED_ROLE）
     )

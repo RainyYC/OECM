@@ -51,12 +51,17 @@ internal object UsageFx {
     )
 }
 
-/** 检查项 11 的配置构造（§14.3 的形状 + 插件侧补充键 when_unused）。 */
+/**
+ * 检查项 11 的配置构造（§14.3 的形状 + 插件侧补充键 when_unused）。
+ *
+ * ⚠️ `whenUnused` 缺省 = **不写这个键**（= 缺省口径：仅报告观测值）。
+ *    写 `"fail"` 才是显式的严格模式；`"skip"` 是**已删除**的旧取值（有专门用例断言它被拒绝）。
+ */
 internal object CfgUsage {
 
     @Suppress("LongParameterList")
     fun check11(
-        whenUnused: String? = "skip",
+        whenUnused: String? = null,   // null = 不写该键 = 缺省口径（仅报告观测值）
         kind: String = "present_in_any_link",
         scopeRoles: List<String>? = null,
         roleRules: List<Map<String, Any?>>? = null,

@@ -290,6 +290,14 @@ internal fun InspectionReport.hasFailure(): Boolean =
  */
 internal object CheckReportRenderer {
 
+    /**
+     * 观测值逐条打印的上限。
+     *
+     * ⚠️ 与 FAIL 的 50 条不同：观测口径下**每一条都是交付物**（#11 在册 284 口就是 284 条），
+     *    但报告终究要能被人读完 —— 故给一个更小的上限并明确写出"还有多少条未打印"。
+     */
+    private const val OBSERVATION_ROWS: Int = 20
+
     fun render(
         report: InspectionReport,
         specs: List<CheckPlan.Spec>,
@@ -319,6 +327,14 @@ internal object CheckReportRenderer {
                 }
                 val summary = counts.entries.joinToString(" ") { "${it.key}=${it.value}" }
                 appendLine("      状态：$summary")
+                // ⚠️ 观测值必须**单独说明**：它在计数行里只是一个词，极易被读成"通过"或"跳过"。
+                //    报告是给人看的，"这一项到底判没判"必须写在脸上。
+                counts[CheckStatus.OBSERVED]?.let { n ->
+                    appendLine(
+                        "      ⚠️ 其中 $n 条是**观测值**（OBSERVED）：本项如实记下观测事实，" +
+                            "但**未据此判故障**——不得读成「通过」，也不得读成「跳过」（§13.4）。",
+                    )
+                }
                 // FAIL 的逐条打印（这是运维真正要看的），其余只给计数，避免几百行噪音。
                 r.results.filter { it.status == CheckStatus.FAIL }.take(50).forEach { c ->
                     appendLine("      ✗ FAIL ${c.subject}：期望=${c.expected ?: "-"} 实际=${c.actual ?: "-"}" +
@@ -328,6 +344,18 @@ internal object CheckReportRenderer {
                     if (fails > 50) "（另有 ${fails - 50} 条 FAIL 未打印，见报告数据）" else ""
                 }
                 if (otherSample.isNotEmpty()) appendLine("      $otherSample")
+                // 观测值也逐条打印：观测口径下"事实"本身就是交付物（不看细节就等于没报）。
+                // ⚠️ 用中性标记 `· OBSERVED`：**不用** ✓（会被读成通过）也不用 ✗（会被读成故障）。
+                val observations = r.results.filter { it.status == CheckStatus.OBSERVED }
+                observations.take(OBSERVATION_ROWS).forEach { c ->
+                    appendLine(
+                        "      · OBSERVED ${c.subject}：${c.actual ?: "-"}" +
+                            (c.detail?.let { "（$it）" } ?: ""),
+                    )
+                }
+                if (observations.size > OBSERVATION_ROWS) {
+                    appendLine("      （另有 ${observations.size - OBSERVATION_ROWS} 条观测值未打印，见报告数据）")
+                }
             } else {
                 val nr = notRunById[spec.id]
                 val reason = nr?.reason?.name ?: "（引擎未列出——这是引擎的实现缺陷）"
@@ -337,6 +365,11 @@ internal object CheckReportRenderer {
             }
         }
 
+        appendLine()
+        appendLine("=== 状态口径（**跑过的项**里出现的状态；这一节与下面的 notRun 是两回事）===")
+        CheckStatus.entries.forEach { st ->
+            appendLine("  ${st.name}：${explainStatus(st)}")
+        }
         appendLine()
         appendLine("=== 未跑项的处置口径 ===")
         InspectionReport.NotRunReason.entries.forEach { r ->
@@ -352,6 +385,12 @@ internal object CheckReportRenderer {
                 } else {
                     append("结论：已跑的项里没有 FAIL。")
                 }
+                // ⚠️ 观测值也不是结论：只写"没有 FAIL"会让人把 284 条 UNUSED 读成"全绿"。
+                val observations = report.reports.sumOf { r -> r.results.count { it.status == CheckStatus.OBSERVED } }
+                if (observations > 0) {
+                    append("⚠️ 另有 $observations 条**观测值**（OBSERVED）：它们只是事实记录，**不是结论**")
+                    append("（既不代表通过，也不代表故障）；本项的判据口径见配置。")
+                }
                 // ⚠️ 绝不能只写"没有 FAIL"就结束：未跑的项（尤其**执行失败**的那些）
                 //    同样没有结论，把它们隐去会让人读成"设备健康"。
                 if (report.notRun.isNotEmpty()) {
@@ -363,6 +402,37 @@ internal object CheckReportRenderer {
                 }
             },
         )
+    }
+
+    /**
+     * 逐条说明"跑过的项里出现的**状态**"是什么意思、该怎么读。
+     *
+     * ⚠️ 穷尽 `CheckStatus`（不用 `else`）：将来新增状态时，**必须**在这里给出读法——
+     *    否则新状态会以"名字"的形态出现在运维眼前而没有解释，而"读错意思"正是状态设计要防的事。
+     */
+    private fun explainStatus(status: CheckStatus): String = when (status) {
+        CheckStatus.PASS -> "判据通过。"
+        CheckStatus.FAIL -> "判据未通过（退出码 ${CheckRunCommand.EXIT_CHECKS_HAVE_FAIL}）。"
+
+        CheckStatus.OBSERVED ->
+            "**观测值，不是结论**：本项对对象做了观测并如实记下（如 USED / UNUSED），" +
+                "但**未据此判故障**。不得读成「通过」（不是 PASS），不得读成「故障」（不是 FAIL），" +
+                "也不得读成「跳过」（不是 SKIPPED_*：本项评估了，只是不判）。" +
+                "⚠️ 它在「已跑」的项里——与 notRun 无关。"
+
+        CheckStatus.SKIPPED_IDLE_CROSS ->
+            "**没评估**（交叉活跃 → 跳过空光判据）。跳过是结论，不是通过（§15 红线 3）。"
+
+        CheckStatus.SKIPPED_ROLE ->
+            "**没评估**（角色不在本项范围，如 ST1-4 不在检查项 3/4 的范围）。跳过是结论，不是通过。"
+
+        CheckStatus.PENDING_CONVERGENCE ->
+            "交叉作业后的收敛过渡期（OXC_EXIST），非异常（§4.7）。"
+
+        CheckStatus.DATA_MISSING ->
+            "该读到的叶没读到：**不得**算通过，也**不得**算故障（§13.1-2）。"
+
+        CheckStatus.DISABLED -> "该检查项被配置关闭（本状态出现在结果里的情况应当没有）。"
     }
 
     /** 四类原因分别是什么意思、该谁去处理。 */
