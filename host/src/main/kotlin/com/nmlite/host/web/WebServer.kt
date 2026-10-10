@@ -91,8 +91,15 @@ data class WebResponse(
         fun error(status: Int, code: String, message: String): WebResponse =
             json("""{"error":${quote(code)},"message":${quote(message)}}""", status)
 
-        /** 最小 JSON 字符串转义（本模块唯一的 JSON 拼装点，故集中在这里）。 */
-        internal fun quote(s: String): String = buildString {
+        /**
+         * 最小 JSON 字符串转义。
+         *
+         * ⚠️ 刻意 public：装配层（app）要序列化自己的业务对象（巡检报告），
+         *    而"JSON 转义"是**唯一**不该各写一份的工具 —— 两份转义必然在
+         *    某个字符（`\u2028`、控制字符）上分叉，而症状是"偶发 JSON 解析失败"。
+         *    故这里保留为全项目唯一实现。
+         */
+        fun quote(s: String): String = buildString {
             append('"')
             for (c in s) {
                 when (c) {

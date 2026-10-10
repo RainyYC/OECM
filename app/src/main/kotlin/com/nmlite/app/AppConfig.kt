@@ -116,6 +116,31 @@ data class DemoConfig(
  * @param pluginRaw `plugin.<id>.<key>` 原始键值，作为插件配置源（命名空间由 loader 隔离）
  * @param source 诊断：本次配置来自哪些位置（打印在 `config show` 里）
  */
+/**
+ * 只读 HTTP 面的配置。
+ *
+ * @param enabled **默认关闭**：默认打开会让每次装配（含全部测试）都去占一个端口，
+ *        而"端口被别的进程占了"会变成一个与本次改动无关的偶发失败。
+ *        运维明确打开它（`serve` 场景），失败才与他有关。
+ * @param port 监听端口（**只能是回环地址**，监听地址不是配置项 —— 见 host 的 `HttpApiServer`）。
+ *        `0` = 由 OS 分配（测试用）。
+ * @param authFile 令牌文件路径（0600；不存在则首次启动生成两条：人 / Agent）。
+ *        ⚠️ 这里放的是**路径**，不是令牌本身（§9.2：凭据不落配置文件）。
+ */
+data class WebApiConfig(
+    val enabled: Boolean = false,
+    val port: Int = WebApiConfig.DEFAULT_PORT,
+    val authFile: Path = Path.of(WebApiConfig.DEFAULT_AUTH_FILE),
+) {
+    companion object {
+        /** 与 host 的 `HttpApiServer.DEFAULT_PORT` 同源（不是两处各写一个字面量）。 */
+        val DEFAULT_PORT: Int = com.nmlite.host.web.HttpApiServer.DEFAULT_PORT
+
+        /** 默认令牌文件名（**相对工作目录**，与 `plugins/`、`app.properties` 同一约定）。 */
+        const val DEFAULT_AUTH_FILE: String = "api-auth.tsv"
+    }
+}
+
 data class AppConfig(
     val pluginsDir: Path,
     val auditPath: Path?,
@@ -134,6 +159,8 @@ data class AppConfig(
     val devices: List<DeviceProfile> = emptyList(),
     /** §14 判据配置路径（null = 未配置 ⇒ `check run` 拒绝执行）。 */
     val checksConfigPath: Path? = null,
+    /** 只读 HTTP 面（默认关闭；见 [WebApiConfig]）。 */
+    val web: WebApiConfig = WebApiConfig(),
     val source: String,
 ) {
     /**
@@ -179,6 +206,18 @@ object ConfigKeys {
     /** 设备档案前缀：`devices.<设备id>.<字段>`（**复数**：`device.` 已被 hostKey 占用）。 */
     const val DEVICE_PREFIX = "devices."
 
+    /**
+     * 只读 HTTP 面（§6.1 的 host 职责：配置/凭据/审计/HTTP/调度）。
+     *
+     * ⚠️ 三个键的命名都**刻意不含** token / secret / password / credential 字样：
+     *    §9.2 的凭据键守卫（[AppConfigLoader] 的 CREDENTIAL_KEY）会拒掉含这些词的键，
+     *    **而它是对的** —— 令牌不该出现在配置文件里（会进 git / 备份 / 镜像快照）。
+     *    故这里只配"令牌文件在哪"（`authFile`），令牌本体在该文件里（0600）。
+     */
+    const val WEB_ENABLED = "nmlite.web.enabled"
+    const val WEB_PORT = "nmlite.web.port"
+    const val WEB_AUTH_FILE = "nmlite.web.authFile"
+
     const val DEMO_PORT = "nmlite.demo.port"
     const val DEMO_USERNAME = "nmlite.demo.username"
     const val DEMO_SAMPLES_DIR = "nmlite.demo.samplesDir"
@@ -210,6 +249,9 @@ object ConfigKeys {
         DEMO_USERNAME to "NMLITE_DEMO_USERNAME",
         DEMO_SAMPLES_DIR to "NMLITE_DEMO_SAMPLES_DIR",
         DEMO_PLUGIN_JAR to "NMLITE_DEMO_PLUGIN_JAR",
+        WEB_ENABLED to "NMLITE_WEB_ENABLED",
+        WEB_PORT to "NMLITE_WEB_PORT",
+        WEB_AUTH_FILE to "NMLITE_WEB_AUTH_FILE",
     )
 }
 
@@ -467,8 +509,43 @@ object AppConfigLoader {
             devices = DeviceProfiles.parse(allProps, hostKey),
             checksConfigPath = raw(ConfigKeys.CHECKS_CONFIG)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { Path.of(it) },
+            web = webOf(
+                enabledText = raw(ConfigKeys.WEB_ENABLED),
+                portText = raw(ConfigKeys.WEB_PORT),
+                authFileText = raw(ConfigKeys.WEB_AUTH_FILE),
+            ),
             source = sources.distinct().joinToString(" + "),
         )
+    }
+
+    /**
+     * `nmlite.web.*` → [WebApiConfig]。
+     *
+     * ⚠️ 端口范围在这里校验：`nmlite.web.port=70000` 若被放过，会在**绑定那一刻**
+     *    才失败（甚至表现为"启动失败"而看不出是配置写错）。配置期报错才说得清。
+     * ⚠️ 布尔值只接受 true/false（不接受 1/0/yes）：配置解析不该猜语义，
+     *    猜错的形态是"我明明配了 yes 却还是关闭"。
+     */
+    private fun webOf(enabledText: String?, portText: String?, authFileText: String?): WebApiConfig {
+        val enabledRaw = enabledText?.trim()?.takeIf { it.isNotEmpty() } ?: "false"
+        val enabled = when (enabledRaw.lowercase()) {
+            "true" -> true
+            "false" -> false
+            else -> throw ConfigException(
+                "${ConfigKeys.WEB_ENABLED} 只接受 true/false（原样收到：$enabledRaw）——" +
+                    "不猜 yes/1/on 的语义：猜错会表现为'配了却不生效'。",
+            )
+        }
+        val port = intOf(
+            portText?.trim()?.takeIf { it.isNotEmpty() } ?: WebApiConfig.DEFAULT_PORT.toString(),
+            ConfigKeys.WEB_PORT,
+        )
+        if (port !in 0..65535) {
+            throw ConfigException("${ConfigKeys.WEB_PORT} 必须在 0..65535 之间（原样收到：$port）")
+        }
+        val authFile = authFileText?.trim()?.takeIf { it.isNotEmpty() }
+            ?: WebApiConfig.DEFAULT_AUTH_FILE
+        return WebApiConfig(enabled = enabled, port = port, authFile = Path.of(authFile))
     }
 
     private fun intOf(text: String, key: String): Int =
