@@ -1,0 +1,77 @@
+/*
+ * NMLite — plugin-checkitem
+ * 检查项 6：TKP1OMC **输出**光功率（§2 表第 6 行）
+ *
+ * ============================================================================
+ * 【§2 原文（逐字，不得改写判据）】
+ *
+ *   | 6 | TKP1OMC 输出光功率 | `components` / optical-port/state/output-power/instant
+ *     （ST1-4，dBm） | 全部 **!= -60.0**；MONT/MONR 纯接收跳过 |
+ *
+ *   ⚠️⚠️ 本项与检查项 4 的判据方向**【相反】**，而两者读的是**同一个叶**：
+ *       #6 的 ST1-4 是**光源**口，正常态是"有光"（§2：ST1-4 全部 > 0 是检查项 5 的
+ *       激光器判据；本项看的是它的输出光功率）；而 #4 的 272 业务口空闲时"无光"
+ *       （== -60.0）才是正常。方向抄错会让**两份报告同时全反**。
+ *       故本项在配置校验里**只允许 kind=not_equals**（`equals_when_idle` 会被拒绝并提示）。
+ *
+ *   ⚠️ ST1-4 不在任何交叉里（它们是测量用光源），故本项**不做交叉感知**：
+ *       配置里写 cross_aware: true 会被当场拒绝——把交叉态套上去会让一条活跃交叉
+ *       把"光源不出光"这个真故障一并跳过（[CheckConfigProfile.allowCrossAware] = false）。
+ *
+ * 【判定体与检查项 3/4 共用】复用 [PortPowerJudge]（叶 = OUTPUT）。
+ * ============================================================================
+ */
+package com.nmlite.checkitem
+
+import com.nmlite.plugin.CheckContext
+import com.nmlite.southbound.model.CheckResult
+
+/** 检查项 6 的插件身份（与本插件 jar 的清单文件逐字一致）。 */
+object SourceOutputPowerSpec {
+    const val PLUGIN_ID: String = "plugin-checkitem-source-output-power"
+    const val CHECK_ID: String = "6"
+    const val CAPABILITY_NAME: String = "check-item.source-output-power"
+
+    val PLUGIN: CheckItemPluginSpec = CheckItemPluginSpec(PLUGIN_ID, CHECK_ID, CAPABILITY_NAME)
+
+    /**
+     * 本项的配置校验口径。
+     *
+     * ⚠️ `allowedKinds` 只留 `not_equals`（§2：#6 要"必须有光"），
+     *    与检查项 4 的 `equals_when_idle` 形成**互斥**的两道门：
+     *    抄错方向的那份配置会在校验阶段就被拒绝，而不是产出全反的报告。
+     * ⚠️ `allowCrossAware = false`：ST1-4 是光源口，不参与交叉（§1.3）。
+     */
+    val PROFILE: CheckConfigProfile = CheckConfigProfile(
+        label = "检查项 6",
+        allowedKinds = listOf(RuleKind.NOT_EQUALS),
+        allowCrossAware = false,
+        whereGaps = mapOf("board_model" to ConfigCommon.BOARD_MODEL_GAP),
+    )
+}
+
+/**
+ * 检查项 6 插件：TKP1OMC 输出光功率（ST1-4）。
+ *
+ * 只实现 [evaluate]；生命周期由 [BaseCheckItemPlugin] 统一保证（§6.3）。
+ */
+class SourceOutputPowerCheckItem : BaseCheckItemPlugin() {
+
+    override val spec: CheckItemPluginSpec get() = SourceOutputPowerSpec.PLUGIN
+
+    override fun evaluate(ctx: CheckContext): List<CheckResult> {
+        val config = CheckConfigReader.read(ctx.config, SourceOutputPowerSpec.PROFILE)
+        val snapshot = ctx.snapshot
+        val index = PortPowerJudge.crossIndex(snapshot)
+        return PortPowerJudge.portUniverse(snapshot).map { port ->
+            PortPowerJudge.judge(
+                port = port,
+                config = config,
+                snapshot = snapshot,
+                index = index,
+                leaf = PortPowerLeaf.OUTPUT,
+                checkId = SourceOutputPowerSpec.CHECK_ID,
+            )
+        }
+    }
+}
