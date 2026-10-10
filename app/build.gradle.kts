@@ -66,11 +66,22 @@ application {
 // ⚠️ 同样地，jar 路径不通过另一个项目的模型拿，而是按约定的相对路径拼：
 //    models 之间的交叉引用越少，构建脚本越不容易在某个顺序下炸。
 tasks.withType<Test>().configureEach {
-    dependsOn(":plugin-checkitem:jar")
+    // 四个检查项插件 jar：主 jar（#3）+ 每项一个的额外 jar（#1 / #2 / #10）。
+    // ⚠️ 「每项一个 jar」不是打包偏好，是**加载器的裁决规则**：一个 jar 只能声明一个插件 id
+    //    （见 plugin-checkitem/build.gradle.kts 的说明）。故测试要验"示例跑得全"就必须四个都在。
+    dependsOn(
+        ":plugin-checkitem:jar",
+        ":plugin-checkitem:boardConfigPluginJar",
+        ":plugin-checkitem:boardStatusPluginJar",
+        ":plugin-checkitem:portFaultLedPluginJar",
+    )
     val jar = rootProject.layout.projectDirectory
         .file("plugin-checkitem/build/libs/nmlite-plugin-checkitem-0.1.0-P1.jar")
+    val extraJarsDir = rootProject.layout.projectDirectory
+        .dir("plugin-checkitem/build/plugin-jars")
     doFirst {
         systemProperty("nmlite.checkitem.jar", jar.asFile.absolutePath)
+        systemProperty("nmlite.checkitem.pluginJarsDir", extraJarsDir.asFile.absolutePath)
     }
 }
 

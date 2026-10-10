@@ -241,6 +241,38 @@ object AppConfigLoader {
     )
 
     /**
+     * 豁免键的**值**必须是"引用标识符"形状。
+     *
+     * ⚠️⚠️ 【为什么光豁免键名不够——这道值校验是 §9.2 的最后一环】
+     *    上面那条防线是**按键名**判的，而豁免说的是"这些**键名**可以"。
+     *    于是一个误解了语义的运维可以写：
+     *
+     *        devices.PORT1.credential.storeKey=MyP@ssw0rd      # ← 口令直接落进配置文件
+     *
+     *    豁免就把它放进来了 —— **§9.2 被绕过，而防线看起来还在**。
+     *    故豁免键的值必须长得像"引用"（凭据库的键名 / 环境变量的 host 段）：
+     *    字母数字加 `.` `_` `-`，长度 ≤ 64。口令天然带 `@` `#` `!` `*` 之类，
+     *    也不会只有这几种字符。
+     *
+     * ⚠️ 这是**硬拒绝**，不是警告：§9.2 是安全性质的要求（口令不落文档、
+     *    不落配置文件）。警告的失效形态是"日志里报了一句，配置文件照旧生效"。
+     *
+     * ⚠️ 报错信息**不得回显该值**：那个值很可能就是口令本身，
+     *    回显等于把它打进终端、日志、工单截图——防线就又漏了一遍。
+     */
+    private val REFERENCE_IDENTIFIER = Regex("^[A-Za-z0-9_.-]{1,64}$")
+
+    /**
+     * `credential.env` 的值是**设备地址**（用来派生环境变量名），故额外允许 `:`。
+     *
+     * ⚠️ 这不是放松，是避免一个**功能性误杀**：IPv6 地址形如 `fe80::1`，
+     *    没有冒号就写不出来；而 [com.nmlite.host.security.CredentialStore.fromEnvironment]
+     *    的键派生里**明确**把 `:` 映射成 `_`（见其 envKey），说明该约定本就预期冒号。
+     *    `storeKey` 是运维自取的标识符，不需要冒号，故仍按上面那条严格判。
+     */
+    private val REFERENCE_HOST = Regex("^[A-Za-z0-9_.:-]{1,64}$")
+
+    /**
      * 读取配置。
      *
      * @param configPath `--config=` / `NMLITE_CONFIG` 指定的文件；null = 查找 [DEFAULT_FILE]
@@ -318,6 +350,34 @@ object AppConfigLoader {
                     "请改为环境变量或凭据库注入（设备口令见 CredentialStore.fromEnvironment，" +
                     "命名约定 NMLITE_DEVICE_<HOST>_USERNAME/_PASSWORD）。" +
                     "把口令写进配置会让它进 git / 备份 / 镜像快照，而每一份副本都比这次部署活得久。",
+            )
+        }
+
+        // ---- §9.2 的第二道：豁免键的**值**必须是引用，不能是口令 ----
+        // ⚠️ 上面那道防线只判键名，豁免只说了"这些键名可以"——两者合起来仍留一个洞：
+        //    把口令写进 credential.storeKey 的值里。故这里对豁免键的值再判一次形状。
+        val badReferences = props.keys.map { it.toString() }
+            .filter { CREDENTIAL_REFERENCE_KEY.matches(it) }
+            .filterNot { key ->
+                val value = props.getProperty(key).orEmpty().trim()
+                if (key.endsWith(".credential.env")) {
+                    REFERENCE_HOST.matches(value)
+                } else {
+                    REFERENCE_IDENTIFIER.matches(value)
+                }
+            }
+        if (badReferences.isNotEmpty()) {
+            // ⚠️ 只报键名，**不回显值**：那个值很可能就是口令本身。
+            throw ConfigException(
+                "设备档案里的凭据**引用**键出现了不像'引用'的值：${badReferences.sorted()}。" +
+                    "这两个键（credential.storeKey / credential.env）要写的是**去哪取凭据**" +
+                    "（凭据库的键名 / 设备的 IP），不是口令本身。" +
+                    "值里出现标识符不允许的字符（`@` `!` 空格 `/` 等）通常意味着口令被直接写进了配置文件" +
+                    " —— 那正是 §9.2 明令禁止的" +
+                    "（会进 git / 备份 / 镜像快照，而每一份副本都比这次部署活得久）。" +
+                    "正确做法：值写成标识符（字母数字 . _ -，≤64 字符，env 形式可用 IPv6 的 :），" +
+                    "口令本身经环境变量或凭据库注入。" +
+                    "⚠️ 报错刻意不回显值——它可能就是口令。",
             )
         }
 
