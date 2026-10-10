@@ -161,6 +161,39 @@ class CheckRunTest {
     }
 
     @Test
+    fun `★ 端到端：整个 check run 只发生三次 RPC（禁止逐口）`() {
+        // ⚠️ 这条与下面那条不同：下面钉的是"引擎内部的 loader 发三次"，
+        //    而这条钉的是"**这个命令**一共只发三次"——命令完全可以在这之外再发，
+        //    只断言 loader 是看不出来的（变异验证正是这样发现断言范围不够）。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        Files.createDirectories(pluginsDir)
+        Files.copy(checkItemJar(), pluginsDir.resolve("checkitem.jar"))
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
+        val runtime = AppRuntime.assemble(config, AssemblyOverrides(env = emptyMap()))
+        val counter = java.util.concurrent.atomic.AtomicInteger(0)
+        try {
+            val code = CheckRunCommand.run(
+                config = config,
+                runtime = runtime,
+                deviceId = "PORT1",
+                useMockDevice = true,
+                env = emptyMap(),
+                out = {},
+                err = {},
+                transportFactory = { p, c, k -> CountingWrapper(CheckRunCommand.buildTransport(p, c, k), counter) },
+            )
+            assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code")
+            assertEquals(3, counter.get(),
+                "check run 全程只允许三次 RPC（§2/§4.8：逐口外推 P95 640 秒）：实际=${counter.get()}")
+        } finally {
+            runCatching { runtime.close() }
+        }
+    }
+
+    @Test
     fun `取数只走引擎的三次 RPC——不得逐口`() {
         // ⚠️ 这条钉的是 §2/§4.8 的硬约束：284 口逐口外推 P95 640 秒。
         //    用计数替身包住真传输：调用次数必须恰为 3。
@@ -171,6 +204,19 @@ class CheckRunTest {
 
         assertEquals(3, counting.calls, "一次取数只允许三次 RPC（§2）：实际=${counting.calls}")
         assertTrue(snapshot.crossLinks.isEmpty() || snapshot.crossLinks.isNotEmpty(), "快照应被组装出来")
+    }
+
+    /** 端到端计数：包住真实传输，数"这个命令一共发了几次 RPC"。 */
+    private class CountingWrapper(
+        private val delegate: com.nmlite.southbound.transport.NetconfTransport,
+        private val counter: java.util.concurrent.atomic.AtomicInteger,
+    ) : com.nmlite.southbound.transport.NetconfTransport {
+        override val protocol: String get() = delegate.protocol
+        override suspend fun rpc(request: Rpc): Reply {
+            counter.incrementAndGet()
+            return delegate.rpc(request)
+        }
+        override fun close() = delegate.close()
     }
 
     /** 统计 RPC 次数并按 §4 样本回复的替身（只用于"次数"断言）。 */
