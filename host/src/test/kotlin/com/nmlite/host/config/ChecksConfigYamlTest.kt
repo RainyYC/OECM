@@ -202,15 +202,17 @@ class ChecksConfigYamlTest {
     // ======================================================================
 
     @Test
-    @DisplayName("★ §14 schema 缺口（R11）：role_rules / not_applicable_ports 原样透传，且只算警告不拦路")
+    @DisplayName("★ §14 schema 缺口（R11）：role_rules / not_applicable_ports 是**登记的透传键**，原样透传且不报警")
     fun `插件补充键透传`() {
         val parsed = ChecksConfigYaml.parse(minimal)
         assertTrue(parsed.ok, parsed.describe())
 
-        // 本层不认识它们（它们不在核心内存模型里）⇒ 有声音
+        // ⚠️ 行为已按 t23 修正：它们是**透传键**（本层认识、只是不解释），
+        //    不再产生"本层不认识"的警告——那句话对它们是误导（app 侧实跑时被它告了一状）。
+        //    结构性证据在 ChecksConfigPassThroughKeysTest，这里保留 raw() 的读回断言。
         assertTrue(
-            parsed.warnings.any { it.contains("role_rules") || it.contains("not_applicable_ports") },
-            "未知键要有警告：${parsed.warnings}",
+            parsed.warnings.none { it.contains("role_rules") || it.contains("not_applicable_ports") },
+            "透传键不该进未知键警告：${parsed.warnings}",
         )
 
         val view = nn(parsed.document?.viewFor("3"))
