@@ -347,6 +347,55 @@ Settings/Models 页的写入就是落到 profile 的 `cordis.patch.yml`。
 2. 关掉各客户端 row 后的**真实渲染与 inject 连锁反应**（机制已实测，运行效果未验证；`main` 槽无占用者按代码不崩，但"空白主区"是否符合预期未验）
 3. **app-owned profile 在 Electron 之外是否算受支持契约**（`loadProfileDirectory` / `runProfile` 有导出，但 CLI 不暴露）
 
+### 封闭方案落地清单（按类别）
+
+**A. 改配置**（profile patch / 启动环境）
+
+| # | 动作 | 确定性 |
+|---|---|---|
+| 1 | `DSH_HOME` 指向**应用自有目录**（或 app-owned profile + `runProfile({resolvedProfile})`） | ✅ 路径可任意，已实测 |
+| 2 | profile patch 禁用：`ui-plugin-manager` / `ui-settings-plugins` / `ui-settings-plugin-inventory` / `plugin-manager`(宿主服务) / `preset-cordis`（standard/ptc 或换自有 preset）+ 其余不需要的 `ui-*` | ✅ 机制已实测 |
+| 3 | 内网端点：`llm-pi-ai.config.providers.<route>.{baseURL,api,models,apiKeyEnv}` + `agent-default-model.provider` | ✅ 读码 + 本机实例 |
+| 4 | **不要把 `$DSH_HOME/cordis.patch.yml` 留给运维**——它能覆盖 profile，要下发就由我们写 | ⚠️ 已实测 |
+| 5 | **不要指望 admission 做白名单** —— 该能力不存在 | ❌ |
+
+**B. 写文件**（发行包）
+
+| # | 动作 |
+|---|---|
+| 6 | profile 三件套（`package.json` / `cordis.patch.yml` / `pnpm-workspace.yaml`）+ 自有插件包 | ✅ 已实测 |
+| 7 | Node + dsh CLI + 完整依赖闭包 + `dsh-web-frontend/dist` | ✅ 已实测构成 |
+| 8 | `compatibility.json` 只在需要**豁免**时写，**别当白名单用** | ✅ 读码 |
+
+**C. 改代码**（只有这一条能实现"真正的白名单"）
+
+| # | 动作 | 确定性 |
+|---|---|---|
+| 9 | 自写宿主入口：`runProfile({resolvedProfile})` + 我们自己的 prepare 阶段过滤 entries | ⚠️ DSH 唯一扩展缝，**未验证实现** |
+
+### ⚠️ 一条必须写对的认识
+
+核实里有一句值得单独记：
+
+> **`dsh plugin --profile <p> …` 在 0.2.0-rc.2 里就是"把参数原样转发给 profile 目录下的 pnpm"**
+> ⇒ **只要运维能拿到 shell，就永远能 `pnpm add` 装东西。**
+
+**但这不是 DSH 的缺陷**——任何本地部署都成立：拿到 shell 就能改二进制、改配置、改数据。
+所以这条的正确处置是**部署侧的 OS 隔离**（独立系统用户 / 容器 / 只读挂载），
+**不是**去追求一个"插件层白名单"。自写入口（C 项）只在 OS 隔离做不到时才有价值。
+
+### 仍未 boot 验证的五处（务必在真机上逐条验）
+
+| # | 不确定项 | 为什么 | 怎么验 |
+|---|---|---|---|
+| U1 | 禁 `plugin-manager` 宿主行后 `plugin_manager` 工具是否真的不注册 | 依据是 `inject` 数组 + "缺依赖只等待不报错"的语义 | boot 一个 profile，看工具目录 |
+| U2 | 关掉各客户端 row 后的**运行后果**（主区空白是否可接受、有无 inject 连锁） | 机制实测，渲染未验 | **真机逐条关、看一个** |
+| U3 | app-owned profile 在 Electron 之外是否算**受支持契约** | 有导出、CLI 不暴露、Desktop 是唯一已知用户 | 问 DSH 维护方，或自己试 |
+| U4 | profile 只读 + HMR watcher 的组合行为 | 只测到"`cordis.yml` 只读 ⇒ 启动 EACCES" | — |
+| U5 | 打包后**用哪个 launcher / Node 启动** | 本机 PATH 上是 0.1.2，pnpm 全局才是 0.2.0 | **发行脚本写死绝对路径** |
+
+★ U2 建议的做法：**在真机上先关一个、看一个**，而不是一次关完再排查。
+
 ## 六、落地时机建议
 
 | 时机 | 做什么 | 为什么是现在 |
