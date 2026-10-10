@@ -46,13 +46,19 @@ internal class MapCheckConfigView(private val node: Map<String, Any?>) : CheckCo
     override fun raw(): Map<String, Any?> = node
 }
 
-/** 检查上下文：快照 + 配置 + 时钟。 */
+/**
+ * 检查上下文：快照 + 配置 + 时钟。
+ *
+ * ⚠️ 主构造接收**视图**而不是 Map：这样测试可以塞 [RecordingCheckConfigView]
+ *    来断言"检查项读了哪些键"（见 ConfigKeyRecorder.kt）。
+ *    Map 的便捷构造保留，既有用例一行不用改。
+ */
 internal class FakeCheckContext(
     override val snapshot: DeviceSnapshot,
-    config: Map<String, Any?>,
+    override val config: CheckConfigView,
     override val clock: Clock = Clock.systemUTC(),
 ) : CheckContext {
-    override val config: CheckConfigView = MapCheckConfigView(config)
+    constructor(snapshot: DeviceSnapshot, config: Map<String, Any?>) : this(snapshot, MapCheckConfigView(config))
 }
 
 /**

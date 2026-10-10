@@ -29,8 +29,24 @@
  *     | 类别 | 本层做什么 | 有声音吗 |
  *     |---|---|---|
  *     | **已知键**（`KEYS_*`） | **解释**它：映射进内存模型、参与闭集/量纲/scope 校验 | 出错才报 |
- *     | **透传键**（[PASS_THROUGH_CHECK_KEYS]） | **不解释**，但**明确知道它应当存在**，原样交给插件侧 | **不报**（见下） |
+ *     | **透传键**（**由插件声明**，见 [ExplicitCheckItemKeys]） | **不解释**，但**明确知道它应当存在**，原样交给插件侧 | **不报**（见下） |
  *     | **未知键** | 不认识、也没登记过：原样透传 + 警告 | 警告，但不拦路 |
+ *
+ *     ⚠️ **透传键来自插件自己的声明**（`CheckItem.configKeys`），且声明的是**路径**
+ *        （如 `rule.when_unused`、`role_rules`）——因为插件域键不只在顶层：
+ *        检查项 11 就在宿主已解释的 `rule` 对象**内部**加了 `when_unused`
+ *        （`rule` 是 §14.1 的 `kind` 闭集词汇表所在地，运维看到"rule 里有不认识的键"
+ *        最容易误以为自己写错了 kind）。
+ *        ⚠️ 按路径分类**不会**让整个 `rule` 变成透传：`rule.kind` 仍是宿主已知键，
+ *        §14.4-2 的闭集校验照旧生效（有测试钉住）。
+ *
+ *     ⚠️ **透传键来自插件自己的声明**（`CheckItem.configKeys`）：
+ *        宿主不可能知道"检查项 1 会读 `board_expectations`、检查项 10 会读 `properties`"，
+ *        靠宿主手工维护一张表**注定永远不全**——而它的失效恰好是双面的：
+ *        漏登记 ⇒ 合法键被报"不认识"（假警报；实测已在 `board_expectations` /
+ *        `properties` 上发生），没登记 ⇒ 拼错的键**检测不到**（报告全绿但没查）。
+ *        故本层改为**从插件声明推导**透传集，宿主只保留一份**过渡兜底**
+ *        （见 [FALLBACK_CHECK_KEYS]，等所有插件都声明后删除）。
  *
  *     ⚠️ 为什么必须把"透传键"单独列成一类，而不是塞进"已知键"了事：
  *        `role_rules` / `not_applicable_ports` 是**插件侧的必填语义**
@@ -56,6 +72,7 @@ import com.charleskorn.kaml.YamlNull
 import com.charleskorn.kaml.YamlNode
 import com.charleskorn.kaml.YamlScalar
 import com.nmlite.plugin.CheckConfigView
+import com.nmlite.plugin.CheckItem
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -66,9 +83,12 @@ import java.nio.file.Path
  * @param document 原始节点视图（供插件侧 `CheckConfigView.raw()` 读取）
  * @param errors **机读**错误：语法 / 类型 / §14.4 语义，全部经这一个列表返回
  * @param warnings 有声音但不拦路的问题（**只含真正未知的键**；透传键不出现在这里）
- * @param passedThrough 本次**登记过的透传键**：checkId → 键名。
+ * @param passedThrough 本次认定的**透传键**：checkId → 键名（含来源说明见下）。
  *        ⚠️ 结构化而不是塞进 [warnings] 的一行字：启动层/测试可以据此断言
  *        "插件要的键确实到位了"，而不用去解析人读消息。
+ * @param passedThroughByFallback 其中**只有兜底集在撑**的键（插件没声明它们）。
+ *        ⚠️ 这一项是**删除兜底集的依据**：当真实插件全部声明后，这里的键应当为空；
+ *        不为空就说明还有插件的声明漏了（或还依赖着我们这份过渡清单）。
  */
 data class ParsedChecksConfig(
     val config: ChecksConfig?,
@@ -76,6 +96,7 @@ data class ParsedChecksConfig(
     val errors: List<ValidationError>,
     val warnings: List<String>,
     val passedThrough: Map<String, List<String>> = emptyMap(),
+    val passedThroughByFallback: Set<String> = emptySet(),
 ) {
     /** 可否放行（启动层只看这个 + 打印 [errors]）。 */
     val ok: Boolean get() = errors.isEmpty() && config != null
@@ -93,7 +114,9 @@ data class ParsedChecksConfig(
             appendLine()
             append("透传键 ${passedThrough.size} 处（本层不解释，原样交给插件侧）：")
             passedThrough.forEach { (checkId, keys) ->
-                appendLine().append("  · $checkId → ${keys.sorted()}")
+                val fallback = keys.filter { it.substringAfterLast('.') in passedThroughByFallback }
+                val mark = if (fallback.isEmpty()) "" else "（其中 ${fallback.sorted()} 靠兜底集）"
+                appendLine().append("  · $checkId → ${keys.sorted()}$mark")
             }
         }
         if (warnings.isNotEmpty()) {
@@ -180,34 +203,59 @@ object ChecksConfigYaml {
     private val RULE_KEYS = setOf("kind", "value", "value_dbm", "blacklist", "mode")
 
     /**
-     * **透传键**（check 节）：本层**不解释**、但**明确知道它应当存在**，原样交给插件侧。
+     * **兜底透传键**（check 节）——⚠️⚠️ **过渡手段，不是机制**。
      *
-     * ⚠️ 它们**不是**未知键，故**不产生**"本层不认识"的警告——
-     *    那句话对它们而言是错的（本层认识，只是不解释）。
+     * 机制是**插件自己声明**（`CheckItem.configKeys`，见 [ExplicitCheckItemKeys]）：
+     * 宿主不可能维护出一张完整的插件键表，这张表就是证据——
+     * 它只登记了 `role_rules` / `not_applicable_ports`，于是同属插件域的
+     * `board_expectations`（检查项 1）与 `properties`（检查项 10）被误报成"不认识"。
+     *
+     * ⚠️ 保留它的唯一理由：**未声明键的插件**（`configKeys` 为空，例如还没升级的第三方插件）
+     *    行为必须与扩展前**完全一致**——不得因为这次改造让它更严（多报警告）
+     *    或更松（本来能发现的笔误反而放过）。
+     *
+     * ⚠️ **何时可以删**：`ParsedChecksConfig.passedThroughByFallback` 为空，
+     *    即**所有在用的插件都已声明自己的键**。届时删除本常量即可
+     *    （保留它会永远掩盖"某个插件忘了声明"这件事：它的键会被当合法键放行）。
      *
      * ⚠️⚠️ 【待文档侧裁决（DOC-EXCHANGE R11）】
      *    §14.3 只给了 `where.port_role`（筛哪些角色），**没有**给
      *    "哪个口是什么角色"——而 §15 红线 5 要求角色判定来自配置。
-     *    故插件侧（plugin-checkitem）新增了这两个键，其**正式节名与位置尚未裁决**
-     *    （是留在检查项参数里，还是上移到设备档案节，见 R11 的三个问题）。
-     *    裁决后若改名/改位置，只需改这里与映射，**不要**在插件里再发明第三套命名。
+     *    故插件侧新增了这两个键，其**正式节名与位置尚未裁决**。
+     *    裁决后若改名/改位置，只需改插件声明，**不要**在插件里再发明第三套命名。
      *
-     * ⚠️ 本层**不校验它们的必填性**：`role_rules` 是**检查项 3** 的必填语义
-     *    （缺了插件会拒绝运行），但检查项 4/5/7 等本来就不需要它——
-     *    在这里按 check 全局要求必填会制造假警报。必填性由**插件**按自己的域语义裁决，
-     *    它的拒绝信息比本层猜的更准。
+     * ⚠️ 本层**不校验透传键的必填性**：`role_rules` 是**检查项 3** 的必填语义
+     *    （缺了插件会拒绝运行），但检查项 5/10/11 等按自己的 profile 决定要不要它——
+     *    在这里按 check 全局要求必填会制造假警报。必填性由**插件**裁决。
      */
-    val PASS_THROUGH_CHECK_KEYS: Set<String> = setOf(
+    val FALLBACK_CHECK_KEYS: Set<String> = setOf(
         "role_rules",            // 哪个口是什么角色（R11）
         "not_applicable_ports",  // 设计上就没有 input 叶的口（R11）
     )
 
     /**
+     * 收集插件声明的配置键：`checkId → 键集`（可直接喂给 [parse] 的 `declaredPluginKeys`）。
+     *
+     * ⚠️ 只依赖 `plugin-api` 的 [CheckItem]（**不依赖 plugin-loader**，也不依赖任何具体插件）：
+     *    接线方（engine/app 的检查项注册表）把在册的检查项传进来即可。
+     */
+    fun declaredKeysOf(items: Iterable<CheckItem>): Map<String, Set<String>> =
+        items.associate { it.id to it.configKeys }
+
+    /**
      * 解析 YAML 文本。
      *
      * @param source 来源描述（文件路径），只用于错误消息与审计。
+     * @param declaredPluginKeys **插件声明的配置键（路径）**：`checkId → 键集`，
+     *        路径相对 check 节（`role_rules` 顶层、`rule.when_unused` 内层），
+     *        由 [declaredKeysOf] 从在册的 [CheckItem] 得到。
+     *        ⚠️ 缺省空表 = "没有插件声明"，此时退回 [FALLBACK_CHECK_KEYS]（过渡语义，行为与扩展前一致）。
      */
-    fun parse(text: String, source: String = "<memory>"): ParsedChecksConfig {
+    fun parse(
+        text: String,
+        source: String = "<memory>",
+        declaredPluginKeys: Map<String, Set<String>> = emptyMap(),
+    ): ParsedChecksConfig {
         val root = try {
             Yaml.default.parseToYamlNode(text)
         } catch (e: Exception) {
@@ -243,6 +291,7 @@ object ChecksConfigYaml {
         val errors = mutableListOf<ValidationError>()
         val warnings = mutableListOf<String>()
         val passedThrough = mutableMapOf<String, MutableList<String>>()
+        val fallbackUsed = mutableSetOf<String>()
 
         val version = scalarInt(root.nodeAt("version"), "(yaml)", "version", errors) ?: 1
 
@@ -250,7 +299,7 @@ object ChecksConfigYaml {
         if (defaultsNode == null && root.nodeAt("defaults") != null) {
             errors += ValidationError("(yaml)", "defaults", "defaults 必须是映射")
         }
-        survey(defaultsNode, DEFAULT_KEYS, "(yaml)", "defaults", warnings, passedThrough)
+        survey(defaultsNode, DEFAULT_KEYS, "(yaml)", "defaults", warnings, passedThrough, declaredKeys = declaredPluginKeys["(defaults)"].orEmpty(), scopePath = "defaults")
 
         val defaults = defaultsNode?.let {
             ChecksDefaultsConfig(
@@ -278,6 +327,11 @@ object ChecksConfigYaml {
                 //    因为对外（审计/报告/插件）的 checkId 是字符串。
                 val id = scalarText(map.nodeAt("id"), "(unknown)", "checks[$i].id", errors)
                 val key = id ?: "(checks[$i] 无 id)"
+                // ⚠️ 透传集 = **该检查项声明的键** ∪ 兜底集：
+                //    取并集是刻意的——兜底集存在的意义就是"未声明时行为不变"，
+                //    而它同时也要覆盖"声明了但还沿用旧键"的过渡期插件。
+                //    代价：兜底集里的两个键对**所有** check 都放行（等它被删除后就消失）。
+                val declared = id?.let { declaredPluginKeys[it] }.orEmpty()
                 survey(
                     map = map,
                     known = CHECK_KEYS,
@@ -285,9 +339,21 @@ object ChecksConfigYaml {
                     scope = "check",
                     warnings = warnings,
                     passedThrough = passedThrough,
-                    passThroughKeys = PASS_THROUGH_CHECK_KEYS,
+                    passThroughKeys = declared + FALLBACK_CHECK_KEYS,
+                    declaredKeys = declared,
+                    fallbackKeys = FALLBACK_CHECK_KEYS,
+                    fallbackUsed = fallbackUsed,
+                    scopePath = "",
                 )
-                checks += mapCheck(map, id, key, errors, warnings, passedThrough)
+                checks += mapCheck(
+                    map = map,
+                    id = id,
+                    key = key,
+                    errors = errors,
+                    warnings = warnings,
+                    passedThrough = passedThrough,
+                    declaredKeys = id?.let { declaredPluginKeys[it] }.orEmpty(),
+                )
                 if (id != null) {
                     checkNodes[id] = map.toPlainMap() as Map<String, Any?>
                 }
@@ -303,6 +369,7 @@ object ChecksConfigYaml {
                 errors = errors,
                 warnings = warnings,
                 passedThrough = passedThrough.mapValues { it.value.sorted() },
+                passedThroughByFallback = fallbackUsed,
             )
         }
 
@@ -314,11 +381,15 @@ object ChecksConfigYaml {
             errors = semantic,
             warnings = warnings,
             passedThrough = passedThrough.mapValues { it.value.sorted() },
+            passedThroughByFallback = fallbackUsed,
         )
     }
 
     /** 从文件读并解析（启动层入口）。 */
-    fun parseFile(path: Path): ParsedChecksConfig {
+    fun parseFile(
+        path: Path,
+        declaredPluginKeys: Map<String, Set<String>> = emptyMap(),
+    ): ParsedChecksConfig {
         val text = try {
             Files.readString(path)
         } catch (e: Exception) {
@@ -331,7 +402,7 @@ object ChecksConfigYaml {
                 warnings = emptyList(),
             )
         }
-        return parse(text, source = path.toString())
+        return parse(text, source = path.toString(), declaredPluginKeys = declaredPluginKeys)
     }
 
     // ------------------------------------------------------------------ 映射
@@ -343,18 +414,19 @@ object ChecksConfigYaml {
         errors: MutableList<ValidationError>,
         warnings: MutableList<String>,
         passedThrough: MutableMap<String, MutableList<String>>,
+        declaredKeys: Set<String> = emptySet(),
     ): CheckConfig {
         val where = map.mapAt("where")
         if (where == null && map.nodeAt("where") != null) {
             errors += ValidationError(key, "where", "where 必须是映射")
         }
-        survey(where, WHERE_KEYS, key, "where", warnings, passedThrough)
+        survey(where, WHERE_KEYS, key, "where", warnings, passedThrough, declaredKeys = declaredKeys, scopePath = "where")
 
         val rule = map.mapAt("rule")
         if (rule == null && map.nodeAt("rule") != null) {
             errors += ValidationError(key, "rule", "rule 必须是映射")
         }
-        survey(rule, RULE_KEYS, key, "rule", warnings, passedThrough)
+        survey(rule, RULE_KEYS, key, "rule", warnings, passedThrough, declaredKeys = declaredKeys, scopePath = "rule")
 
         val overridesNode = map.nodeAt("role_overrides")
         val overrides = mutableListOf<RoleOverrideConfig>()
@@ -510,15 +582,36 @@ object ChecksConfigYaml {
         warnings: MutableList<String>,
         passedThrough: MutableMap<String, MutableList<String>>,
         passThroughKeys: Set<String> = emptySet(),
+        declaredKeys: Set<String> = emptySet(),
+        fallbackKeys: Set<String> = emptySet(),
+        fallbackUsed: MutableSet<String> = mutableSetOf(),
+        /** 本节相对 check 根的**路径前缀**："" = check 节本身，`rule` / `where` / `defaults` = 其内层。 */
+        scopePath: String = "",
     ) {
         map ?: return
         val keys = map.keysSet()
-        val survey = KeySurvey.classify(keys, known, passThroughKeys)
+        // ⚠️ 声明的是**路径**：本节只看属于本节的声明（`rule.when_unused` 只在 rule 节生效），
+        //    故声明一个内层键**不会**把外层对象整体变成透传（`rule.kind` 的闭集校验不受影响）。
+        val declaredHere = if (scopePath.isEmpty()) {
+            declaredKeys.filter { '.' !in it }.toSet()
+        } else {
+            declaredKeys.filter { it.startsWith("$scopePath.") }.map { it.removePrefix("$scopePath.") }.toSet()
+        }
+        val fallbackHere = if (scopePath.isEmpty()) fallbackKeys else emptySet()
+        val survey = KeySurvey.classify(keys, known, declaredHere + fallbackHere)
         if (survey.passedThrough.isNotEmpty()) {
-            passedThrough.getOrPut(id) { mutableListOf() } += survey.passedThrough.sorted().map { "$scope.$it" }
+            val full = { k: String -> if (scopePath.isEmpty()) "$scope.$k" else "$scopePath.$k" }
+            passedThrough.getOrPut(id) { mutableListOf() } += survey.passedThrough.sorted().map(full)
+            // ⚠️ 只有"**这条配置里真的出现了**、且只有兜底集在撑"的键才算用到兜底。
+            //    早先的写法是"该 check 没声明到的兜底键一律算用到了"——于是配置里
+            //    根本没有这些键时也会被标成"兜底在用"，删除依据就失真了（测试抓出来的）。
+            fallbackUsed += survey.passedThrough.filter { it in fallbackHere && it !in declaredHere }
         }
         if (survey.unknown.isNotEmpty()) {
-            warnings += "$id 的 $scope 含本层不认识的键（已原样透传给插件侧）：${survey.unknown.sorted()}"
+            // ⚠️ 报警时给出**路径**（`rule.when_unused` 而不是 `when_unused`）：
+            //    同一个键名可能在多个节里合法与否不同，只给末段会让运维猜位置。
+            val shown = survey.unknown.sorted().map { k -> if (scopePath.isEmpty()) "$scope.$k" else "$scopePath.$k" }
+            warnings += "$id 的 $scope 含本层不认识的键（已原样透传给插件侧）：$shown"
         }
     }
 
@@ -552,12 +645,13 @@ data class KeySurvey(
 ) {
     companion object {
         fun classify(keys: Set<String>, known: Set<String>, passThrough: Set<String>): KeySurvey {
+            // ⚠️ 三类必须**互斥**（有测试钉住）：插件完全可以声明一个宿主已解释的键
+            //    （如 `rule`）——那是冗余但无害的声明，此时它属于 `known`，
+            //    不得同时出现在 `passedThrough` 里，否则"并集覆盖 + 两两不相交"就不成立。
+            val knownHere = keys intersect known
+            val passedHere = (keys intersect passThrough) - known
             val unknown = keys - known - passThrough
-            return KeySurvey(
-                known = keys intersect known,
-                passedThrough = keys intersect passThrough,
-                unknown = unknown,
-            )
+            return KeySurvey(known = knownHere, passedThrough = passedHere, unknown = unknown)
         }
     }
 }

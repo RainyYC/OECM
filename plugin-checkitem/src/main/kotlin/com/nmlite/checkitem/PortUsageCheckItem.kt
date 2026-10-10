@@ -287,6 +287,23 @@ object PortUsageJudge {
  */
 class PortUsageCheckItem : BaseCheckItemPlugin() {
 
+    /**
+     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
+     *
+     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
+     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
+     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
+     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
+     */
+    override val configKeys: Set<String> = setOf(
+        // ⚠️ 路径形态：这个键在宿主**已解释的** `rule` 对象**内部**
+        //    （`rule` 是 §14.1 `kind` 闭集词汇表所在地）。声明它**不会**把整个 `rule`
+        //    变成透传：`rule.kind` 仍是宿主已知键，§14.4-2 的闭集校验照旧生效。
+        "rule.when_unused", // 未使用端口的处置（fail | skip），本项**必填**
+        "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
+        "not_applicable_ports", // 不走光口的口不参与"是否在用"的判定（落 SKIPPED_ROLE）
+    )
+
     override val spec: CheckItemPluginSpec get() = PortUsageSpec.PLUGIN
 
     override fun evaluate(ctx: CheckContext): List<CheckResult> =
