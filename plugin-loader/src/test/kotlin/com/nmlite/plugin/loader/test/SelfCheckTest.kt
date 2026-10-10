@@ -133,7 +133,72 @@ private fun loadFromJar(jar: Path): LoadOutcome {
 class SelfCheckTest {
 
     /** 打包一次，全类复用。jar 内容不可变，复用是安全的。 */
-    private val catalog: FakePluginCatalog = JavaPluginPackager.buildAll()
+    private val catalog: FakePluginCatalog = JavaPluginPackager.buildAll(outDir = JavaPluginPackager.outputDir())
+
+    /**
+     * **会被重写/删除**的产物一律落在这里（系统临时目录，本进程不删）。
+     *
+     * ⚠️⚠️ 【为什么不能沿用固定路径 `build/fake-plugins`】
+     *    [loadFromJar] 刻意**不关闭** URLClassLoader（设计意图见它的注释：调用方还要用
+     *    插件实例，关了就取不到类了）。Windows 上 `JarFile` 不带 `FILE_SHARE_DELETE`，
+     *    打开着的 jar **不可删、不可覆盖**：
+     *      · `misDeclaredVariant` 曾调用 `buildAll()` ⇒ 把全部固定路径产物原地重写 → 被拒
+     *      · `packagingIsReproducible` 再跑一次 `buildAll()` ⇒ 同上
+     *      · 变体构建再跑一次 `compileStubs`/`buildOne` ⇒ 覆盖同名 jar → 同上
+     *    于是 4 个用例在 Windows 上集体失败，而 Linux 上 unlink 对已打开文件是允许的，
+     *    所以外网 CI 全绿——**这正是"Windows 特有失败"一直没被发现的原因**。
+     *
+     *    ⚠️ 也**不能**用 JUnit 的 `@TempDir`：它会在用例结束后递归删除，被打开的 jar
+     *       删不掉 ⇒ 失败发生在**清理阶段**（报错指向 @TempDir 而不是被测代码，形态很不直观）。
+     *
+     *    故策略是：**被装载过的产物永不删除/覆盖**，可变产物另起目录，只创建不删除，
+     *    交给 OS 回收。这样测试的通过与否**不再依赖文件句柄的释放时机**。
+     */
+    private val mutableOut: Path = JavaPluginPackager.tempOutputDir()
+
+    /**
+     * ★ 落点断言：**会被重写/删除**的产物不得落在共享的固定目录里。
+     *
+     * ⚠️⚠️ 【为什么断言"落点"而不是只断言"内容/存在"】
+     *    本类在 Windows 上失败的根因是"打开着的 jar 不可删/不可覆盖"，
+     *    而 Linux 的 unlink 对已打开文件是允许的 ⇒ **本机复现不了那个失败**：
+     *    把可变产物写回共享目录，Linux 上照样全绿（变异验证确认过）。
+     *    但"产物落在哪个目录"是**平台无关**的事实，可以断言 ——
+     *    与 app 侧 properties 路径那个假绿是同一类修法：
+     *    **断言半径要从"内容对不对"扩展到"落点对不对"**，否则换个平台就假绿。
+     *
+     *    共享目录里的东西是"只读、全类共用、在任何一个 loader 打开它之前就构建完毕"的；
+     *    可变产物一旦混进去，就重新引入"测试之间共享固定路径产物"这个根因。
+     */
+    private fun assertNotInSharedDir(p: Path, what: String): Path {
+        val shared = JavaPluginPackager.outputDir().toAbsolutePath().normalize()
+        val target = p.toAbsolutePath().normalize()
+        assertFalse(
+            target.startsWith(shared),
+            "$what 落在了共享产物目录里：$target\n" +
+                "共享目录（$shared）只放只读、全类共用的产物；" +
+                "会被重写/删除的产物必须写进 mutableOut —— 否则 Windows 上会因" +
+                "「打开着的 jar 不可覆盖」而失败（Linux 上复现不了，只能靠这条落点断言兜住）。",
+        )
+        return p
+    }
+
+    @Test
+    @Order(1)
+    @DisplayName("★ 自检：落点断言确实能把'共享目录里的产物'判红（否则它是恒真的）")
+    fun placeAssertionHasDiscriminatingPower() {
+        // 负向对照：拿一个**确实在共享目录里**的产物来试，必须被判红。
+        // ⚠️ 没有这条对照，assertNotInSharedDir 无法区分"落点对了"与"我判据写错了"。
+        val inShared = catalog.all.first().jar
+        val failed = try {
+            assertNotInSharedDir(inShared, "catalog 的 jar（本来就在共享目录里）")
+            false
+        } catch (e: AssertionError) {
+            true
+        }
+        assertTrue(failed, "落点断言对共享目录里的产物没有判红——本类失去防线")
+        assertNotInSharedDir(mutableOut.resolve("probe.jar"), "mutableOut 里的产物") // 反向：不得误报
+    }
 
     @BeforeAll
     fun reportCatalog() {
@@ -245,7 +310,10 @@ class SelfCheckTest {
         // ⚠️ 这条守的是「基于内容判断 jar 是否变了」能不能成立。
         //    若 jar 里带时间戳，每次跑出来的字节都不同，
         //    reload/替换场景里「内容是否真的换了」的判断就会失真。
-        val again = JavaPluginPackager.buildAll()
+        // ⚠️ 重跑到 mutableOut：这里是"再打一次包"，绝不能再写回 catalog 那批固定路径的 jar
+        //    （它们已被 loadFromJar 打开，Windows 上覆盖会被拒）。
+        //    复现性照样被验证：比的是"同一输入两次产出"的字节，与落在哪个目录无关。
+        val again = JavaPluginPackager.buildAll(outDir = mutableOut)
         for (p in catalog.all) {
             val a = Files.readAllBytes(p.jar)
             val b = Files.readAllBytes(again[p.name].jar)
@@ -562,19 +630,18 @@ class SelfCheckTest {
     fun controlNoServiceDeclaration() {
         // 目的：证明「恰好 1 个实例」这条断言有【区分力】。
         // 这里的 0 说明加载路径确实在数，而不是无论输入都返回 1。
-        val empty = Files.createTempFile("nmlite-no-service-", ".jar")
-        try {
-            JarOutputStream(Files.newOutputStream(empty)).use { jos ->
-                jos.putNextEntry(JarEntry("readme.txt"))
-                jos.write("no service declaration here".toByteArray())
-                jos.closeEntry()
-            }
-            val outcome = loadFromJar(empty)
-            assertEquals(0, outcome.plugins.size, "没有 services 声明的 jar 不该被发现任何插件")
-            assertTrue(outcome.errors.isEmpty(), "没有声明不该报错：" + outcome.describe())
-        } finally {
-            Files.deleteIfExists(empty)
+        // ⚠️ 造在 mutableOut 里，且**不删除**：loadFromJar 打开的 CL 会持有这个 jar，
+        //    Windows 上删不掉（原先这里用 try/finally 删，结果 finally 抛异常，
+        //    而且异常发生在"测试已经断言完"之后，形态上很像清理框架的问题）。
+        val empty = mutableOut.resolve("no-service-declaration.jar")
+        JarOutputStream(Files.newOutputStream(empty)).use { jos ->
+            jos.putNextEntry(JarEntry("readme.txt"))
+            jos.write("no service declaration here".toByteArray())
+            jos.closeEntry()
         }
+        val outcome = loadFromJar(empty)
+        assertEquals(0, outcome.plugins.size, "没有 services 声明的 jar 不该被发现任何插件")
+        assertTrue(outcome.errors.isEmpty(), "没有声明不该报错：" + outcome.describe())
     }
 
     @Test
@@ -583,7 +650,10 @@ class SelfCheckTest {
         // 目的：证明「坏插件必须失败」这条断言有区分力——
         // 拿一个【本来是好】的 jar，只改声明，它就应当失败。
         // 若它仍然成功或静默返回空，说明失败检测本身有问题。
-        val misdeclared = JavaPluginPackager.misDeclaredVariant("fake-simple")
+        val misdeclared = assertNotInSharedDir(
+            JavaPluginPackager.misDeclaredVariant("fake-simple", mutableOut),
+            "misDeclaredVariant 的产物",
+        )
         val outcome = loadFromJar(misdeclared)
         assertTrue(
             outcome.plugins.isEmpty(),
@@ -602,7 +672,12 @@ class SelfCheckTest {
         // 好 jar → 1 个实例且无错；改坏的 jar → 0 个实例且有错。
         // 两边结论相反，说明断言真的在区分，而不是恒真或恒假。
         val good = loadFromJar(catalog["fake-simple"].jar)
-        val bad = loadFromJar(JavaPluginPackager.misDeclaredVariant("fake-simple"))
+        val bad = loadFromJar(
+            assertNotInSharedDir(
+                JavaPluginPackager.misDeclaredVariant("fake-simple", mutableOut),
+                "misDeclaredVariant 的产物",
+            ),
+        )
         assertEquals(1, good.plugins.size, "好 jar 应当被发现：" + good.describe())
         assertEquals(0, bad.plugins.size, "改坏的 jar 不该被发现：" + bad.describe())
         assertTrue(good.errors.isEmpty(), "好 jar 不该有错误：" + good.describe())
@@ -715,7 +790,10 @@ class SelfCheckTest {
     fun buildTagDistinguishesVariants() {
         // 只改文件名不足以区分新旧 jar：字节码相同时观测到的行为完全一样。
         // 构建标记让代码内容可辨识，从而「reload 后换了新 jar」成为可断言的事实。
-        val v2 = JavaPluginPackager.variantOf("fake-simple", "v2-selftest")
+        val v2 = assertNotInSharedDir(
+            JavaPluginPackager.variantOf("fake-simple", "v2-selftest", mutableOut),
+            "variantOf 的产物",
+        )
         assertTrue(Files.exists(v2))
         val tag1 = invokeString(loadFromJar(catalog["fake-simple"].jar).plugins.single(), "fakeBuildTag")
         val tag2 = invokeString(loadFromJar(v2).plugins.single(), "fakeBuildTag")
@@ -739,8 +817,14 @@ class SelfCheckTest {
         val catalogJar = catalog["fake-simple"].jar
         val before = Files.readAllBytes(catalogJar)
 
-        val v2 = JavaPluginPackager.variantOf("fake-simple", "v2-overwrite-guard")
-        val v3 = JavaPluginPackager.variantOf("fake-simple", "v3-overwrite-guard")
+        val v2 = assertNotInSharedDir(
+            JavaPluginPackager.variantOf("fake-simple", "v2-overwrite-guard", mutableOut),
+            "variantOf 的产物",
+        )
+        val v3 = assertNotInSharedDir(
+            JavaPluginPackager.variantOf("fake-simple", "v3-overwrite-guard", mutableOut),
+            "variantOf 的产物",
+        )
 
         assertTrue(Files.exists(v2) && Files.exists(v3), "变体 jar 未产出：$v2 / $v3")
         assertTrue(
