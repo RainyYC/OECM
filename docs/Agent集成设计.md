@@ -255,6 +255,98 @@ DSH（回环 + operator 签名 cookie，提供传输层访问控制）
 4. **Agent 发起的调用怎么标识**：写路径的审批必须**绑定目标/参数/有效期**，
    且**参数变化要重新授权**（维护侧 R17 明确要求）。
 
+## 五之三、封闭部署（**已核实的机制**，2026-10-10）
+
+用户定位：**DSH 是 NMLite 的内部封闭组件**，不是通用工作台——
+插件增删 / DSH 升级**只在我们发版时发生**，"像正常 dsh 一样通用"是**要避免的**。
+
+> 本节内容来自一次**只读核实**（读 0.2.0-rc.2 的已构建产物 + 非破坏性实测）。
+> 无法确定处已显式标注。
+
+### ⚠️ 四条前提纠正（其中两条改变结论）
+
+| # | 原先的假设 | 实际 |
+|---|---|---|
+| 1 | `dsh-plugin-manager` 是一个 bundle | ❌ 它是 **row**。`dsh-base` 插 `plugin-manager`(宿主服务) + `tool-plugin-manager`(工具)；`dsh-web-app` 插 `ui-plugin-manager`(侧栏页) + `ui-settings-plugins` + `ui-settings-plugin-inventory`。**只能按 row id 禁** |
+| 2 | 存在 admission 策略层，可做白名单 | ❌ **DSH 全仓没有任何 allowlist 机制**。所谓 preflight 只比对 `peerDependencies` 与运行时版本，不匹配就把 row 在**启动器内存副本**里设 `disabled:true`（磁盘不动）。**它只能表达"版本不兼容"，不能表达"来源必须是 NMLite"** |
+| 3 | profile patch 是最高层 | ❌❌ **`$DSH_HOME/cordis.patch.yml` 应用在 profile 自己的 patch【之后】**。**实测**：profile patch 把 `ui-plugin-manager` 设 `disabled:true`，home patch 写 `disabled:false` ⇒ **直接翻回来并生效** |
+| 4 | `patchReload: live\|startup` | ❌ 只存在于 0.1.x。0.2.0-rc.2 由 YAML 里的 `hmr` row 控制（web 模板**默认启用**） |
+
+⇒ **第 3 条是架构级的**：**只保护 profile 目录不够**，必须让整个 `DSH_HOME` 归我们控制。
+
+### 封闭怎么做得到（已验证的部分）
+
+| 手段 | 机制 | 验证程度 |
+|---|---|---|
+| **去掉插件管理页** | profile patch 里 `- id: ui-plugin-manager / disabled: true`。客户端 roster 只扫 enabled 项 ⇒ **侧栏入口根本不注册，不是死链** | ✅ 实测 dump |
+| **顺带关掉设置里的插件区** | 同时禁 `ui-settings-plugins` + `ui-settings-plugin-inventory` | ✅ 机制 |
+| **关掉 plugin_manager 工具** | 禁 `plugin-manager` 宿主行——它 `inject=['tools','pluginManager','sandboxPolicy']`，服务不存在时该 row **只是 pending 等待** | 🟡 读码，未 boot |
+| **绕开"管理 bundle 受保护"** | `protectedModules` 会挡住**运维在界面上**关它（`readOnlyReason='management-required'`），但**我们自己的 profile patch 能关**（patch 组合不查 protectedModules） | ✅ 实测 |
+| **关掉 DSH 自带的客户端面** | 每个 `ui-*` 都是顶层 row，按 id 可禁（实测禁掉 `ui-conversation` / `ui-sidebar-files` / `ui-plugin-manager` 都生效）。shipped 组合自己就有先例：`ui-sidebar-browser` 只在 profile 名为 `desktop` 时启用 | ✅ 机制 |
+| **不会自动补回来** | 无自动补回机制（`initProfile` 只首次创建，`prepareProfile` 只重写 `cordis.yml`） | ✅ 读码 |
+
+⚠️ **一个 preset 层的坑**：`standard` / `ptc` 自带 `disabled: true`，但 **`cordis`(Creator) preset 实际是启用的**；
+且 **row id-patch 只作用于顶层 row，改不到 preset `config.plugins` 里的嵌套 row**
+⇒ 要么禁用整个 preset row，要么换成我们自己的 preset。
+
+### ❌ DSH **不提供**"只读锁定"
+
+- 全仓 grep **没有任何只读/锁定机制**（只有写并发锁与 Loader Config 的 readonly，与 profile 无关）
+- web profile 的 `hmr` row **默认启用并 watch profile manifest + 两个 user patch** ⇒ **改动 live 生效**
+- ⚠️ **把 profile 设只读这条路走不通**：`cordis.yml` 每次启动都要重写，
+  设成只读会让启动**直接 EACCES 失败**在 `prepareProfile` 的 `writeFileSync`
+
+⇒ **唯一可靠的封闭是 OS 层隔离整个 `DSH_HOME`**（独立系统用户 / 容器 / 只读挂载）。
+**且因为 home patch 的存在，只保护 profile 目录是不够的。**
+
+### 若要"白名单不可绕过"，必须自写宿主入口
+
+DSH 本身不提供这个能力。唯一的扩展缝是：
+
+```js
+// @deepseek-ai/dsh/profile-boot
+runProfile({ resolvedProfile: { profile, installAnchor } })
++ 我们自己的 prepare 阶段过滤 entries
+```
+
+🟡 **未验证实现**。这是"OS 层隔离做不到时"的兜底方案。
+
+### 分发代价（需纳入 P6 规划）
+
+| 项 | 体量 |
+|---|---|
+| Node 运行时 | — |
+| dsh CLI + 依赖闭包 | pnpm 虚拟 store **422MB**，289 个 `@deepseek-ai` 包目录；web-app 树 ~130 |
+| `dsh-web-frontend/dist` | 5.8MB |
+| 我们的 profile | **3 个文件**（`package.json` / `cordis.patch.yml` / `pnpm-workspace.yaml`）+ 我们插件的 `node_modules` |
+| `DSH_HOME` | **必须可写**（含 `profiles/` `sessions/` `storages/` `logs/` `cache/` `skills/` `.credentials.yaml` …） |
+
+⚠️ **profile 不能随包只读发**：`cordis.yml` 每次启动都要重写。
+
+### 内网本地模型端点配在哪
+
+在 **profile patch 的 row config** 里，不在代码里：
+
+- `agent-default-model`：provider / model
+- `llm-pi-ai`：`providers` 字典（`apiKeyEnv` / `api` / `baseURL` / `models`）
+- `llm-deepseek`：原生适配器，key 走凭据存储
+
+Settings/Models 页的写入就是落到 profile 的 `cordis.patch.yml`。
+⚠️ **优先级：home patch / `--patch` 覆盖更高**。
+
+### ⚠️ 打包前必须先钉死一件事
+
+本机 PATH 上的 `dsh` 是 nvm 全局的 **0.1.2-rc.1**（**没有** `--from-default-profile` / `--dump-config-schema`），
+而 pnpm 全局装的是 **0.2.0-rc.2**（实际在跑的那个）。
+
+⇒ **发行时必须钉死用哪个 launcher**，否则行为随机器而变。
+
+### 仍未 boot 验证的三处
+
+1. 禁掉插件管理 row 后**工具真的消失**（读码推断：inject + "等待依赖不报错"语义）
+2. 关掉各客户端 row 后的**真实渲染与 inject 连锁反应**（机制已实测，运行效果未验证；`main` 槽无占用者按代码不崩，但"空白主区"是否符合预期未验）
+3. **app-owned profile 在 Electron 之外是否算受支持契约**（`loadProfileDirectory` / `runProfile` 有导出，但 CLI 不暴露）
+
 ## 六、落地时机建议
 
 | 时机 | 做什么 | 为什么是现在 |
