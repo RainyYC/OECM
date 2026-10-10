@@ -57,6 +57,10 @@ class PluginsOpsTest {
         assertEquals(PluginState.STARTED, l.status("stub-ok")?.state)
         // 命令级证据：装完真的在册
         assertTrue(l.loadedIds().contains("stub-ok"))
+        // ★ 作用域必须说清：一次性 CLI 调用只影响**本进程**（否则运维以为"装到服务上了"）
+        assertTrue(report.text.contains("作用域"), report.text)
+        assertTrue(report.text.contains("本**进程**的加载器"), report.text)
+        assertTrue(report.text.contains(pluginsDir.toString()), "要指出该把 jar 放哪里：${report.text}")
         println(report.text)
     }
 
@@ -112,6 +116,7 @@ class PluginsOpsTest {
         assertEquals(PluginsOps.EXIT_OK, report.exitCode, report.text)
         assertTrue(report.text.contains("结果      : 成功"), report.text)
         assertTrue(!l.loadedIds().contains("stub-byebye"), "卸载后不得仍在册：${l.loadedIds()}")
+        assertTrue(report.text.contains("作用域"), "卸载同样只影响本进程，必须说清：${report.text}")
         println(report.text)
     }
 

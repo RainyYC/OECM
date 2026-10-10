@@ -148,6 +148,8 @@ object PluginsOps {
                 is Rejected -> renderRejected(outcome, loader)
                 is NotFound -> renderNotFound(outcome, loader)
             }
+            appendLine()
+            appendLine(scopeNote(loader, outcome))
         }.trimEnd()
         return PluginOpsReport(action = action, text = text, exitCode = exitCodeOf(outcome, finalStatus, expect))
     }
@@ -246,6 +248,31 @@ object PluginsOps {
             },
         )
         append("下一步    : 核对 id / 路径后重试")
+    }
+
+    /**
+     * **作用域声明**：这三条命令作用于**本进程的加载器**。
+     *
+     * ⚠️⚠️ 这条不是免责声明，而是必须说清的语义（本项目实测踩到）：
+     *    `:app:run --args="plugins install X"` 是**一次性进程** —— 装完、报告、退出，
+     *    插件状态随之消失；而运维以为"装好了"的那台**正在服务的进程**根本没被打到。
+     *    两个进程之间目前没有任何通道（无控制 socket / 无管理 API）。
+     *
+     *    所以真实的运维路径分两种情况，命令本身无法替运维决定用哪种：
+     *      1. **要影响正在运行的服务**：把 jar 放进插件目录（=$pluginsDir），
+     *         服务的目录监听会装载它。这也是 Windows 上"换版本"唯一可行的做法：
+     *         新的放进一个新文件名（不需要覆盖那个被占用的旧文件）。
+     *         卸载同理——等"加载副本"改造落地后，原文件就可删，删了即卸载。
+     *      2. **本进程内**（控制台 / 未来接进程内命令通道 / CI 诊断）：本条命令直接生效。
+     *
+     *    ⇒ 已上报 lead：要让命令对**运行中的服务**生效，需要一个设计决策
+     *      （进程内命令通道，或让 install 同时把 jar 落盘到插件目录）。本模块不擅自选。
+     */
+    private fun scopeNote(loader: PluginLoader, outcome: PluginOutcome): String = when (outcome) {
+        is NotFound -> ""
+        else -> "作用域    : 本**进程**的加载器（一次性 CLI 调用结束即消失）。" +
+            "要让运行中的服务生效，请把 jar 放进插件目录 ${loader.pluginsDir}（目录监听会装载它）；" +
+            "或经进程内命令通道执行。"
     }
 
     /** `plugins list` 里对状态的补充提示（BLOCKED/DISABLED 的处置不同）。 */
