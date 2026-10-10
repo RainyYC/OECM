@@ -174,3 +174,93 @@ HOME=$PWD/.probe-dsh XDG_RUNTIME_DIR=$PWD/.probe-dsh/run TMPDIR=$PWD/.probe-dsh/
 `agent-browser` 默认要在 `$HOME` 下建 socket 目录，在**只读 `$HOME`** 的环境里直接
 `Failed to create socket directory: Read-only file system`。解法是把 `HOME`/`XDG_RUNTIME_DIR`/`TMPDIR`
 都指向工作区内的目录（本 spike 用 `.probe-dsh/`）——**不要**为此提权，改环境变量即可。
+
+---
+
+# t33 收口：渲染**真实的**巡检报告（宿主半边代理）
+
+> 把 t31 的插件与 t32 的只读 HTTP 面接起来。**令牌不进浏览器**，面板渲染的是真报告。
+
+## §7 链路与配置
+
+```
+浏览器（DSH 里的 React 面板）
+   ↓ fetch `/nmlite/inspection-report`（同源、**无令牌**）
+DSH 宿主进程（本插件的 lib/index.js：读 0600 令牌文件 → 带 Bearer 调 NMLite）
+   ↓
+NMLite host 的只读 HTTP 面（127.0.0.1:3921，Bearer 鉴权）
+```
+
+profile patch 的那一行（`config` 由插件的 `apply(ctx, config)` 收到）：
+
+```yaml
+- insert:
+    - id: nmlite-dsh-spike
+      name: nmlite-dsh-spike
+      config:
+        apiBase: 'http://127.0.0.1:3921'          # 只允许回环（要跨机须显式 allowNonLoopback）
+        tokenFile: /abs/path/api-auth.tsv          # ★ 只放**路径**，不放令牌
+```
+
+**★ 令牌不进浏览器**的三条落点：
+1. 浏览器只 fetch **本插件的同源路由**（实测网络面板里唯一的请求是
+   `GET http://127.0.0.1:3099/nmlite/inspection-report`，**没有**对 3921 的直连、**没有** Authorization 头）；
+2. 令牌只在宿主进程里存活，随每次请求从 0600 文件读（**不进**配置、不进日志、不进响应体）；
+   有 19 条 `node --test` 断言盯着"成功/失败两条路径的响应体里逐字不含令牌"；
+3. 页面里 grep 不到 `Bearer` / 令牌 / `3921`（DOM 断言）。
+
+**⚠️ 配置纪律**：`token` / `apiToken` / `authorization` / `secret` / `password` / `apiKey` 之类
+的键**一律拒绝启动**（不是忽略），`tokenFile` 填成令牌本体（不是路径）同样拒绝。
+实测（见 `evidence/dom-assertions-t33.txt` §3）：把 `token:` 写进 config ⇒
+`1 entry did not activate` + 一条指明"只接受令牌文件路径"的错误。
+
+## §8 ⚠️ 本插件自建路由的**前提**（不读这段会误判它的保护等级）
+
+DSH 的 webserver **只做路由分发，不代劳鉴权**。所以：
+
+> `/nmlite/inspection-report` 的**可达性完全等于"谁能打开这个 DSH 页面"**
+> —— 在"DSH 只监听回环 + operator 的浏览器会话"这个前提下可接受；
+> 它**不是**"自带保护"的路由，保护等级**低于** NMLite 自己那条要 Bearer 令牌的回环 API。
+
+能读到的只有**只读报告**（本插件没有任何写路径、没有触发巡检的能力），
+但任何要把它暴露到更大范围的部署，**必须先补上鉴权**。
+
+## §9 面板怎么落三条硬性纪律
+
+| 纪律 | 落法 | 证据 |
+|---|---|---|
+| **① 不另发明状态名** | 只渲染后端给的字符串：`STATUS_STYLE` 的键就是 `PASS/FAIL/OBSERVED/DATA_MISSING/SKIPPED_ROLE/SKIPPED_IDLE_CROSS`；未登记的状态落到 `?` + **原名** + "本面板未登记，不猜好坏" | DOM 断言里状态名清单恰好是后端那 6 个 |
+| **② 观测值不得着绿、且一眼可分** | **三重信号**：颜色（`OBSERVED` 蓝 `rgb(29,78,216)` vs `PASS` 绿 `rgb(21,128,61)`）、字形（`●` vs `✓`）、文字（`OBSERVED` 后附"观测值 · 不是结论"）；`notRun` 另成一块**虚线灰底**区域，标题就是"⊘ 未跑 N 项：这些项**没有结论**"，绝不是绿色/已完成态 | DOM 断言逐状态抓了 `color` 与 `glyph`；截图对比 |
+| **③ 不替后端判定** | 面板**只呈现**：不做健康度汇总、不按 FAIL 数给结论、不推导严重级别、不改名。页面上每个数字都是 API 字段或它的一次计数（`results=95` 与 8 项之和相等、`fail=5` 与各项 FAIL 之和相等——**没有前端重算**） | 计数与 API JSON 逐项相等；页脚写明"只呈现后端结论，不做判定" |
+
+## §10 三条边界的实测表现
+
+| 边界 | 面板显示 | 判据 |
+|---|---|---|
+| NMLite 起了但**没跑过巡检** | `NO_REPORT` + "本次 NMLite 启动以来还没跑过 `check run`…HTTP 面不会替你触发巡检" | 面板里**没有**空表（`[data-nmlite-spike="check"]` 数量 0） |
+| NMLite **不可达** | `API_UNREACHABLE` + "检查 NMLite 是否在跑、端口与 apiBase 是否一致" | 与鉴权问题**不同 code** |
+| **令牌错** | `AUTH_REJECTED` + "令牌取自 …api-auth.tsv 的 human 那一行…" | 与网络不通**不同 code**；页面上不出现那个错令牌 |
+
+截图：`evidence/boundary-no-report.png` / `boundary-unreachable.png` / `boundary-auth-rejected.png`。
+
+## §11 ⚠️ 缺口（已上报 lead，**没有**自行改 Kotlin）
+
+1. **报告与只读面无法并存（本笔最大的缺口）**：
+   `ReportHub` 是**进程内内存**对象，写入点只有一处
+   （`app/src/main/kotlin/com/nmlite/app/CheckRun.kt:239 runtime.reportHub.put(report)`），
+   而 `check run` 打印完报告就**退出**；`serve` 起不到报告。
+   ⇒ 生产上**没有任何办法**让"带 HTTP 面的常驻进程"持有最近一次报告，
+   运维看到的面板永远是 `NO_REPORT`（除非用本笔那个"把 stdout 停住"的验收夹具——
+   那显然不是运维手段）。
+   **建议的最小修法**（任一）：`check run --serve`（跑完不退出，继续供只读面）、
+   或 `serve --check-once <device>`（启动后跑一次再常驻）、或让报告落盘并让 hub 从盘恢复。
+   ⚠️ 这条不改，`t32` 的 HTTP 面在真实运维里**取不到数据**。
+2. **报告 JSON 里没有检查项名称**：任务是"每项的 checkId / **名称** / 计数"，
+   而 `renderReportJson` 只给 `checkId`。我**没有**在插件里自建名称表（那会与 §14.3 漂移，
+   也违反"不替后端造事实"）：面板显示 `检查项 <id>`。建议 API 增加 `name` 字段。
+3. **`notRun` 的口径文本目前写在插件里**（"什么意思 + 该谁处理"）：
+   它是后端 KDoc 的**转述**，存在漂移风险。理想做法是 API 把 `meaning`/`owner` 一起给出来；
+   现在的兜底是"未登记的原因如实显示原名 + 提示本面板未登记"。
+4. 一个观察：**插件没挂载时面板根本不出现**（侧栏入口也来自插件），
+   故代码里那条 `PLUGIN_ROUTE_UNAVAILABLE` 实际是**防御性**分支——
+   用户看到的不是白屏，而是"侧栏里没有 NMLite"。
