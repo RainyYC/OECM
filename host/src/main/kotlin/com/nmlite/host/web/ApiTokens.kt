@@ -33,6 +33,15 @@
  *   · "配置文件里写明文" —— 会被 §9.2 的凭据键守卫直接拒掉（键名含 token/secret 即拒），
  *     而且配置会进 git / 备份 / 镜像快照。**故意不做**。
  *
+ * ⚠️ 【加载时的权限检查：两平台**处置不同**，这是刻意的】
+ *   · **POSIX**（Linux/macOS）：已有文件的 group/other 若**任何**权限位被置上 ⇒ **拒绝启动**。
+ *     理由：这是一个"读到就能冒充人调 API"的凭据，静默容忍等于把 §9.2 的整条立场放空。
+ *     新建路径用 `Files.createFile(attrs)` 直接建成 0600（不是"先建后 chmod"），
+ *     但那**只保护新建** —— 旧版本建的、运维拷进来的、从备份还原的文件都要靠这道检查。
+ *   · **非 POSIX**（Windows 等：没有权限位）：**查不到就放行 + 高声告警**，不拒绝启动。
+ *     "查不到权限位"与"权限过宽"是两件事：前者是平台差异，后者才是风险
+ *     （与仓库既有的 `runCatching { setPosixFilePermissions(...) }` 处置一致）。
+ *
  * 生成的是**两条**令牌而不是一条：人和 Agent **各持一条**。
  * 这不是为了"多用户"，而是为了让"来源"可判定（见上）——
  * 单一令牌必然要退回到"客户端声明来源"，那正是本设计要避免的。
@@ -287,28 +296,13 @@ class ApiTokenFile private constructor(
         }
 
         /**
-         * 核对既有文件的权限：**过宽就 WARN**（不改文件，也不拒绝启动）。
+         * 核对**既有**文件的权限（新建路径的保护只覆盖新建，见文件头）。
          *
-         * 为什么是 WARN 而不是硬失败：路径可能是运维挂载的网络盘（权限语义不同），
-         * 硬失败会让"本来能用"的部署起不来；但"同机其他用户能读到令牌"这件事
-         * **必须被告知**——这正是 `chmod` 之后最容易被忘掉的一步。
+         * 判据：只有 owner 的读/写是允许的；group/other 的任何一位 ⇒ 拒绝启动。
+         * 非 POSIX（读不到权限位）⇒ 放行 + 告警（"查不到" ≠ "过宽"，见文件头）。
          */
         private fun checkPermissions(path: Path, log: Log) {
-            try {
-                val perms = Files.getPosixFilePermissions(path)
-                val tooOpen = perms.any {
-                    it != java.nio.file.attribute.PosixFilePermission.OWNER_READ &&
-                        it != java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
-                }
-                if (tooOpen) {
-                    log.warn(
-                        "⚠️ 令牌文件权限过宽（$path = ${PosixFilePermissions.toString(perms)}）：" +
-                            "建议 chmod 600 —— 本文件里的令牌能冒充'人'（审计的来源与主体都会失真）。",
-                    )
-                }
-            } catch (e: UnsupportedOperationException) {
-                log.warn("令牌文件所在的文件系统不支持 POSIX 权限，无法核对 0600：$path")
-            }
+            TokenFilePermissions.requireOwnerOnly(path, TokenFilePermissions.readOrNull(path, log), log)
         }
 
         /** 登记令牌进脱敏器（第二道防线；第一道是根本不记）。 */
@@ -316,6 +310,64 @@ class ApiTokenFile private constructor(
             if (!enabled) return
             entries.forEach { Redactor.registerSecret(it.token) }
         }
+    }
+}
+
+/**
+ * 令牌文件的权限检查。
+ *
+ * ⚠️ 刻意做成"读权限"与"判权限"两个**纯函数**，而不是把 try/catch 埋在加载流程里：
+ *    非 POSIX 平台（Windows）在 Linux 上无法真实构造，只能靠"把权限位读成 null"来覆盖那条分支 ——
+ *    否则那段"优雅降级"的代码会**永远没有断言**，而"没有断言的分支"与"没写"没有区别。
+ */
+object TokenFilePermissions {
+
+    /** owner 唯一允许的两个权限位（读令牌 + 重写令牌）。 */
+    private val ALLOWED: Set<java.nio.file.attribute.PosixFilePermission> = setOf(
+        java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+        java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+    )
+
+    /**
+     * 读取 POSIX 权限位；**读不到返回 null**（非 POSIX 文件系统 / 平台不支持）。
+     *
+     * ⚠️ 用 `runCatching`（与仓库既有的 `setPosixFilePermissions` 处置一致）：
+     *    "读不到权限位"是**平台差异**，不是安全事件 —— 因此它**不能**导致拒绝启动，
+     *    但必须留下告警（否则运维会以为检查过了）。
+     */
+    fun readOrNull(path: Path, log: Log): Set<java.nio.file.attribute.PosixFilePermission>? =
+        runCatching { Files.getPosixFilePermissions(path) }.getOrElse { e ->
+            log.warn(
+                "无法读取令牌文件的权限位（$path）：${e::class.simpleName}: ${e.message}。" +
+                    "⚠️ 这多半是非 POSIX 平台（如 Windows）或特殊挂载点：**本次不因此拒绝启动**，" +
+                    "但请自行确认该文件只有本账号可读 —— 它里面的令牌能冒充'人'调 API。",
+            )
+            null
+        }
+
+    /**
+     * 权限必须"只有 owner 可读写"。
+     *
+     * @param perms `null` = 该平台读不到权限位 ⇒ 放行（已由 [readOrNull] 告警）
+     * @throws ApiTokenFileException group/other 有任何权限位时**拒绝启动**
+     */
+    fun requireOwnerOnly(
+        path: Path,
+        perms: Set<java.nio.file.attribute.PosixFilePermission>?,
+        log: Log,
+    ) {
+        if (perms == null) return
+        val tooOpen = perms.any { it !in ALLOWED }
+        if (!tooOpen) return
+        val mode = PosixFilePermissions.toString(perms)
+        throw ApiTokenFileException(
+            "令牌文件权限过宽（$path = $mode）：group/other 可读 ⇒ **拒绝启动**。" +
+                "该文件里的令牌能冒充'人'调 API（审计的来源与主体都会失真），" +
+                "而 §9.2 的立场是'不递刀' —— 静默容忍等于把整条立场放空。" +
+                "修法：chmod 600 ${path.fileName}（只需要 owner 的读/写）。" +
+                "⚠️ 新建路径已按 0600 创建，但那只保护新建：旧版本建的、" +
+                "运维拷进来的、从备份还原的文件都要靠这道检查。",
+        )
     }
 }
 
