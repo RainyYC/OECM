@@ -1,0 +1,103 @@
+# NMLite
+
+LM-Plan **光网络管理面**（南向 NETCONF/SSH → 检查引擎 → 报告）。
+
+> ## 📌 要在内网 / 真机上干活，先读这两份
+>
+> | 文档 | 什么时候看 |
+> |---|---|
+> | **[`docs/内网验证清单.md`](docs/内网验证清单.md)** | **拉下仓库第一件事。** 全部"必须在真实设备上取得"的事实项，每条写了**要什么 / 怎么取 / 取回来改什么**，按风险分级 |
+> | **[`docs/运行与运维.md`](docs/运行与运维.md)** | 怎么构建、怎么跑、运维模型、配置键、已知未闭合项 |
+>
+> 其余文档索引见文末。
+
+---
+
+## 硬约束（不可协商）
+
+1. **不用 Spring / Spring Boot，不用 CCAE** —— 技术选型红线
+2. **Kotlin on JVM 21**
+3. **运行时插件热插拔（不重启）** —— 唯一具有排除力的需求
+4. **契约不依赖实现**：`plugin-api` 只依赖 `southbound-model`；插件只依赖 `plugin-api`
+
+## 构建
+
+需要 **JDK 21+**（仓库不钉死 JDK 路径，走 `JAVA_HOME` → `PATH`）。
+
+```bash
+./gradlew --offline build          # Linux / macOS
+gradlew.bat build                  # Windows（务必用 .bat，见 .gitattributes 的 CRLF 说明）
+```
+
+首次构建需联网（MINA SSHD 等）；依赖预热后可全程 `--offline`。
+
+⚠️ 本仓的 `gradlew` 是**手写脚本**（非官方 wrapper）：它把 `GRADLE_USER_HOME`
+重定向到工作区内 `.gradle-home`；`gradlew.bat` **不**这么做（Windows 上没必要，
+重定向只会让首次构建全部重下）。
+
+## 跑起来
+
+```bash
+./gradlew --offline :app:run --args="help"                  # 用法
+./gradlew --offline :app:run --args="demo"                  # 无设备端到端（进程内 mock）
+./gradlew --offline :app:run --args="check run DEV1 --mock" # 对着 mock 跑一次完整巡检
+./gradlew --offline :app:run --args="plugins list"          # 插件状态与能力注册表
+```
+
+`:app:installDist` 产出可分发包（`app/build/install/app/`）。
+⚠️ 生产分包**不含 `mock-device`**，故生产包里 `demo` 不可用（会给可读说明并退出码 3）。
+
+## 模块
+
+```
+契约层    southbound-model（§13 冻结数据模型）  plugin-api（唯一 SPI）
+实现层    southbound（NETCONF 传输 + 解析器）
+核心      plugin-loader（热插拔）  host（配置/凭据/审计/准入）  session（会话仲裁）
+          engine（检查引擎：取快照 → 跑检查项 → 聚合报告）
+启动层    app（装配 + CLI，唯一装配点）
+工具      mock-device（模拟 NETCONF 设备，**不进生产包**）
+插件      plugin-checkitem（§2 的检查项，**每项一个 jar**）
+```
+
+⚠️ `engine` 与 `mock-device` **不在** `goal-V2.2.md` §6.1 的模块表里，属**已知偏离**
+（理由见各模块 README 与 `DOC-EXCHANGE.md`）。
+
+## 检查项的当前覆盖
+
+§2 共 12 项，已实现 **8** 项（#1/#2/#3/#4/#5/#6/#10/#11），每项一个插件 jar：
+
+| 状态 | 项 | 说明 |
+|---|---|---|
+| 已实现 | 1 / 2 / 3 / 4 / 5 / 6 / 10 / 11 | #2 与 #11 各带一个 `[待验]`（见内网清单 F1 / F2） |
+| 待补 | 7 | **阻塞于真机告警事实**（内网清单 B1） |
+| 默认关闭 | 8 / 9 | 写路径（哨兵），配置入口在，`enabled=false` |
+| 不映射 | 12 | §2 原文即为"不映射，仅告警兜底" |
+
+## 测试
+
+```bash
+./gradlew --offline test           # 全部（约 1000 例）
+./gradlew --offline :app:test      # 单模块
+```
+
+⚠️ **一条纪律**：数"用例有没有静默消失"时，必须**先 `--rerun-tasks`**，
+否则读到的是上一次的测试 XML：
+
+```bash
+# 声明数 == 执行数（含跳过）
+grep -rhoE "^\s*@(Test|ParameterizedTest|RepeatedTest)\b" --include="*.kt" <模块>/src/test
+```
+
+⚠️ 模式必须是 **`@Test\b`**，**不是 `\b@Test\b`**（`@` 是非词字符，前面不构成词边界，会数出 0）。
+
+## 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| **[`docs/内网验证清单.md`](docs/内网验证清单.md)** | **内网/真机待验证项**（怎么取、取回来改什么） |
+| [`docs/运行与运维.md`](docs/运行与运维.md) | 跨平台构建、分发结构、运维模型、配置、未闭合项 |
+| [`docs/P2-验收清单.md`](docs/P2-验收清单.md) | P2 验收标准、集成约束、基线数字、检查工具自身的坑 |
+| [`docs/P1-一致性核对.md`](docs/P1-一致性核对.md) | P1 的 21 条一致性问题 |
+| [`docs/handoff/`](docs/handoff/) | 各模块的交接记录 |
+| `DOC-EXCHANGE.md` | 与文档维护侧的双向通道（**gitignore，不进仓库**） |
+| `goal-V2.2.md` | **交付规格（唯一权威）**——由维护侧同步，勿直接改 |
