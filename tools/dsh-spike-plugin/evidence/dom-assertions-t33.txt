@@ -74,7 +74,8 @@ notRun: [('7', 'NO_IMPLEMENTATION'), ('8', 'DISABLED_BY_CONFIG'), ('9', 'DISABLE
 ⚠️ 这里数字对得上不是巧合：37/5/12/2/37/2 与上面第 0 节 API 返回的
 `{'PASS': 37, 'FAIL': 5, 'SKIPPED_ROLE': 37, 'DATA_MISSING': 2, 'SKIPPED_IDLE_CROSS': 2, 'OBSERVED': 12}`
 **逐个相等**，95 = 8 项 results 之和，notRun=4 的四条原因也与 API 一致 ⇒ 面板渲染的是**真报告**。
-截图：`panel-real-report.png`。
+截图：`panel-real-report.png`（**第二次复跑**截的干净图：第一次那张被 DSH 自己的首启弹窗挡了一部分。
+两次的数字逐项相同 ⇒ 这条链路是可重复的，不是一次性现象）。
 
 ## 2. 三条边界（同一个面板、同一个 DSH，只改 NMLite 的状态，然后点"重新取一次"）
 
