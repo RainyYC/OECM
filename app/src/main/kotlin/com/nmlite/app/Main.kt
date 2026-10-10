@@ -82,7 +82,7 @@ object AppMain {
                 EXIT_OK
             }
             is Command.PluginsList, is Command.PluginsInstall, is Command.PluginsUnload,
-            is Command.PluginsReload, is Command.Demo, is Command.Serve ->
+            is Command.PluginsReload, is Command.Demo, is Command.Serve, is Command.CheckRun ->
                 withRuntime(config, env, err) { runtime ->
                     when (val cmd = inv.command) {
                         is Command.PluginsList -> {
@@ -98,6 +98,15 @@ object AppMain {
                         is Command.PluginsUnload -> report(PluginsOps.unload(runtime.loader, cmd.id), out, err)
                         is Command.PluginsReload ->
                             report(PluginsOps.reload(runtime.loader, cmd.id, cmd.jar), out, err)
+                        is Command.CheckRun -> CheckRunCommand.run(
+                            config = config,
+                            runtime = runtime,
+                            deviceId = cmd.deviceId,
+                            useMockDevice = cmd.mockDevice,
+                            env = env,
+                            out = out,
+                            err = err,
+                        )
                         is Command.Demo -> {
                             out(runtime.renderPlugins())
                             out("")
@@ -138,6 +147,7 @@ object AppMain {
                         is Command.Help -> EXIT_OK
                         is Command.ConfigShow -> EXIT_OK
                         is Command.PluginsInstall, is Command.PluginsUnload, is Command.PluginsReload -> EXIT_OK
+                        is Command.CheckRun -> EXIT_OK // 上面已处理（when 需要穷尽）
                     }
                 }
         }

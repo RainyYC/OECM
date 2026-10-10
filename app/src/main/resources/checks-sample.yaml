@@ -1,0 +1,52 @@
+# ============================================================================
+# NMLite — §14 判据配置（**示例**，供 demo / 手工验收使用）
+#
+# ⚠️ 【为什么只写检查项 3】
+#    §2 的 12 项里，当前只有 #3（TKP1OM256 输入光功率）有插件提供。
+#    而 `check run` 只对**有实现且将被执行**的项要求配置节
+#    （未实现的项永远不会读配置——见 CheckPlan 的说明）。
+#    其余 11 项在报告里会以 NO_IMPLEMENTATION / DISABLED_BY_CONFIG 出现，
+#    这是**如实呈现**，不是缺配置。
+#
+# ⚠️ 【role_rules 是必须的，不能省】
+#    插件缺它会**拒绝运行**（§15 红线 5：端口角色必须由配置给出）。
+#    这不是苛刻：按端口名前缀猜角色在泛化性上不成立（§11 B3），
+#    设备命名一变就会把整组端口静默判成别的角色——那正是
+#    "报告全绿但其实没查"的典型失效形态。故这里给出 §1.2 的端口→角色表。
+# ============================================================================
+version: 1
+
+defaults:
+  # ⚠️ 阈值一律 dBm（业务层单位）。非 dBm 量（mA/°C/枚举）用各自的 kind 与字段。
+  power_no_light_dbm: -60.0
+  # report = 叶缺失时如实报告（不要 pass/fail：把"读不到"当成"通过"是最危险的降级）
+  missing_data_policy: report
+
+checks:
+  - id: "3"
+    name: TKP1OM256 输入光功率
+    enabled: true
+    # where = 筛选条件（选哪些对象）；subject = 结果主体类型（§14.2 明确要求分开）
+    where: { port_role: [BUSINESS, SR1, SR2, MONT, MONR] }
+    subject: port
+    metric: components.optical-port.state.input-power.instant
+    # 空闲口：输入光功率 == -60.0（无光）；交叉态由 cross_aware 接管（§2）
+    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+    cross_aware: true
+    # 哨兵/监控口是"接收口"，判据相反：!=-60.0（§14.1 的 not_equals 就是为它们存在的）
+    role_overrides:
+      - port_role: [SR1, SR2, MONT, MONR]
+        rule: { kind: not_equals, value_dbm: -60.0 }
+    # §1.2 的端口 → 角色表（**必须由配置给出**，不得靠端口名猜）
+    role_rules:
+      - { role: BUSINESS, name_regex: "^PORT-1-1-(B?[0-9]{1,3})$" }
+      - { role: SR1, ports: [PORT-1-1-SR1] }
+      - { role: SR2, ports: [PORT-1-1-SR2] }
+      - { role: MONT, ports: [PORT-1-1-MONT, PORT-1-11-MONT] }
+      - { role: MONR, ports: [PORT-1-1-MONR, PORT-1-11-MONR] }
+      - { role: ST1, ports: [PORT-1-11-ST1] }
+      - { role: ST2, ports: [PORT-1-11-ST2] }
+      - { role: ST3, ports: [PORT-1-11-ST3] }
+      - { role: ST4, ports: [PORT-1-11-ST4] }
+    # §2 点名"设计上就没有 input 叶"的口：本项对它们不适用（结论记为 SKIPPED，不是 PASS）
+    not_applicable_ports: [PORT-1-11-MONT, PORT-1-11-MONR]
