@@ -65,6 +65,34 @@ class PluginsOpsTest {
         }
     }
 
+    @Test
+    @DisplayName("★ 收尾不变量：用例结束时不得留下仍在运行的加载器（Windows 上 jar 被锁的直接成因）")
+    fun `收尾时不留运行中的加载器`() {
+        // ⚠️⚠️ 【为什么需要这条"可移植的等价断言"】
+        //    Windows 上那 7 个用例失败的真因是"jar 被打开着 ⇒ @TempDir 删不掉"；
+        //    而 Linux 的 unlink 对已打开的文件是允许的，**本机根本复现不了**那个失败
+        //    （把 @AfterEach 的 shutdown 删掉，Linux 上照样全绿——变异验证确认过）。
+        //    于是"关加载器"这件事在 Linux 上没有任何断言保护。
+        //
+        //    这里断言的是同一个事实的**可观测侧面**：加载器关闭之后，不得还有在册插件
+        //    （shutdown 会把每个插件走完 onStop → onUnload → 关 ClassLoader 并移出在册表）。
+        //    把 @AfterEach 的 shutdown 去掉，这条立刻红 —— 修复因此在本机也可验证，
+        //    而不是只能"讲一段道理"。
+        val l = newLoader()
+        val jar = TestPluginJars.build(tmp, "stub-alive.jar", id = "stub-alive")
+        assertEquals(PluginsOps.EXIT_OK, PluginsOps.install(l, jar).exitCode)
+        assertEquals(PluginState.STARTED, l.status("stub-alive")?.state, "前置条件：装完必须是 STARTED")
+
+        l.shutdown()
+
+        assertEquals(
+            emptyList<Any>(),
+            l.statuses(),
+            "shutdown 之后仍有在册插件：ClassLoader 没被关掉 ⇒ Windows 上 jar 一直被锁，" +
+                "测试的临时目录也就删不掉（这正是那 7 个 Windows 失败的真因）",
+        )
+    }
+
     // ======================================================================
     // install
     // ======================================================================
