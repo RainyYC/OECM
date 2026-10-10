@@ -140,6 +140,17 @@ object AppMain {
                             out(runtime.renderPlugins())
                             out("")
                             out("已装配并常驻：插件目录=${config.pluginsDir.toAbsolutePath()}；Ctrl-C 停止。")
+                            // ⚠️ 只打印**地址与令牌文件路径**，不打印令牌本身（§9.2）。
+                            val web = runtime.webApi
+                            if (web != null) {
+                                out(
+                                    "只读 HTTP 面：http://127.0.0.1:${web.port}${WebApiRoutes.PATH_INSPECTION_REPORT}" +
+                                        "（Bearer 令牌；文件 ${config.web.authFile.toAbsolutePath()}，" +
+                                        "权限 0600，不在本日志里回显）",
+                                )
+                            } else {
+                                out("只读 HTTP 面：未启用（${ConfigKeys.WEB_ENABLED}=true 可打开）")
+                            }
                             // serve 的语义就是"等到退出信号"：Ctrl-C 由 JVM 的 shutdown hook 收尾。
                             awaitShutdown(cmd.waitMillis)
                             EXIT_OK

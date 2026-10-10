@@ -233,6 +233,20 @@ internal object CheckRunCommand {
                 err("处置：${snapshotFixHint(e.step)}")
                 return EXIT_SNAPSHOT_UNAVAILABLE
             }
+            // 报告入内存，供只读 HTTP 面取用。
+            // ⚠️ 这里**只存不触发**：谁在什么时候巡检仍由显式的 `check run` 决定
+            //    （见 ReportHub 的文件头：HTTP 面能触发巡检 = 任何持令牌者都能让设备被巡检）。
+            runtime.reportHub.put(report)
+            val web = runtime.webApi
+            if (web != null) {
+                out("")
+                out(
+                    "最近一次报告可经只读 HTTP 面取用：" +
+                        "http://127.0.0.1:${web.port}${WebApiRoutes.PATH_INSPECTION_REPORT}" +
+                        "（Bearer 令牌见 ${config.web.authFile}）",
+                )
+            }
+
             out("")
             out(CheckReportRenderer.render(report, CheckPlan.TWELVE, allowed.profile, checksPath))
             // ⚠️ 判据来源必须紧跟报告：报告只在 FAIL 行里带 expected，**全部通过**的项
