@@ -52,6 +52,13 @@ object CheckConfigKeys {
     const val KIND = "kind"
     const val VALUE_DBM = "value_dbm"
 
+    /**
+     * §14.1 的**字符串/枚举**类取值字段（`equals` 用）。
+     * ⚠️ 检查项 3 不用它（它只用 dBm 类 kind）；这是让检查项 1/2 复用同一 schema 键。
+     *    §14.1 明确"严禁把字符串塞进 value_dbm"——这正是此前 schema 无法表达检查项 1/2 的成因。
+     */
+    const val VALUE = "value"
+
     const val WHERE = "where"
     const val PORT_ROLE = "port_role"
 
@@ -260,19 +267,13 @@ object CheckConfigReader {
 
         // ---- where（筛选）----
         val where = raw[CheckConfigKeys.WHERE].asMapOrNull()
-        if (where != null) {
-            val unsupported = where.keys - setOf(CheckConfigKeys.PORT_ROLE)
-            if (unsupported.isNotEmpty()) {
-                throw CheckConfigException(
-                    "where 含本检查项无法执行的筛选键：${unsupported.sorted()}。" +
-                        "检查项 3 是**端口粒度**（§14.2 subject=port），只支持 where.port_role。" +
-                        "静默忽略筛选键会让检查范围超出运维的意图（例如把 board_model 的限定丢掉），" +
-                        "而报告里看不出来——故这里当场拒绝（§14.4「启动即校验」）。",
-                )
-            }
-        }
-        val scopeRoles = where?.get(CheckConfigKeys.PORT_ROLE).asListOrNull()
-            ?.mapIndexed { i, v -> roleOf(v, "${CheckConfigKeys.WHERE}.${CheckConfigKeys.PORT_ROLE}[$i]") }
+        ConfigCommon.rejectUnsupportedWhereKeys(
+            where,
+            supported = setOf(CheckConfigKeys.PORT_ROLE),
+            itemScopeText = "检查项 3 是**端口粒度**（§14.2 subject=port），只支持 where.port_role。",
+        )
+        val scopeRoles = where?.get(CheckConfigKeys.PORT_ROLE)
+            ?.let { ConfigCommon.parseRoleList(it, "${CheckConfigKeys.WHERE}.${CheckConfigKeys.PORT_ROLE}") }
             ?.toSet()
             ?: emptySet()
 
@@ -283,10 +284,9 @@ object CheckConfigReader {
                 val path = "${CheckConfigKeys.ROLE_OVERRIDES}[$i]"
                 val node = item.asMapOrNull()
                     ?: throw CheckConfigException("$path 必须是对象（形如 {port_role: [...], rule: {...}}）")
-                val roles = node[CheckConfigKeys.PORT_ROLE].asListOrNull()
-                    ?.mapIndexed { j, v -> roleOf(v, "$path.${CheckConfigKeys.PORT_ROLE}[$j]") }
-                    ?.toSet()
+                val rolesNode = node[CheckConfigKeys.PORT_ROLE]
                     ?: throw CheckConfigException("$path 缺少 ${CheckConfigKeys.PORT_ROLE}")
+                val roles = ConfigCommon.parseRoleList(rolesNode, "$path.${CheckConfigKeys.PORT_ROLE}")
                 if (roles.isEmpty()) {
                     throw CheckConfigException("$path.${CheckConfigKeys.PORT_ROLE} 不得为空：空集永远不会命中任何端口")
                 }
@@ -316,66 +316,19 @@ object CheckConfigReader {
         }
 
         // ---- role_rules（角色判定规则，本插件依赖它；**不得**在代码里猜前缀）----
-        val rulesNode = raw[CheckConfigKeys.ROLE_RULES].asListOrNull()
-        if (rulesNode.isNullOrEmpty()) {
-            throw CheckConfigException(
-                "缺少 ${CheckConfigKeys.ROLE_RULES}：端口角色判定规则必须由配置给出（§15 红线 5）。" +
-                    "代码按端口名前缀猜角色在泛化性上不成立（§11 B3），且设备命名一变就会把整组" +
-                    "端口静默判成别的角色——那正是 §14.4-4 点名的「报告全绿但其实没查」的失效。" +
-                    "请在配置里给出形如 [{role: BUSINESS, name_regex: \"^PORT-1-1-\\\\d+$\"}, " +
-                    "{role: SR1, ports: [PORT-1-1-SR1]}] 的规则。",
-            )
-        }
-        val roleRules = rulesNode.mapIndexed { i, item -> parseRoleRule(item, i) }
-
-        // 同一角色多条规则 → "哪条生效"取决于声明顺序，属于隐患，当场拒绝。
-        val duplicated = roleRules.groupingBy { it.role }.eachCount().filterValues { it > 1 }.keys
-        if (duplicated.isNotEmpty()) {
-            throw CheckConfigException(
-                "${CheckConfigKeys.ROLE_RULES} 对同一角色给了多条规则：" +
-                    "${duplicated.map { it.wireName }.sorted()}。请合并为一条" +
-                    "（同一条规则可同时给出 ports 与 name_regex）。",
-            )
-        }
+        val roleRules = ConfigCommon.parseRoleRules(raw[CheckConfigKeys.ROLE_RULES], CheckConfigKeys.ROLE_RULES)
 
         // §14.4-4：where 声明的角色必须"能产生"，否则该组端口永不被检查。
-        if (scopeRoles.isNotEmpty()) {
-            val producible = roleRules.map { it.role }.toSet()
-            val impossible = scopeRoles - producible
-            if (impossible.isNotEmpty()) {
-                throw CheckConfigException(
-                    "where.port_role 声明了 ${impossible.map { it.wireName }.sorted()}，" +
-                        "但没有任何 ${CheckConfigKeys.ROLE_RULES} 能产生这些角色 → " +
-                        "该组端口既不会被判定、也不会出现在结果里（§14.4-4 的静默失效）。",
-                )
-            }
-        }
+        ConfigCommon.assertRolesProducible(scopeRoles, roleRules)
 
         // ---- not_applicable_ports（§2 检查项 3 点名的"设计上无 input 叶"）----
-        val notApplicable = raw[CheckConfigKeys.NOT_APPLICABLE_PORTS].asListOrNull()
-            .orEmpty()
-            .mapIndexed { i, v ->
-                val name = v.asStringOrNull()?.trim().orEmpty()
-                if (name.isEmpty()) {
-                    throw CheckConfigException("${CheckConfigKeys.NOT_APPLICABLE_PORTS}[$i] 是空字符串")
-                }
-                name
-            }
-            .toSet()
+        val notApplicable = ConfigCommon.parseNotApplicablePorts(
+            raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
+            CheckConfigKeys.NOT_APPLICABLE_PORTS,
+        )
 
         // ---- defaults.missing_data_policy ----
-        val policyRaw = raw[CheckConfigKeys.MISSING_DATA_POLICY].asStringOrNull()?.trim()
-            ?: defaults?.get(CheckConfigKeys.MISSING_DATA_POLICY).asStringOrNull()?.trim()
-        val policy = if (policyRaw == null) {
-            // 缺省 report：这是 §14.3 的推荐值，也是**安全方向**——
-            // 缺失绝不自动变成 PASS/FAIL，而是留下一条可查的 DATA_MISSING。
-            MissingDataPolicy.REPORT
-        } else {
-            MissingDataPolicy.of(policyRaw) ?: throw CheckConfigException(
-                "${CheckConfigKeys.MISSING_DATA_POLICY}=$policyRaw 不是合法取值 " +
-                    "${MissingDataPolicy.WIRE_NAMES}（§14.3）",
-            )
-        }
+        val policy = ConfigCommon.parseMissingDataPolicy(raw, defaults)
 
         return CheckConfig(
             baseRule = baseRule,
@@ -423,79 +376,4 @@ object CheckConfigReader {
         return PortRule(kind, threshold)
     }
 
-    private fun parseRoleRule(item: Any?, index: Int): RoleRule {
-        val path = "${CheckConfigKeys.ROLE_RULES}[$index]"
-        val node = item.asMapOrNull()
-            ?: throw CheckConfigException("$path 必须是对象（形如 {role: SR1, ports: [PORT-1-1-SR1]}）")
-        val role = roleOf(node[CheckConfigKeys.ROLE], "$path.${CheckConfigKeys.ROLE}")
-
-        val ports = node[CheckConfigKeys.PORTS].asListOrNull()
-            .orEmpty()
-            .mapIndexed { i, v ->
-                val name = v.asStringOrNull()?.trim().orEmpty()
-                if (name.isEmpty()) throw CheckConfigException("$path.${CheckConfigKeys.PORTS}[$i] 是空字符串")
-                name
-            }
-            .toSet()
-
-        val regexRaw = node[CheckConfigKeys.NAME_REGEX].asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
-        val regex = regexRaw?.let {
-            runCatching { Regex(it) }.getOrElse { e ->
-                throw CheckConfigException("$path.${CheckConfigKeys.NAME_REGEX} 不是合法正则：'$it'（${e.message}）")
-            }
-        }
-
-        if (ports.isEmpty() && regex == null) {
-            throw CheckConfigException(
-                "$path 必须给出 ${CheckConfigKeys.PORTS} 或 ${CheckConfigKeys.NAME_REGEX} 之一：" +
-                    "一条什么都不匹配的角色规则等于没写，而且它会通过闭集校验" +
-                    "（§14.4-4 的静默失效）。",
-            )
-        }
-        return RoleRule(role, ports, regex)
-    }
-
-    private fun roleOf(value: Any?, path: String): PortRole {
-        val raw = value.asStringOrNull()?.trim().orEmpty()
-        return PortRole.of(raw) ?: throw CheckConfigException(
-            "$path 含闭集外角色：'$raw'。§15 闭集=${PortRole.WIRE_NAMES}。" +
-                "注意：是 SR1/SR2 而**不是** SR，是 MONT/MONR 而**不是** MON，" +
-                "ST1-4 要写成 ST1..ST4；网管口不属于本闭集（§15 红线 5）。" +
-                "§14.4-4：角色名写错会让整组端口不被检查，而报告里看不到任何 FAIL。",
-        )
-    }
-
-    // ========================================================================
-    // 弱类型取值（配置来自 YAML/Map，两种来源都要吃得下）
-    // ========================================================================
-
-    private fun Any?.asMapOrNull(): Map<String, Any?>? =
-        (this as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v }
-
-    private fun Any?.asListOrNull(): List<Any?>? = this as? List<*>
-
-    private fun Any?.asStringOrNull(): String? = when (this) {
-        null -> null
-        is String -> this
-        else -> this.toString()
-    }
-
-    private fun Any?.asDoubleOrNull(): Double? = when (this) {
-        null -> null
-        is Number -> this.toDouble()
-        is String -> this.trim().toDoubleOrNull()
-        else -> null
-    }
-
-    private fun Any?.asBoolOrNull(): Boolean? = when (this) {
-        null -> null
-        is Boolean -> this
-        // YAML 里写成字符串的布尔也算数（运维手写文件时很常见）
-        is String -> when (this.trim().lowercase()) {
-            "true" -> true
-            "false" -> false
-            else -> null
-        }
-        else -> null
-    }
 }
