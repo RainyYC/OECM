@@ -86,6 +86,15 @@ internal object CheckRunCommand {
         out: (String) -> Unit,
         err: (String) -> Unit,
         clock: Clock = Clock.systemUTC(),
+        /**
+         * 传输工厂。默认就是真实 SSH 传输（[buildTransport]）。
+         *
+         * ⚠️ 存在的理由：§2/§4.8 的"**禁止逐口 RPC**"是硬约束（284 口逐口外推 P95 640 秒），
+         *    而"这个命令到底发了几次 RPC"**只有把传输交出来才数得到**。
+         *    只断言引擎内部的 loader 会发三次是不够的——命令完全可以在这之外再发。
+         */
+        transportFactory: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
+            { profile, credential, policy -> buildTransport(profile, credential, policy) },
     ): Int {
         // ---- ① 档案 ----
         val registered = config.devices.firstOrNull { it.id == deviceId }
@@ -174,7 +183,7 @@ internal object CheckRunCommand {
 
         // ---- ⑥ 取快照 + 跑检查项 ----
         val deviceRef = DeviceRef(allowed.profile.id)
-        val transport = buildTransport(allowed.profile, allowed.credential, allowed.hostKey)
+        val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
         try {
             val engine: CheckEngine = CheckEngineImpl(
                 NetconfSnapshotLoader(transportFor = { transport }, clock = clock),
