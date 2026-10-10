@@ -268,6 +268,11 @@ internal object CheckRunCommand {
 
         com.nmlite.engine.SnapshotStep.COMPONENTS -> "先查设备的 <components/> 取值（网络/权限/模型）。"
         com.nmlite.engine.SnapshotStep.ALARMS -> "先查设备的 <alarms/> 取值。"
+
+        com.nmlite.engine.SnapshotStep.TOPOLOGIES ->
+            "先查设备的 <topologies/> 取值（该 huawei 私有模块是否可用、filter 是否被支持），再重跑。" +
+                "⚠️ 拓扑是'已布纤、未开通'的唯一证据源：它取不到时**不得**按'无拓扑登记'继续判，" +
+                "否则检查项 3 会把 126 个已布纤的口全量误报为异常。"
     }
 
     /** 演示横幅：必须让人一眼看出"这不是真机"。 */

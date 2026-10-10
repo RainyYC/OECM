@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  demo 样本：拓扑 topologies 的回复（第 4 个数据源；形状与内网真机只读核查一致）
+
+  ⚠️ 规模按样本惯例缩小（现场 126 条），但【远端全零】这条形态**原样保留** ——
+     它正是"远端未填"判定的关键输入：
+       ne-ip = 0:0:0:0:0:0:0:0（全零地址）、sn-id 空、pod/frame/slot/subcard/port 全 0。
+     这些字段**存在但值为零/空**（不是缺席），若照单收下就会得到一个"指向 0 号框 0 号槽
+     0 号口"的看似真实的对象，而"远端未填"（已布纤未开通，现场正常态）与"真的连到
+     0 号口"在处置上完全相反。故模型层把"7 个字段全无信息"判为 remote == null。
+
+  ⚠️ 最后一条 PORT-9-9-9 在组件清单（reply-get-components.xml）里**不存在**：
+     拓扑引用悬空只**如实记录**，不抛异常、不判异常 —— 是否需要处置由检查项按配置判定
+     （设备可能保留已下电板的登记，也可能只是本次少返了组件，后者会同时命中 missingPaths）。
+-->
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="3">
+  <data>
+    <topologies xmlns="urn:huawei:params:xml:ns:yang:oxc-topology">
+  <topology>
+    <switch-port>
+      <sn-id/>
+      <ne-ip>0:0:0:0:0:0:0:0</ne-ip>
+      <pod-id>0</pod-id>
+      <frame-id>0</frame-id>
+      <slot-id>0</slot-id>
+      <subcard-id>0</subcard-id>
+      <port-id>0</port-id>
+    </switch-port>
+    <oxc-port>PORT-1-1-1</oxc-port>
+  </topology>
+  <topology>
+    <switch-port>
+      <sn-id/>
+      <ne-ip>0:0:0:0:0:0:0:0</ne-ip>
+      <pod-id>0</pod-id>
+      <frame-id>0</frame-id>
+      <slot-id>0</slot-id>
+      <subcard-id>0</subcard-id>
+      <port-id>0</port-id>
+    </switch-port>
+    <oxc-port>PORT-1-1-2</oxc-port>
+  </topology>
+  <topology>
+    <switch-port>
+      <sn-id/>
+      <ne-ip>0:0:0:0:0:0:0:0</ne-ip>
+      <pod-id>0</pod-id>
+      <frame-id>0</frame-id>
+      <slot-id>0</slot-id>
+      <subcard-id>0</subcard-id>
+      <port-id>0</port-id>
+    </switch-port>
+    <oxc-port>PORT-1-1-255</oxc-port>
+  </topology>
+  <topology>
+    <switch-port>
+      <sn-id/>
+      <ne-ip>0:0:0:0:0:0:0:0</ne-ip>
+      <pod-id>0</pod-id>
+      <frame-id>0</frame-id>
+      <slot-id>0</slot-id>
+      <subcard-id>0</subcard-id>
+      <port-id>0</port-id>
+    </switch-port>
+    <oxc-port>PORT-1-1-256</oxc-port>
+  </topology>
+  <topology>
+    <switch-port>
+      <sn-id/>
+      <ne-ip>0:0:0:0:0:0:0:0</ne-ip>
+      <pod-id>0</pod-id>
+      <frame-id>0</frame-id>
+      <slot-id>0</slot-id>
+      <subcard-id>0</subcard-id>
+      <port-id>0</port-id>
+    </switch-port>
+    <oxc-port>PORT-1-1-SR1</oxc-port>
+  </topology>
+  <topology>
+    <switch-port>
+      <sn-id/>
+      <ne-ip>0:0:0:0:0:0:0:0</ne-ip>
+      <pod-id>0</pod-id>
+      <frame-id>0</frame-id>
+      <slot-id>0</slot-id>
+      <subcard-id>0</subcard-id>
+      <port-id>0</port-id>
+    </switch-port>
+    <oxc-port>PORT-9-9-9</oxc-port>
+  </topology>
+    </topologies>
+  </data>
+</rpc-reply>
