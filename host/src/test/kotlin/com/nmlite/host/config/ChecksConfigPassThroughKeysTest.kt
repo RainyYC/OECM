@@ -165,7 +165,7 @@ class ChecksConfigPassThroughKeysTest {
         val survey = KeySurvey.classify(
             keys = setOf("rule", "role_rules", "not_applicable_ports", "拼错的键"),
             known = setOf("rule", "metric"),
-            passThrough = ChecksConfigYaml.PASS_THROUGH_CHECK_KEYS,
+            passThrough = ChecksConfigYaml.FALLBACK_CHECK_KEYS,
         )
 
         assertEquals(setOf("rule"), survey.known)
