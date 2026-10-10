@@ -44,15 +44,88 @@ class ConfigValidationTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★ §14.4-2：闭集外的 rule.kind 必须报错")
-    fun `unknown rule kind is rejected`() {
+    @DisplayName("★ §14.4-2 对照①：**未知且未声明**的 rule.kind 必须报错（本意是挡住打错的 kind）")
+    fun `unknown undeclared rule kind is rejected`() {
         val errs = errors(check(rule = RuleConfig(kind = "less_than", valueDbm = -60.0)))
         assertEquals(1, errs.size, "闭集外的 kind 未被拒绝：$errs")
         assertTrue(errs[0].message.contains("less_than"), "错误消息应指出非法值：${errs[0].message}")
         assertTrue(errs[0].field.contains("kind"))
+        // ⚠️ 消息要**指路**：这是"打错了"还是"新判据没声明"？
+        assertTrue(
+            errs[0].message.contains("ruleKinds"),
+            "要告诉插件作者'这是声明新判据的地方'：${errs[0].message}",
+        )
 
-        // 变异验证说明：若把 validKinds 换成"任意字符串都合法"（如去掉校验），
-        // 这条会红。它是"§14.4-2 启动即报错"的唯一证据。
+        // 变异验证说明：若把放行条件放宽成"什么都收"，这条会红——
+        // 而"什么都收"会让 `equal_when_idle` 这类笔误静默通过、检查项根本不判它。
+    }
+
+    @Test
+    @DisplayName("★ §14.4-2 对照②：**插件声明了**的 kind 必须放行（否则装插件要先改核心源码）")
+    fun `declared rule kind is accepted`() {
+        val rule = RuleConfig(kind = "power_by_fiber_presence", valueDbm = -60.0)
+        // 未声明时：拒（对照①的机制）
+        val undeclared = v.validate(ChecksConfig(checks = listOf(check(rule = rule))))
+        assertTrue(undeclared.any { it.field.contains("kind") }, "未声明时应报错：$undeclared")
+        // 声明后：放行
+        val declared = v.validate(
+            ChecksConfig(checks = listOf(check(rule = rule))),
+            mapOf("1" to setOf("power_by_fiber_presence")),
+        )
+        assertTrue(declared.isEmpty(), "插件声明过的 kind 仍被拒：$declared")
+        // ⚠️ 声明是**按检查项**生效的：别的检查项声明了它，不该放行本项（否则等于全局开洞）
+        val otherDeclared = v.validate(
+            ChecksConfig(checks = listOf(check(rule = rule))),
+            mapOf("11" to setOf("power_by_fiber_presence")),
+        )
+        assertTrue(otherDeclared.any { it.field.contains("kind") }, "别的检查项的声明不该放行本项：$otherDeclared")
+    }
+
+    @Test
+    @DisplayName("★ §14.4-1 量纲规则只作用于 §14.1 的已知 kind；插件声明的 kind 由插件自己校验")
+    fun `dimensional rules apply to known kinds only`() {
+        // §14.1 的 not_equals：缺 value_dbm ⇒ 报错（既有行为不得被这次改动放宽）
+        val known = errors(check(rule = RuleConfig(kind = "not_equals")))
+        assertTrue(known.any { it.field.contains("value_dbm") }, "§14.1 kind 的量纲规则不该被放宽：$known")
+        // §14.1 的 all_false：写了 value_dbm ⇒ 报错（反向规则同样不得放宽）
+        val knownExtra = errors(check(rule = RuleConfig(kind = "all_false", valueDbm = -60.0)))
+        assertTrue(knownExtra.any { it.field.contains("value_dbm") }, "非 dBm 类不得写 value_dbm：$knownExtra")
+        // 插件声明的 kind：宿主**不认识**它的量纲约定，不猜（该不该有 value_dbm 由插件裁决）
+        val declaredSet = mapOf("1" to setOf("power_by_fiber_presence"))
+        assertTrue(
+            v.validate(
+                ChecksConfig(checks = listOf(check(rule = RuleConfig(kind = "power_by_fiber_presence", valueDbm = -60.0)))),
+                declaredSet,
+            ).isEmpty(),
+            "声明的 kind 带 value_dbm 被宿主误拒（宿主不知道它是不是 dBm 类，不该猜）",
+        )
+        assertTrue(
+            v.validate(
+                ChecksConfig(checks = listOf(check(rule = RuleConfig(kind = "power_by_fiber_presence")))),
+                declaredSet,
+            ).isEmpty(),
+            "声明的 kind 不带 value_dbm 也不该被宿主猜成错——那是插件的裁决（§14.4-1 的责任人换了）",
+        )
+    }
+
+    @Test
+    @DisplayName("★ 回归：`in_whitelist`（检查项 2 早已实现的插件 kind）声明后必须可用")
+    fun `previously unreachable plugin kind becomes usable`() {
+        // ⚠️ 这是一处**既有缺陷**：plugin-checkitem 的 #2 早就实现了 `in_whitelist`
+        //    （它不在 §14.1 里），但它**永远走不到**——配置一写就在启动期被 §14.4-2 拒掉。
+        //    插件的单测绕过了宿主，所以一直没暴露。本声明的第二个理由就是它。
+        val rule = RuleConfig(kind = "in_whitelist")
+        assertTrue(
+            v.validate(ChecksConfig(checks = listOf(check(id = "2", rule = rule)))).any { it.field.contains("kind") },
+            "未声明时该被拒（这正是缺陷的形态）",
+        )
+        assertTrue(
+            v.validate(
+                ChecksConfig(checks = listOf(check(id = "2", rule = rule))),
+                mapOf("2" to setOf("equals", "in_whitelist")),
+            ).isEmpty(),
+            "声明后必须可用：否则'插件实现了却装不上'",
+        )
     }
 
     @Test

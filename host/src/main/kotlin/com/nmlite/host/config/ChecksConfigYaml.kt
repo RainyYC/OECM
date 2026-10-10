@@ -243,6 +243,15 @@ object ChecksConfigYaml {
         items.associate { it.id to it.configKeys }
 
     /**
+     * 收集插件声明的 `rule.kind`：`checkId → kind 集`（喂给 [parse] 的 `declaredPluginKinds`）。
+     *
+     * ⚠️ 与 [declaredKeysOf] **同一条通路、同一个理由**：核心不维护只属于插件域的名字表。
+     *    接线方把在册的检查项传进来即可（本函数只依赖 `plugin-api` 的 [CheckItem]）。
+     */
+    fun declaredKindsOf(items: Iterable<CheckItem>): Map<String, Set<String>> =
+        items.associate { it.id to it.ruleKinds }
+
+    /**
      * 解析 YAML 文本。
      *
      * @param source 来源描述（文件路径），只用于错误消息与审计。
@@ -250,11 +259,15 @@ object ChecksConfigYaml {
      *        路径相对 check 节（`role_rules` 顶层、`rule.when_unused` 内层），
      *        由 [declaredKeysOf] 从在册的 [CheckItem] 得到。
      *        ⚠️ 缺省空表 = "没有插件声明"，此时退回 [FALLBACK_CHECK_KEYS]（过渡语义，行为与扩展前一致）。
+     * @param declaredPluginKinds **插件声明的 `rule.kind`**：`checkId → kind 集`，
+     *       由 [declaredKindsOf] 从在册的 [CheckItem] 得到。它们与 §14.1 的已知集**并集**放行
+     *       （§14.4-2）；缺省空表 = 只认 §14.1 已知集（行为与扩展前一致）。
      */
     fun parse(
         text: String,
         source: String = "<memory>",
         declaredPluginKeys: Map<String, Set<String>> = emptyMap(),
+        declaredPluginKinds: Map<String, Set<String>> = emptyMap(),
     ): ParsedChecksConfig {
         val root = try {
             Yaml.default.parseToYamlNode(text)
@@ -374,7 +387,7 @@ object ChecksConfigYaml {
         }
 
         val config = ChecksConfig(version = version, defaults = defaults, checks = checks)
-        val semantic = ChecksConfigValidator().validate(config)
+        val semantic = ChecksConfigValidator().validate(config, declaredPluginKinds)
         return ParsedChecksConfig(
             config = if (semantic.isEmpty()) config else null,
             document = ChecksDocument(defaultsNode?.toPlainMap() ?: emptyMap(), checkNodes),
@@ -389,6 +402,7 @@ object ChecksConfigYaml {
     fun parseFile(
         path: Path,
         declaredPluginKeys: Map<String, Set<String>> = emptyMap(),
+        declaredPluginKinds: Map<String, Set<String>> = emptyMap(),
     ): ParsedChecksConfig {
         val text = try {
             Files.readString(path)
@@ -402,7 +416,12 @@ object ChecksConfigYaml {
                 warnings = emptyList(),
             )
         }
-        return parse(text, source = path.toString(), declaredPluginKeys = declaredPluginKeys)
+        return parse(
+            text,
+            source = path.toString(),
+            declaredPluginKeys = declaredPluginKeys,
+            declaredPluginKinds = declaredPluginKinds,
+        )
     }
 
     // ------------------------------------------------------------------ 映射
