@@ -217,6 +217,31 @@ NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
 结论：10 个变异全部被捕获，没有一个逃逸。驱动器是临时脚本（跑完即删），
 还原一律 `git checkout --` 并逐个校验工作区干净。
 
+### 配置层为什么能区分"合法键"与"笔误"（插件声明）
+
+`check run` 输出里的 `[判据配置] 警告：… 含本层不认识的键 …` 是**发现配置笔误**的唯一防线。
+它成立的前提是：宿主知道**每个检查项会读哪些键**——那件事宿主不可能靠人工维护一张表搞定
+（漏一个 ⇒ 合法键被报成笔误；多一个 ⇒ 拼错的键检测不到，报告全绿但没查）。
+
+故机制是**插件自己声明**（`CheckItem.configKeys`，路径相对 check 节，如 `rule.when_unused`），
+`check run` 在**解析配置之前**先从在册插件收集声明：
+
+```kotlin
+val available = runtime.loader.registry.snapshot().mapNotNull { it.provider as? CheckItem }.associateBy { it.id }
+ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = ChecksConfigYaml.declaredKeysOf(available.values))
+```
+
+⚠️ **顺序是有理由的，不是风格**：先解析配置、后解析插件时，声明传不进去，配置层只能退回
+**过渡兜底集**（只有 `role_rules` / `not_applicable_ports`），于是 `board_expectations` /
+`properties` / `rule.when_unused` 被当作笔误报出来（实测三条假警报就是这么来的——
+host 层早已修好、host 的测试全绿，而命令的输出全错）。
+⚠️ 插件**未启动/未提供**时声明集为空 ⇒ 退回兜底集，行为与接线前**完全一致**；此时会额外打一行
+`提示：… 是靠过渡兜底集识别的`——它是"某个在册插件忘了声明"的唯一运行时信号，
+也是"兜底集何时可以删"的判据（`passedThroughByFallback` 为空即可删）。
+
+键分三类（宿主解释的 / 插件声明的 / 未知的），与 §14.4 的校验口径见
+`host/src/main/kotlin/com/nmlite/host/config/ChecksConfigYaml.kt` 的文件头。
+
 ## 插件怎么放
 
 把带 `META-INF/services/com.nmlite.plugin.Plugin` 的插件 jar 放进 `nmlite.plugins.dir`，
