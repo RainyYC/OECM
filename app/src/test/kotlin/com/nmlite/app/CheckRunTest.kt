@@ -62,7 +62,7 @@ class CheckRunTest {
         tempDirs.clear()
     }
 
-    private fun tempDir(): Path = Files.createTempDirectory("nmlite-checkrun-").also { tempDirs.add(it) }
+    private fun tempDir(): Path = CheckFixtures.tempDir("nmlite-checkrun-").also { tempDirs.add(it) }
 
     /**
      * §14 判据配置。
@@ -72,44 +72,21 @@ class CheckRunTest {
      *    两处各写一份迟早会分叉——而"手工能跑、测试不能跑"是最浪费时间的形态。
      */
     private fun writeChecksYaml(dir: Path, transform: (String) -> String = { it }): Path {
-        val f = dir.resolve("checks.yaml")
-        val fromClasspath = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
-            "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
-        }
         // ⚠️ 默认**逐字复制**样本（不要在测试里另写一份配置：两份必然分叉）。
         //    [transform] 只给"故意构造某种世界"的用例用，且必须在调用处写明构造的是什么世界。
-        Files.write(f, transform(Files.readString(Path.of(fromClasspath.toURI()))).toByteArray())
-        return f
+        //    实现搬到 [CheckFixtures]：`serve --check` 的用例要用**同一份**世界（见那里的文件头）。
+        return CheckFixtures.writeChecksYaml(dir, transform)
     }
 
     /** 配置：一台正常档案（三要素齐 + 信任锚 + 凭据引用 + 白名单）。 */
     private fun writeConfig(dir: Path, checksYaml: Path): Path {
-        val cfg = dir.resolve("app.properties")
-        Files.write(
-            cfg,
-            """
-            nmlite.plugins.dir=${dir.resolve("plugins").asPropsValue()}
-            nmlite.checks.config=${checksYaml.asPropsValue()}
-            admission.segments=127.0.0.0/8
-            admission.vendors.Huawei.models=TKP1OM256
-            devices.PORT1.host=127.0.0.1
-            devices.PORT1.vendor=Huawei
-            devices.PORT1.model=TKP1OM256
-            devices.PORT1.credential.storeKey=port1
-            devices.PORT1.hostKey.knownHosts=${dir.resolve("known_hosts").asPropsValue()}
-            """.trimIndent().let { it + "\n" }.toByteArray(),
-        )
-        return cfg
+        // 实现搬到 [CheckFixtures]（`serve --check` 的用例要用**同一份**世界）：
+        // 两条命令走的是同一条巡检路径，夹具分叉会让"另一条路径"悄悄地测错东西。
+        return CheckFixtures.writeConfig(dir, checksYaml)
     }
 
     /** 真插件 jar（由 Gradle 通过系统属性下发；缺失即失败，不跳过）。 */
-    private fun checkItemJar(): Path {
-        val raw = System.getProperty("nmlite.checkitem.jar")
-        assertNotNull(raw, "缺少 -Dnmlite.checkitem.jar（应由 app/build.gradle.kts 下发）")
-        val p = Path.of(raw!!)
-        assertTrue(Files.isRegularFile(p), "plugin-checkitem 的 jar 不存在：$p（请先 :plugin-checkitem:jar）")
-        return p
-    }
+    private fun checkItemJar(): Path = CheckFixtures.checkItemJar()
 
     /**
      * 八个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#10/#11）。
@@ -117,32 +94,10 @@ class CheckRunTest {
      * ⚠️ 缺任何一个都要**失败**而不是跳过：少一个插件会让那一项变成 NO_IMPLEMENTATION，
      *    于是"示例跑得全"这条证据静默消失，而报告仍然"绿着"。
      */
-    private fun checkItemJars(): List<Path> {
-        val dirRaw = System.getProperty("nmlite.checkitem.pluginJarsDir")
-        assertNotNull(dirRaw, "缺少 -Dnmlite.checkitem.pluginJarsDir（应由 app/build.gradle.kts 下发）")
-        val dir = Path.of(dirRaw!!)
-        val extra = if (Files.isDirectory(dir)) {
-            Files.list(dir).use { s -> s.filter { it.fileName.toString().endsWith(".jar") }.sorted().toList() }
-        } else {
-            emptyList()
-        }
-        assertEquals(
-            7, extra.size,
-            "额外插件 jar 应为 7 个（#1/#2/#4/#5/#6/#10/#11）：$extra" +
-                "（请先跑 :plugin-checkitem:pluginJars；数目对不上说明「每项一个 jar」被打包改动破坏）",
-        )
-        return listOf(checkItemJar()) + extra
-    }
+    private fun checkItemJars(): List<Path> = CheckFixtures.checkItemJars()
 
     /** 把八个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
-    private fun installAllPlugins(pluginsDir: Path): List<Path> {
-        Files.createDirectories(pluginsDir)
-        return checkItemJars().map { jar ->
-            val target = pluginsDir.resolve(jar.fileName.toString())
-            Files.copy(jar, target)
-            target
-        }
-    }
+    private fun installAllPlugins(pluginsDir: Path): List<Path> = CheckFixtures.installAllPlugins(pluginsDir)
 
     // ========================================================================
     // 1. 端到端：12 项报告的完整性（不重不漏）

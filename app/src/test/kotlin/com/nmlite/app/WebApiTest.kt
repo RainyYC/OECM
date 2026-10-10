@@ -111,6 +111,9 @@ class WebApiTest {
             .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith(source) }
             .trim().split(Regex("\\s+"))[0]
 
+    /** 把文本转成"出现在 JSON 字符串里的形态"（用于断言包含关系，与 host 的 quote 规则一致）。 */
+    private fun esc(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"")
+
     private fun report(device: String = "OXC-1"): InspectionReport = InspectionReport(
         device = SouthboundDeviceRef(device),
         startedAt = Instant.parse("2024-06-01T00:00:00Z"),
@@ -204,6 +207,69 @@ class WebApiTest {
             assertTrue(body.contains("\"fail\":1"), "汇总计数必须正确：$body")
             assertEquals(0, sessions.get(), "★ 读报告不得触碰会话")
         }
+    }
+
+    @Test
+    @DisplayName("★★ 报告 JSON 带检查项**名称**（唯一来源 = CheckPlan 的 §2 表），与 notRun 的 reason")
+    fun reportJsonCarriesCheckNames() {
+        val dir = Files.createTempDirectory("nmlite-webapi-name-")
+        try {
+            val (runtime, _) = assembleWithWeb(dir)
+            runtime.use {
+                runtime.reportHub.put(report("OXC-1"))
+                val token = tokenOf(runtime.config.web.authFile, "human")
+                val body = get(runtime.webApi!!.port, WebApiRoutes.PATH_INSPECTION_REPORT, token).body()
+
+                // ★ 名称来自 CheckPlan.TWELVE（app 侧 §2 表），不是插件、不是前端另存一份
+                val expectedName = CheckPlan.TWELVE.single { it.id == "3" }.name
+                assertTrue(
+                    body.contains("\"name\":\"" + expectedName.replace("\"", "\\\"") + "\""),
+                    "报告项必须带 §2 的名称（面板不该只显示'检查项 3'）：$body",
+                )
+                // 未跑项也带名称与原因
+                assertTrue(body.contains("\"checkId\":\"8\""), body)
+                assertTrue(
+                    body.contains("\"reason\":\"DISABLED_BY_CONFIG\""),
+                    "notRun 要给出机器可判的 reason：$body",
+                )
+            }
+        } finally {
+            CheckFixtures.deleteTree(dir)
+        }
+    }
+
+    @Test
+    @DisplayName("★★ notRun 的口径与责任人**作为数据**给出（唯一来源 = engine 的 NotRunReason 字段）")
+    fun notRunCarriesMeaningAndOwner() {
+        val dir = Files.createTempDirectory("nmlite-webapi-notrun-")
+        try {
+            val (runtime, _) = assembleWithWeb(dir)
+            runtime.use {
+                runtime.reportHub.put(report("OXC-1"))
+                val token = tokenOf(runtime.config.web.authFile, "human")
+                val body = get(runtime.webApi!!.port, WebApiRoutes.PATH_INSPECTION_REPORT, token).body()
+
+                val reason = InspectionReport.NotRunReason.DISABLED_BY_CONFIG
+                // ⚠️ 断言的是"API 给出的就是枚举里的那份文本"（同一个事实来源），
+                //    而不是"API 里有一段看着像口径的话"——后者会在枚举改动后静默漂移。
+                assertTrue(body.contains("\"meaning\":\"" + esc(reason.meaning) + "\""), "缺少 meaning：$body")
+                assertTrue(body.contains("\"owner\":\"" + esc(reason.owner) + "\""), "缺少 owner：$body")
+                assertTrue(reason.meaning.isNotBlank() && reason.owner.isNotBlank(), "四类的口径与责任人不得为空")
+            }
+        } finally {
+            CheckFixtures.deleteTree(dir)
+        }
+    }
+
+    @Test
+    @DisplayName("★ 名称查不到时落成 JSON null（**不要**回退成用 id 拼一个名字）")
+    fun unknownCheckIdYieldsNullName() {
+        assertNull(WebApiRoutes.nameOfCheck("99"), "计划表里没有的 id ⇒ null")
+        assertEquals(CheckPlan.TWELVE.single { it.id == "7" }.name, WebApiRoutes.nameOfCheck("7"))
+
+        val stored = ReportHub.Stored(report().copy(reports = listOf(Report("99", emptyList()))), Instant.now())
+        val json = WebApiRoutes.renderReportJson(stored)
+        assertTrue(json.contains("\"name\":null"), "未知 checkId 的名称必须是 null：$json")
     }
 
     @Test

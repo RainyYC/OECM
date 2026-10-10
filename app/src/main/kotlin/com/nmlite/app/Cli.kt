@@ -60,8 +60,18 @@ sealed interface Command {
      * `serve` —— 装配后常驻（插件目录监听 + 等待退出信号）。
      *
      * @param waitMillis 仅供测试/演练：有限等待，到点即优雅关闭（null = 等到信号）。
+     * @param checkDeviceId 给出时：**启动后先跑一次**该设备的巡检，把报告放进 `ReportHub`，再进入常驻。
+     *        不给 ⇒ 行为与从前**完全一致**（不预判调度设计：周期巡检是后续单独一笔）。
+     *        ⚠️ 为什么必须是"启动时跑一次"而不是"HTTP 触发"：`t32` 刻意保证了
+     *        "任何请求下会话工厂调用数恒为 0"（HTTP 面**不替你触发设备访问**）——
+     *        那个保证不能被本笔偷偷开个口子。而常驻进程若拿不到报告，面板就永远是 NO_REPORT。
+     * @param mockDevice 演示/开发：与 `check run --mock` 同义（**必须**配合 [checkDeviceId] 才有意义）。
      */
-    data class Serve(val waitMillis: Long? = null) : Command
+    data class Serve(
+        val waitMillis: Long? = null,
+        val checkDeviceId: String? = null,
+        val mockDevice: Boolean = false,
+    ) : Command
 
     /** `help` —— 用法。 */
     data object Help : Command
@@ -90,7 +100,10 @@ object Cli {
         用法：nmlite [--config=<文件>] <命令>
 
         命令：
-          serve [--wait-millis=N]   装配后常驻：监听 plugins/，等待退出信号（默认命令）
+          serve [--wait-millis=N] [--check=<设备id> [--mock]]
+                                    装配后常驻：监听 plugins/，等待退出信号（默认命令）
+                                    --check=<id> = 启动后先跑一次该设备的巡检并把报告留在内存里
+                                    （HTTP 面只读它；不跑就没有报告可读）
           plugins list              列出已发现/已装载插件（状态/原因/来源 jar）与能力注册表
           plugins install <jar>     装载一个插件 jar
           plugins unload <id>       卸载插件（onStop → 回收受管资源 → onUnload → 关 ClassLoader）
@@ -165,9 +178,23 @@ object Cli {
                         ?: return Invocation.Invalid("--wait-millis 需要一个整数（原样收到：$waitRaw）")
                 }
                 if (wait != null && wait < 0) return Invocation.Invalid("--wait-millis 不得为负：$wait")
-                val unknown = extra.firstOrNull { !it.startsWith("--wait-millis=") }
+                val checkRaw = extra.firstOrNull { it.startsWith("--check=") }
+                val checkDeviceId = checkRaw?.substringAfter('=')?.trim()?.takeIf { it.isNotEmpty() }
+                if (checkRaw != null && checkDeviceId == null) {
+                    return Invocation.Invalid("--check 需要一个设备 id（档案里的 id）：原样收到 '$checkRaw'")
+                }
+                val mock = extra.any { it == "--mock" }
+                if (mock && checkDeviceId == null) {
+                    return Invocation.Invalid(
+                        "--mock 只在给了 --check 时才有意义（serve 本身不访问设备）。" +
+                            "若要演示巡检路径，请用：serve --check=<设备id> --mock",
+                    )
+                }
+                val unknown = extra.firstOrNull {
+                    !it.startsWith("--wait-millis=") && !it.startsWith("--check=") && it != "--mock"
+                }
                 if (unknown != null) return Invocation.Invalid("serve 不认识参数：$unknown")
-                Command.Serve(wait)
+                Command.Serve(wait, checkDeviceId, mock)
             }
             "plugins" -> parsePlugins(rest.drop(1)) ?: return Invocation.Invalid(pluginsUsageError(rest.drop(1)))
             "check" -> parseCheck(rest.drop(1)) ?: return Invocation.Invalid(checkUsageError(rest.drop(1)))
