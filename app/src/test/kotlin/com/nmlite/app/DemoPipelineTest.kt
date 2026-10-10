@@ -70,10 +70,13 @@ class DemoPipelineTest {
             transport.sent.map { it.label },
         )
 
-        // ★ 解析结果：样本里刻意放了 3 个组件（板卡 + 业务口 + 纯接收口）
-        assertEquals(3, report.components.size)
-        assertEquals(1, report.boardCount, "OCS-1-1 是板卡（无 optical-port）")
-        assertEquals(2, report.portCount, "两个带 optical-port 的端口")
+        // ★ 解析结果：样本按 §1.2/§4.1/§4.2/§4.4 铺开成"一台板卡齐全、口型各异"的设备
+        //    （17 = 12 块无 optical-port 的组件 + 5 个带 optical-port 的口）。
+        //    ⚠️ 断言具体数字是刻意的：样本是**测试资产**，它的形状变了就该有人看一眼
+        //       （样本太小曾导致检查项 1/2 只能产出一片 DATA_MISSING，而报告看起来是"跑完了"）。
+        assertEquals(17, report.components.size)
+        assertEquals(12, report.boardCount, "12 块板卡/其它组件（无 optical-port，含未登记的 FAN-1-98）")
+        assertEquals(5, report.portCount, "5 个带 optical-port 的口（业务口×3 + SR1 + ST1）")
         assertEquals(1, report.crossLinks.size, "样本里有一条 TWO_WAY 交叉")
         assertEquals(0, report.alarms.size, "样本按 §4.3 的真机形态：当前告警为空")
         assertTrue(
@@ -140,7 +143,7 @@ class DemoMockDeviceTest {
 
             transport.use { t ->
                 val report = DemoPipeline.run(DeviceRef(dev.host), t, samples = samples)
-                assertEquals(3, report.components.size, "mock 设备应当返回样本里的 3 个组件\n${report.render()}")
+                assertEquals(17, report.components.size, "mock 设备应当返回样本里的 17 个组件\n${report.render()}")
                 assertEquals(1, report.crossLinks.size)
                 assertTrue(dev.receivedRpcs.isNotEmpty(), "客户端确实发出了 RPC（真实字节，可核对形态）")
             }

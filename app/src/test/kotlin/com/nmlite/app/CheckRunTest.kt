@@ -108,6 +108,35 @@ class CheckRunTest {
         return p
     }
 
+    /**
+     * 四个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#10）。
+     *
+     * ⚠️ 缺任何一个都要**失败**而不是跳过：少一个插件会让那一项变成 NO_IMPLEMENTATION，
+     *    于是"示例跑得全"这条证据静默消失，而报告仍然"绿着"。
+     */
+    private fun checkItemJars(): List<Path> {
+        val dirRaw = System.getProperty("nmlite.checkitem.pluginJarsDir")
+        assertNotNull(dirRaw, "缺少 -Dnmlite.checkitem.pluginJarsDir（应由 app/build.gradle.kts 下发）")
+        val dir = Path.of(dirRaw!!)
+        val extra = if (Files.isDirectory(dir)) {
+            Files.list(dir).use { s -> s.filter { it.fileName.toString().endsWith(".jar") }.sorted().toList() }
+        } else {
+            emptyList()
+        }
+        assertEquals(3, extra.size, "额外插件 jar 应为 3 个（#1/#2/#10）：$extra（请先跑那三个 jar 任务）")
+        return listOf(checkItemJar()) + extra
+    }
+
+    /** 把四个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
+    private fun installAllPlugins(pluginsDir: Path): List<Path> {
+        Files.createDirectories(pluginsDir)
+        return checkItemJars().map { jar ->
+            val target = pluginsDir.resolve(jar.fileName.toString())
+            Files.copy(jar, target)
+            target
+        }
+    }
+
     // ========================================================================
     // 1. 端到端：12 项报告的完整性（不重不漏）
     // ========================================================================
@@ -117,8 +146,7 @@ class CheckRunTest {
         val dir = tempDir()
         CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
-        Files.createDirectories(pluginsDir)
-        Files.copy(checkItemJar(), pluginsDir.resolve("checkitem.jar"))
+        installAllPlugins(pluginsDir)
 
         val cfg = writeConfig(dir, writeChecksYaml(dir))
         val lines = ArrayList<String>()
@@ -147,12 +175,36 @@ class CheckRunTest {
             )
         }
 
-        // ★ 真插件参与了：第 3 项是"跑过"而不是 NO_IMPLEMENTATION
+        // ★ 有插件实现的四项都必须是"跑过"（而不是 NO_IMPLEMENTATION）
+        listOf("1", "2", "3", "10").forEach { id ->
+            assertTrue(
+                Regex("""\[$id] .*—— 跑过""").containsMatchIn(text),
+                "第 $id 项应由对应插件真跑出结论\n$text",
+            )
+        }
+        assertTrue(text.contains("已跑      : 4    未跑：8"), "示例应跑全四项、其余 8 项如实列出\n$text")
+
+        // ★★ 示例数据的**充分性**：必须把四类结论都喂出来，不能清一色 DATA_MISSING
+        //    （样本太小的失效形态就是"报告看起来跑完了，其实什么都没查到"）
+        val check1Line = text.lineSequence().first { it.startsWith("[1]") }
+        val check1Status = text.lineSequence().first { it.trimStart().startsWith("状态：") && check1Line.isNotEmpty() }
         assertTrue(
-            text.contains("[3] TKP1OM256 输入光功率 —— 跑过"),
-            "第 3 项应由 plugin-checkitem 真跑出结论\n$text",
+            check1Status.contains("PASS") && check1Status.contains("FAIL") &&
+                check1Status.contains("SKIPPED_ROLE") && check1Status.contains("DATA_MISSING"),
+            "检查项 1 应体现 PASS/FAIL/SKIPPED_ROLE/DATA_MISSING 四类：$check1Status\n$text",
         )
-        assertTrue(Regex("""\[1] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text),
+        // 检查项 10 同样四类齐全（含"该查没读到"的 DATA_MISSING 与"不属本项范围"的 SKIPPED_ROLE）
+        val idx10 = text.indexOf("[10] ")
+        val seg10 = text.substring(idx10, minOf(text.length, idx10 + 600))
+        listOf("PASS", "FAIL", "DATA_MISSING", "SKIPPED_ROLE").forEach { st ->
+            assertTrue(seg10.contains(st), "检查项 10 的结论里应有 $st：$seg10")
+        }
+        // 写路径仍然默认关闭；未实现的项仍如实登记
+        assertTrue(Regex("""\[4] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text), text)
+        // ⚠️ 用 #4 举例而不是 #1：**这句话会随插件实现进度过期**——
+        //    #1 曾经是"没有插件提供"的典型，t19 补了实现之后就变成了"跑过"。
+        //    故这里挑一个当前确实没实现的项（#4 输出光功率），并在下面统一断言"未跑 8 项"。
+        assertTrue(Regex("""\[4] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text),
             "没有插件提供的项必须显式登记为 NO_IMPLEMENTATION\n$text")
         assertTrue(text.contains("[8]") && text.contains("DISABLED_BY_CONFIG"),
             "§2 的 #8/#9 是写路径，默认 disabled\n$text")
@@ -168,8 +220,7 @@ class CheckRunTest {
         val dir = tempDir()
         CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
-        Files.createDirectories(pluginsDir)
-        Files.copy(checkItemJar(), pluginsDir.resolve("checkitem.jar"))
+        installAllPlugins(pluginsDir)
         val cfg = writeConfig(dir, writeChecksYaml(dir))
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
         val runtime = AppRuntime.assemble(config, AssemblyOverrides(env = emptyMap()))

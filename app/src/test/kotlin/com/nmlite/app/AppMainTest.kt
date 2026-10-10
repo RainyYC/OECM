@@ -103,7 +103,7 @@ class AppMainTest {
     }
 
     @Test
-    @DisplayName("★ demo：依赖已落地 ⇒ 退出 0，且断言链路**真的走到了 snapshot**（组件 3 / 交叉 1 / 告警 0）")
+    @DisplayName("★ demo：依赖已落地 ⇒ 退出 0，且断言链路**真的走到了 snapshot**（组件 17 / 交叉 1 / 告警 0）")
     fun `demo 端到端证据与退出码`() {
         val out = ArrayList<String>()
         val err = ArrayList<String>()
@@ -116,12 +116,16 @@ class AppMainTest {
             "mock-device 与传输层都已落地，demo 必须成功：\n$text\n${err.joinToString("\n")}",
         )
         // ★ 断言真实证据，而不是某句文案：
-        //   阶段顺序证明链路真的走过每一段；数字来自样本（3 组件 = 1 板卡 + 2 光口、1 交叉、空告警）。
+        //   阶段顺序证明链路真的走过每一段；数字来自样本（17 组件 = 12 板卡/其它 + 5 光口、1 交叉、空告警）。
+        //   ⚠️ 样本已按 §1.2/§4.1/§4.2/§4.4 扩到"能喂饱检查项"的规模，故这里的数字**必须**跟着改：
+        //      数字对不上说明有人动了样本而没看一眼下游（样本是测试资产，不是随手可改的演示道具）。
         assertTrue(text.contains("链路阶段    : transport → parse-components → parse-cross → parse-alarms → snapshot"), text)
-        assertTrue(text.contains("组件        : 3（板卡 1 / 光口 2）"), text)
+        assertTrue(text.contains("组件        : 17（板卡 12 / 光口 5）"), text)
         assertTrue(text.contains("交叉        : 1"), text)
         assertTrue(text.contains("告警        : 0"), text)
-        assertTrue(text.contains("OCS-1-1、PORT-1-1-1、PORT-1-1-SR1"), text)
+        // 组件清单要逐类都有：板卡、业务口、纯接收口、未登记的风扇、网管口、哨兵光源口
+        listOf("OCS-1-1", "MCU-1-71", "FAN-1-98", "PORT-1-1-1", "PORT-1-1-SR1", "PORT-1-71-NM", "PORT-1-11-ST1")
+            .forEach { name -> assertTrue(text.contains(name), "组件清单里应有 $name：$text") }
         // ★ 三次取数：§2 表头只写了 components 那一次，实际巡检需要 components/links/alarms 三次
         assertTrue(text.contains("mock 设备收到的 RPC 数：3"), text)
         // ★ 诚实标注：演示路径**没有**校验对端身份（mock 用临时主机密钥），
