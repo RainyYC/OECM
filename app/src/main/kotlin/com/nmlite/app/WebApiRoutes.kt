@@ -18,6 +18,21 @@
  * **根本不注册任何能触发设备写的路由** —— 没有路由，就没有"忘了加审批"的可能。
  * 故本文件里的路由全部是 GET，且 handler 里**没有**任何能到达传输层/会话的引用
  * （`ReportHub` 是纯内存对象；这条性质由测试的"零 RPC"断言钉住）。
+ *
+ * ============================================================================
+ * 【两处"唯一事实来源"（避免前端/插件各自转述而漂移）】
+ *
+ *  1. **检查项名称** ← [CheckPlan.TWELVE]（§2 表格的原文，app 侧本来就有的计划表）。
+ *     ⚠️ 刻意**不**在插件里给 `CheckItem` 加 name、也**不**在 host 或前端另存一张表：
+ *        插件加 name 会与 §14.3 的配置节漂移（同一项在两处有名字），
+ *        前端另存一张表则会在 §2 改名后继续显示旧名 —— 两种漂移都不会报错。
+ *        `CheckPlan` 是"12 项是什么"的唯一出处，名称就跟着它走。
+ *        ⚠️ 查不到名称的 checkId（理论上只会在有人绕过计划表时出现）⇒ 给 `null`，
+ *        **不要**回退成"用 id 拼一个名字"（那会让漂移变成静默）。
+ *
+ *  2. **notRun 的口径** ← [com.nmlite.engine.InspectionReport.NotRunReason] 的
+ *     `meaning` / `owner` 两个字段（engine 的模型）。API 直接把它们**作为数据**给出，
+ *     前端不再转述任何 KDoc 文本（转述必然漂移：文档改了、前端那句没改，面板就开始撒谎）。
  * ============================================================================
  */
 package com.nmlite.app
@@ -96,7 +111,9 @@ object WebApiRoutes {
             append("\"reports\":[")
             report.reports.forEachIndexed { i, r ->
                 if (i > 0) append(',')
-                append("{\"checkId\":").append(quote(r.checkId)).append(",\"results\":[")
+                append("{\"checkId\":").append(quote(r.checkId))
+                append(",\"name\":").append(quote(nameOfCheck(r.checkId)))
+                append(",\"results\":[")
                 r.results.forEachIndexed { j, c ->
                     if (j > 0) append(',')
                     append("{\"subject\":").append(quote(c.subject))
@@ -113,13 +130,26 @@ object WebApiRoutes {
             report.notRun.forEachIndexed { i, n ->
                 if (i > 0) append(',')
                 append("{\"checkId\":").append(quote(n.checkId))
+                append(",\"name\":").append(quote(nameOfCheck(n.checkId)))
                 append(",\"reason\":").append(quote(n.reason.name))
+                // ★ 口径与责任人**来自 engine 的枚举字段**（唯一事实来源），不是这里另写一段文本
+                append(",\"meaning\":").append(quote(n.reason.meaning))
+                append(",\"owner\":").append(quote(n.reason.owner))
                 append(",\"detail\":").append(quote(n.detail))
                 append("}")
             }
             append("]}")
         }
     }
+
+    /**
+     * 检查项名称（§2 表格里的原文）。
+     *
+     * ⚠️ 唯一来源 = [CheckPlan.TWELVE]（见文件头）。查不到 ⇒ `null`：
+     *    宁可让前端显示"检查项 <id>"，也不要在这里拼一个看起来很正式的名字。
+     */
+    internal fun nameOfCheck(checkId: String): String? =
+        CheckPlan.TWELVE.firstOrNull { it.id == checkId }?.name
 
     /** `null` 必须落成 JSON 的 `null`（不是空串：两者在消费侧含义相反）。 */
     private fun quote(value: String?): String = if (value == null) "null" else WebResponse.quote(value)
