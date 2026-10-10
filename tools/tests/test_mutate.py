@@ -362,6 +362,69 @@ class AppendOnlyLog(MutateTestBase):
 
 
 # ===========================================================================
+# ⑥b git worktree：`.git` 是**文件**不是目录（本工具自己踩过的坑）
+# ===========================================================================
+
+class WorksInGitWorktree(unittest.TestCase):
+    """本团队的每个任务都在 `git worktree` 里干活，故这条必须测。
+
+    ⚠️ 本工具**自己踩过**：日志路径原先拼成 `<repo>/.git/mutate-log.jsonl`，
+       而 worktree 里 `.git` 是**文件**（内容 `gitdir: /主仓库/.git/worktrees/xxx`），
+       `mkdir(exist_ok=True)` 于是抛 `FileExistsError`——而且它发生在 `finally` 里，
+       退出码变成 1（traceback）、日志一行都没写。
+    ⚠️ 为什么普通临时仓库测不出来：那里的 `.git` 是真目录，"拼字符串"恰好也对。
+       所以这条用例刻意造**真 worktree**（`git worktree add`），而不是 `git init` 一个目录。
+    """
+
+    def test_worktree_里也能写日志且不弄脏工作区(self) -> None:
+        base = Path(tempfile.mkdtemp(prefix="nmlite-mutate-wt-"))
+        try:
+            main = base / "main"
+            main.mkdir()
+            run = lambda *a, cwd=None: subprocess.run(  # noqa: E731
+                ["git", *a], cwd=str(cwd or main), capture_output=True, text=True)
+            run("init", "-q", ".")
+            run("config", "user.email", "t@example.invalid")
+            run("config", "user.name", "test")
+            (main / "src.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+            (main / "green.sh").write_text(GREEN, encoding="utf-8")
+            (main / "red.sh").write_text(RED, encoding="utf-8")
+            (main / "green.sh").chmod(0o755)
+            (main / "red.sh").chmod(0o755)
+            run("add", "-A")
+            run("commit", "-qm", "init")
+
+            wt = base / "wt"
+            p = run("worktree", "add", str(wt), "-b", "wt-branch")
+            self.assertEqual(0, p.returncode, p.stderr)
+            # 前置条件：worktree 里的 .git 确实是**文件**
+            self.assertTrue((wt / ".git").is_file(), "worktree 的 .git 应当是文件")
+
+            out = subprocess.run(
+                [sys.executable, str(TOOL), "--repo", str(wt), "run",
+                 "--name", "WT1", "--file", "src.py",
+                 "--replace", "return 1", "--with", "return 2",
+                 "--test-cmd", "./red.sh", "--compile-cmd", "./green.sh"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(0, out.returncode, f"worktree 里应当正常完成\n{out.stdout}\n{out.stderr}")
+            self.assertIn("被捕获", out.stdout)
+            self.assertIn("工作区已干净", out.stdout)
+            self.assertNotIn("Traceback", out.stderr, "不得因日志路径而崩")
+
+            # 日志落在**该 worktree 自己的** git 目录里（主仓库与 worktree 各一份）
+            git_dir = run("-C", str(wt), "rev-parse", "--absolute-git-dir").stdout.strip()
+            log = Path(git_dir) / "mutate-log.jsonl"
+            self.assertTrue(log.is_file(), f"日志应当写在 {log}")
+            self.assertIn("WT1", log.read_text(encoding="utf-8"))
+            # 且没有弄脏工作区
+            status = run("-C", str(wt), "status", "--porcelain").stdout.strip()
+            self.assertEqual("", status, f"worktree 应当干净：{status}")
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+
+
+# ===========================================================================
 # ⑦ 用法错误：宁可停下，也不要"改了但说不清改了什么"
 # ===========================================================================
 

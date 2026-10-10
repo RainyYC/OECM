@@ -101,6 +101,35 @@ def repo_root_of(path: Path) -> Path:
     return Path(p.stdout.strip())
 
 
+def git_dir(repo: Path) -> Path:
+    """真正的 git 目录（**不是** `<repo>/.git`）。
+
+    ⚠️⚠️ 【为什么必须问 git 而不是拼字符串 —— 这条是本工具自己踩出来的】
+    在 **git worktree** 里 `<repo>/.git` 是一个**文件**（内容形如 `gitdir: /主仓库/.git/worktrees/xxx`），
+    不是目录。日志路径若写成 `<repo>/.git/mutate-log.jsonl`，
+    `mkdir(parents=True, exist_ok=True)` 会抛 `FileExistsError`（父路径存在但不是目录），
+    而且它发生在 finally 里 ⇒ 退出码变成 1（traceback），日志一行都没写。
+    ⚠️ 更糟的是：**本团队的每个任务都在 worktree 里干活**，
+       所以这个 bug 会命中每一次正常使用，而临时仓库（`.git` 是真目录）测不出来。
+    `git rev-parse --absolute-git-dir` 在主仓库与 worktree 下都给出正确的目录
+    （worktree 下是 `/主仓库/.git/worktrees/<名字>`）⇒ 每个 worktree 有自己的日志。
+    """
+    out = git(repo, "rev-parse", "--absolute-git-dir").stdout.strip()
+    d = Path(out)
+    if not d.is_dir():
+        raise RuntimeError(f"git 报出的 git 目录不是目录：{d}")
+    return d
+
+
+def default_log_path(repo: Path) -> Path:
+    """默认日志：`<git 目录>/mutate-log.jsonl`。
+
+    ⚠️ 放在 git 目录里是为了**不弄脏工作区**：否则第一次调用写出日志之后，
+    第二次调用会被它自己的工作区检查拒掉（实测过）。
+    """
+    return git_dir(repo) / "mutate-log.jsonl"
+
+
 def porcelain(repo: Path) -> list[str]:
     """工作区状态（含未跟踪）。空列表 = 干净。
 
@@ -255,7 +284,7 @@ def count_test_failures(output: str) -> tuple[int, int]:
 
 def cmd_run(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
-    log_path = Path(args.log) if args.log else (repo / ".git" / "mutate-log.jsonl")
+    log_path = Path(args.log) if args.log else default_log_path(repo)
 
     # ---- ① 开工前检查工作区（本工具存在的首要理由）----
     dirty = porcelain(repo)
@@ -452,6 +481,12 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def append_log(path: Path, record: dict) -> None:
     """**只追加**一行 JSON。绝不改写已有内容——它是"这些变异真的跑过"的证据。"""
+    if path.parent.exists() and not path.parent.is_dir():
+        raise RuntimeError(
+            f"日志的父路径存在但不是目录：{path.parent}。"
+            "（提示：如果你手动指定了 --log 到 <repo>/.git/... —— 在 git worktree 里 "
+            "`.git` 是**文件**不是目录，请改用 git 目录或换个位置。）"
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -468,7 +503,7 @@ def tail(text: str, lines: int) -> str:
 
 def cmd_log(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
-    path = Path(args.log) if args.log else (repo / ".git" / "mutate-log.jsonl")
+    path = Path(args.log) if args.log else default_log_path(repo)
     if not path.is_file():
         print(f"（还没有日志：{path}）")
         return EXIT_OK

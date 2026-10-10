@@ -28,8 +28,10 @@
 
 **④ 怎么读那个日志**
 每次调用往 **`<git 目录>/mutate-log.jsonl`** **追加一行 JSON**（只追加、不改写：
-它是"这些变异真的跑过"的证据）。放在 `.git/` 里是为了**不弄脏工作区**——
-否则下一次调用会被它自己的工作区检查拒掉。读法：
+它是"这些变异真的跑过"的证据）。"git 目录"由 `git rev-parse --absolute-git-dir` 给出——
+**在 `git worktree` 里它是 `/主仓库/.git/worktrees/<名字>`，不是 `<仓库>/.git`**
+（worktree 里 `.git` 是**文件**）。这样每个 worktree 有自己的日志，且日志不弄脏工作区
+（否则下一次调用会被它自己的工作区检查拒掉）。读法：
 
 ```bash
 python3 tools/mutate.py log            # 打成表，并单独点出"存活"的那些（= 待补的缺口）
@@ -100,6 +102,8 @@ python3 tools/mutate.py run --name T-guard --file tools/mutate.py \
 | 还原时抹掉**未提交**的改动（4 次，含一次 511 行） | 开工前 `git status --porcelain` 非空 ⇒ 拒绝运行（退出 2，并列出改动） |
 | **过期 XML**：没重跑就读到上次结果，得出"声明数≠执行数"或"被捕获"的假结论 | 强制 `--rerun-tasks` **且**跑前删掉结果目录；输出里标注"本次结果非缓存" |
 | **编译失败被当成"被捕获"**：那一轮的红来自残留结果（t30 记录过） | 先编译；编译失败 ⇒ `invalid`（退出 3）、**不跑测试**、明写"不计入结果" |
+| **测试没跑起来的红被当成"被捕获"**（本工具自己在 t34 踩过：`unittest discover` 的默认 pattern 是 `test*.py`，文件名不匹配就发现 0 条并以非零码退出） | 识别 `Ran 0 tests` / `no tests found` / `NO-SOURCE` / `Test events were not received` ⇒ 判 `invalid`，"不计入结果" |
+| **在 git worktree 里写日志崩掉**（本工具自己在 t34 踩过：worktree 的 `.git` 是文件，拼 `<repo>/.git/...` 会 `FileExistsError`，而它发生在 finally 里 ⇒ 退出码变 1、日志一行没写） | 日志路径由 `git rev-parse --absolute-git-dir` 决定；并有专门的 worktree 用例 |
 | 还原"看起来做了"但工作区其实没干净 | 还原后**断言** `porcelain` 为空；不干净 ⇒ 退出 4 并指出哪些是未跟踪残留 |
 | "这次变异真的跑过吗"没有证据 | 日志只追加不改写（放在 `.git/` 里，不弄脏工作区） |
 
@@ -108,7 +112,7 @@ python3 tools/mutate.py run --name T-guard --file tools/mutate.py \
 ## 测试它自己
 
 ```bash
-python3 -m unittest discover -s tools/tests -v      # 16 例，秒级（文件名以 test_ 开头，默认 pattern 即可发现）
+python3 -m unittest discover -s tools/tests -v      # 19 例，秒级（文件名以 test_ 开头，默认 pattern 即可发现）
 ```
 
 ⚠️ **每条用例都在独立的临时 git 仓库里跑**（`git init` 到临时目录并提交），
