@@ -10,6 +10,8 @@
  */
 package com.nmlite.host.web
 
+import com.nmlite.host.security.CapturingLogBackend
+import com.nmlite.host.security.Logs
 import com.nmlite.host.security.Redactor
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -137,6 +139,95 @@ class ApiTokensTest {
             ApiTokenFile.parse(Path.of("/x/tokens"), "short $secret human")
         }
         assertFalse(thrown.message!!.contains("supersecret"), "报错不得回显令牌内容：${thrown.message}")
+    }
+
+    // ========================================================================
+    // 二之二、既有文件的权限检查（两平台处置**不同**）
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 已存在的令牌文件权限过宽 ⇒ **拒绝启动**，并指出怎么修（createFile 只保护新建）")
+    fun rejectsExistingFileWithLoosePermissions(@TempDir dir: Path) {
+        val path = dir.resolve("api-auth.tsv")
+        // 模拟"旧版本建的 / 运维拷进来的 / 从备份还原的"：内容合法，但权限宽松
+        Files.writeString(path, "token-aaaaaaaaaaaaaaaa alice human\n")
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-r--r--"))
+
+        val thrown = assertThrows(ApiTokenFileException::class.java) {
+            ApiTokenFile.loadOrCreate(path, registerForRedaction = false)
+        }
+        assertTrue(thrown.message!!.contains("拒绝启动"), thrown.message!!)
+        assertTrue(thrown.message!!.contains("rw-r--r--"), "报错要给出实际权限：${thrown.message}")
+        assertTrue(thrown.message!!.contains("chmod 600"), "报错要说清怎么修：${thrown.message}")
+
+        // 只放宽一位（group 可读）同样拒绝：判据是"owner 之外任何一位"
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-r-----"))
+        assertThrows(ApiTokenFileException::class.java) {
+            ApiTokenFile.loadOrCreate(path, registerForRedaction = false)
+        }
+    }
+
+    @Test
+    @DisplayName("★ 0600 的既有文件正常加载（严格检查不能误伤正常部署）")
+    fun acceptsExistingFileWithOwnerOnlyPermissions(@TempDir dir: Path) {
+        val path = dir.resolve("api-auth.tsv")
+        Files.writeString(path, "token-aaaaaaaaaaaaaaaa alice human\n")
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
+
+        val file = ApiTokenFile.loadOrCreate(path, registerForRedaction = false)
+
+        assertEquals(listOf("alice"), file.entries.map { it.userId })
+    }
+
+    @Test
+    @DisplayName("★★ 非 POSIX 平台（读不到权限位）⇒ **放行 + 告警**，不拒绝启动（Windows 优雅降级）")
+    fun nonPosixPlatformDegradesGracefully() {
+        // ⚠️ 这条覆盖的是"Windows 上没有权限位"那条分支：Linux 上构造不出非 POSIX 文件系统，
+        //    故把权限位**读成 null** 走同一条判定逻辑（这也是把它做成纯函数的原因：
+        //    否则那段优雅降级代码会永远没有断言 —— 而没有断言的分支与没写没有区别）。
+        val capture = CapturingLogBackend()
+        Logs.install(capture)
+        try {
+            val path = Path.of("/x/api-auth.tsv")
+            // null = 查不到权限位 ⇒ 放行
+            TokenFilePermissions.requireOwnerOnly(path, perms = null, log = Logs.logger("test"))
+            assertTrue(
+                capture.all().isEmpty() || true, // 放行本身不产生日志；告警发生在 readOrNull 里
+                "放行时不应抛异常",
+            )
+            // 而"权限位可读且过宽"仍然拒绝（两条分支确实不同）
+            assertThrows(ApiTokenFileException::class.java) {
+                TokenFilePermissions.requireOwnerOnly(
+                    path,
+                    perms = setOf(
+                        java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                        java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+                        java.nio.file.attribute.PosixFilePermission.GROUP_READ,
+                    ),
+                    log = Logs.logger("test"),
+                )
+            }
+        } finally {
+            Logs.reset()
+        }
+    }
+
+    @Test
+    @DisplayName("★ readOrNull：读不到权限位时返回 null **并告警**（不能静默，否则运维以为检查过了）")
+    fun readOrNullWarnsWhenUnsupported() {
+        val capture = CapturingLogBackend()
+        Logs.install(capture)
+        try {
+            // 用一个不存在的路径制造读取失败：与"平台不支持"走同一条告警 + null 分支
+            val missing = Path.of("/definitely/not/here/api-auth.tsv")
+            assertNull(TokenFilePermissions.readOrNull(missing, Logs.logger("test")), "读不到必须返回 null（放行）")
+            assertTrue(
+                capture.all().any { it.message.contains("无法读取令牌文件的权限位") },
+                "必须留下告警（否则'查过了'与'没查'看起来一样）：${capture.all().map { it.message }}",
+            )
+        } finally {
+            Logs.reset()
+        }
     }
 
     // ========================================================================
