@@ -160,6 +160,17 @@ class PluginLoader(
     /** 测试用：加载副本的私有目录（`plugins/.loaded-copies/`）。 */
     internal fun jarCacheDirForTest(): Path = jarCache.dir
 
+    /**
+     * 测试用：该插件类加载器**实际持有的 URL**。
+     *
+     * ⚠️ 这条才是"类加载器打开的是哪一份文件"的**直接证据**。
+     *    只断言记录里的 [PluginRecord.loadedJarPath] 是不够的——那只是一个字段，
+     *    实现完全可以一边把它填成副本、一边仍旧去开原件（那种实现本地全绿、
+     *    Windows 上照样炸）。变异验证会专门打这个洞（见 CopyLoadTest 注释）。
+     */
+    internal fun classLoaderUrlsForTest(id: String): List<String> =
+        records[id]?.classLoader?.urLs?.map { it.toString() } ?: emptyList()
+
     // ========================================================================
     // 发现与装载
     // ========================================================================
@@ -771,6 +782,14 @@ class PluginLoader(
         //    两种顺序都能过，故这条顺序只能靠注释与用例钉住，不能靠本地观察）。
         //    删不掉也不抛：那是"还有别人的句柄"的信号，记录由 GC 兜底，不该让卸载失败。
         if (rec.loadedJarPath != null) {
+            // ⚠️ 不变量：删副本之前类加载器**必须**已经关掉。
+            //    Windows 上只要还有句柄，delete 就会被 AccessDeniedException 挡住——
+            //    而 Linux 上两种顺序都能过。故这条顺序**在本地无法用行为观察验证**，
+            //    改成在代码里显式 check：把"能不能删"变成一个当场失败的不变量。
+            //    （删不掉时若静默继续，症状是私有目录缓慢堆积，没人会发现。）
+            check(rec.classLoader == null) {
+                "内部错误：删除加载副本之前必须先关闭类加载器（Windows 上句柄未关就删不掉）"
+            }
             jarCache.delete(rec.loadedJarPath)
             rec.loadedJarPath = null
         }

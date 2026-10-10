@@ -71,6 +71,18 @@ class CopyLoadTest : LoaderTestBase() {
             original.toFile().readBytes().toList(), copy.toFile().readBytes().toList(),
             "副本内容必须与原件逐字节一致（否则加载的是别的东西）",
         )
+        // ★★ 最关键的一条：**类加载器实际持有的 URL** 必须指向副本。
+        //    只断言记录字段 loadedJarPath 是不够的——实现可以一边把它填成副本、
+        //    一边仍旧去开原件（那种实现在 Linux 上全绿、Windows 上照样炸）。
+        //    变异验证专门打这个洞：把 loadLocked 改回 rec.jarPath，本断言必红。
+        val urls = h.loader.classLoaderUrlsForTest("copy-basic")
+        assertEquals(
+            listOf(copy.toUri().toURL().toString()), urls,
+            "★ 类加载器的 URL 必须指向副本（这是「打开的是哪一份文件」的直接证据）",
+        )
+        assertTrue(urls.none { it.endsWith("/${original.fileName}") },
+            "类加载器不得持有 plugins/ 里的原件 URL：$urls")
+
         // 原件仍在（我们只是复制，没有搬走）
         assertTrue(Files.exists(original), "复制成功后原件必须还在原位")
     }
