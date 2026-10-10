@@ -26,4 +26,8 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+    // 真实取数链路的测试替身：mock-device 是 MINA SSHD 的服务端，
+    // 让"三次 RPC → 解析 → 组装快照"能在**无真机**的情况下走完整条链路（§5.1）。
+    // ⚠️ 只用于测试：生产路径的快照来自真设备的 SSH 传输。
+    testImplementation(project(":mock-device"))
 }
