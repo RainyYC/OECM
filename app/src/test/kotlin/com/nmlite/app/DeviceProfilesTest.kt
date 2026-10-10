@@ -250,6 +250,73 @@ class DeviceProfilesTest {
         assertTrue(e.message!!.contains("凭据"), e.message!!)
     }
 
+    // ========================================================================
+    // 5. ★ §9.2 的第二道：豁免键的**值**校验（防"口令落进 storeKey"）
+    // ========================================================================
+    @Test
+    fun `正常的 storeKey 引用值通过`() {
+        val cfg = AppConfigLoader.load(
+            propertiesText = """
+                devices.PORT1.host=10.1.2.3
+                devices.PORT1.credential.storeKey=port1-ocs_a.b
+            """.trimIndent() + "\n",
+            baseDir = tempPath("v-ok"),
+        )
+        assertEquals(CredentialRef.Store("port1-ocs_a.b"), cfg.devices.single().credential)
+    }
+
+    @Test
+    fun `★ 形似口令的值被硬拒绝（§9_2 不能被键名豁免绕过）`() {
+        // ⚠️ 这条用例存在的理由：防线按键名判，而豁免只说了"这两个键名可以"。
+        //    若不校验值，口令可以正大光明地写进 credential.storeKey —— §9.2 被绕过而防线看起来还在。
+        val secretInStoreKey = "MyP@ssw0rd"
+        val e = assertThrows(ConfigException::class.java) {
+            AppConfigLoader.load(
+                propertiesText = """
+                    devices.PORT1.host=10.1.2.3
+                    devices.PORT1.credential.storeKey=$secretInStoreKey
+                """.trimIndent() + "\n",
+                baseDir = tempPath("v-bad"),
+            )
+        }
+        assertTrue(e.message!!.contains("credential.storeKey"), e.message!!)
+        assertTrue(e.message!!.contains("§9.2"), "要说清违反了哪条：${e.message}")
+        assertTrue(e.message!!.contains("环境变量"), "要给出正确做法：${e.message}")
+        // ★ 硬拒绝而不是警告：抛出异常即"起不来"，没有"警告后照旧生效"的中间态。
+        // ★ 且**不得回显该值**：它很可能就是口令本身，回显等于又漏一遍。
+        assertFalse(e.message!!.contains(secretInStoreKey), "报错不得回显可能是口令的值：${e.message}")
+    }
+
+    @Test
+    fun `env 形式允许 IPv6 地址（冒号不是口令特征，是设备地址的组成部分）`() {
+        // ⚠️ 这条是防止"为了安全而误杀功能"：IPv6 没有冒号就写不出来，
+        //    而 CredentialStore.envKey 明确把 ':' 映射成 '_'（说明该约定本就预期冒号）。
+        val cfg = AppConfigLoader.load(
+            propertiesText = """
+                devices.PORT1.host=10.1.2.3
+                devices.PORT1.credential.env=fe80::1
+            """.trimIndent() + "\n",
+            baseDir = tempPath("v-v6"),
+        )
+        assertEquals(CredentialRef.Env("fe80::1"), cfg.devices.single().credential)
+    }
+
+    @Test
+    fun `storeKey 里的空格或路径形状也被拒（引用标识符不接受它们）`() {
+        // ⚠️ 第三个刻意不用带反斜杠的值：`\x` 会被 Properties.load 当成未知转义**静默吃掉**
+        //    （这正是 Path.asPropsValue 存在的原因）→ 值变成 `keyx` 反而合法，测不到想测的东西。
+        listOf("my key", "../etc/passwd", "key:colon").forEach { bad ->
+            val e = assertThrows(ConfigException::class.java) {
+                AppConfigLoader.load(
+                    propertiesText = "devices.P1.host=10.1.2.3\ndevices.P1.credential.storeKey=$bad\n",
+                    baseDir = tempPath("v-bad2"),
+                )
+            }
+            assertTrue(e.message!!.contains("credential.storeKey"), "值 '$bad'：${e.message}")
+            assertFalse(e.message!!.contains(bad), "不得回显该值：${e.message}")
+        }
+    }
+
     @Test
     fun `判据配置路径可从配置读到（没有它 check run 拒绝执行）`() {
         val checks = tempPath("checks.yaml")
