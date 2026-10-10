@@ -24,6 +24,7 @@
  */
 package com.nmlite.app
 
+import com.nmlite.host.device.DeviceProfile
 import com.nmlite.host.whitelist.DeviceWhitelist
 import com.nmlite.session.SessionConfig
 import com.nmlite.session.SessionConfigLoader
@@ -126,6 +127,13 @@ data class AppConfig(
     val demo: DemoConfig,
     /** 真机路径的对端主机密钥信任锚（null = **未配置**，见 [hostKeyPolicyOrNull]）。 */
     val hostKey: HostKeyConfig,
+    /**
+     * 设备档案（`devices.<id>.*`，R13 定稿的布局）。空 = 没有任何纳管设备。
+     * ⚠️ 凭据只有**引用**，口令本体不在这里（§9.2）。
+     */
+    val devices: List<DeviceProfile> = emptyList(),
+    /** §14 判据配置路径（null = 未配置 ⇒ `check run` 拒绝执行）。 */
+    val checksConfigPath: Path? = null,
     val source: String,
 ) {
     /**
@@ -165,6 +173,12 @@ object ConfigKeys {
     const val HOSTKEY_KNOWN_HOSTS = "nmlite.device.hostKey.knownHosts"
     const val HOSTKEY_FINGERPRINTS = "nmlite.device.hostKey.fingerprints"
     const val HOSTKEY_TOFU = "nmlite.device.hostKey.tofu"
+    /** §14 判据配置（YAML）的路径。**没有它就没法跑巡检**：判据只能来自配置。 */
+    const val CHECKS_CONFIG = "nmlite.checks.config"
+
+    /** 设备档案前缀：`devices.<设备id>.<字段>`（**复数**：`device.` 已被 hostKey 占用）。 */
+    const val DEVICE_PREFIX = "devices."
+
     const val DEMO_PORT = "nmlite.demo.port"
     const val DEMO_USERNAME = "nmlite.demo.username"
     const val DEMO_SAMPLES_DIR = "nmlite.demo.samplesDir"
@@ -191,6 +205,7 @@ object ConfigKeys {
         HOSTKEY_KNOWN_HOSTS to "NMLITE_HOSTKEY_KNOWN_HOSTS",
         HOSTKEY_FINGERPRINTS to "NMLITE_HOSTKEY_FINGERPRINTS",
         HOSTKEY_TOFU to "NMLITE_HOSTKEY_TOFU",
+        CHECKS_CONFIG to "NMLITE_CHECKS_CONFIG",
         DEMO_PORT to "NMLITE_DEMO_PORT",
         DEMO_USERNAME to "NMLITE_DEMO_USERNAME",
         DEMO_SAMPLES_DIR to "NMLITE_DEMO_SAMPLES_DIR",
@@ -207,6 +222,22 @@ object AppConfigLoader {
     /** 凭据键的识别（§9.2）。刻意宽松：宁可误拒一个键，也不能漏放一个口令。 */
     private val CREDENTIAL_KEY = Regex(
         "(?i)(password|passwd|pwd|secret|token|credential|private[-_.]?key|api[-_.]?key)",
+    )
+
+    /**
+     * 豁免：设备档案里**凭据引用**的两个键（R13 定稿的布局，见 [DeviceProfiles]）。
+     *
+     * ⚠️⚠️ 【为什么必须开这个口子】
+     *    R13 定稿的键是 `devices.<id>.credential.storeKey` / `devices.<id>.credential.env`
+     *    —— 它们**含 "credential" 字样**，会被上面那条正则整份拒绝，
+     *    于是"按定稿布局写的配置"根本加载不了。这是两条规则打架，不是谁写错了。
+     *
+     * ⚠️ 口子开得**尽可能窄**：只认这两个精确形状，且它们的值是**引用**
+     *    （凭据库的键名 / 环境变量的 host 段），不是口令。
+     *    `devices.X.credential.password=...` 这类写法仍然被拒（正则照旧命中）。
+     */
+    private val CREDENTIAL_REFERENCE_KEY = Regex(
+        "^devices\\.[^.\\s]+\\.credential\\.(storeKey|env)$",
     )
 
     /**
@@ -279,7 +310,8 @@ object AppConfigLoader {
         }
 
         // ---- §9.2：凭据不得出现在配置文件里 ----
-        val offenders = props.keys.map { it.toString() }.filter { CREDENTIAL_KEY.containsMatchIn(it) }
+        val offenders = props.keys.map { it.toString() }
+            .filter { CREDENTIAL_KEY.containsMatchIn(it) && !CREDENTIAL_REFERENCE_KEY.matches(it) }
         if (offenders.isNotEmpty()) {
             throw ConfigException(
                 "配置文件里出现凭据类键：$offenders —— §9.2 要求「凭据不落文档、不落配置文件」。" +
@@ -344,6 +376,10 @@ object AppConfigLoader {
             )
         }
 
+        // 设备档案解析要看到**全部**键（devices.* 与全局 hostKey 都要），
+        // 故在这里摊平成 Map：`Properties` 的默认值层也已合并进来（stringPropertyNames 的语义）。
+        val allProps: Map<String, String> = props.stringPropertyNames().associateWith { props.getProperty(it) }
+
         val admission = AdmissionConfig(
             segments = csvOf(raw(ConfigKeys.ADMISSION_SEGMENTS)),
             vendors = vendorsOf(props),
@@ -366,6 +402,11 @@ object AppConfigLoader {
             admission = admission,
             demo = demo,
             hostKey = hostKey,
+            // 设备档案（R13 的 devices.* 布局）。逐台信任锚优先于全局 hostKey；
+            // 两者都没有时档案里 hostKey=null ⇒ 建连被拒（fail-closed，见 DeviceProfiles）。
+            devices = DeviceProfiles.parse(allProps, hostKey),
+            checksConfigPath = raw(ConfigKeys.CHECKS_CONFIG)?.trim()?.takeIf { it.isNotEmpty() }
+                ?.let { Path.of(it) },
             source = sources.distinct().joinToString(" + "),
         )
     }

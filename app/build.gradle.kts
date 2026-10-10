@@ -21,6 +21,9 @@ dependencies {
     implementation(project(":session"))
     implementation(project(":southbound"))
     implementation(project(":southbound-model"))
+    // check run：检查引擎（装配层按 §2 建 12 项计划并跑巡检）
+    // ⚠️ 只为在装配层建计划与调 inspect()；判据/阈值一律来自 §14 配置，不写在这里。
+    implementation(project(":engine"))
     // 演示模式：无设备时在进程内起一个 mock 设备，跑真实传输层
     implementation(project(":mock-device"))
     implementation(libs.kotlinx.coroutines.core)
@@ -40,6 +43,35 @@ dependencies {
 
 application {
     mainClass.set("com.nmlite.app.MainKt")
+}
+
+// ============================================================================
+// ★ 测试期：把 plugin-checkitem 的 jar 路径交给测试
+// ============================================================================
+// 为什么需要它：`check run` 的验收要求"有插件提供的检查项要用**真实例**"
+//   ——即真的经过 loader 装载、ServiceLoader 发现、拿到 CheckItem。
+//   若测试自己 new 一个 CheckItem 就算过，那测的是"我写的装配代码"，
+//   而不是"插件真的能被发现并跑起来"。
+//
+// ⚠️ 用**系统属性**下发绝对路径，而不是让测试向上找目录：
+//    Gradle 执行测试时的工作目录是模块目录（app/），向上查找可能撞到仓库之外
+//    的同名文件，从而静默校验了错误的对象（同 southbound 的 specDoc 做法）。
+// ⚠️ 依赖 jar 任务：没有这条，首次跑测试时 jar 不存在 →
+//    测试只能"跳过"，而跳过会让"插件真被装载"这条证据消失。
+// ============================================================================
+// ⚠️ 用**任务路径字符串** dependsOn，而不是 `project(":plugin-checkitem").tasks.named("jar")`：
+//    后者在配置期就要拿到另一个项目的任务模型，而此刻它可能还没被配置（实测炸过：
+//    "Task with name 'jar' not found in project ':plugin-checkitem'"）。
+//    路径字符串在**执行期**解析，跨项目配置顺序不再是问题。
+// ⚠️ 同样地，jar 路径不通过另一个项目的模型拿，而是按约定的相对路径拼：
+//    models 之间的交叉引用越少，构建脚本越不容易在某个顺序下炸。
+tasks.withType<Test>().configureEach {
+    dependsOn(":plugin-checkitem:jar")
+    val jar = rootProject.layout.projectDirectory
+        .file("plugin-checkitem/build/libs/nmlite-plugin-checkitem-0.1.0-P1.jar")
+    doFirst {
+        systemProperty("nmlite.checkitem.jar", jar.asFile.absolutePath)
+    }
 }
 
 // ============================================================================

@@ -41,6 +41,15 @@ sealed interface Command {
      */
     data class PluginsReload(val id: String, val jar: Path? = null) : Command
 
+    /**
+     * `check run <设备id>` —— 真机路径的巡检：档案 → 准入 → 三次全量取数 → 跑 §2 的 12 项 → 报告。
+     *
+     * @param deviceId 设备档案里的 id（`devices.<id>.*`）
+     * @param mockDevice 演示用：进程内起 mock 设备并把档案地址指过去。
+     *        ⚠️ 仅开发/验收；它会同时把信任锚换成显式逃生口（mock 的主机密钥每次都变）。
+     */
+    data class CheckRun(val deviceId: String, val mockDevice: Boolean = false) : Command
+
     /** `demo` —— 无设备端到端：进程内起 mock 设备，用真实传输层跑到报告。 */
     data object Demo : Command
 
@@ -86,6 +95,8 @@ object Cli {
           plugins install <jar>     装载一个插件 jar
           plugins unload <id>       卸载插件（onStop → 回收受管资源 → onUnload → 关 ClassLoader）
           plugins reload <id> [jar] 重载插件；不给 jar 则重读原路径
+          check run <设备id> [--mock]  对一台纳管设备跑 §2 的 12 项巡检并打印报告
+                                    （--mock = 进程内 mock 设备，仅开发/验收）
           demo                      无设备端到端：进程内 mock 设备 + 真实传输层 → 报告
           config show               打印生效配置（凭据永不打印，§9.2）
           help                      本用法
@@ -97,6 +108,9 @@ object Cli {
           3  demo 的依赖未落地（mock-device / 传输层仍是 TODO 体时的兜底）
           4  插件操作被拒：Blocked（有活着的依赖方，先去卸它）或 Rejected（坏 jar / id 冲突，需人工修）
               ⇒ 4 与 2 的区别是「该改系统状态」还是「该改命令行」
+          5  设备被拒接入（档案/§9.7 白名单/信任锚/凭据）—— **不是**设备有问题，是配置或授权问题
+          6  巡检跑完了，但报告里有 FAIL 结论（业务问题）
+          7  取不到快照 ⇒ **无法产出结论**（如交叉数据不可用；与"全绿"和"有 FAIL"都不同）
 
         全局选项：
           --config=<文件>           配置文件路径（键值形式，见 app/src/README.md）
@@ -156,6 +170,7 @@ object Cli {
                 Command.Serve(wait)
             }
             "plugins" -> parsePlugins(rest.drop(1)) ?: return Invocation.Invalid(pluginsUsageError(rest.drop(1)))
+            "check" -> parseCheck(rest.drop(1)) ?: return Invocation.Invalid(checkUsageError(rest.drop(1)))
             "demo" -> {
                 val extra = rest.drop(1)
                 if (extra.isNotEmpty()) return Invocation.Invalid("demo 不接受参数：$extra")
@@ -189,7 +204,27 @@ object Cli {
         else -> null
     }
 
+    /** `check` 的子命令解析。 */
+    private fun parseCheck(args: List<String>): Command? {
+        if (args.firstOrNull() != "run") return null
+        val rest = args.drop(1)
+        val mock = rest.any { it == "--mock" }
+        val ids = rest.filterNot { it.startsWith("--") }
+        // ⚠️ 只认 `--mock`：未知的 `--xxx` 会让 ids 变多而被下面的 size 判定拒掉，
+        //    但那时的提示是"参数个数不对"——故这里显式给出更准的提示。
+        val unknownFlag = rest.firstOrNull { it.startsWith("--") && it != "--mock" }
+        if (unknownFlag != null) return null
+        return if (ids.size == 1 && ids[0].isNotBlank()) Command.CheckRun(ids[0], mock) else null
+    }
+
     /** 参数不合法时给出**具体**的提示，而不是笼统一句"用法错误"。 */
+    private fun checkUsageError(args: List<String>): String = when {
+        args.isEmpty() -> "check 需要子命令：check run <设备id> [--mock]"
+        args.first() != "run" -> "check 只支持子命令 run（原样收到：${args.first()}）"
+        else -> "check run 需要一个设备 id（档案里的 id），可选 --mock；" +
+            "原样收到：${args.drop(1)}"
+    }
+
     private fun pluginsUsageError(args: List<String>): String = when (args.firstOrNull()) {
         null -> "plugins 需要子命令：list / install <jar> / unload <id> / reload <id> [<jar>]"
         "list" -> "plugins list 不接受多余参数：${args.drop(1)}"
