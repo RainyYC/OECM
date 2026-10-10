@@ -90,6 +90,15 @@ class PluginLoader(
     /** jar 路径 → 插件 id。WatchService 处理"修改/删除"时需要它反查。 */
     private val jarToId = ConcurrentHashMap<Path, String>()
 
+    /**
+     * 加载副本的私有目录（`plugins/.loaded-copies/`）。
+     *
+     * ⚠️ 它必须在 `plugins/` **里面**（运维搬走 plugins/ 即带走全部状态），
+     *    同时**不会**被 watcher 当成插件：WatchService 非递归，且发现逻辑只扫顶层 `.jar`。
+     *    详见 [PluginJarCache] 的文件头。
+     */
+    private val jarCache: PluginJarCache = PluginJarCache.forPluginsDir(pluginsDir)
+
     /** 生命周期回调轨迹（测试断言顺序用；生产上可作为诊断信息）。 */
     private val lifecycleLog = CopyOnWriteArrayList<LifecycleCall>()
 
@@ -140,6 +149,17 @@ class PluginLoader(
      */
     internal fun pluginInstanceForTest(id: String): Plugin? = records[id]?.instance
 
+    /**
+     * 测试用：该插件**实际被类加载器打开**的副本路径（null = 当前没有副本）。
+     *
+     * ⚠️ 存在的理由：Windows 上的"文件被占用"在 Linux 上**测不出来**，所以断言必须落在
+     *    **机理**上——"加载的是副本而不是原件"。没有这个访问器就只能靠反射去掏记录。
+     */
+    internal fun loadedCopyPathForTest(id: String): Path? = records[id]?.loadedJarPath
+
+    /** 测试用：加载副本的私有目录（`plugins/.loaded-copies/`）。 */
+    internal fun jarCacheDirForTest(): Path = jarCache.dir
+
     // ========================================================================
     // 发现与装载
     // ========================================================================
@@ -152,6 +172,12 @@ class PluginLoader(
      */
     fun discoverAndStart(): List<String> {
         synchronized(lock) {
+            // ★ 先清扫孤儿副本（上次崩溃留下的、以及不再被任何在册记录引用的）。
+            //    放在扫描**之前**：此刻在册记录的集合就是"还要用哪些副本"的真相。
+            //    ⚠️ 判据必须是"在册记录引用了它"，不能是"文件比某个时间新"——
+            //       后者会在运维重启/时钟回拨期间误删正在使用的副本。
+            jarCache.sweepOrphans(records.values.mapNotNull { it.loadedJarPath }.toSet())
+
             val jars = listJars()
             jars.forEach { installLocked(it) }
             return reconcileLocked()
@@ -232,7 +258,28 @@ class PluginLoader(
                     )
                 }
 
-                val rec = PluginRecord(id = id, jarPath = jarPath, descriptor = probe.descriptor)
+                // ---- ★ 加载副本：先把原件复制到私有目录 ----
+                // ⚠️ 这一步是本模块在 Windows 上能否工作的分水岭：类加载器必须打开
+                //    **副本**，`plugins/` 里的原件**从不被持有**，否则 Windows 会拒绝
+                //    删除/覆盖运行中的 jar（Java 的 JarFile 不带 FILE_SHARE_DELETE），
+                //    于是"运维丢个新 jar 即完成升级"这条硬需求在 Windows 上不成立。
+                //    详见 PluginJarCache 的文件头。
+                val loadedCopy = try {
+                    jarCache.copyOf(jarPath, id)
+                } catch (e: Exception) {
+                    // 复制失败 = 装不上；**不**回退去直接开原件（那会把缺陷重新引进来）。
+                    return recordDisabled(
+                        id, jarPath,
+                        "无法创建加载副本（原件未被改动）：${e.javaClass.simpleName}: ${e.message}",
+                    )
+                }
+
+                val rec = PluginRecord(
+                    id = id,
+                    jarPath = jarPath,
+                    loadedJarPath = loadedCopy,
+                    descriptor = probe.descriptor,
+                )
                 rec.state = PluginState.DISCOVERED
                 records[id] = rec
                 jarToId[jarPath] = id
@@ -402,8 +449,16 @@ class PluginLoader(
      * @return null 表示成功；非 null 表示已置 DISABLED（调用方直接返回）。
      */
     private fun loadLocked(rec: PluginRecord): String? {
+        // ⚠️ 只开**副本**。拿不到副本就明确停用，**不回退**去开 plugins/ 里的原件：
+        //    回退会静默地把"Windows 上无法替换运行中 jar"的缺陷重新引进来，
+        //    而那种失败在本机（Linux）永远看不见。
+        val jarForLoading = rec.loadedJarPath
+        if (jarForLoading == null) {
+            setDisabledLocked(rec, "内部错误：缺少加载副本（不从 plugins/ 直接加载原件）")
+            return "no-copy"
+        }
         val cl = try {
-            PluginArtifacts.openClassLoader(rec.jarPath)
+            PluginArtifacts.openClassLoader(jarForLoading)
         } catch (e: Exception) {
             setDisabledLocked(rec, "无法建立类加载器：${e.javaClass.name}: ${e.message}")
             return "classloader"
@@ -709,6 +764,16 @@ class PluginLoader(
 
         // ---- 关 ClassLoader（最后一步）----
         rec.closeClassLoaderUnlessBlocked()
+
+        // ---- ★ 然后才删加载副本 ----
+        // ⚠️ 顺序不能反：Windows 上只要还有句柄没关，删副本就会被 AccessDeniedException
+        //    挡住。先关 CL 再删，是本改动能在 Windows 上成立的**前提**（在 Linux 上
+        //    两种顺序都能过，故这条顺序只能靠注释与用例钉住，不能靠本地观察）。
+        //    删不掉也不抛：那是"还有别人的句柄"的信号，记录由 GC 兜底，不该让卸载失败。
+        if (rec.loadedJarPath != null) {
+            jarCache.delete(rec.loadedJarPath)
+            rec.loadedJarPath = null
+        }
         markCall(rec.id, "CLOSED")
     }
 
@@ -908,6 +973,9 @@ class PluginLoader(
             }
             resourceTable.releaseEverything()
             registry.snapshot().forEach { registry.release(it.pluginId) }
+            // 兜底清扫：正常路径上每个插件的清理都已删掉自己的副本，
+            // 这里把异常路径漏删的残留一并清掉（关闭后不留任何东西）。
+            jarCache.sweepOrphans(emptySet())
         }
     }
 }
