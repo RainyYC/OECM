@@ -1,0 +1,399 @@
+/*
+ * NMLite — host
+ * API 令牌模型（§9.8 鉴权 / R17「责任主体 + 执行来源」）
+ *
+ * ============================================================================
+ * 【本笔最需要想清楚的一件事：**执行来源必须由服务端判定**】
+ *
+ * 需求：审计要记「谁（责任主体）+ 来源（人 / Agent）」。
+ * 而"来源"如果只是请求里的一个字段（如 `X-NMLite-Source: human`），
+ * 那么**客户端可以随便声称** —— 一个 Agent 自称"人"，审计就再也回答不了
+ * "这次改动是人做的还是 Agent 做的"。本系统的写路径**真的会掉业务**，
+ * 所以"来源不可伪称"不是洁癖。
+ *
+ * 故本设计把来源**绑在令牌上**（[ApiTokenEntry.source]），即：
+ *
+ *     令牌 ──(服务端映射)──▶ (userId, source)
+ *     客户端只能出示/不出示令牌；它对 `source` **没有任何输入渠道**
+ *
+ * 服务端判定的直接后果：**同一台机器、同一个 Agent、同一个请求头，
+ * 换一个令牌就会得到不同的来源** —— 这一条被测试显式钉住
+ * （见 `HttpApiServerTest` 的"客户端声称的 source 头被忽略"用例）。
+ *
+ * ============================================================================
+ * 【令牌从哪来（选择与理由）】
+ *
+ * 由 NMLite **首次启动生成**，落在自有文件里（权限 **0600**），运维把它填进 DSH 插件配置。
+ * 与另外两个候选的对比：
+ *
+ *   · "只从环境变量读" —— 环境变量会进 `/proc/<pid>/environ`（同机可读）、
+ *     进 systemd unit、进容器 inspect；换机器还得重新分发。而本系统**已经**有
+ *     "凭据走环境变量"的约定（§9.2 的 CredentialStore），那是设备口令；
+ *     API 令牌是**本机对端**要用的，落文件更自然。
+ *   · "配置文件里写明文" —— 会被 §9.2 的凭据键守卫直接拒掉（键名含 token/secret 即拒），
+ *     而且配置会进 git / 备份 / 镜像快照。**故意不做**。
+ *
+ * 生成的是**两条**令牌而不是一条：人和 Agent **各持一条**。
+ * 这不是为了"多用户"，而是为了让"来源"可判定（见上）——
+ * 单一令牌必然要退回到"客户端声明来源"，那正是本设计要避免的。
+ *
+ * ⚠️ 首次生成时**只打印文件路径，不打印令牌**：令牌在 0600 文件里，
+ *    运维从文件里取；进程的任何日志/审计都不回显它（§9.2 的既有立场）。
+ *    同时把令牌登记进 [Redactor]：即便将来有人不小心把它拼进日志，
+ *    也会被按值抹成 `***`（**第二道**防线；第一道是根本不记）。
+ *
+ * ============================================================================
+ * 【将来要区分更多来源（如 CI、定时任务经 HTTP 触发）怎么扩展】
+ *
+ *   1. [CallerSource] 加一个常量（**一处**改动，"wire" 字符串即审计里的取值）；
+ *   2. 令牌文件里加一行 `<令牌> <用户 id> <新来源>`；
+ *   3. 审计侧**不需要改动** —— `source` 是 detail 里的一个值，
+ *      主体仍然是 `Subject.User(userId)`（R17 的裁定：**不硬扩第四类 principal**）。
+ *   唯一会被"重新审视"的地方是：若新来源需要**不同的权限**（而不是不同的记录），
+ *   那说明需要的是**能力模型**（scope），届时应加一个"令牌 → 能力集合"的字段，
+ *   而不是继续往 [CallerSource] 里堆常量 —— 本文件把这条边界写在注释里，
+ *   免得后人用"再加一个来源"去解决权限问题。
+ * ============================================================================
+ */
+package com.nmlite.host.web
+
+import com.nmlite.host.security.Log
+import com.nmlite.host.security.Logs
+import com.nmlite.host.security.Redactor
+import com.nmlite.host.security.Secret
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+
+/**
+ * 执行来源（人 / Agent）。
+ *
+ * ⚠️ 取值是**服务端从令牌推出来的**，不是客户端给的（见文件头）。
+ */
+enum class CallerSource(val wire: String) {
+    /** 人类操作者（经 UI/命令行后的 API 调用）。 */
+    HUMAN("human"),
+
+    /** 自动化 Agent（如 DSH 插件）。 */
+    AGENT("agent"),
+    ;
+
+    companion object {
+        /** 解析 wire 取值；无法识别返回 null（**不兜底**：来源不可猜）。 */
+        fun fromWire(text: String): CallerSource? =
+            entries.firstOrNull { it.wire.equals(text.trim(), ignoreCase = true) }
+    }
+}
+
+/** 鉴权通过后的调用方：**服务端判定**的身份与来源。 */
+data class AuthenticatedCaller(val userId: String, val source: CallerSource) {
+    init {
+        require(userId.isNotBlank()) { "调用方 userId 不得为空（§9.1 的 who 不可匿名）" }
+    }
+
+    /** 审计主体：来源不改变"谁"的三分类（R17：不硬扩第四类 principal）。 */
+    val subjectId: String get() = "user:$userId"
+}
+
+/** 令牌文件不可用（格式错、权限错……）——**启动期失败**，不降级。 */
+class ApiTokenFileException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/** 一条令牌：明文只用于比对与登记脱敏，不对外暴露。 */
+class ApiTokenEntry(
+    val token: Secret,
+    val userId: String,
+    val source: CallerSource,
+)
+
+/**
+ * 令牌文件（0600）：一行一条 `令牌 <用户 id> <来源>`。
+ *
+ * 用**行式文本**而不是 JSON/YAML：本项目不引 JSON 库，而令牌文件是**运维要手改**的
+ * （比如把自己的令牌换掉、加一条 CI 令牌），行式格式的失败面最小——
+ * 少一个引号、多一个逗号都不会让整份文件解析失败。
+ */
+class ApiTokenFile private constructor(
+    val path: Path,
+    val entries: List<ApiTokenEntry>,
+) {
+    /** 供 [HttpApiServer] 使用的校验器（预计算摘要，请求路径上不再做散列以外的工作）。 */
+    fun verifier(): ApiTokenVerifier = ApiTokenVerifier(entries)
+
+    companion object {
+        /** 文件头（同时是格式说明：运维打开文件就知道怎么改）。 */
+        val HEADER: String = listOf(
+            "# NMLite API 令牌（§9.8）—— 本文件权限必须是 0600，不得进 git / 备份 / 镜像",
+            "# 每行：<令牌> <用户 id> <来源 human|agent>",
+            "# ⚠️ 来源由令牌决定（服务端判定），客户端无法伪称；人、Agent 请各用一条。",
+            "# ⚠️ 本进程不在日志/审计里回显令牌；改完本文件需重启进程生效。",
+        ).joinToString("\n")
+
+        /** 默认两条令牌的身份：人与 Agent **各一条**（来源可判定，见文件头）。 */
+        const val DEFAULT_HUMAN_USER: String = "operator"
+        const val DEFAULT_AGENT_USER: String = "dsh-agent"
+
+        /** 令牌字节数（32 字节 → base64url 43 字符）。低于此长度的**自定义**令牌会被拒绝。 */
+        const val TOKEN_BYTES: Int = 32
+
+        /** 自定义令牌的最小长度（见 [parse] 的理由）。 */
+        const val MIN_TOKEN_LENGTH: Int = 16
+
+        /**
+         * 读取；不存在则**生成**（两条令牌：人 / Agent）并写入 0600。
+         *
+         * ⚠️ 只打印**路径**，不打印令牌（见文件头）。
+         */
+        fun loadOrCreate(
+            path: Path,
+            log: Log = Logs.logger("host.web.tokens"),
+            random: SecureRandom = SecureRandom(),
+            /** 生成的令牌要不要登记进脱敏器（测试里可关，避免污染全局注册表）。 */
+            registerForRedaction: Boolean = true,
+        ): ApiTokenFile {
+            if (Files.exists(path)) {
+                val text = try {
+                    Files.readString(path, StandardCharsets.UTF_8)
+                } catch (e: Exception) {
+                    throw ApiTokenFileException("读取令牌文件失败：$path —— ${e.message}", e)
+                }
+                val entries = parse(path, text).also { register(it, registerForRedaction) }
+                checkPermissions(path, log)
+                return ApiTokenFile(path, entries)
+            }
+
+            val generated = listOf(
+                entryOf(newToken(random), DEFAULT_HUMAN_USER, CallerSource.HUMAN),
+                entryOf(newToken(random), DEFAULT_AGENT_USER, CallerSource.AGENT),
+            )
+            writeNew(path, generated)
+            register(generated, registerForRedaction)
+            log.info(
+                "首次启动：已生成 API 令牌文件 $path（权限 0600，含两条：人 / Agent）。" +
+                    "请自行读取并把令牌填进调用方（如 DSH 插件）配置。" +
+                    "⚠️ 令牌不会出现在日志里——这是刻意的（§9.2）。",
+            )
+            return ApiTokenFile(path, generated)
+        }
+
+        /**
+         * 解析令牌文件内容。
+         *
+         * 拒绝以下形态（**fail-closed**：宁可启动失败，也不要"少了一条令牌"却毫无察觉）：
+         *   · 非空行缺字段 / 字段为空；来源不是 human|agent；用户 id 含空白；
+         *   · 令牌重复（两条一样的令牌会让"来源"重新变得不可判定）；
+         *   · 令牌过短（[MIN_TOKEN_LENGTH] 以下：短令牌可暴力枚举，
+         *     而它的后果不是"读不到数据"，是**别人能冒充人**）。
+         */
+        fun parse(path: Path, text: String): List<ApiTokenEntry> {
+            val entries = ArrayList<ApiTokenEntry>()
+            text.lineSequence().forEachIndexed { i, raw ->
+                val line = raw.trim()
+                if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
+                val parts = line.split(Regex("\\s+"))
+                if (parts.size != 3) {
+                    throw ApiTokenFileException(
+                        "令牌文件 $path 第 ${i + 1} 行格式错：需要 `<令牌> <用户 id> <来源>`，" +
+                            "实际 ${parts.size} 个字段。⚠️ 行内容不回显（可能含令牌）。",
+                    )
+                }
+                val (token, userId, sourceWire) = parts
+                if (token.length < MIN_TOKEN_LENGTH) {
+                    throw ApiTokenFileException(
+                        "令牌文件 $path 第 ${i + 1} 行的令牌过短（< $MIN_TOKEN_LENGTH 字符）：" +
+                            "短令牌可被爆破，后果是**别人能冒充人**（来源与主体都会失真）。",
+                    )
+                }
+                val source = CallerSource.fromWire(sourceWire)
+                    ?: throw ApiTokenFileException(
+                        "令牌文件 $path 第 ${i + 1} 行的来源无法识别：只支持 " +
+                            CallerSource.entries.joinToString("/") { it.wire } + "（来源不可猜、不兜底）。",
+                    )
+                entries += entryOf(token, userId, source)
+            }
+            if (entries.isEmpty()) {
+                throw ApiTokenFileException("令牌文件 $path 里没有任何有效令牌（只有注释/空行）——API 会全部 401。")
+            }
+            val duplicated = entries.map { String(it.token.revealForSessionUse()) }
+                .groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+            if (duplicated.isNotEmpty()) {
+                throw ApiTokenFileException(
+                    "令牌文件 $path 里有重复令牌（${duplicated.size} 条）：重复会让'来源'重新不可判定" +
+                        "（同一令牌映射到两个身份）。",
+                )
+            }
+            return entries
+        }
+
+        /** 生成一条随机令牌（base64url，无填充）。 */
+        fun newToken(random: SecureRandom = SecureRandom()): String {
+            val bytes = ByteArray(TOKEN_BYTES)
+            random.nextBytes(bytes)
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        }
+
+        private fun entryOf(token: String, userId: String, source: CallerSource): ApiTokenEntry {
+            val trimmedUser = userId.trim()
+            if (trimmedUser.isEmpty() || trimmedUser.any { it.isWhitespace() }) {
+                throw ApiTokenFileException("用户 id 不得为空或含空白：'$userId'（它进审计主体，必须可检索）")
+            }
+            return ApiTokenEntry(Secret.of(token), trimmedUser, source)
+        }
+
+        private fun writeNew(path: Path, entries: List<ApiTokenEntry>) {
+            try {
+                path.toAbsolutePath().parent?.let { Files.createDirectories(it) }
+                val body = buildString {
+                    append(HEADER).append('\n')
+                    // ⚠️ 先以 0600 **创建**，再写入内容：若先按默认权限创建再 chmod，
+                    //    中间那一瞬令牌是可被同机其他用户读到的（TOCTOU）。
+                    entries.forEach { e ->
+                        append(String(e.token.revealForSessionUse()))
+                            .append(' ').append(e.userId)
+                            .append(' ').append(e.source.wire)
+                            .append('\n')
+                    }
+                }
+                // ⚠️ 用 createFile(attrs) 而不是 writeString(..., attrs)：
+                //    `Files.writeString` **没有**带 FileAttribute 的重载，而
+                //    "先按默认权限创建、再 chmod"中间那一瞬令牌是可读的。
+                Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                Files.writeString(path, body, StandardCharsets.UTF_8, StandardOpenOption.WRITE)
+            } catch (e: java.nio.file.FileAlreadyExistsException) {
+                throw ApiTokenFileException(
+                    "令牌文件 $path 刚被另一个进程创建：请重启，避免两个进程各持一套令牌。",
+                    e,
+                )
+            } catch (e: Exception) {
+                throw ApiTokenFileException(
+                    "写入令牌文件失败：$path —— ${e.message}（若文件系统不支持 POSIX 权限，请显式配置一个支持的路径）",
+                    e,
+                )
+            }
+            // 双保险：某些文件系统/挂载点会忽略创建属性，故再显式设置一次并**核对**。
+            try {
+                Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
+            } catch (e: UnsupportedOperationException) {
+                // 非 POSIX 文件系统：无法用 0600 表达。⚠️ 此时**不静默**，WARN 说清后果。
+                Logs.logger("host.web.tokens").warn(
+                    "令牌文件所在的文件系统不支持 POSIX 权限（$path）：无法强制 0600。" +
+                        "请把它放到权限受限的目录，或改用支持 POSIX 权限的路径。",
+                )
+            }
+        }
+
+        /**
+         * 核对既有文件的权限：**过宽就 WARN**（不改文件，也不拒绝启动）。
+         *
+         * 为什么是 WARN 而不是硬失败：路径可能是运维挂载的网络盘（权限语义不同），
+         * 硬失败会让"本来能用"的部署起不来；但"同机其他用户能读到令牌"这件事
+         * **必须被告知**——这正是 `chmod` 之后最容易被忘掉的一步。
+         */
+        private fun checkPermissions(path: Path, log: Log) {
+            try {
+                val perms = Files.getPosixFilePermissions(path)
+                val tooOpen = perms.any {
+                    it != java.nio.file.attribute.PosixFilePermission.OWNER_READ &&
+                        it != java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
+                }
+                if (tooOpen) {
+                    log.warn(
+                        "⚠️ 令牌文件权限过宽（$path = ${PosixFilePermissions.toString(perms)}）：" +
+                            "建议 chmod 600 —— 本文件里的令牌能冒充'人'（审计的来源与主体都会失真）。",
+                    )
+                }
+            } catch (e: UnsupportedOperationException) {
+                log.warn("令牌文件所在的文件系统不支持 POSIX 权限，无法核对 0600：$path")
+            }
+        }
+
+        /** 登记令牌进脱敏器（第二道防线；第一道是根本不记）。 */
+        private fun register(entries: List<ApiTokenEntry>, enabled: Boolean) {
+            if (!enabled) return
+            entries.forEach { Redactor.registerSecret(it.token) }
+        }
+    }
+}
+
+/**
+ * 令牌校验（**常量时间**）。
+ *
+ * ⚠️⚠️ 【两个刻意的实现选择】
+ *
+ * 1. **比较 SHA-256 摘要，而不是明文**：
+ *    按明文逐字符比较时，`String.equals` 在第一个不同字符处就返回，
+ *    于是"逐位试错"可以按响应时间把令牌一位位试出来（经典 timing oracle）。
+ *    比较**定长**摘要让长度与内容都不进入时间（长度也不泄漏：摘要是固定 32 字节）。
+ *    用 `MessageDigest.isEqual`（JDK 提供的常量时间比较）而不是 `contentEquals`。
+ *
+ * 2. **不早退**：命中的令牌在第几条，也不该从响应时间上看出来。
+ *    故遍历**全部**条目、用"或"累积结果，最后才返回。
+ *
+ * ⚠️ 这两条**无法用断言钉住**（时间不是可靠的断言对象）——它们是**构造性质**，
+ *    靠本注释与代码审查保证；对应的变异验证会说明"这条不适用"，
+ *    而不是编一个能通过的红断言。诚实的做法是写清楚，而不是假装测过。
+ */
+class ApiTokenVerifier(entries: List<ApiTokenEntry>) {
+
+    private val stored: List<Pair<ByteArray, AuthenticatedCaller>> = entries.map {
+        digest(it.token) to AuthenticatedCaller(it.userId, it.source)
+    }
+
+    /** 校验通过返回调用方；否则 null（**不区分**"没这条令牌"与"令牌错"）。 */
+    fun verify(presented: String?): AuthenticatedCaller? {
+        if (presented.isNullOrEmpty()) return null
+        val candidate = digest(Secret.of(presented))
+        var matched: AuthenticatedCaller? = null
+        for ((storedDigest, caller) in stored) {
+            if (MessageDigest.isEqual(storedDigest, candidate)) {
+                // ⚠️ 不 break：见类注释第 2 条。也**不覆盖**已有命中（重复令牌在加载期已被拒绝）。
+                if (matched == null) matched = caller
+            }
+        }
+        return matched
+    }
+
+    private fun digest(secret: Secret): ByteArray {
+        val chars = secret.revealForSessionUse()
+        val bytes = ByteArray(chars.size)
+        for (i in chars.indices) bytes[i] = chars[i].code.toByte()
+        chars.fill('\u0000')
+        return MessageDigest.getInstance("SHA-256").digest(bytes).also {
+            bytes.fill(0)
+        }
+    }
+}
+
+/** `Authorization` 头的解析结果（**三态**：缺席 / 格式错 / 出示了令牌）。 */
+sealed interface PresentedToken {
+    /** 头缺席——"没带令牌"。 */
+    data object Missing : PresentedToken
+
+    /** 头存在但不是 `Bearer <非空令牌>`——"格式错"。 */
+    data object Malformed : PresentedToken
+
+    /** 出示了令牌（**尚未校验**）。 */
+    data class Present(val value: String) : PresentedToken
+
+    companion object {
+        /**
+         * 解析 `Authorization` 头。
+         *
+         * ⚠️ 只接受 `Bearer`（RFC 6750）：Basic 会让"人/Agent 来源"退化成一个共享口令，
+         *    而来源不可判定正是本笔要解决的问题。
+         * ⚠️ 返回的三态**刻意分开**：审计要能回答"是没带、还是格式错、还是令牌不对"——
+         *    三者对运维的提示完全不同（配错头 / 拼错方案 / 令牌不匹配）。
+         */
+        fun parse(header: String?): PresentedToken {
+            if (header.isNullOrBlank()) return Missing
+            val parts = header.trim().split(Regex("\\s+"), limit = 2)
+            if (parts.size != 2 || !parts[0].equals("Bearer", ignoreCase = true)) return Malformed
+            val token = parts[1].trim()
+            return if (token.isEmpty()) Malformed else Present(token)
+        }
+    }
+}
