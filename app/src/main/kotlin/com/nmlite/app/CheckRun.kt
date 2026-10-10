@@ -135,7 +135,12 @@ internal object CheckRunCommand {
         val available: Map<String, CheckItem> = runtime.loader.registry.snapshot()
             .mapNotNull { it.provider as? CheckItem }
             .associateBy { it.id }
+        // ⚠️ 声明有**两份**（配置键 / 判据 kind），但走**同一条通路**、同一批在册检查项：
+        //    分开取会分叉，而分叉的症状是"某一份声明没生效，配置被误拒/误放"。
         val declaredKeys = ChecksConfigYaml.declaredKeysOf(available.values)
+        // 判据 kind 的声明：宿主 §14.4-2 的放行集 = §14.1 已知集 ∪ 这里声明的集。
+        // 没有它，插件带来的新 kind 会在**启动期被拒**（"装插件要先改核心源码"，与热插拔冲突）。
+        val declaredKinds = ChecksConfigYaml.declaredKindsOf(available.values)
 
         // ---- ④ §14 判据配置 ----
         val checksPath = config.checksConfigPath
@@ -147,7 +152,11 @@ internal object CheckRunCommand {
             )
             return AppMain.EXIT_CONFIG_ERROR
         }
-        val parsed = ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = declaredKeys)
+        val parsed = ChecksConfigYaml.parseFile(
+            checksPath,
+            declaredPluginKeys = declaredKeys,
+            declaredPluginKinds = declaredKinds,
+        )
         if (!parsed.ok) {
             err("判据配置不合法：$checksPath")
             parsed.errors.forEach { err("  - $it") }

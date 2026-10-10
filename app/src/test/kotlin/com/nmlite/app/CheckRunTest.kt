@@ -71,12 +71,14 @@ class CheckRunTest {
      *    手工验收（`:app:run --args="check run PORT1 --mock"`）用的就是那份，
      *    两处各写一份迟早会分叉——而"手工能跑、测试不能跑"是最浪费时间的形态。
      */
-    private fun writeChecksYaml(dir: Path): Path {
+    private fun writeChecksYaml(dir: Path, transform: (String) -> String = { it }): Path {
         val f = dir.resolve("checks.yaml")
         val fromClasspath = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
             "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
         }
-        Files.copy(Path.of(fromClasspath.toURI()), f)
+        // ⚠️ 默认**逐字复制**样本（不要在测试里另写一份配置：两份必然分叉）。
+        //    [transform] 只给"故意构造某种世界"的用例用，且必须在调用处写明构造的是什么世界。
+        Files.write(f, transform(Files.readString(Path.of(fromClasspath.toURI()))).toByteArray())
         return f
     }
 
@@ -318,7 +320,7 @@ class CheckRunTest {
         )
         val c11 = text.lineSequence().firstOrNull { it.startsWith("[判据 11] ") }
         assertTrue(
-            c11!!.contains("kind=present_in_any_link") && c11.contains("metric=cross_links"),
+            c11!!.contains("kind=present_in_topologies") && c11.contains("metric=topologies"),
             "★ #11 的判据与数据源要看得见：$c11",
         )
         // ⚠️ 缺省口径（R15 裁决：仅报告观测值）下**不该有** when_unused：
@@ -426,7 +428,7 @@ class CheckRunTest {
 
         // ② 计数行里观测值**不**混进 PASS/FAIL
         assertTrue(
-            reportLines.any { it.trimStart().startsWith("状态：") && it.contains("OBSERVED=11") },
+            reportLines.any { it.trimStart().startsWith("状态：") && it.contains("OBSERVED=12") },
             "观测值应作为独立计数出现：\n${reportLines.filter { it.contains("状态：") }.joinToString("\n")}",
         )
 
@@ -500,7 +502,20 @@ class CheckRunTest {
         // 刻意**不装任何插件**：声明集为空 = 最典型的"接线退化"世界
         val pluginsDir = dir.resolve("plugins")
         Files.createDirectories(pluginsDir)
-        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        // ⚠️ 本用例要构造的是"**一个声明都没有**"的世界，所以配置里的 kind 必须落在
+        //    §14.1 的已知集内——否则连配置层都过不去（"未知且未声明 ⇒ 报错"是 §14.4-2 的
+        //    本意，另有 host 侧的对照用例钉住），本用例根本走不到"兜底集/提示"那一步。
+        //    故这里只把样本里**两个插件扩展 kind** 换成等价的 §14.1 kind，别的不动。
+        val legacyKinds = mapOf(
+            "power_by_fiber_presence" to "equals_when_idle",
+            "present_in_topologies" to "present_in_any_link",
+        )
+        val cfg = writeConfig(
+            dir,
+            writeChecksYaml(dir) { text ->
+                legacyKinds.entries.fold(text) { acc, (new, old) -> acc.replace(new, old) }
+            },
+        )
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
 
