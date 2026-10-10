@@ -198,6 +198,11 @@ internal object CheckRunCommand {
             }
             out("")
             out(CheckReportRenderer.render(report, CheckPlan.TWELVE, allowed.profile, checksPath))
+            // ⚠️ 判据来源必须紧跟报告：报告只在 FAIL 行里带 expected，**全部通过**的项
+            //    （例如 #4/#6 在这份样本上）看不出自己用的是哪条判据——而 #4 与 #6
+            //    读同一个叶、判据方向相反，方向抄反会让两份报告同时全反且不报错。
+            out("")
+            CriteriaView.render(report, plan.runs).forEach { out(it) }
             return if (report.hasFailure()) EXIT_CHECKS_HAVE_FAIL else AppMain.EXIT_OK
         } finally {
             runCatching { transport.close() }
