@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ★ 关键边界：port-id=0（零值）但 ne-ip 真实 ⇒ **仍算远端已知**。
+    判定是【合取】（全部字段无信息才算未填），否则"真的连到 0 号口"会被误判成"未填"。
+    同时这条证明"零值只是逐字段的无信息记号"，不能只看某个字段是 0 就下结论。
+-->
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+<topologies xmlns="urn:huawei:params:xml:ns:yang:oxc-topology">
+  <topology>
+    <switch-port>
+      <sn-id>SN-ABCD1234</sn-id>
+      <ne-ip>10.1.2.3</ne-ip>
+      <pod-id>1</pod-id>
+      <frame-id>2</frame-id>
+      <slot-id>3</slot-id>
+      <subcard-id>4</subcard-id>
+      <port-id>0</port-id>
+    </switch-port>
+    <oxc-port>PORT-1-1-1</oxc-port>
+  </topology>
+</topologies>
+</data>

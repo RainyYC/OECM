@@ -18,6 +18,7 @@ import com.nmlite.southbound.model.CrossLink
 import com.nmlite.southbound.model.MissingPathKey
 import com.nmlite.southbound.model.MissingPaths
 import com.nmlite.southbound.model.OpticalPort
+import com.nmlite.southbound.model.TopologyEntry
 
 /**
  * 单次解析的产物：模型对象 + 本次未返回的叶路径。
@@ -75,6 +76,25 @@ interface NetconfXmlParser {
 
     /** 解析告警响应（system/alarms）。 */
     fun parseAlarms(xml: String): ParseOutcome<List<Alarm>>
+
+    /**
+     * 解析拓扑响应（huawei-dc-oxc-topology 的 `topologies/topology`）。
+     *
+     * ⚠️ 这是本契约的一处【追加】（原本只有 components / crossLinks / alarms）。
+     *    理由：现场"已布纤但未开通"（带光 + 无交叉）用前三份数据**无法**与
+     *    "空闲口"区分 —— 那正是检查项 3 全量误报（126 条）的根因。
+     *    详见 `TopologyEntry` 的 KDoc。
+     *    接口新增方法会让所有实现类同步编译失败 —— 这是刻意的（分歧在编译期暴露，
+     *    而不是在联调时）。
+     *
+     * ⚠️ 必须按命名空间 `urn:huawei:params:xml:ns:yang:oxc-topology` 定位，
+     *    不得按 local name 匹配：`topology` 这类名字在其它根下也可能出现，
+     *    按名字匹配会误取到别的子树而不报错。
+     *
+     * ⚠️ `oxc-port` 是不透明字符串（leafref 到组件名），**不要** parse 出槽位语义；
+     *    引用到快照里不存在的组件也**只如实记录**（不抛、不判）。
+     */
+    fun parseTopologies(xml: String): ParseOutcome<List<TopologyEntry>>
 }
 
 /**

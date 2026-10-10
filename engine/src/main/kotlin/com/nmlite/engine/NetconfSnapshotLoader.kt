@@ -1,6 +1,6 @@
 /*
  * NMLite — engine
- * 真实快照实现：三次 RPC（§2） → 解析 → 组装 [DeviceSnapshot]
+ * 真实快照实现：四次 RPC（§2 + topologies） → 解析 → 组装 [DeviceSnapshot]
  *
  * ============================================================================
  * 【本类要顶住的一件事：交叉数据取不到时**绝不能**假装"无交叉"】
@@ -14,6 +14,10 @@
  * 而不是产出一份"看起来正常"的快照。上层的正确处置是"本次巡检无法产出结论"
  * ——那是**确定**的事实；而"无交叉"是一个**会被当作判据依据的断言**，
  * 我们没有证据时不能做这个断言。
+ *
+ * ⚠️ topologies 同样"取不到就拒绝产出"：它是"已布纤但未开通"的唯一证据。
+ *    若把它降级成空表，检查层会得到"这个口没有任何拓扑登记"这个**看起来是事实**的输入，
+ *    于是 #3 的 126 条误报会原样重现（只是换了个方向）。空表与"没取到"在判据上完全相反。
  *
  * ⚠️ 与之相对的一条边界（不要过度收紧）：**"links 容器不存在"≠"取不到"**。
  *    §2/§4.5 已实测闭合：整条 link 缺席 = 该口无交叉；南向解析器也明确把
@@ -94,7 +98,7 @@ class NetconfSnapshotLoader(
     override suspend fun load(device: DeviceRef): DeviceSnapshot {
         val transport = transportFor(device)
 
-        // ---- 三步「取数 + 解析」，逐步串行 ----
+        // ---- 四步「取数 + 解析」，逐步串行 ----
         // ⚠️ 每一步**取数与解析放在一起**（而不是"先发三次再统一解析"），有两个理由：
         //    1. 失败要尽早暴露：links 是判据可信度的前置条件，它一旦不可用就没必要
         //       再等后续那次全量 RPC（真机上一次 ~4.6s / 652KB）；
@@ -107,12 +111,18 @@ class NetconfSnapshotLoader(
         val links = step(device, SnapshotStep.CROSS_LINKS, transport) { reply ->
             parser.parseCrossLinks(reply.xml)
         }
+        // ⚠️ 第 4 个数据源（topologies）：交叉与拓扑是两个独立事实 ——
+        //    现场 links=0 而 topologies=126（已布纤未开通）。缺了它，
+        //    "空闲口"与"已布纤未开通"无法区分，检查项 3 会全量误报。
+        val topologies = step(device, SnapshotStep.TOPOLOGIES, transport) { reply ->
+            parser.parseTopologies(reply.xml)
+        }
         val alarms = step(device, SnapshotStep.ALARMS, transport) { reply ->
             parser.parseAlarms(reply.xml)
         }
 
         // ---- 组装 ----
-        // missingPaths 取三次解析的**并集**：三个数据根各自记录自己缺失的叶，
+        // missingPaths 取四次解析的**并集**：四个数据根各自记录自己缺失的叶，
         // 合并后才是"这份快照里哪些叶没读到"的完整答案（检查项据此判 DATA_MISSING）。
         return DeviceSnapshot(
             deviceRef = device,
@@ -120,8 +130,10 @@ class NetconfSnapshotLoader(
             components = components.components,
             opticalPorts = components.opticalPorts,
             crossLinks = links.value,
+            topologies = topologies.value,
             alarms = alarms.value,
-            missingPaths = components.missingPaths + links.missingPaths + alarms.missingPaths,
+            missingPaths = components.missingPaths + links.missingPaths +
+                topologies.missingPaths + alarms.missingPaths,
         )
     }
 
@@ -159,6 +171,8 @@ class NetconfSnapshotLoader(
         val what = when (step) {
             SnapshotStep.COMPONENTS -> "组件数据（openconfig platform 的 <components/>）"
             SnapshotStep.CROSS_LINKS -> "交叉数据（huawei-dc-oxc-cross 的 <links/>）"
+            SnapshotStep.TOPOLOGIES ->
+                "拓扑数据（huawei-dc-oxc-topology 的 <topologies/>，OXC 端口↔远端 NE 映射）"
             SnapshotStep.ALARMS -> "告警数据（openconfig system 的 <alarms/>）"
         }
         val origin = "${cause::class.simpleName}: ${cause.message ?: "（无消息）"}"

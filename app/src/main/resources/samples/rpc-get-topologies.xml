@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  demo 样本：拓扑 topologies 的请求（第 4 个数据源）—— 与 components / links / alarms 并列
+
+  ⚠️ 为什么需要第 4 次 RPC（§1.4 line 258 的 running 顶层 4 根里本就有它）：
+     内网真机只读核查发现 links = 0 而 topologies = 126，且"拓扑口"与"带光口"完全重合。
+     即现场是"**已布纤、未开通**"——只从 links 推"空闲"会让交叉口全部被当成空闲口，
+     检查项 3 因此产生 126 条误报。
+
+  ⚠️ 仍然是**整棵子树**一次取数（§2 filter 策略 2 / §4.8）：不得按 oxc-port 逐个过滤
+     （284 口逐口外推 P95 640s，且压满设备 RPC 队列）。
+-->
+<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="3">
+  <get>
+    <filter type="subtree">
+      <topologies xmlns="urn:huawei:params:xml:ns:yang:oxc-topology"/>
+    </filter>
+  </get>
+</rpc>

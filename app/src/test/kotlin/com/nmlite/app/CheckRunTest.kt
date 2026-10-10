@@ -1,6 +1,6 @@
 /*
  * NMLite — app
- * `check run` 的端到端测试：档案 → 准入 → 三次取数 → 12 项 → 报告
+ * `check run` 的端到端测试：档案 → 准入 → 四次取数 → 12 项 → 报告
  *
  * ⚠️ 【本文件的证据为什么必须"真"】
  *   - 插件：用**真的 plugin-checkitem jar**（经 Gradle 下发路径，见 app/build.gradle.kts），
@@ -8,7 +8,8 @@
  *     自己 new 一个 CheckItem 只能证明"我写的装配代码"，证明不了"插件能被发现并跑起来"。
  *   - 设备：进程内 mock 设备（§11 的 P3 验收标准就是"mock 验证"），
  *     响应来自 app 自带的 §4 样本，故快照是真的解析出来的。
- *   - 取数：走 engine 的 NetconfSnapshotLoader，**只允许三次 RPC**（§2/§4.8 禁逐口）。
+ *   - 取数：走 engine 的 NetconfSnapshotLoader，**只允许四次固定取数**（§2 + topologies；
+ *     §4.8 禁逐口）。⚠️ 数字随数据源补齐而更新，但「条数固定、不随端口数增长」才是原意。
  *
  * ⚠️ 【不跳过的立场】插件 jar 缺失时**报错**而不是 skip：
  *   跳过会让"插件真被装载"这条证据消失，而报告仍显示"通过"——
@@ -520,10 +521,13 @@ class CheckRunTest {
     }
 
     @Test
-    fun `★ 端到端：整个 check run 只发生三次 RPC（禁止逐口）`() {
-        // ⚠️ 这条与下面那条不同：下面钉的是"引擎内部的 loader 发三次"，
-        //    而这条钉的是"**这个命令**一共只发三次"——命令完全可以在这之外再发，
+    fun `★ 端到端：整个 check run 只发生四次 RPC（禁止逐口）`() {
+        // ⚠️ 这条与下面那条不同：下面钉的是"引擎内部的 loader 发四次"，
+        //    而这条钉的是"**这个命令**一共只发四次"——命令完全可以在这之外再发，
         //    只断言 loader 是看不出来的（变异验证正是这样发现断言范围不够）。
+        // ⚠️ 数字 3→4 是**数据源补齐**（加入 topologies，§1.4 line 258 的 running 第 4 根），
+        //    原意不变：条数**固定**、不随端口数增长 —— 它防的是 §4.8 的逐口路径
+        //    （284 口逐口外推 P95 640 秒）。改数字的人不得把「固定」这一半削弱。
         val dir = tempDir()
         CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
@@ -544,23 +548,33 @@ class CheckRunTest {
                 transportFactory = { p, c, k -> CountingWrapper(CheckRunCommand.buildTransport(p, c, k), counter) },
             )
             assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code")
-            assertEquals(3, counter.get(),
-                "check run 全程只允许三次 RPC（§2/§4.8：逐口外推 P95 640 秒）：实际=${counter.get()}")
+            assertEquals(4, counter.get(),
+                "check run 全程只允许四次固定取数（§2 + topologies；§4.8：逐口外推 P95 640 秒）：" +
+                    "实际=${counter.get()}")
+            // ⚠️ 已知缺口（不在本笔写范围）：这里的 mock 走 `DemoCommand.sampleScript(SampleSet)`，
+            //    而 SampleSet 目前只读三对样本，故 topologies 那次 RPC 落到 mock 的默认回复
+            //    （`<ok/>`）→ 引擎按「设备没有拓扑登记」处理（不报错，但 demo 也拿不到拓扑）。
+            //    真机路径不受影响（它取的是设备）。把第 4 对样本接进 SampleSet/sampleScript
+            //    是一行级后续改动，属 app 主源，另行处置。
         } finally {
             runCatching { runtime.close() }
         }
     }
 
     @Test
-    fun `取数只走引擎的三次 RPC——不得逐口`() {
+    fun `取数只走引擎的四次固定 RPC——不得逐口`() {
         // ⚠️ 这条钉的是 §2/§4.8 的硬约束：284 口逐口外推 P95 640 秒。
-        //    用计数替身包住真传输：调用次数必须恰为 3。
+        //    用计数替身包住真传输：调用次数必须恰为 4（= 四个数据根各一次，与端口数无关）。
         val samples = SampleSet.fromClasspath()
         val counting = CountingTransport(samples)
         val loader = NetconfSnapshotLoader(transportFor = { counting })
         val snapshot = runBlocking { loader.load(DeviceRef("d1")) }
 
-        assertEquals(3, counting.calls, "一次取数只允许三次 RPC（§2）：实际=${counting.calls}")
+        assertEquals(
+            4, counting.calls,
+            "一次取数只允许四次固定取数（components / links / topologies / alarms；§2），" +
+                "且**不随端口数增长**：实际=${counting.calls}",
+        )
         assertTrue(snapshot.crossLinks.isEmpty() || snapshot.crossLinks.isNotEmpty(), "快照应被组装出来")
     }
 
@@ -584,10 +598,26 @@ class CheckRunTest {
 
         override val protocol: String = "counting-fake"
 
+        /**
+         * 第 4 个数据源的替身回复（现场形态：远端全零）。
+         *
+         * ⚠️ 刻意放在测试里而不是 SampleSet：SampleSet（app 主源）目前只有三对样本，
+         *    扩它属另一处改动。若这里不给分支，topologies 的请求会落到 `else` →
+         *    **用 components 的回复冒充拓扑**（不报错：解析器只会看到「没有 topologies 容器」
+         *    ⇒ 空表）—— 测试照样绿，但它验证的东西已经不是它自己声称的了。
+         */
+        private val topologiesReply: String =
+            """<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><data>""" +
+                """<topologies xmlns="urn:huawei:params:xml:ns:yang:oxc-topology"><topology>""" +
+                """<switch-port><sn-id/><ne-ip>0:0:0:0:0:0:0:0</ne-ip><pod-id>0</pod-id>""" +
+                """<frame-id>0</frame-id><slot-id>0</slot-id><subcard-id>0</subcard-id><port-id>0</port-id>""" +
+                """</switch-port><oxc-port>PORT-1-1-1</oxc-port></topology></topologies></data></rpc-reply>"""
+
         override suspend fun rpc(request: Rpc): Reply {
             calls++
             val xml = when {
                 request.xml.contains("<links") -> samples.getCrossLinksReply
+                request.xml.contains("<topologies") -> topologiesReply
                 request.xml.contains("<alarms") -> samples.getAlarmsReply
                 else -> samples.getComponentsReply
             }

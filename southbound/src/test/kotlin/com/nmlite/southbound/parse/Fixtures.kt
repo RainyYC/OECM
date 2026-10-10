@@ -65,6 +65,18 @@ object Fixtures {
     const val ALARMS_EMPTY = "alarms/alarms-empty.xml"
     const val ALARMS_NONEMPTY = "alarms/alarms-nonempty.xml"
 
+    // --- 第 4 个数据源：topologies（内网真机核查发现缺失的那个根；#3 误报的根因） ---
+    const val TOPOLOGY_LIVE_SHAPE = "topology/live-shape.xml"
+    const val TOPOLOGY_REMOTE_FILLED = "topology/remote-filled.xml"
+    const val TOPOLOGY_REMOTE_PORT_ID_ZERO_BUT_KNOWN = "topology/remote-port-id-zero-but-known.xml"
+    const val TOPOLOGY_ABSENT = "topology/topologies-absent.xml"
+    const val TOPOLOGY_CONTAINER_EMPTY = "topology/container-empty.xml"
+    const val TOPOLOGY_WRONG_NAMESPACE = "topology/wrong-namespace.xml"
+    const val TOPOLOGY_SWITCH_PORT_ABSENT = "topology/switch-port-absent.xml"
+    const val TOPOLOGY_ALL_KEYLESS = "topology/all-keyless.xml"
+    const val TOPOLOGY_PARTIAL_KEYLESS = "topology/partial-keyless.xml"
+    const val TOPOLOGY_UNRECOGNIZED_UINT = "topology/unrecognized-uint.xml"
+
     const val RPC_GET_NO_OK = "rpc/get-reply-no-ok.xml"
     const val RPC_EDIT_CONFIG_OK = "rpc/edit-config-ok-reply.xml"
     const val RPC_ERROR = "rpc/rpc-error-reply.xml"
@@ -113,6 +125,11 @@ object Fixtures {
         WRONG_NAMESPACE, SAME_LOCAL_NAME_TWO_NS, BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT,
         // P1：未知枚举分岔 + 结构异常（良构 XML，但语义/结构不符 §3 模型）
         UNKNOWN_ENUMS, RPC_NO_COMPONENTS_ROOT, RPC_ALL_NAMELESS, RPC_PARTIAL_NAMELESS,
+        // 第 4 个数据源 topologies：现场形态 / 远端判定的两个方向 / 命名空间隔离 / 结构异常
+        TOPOLOGY_LIVE_SHAPE, TOPOLOGY_REMOTE_FILLED, TOPOLOGY_REMOTE_PORT_ID_ZERO_BUT_KNOWN,
+        TOPOLOGY_ABSENT, TOPOLOGY_CONTAINER_EMPTY, TOPOLOGY_WRONG_NAMESPACE,
+        TOPOLOGY_SWITCH_PORT_ABSENT, TOPOLOGY_ALL_KEYLESS, TOPOLOGY_PARTIAL_KEYLESS,
+        TOPOLOGY_UNRECOGNIZED_UINT,
     )
 }
 
