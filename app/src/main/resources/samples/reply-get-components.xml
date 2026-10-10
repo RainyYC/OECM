@@ -20,6 +20,15 @@
     检查项 10 : PASS（1-1-1 两个 property 皆 false）、FAIL（1-1-2 rx-port-fault=true）、
                 DATA_MISSING（1-1-3 两个 property 都没返回）、
                 SKIPPED_ROLE（SR1 不在 where.port_role；NM 命中不了任何角色规则）
+    检查项 4  : PASS（1-1-1/2/3 空闲、输出 -60.0）、
+                SKIPPED_IDLE_CROSS×2（255/256 在 TWO_WAY 活跃交叉里 → 跳过空光判据，§13.3）、
+                SKIPPED_ROLE（SR1/NM/ST1-4 不在本项范围）
+    检查项 6  : PASS×4（ST1-4 输出光功率 5.8/4.2/5.0/6.1 dBm，均 != -60.0 —— 光源在出光）、
+                SKIPPED_ROLE（业务口/SR1/NM 不属本项范围）
+    检查项 5  : PASS×4（ST1-4 的 laser-bias-current = 5.3/2.7/7.3/8.1 mA 均 > 0 = LASER open）、
+                SKIPPED_ROLE（其余口没有 transceiver 容器）
+    检查项 11 : PASS×2（255/256 出现在 links 的 src/dst）、
+                SKIPPED_ROLE×9（其余光口不在任何 link 里；极性由配置给出，见 checks-sample.yaml）
 
   ⚠️ 与真机样本同构，不编造设备上不存在的东西：
     · 板卡字段（state/type、description、oper-status、temperature）取自 §4.4；
@@ -333,6 +342,134 @@
         <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
           <state>
             <output-power><instant>5.8</instant><min>5.7</min><max>5.8</max><interval>900000000000</interval></output-power>
+          </state>
+        </optical-port>
+      </component>
+
+      <!-- =================================================================
+           业务口 PORT-1-1-255 / PORT-1-1-256：§4.5 的 TWO_WAY 交叉两端
+           =================================================================
+           ⚠️ 为什么样本里必须有这两个口：links 样本（reply-get-cross-links.xml）
+              里的交叉就是 `PORT-1-1-255 → PORT-1-1-256`。若 components 里没有它们，
+              检查项 11（光口使用）看到的候选集里**根本没有被使用的口**，
+              于是整份报告会说"没有任何光口在使用"——那是**样本不足造成的假结论**，
+              不是设备事实（§1.3：业务口是 PORT-1-1-1..256 + B1..B16，255/256 本来就在其中）。
+
+           ⚠️ 取值依据（不编造）：
+             · 两口"均无外光"、`PORT-1-1-256` 的 input-power=-60.0 —— §4.5 原文
+               （"TWO_WAY 跨端口（PORT-1-1-255 → PORT-1-1-256），两口均无外光"）
+               与 §4.1 的说明（256 的 input-power=-60.0）。
+             · 因而本项对这两口应落 SKIPPED_IDLE_CROSS（交叉活跃 → 跳过空光判据），
+               而不是 PASS —— 这正是交叉三分类在报告里该留下的痕迹（§13.3）。
+             · link-state 与衰耗**故意不写**：§4.1/§4.5 没有给出这两口的值，
+               而且 §13.3-2 明确"端口自身 link-state 不参与任何交叉判定"，
+               编一个值只会让后来的人以为它有意义。
+             · rx/tx-port-fault=false 取 §4.1 业务口的形态（§1.3 列出业务口带这两个 property）；
+               这两口各自的 fault 状态文档未单列，故取"同形最小集"而非另编数值。
+           ================================================================= -->
+      <component>
+        <name>PORT-1-1-255</name>
+        <config><name>PORT-1-1-255</name></config>
+        <properties>
+          <property>
+            <name>rx-port-fault</name>
+            <config><name>rx-port-fault</name><value>false</value></config>
+            <state><name>rx-port-fault</name><value>false</value></state>
+          </property>
+          <property>
+            <name>tx-port-fault</name>
+            <config><name>tx-port-fault</name><value>false</value></config>
+            <state><name>tx-port-fault</name><value>false</value></state>
+          </property>
+        </properties>
+        <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <state>
+            <input-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></input-power>
+            <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+          </state>
+        </optical-port>
+      </component>
+
+      <component>
+        <name>PORT-1-1-256</name>
+        <config><name>PORT-1-1-256</name></config>
+        <properties>
+          <property>
+            <name>rx-port-fault</name>
+            <config><name>rx-port-fault</name><value>false</value></config>
+            <state><name>rx-port-fault</name><value>false</value></state>
+          </property>
+          <property>
+            <name>tx-port-fault</name>
+            <config><name>tx-port-fault</name><value>false</value></config>
+            <state><name>tx-port-fault</name><value>false</value></state>
+          </property>
+        </properties>
+        <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <state>
+            <input-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></input-power>
+            <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
+          </state>
+        </optical-port>
+      </component>
+
+      <!-- =================================================================
+           哨兵光源口 ST2 / ST3 / ST4（§1.3 的"PORT-1-11-ST1..ST4"）
+           =================================================================
+           ⚠️ 为什么必须补上：检查项 5（激光器开关）与检查项 6（TKP1OMC 输出光功率）
+              的判据对象都是 **ST1-4 四个口**（§2-5 / §2-6）。样本里只有 ST1 时，
+              这两项各自只产出一条结论，"四项范围"这件事在报告里看不出来。
+
+           ⚠️ 取值依据（§1.3 第 43 行原文）：
+              "哨兵光源 PORT-1-11-ST1..ST4：有 transceiver * laser-bias-current
+               （5.3/2.7/7.3/8.1 mA）+ output-power（3.5~6.1 dBm），无 input"
+             · laser-bias-current 按上述 4 个观测值逐个对应（ST1=5.3 已在上面给出）；
+             · output-power 取该文档给出的区间 3.5~6.1 dBm 内的值（ST1=5.8 来自 §4.2 的真实样本）；
+             · **无 input** 是文档明说的事实，故这三个口也不写 input-power；
+             · temperature 只有 §4.2 给了 ST1 的值（25.3），其余三个口**故意不写** ——
+               没有依据的温度值会被后来的读者当成实测数据。
+           ================================================================= -->
+      <component>
+        <name>PORT-1-11-ST2</name>
+        <config><name>PORT-1-11-ST2</name></config>
+        <transceiver xmlns="http://openconfig.net/yang/platform/transceiver">
+          <state>
+            <laser-bias-current><instant>2.7</instant><min>2.5</min><max>3.0</max><interval>900000000000</interval></laser-bias-current>
+          </state>
+        </transceiver>
+        <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <state>
+            <output-power><instant>4.2</instant><min>4.1</min><max>4.3</max><interval>900000000000</interval></output-power>
+          </state>
+        </optical-port>
+      </component>
+
+      <component>
+        <name>PORT-1-11-ST3</name>
+        <config><name>PORT-1-11-ST3</name></config>
+        <transceiver xmlns="http://openconfig.net/yang/platform/transceiver">
+          <state>
+            <laser-bias-current><instant>7.3</instant><min>7.0</min><max>7.6</max><interval>900000000000</interval></laser-bias-current>
+          </state>
+        </transceiver>
+        <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <state>
+            <output-power><instant>5.0</instant><min>4.9</min><max>5.1</max><interval>900000000000</interval></output-power>
+          </state>
+        </optical-port>
+      </component>
+
+      <component>
+        <name>PORT-1-11-ST4</name>
+        <config><name>PORT-1-11-ST4</name></config>
+        <transceiver xmlns="http://openconfig.net/yang/platform/transceiver">
+          <state>
+            <laser-bias-current><instant>8.1</instant><min>7.8</min><max>8.3</max><interval>900000000000</interval></laser-bias-current>
+          </state>
+        </transceiver>
+        <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <state>
+            <output-power><instant>6.1</instant><min>6.0</min><max>6.2</max><interval>900000000000</interval></output-power>
           </state>
         </optical-port>
       </component>

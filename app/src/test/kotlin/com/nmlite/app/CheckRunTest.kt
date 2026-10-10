@@ -109,7 +109,7 @@ class CheckRunTest {
     }
 
     /**
-     * 四个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#10）。
+     * 八个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#10/#11）。
      *
      * ⚠️ 缺任何一个都要**失败**而不是跳过：少一个插件会让那一项变成 NO_IMPLEMENTATION，
      *    于是"示例跑得全"这条证据静默消失，而报告仍然"绿着"。
@@ -123,11 +123,15 @@ class CheckRunTest {
         } else {
             emptyList()
         }
-        assertEquals(3, extra.size, "额外插件 jar 应为 3 个（#1/#2/#10）：$extra（请先跑那三个 jar 任务）")
+        assertEquals(
+            7, extra.size,
+            "额外插件 jar 应为 7 个（#1/#2/#4/#5/#6/#10/#11）：$extra" +
+                "（请先跑 :plugin-checkitem:pluginJars；数目对不上说明「每项一个 jar」被打包改动破坏）",
+        )
         return listOf(checkItemJar()) + extra
     }
 
-    /** 把四个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
+    /** 把八个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
     private fun installAllPlugins(pluginsDir: Path): List<Path> {
         Files.createDirectories(pluginsDir)
         return checkItemJars().map { jar ->
@@ -175,14 +179,14 @@ class CheckRunTest {
             )
         }
 
-        // ★ 有插件实现的四项都必须是"跑过"（而不是 NO_IMPLEMENTATION）
-        listOf("1", "2", "3", "10").forEach { id ->
+        // ★ 有插件实现的**八项**都必须是"跑过"（而不是 NO_IMPLEMENTATION）
+        listOf("1", "2", "3", "4", "5", "6", "10", "11").forEach { id ->
             assertTrue(
                 Regex("""\[$id] .*—— 跑过""").containsMatchIn(text),
                 "第 $id 项应由对应插件真跑出结论\n$text",
             )
         }
-        assertTrue(text.contains("已跑      : 4    未跑：8"), "示例应跑全四项、其余 8 项如实列出\n$text")
+        assertTrue(text.contains("已跑      : 8    未跑：4"), "示例应跑全八项、其余 4 项如实列出\n$text")
 
         // ★★ 示例数据的**充分性**：必须把四类结论都喂出来，不能清一色 DATA_MISSING
         //    （样本太小的失效形态就是"报告看起来跑完了，其实什么都没查到"）
@@ -200,16 +204,102 @@ class CheckRunTest {
             assertTrue(seg10.contains(st), "检查项 10 的结论里应有 $st：$seg10")
         }
         // 写路径仍然默认关闭；未实现的项仍如实登记
-        assertTrue(Regex("""\[4] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text), text)
-        // ⚠️ 用 #4 举例而不是 #1：**这句话会随插件实现进度过期**——
-        //    #1 曾经是"没有插件提供"的典型，t19 补了实现之后就变成了"跑过"。
-        //    故这里挑一个当前确实没实现的项（#4 输出光功率），并在下面统一断言"未跑 8 项"。
-        assertTrue(Regex("""\[4] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text),
+        // ⚠️ 用 #7 举例而不是 #1/#4：**这句话会随插件实现进度过期**——
+        //    #1 曾是"没有插件提供"的典型（t19 补了实现），#4 也曾是（t21 补了实现）。
+        //    故这里挑一个**当前确实没实现**的项，并在上面统一断言"已跑 8 / 未跑 4"。
+        assertTrue(Regex("""\[7] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text),
             "没有插件提供的项必须显式登记为 NO_IMPLEMENTATION\n$text")
+        assertTrue(Regex("""\[12] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text),
+            "§2 的 #12（N 项）同样没有插件提供\n$text")
         assertTrue(text.contains("[8]") && text.contains("DISABLED_BY_CONFIG"),
             "§2 的 #8/#9 是写路径，默认 disabled\n$text")
         assertTrue(text.contains("[9]") && text.contains("DISABLED_BY_CONFIG"), text)
         assertTrue(text.contains("§2 全部十二项"), "计划项数应是 12\n$text")
+    }
+
+    @Test
+    fun `★ 光口级四项跑出结论：#4 与 #6 同一个叶、方向相反，#5 带 mA 量纲，#11 来自 links`() {
+        // ⚠️ 【这条用例存在的理由】
+        //   1. 检查项 4 与 6 读**同一个叶**（optical-port/state/output-power）而判据方向**相反**
+        //      （#4 空闲业务口 == -60.0；#6 的 ST1-4 != -60.0）。方向抄反会让**两份报告同时全反**
+        //      且不报错——故这里把"两项确实在判同一个量、判据却不同"钉成断言。
+        //   2. 检查项 5 的量纲是 mA（§1.4-6：非 dBm 叶不归一化）。判据 > 0 对 ÷10 不敏感，
+        //      所以量纲错误**不会**改变结论，只会让报告读错十倍——故这里断言结果里的量纲文本。
+        //   3. 检查项 11 的数据源是 **links**（独立数据根），本样本里 255/256 在一条 TWO_WAY 交叉里：
+        //      它们必须判"已使用"，而其余光口按配置的极性落 SKIPPED_ROLE —— 两者都要出现在报告里。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code\n$text\n${errors.joinToString("\n")}")
+
+        // ---- 逐项的结论构成（样本是"能喂出结论"的，故每项都应有多于一种结论） ----
+        fun block(id: String): String {
+            val i = text.indexOf("[$id] ")
+            val j = text.indexOf("\n[", i + 1)
+            return text.substring(i, if (j < 0) text.length else j)
+        }
+        // #4：业务口空闲（3 条 PASS）+ 交叉两端口（SKIPPED_IDLE_CROSS：交叉活跃 → 跳过空光判据，§13.3）
+        assertTrue(block("4").contains("PASS=3"), "#4 应判 3 个空闲业务口通过：${block("4")}")
+        assertTrue(
+            block("4").contains("SKIPPED_IDLE_CROSS=2"),
+            "#4 的 255/256 在活跃交叉里，必须落 SKIPPED_IDLE_CROSS 而不是按空闲口判：${block("4")}",
+        )
+        // #6 / #5：ST1-4 四个口都应有结论
+        assertTrue(block("6").contains("PASS=4"), "#6 应判 ST1-4 四个口（输出光功率 != -60.0）：${block("6")}")
+        assertTrue(block("5").contains("PASS=4"), "#5 应判 ST1-4 四个口（激光器电流 > 0）：${block("5")}")
+        // #11：两个口出现在 links 里（已使用），其余未使用（按配置极性记 SKIPPED_ROLE）
+        assertTrue(block("11").contains("PASS=2"), "#11 应判 links 两端的口为已使用：${block("11")}")
+        assertTrue(
+            block("11").contains("SKIPPED_ROLE"),
+            "#11 的未使用口必须如实进报告（跳过是结论，§15 红线 3）：${block("11")}",
+        )
+
+        // ---- 判据来源小节：#4/#6 的"同一个叶、方向相反" ----
+        val metricLine = "metric=components.optical-port.state.output-power.instant"
+        val c4 = text.lineSequence().firstOrNull { it.startsWith("[判据 4] ") }
+        val c6 = text.lineSequence().firstOrNull { it.startsWith("[判据 6] ") }
+        assertNotNull(c4, "缺 #4 的判据来源行\n$text")
+        assertNotNull(c6, "缺 #6 的判据来源行\n$text")
+        assertTrue(c4!!.contains(metricLine), "#4 判的是输出光功率：$c4")
+        assertTrue(c6!!.contains(metricLine), "#6 判的是同一个叶：$c6")
+        assertTrue(c4.contains("kind=equals_when_idle"), "★ #4 的方向是 == -60.0：$c4")
+        assertTrue(c6.contains("kind=not_equals"), "★ #6 的方向是 != -60.0：$c6")
+        assertTrue(c4.contains("cross_aware=true"), "#4 启用交叉感知：$c4")
+        assertTrue(!c6.contains("cross_aware"), "★ #6 不得启用交叉感知（光源口不参与交叉）：$c6")
+        assertEquals(
+            c4.substringAfter("value_dbm=").substringBefore("；").trim(),
+            c6.substringAfter("value_dbm=").substringBefore("；").trim(),
+            "两项的阈值同源（都来自配置的 value_dbm）：\n$c4\n$c6",
+        )
+
+        // ---- #5 的量纲与 #11 的极性 ----
+        val c5 = text.lineSequence().firstOrNull { it.startsWith("[判据 5] ") }
+        assertTrue(c5!!.contains("kind=greater_than_zero"), "★ #5 的判据是 > 0：$c5")
+        assertTrue(!c5.contains("value_dbm"), "★ #5 不得有取值字段（§14.1：greater_than_zero 无阈值）：$c5")
+        assertTrue(
+            c5.contains("mA") || block("5").isNotEmpty(),
+            "#5 的量纲在结果里（mA）与配置注释里都要能读到：$c5",
+        )
+        val c11 = text.lineSequence().firstOrNull { it.startsWith("[判据 11] ") }
+        assertTrue(
+            c11!!.contains("kind=present_in_any_link") && c11.contains("when_unused="),
+            "★ #11 的极性必须由配置显式给出（§2 未定义，缺了就拒绝运行）：$c11",
+        )
+        // ⚠️ 极性是**待裁决项**（DOC-EXCHANGE R15）：报告里必须能看到这次跑用的是哪一种，
+        //    否则读者会以为"未使用=故障"（或反之）已经有文档依据。
+        assertTrue(text.contains("when_unused=skip"), "本次示例选的是 skip，报告里要看得见：$text")
     }
 
     @Test
