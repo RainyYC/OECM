@@ -1,8 +1,9 @@
 # plugin-checkitem — 检查项插件
 
-一个**真实的、可热插拔的** `CheckItem` 实现：§2 检查项 3「TKP1OM256 输入光功率」
-（交叉感知三分类）。构建产物是一个可投放进 `plugins/` 目录、由 plugin-loader
-在运行时装载的 jar —— 它是"插件化架构是否真的成立"的验收载体。
+四个**真实的、可热插拔的** `CheckItem` 实现（§2 检查项 **1 / 2 / 3 / 10**）：
+单板配置/逻辑板、单板工作状态、TKP1OM256 输入光功率（交叉感知三分类）、哨兵/MON 灭灯。
+构建产物是**每项一个 jar**（可投放进 `plugins/` 目录、由 plugin-loader 在运行时装载）——
+它是"插件化架构是否真的成立"的验收载体，也是"12 项检查引擎"的主体。
 
 - SPI 声明：`src/main/resources/META-INF/services/com.nmlite.plugin.Plugin`
 - 插件清单：`src/main/resources/META-INF/nmlite-plugin.properties`（加载器**不解类**即可读）
@@ -10,13 +11,41 @@
 - 只依赖 `plugin-api`（§6.2；`southbound-model` 的类型经 plugin-api 的 `api` 依赖传递而来）
 - 不申请任何受管资源、不发任何 NETCONF 请求（§15 红线 1）
 
-## 怎么投放（热插拔验收）
+## 打包：每项一个 jar（不是大杂烩）
+
+⚠️ plugin-loader 的裁决规则是「**一个 jar 一个插件**」：jar 内若发现多个 `Plugin` 实现且无清单
+指定 id，会被判 DISABLED（"无法裁决应当加载哪一个"）；有清单时它按清单 id 过滤实例——
+即一个 jar 只能声明一个插件 id。故本模块的产物形态是：
+
+| jar | 插件 id | 能力 | §2 检查项 |
+|---|---|---|---|
+| `nmlite-plugin-checkitem-<v>.jar` | `plugin-checkitem` | `check-item.input-power` | 3 |
+| `nmlite-plugin-checkitem-board-config-<v>.jar` | `plugin-checkitem-board-config` | `check-item.board-config` | 1 |
+| `nmlite-plugin-checkitem-board-status-<v>.jar` | `plugin-checkitem-board-status` | `check-item.board-status` | 2 |
+| `nmlite-plugin-checkitem-port-fault-led-<v>.jar` | `plugin-checkitem-port-fault-led` | `check-item.port-fault-led` | 10 |
+
+- 主 jar 落在 `build/libs/`（app 侧集成测试按名字找它，**保持不变**）；
+- 另外三个落在 `build/plugin-jars/`（刻意不与主 jar 混放：混放会让"取 build/libs 里第一个 jar"
+  的调用方取到不确定的产物）；
+- 每个插件的清单/SPI 声明放在 `src/plugin-jars/<slug>/META-INF/...`，
+  **不在** `src/main/resources`（否则会被一起打进主 jar，出现"一个 jar 里三份清单"的歧义）。
 
 ```bash
-./gradlew --offline :plugin-checkitem:jar
-mkdir -p ./plugins
-cp plugin-checkitem/build/libs/nmlite-plugin-checkitem-*.jar ./plugins/
-# 把 ./plugins 作为 pluginsDir 交给 plugin-loader（PluginLoader(pluginsDir, coreSpiVersion)）
+./gradlew --offline :plugin-checkitem:pluginJars   # 主 jar + 三个单项 jar 一起打
+ls plugin-checkitem/build/libs plugin-checkitem/build/plugin-jars
+# 把四个 jar 一起放进 plugins/，交给 plugin-loader（PluginLoader(pluginsDir, coreSpiVersion)）
+```
+
+实测（真加载器 + 四个 jar，`:app:run --args="plugins list"`）：
+
+```
+PLUGINS dir=... total=4 started=4 loaded=0 blocked=0 disabled=0
+CAPABILITIES total=4
+NAME                       VERSION  PROVIDER
+check-item.board-config    1.0.0    plugin-checkitem-board-config
+check-item.board-status    1.0.0    plugin-checkitem-board-status
+check-item.input-power     1.0.0    plugin-checkitem
+check-item.port-fault-led  1.0.0    plugin-checkitem-port-fault-led
 ```
 
 装载成功的三个可观测证据：
@@ -112,6 +141,30 @@ checks:
 - `where` 里出现 `board_model` / `component_type` 等本项不认识的筛选键 → 拒绝：
   静默忽略筛选键会让检查范围超出运维的意图，而报告里看不出来。
 
+## 四个检查项的判据来源（哪一个配置键）
+
+| # | 检查项 | 数据源 | 判据键（**判据值只能来自配置**） | 范围键 |
+|---|---|---|---|---|
+| 1 | 单板配置/逻辑板 | `components[].description`（= `state/description`） | `rule.kind: equals` + **`board_expectations[].description`**（逐实例的期望板型码，§1.2 表） | `where.component_type` |
+| 2 | 单板工作状态 | `components[].operStatus`（= `state/oper-status`） | `rule.kind: equals` + `rule.value`，**或** `rule.kind: in_whitelist` + `rule.values[]`（`[待验] §11.2-B2`） | `where.component_type`（+ `board_components[]` 显式名单） |
+| 3 | 输入光功率 | `opticalPorts[].inputPower` | `rule.kind: equals_when_idle` + `rule.value_dbm`（+ `role_overrides[].rule`） | `where.port_role` + `role_rules` |
+| 10 | 哨兵/MON 灭灯 | `components[].properties`（`properties/property[name]/state/value`） | `rule.kind: all_false` + **`properties[]`**（精确 YANG property 名，§2：`rx-port-fault`/`tx-port-fault`） | `where.port_role` + `role_rules` |
+
+四个检查项共享的键：`defaults.missing_data_policy`（缺省 `report`）、
+`role_rules` / `not_applicable_ports`（端口类）、`where.*`、`rule.kind`。
+
+**检查项 1 的两个补充键**：`board_expectations[]`（判据值表）、`expected_component_count`（可选自查）。
+**检查项 2 的一个补充键**：`board_components[]`（可选显式名单，用于把 `state/type` 缺失的板纳入范围）。
+**检查项 1 的一个"拒绝键"**：`require_config_name: true` → 当场拒绝运行（见下）。
+
+## `[待验]` 清单（本模块内标注的未验证项）
+
+| 标注 | 位置 | 含义 | 闭环后要做什么 |
+|---|---|---|---|
+| `[待验] §11.2-B2` | 检查项 2 的 kind/取值/每条结果 detail | 设备侧 `oper-status` 全集未知，仅见 `ACTIVE`：判 `== ACTIVE` 还是 `∈ 白名单` 未裁决 | 由配置选择形态（两种都实现）；真机事实到手后把选定的形态回填进 §14.1/§14.3，并删除本标注 |
+| 契约缺口（无编号） | 检查项 1 的 `require_config_name` | §2 的「+config/name 存在」子判据在 §13.2 的 `Component` 上**没有可读字段**，missingPaths 也没有该路径 → 本项只实现 `description == 板型码` | 模型侧补 `configName` 字段或缺失路径常量后，再实现该子判据 |
+| `[待验]`（模型侧） | 检查项 2 的白名单取值校验 | 配置里写模型 `OperStatus` 未收录的取值会被拒绝；真机若确有该合法值，需先补进 §13.2 的模型 | 补模型枚举 → 配置即可写 |
+
 ## 判定语义（§2 / §13.3）
 
 对每个候选端口（组件名以 `PORT-` 开头 ∪ 有 optical-port 容器），按顺序：
@@ -132,6 +185,39 @@ checks:
 ⚠️ 端口自身的 `optical-port/state/link-state` 与光功率**不参与**交叉 UP/DOWN 判定
 （两者相互独立，§4.5 实测）。
 
+### 检查项 1（单板配置/逻辑板）
+
+候选集 = `where.component_type` 选中的组件 ∪ `board_expectations` 点名的组件（并集：
+只看类型会让 `state/type` 未返回的板整条消失；只看配置表则发现不了多出来的板）。逐实例：
+
+1. 配置点名但快照里没有该组件 → `DATA_MISSING`（§13.1「节点不存在 = 未知」，不是 FAIL）
+2. 组件在候选集里但配置未覆盖 → `SKIPPED_ROLE`（显式记录，不静默消失）
+3. `state/description` 缺失 → 按 `missing_data_policy`
+4. `description == board_expectations[].description` → `PASS` / `FAIL`
+
+### 检查项 2（单板工作状态）
+
+候选集同上（`where.component_type` ∪ `board_components`）。逐实例：
+
+1. `oper-status` 为 null（叶未返回**或**取值不被模型收录）→ 按 `missing_data_policy`
+2. `rule.kind=equals` → `== rule.value`；`rule.kind=in_whitelist` → `∈ rule.values[]`
+3. 结果 detail 一律带 `[待验] §11.2-B2`（这个结论依赖尚未闭环的真机事实）
+
+### 检查项 10（哨兵/MON 灭灯）
+
+候选集 = 组件名以 `PORT-` 开头（§2 的 filter 策略 1）∪ `role_rules` 精确点名的口。逐口：
+
+1. `not_applicable_ports` → `SKIPPED_ROLE`
+2. 没有角色规则命中 → `SKIPPED_ROLE`（**网管口 `PORT-1-71/72-NM` 走这一档**，不是 FAIL）
+3. 角色不在 `where.port_role` 内 → `SKIPPED_ROLE`
+4. 配置点名但快照里没有该口 → 按 `missing_data_policy`
+5. 逐 property 取值：任一 `true` → `FAIL`；取值既非 `true` 也非 `false` → `FAIL`（**不猜成 false**）；
+   任一缺失 → 按 `missing_data_policy`；否则 `PASS`
+
+⚠️ 本项**不读** `crossLinks`：灭灯 ≠ 交叉 DOWN，两套独立检测不得互为代理（§2 / §13.3）。
+范围之外的口（监控/哨兵/光源/网管口）落 `SKIPPED_ROLE` 而不是 DATA_MISSING——
+范围判定先于"组件在不在快照里"。
+
 ## 插件私有配置
 
 只有一项（`CoreContext.config` 的命名空间里）：`interval_seconds`，覆盖建议调度间隔
@@ -144,12 +230,16 @@ checks:
 ./gradlew --offline :plugin-checkitem:test
 ```
 
-65 个用例，三组：
+**144 个用例 0 失败 0 跳过**（声明数 == 执行数，逐文件核对），分组：
 
-| 测试类 | 覆盖 |
-|---|---|
-| `InputPowerCheckTest`（23） | 三分类、ONE_WAY 方向、角色分流、缺失语义、阈值来自配置、结果完整性 |
-| `CheckConfigValidationTest`（25） | §14.4 各类拒绝路径（kind 闭集、角色闭集、scope 一致性、角色规则自洽） |
-| `PluginWiringTest`（17） | SPI 发现、清单与描述符一致、依赖卫生、生命周期（半启动 onStop / 卸载不留引用 / 不申请资源） |
+| 测试类 | 条数 | 覆盖 |
+|---|---|---|
+| `BoardConfigCheckTest` | 20 | 检查项 1：10 实例判定、缺失/不适用、期望表来自配置、§14.4 拒绝路径 |
+| `BoardStatusCheckTest` | 17 | 检查项 2：`equals` / `in_whitelist` 两种形态、缺失语义、`[待验] §11.2-B2` 标注 |
+| `PortFaultLedCheckTest` | 24 | 检查项 10：272 口范围、网管口不属范围、与交叉互相独立、布尔解析严格性 |
+| `InputPowerCheckTest` | 23 | 检查项 3：三分类、ONE_WAY 方向、角色分流、缺失语义、阈值来自配置 |
+| `CheckConfigValidationTest` | 25 | §14.4 各类拒绝路径（kind 闭集、角色闭集、scope 一致性、角色规则自洽） |
+| `PluginWiringTest` | 17 | 检查项 3 的 SPI 发现、清单一致、依赖卫生、生命周期 |
+| `CheckItemPluginWiringTest` | 18 | 三个新插件的身份不重复、每个 jar 的清单/SPI 与代码一致、生命周期五条、无设备访问面 |
 
 变异验证（把实现改坏 → 确认断言真的会红 → 还原）记录在 `MUTATION-NOTES.md`。

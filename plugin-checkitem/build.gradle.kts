@@ -35,3 +35,59 @@ tasks.named<Jar>("jar") {
         )
     }
 }
+
+// ============================================================================
+// 每个检查项一个插件 jar（本次新增 #1 / #2 / #10 的打包）
+//
+// 【为什么不能只打一个 jar】
+//   plugin-loader 的裁决规则是「**一个 jar 一个插件**」：
+//   jar 里若发现多个 Plugin 实现且无清单指定 id，会被判 DISABLED（"无法裁决应当加载哪一个"）。
+//   而有清单时它按清单 id 过滤实例——也就是说：**一个 jar 只能声明一个插件 id**。
+//   于是"12 项检查引擎"的正确打包形态是"每项一个 jar，各带自己的清单与 SPI 声明"，
+//   这也是加载器错误信息里给的建议（"若确需多插件，请各打成独立 jar"）。
+//
+// 【主 jar 不变】
+//   `nmlite-plugin-checkitem-<version>.jar` 仍是检查项 3（id=plugin-checkitem），
+//   清单与 SPI 声明一字未改——app 侧的集成测试按名字找它，行为不受影响。
+//
+// 【资源从哪来】
+//   每个插件的清单/SPI 声明放在 `src/plugin-jars/<slug>/META-INF/...`，
+//   **不在** `src/main/resources` 里（否则它们会一起被打进主 jar，出现"一个 jar 里三份清单"
+//   这种自己制造歧义的形态）。`CheckItemPluginWiringTest` 会读回这些文件与代码里的
+//   描述符逐个比对——清单与描述符不一致的失败形态是"装配计划与实际不符"，最难查。
+//
+// 【输出目录】
+//   额外 jar 落在 `build/plugin-jars/`，**不**与主 jar 混在 build/libs/：
+//   app 侧的集成测试会扫描 build/libs 取"第一个 jar"，混入会让它取到不确定的产物。
+// ============================================================================
+data class ExtraPluginJar(val slug: String, val taskName: String, val baseName: String)
+
+val extraPluginJars = listOf(
+    ExtraPluginJar("board-config", "boardConfigPluginJar", "nmlite-plugin-checkitem-board-config"),
+    ExtraPluginJar("board-status", "boardStatusPluginJar", "nmlite-plugin-checkitem-board-status"),
+    ExtraPluginJar("port-fault-led", "portFaultLedPluginJar", "nmlite-plugin-checkitem-port-fault-led"),
+)
+
+val extraJarTasks = extraPluginJars.map { spec ->
+    tasks.register<Jar>(spec.taskName) {
+        group = "build"
+        description = "打包检查项插件 jar：${spec.slug}"
+        archiveBaseName.set(spec.baseName)
+        archiveVersion.set(project.version.toString())
+        destinationDirectory.set(layout.buildDirectory.dir("plugin-jars"))
+        // 类照常全量打进每个 jar（同一份代码），但 META-INF 换成该插件自己的清单与 SPI 声明：
+        // 这是"一个 jar 一个插件"的关键——其余实现类只是同模块的代码，不参与本 jar 的声明。
+        from(sourceSets.main.get().output) {
+            exclude("META-INF/nmlite-plugin.properties")
+            exclude("META-INF/services/com.nmlite.plugin.Plugin")
+        }
+        from(layout.projectDirectory.dir("src/plugin-jars/${spec.slug}"))
+    }
+}
+
+tasks.register("pluginJars") {
+    group = "build"
+    description = "打包全部检查项插件 jar（主 jar + 三个单项 jar，投放 plugins/ 用）"
+    dependsOn(tasks.named("jar"))
+    dependsOn(extraJarTasks)
+}
