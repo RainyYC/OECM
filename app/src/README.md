@@ -130,6 +130,93 @@ NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=$PWD/.run/audit.jsonl \
 `NMLITE_DEVICE_<HOST>_USERNAME` / `_PASSWORD` 注入（HOST 中的 `. : -` 换成 `_` 并大写，
 见 `CredentialStore.fromEnvironment`；该命名约定本身是 host 模块的**待确认项**）。
 
+## 手工验收：`check run <设备> --mock`（八个已实现项跑全）
+
+```bash
+# 1) 八个插件 jar：主 jar(#3) + 每项一个的额外 jar(#1/#2/#4/#5/#6/#10/#11)
+./gradlew --offline :plugin-checkitem:pluginJars
+RUN=$PWD/app/build/checkrun && rm -rf $RUN && mkdir -p $RUN/plugins
+cp ../plugin-checkitem/build/libs/*.jar ../plugin-checkitem/build/plugin-jars/*.jar $RUN/plugins/
+
+# 2) app.properties（示例；判据用 app 自带的 checks-sample.yaml）
+cat > $RUN/app.properties <<EOF
+nmlite.plugins.dir=$RUN/plugins
+nmlite.checks.config=$PWD/app/src/main/resources/checks-sample.yaml
+admission.segments=127.0.0.0/8
+admission.vendors.Huawei.models=TKP1OM256
+devices.PORT1.host=127.0.0.1
+devices.PORT1.vendor=Huawei
+devices.PORT1.model=TKP1OM256
+devices.PORT1.credential.env=PORT1
+devices.PORT1.hostKey.tofu=$RUN/known-hosts
+EOF
+
+# 3) 凭据只从环境变量注入（§9.2；`credential.env=PORT1` ⇒ 键名用 PORT1）
+NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
+  ./gradlew --offline :app:run --args="--config=$RUN/app.properties check run PORT1 --mock"
+```
+
+⚠️ **环境变量键名由 `credential.env=<X>` 决定**（不是由 `devices.PORT1.host` 决定）：
+键名 = `NMLITE_DEVICE_` + `<X>` 大写且 `. : -` 换 `_`。上面写 `credential.env=PORT1`
+就要用 `NMLITE_DEVICE_PORT1_*`；写 `credential.env=127.0.0.1` 才用 `NMLITE_DEVICE_127_0_0_1_*`。
+⚠️ 不要用 `credential.storeKey=<k>`：那条路走**进程内凭据库**（测试用它），命令行里库是空的
+——会以退出码 5（`CREDENTIAL_UNAVAILABLE`）被拒接入。
+
+**期望输出**（本仓实测）：`已跑 : 8  未跑：4`，退出码 **6**（跑完但有 FAIL 结论）。
+未跑的四项必须如实分两类：`[7]`/`[12]` = `NO_IMPLEMENTATION`（待补齐实现），
+`[8]`/`[9]` = `DISABLED_BY_CONFIG`（写路径默认关闭）。⚠️ Gradle 会把非 0 退出码转成
+`BUILD FAILED` —— 退出码 6 是**正常完成**，不是回归。
+
+### 报告尾部为什么有"本次判据来源"一节
+
+引擎只在 **FAIL 行**里带 `expected`/`actual`，故**全部通过**的项看不出自己用的是哪条判据。
+而 `checks-sample.yaml` 里恰好有一对最需要看的配置：检查项 4 与 6 读**同一个叶**
+（`optical-port/state/output-power`）而判据方向**相反**（#4 空闲业务口 `== -60.0`；
+#6 的 ST1-4 `!= -60.0`）。方向抄反会让**两份报告同时全反**且不报错，
+故 `CriteriaView` 在报告之后逐项摊开 `metric / kind / 取值 / 范围 / cross_aware / …`：
+
+```
+[判据 4] 判据 kind=equals_when_idle value_dbm=-60.0；metric=…output-power.instant；范围=port_role=[BUSINESS]；cross_aware=true
+[判据 6] 判据 kind=not_equals        value_dbm=-60.0；metric=…output-power.instant；范围=port_role=[ST1, ST2, ST3, ST4]
+```
+
+这一段**只呈现不解释**（语义在各检查项 README 与 §2 原文里，复述一遍必然分叉），
+也**不重复实现配置校验**（那是插件的事，§14.4）。未跑的项不列：它们永远不会读配置。
+
+### 示例数据的边界（与 `checks-sample.yaml` 配套）
+
+样本文本里凡是"数字"都有出处，**没有为了好跑而编造设备形态**：
+
+| 样本内容 | 出处 |
+|---|---|
+| 业务口 PORT-1-1-255 / 256（input/output 均 -60.0） | §4.5"TWO_WAY 跨端口（255 → 256），两口均无外光" + §4.1（256 的 input-power=-60.0） |
+| ST2/3/4 的 `laser-bias-current` = 2.7 / 7.3 / 8.1 mA 与 output-power | §1.3"哨兵光源 ST1..ST4：有 transceiver*laser-bias-current（5.3/2.7/7.3/8.1 mA）+ output-power（3.5~6.1 dBm），无 input" |
+| ST2/3/4 **没有** temperature、255/256 **没有** link-state/衰耗 | 文档未给出这些口的值 → **故意留空**（编一个值会被后来的人当成实测数据） |
+| 板卡 oper-status 只有 `ACTIVE` | §11.2-B2 里唯一观测到的取值（故 #2 只有 PASS，这是真机事实的边界） |
+
+⚠️ 检查项 11 的极性（`rule.when_unused: skip`）**是待裁决项**，不是文档定义：
+§2-11 只说"在任一 link 的 src 或 dst 中即视为已使用"，未说"不在任何 link 中"判什么。
+插件把它做成**必填键**（缺失即拒绝运行），示例选 `skip` 并在 `checks-sample.yaml` 的注释块里
+写明两种极性的后果与理由。见 **DOC-EXCHANGE R15**。
+
+### 本轮变异验证（改坏 → 完整 `:app:test` 必须变红 → `git checkout` 还原）
+
+| # | 变异 | 变红的用例 |
+|---|---|---|
+| M1 | 示例配置删掉 #4 的配置节 | 3 条（闸门拒绝整轮 ⇒ 端到端全红）★闸门有效 |
+| M2 | #6 的 kind 抄成 #4 的 `equals_when_idle` | 2 条 ★方向防线 |
+| M3 | #6 打开 `cross_aware` | 2 条 ★方向防线 |
+| M4 | #5 给 `greater_than_zero` 加 `value_dbm` | 3 条 |
+| M5 | #11 缺 `when_unused` | 2 条 ★极性必填 |
+| M6 | #11 极性由 `skip` 改成 `fail` | 1 条（报告里 `when_unused` 可见） |
+| M7 | 判据来源不打印 `metric` | 1 条（#4/#6"同一个叶"的对照消失） |
+| M8 | 样本删掉 255/256 | 1 条（#11 变成"没有任何口在使用"） |
+| M9 | 样本删掉 ST2-4 | 1 条（#5/#6 各自只剩 1 条结论） |
+| M10 | `check run` 不输出判据来源小节 | 1 条（接线断掉） |
+
+结论：10 个变异全部被捕获，没有一个逃逸。驱动器是临时脚本（跑完即删），
+还原一律 `git checkout --` 并逐个校验工作区干净。
+
 ## 插件怎么放
 
 把带 `META-INF/services/com.nmlite.plugin.Plugin` 的插件 jar 放进 `nmlite.plugins.dir`，
