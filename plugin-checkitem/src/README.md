@@ -102,11 +102,12 @@ ServiceLoader 发现: com.nmlite.checkitem.InputPowerCheckItem
 
 | 键 | 语义 |
 |---|---|
-| `rule.kind` | `equals_when_idle`（空闲口无光判据）或 `not_equals`（SR/MON 分流） |
+| `rule.kind` | **每项不同**，且**由插件声明**（见下节「插件声明」）：#3 = `power_by_fiber_presence`（按布纤登记分集合）/ #4 = `equals_when_idle` / #6 = `not_equals` / #11 = `present_in_topologies` / #1 = `equals` / #2 = `equals` 或 `in_whitelist` / #5 = `greater_than_zero` / #10 = `all_false` |
 | `rule.value_dbm` | 阈值（dBm）。**没有**代码内默认值：缺了它本插件当场拒绝运行 |
 | `where.port_role` | 本项覆盖的角色（§15 闭集）。缺省 = 不限定 |
 | `role_overrides[]` | `{port_role: [...], rule: {...}}`，角色级阈值替换 |
-| `cross_aware` | 是否启用交叉感知三分类（§2 / §13.3） |
+| `cross_aware` | 是否启用交叉感知三分类（§2 / §13.3）。⚠️ **只有 #4 用它**：它是"空闲 = 不在交叉里"那条推导的配套开关，而该推导已被真机证据证伪（现场 `links`=0 而 `topologies`=126），#3 的 profile 会**拒绝**它 |
+| `rule.when_unused` | **#11 专用**、可选：不写 = 缺省仅报告观测值；写 `fail` = 严格模式（"在册光口都应已布纤"）。旧值 `skip` 已删除（写了会被拒） |
 | `defaults.power_no_light_dbm` | `rule.value_dbm` 缺省时的阈值来源 |
 | `defaults.missing_data_policy` | `report` / `pass` / `fail`（缺省 `report`） |
 
@@ -122,10 +123,12 @@ checks:
     subject: port
     metric: optical_port.state.input_power.instant
     where: { port_role: [BUSINESS, SR1, SR2, MONT, MONR] }
-    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+    # ⚠️ 检查项 3 的口径（真机证据）：在布纤登记里 ⇒ 期望有光；不在 ⇒ 期望无光
+    rule: { kind: power_by_fiber_presence, value_dbm: -60.0 }
+    # 例外集（SR/MON 这类**常亮**口）必须来自配置：§15 红线 4/5，代码里没有自动豁免
     role_overrides:
       - { port_role: [SR1, SR2, MONT, MONR], rule: { kind: not_equals, value_dbm: -60.0 } }
-    cross_aware: true
+    # 刻意不写 cross_aware：它的"空闲"定义已被真机证据证伪，本项会拒绝
 
     # ---- 本插件补充的两个键 ----
     # 1) 端口 → 角色的判定规则（精确名单优先于正则；整串匹配）
@@ -151,18 +154,57 @@ checks:
 - `where` 里出现 `board_model` / `component_type` 等本项不认识的筛选键 → 拒绝：
   静默忽略筛选键会让检查范围超出运维的意图，而报告里看不出来。
 
+## 插件声明（`configKeys` / `ruleKinds`）—— 核心不得硬编码只属于插件域的名字表
+
+两份声明都是**插件与宿主之间的契约**（宿主据此校验 §14 配置），
+且**都必须"声明了就用、用了就声明"**：
+
+| 声明 | 宿主用它做什么 | 说不准的后果 |
+|---|---|---|
+| `configKeys` | 把"插件键"与**笔误**分开（§14.4 未知键警告） | 漏报 ⇒ 合法键被报成「不认识」（假警报，本项目已栽过）；多报 ⇒ 笔误静默通过 |
+| `ruleKinds` | §14.4-2 的放行集 = **§14.1 已知集 ∪ 声明集** | 漏报 ⇒ **插件自己的判据在启动期被拒**（装了却用不了）；多报 ⇒ 宿主的校验说谎 |
+
+本插件各检查项声明的 kind：
+
+| # | `ruleKinds` | 其中属**扩展**（不在 §14.1）的 |
+|---|---|---|
+| 1 | `equals` | — |
+| 2 | `equals`, `in_whitelist` | **`in_whitelist`**（⚠️ 声明机制落地前它**根本写不出来**：功能实现了，配置一写就被 §14.4-2 拒） |
+| 3 | `power_by_fiber_presence`, `not_equals` | **`power_by_fiber_presence`** |
+| 4 | `equals_when_idle` | — |
+| 5 | `greater_than_zero` | — |
+| 6 | `not_equals` | — |
+| 10 | `all_false` | — |
+| 11 | `present_in_topologies` | **`present_in_topologies`** |
+
+⚠️ 扩展 kind 必须同时登记在 `Section14_1Kinds.EXTENSIONS`（`RuleKindDeclarationTest` 会断言
+"插件声明的扩展集 == 登记集"）——**属规格偏离，需经 DOC-EXCHANGE**。
+⚠️ 量纲（该不该有 `value_dbm`）**不由 `ruleKinds` 表达**：§14.4-1 的量纲规则编码的是 §14.1
+各 kind 的约定，宿主不认识插件 kind 的约定就不猜——那份约定的权威是本插件的配置校验
+（缺 `value_dbm` 当场拒绝运行，有测试钉住）。
+
+### ⚠️ 脆弱点：检查项 4 是"交叉 DOWN 单独立项上报"的**唯一载体**
+
+交叉态三分类由共用判定体 `PortPowerJudge` 在 `cross_aware && kind == equals_when_idle` 时执行。
+检查项 3 **已不再走这条路**（判据改为按布纤登记分集合），故今天只剩 #4 覆盖"交叉 DOWN"。
+"只剩一处覆盖"的检测，任何一次改动都可能把它**静默清空**：
+改 #4 的 kind / `cross_aware` / 范围（BUSINESS）前，先确认交叉 DOWN 仍有归属；
+将来 P4 的**交叉管理**（§2 的 #12）落地后，这条应有**独立归属**。
+（反过来，#4 的 `equals_when_idle` 语义在真机上是对的：输出有光要求 OXC 真的切光过去，
+故"不在交叉里 ⇒ 不输出"对**输出**成立，对**输入**不成立——#3 被证伪的是输入那侧。）
+
 ## 八个检查项的判据来源（哪一个配置键）
 
 | # | 检查项 | 数据源 | 判据键（**判据值只能来自配置**） | 范围键 |
 |---|---|---|---|---|
 | 1 | 单板配置/逻辑板 | `components[].description`（= `state/description`） | `rule.kind: equals` + **`board_expectations[].description`**（逐实例的期望板型码，§1.2 表） | `where.component_type` |
 | 2 | 单板工作状态 | `components[].operStatus`（= `state/oper-status`） | `rule.kind: equals` + `rule.value`，**或** `rule.kind: in_whitelist` + `rule.values[]`（`[待验] §11.2-B2`） | `where.component_type`（+ `board_components[]` 显式名单） |
-| 3 | 输入光功率 | `opticalPorts[].inputPower` | `rule.kind: equals_when_idle` + `rule.value_dbm`（+ `role_overrides[].rule`） | `where.port_role` + `role_rules` |
+| 3 | 输入光功率 | `opticalPorts[].inputPower` + **`topologies[].oxcPort`（布纤登记）** | `rule.kind: power_by_fiber_presence` + `rule.value_dbm`（在登记中 ⇒ ≠ 阈值；不在 ⇒ == 阈值）（+ `role_overrides[].rule` 表达常亮口） | `where.port_role` + `role_rules` |
 | 4 | TKP1OM256 **输出**光功率 | `opticalPorts[].outputPower`（= `optical-port/state/output-power`） | `rule.kind: equals_when_idle` + `rule.value_dbm`（+ `role_overrides[].rule`） | `where.port_role` + `role_rules` |
 | 5 | TKP1OMC 激光器开关 | `components[].laserBiasCurrentMa`（= **`transceiver`**/state/laser-bias-current，与 `optical-port` **兄弟**） | `rule.kind: greater_than_zero`（**mA，不归一化**；§14.1 无取值字段） | `where.port_role` + `role_rules` |
 | 6 | TKP1OMC **输出**光功率 | `opticalPorts[].outputPower`（同上，**仅 ST1-4**） | `rule.kind: not_equals` + `rule.value_dbm`（**与 #4 方向相反**） | `where.port_role` + `role_rules` |
 | 10 | 哨兵/MON 灭灯 | `components[].properties`（`properties/property[name]/state/value`） | `rule.kind: all_false` + **`properties[]`**（精确 YANG property 名，§2：`rx-port-fault`/`tx-port-fault`） | `where.port_role` + `role_rules` |
-| 11 | TKP1OMC 光口使用 | **`crossLinks`**（= `links`，**独立数据根**，与 `components` 并列） | `rule.kind: present_in_any_link` + **`rule.when_unused: fail\|skip`**（§2 未定义，必填） | 缺省**全部** `PORT-*`（§14.2：284）；可选 `where.port_role` + `role_rules` |
+| 11 | TKP1OMC 光口使用 | **`topologies[].oxcPort`（布纤登记）** —— 不再是 `links`；`links` 只作观测维度 | `rule.kind: present_in_topologies`；可选 `rule.when_unused: fail`（严格模式）。**缺省 = 仅报告观测值**（R15 裁决） | 缺省**全部** `PORT-*`（§14.2：284）∪ 布纤登记中的口；可选 `where.port_role` + `role_rules` |
 
 八个检查项共享的键：`defaults.missing_data_policy`（缺省 `report`）、
 `role_rules` / `not_applicable_ports`（端口类）、`where.*`、`rule.kind`。
@@ -179,7 +221,9 @@ checks:
 | `[待验] §11.2-B2` | 检查项 2 的 kind/取值/每条结果 detail | 设备侧 `oper-status` 全集未知，仅见 `ACTIVE`：判 `== ACTIVE` 还是 `∈ 白名单` 未裁决 | 由配置选择形态（两种都实现）；真机事实到手后把选定的形态回填进 §14.1/§14.3，并删除本标注 |
 | 契约缺口（无编号） | 检查项 1 的 `require_config_name` | §2 的「+config/name 存在」子判据在 §13.2 的 `Component` 上**没有可读字段**，missingPaths 也没有该路径 → 本项只实现 `description == 板型码` | 模型侧补 `configName` 字段或缺失路径常量后，再实现该子判据 |
 | `[待验]`（模型侧） | 检查项 2 的白名单取值校验 | 配置里写模型 `OperStatus` 未收录的取值会被拒绝；真机若确有该合法值，需先补进 §13.2 的模型 | 补模型枚举 → 配置即可写 |
-| **`[待验] §2-11 极性`** | 检查项 11 的文件头、校验消息、每条结果 detail | §2 只说"在任一 link 的 src/dst 中即视为已使用"，**未定义"未使用"该判 FAIL 还是跳过** | 已做成必填键 `rule.when_unused: fail\|skip`（缺配置即拒绝运行，不替文档裁决）；文档裁决后收窄 schema 并删除本标注 |
+| **`[待验] §2-11 极性`** | 检查项 11 的文件头、校验消息、每条结果 detail | §2 只说"在任一 link 的 src/dst 中即视为已使用"，**未定义"未使用"该判什么** | 已裁决（DOC-EXCHANGE R15）：**缺省仅报告观测值**（`OBSERVED`），不判故障；`rule.when_unused: fail` 保留为可选严格模式（旧值 `skip` 已删除） |
+| **`[待验] topologies 的"容器缺席"`**（转内网确认） | 检查项 3 的空表提示、检查项 11 的空表观测 | 「RPC 成功但响应里没有 `topologies` 容器」按 §4.5 为 `links` 确立的语义算"设备没有该数据"（**不是**取不到）。**设备是否真的存在"有布纤登记、但响应里没有该容器"的形态？** | 若存在，则"容器缺席 = 无登记"对 topologies **不成立**，需回改**取数层**（本插件已把两种读法写进结论，见下）；若不存在，把结论写进文档并删除本标注 |
+| **`[待验] links 的引用完整性`**（只报告） | 检查项 11 的观测维度 | `links` 引用的端口**不在** `components` 里是否算异常——**未实现判定**（样本自身即为反例） | 先要文档结论；现有观测口径（`UNPATCHED_BUT_CROSSED` / `PATCHED_NOT_IN_COMPONENTS`）可无风险上线 |
 | `[待验] §13.2 单位` | 检查项 5 的文件头、结果 detail | `laser-bias-current` 的单位（**mA**）在 §13.2 标注为"属【待验】：真机仅见 5.3/2.7/7.3/8.1 量级" | `> 0` 判据不受影响；真机核对后若单位不同，改报告量纲即可 |
 | **§2/§14.3 判据 vs §13.2 模型（缺口）** | `where.board_model`（#1/#4/#5/#6/#11 共用文案 `ConfigCommon.BOARD_MODEL_GAP`） | §14.3 给 #5/#6 的 where 写了 `board_model: P1OMC`，但 §13.2 的 `Component`/`OpticalPort` **没有"端口 → 所属板卡"的关联**，且端口名是不透明字符串、不得 parse 槽位语义（§11 B3） | 本实现**指名到键地拒绝**（不静默忽略）；模型侧补 port→board 关联后即可支持 |
 
@@ -190,13 +234,19 @@ checks:
 1. 命中 `not_applicable_ports` → `SKIPPED_ROLE`
 2. 没有角色规则命中 → `SKIPPED_ROLE`（**不猜**）
 3. 角色不在 `where.port_role` 内 → `SKIPPED_ROLE`（ST1-4 走这一档）
-4. 交叉感知（**只对 `equals_when_idle` 生效**，复用 `southbound-model` 的 `CrossClassifier`）：
+3.5 **按布纤登记分集合**（**只对 `power_by_fiber_presence` 生效**，检查项 3 的唯一基础判据）：
+   查 `DeviceSnapshot.topology(port)`——在登记中 ⇒ 期望**有光**（无光 = `FAIL`，原因写明 **LOS/断纤**）；
+   不在 ⇒ 期望**无光**（有光 = `FAIL`，原因写明 **意外/误插**）。
+   ⚠️ 布纤登记**为空表**时，每个带光口都会落到"意外/误插"侧 ⇒ detail 必须点出
+   "布纤登记为空表"并给出核实提示（"设备真的没有登记"与"响应里没有容器"两种读法**无法区分**）。
+   ⚠️ 集合成员事实同时进 `expected`/`detail`（报告里要能看出结论是按哪一侧判的）。
+4. 交叉感知（**只对 `equals_when_idle` 生效**，即**只有检查项 4**；复用 `southbound-model` 的 `CrossClassifier`）：
    - 空闲 → 套用无光判据
    - 应激活方向均 `LINK_UP` → `SKIPPED_IDLE_CROSS`
    - 任一**应激活方向** `LINK_DOWN` → `FAIL`（**单独立项上报**，不套用无光判据）
    - 交叉 state 读不到 → `DATA_MISSING`（`absent ≠ LINK_DOWN`）
    - ⚠️ `ONE_WAY` 的返向 `dst-src-state=LINK_DOWN` 是设计正常态，**不判**（否则全量误报）
-5. 取 `input-power`：叶缺失 → 按 `missing_data_policy`（缺省 `DATA_MISSING`）；
+5. 取功率叶：叶缺失 → 按 `missing_data_policy`（缺省 `DATA_MISSING`）；
    **`-60.0` 是真实测量值，不是缺失**（§13.1-2）
 6. 比较：`== value_dbm` / `!= value_dbm`
 
@@ -263,18 +313,33 @@ MONT/MONR 与业务口落 `SKIPPED_ROLE`。**不做交叉感知**：ST1-4 是光
 
 ### 检查项 11（TKP1OMC 光口使用）
 
-数据源是 **`links`**（独立数据根，模型里是 `DeviceSnapshot.crossLinks`），不是 `components`。
-判定复用 `CrossClassifier.isPortUsed`（§13.2 为它定义了双向索引——list 的 key 是 src-port，
-只按 key 索引会漏掉"仅作 dst 出现"的口）。**只看存在性**：方向 state 的 UP/DOWN 不参与
-（那是检查项 3/4 的交叉三分类）。
+**判据依据 = `topologies`（布纤登记）成员**（维护侧裁决）："已使用 / 已布纤"的正确语义是
+布纤登记成员。⚠️ 曾经用 `links`（在不在交叉里）——那会让极性选择的**爆炸半径失真 126 倍**
+（现场 `links`=0 而 `topologies`=126：126 个"已布纤未开通"的口会被判成"未使用"）。
+旧 kind `present_in_any_link` 在本项被**明确拒绝**（它判的是 links，名字与实现必须一致）。
 
-范围缺省 = **全部 `PORT-*`**（§1.3 的 284 个，含网管口；§14.2 表也是 284）。
-`links` 为空表是**确定事实**（= 无任何交叉）：此时每个口都会得到明确结论（按极性落 FAIL 或
-`SKIPPED_ROLE`），不会崩、也不会整条消失。
+**缺省口径 = 仅报告观测值**（`CheckStatus.OBSERVED`，DOC-EXCHANGE R15 裁决），**不判故障**。
+观测值同时给出**两个独立事实**的组合（它们互相推不出来）：
 
-⚠️ **"未使用"的处置 §2 没有定义** → 必填配置 `rule.when_unused: fail|skip`，缺了就拒绝运行
-（见 `[待验] §2-11 极性`）。
-范围之外的口（监控/哨兵/光源/网管口）落 `SKIPPED_ROLE` 而不是 DATA_MISSING——
+| `actual` | 含义 |
+|---|---|
+| `PATCHED_AND_CROSSED` | 已布纤 **且**已有交叉：正常在用 |
+| **`PATCHED_NOT_CROSSED`** | **已布纤但无交叉** ← 现场 126 口的形态（布了纤、未开通业务） |
+| `UNPATCHED_BUT_CROSSED` | 未布纤却有交叉：**只如实记录，不判**（"交叉是否允许预配在未布纤的口上"无文档结论） |
+| `UNPATCHED` | 未布纤、无交叉 |
+| `PATCHED_NOT_IN_COMPONENTS` | 拓扑登记了、本次 `components` 里没有（悬空登记，同样只记录） |
+
+五个取值**一律是观测值**：不是通过（`PASS`）、不是故障（`FAIL`）、也不是跳过
+（`SKIPPED_*` 的语义是"没评估"，而本项评估了）。
+
+`rule.when_unused: fail` 是**可选严格模式**（语义 = "在册光口都应**已布纤**"）：不写该键就是
+缺省观测口径。`topologies` 为空表是"设备没有布纤登记"这个**正常态**：缺省下每个口观测为
+`UNPATCHED`（detail 写明"topologies 0 条"），严格模式下全部 `FAIL`（结论明确，且是配置选择的后果）。
+
+**候选集** = `PORT-*` 组件 ∪ `role_rules` 里的精确名单 ∪ **布纤登记中的口**：
+最后一项是刻意的——悬空登记（登记了但组件里没有）也必须有观测结论，
+否则"设备与台账不一致"会从报告里整条消失（§15 红线 3）。
+范围之外的口（监控/哨兵/光源/网管口）落 `SKIPPED_ROLE` 而不是 `DATA_MISSING`——
 范围判定先于"组件在不在快照里"。
 
 ## 插件私有配置

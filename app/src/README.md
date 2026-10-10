@@ -183,6 +183,22 @@ NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
 这一段**只呈现不解释**（语义在各检查项 README 与 §2 原文里，复述一遍必然分叉），
 也**不重复实现配置校验**（那是插件的事，§14.4）。未跑的项不列：它们永远不会读配置。
 
+### 插件声明接进 `check run`：配置键 + 判据 kind（一条通路，两个声明）
+
+`check run` 用**同一批在册检查项**取两份声明并一起交给配置层：
+
+```kotlin
+val declaredKeys  = ChecksConfigYaml.declaredKeysOf(available.values)   // §14.4 未知键警告
+val declaredKinds = ChecksConfigYaml.declaredKindsOf(available.values)  // §14.4-2 词汇表放行
+ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = declaredKeys, declaredPluginKinds = declaredKinds)
+```
+
+⚠️ **为什么必须一条通路**：两条通路必然分叉，而分叉的症状是"某一份声明没生效"——
+表现是**合法配置被误拒**（插件装了却用不了）或**笔误被误放**（检查项根本不判它）。
+⚠️ 曾经的状态：`declaredKeysOf` 有了（t26）、`ruleKinds` 没有 ⇒ `checks-sample.yaml` 里
+#3/#11 的新 kind 在启动期被 §14.4-2 拒掉（退出码 2）。**现已接通**，示例配置可以直接用
+插件扩展的 kind。
+
 ### 观测值（OBSERVED）在报告里怎么读
 
 §13.4 的 `CheckStatus` 有一个**不是结论**的取值：`OBSERVED`（观测值）。
@@ -209,6 +225,9 @@ NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
 | ST2/3/4 **没有** temperature、255/256 **没有** link-state/衰耗 | 文档未给出这些口的值 → **故意留空**（编一个值会被后来的人当成实测数据） |
 | 板卡 oper-status 只有 `ACTIVE` | §11.2-B2 里唯一观测到的取值（故 #2 只有 PASS，这是真机事实的边界） |
 
+⚠️ 检查项 11 的**数据源已从 `links` 改为 `topologies`**（维护侧裁决）："已使用/已布纤"
+的正确语义是**布纤登记成员**；以 links 判会让极性选择的爆炸半径失真 126 倍。
+观测值里同时给出"布纤登记 × 交叉"两个独立事实（如 `PATCHED_NOT_CROSSED` = 已布纤但无交叉）。
 ⚠️ 检查项 11 的口径（曾作为 **DOC-EXCHANGE R15** 上报）**已裁决**：
 §2-11 只说"在任一 link 的 src 或 dst 中即视为已使用"，未说"不在任何 link 中"判什么；
 裁决结果是维护侧建议、用户确认的口径 —— **缺省仅报告 USED / UNUSED 的观测值，不据此判故障**。

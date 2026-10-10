@@ -15,7 +15,10 @@
  * 校验逻辑（§14.4 七条，本模块实现可离线验证的）：
  *
  *   §14.4-1  value_dbm 量纲校验（dBm 类 kind 必须有；非 dBm 类不得有）
- *   §14.4-2  rule.kind 闭集校验（未在 §14.1 词汇表中的 kind → 报错）
+ *   §14.4-2  rule.kind 校验（未在 §14.1 词汇表**且没有任何检查项声明**的 kind → 报错）
+ *             ⚠️ 放行集 = **§14.1 的已知集 ∪ 插件声明的集**：带来新判据 kind 的插件
+ *                必须能热装（§0 的唯一硬需求），"装插件要先改核心源码"不可接受。
+ *                本意不变：**挡住打错的 kind**——"未知且未声明"照样报错。
  *   §14.4-3  未知 metric 报错（非空校验；完整闭集待文档补全）
  *   §14.4-4  port_role 闭集校验（§15 闭集：BUSINESS/SR1/SR2/MONT/MONR/ST1-4）
  *   §14.4-5  where 与 role_overrides 的 scope 一致性
@@ -53,7 +56,14 @@ class ChecksConfigValidator {
     // §14.1 闭集
     // ========================================================================
 
-    /** §14.1 rule.kind 词汇表（闭集）。 */
+    /**
+     * §14.1 的 rule.kind 词汇表（**文档里已知的那些**）。
+     *
+     * ⚠️ 它**不再是**放行集的全部：实际放行集是「本集 ∪ 在册检查项声明的 kind」
+     *    （见 [validate] 的 `declaredKinds`）。理由见 [com.nmlite.plugin.CheckItem.ruleKinds]：
+     *    核心硬编码一份只属于插件域的名字表，会让"装一个带新判据的插件"必须先改核心源码，
+     *    与 §0 的"运行时热插拔"直接冲突（`configKeys` 那次修的是同一个病）。
+     */
     val validKinds: Set<String> = setOf(
         "equals",
         "not_equals",
@@ -85,9 +95,15 @@ class ChecksConfigValidator {
     /**
      * 校验一份判据配置。
      *
+     * @param declaredKinds **插件声明的 `rule.kind`**：`checkId → kind 集`
+     *   （由 [ChecksConfigYaml.declaredKindsOf] 从在册的 [com.nmlite.plugin.CheckItem] 得到）。
+     *   这些 kind 与 §14.1 的已知集**并集**放行 —— 但"未知且未声明"仍然报错（§14.4-2 的本意）。
      * @return 全部错误列表；空列表 = 通过。
      */
-    fun validate(config: ChecksConfig): List<ValidationError> {
+    fun validate(
+        config: ChecksConfig,
+        declaredKinds: Map<String, Set<String>> = emptyMap(),
+    ): List<ValidationError> {
         val errors = mutableListOf<ValidationError>()
 
         // 全局 defaults 校验
@@ -105,7 +121,7 @@ class ChecksConfigValidator {
                 errors += ValidationError(id, "id", "check id 重复：$id（§14.4 要求 id 唯一）")
             }
             seenIds += id
-            errors += validateCheck(check)
+            errors += validateCheck(check, declaredKinds[id].orEmpty())
         }
         return errors
     }
@@ -127,7 +143,7 @@ class ChecksConfigValidator {
         return errors
     }
 
-    private fun validateCheck(c: CheckConfig): List<ValidationError> {
+    private fun validateCheck(c: CheckConfig, declaredKinds: Set<String>): List<ValidationError> {
         val errors = mutableListOf<ValidationError>()
         val id = c.id ?: return errors
 
@@ -157,12 +173,21 @@ class ChecksConfigValidator {
             val kind = rule.kind
             if (kind.isNullOrBlank()) {
                 errors += ValidationError(id, "rule.kind", "rule 存在但 kind 为空")
-            } else if (kind !in validKinds) {
+            } else if (kind !in validKinds && kind !in declaredKinds) {
                 errors += ValidationError(
                     id,
                     "rule.kind",
-                    "rule.kind=$kind 不在 §14.1 词汇表 $validKinds 内（§14.4-2）",
+                    "rule.kind=$kind 不在 §14.1 词汇表 $validKinds 内，" +
+                        "也没有任何检查项声明它（检查项 $id 声明的是 $declaredKinds）（§14.4-2）。" +
+                        "⚠️ 本条防的是**打错的 kind**（如 equal_when_idle）：若这确实是本插件" +
+                        "要用的新判据，请在插件的 CheckItem.ruleKinds 里声明它。",
                 )
+            } else if (kind !in validKinds) {
+                // §14.4-2 放行的是**插件声明的** kind：宿主不认识它的量纲约定，不猜。
+                // ⚠️ §14.4-1 的量纲规则编码的是 §14.1 各 kind 的约定（谁该有 value_dbm），
+                //    对插件自带的 kind 无从判断——那份约定的权威是**插件自己的配置校验**
+                //    （它会拒绝"该有却没有 / 不该有却有"），故这里**不**套用 §14.1 的量纲规则。
+                //    这不是放宽验收：判据仍然只能来自配置（§15 红线 4），只是校验的责任人换了。
             } else {
                 // §14.4-1 量纲校验
                 val hasDbm = rule.valueDbm != null

@@ -85,14 +85,36 @@ object CheckConfigKeys {
  *    错误信息里两类都列出来，运维一眼能看出是把别的检查项配置抄错了行。
  */
 object Section14_1Kinds {
-    /** §14.1 词汇表全集。 */
-    val ALL: List<String> = listOf(
+    /** §14.1 词汇表**原文**的全集（文档里已有的那些）。 */
+    val DOC_VOCABULARY: List<String> = listOf(
         "equals", "not_equals", "equals_when_idle",
         "blacklist_absent", "all_false", "present_in_any_link", "greater_than_zero",
     )
 
+    /**
+     * 本插件对词汇表的**扩展**（属规格偏离，已上报 DOC-EXCHANGE）。
+     *
+     * ⚠️ 为什么必须扩：真机证据把两条既有语义都证伪了 ——
+     *    · `equals_when_idle` 的"空闲"是从**交叉成员**推的；现场 links=0 而 topologies=126，
+     *      "已布纤未开通"是常态 ⇒ 照旧判会得到 126 条误报；
+     *    · `present_in_any_link` 判的是"在不在交叉里"，而"已使用/已布纤"的正确语义是
+     *      **topologies 成员**（维护侧裁决）。
+     *    ⚠️ 两条既有 kind 都**保留**在词汇表里：它们描述的事实没错，只是**不适用于这两项**。
+     */
+    val EXTENSIONS: List<String> = listOf(
+        "power_by_fiber_presence", // #3：按布纤登记分集合判输入光功率
+        "present_in_topologies", // #11：该口是否已在布纤登记中
+        // ⚠️ #2 的 `in_whitelist`：它**一直是**插件侧扩展，但此前从没登记过，
+        //    于是"插件实现了、配置却写不出来"（宿主 §14.4-2 只认 §14.1 已知集，
+        //    配置一写就在启动期被拒）。声明机制落地后它才第一次真的可用。
+        "in_whitelist",
+    )
+
+    /** 词汇表全集（原文 + 本插件扩展）——错误消息里列它，让运维知道能写什么。 */
+    val ALL: List<String> = DOC_VOCABULARY + EXTENSIONS
+
     /** 本检查项（3）实现的 kind。 */
-    val IMPLEMENTED_BY_THIS_CHECK: List<String> = listOf("equals_when_idle", "not_equals")
+    val IMPLEMENTED_BY_THIS_CHECK: List<String> = listOf("power_by_fiber_presence", "not_equals")
 }
 
 /**
@@ -105,6 +127,32 @@ object Section14_1Kinds {
 enum class RuleKind(val wire: String) {
     EQUALS_WHEN_IDLE("equals_when_idle"),
     NOT_EQUALS("not_equals"),
+
+    /**
+     * **按布纤登记分集合判期望光功率**（本插件对 §14.1 的扩展，见文件头"规格扩展"）。
+     *
+     * 语义（判据值 = [thresholdDbm]，即"无光"哨兵值）：
+     *   · 该口**在布纤登记中**（`snapshot.topologies` 的 `oxc-port`）⇒ 期望**有光**（≠ 阀值）；
+     *     实测无光 ⇒ FAIL（**LOS / 断纤**）。
+     *   · 该口**不在登记中** ⇒ 期望**无光**（== 阀值）；
+     *     实测有光 ⇒ FAIL（**意外 / 误插**）。
+     *
+     * ⚠️ 为什么不能用 [EQUALS_WHEN_IDLE] 表达：它的"空闲"是从**交叉成员**推出来的
+     *    （不在任何 link 里 ⇒ 空闲 ⇒ 应当无光）。真机只读核查证伪了该推导：
+     *    现场 `links`=0 而 `topologies`=126，**拓扑 126 口与带光 126 口完全重合**
+     *    —— "已布纤、未开通"是常态，而带光与交叉是**两个独立事实**。
+     *    照旧口径判会得到 **126 条误报**。
+     */
+    POWER_BY_FIBER_PRESENCE("power_by_fiber_presence"),
+
+    /**
+     * **该口是否在布纤登记（topologies）中**（本插件对 §14.1 的扩展）。
+     *
+     * ⚠️ 与 §14.1 的 `present_in_any_link` **不是**同一个判据：后者判"在不在交叉里"。
+     *    "已使用/已布纤"的正确语义是 topologies 成员（维护侧裁决）——
+     *    以 links 判"使用"会让极性选择的爆炸半径失真（现场 links=0 而 topologies=126）。
+     */
+    PRESENT_IN_TOPOLOGIES("present_in_topologies"),
     ;
 
     companion object {
@@ -167,13 +215,30 @@ data class PortRule(val kind: RuleKind, val thresholdDbm: Double) {
     fun expectedText(): String = when (kind) {
         RuleKind.EQUALS_WHEN_IDLE -> "== ${dbmText(thresholdDbm)}"
         RuleKind.NOT_EQUALS -> "!= ${dbmText(thresholdDbm)}"
+        RuleKind.POWER_BY_FIBER_PRESENCE ->
+            "在布纤登记中 != ${dbmText(thresholdDbm)}；不在登记中 == ${dbmText(thresholdDbm)}"
+        RuleKind.PRESENT_IN_TOPOLOGIES -> "在布纤登记（topologies）中"
     }
 
-    /** 判定单个实测值。 */
-    fun accepts(actualDbm: Double): Boolean = when (kind) {
-        RuleKind.EQUALS_WHEN_IDLE -> actualDbm == thresholdDbm
-        RuleKind.NOT_EQUALS -> actualDbm != thresholdDbm
+    /**
+     * 本判据在该口的"布纤登记"事实上**期望有光**吗？
+     *
+     * ⚠️ 只有 [RuleKind.POWER_BY_FIBER_PRESENCE] 依赖 [registered]；
+     *    另两个 kind 的期望与它无关（故 [accepts] 的单参重载是安全的）。
+     */
+    fun expectsLit(registered: Boolean): Boolean = when (kind) {
+        RuleKind.EQUALS_WHEN_IDLE -> false // 空闲 ⇒ 无光
+        RuleKind.NOT_EQUALS -> true // 常亮 / 必须有光
+        RuleKind.POWER_BY_FIBER_PRESENCE -> registered
+        RuleKind.PRESENT_IN_TOPOLOGIES -> registered
     }
+
+    /** 判定单个实测值（不依赖布纤登记的 kind 用这个重载）。 */
+    fun accepts(actualDbm: Double): Boolean = accepts(actualDbm, registered = false)
+
+    /** 判定单个实测值；[registered] = 该口是否在布纤登记中。 */
+    fun accepts(actualDbm: Double, registered: Boolean): Boolean =
+        if (expectsLit(registered)) actualDbm != thresholdDbm else actualDbm == thresholdDbm
 }
 
 /** dBm 的展示形式。集中一处，避免各处的格式漂移（`-60.0` / `-60` / `-60.0dBm`）。 */
@@ -265,8 +330,23 @@ data class CheckConfigProfile(
     val label: String = "检查项 3",
     /** 本项实现的 `rule.kind`（其余 kind 一律拒绝，并列出 §14.1 全集）。 */
     val allowedKinds: List<RuleKind> = RuleKind.entries.toList(),
-    /** 是否允许 `cross_aware`（只对 equals_when_idle 有意义）。 */
+    /**
+     * 是否允许 `cross_aware`。
+     *
+     * ⚠️ 交叉感知是"不在交叉里 ⇒ 空闲 ⇒ 应当无光"这套推导的配套开关。
+     *    真机证据证伪了该推导（见 [RuleKind.POWER_BY_FIBER_PRESENCE]），
+     *    故按布纤登记分集合的项（#3）**拒绝**它：两者会给出互相矛盾的期望。
+     */
     val allowCrossAware: Boolean = true,
+
+    /**
+     * 基础判据（`rule`，不是 override）**必须**是哪个 kind；null = 不限定。
+     *
+     * ⚠️ 只对 `rule` 生效，`role_overrides` 仍可自由使用 [allowedKinds] 里的其它 kind ——
+     *    #3 正是这个形状：基础判据必须"按布纤登记分集合"，而 SR/MON 这类**常亮**端口
+     *    用 override 换成 `not_equals`（例外集来自配置，不硬编码）。
+     */
+    val requiredBaseKind: RuleKind? = null,
     /** `where` 里"判不了但有明确原因"的键 → 解释文本（如 board_model）。 */
     val whereGaps: Map<String, String> = emptyMap(),
 )
@@ -290,6 +370,21 @@ object CheckConfigReader {
             CheckConfigKeys.RULE,
             profile,
         )
+
+        // 基础判据的 kind 若被 profile 限定（如 #3 必须"按布纤登记分集合"），在这里把住。
+        // ⚠️ 只查 `rule`：override 换成别的 kind 是**正常用法**（#3 的 SR/MON 常亮就是这样）。
+        profile.requiredBaseKind?.let { required ->
+            if (baseRule.kind != required) {
+                throw CheckConfigException(
+                    "${CheckConfigKeys.RULE}.${CheckConfigKeys.KIND}=${baseRule.kind.wire} 不是 " +
+                        "${profile.label} 的基础判据形态（必须是 ${required.wire}）。" +
+                        "⚠️ 另两个 kind 描述的事实没错，但**不适用于本项**：真机证据表明" +
+                        "「交叉成员」推不出该口该不该有光（现场 links=0 而 topologies=126）。" +
+                        "要对某类角色换判据（例如哨兵/监控口**常亮**），请用 " +
+                        "${CheckConfigKeys.ROLE_OVERRIDES}——例外集必须来自配置（§15 红线 4/5）。",
+                )
+            }
+        }
 
         // ---- where（筛选）----
         val where = raw[CheckConfigKeys.WHERE].asMapOrNull()

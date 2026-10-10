@@ -257,6 +257,16 @@ class LaserBiasCheckItem : BaseCheckItemPlugin() {
      *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
+    /**
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     *
+     * 检查项 "5"：§14.1 的 `greater_than_zero`（mA，不归一化）。
+     *
+     * ⚠️ 与 [configKeys] 同形的契约：**声明了就必须真的用**（否则宿主的校验会说谎）、
+     *    **用了就必须声明**（否则合法配置在启动期被拒，插件装了却用不了自己的判据）。
+     */
+    override val ruleKinds: Set<String> = setOf("greater_than_zero")
+
     override val configKeys: Set<String> = setOf(
         "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
         "not_applicable_ports", // 设计上就没有该叶的口（落 SKIPPED_ROLE）

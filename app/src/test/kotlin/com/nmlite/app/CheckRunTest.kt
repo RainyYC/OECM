@@ -71,12 +71,14 @@ class CheckRunTest {
      *    手工验收（`:app:run --args="check run PORT1 --mock"`）用的就是那份，
      *    两处各写一份迟早会分叉——而"手工能跑、测试不能跑"是最浪费时间的形态。
      */
-    private fun writeChecksYaml(dir: Path): Path {
+    private fun writeChecksYaml(dir: Path, transform: (String) -> String = { it }): Path {
         val f = dir.resolve("checks.yaml")
         val fromClasspath = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
             "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
         }
-        Files.copy(Path.of(fromClasspath.toURI()), f)
+        // ⚠️ 默认**逐字复制**样本（不要在测试里另写一份配置：两份必然分叉）。
+        //    [transform] 只给"故意构造某种世界"的用例用，且必须在调用处写明构造的是什么世界。
+        Files.write(f, transform(Files.readString(Path.of(fromClasspath.toURI()))).toByteArray())
         return f
     }
 
@@ -219,7 +221,7 @@ class CheckRunTest {
     }
 
     @Test
-    fun `★ 光口级四项跑出结论：#4 与 #6 同一个叶、方向相反，#5 带 mA 量纲，#11 来自 links（观测值）`() {
+    fun `★ 光口级四项跑出结论：#4 与 #6 同一个叶、方向相反，#5 带 mA 量纲，#11 来自 topologies（观测值）`() {
         // ⚠️ 【这条用例存在的理由】
         //   1. 检查项 4 与 6 读**同一个叶**（optical-port/state/output-power）而判据方向**相反**
         //      （#4 空闲业务口 == -60.0；#6 的 ST1-4 != -60.0）。方向抄反会让**两份报告同时全反**
@@ -261,19 +263,33 @@ class CheckRunTest {
         // #6 / #5：ST1-4 四个口都应有结论
         assertTrue(block("6").contains("PASS=4"), "#6 应判 ST1-4 四个口（输出光功率 != -60.0）：${block("6")}")
         assertTrue(block("5").contains("PASS=4"), "#5 应判 ST1-4 四个口（激光器电流 > 0）：${block("5")}")
-        // #11：**全部是观测值**（缺省口径）——两个口 USED、其余 UNUSED，都不判故障
+        // #11：**全部是观测值**（缺省口径），且观测值给出"布纤登记 × 交叉"两个独立事实。
+        // ⚠️ 期望值按插件侧语义推导（本样本：components 里 11 个 PORT-* + topologies 里多一个
+        //    悬空的 PORT-9-9-9 = 12 个口）。这几条断言在 host 支持新 rule.kind 之前
+        //    无法端到端观察到（见 checks-sample.yaml 顶部的"已知阻塞"）。
         assertTrue(
-            block("11").contains("OBSERVED=11"),
-            "#11 缺省应把每个口都记为观测值（本样本 11 个口）：${block("11")}",
+            block("11").contains("OBSERVED=12"),
+            "#11 缺省应把每个候选口都记为观测值（11 个组件口 + 1 个悬空登记）：${block("11")}",
         )
         assertTrue(
             !block("11").contains("FAIL="),
-            "#11 缺省不得判故障（R15：未使用不天然意味着 FAIL）：${block("11")}",
+            "#11 缺省不得判故障（R15：未布纤不天然意味着 FAIL）：${block("11")}",
         )
         assertTrue(
-            block("11").contains("· OBSERVED PORT-1-1-255：USED") &&
-                block("11").contains("· OBSERVED PORT-1-1-1：UNUSED"),
-            "观测值要逐条打印（USED 与 UNUSED 都要看得见）：${block("11")}",
+            block("11").contains("· OBSERVED PORT-1-1-255：PATCHED_AND_CROSSED"),
+            "已布纤且已有交叉要如实报出：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-1-1-1：PATCHED_NOT_CROSSED"),
+            "**已布纤但无交叉**（现场 126 口的形态）必须与「未布纤」分得开：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-1-1-3：UNPATCHED"),
+            "未布纤要如实报出：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-9-9-9：PATCHED_NOT_IN_COMPONENTS"),
+            "悬空登记（拓扑有、组件没有）也必须有观测结论：${block("11")}",
         )
 
         // ---- 判据来源小节：#4/#6 的"同一个叶、方向相反" ----
@@ -304,7 +320,7 @@ class CheckRunTest {
         )
         val c11 = text.lineSequence().firstOrNull { it.startsWith("[判据 11] ") }
         assertTrue(
-            c11!!.contains("kind=present_in_any_link") && c11.contains("metric=cross_links"),
+            c11!!.contains("kind=present_in_topologies") && c11.contains("metric=topologies"),
             "★ #11 的判据与数据源要看得见：$c11",
         )
         // ⚠️ 缺省口径（R15 裁决：仅报告观测值）下**不该有** when_unused：
@@ -405,11 +421,14 @@ class CheckRunTest {
             obsRows.none { it.contains("✗") || it.contains("✓") },
             "观测行不得用通过/失败的符号：\n${obsRows.take(3).joinToString("\n")}",
         )
-        assertTrue(obsRows.any { it.contains("USED") } && obsRows.any { it.contains("UNUSED") }, "两种观测都要出现：\n${obsRows.take(5).joinToString("\n")}")
+        assertTrue(
+            obsRows.any { it.contains("PATCHED_") } && obsRows.any { it.contains("UNPATCHED") },
+            "观测值要同时出现「已布纤」与「未布纤」两类：\n${obsRows.take(5).joinToString("\n")}",
+        )
 
         // ② 计数行里观测值**不**混进 PASS/FAIL
         assertTrue(
-            reportLines.any { it.trimStart().startsWith("状态：") && it.contains("OBSERVED=11") },
+            reportLines.any { it.trimStart().startsWith("状态：") && it.contains("OBSERVED=12") },
             "观测值应作为独立计数出现：\n${reportLines.filter { it.contains("状态：") }.joinToString("\n")}",
         )
 
@@ -483,7 +502,20 @@ class CheckRunTest {
         // 刻意**不装任何插件**：声明集为空 = 最典型的"接线退化"世界
         val pluginsDir = dir.resolve("plugins")
         Files.createDirectories(pluginsDir)
-        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        // ⚠️ 本用例要构造的是"**一个声明都没有**"的世界，所以配置里的 kind 必须落在
+        //    §14.1 的已知集内——否则连配置层都过不去（"未知且未声明 ⇒ 报错"是 §14.4-2 的
+        //    本意，另有 host 侧的对照用例钉住），本用例根本走不到"兜底集/提示"那一步。
+        //    故这里只把样本里**两个插件扩展 kind** 换成等价的 §14.1 kind，别的不动。
+        val legacyKinds = mapOf(
+            "power_by_fiber_presence" to "equals_when_idle",
+            "present_in_topologies" to "present_in_any_link",
+        )
+        val cfg = writeConfig(
+            dir,
+            writeChecksYaml(dir) { text ->
+                legacyKinds.entries.fold(text) { acc, (new, old) -> acc.replace(new, old) }
+            },
+        )
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
 

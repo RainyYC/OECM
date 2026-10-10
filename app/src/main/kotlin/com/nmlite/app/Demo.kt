@@ -54,12 +54,23 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 
-/** demo 用的样本集：请求与回复成对，来自 classpath（`app/src/main/resources/samples/`）。 */
+/**
+ * demo / `check run --mock` 用的样本集：请求与回复成对，来自 classpath
+ * （`app/src/main/resources/samples/`）。
+ *
+ * ⚠️ 为什么是**四**对而不是三对：§1.4 的 `running` 顶层有 4 根，缺 `topologies` 会让
+ *    "已布纤未开通"（现场：`links`=0 而 `topologies`=126）与"空闲口"无法区分 ——
+ *    检查项 3 因此全量误报。少的这对曾让 mock 路径把 topologies 那次 RPC 落到
+ *    mock 的默认回复（`<ok/>`），于是**引擎按"设备没有拓扑登记"处理**：
+ *    真机路径不受影响（它直接读设备），但 mock 上端到端验不了新判据。
+ */
 class SampleSet(
     val getComponentsRpc: String,
     val getComponentsReply: String,
     val getCrossLinksRpc: String,
     val getCrossLinksReply: String,
+    val getTopologiesRpc: String,
+    val getTopologiesReply: String,
     val getAlarmsRpc: String,
     val getAlarmsReply: String,
 ) {
@@ -77,6 +88,8 @@ class SampleSet(
                 getComponentsReply = read("reply-get-components.xml"),
                 getCrossLinksRpc = read("rpc-get-cross-links.xml"),
                 getCrossLinksReply = read("reply-get-cross-links.xml"),
+                getTopologiesRpc = read("rpc-get-topologies.xml"),
+                getTopologiesReply = read("reply-get-topologies.xml"),
                 getAlarmsRpc = read("rpc-get-alarms.xml"),
                 getAlarmsReply = read("reply-get-alarms.xml"),
             )
@@ -382,9 +395,11 @@ object DemoCommand {
     internal fun sampleScript(samples: SampleSet): Map<String, String> = mapOf(
         "<components" to samples.getComponentsReply,
         "<links" to samples.getCrossLinksReply,
+        "<topologies" to samples.getTopologiesReply,
         "<alarms" to samples.getAlarmsReply,
         "components" to samples.getComponentsReply,
         "links" to samples.getCrossLinksReply,
+        "topologies" to samples.getTopologiesReply,
         "alarms" to samples.getAlarmsReply,
     )
 }

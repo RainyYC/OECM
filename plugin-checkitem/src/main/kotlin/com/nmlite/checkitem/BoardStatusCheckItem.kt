@@ -350,6 +350,19 @@ class BoardStatusCheckItem : BaseCheckItemPlugin() {
      *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
+    /**
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     *
+     * 检查项 "2"：§14.1 给本项的是 `equals`；**`in_whitelist` 是本插件补充的 kind**（判 "oper-status ∈ 白名单"）。
+     * ⚠️ 它此前**装不上**：宿主 §14.4-2 只认 §14.1 的已知集，于是"插件实现了 yet 配置写不出来"
+     *    ——配置一旦写 `in_whitelist` 就在启动期被拒（插件自己的测试绕过了宿主，所以没暴露）。
+     *    这正是本声明机制存在的第二个理由（第一个是 §3 要的新判据）。
+     *
+     * ⚠️ 与 [configKeys] 同形的契约：**声明了就必须真的用**（否则宿主的校验会说谎）、
+     *    **用了就必须声明**（否则合法配置在启动期被拒，插件装了却用不了自己的判据）。
+     */
+    override val ruleKinds: Set<String> = setOf("equals", "in_whitelist")
+
     override val configKeys: Set<String> = setOf(
         "board_components", // 参与检查的板卡组件名单（判据来源）
         "expected_component_count", // 实例数校验（§14.4-6）

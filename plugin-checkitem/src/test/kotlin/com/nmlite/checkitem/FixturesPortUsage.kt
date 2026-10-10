@@ -14,6 +14,7 @@ import com.nmlite.southbound.model.ComponentType
 import com.nmlite.southbound.model.CrossLink
 import com.nmlite.southbound.model.DeviceRef
 import com.nmlite.southbound.model.DeviceSnapshot
+import com.nmlite.southbound.model.TopologyEntry
 import java.time.Instant
 
 internal object UsageFx {
@@ -37,15 +38,21 @@ internal object UsageFx {
                 port("PORT-1-71-NM"), port("PORT-1-72-NM"),
             )
 
+    /**
+     * @param fiber 布纤登记（topologies 的 oxc-port）——**本项的判据依据**
+     * @param links 交叉（links）——本项**不再**用它判"使用"，只作为一个观测维度
+     */
     fun snapshot(
         components: List<Component>,
         links: List<CrossLink> = emptyList(),
+        fiber: List<String> = emptyList(),
     ): DeviceSnapshot = DeviceSnapshot(
         deviceRef = DeviceRef("OXC-1"),
         takenAt = Instant.parse("2026-01-01T00:00:00Z"),
         components = components,
         opticalPorts = emptyMap(),
         crossLinks = links,
+        topologies = fiber.map { TopologyEntry(oxcPort = it) },
         alarms = emptyList(),
         missingPaths = emptySet(),
     )
@@ -53,6 +60,10 @@ internal object UsageFx {
 
 /**
  * 检查项 11 的配置构造（§14.3 的形状 + 插件侧补充键 when_unused）。
+ *
+ * ⚠️ `kind` 缺省是 **`present_in_topologies`**（不再是 `present_in_any_link`）：
+ *    后者的判据是 links（在不在交叉里），而"已使用/已布纤"的正确语义是 topologies 成员
+ *    （维护侧裁决）——以 links 判会让极性选择的爆炸半径失真 126 倍。
  *
  * ⚠️ `whenUnused` 缺省 = **不写这个键**（= 缺省口径：仅报告观测值）。
  *    写 `"fail"` 才是显式的严格模式；`"skip"` 是**已删除**的旧取值（有专门用例断言它被拒绝）。
@@ -62,7 +73,7 @@ internal object CfgUsage {
     @Suppress("LongParameterList")
     fun check11(
         whenUnused: String? = null,   // null = 不写该键 = 缺省口径（仅报告观测值）
-        kind: String = "present_in_any_link",
+        kind: String = "present_in_topologies",
         scopeRoles: List<String>? = null,
         roleRules: List<Map<String, Any?>>? = null,
         notApplicable: List<String>? = null,
