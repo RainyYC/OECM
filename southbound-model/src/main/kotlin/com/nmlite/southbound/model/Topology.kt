@@ -42,7 +42,7 @@ package com.nmlite.southbound.model
  *      解析层自行判异常会让"设备少返一个组件"变成整份响应的失败。
  *
  * @param remote 远端交换机端口（`switch-port`）。**`null` = 远端未填**，
- *   判据见 [RemoteSwitchPort.ofRaw]；现场 126 条当前全是这个形态。
+ *   判据见 [RemoteSwitchPort.of]；现场 126 条当前全是这个形态。
  */
 data class TopologyEntry(
     val oxcPort: String,
@@ -66,7 +66,7 @@ data class TopologyEntry(
  *   · 远端指向 0 号口 → 若真存在，那是**另一回事**（本层不判，但绝不能由补零造出来）。
  * 故：[TopologyEntry.remote] 在"未填"时是 **`null`**，而不是一个补零对象。
  *
- * 【"未填"的判定规则（唯一依据，见 [ofRaw]）】
+ * 【"未填"的判定规则（唯一依据，见 [RemoteSwitchPort.of]）】
  *   一个字段"无信息" = 空白（对 string）或 `null`（缺席）或 **0**（对整数）；
  *   `ne-ip` 另有一条：**全零地址**（`0:0:0:0:0:0:0:0` / `::` / `0.0.0.0`
  *   这类"任意地址"书写）同样算无信息。
@@ -104,7 +104,7 @@ data class RemoteSwitchPort(
     /**
      * 该对象是否携带任何可辨认的远端信息。
      *
-     * `ofRaw` 已经保证构造出来的对象要么全是 null、要么至少一项非 null；
+     * [RemoteSwitchPort.of] 已经保证构造出来的对象要么全是 null、要么至少一项非 null；
      * 本属性用于断言与检查层的可读性判断（等价于 `remote != null`）。
      */
     val hasAnyIdentity: Boolean

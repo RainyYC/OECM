@@ -193,7 +193,8 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      *    （`ne-ip = 0:0:0:0:0:0:0:0`、`sn-id` 空、`pod/frame/slot/subcard/port` 全 0）。
      *    若照单收下，检查层会拿到一个"指向 0 号框 0 号槽 0 号口"的**看似真实**的远端对象，
      *    而"未填"与"真的连到 0 号口"在处置上完全相反。
-     *    故这里把原始取值交给 [RemoteSwitchPort.ofRaw] 统一判定：全零/空 ⇒ `null`。
+     *    故这里把取值交给 [RemoteSwitchPort.of] 统一判定（文本→类型在解析层，零值/空 = 无信息在模型层）：
+ *    全零/空 ⇒ `null`。
      *
      * ⚠️ 与 missingPaths 的分工：**叶缺席**才记 missing（含整个 switch-port 容器缺席），
      *    叶存在但值为零/空**不**记 —— 它不是"未返回"，而是设备明确返回了零值。
