@@ -183,6 +183,21 @@ NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
 这一段**只呈现不解释**（语义在各检查项 README 与 §2 原文里，复述一遍必然分叉），
 也**不重复实现配置校验**（那是插件的事，§14.4）。未跑的项不列：它们永远不会读配置。
 
+### 观测值（OBSERVED）在报告里怎么读
+
+§13.4 的 `CheckStatus` 有一个**不是结论**的取值：`OBSERVED`（观测值）。
+它用于"本项对对象做了观测并如实记下，但**未据此判故障**"——检查项 11「光口使用」的缺省口径
+就是它（见上）。
+
+报告里它被刻意与结论分开：
+- 计数行里它是独立的 `OBSERVED=n`，**不混进** `PASS`/`FAIL`；
+- 逐条打印用**中性**标记 `· OBSERVED <口>：USED|UNUSED`（**不用** ✓，会被读成通过；**不用** ✗，会被读成故障）；
+- 报告有一节「状态口径」逐条说明每个状态怎么读，并在结论行提醒"另有 N 条观测值，它们不是结论"。
+
+⚠️ 读报告的人最容易犯的错是把 `OBSERVED` 当成"通过"或"跳过"：
+它不是 PASS（本项没判），也不是 `SKIPPED_*`（那表示"没评估"，而本项评估了）。
+它出现在**已跑**的项里，与 `notRun` 无关。
+
 ### 示例数据的边界（与 `checks-sample.yaml` 配套）
 
 样本文本里凡是"数字"都有出处，**没有为了好跑而编造设备形态**：
@@ -194,10 +209,12 @@ NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
 | ST2/3/4 **没有** temperature、255/256 **没有** link-state/衰耗 | 文档未给出这些口的值 → **故意留空**（编一个值会被后来的人当成实测数据） |
 | 板卡 oper-status 只有 `ACTIVE` | §11.2-B2 里唯一观测到的取值（故 #2 只有 PASS，这是真机事实的边界） |
 
-⚠️ 检查项 11 的极性（`rule.when_unused: skip`）**是待裁决项**，不是文档定义：
-§2-11 只说"在任一 link 的 src 或 dst 中即视为已使用"，未说"不在任何 link 中"判什么。
-插件把它做成**必填键**（缺失即拒绝运行），示例选 `skip` 并在 `checks-sample.yaml` 的注释块里
-写明两种极性的后果与理由。见 **DOC-EXCHANGE R15**。
+⚠️ 检查项 11 的口径（曾作为 **DOC-EXCHANGE R15** 上报）**已裁决**：
+§2-11 只说"在任一 link 的 src 或 dst 中即视为已使用"，未说"不在任何 link 中"判什么；
+裁决结果是维护侧建议、用户确认的口径 —— **缺省仅报告 USED / UNUSED 的观测值，不据此判故障**。
+故示例配置里**不写**任何附加键（`rule: { kind: present_in_any_link }`），
+每个口产出一条 `OBSERVED`（`actual = USED | UNUSED`）。要试"在册光口都应被交叉使用"的
+严格口径，加一行 `when_unused: fail` 即可（未使用 ⇒ FAIL）；旧的 `skip` 取值已删除。
 
 ### 本轮变异验证（改坏 → 完整 `:app:test` 必须变红 → `git checkout` 还原）
 

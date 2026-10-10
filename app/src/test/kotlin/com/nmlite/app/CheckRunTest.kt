@@ -218,7 +218,7 @@ class CheckRunTest {
     }
 
     @Test
-    fun `★ 光口级四项跑出结论：#4 与 #6 同一个叶、方向相反，#5 带 mA 量纲，#11 来自 links`() {
+    fun `★ 光口级四项跑出结论：#4 与 #6 同一个叶、方向相反，#5 带 mA 量纲，#11 来自 links（观测值）`() {
         // ⚠️ 【这条用例存在的理由】
         //   1. 检查项 4 与 6 读**同一个叶**（optical-port/state/output-power）而判据方向**相反**
         //      （#4 空闲业务口 == -60.0；#6 的 ST1-4 != -60.0）。方向抄反会让**两份报告同时全反**
@@ -226,7 +226,8 @@ class CheckRunTest {
         //   2. 检查项 5 的量纲是 mA（§1.4-6：非 dBm 叶不归一化）。判据 > 0 对 ÷10 不敏感，
         //      所以量纲错误**不会**改变结论，只会让报告读错十倍——故这里断言结果里的量纲文本。
         //   3. 检查项 11 的数据源是 **links**（独立数据根），本样本里 255/256 在一条 TWO_WAY 交叉里：
-        //      它们必须判"已使用"，而其余光口按配置的极性落 SKIPPED_ROLE —— 两者都要出现在报告里。
+        //      它们观测为 USED、其余光口观测为 UNUSED —— 而**缺省口径下都是观测值**（OBSERVED），
+        //      不判故障（DOC-EXCHANGE R15 的裁决）。
         val dir = tempDir()
         CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
@@ -259,11 +260,19 @@ class CheckRunTest {
         // #6 / #5：ST1-4 四个口都应有结论
         assertTrue(block("6").contains("PASS=4"), "#6 应判 ST1-4 四个口（输出光功率 != -60.0）：${block("6")}")
         assertTrue(block("5").contains("PASS=4"), "#5 应判 ST1-4 四个口（激光器电流 > 0）：${block("5")}")
-        // #11：两个口出现在 links 里（已使用），其余未使用（按配置极性记 SKIPPED_ROLE）
-        assertTrue(block("11").contains("PASS=2"), "#11 应判 links 两端的口为已使用：${block("11")}")
+        // #11：**全部是观测值**（缺省口径）——两个口 USED、其余 UNUSED，都不判故障
         assertTrue(
-            block("11").contains("SKIPPED_ROLE"),
-            "#11 的未使用口必须如实进报告（跳过是结论，§15 红线 3）：${block("11")}",
+            block("11").contains("OBSERVED=11"),
+            "#11 缺省应把每个口都记为观测值（本样本 11 个口）：${block("11")}",
+        )
+        assertTrue(
+            !block("11").contains("FAIL="),
+            "#11 缺省不得判故障（R15：未使用不天然意味着 FAIL）：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-1-1-255：USED") &&
+                block("11").contains("· OBSERVED PORT-1-1-1：UNUSED"),
+            "观测值要逐条打印（USED 与 UNUSED 都要看得见）：${block("11")}",
         )
 
         // ---- 判据来源小节：#4/#6 的"同一个叶、方向相反" ----
@@ -294,12 +303,12 @@ class CheckRunTest {
         )
         val c11 = text.lineSequence().firstOrNull { it.startsWith("[判据 11] ") }
         assertTrue(
-            c11!!.contains("kind=present_in_any_link") && c11.contains("when_unused="),
-            "★ #11 的极性必须由配置显式给出（§2 未定义，缺了就拒绝运行）：$c11",
+            c11!!.contains("kind=present_in_any_link") && c11.contains("metric=cross_links"),
+            "★ #11 的判据与数据源要看得见：$c11",
         )
-        // ⚠️ 极性是**待裁决项**（DOC-EXCHANGE R15）：报告里必须能看到这次跑用的是哪一种，
-        //    否则读者会以为"未使用=故障"（或反之）已经有文档依据。
-        assertTrue(text.contains("when_unused=skip"), "本次示例选的是 skip，报告里要看得见：$text")
+        // ⚠️ 缺省口径（R15 裁决：仅报告观测值）下**不该有** when_unused：
+        //    它只在"显式严格模式"里出现；报告里能看到它才说明有人改了口径。
+        assertTrue(!c11.contains("when_unused="), "缺省口径不该带 when_unused（那是可选严格模式）：$c11")
     }
 
     // ========================================================================
@@ -358,6 +367,68 @@ class CheckRunTest {
         listOf("1", "10", "11").forEach { id ->
             assertTrue(Regex("""\[$id] .*—— 跑过""").containsMatchIn(text), "第 $id 项应跑过\n$text")
         }
+    }
+
+    @Test
+    fun `★ 报告把观测值与判据结论分开：观测值不落 FAIL、单独成行、口径一节讲清读法`() {
+        // ⚠️【为什么单独立一条】观测值最危险的失效形态不是算错，是**被读错**：
+        //    运维看到"PASS=11"会当成"这些口都没问题"，而这在观测口径下**根本没判**。
+        //    故报告必须做到三件事，这条用例逐条钉住：
+        //      · 观测值不落 PASS/FAIL（计数行里是 OBSERVED）；
+        //      · 逐条打印时用**中性**标记（`· OBSERVED`），既不用 ✓（会被读成通过）也不用 ✗（会被读成故障）；
+        //      · "状态口径"一节显式说明"观测值不是结论"。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code\n$text\n${errors.joinToString("\n")}")
+
+        // ① 逐条观测行的标记必须是中性的：不得用 ✓ / ✗ 冒充结论
+        //    ⚠️ 报告是**一整块多行文本**（一次 out(...) 调用），故这里先按行拆开再逐行断言——
+        //       直接 filter `lines` 会把整份报告当成一行，断言就失去意义（踩过）。
+        val reportLines = lines.flatMap { it.lines() }
+        val obsRows = reportLines.filter { it.contains("· OBSERVED ") }
+        assertTrue(obsRows.isNotEmpty(), "观测值要逐条打印：\n$text")
+        assertTrue(
+            obsRows.none { it.contains("✗") || it.contains("✓") },
+            "观测行不得用通过/失败的符号：\n${obsRows.take(3).joinToString("\n")}",
+        )
+        assertTrue(obsRows.any { it.contains("USED") } && obsRows.any { it.contains("UNUSED") }, "两种观测都要出现：\n${obsRows.take(5).joinToString("\n")}")
+
+        // ② 计数行里观测值**不**混进 PASS/FAIL
+        assertTrue(
+            reportLines.any { it.trimStart().startsWith("状态：") && it.contains("OBSERVED=11") },
+            "观测值应作为独立计数出现：\n${reportLines.filter { it.contains("状态：") }.joinToString("\n")}",
+        )
+
+        // ③ 报告必须讲清"观测值不是结论"（两处：逐项提示 + 状态口径一节）
+        assertTrue(reportLines.any { it.contains("是**观测值**（OBSERVED）") }, "逐项要给提示：\n$text")
+        assertTrue(reportLines.any { it.contains("=== 状态口径") }, "要有状态口径一节：\n$text")
+        val statusSection = text.substringAfter("=== 状态口径")
+        assertTrue(
+            statusSection.contains("OBSERVED") && statusSection.contains("观测值，不是结论"),
+            "状态口径一节要说明观测值的读法：\n$statusSection",
+        )
+        assertTrue(
+            statusSection.contains("与 notRun 无关") || statusSection.contains("与下面的 notRun 是两回事"),
+            "要说明「跑了」与 notRun 的区别（观测值出现在已跑项里）：\n$statusSection",
+        )
+        // ④ 结论行不能只说"没有 FAIL"——观测值多的时候会被读成"全绿"
+        assertTrue(
+            text.contains("另有") && text.contains("不是结论"),
+            "结论行要提醒还有观测值（不等于结论）：\n${text.lines().last { it.contains("结论：") }}",
+        )
     }
 
     @Test
