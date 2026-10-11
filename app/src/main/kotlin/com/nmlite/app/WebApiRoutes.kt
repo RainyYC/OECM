@@ -88,7 +88,7 @@ object WebApiRoutes {
         return WebResponse.error(
             404,
             "no_report",
-            "$what：$hint 请先执行一次 `check run`（HTTP 面**不会**替你触发巡检：" +
+            "$what：$hint 请先执行一次 check run（HTTP 面不会替你触发巡检：" +
                 "那会让任何持有令牌的人都能让设备被巡检）。",
         )
     }

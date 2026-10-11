@@ -123,7 +123,7 @@ object PortFaultLedReader {
         ConfigCommon.rejectUnsupportedWhereKeys(
             where,
             supported = setOf(PortFaultLedKeys.PORT_ROLE),
-            itemScopeText = "检查项 10 是**端口粒度**（§14.2 subject=port），只支持 where.port_role。",
+            itemScopeText = "检查项 10 是端口粒度（§14.2 subject=port），只支持 where.port_role。",
         )
         val scopeRoles = where?.get(PortFaultLedKeys.PORT_ROLE)
             ?.let { ConfigCommon.parseRoleList(it, "${PortFaultLedKeys.WHERE}.${PortFaultLedKeys.PORT_ROLE}") }
@@ -142,7 +142,7 @@ object PortFaultLedReader {
                 "${CheckConfigKeys.RULE}.${CheckConfigKeys.KIND}='$kindRaw' 不是检查项 10 的判据形态" +
                     "（本项只实现 ${PortFaultLedKeys.KIND_ALL_FALSE}：全部 == false）。" +
                     "§14.1 词汇表全集=${Section14_1Kinds.ALL}——出现 equals_when_idle / blacklist_absent 等，" +
-                    "通常是**把别的检查项的配置抄错了行**。",
+                    "通常是把别的检查项的配置抄错了行。",
             )
         }
 
@@ -231,7 +231,7 @@ object PortFaultLedJudge {
                 detail = "没有任何 ${CheckConfigKeys.ROLE_RULES} 能判定该口的角色。" +
                     "按 §15 红线 5，代码不得按名字前缀猜角色，故本项对它不作判定。" +
                     "⚠️ 网管口（PORT-1-71/72-NM）走的就是这一档：它们没有灭灯 property，" +
-                    "§2 明确它们不属本项范围——**不要**为了「让它们有角色」而给 §15 闭集加 MGMT" +
+                    "§2 明确它们不属本项范围——不要为了「让它们有角色」而给 §15 闭集加 MGMT" +
                     "（那会制造「零命中的合法值」这类静默失效）。请补配置或确认它确实不在范围内",
             )
 
@@ -270,7 +270,7 @@ object PortFaultLedJudge {
                 expected = expectedText(config),
                 actual = summary,
                 detail = "灭灯 property 报 true → 该口灭灯（角色=${role.wireName}）。" +
-                    "⚠️ 灭灯 ≠ 交叉 DOWN：本项**不读**交叉链表，两套独立检测不得互为代理（§2 / §13.3）",
+                    "⚠️ 灭灯 ≠ 交叉 DOWN：本项不读交叉链表，两套独立检测不得互为代理（§2 / §13.3）",
             )
         }
 
@@ -292,7 +292,7 @@ object PortFaultLedJudge {
         val absent = readings.filterIsInstance<LedReading.Absent>()
         if (absent.isNotEmpty()) {
             val absentText = absent.joinToString("；") {
-                val recorded = if (it.recorded) "已记入 missingPaths" else "但**未**记入 missingPaths"
+                val recorded = if (it.recorded) "已记入 missingPaths" else "但未记入 missingPaths"
                 "${it.name}（叶 ${it.leafPath}，$recorded）"
             }
             return ConfigCommon.applyMissingPolicy(

@@ -240,6 +240,9 @@ internal object Fx {
         item.onStart()
         return kotlinx.coroutines.runBlocking {
             item.run(FakeCheckContext(snapshot, config)).results
+        }.also { results ->
+            // 展示文本契约（纯文本，不含 markdown 记号）：见 PlainText 的文件头
+            PlainText.assertPlain(results, "检查项 3")
         }
     }
 

@@ -95,7 +95,7 @@ object PortUsageKeys {
 
     /** 口径说明（校验消息与结果 detail 共用同一段文案，避免两处措辞分叉）。 */
     const val POLICY_DECIDED: String =
-        "口径已裁决（DOC-EXCHANGE R15）：**缺省仅报告观测值（布纤登记 × 交叉），不据此判故障**" +
+        "口径已裁决（DOC-EXCHANGE R15）：缺省仅报告观测值（布纤登记 × 交叉），不据此判故障" +
             "——未布纤不天然意味着 FAIL，也不天然意味着不适用。"
 }
 
@@ -135,11 +135,11 @@ enum class UnusedPolicy(val wire: String) {
 enum class UsageFact(val wire: String, val note: String) {
     PATCHED_AND_CROSSED(
         "PATCHED_AND_CROSSED",
-        "已布纤（在 topologies 中）**且**已有交叉：正常在用",
+        "已布纤（在 topologies 中）且已有交叉：正常在用",
     ),
     PATCHED_NOT_CROSSED(
         "PATCHED_NOT_CROSSED",
-        "**已布纤但无交叉**：布了纤、未开通业务（现场 126 口的形态）——可开通/待开通",
+        "已布纤但无交叉：布了纤、未开通业务（现场 126 口的形态）——可开通/待开通",
     ),
     UNPATCHED_BUT_CROSSED(
         "UNPATCHED_BUT_CROSSED",
@@ -149,7 +149,7 @@ enum class UsageFact(val wire: String, val note: String) {
     UNPATCHED("UNPATCHED", "未布纤、也无交叉：完全未使用"),
     PATCHED_NOT_IN_COMPONENTS(
         "PATCHED_NOT_IN_COMPONENTS",
-        "topologies 登记了该口，但本次 `components` 里**没有**这个组件（悬空登记）：只如实记录。" +
+        "topologies 登记了该口，但本次 components 里没有这个组件（悬空登记）：只如实记录。" +
             "可能是设备保留了已下电板的登记，也可能是本次少返了组件（后者会同时命中 missingPaths）",
     ),
     ;
@@ -191,7 +191,7 @@ object PortUsageReader {
         ConfigCommon.rejectUnsupportedWhereKeys(
             where,
             supported = setOf(CheckConfigKeys.PORT_ROLE),
-            itemScopeText = "检查项 11 是**端口粒度**（§14.2 subject=port），只支持 where.port_role。",
+            itemScopeText = "检查项 11 是端口粒度（§14.2 subject=port），只支持 where.port_role。",
             knownGaps = mapOf("board_model" to ConfigCommon.BOARD_MODEL_GAP),
         )
         val scopeRoles = where?.get(CheckConfigKeys.PORT_ROLE)
@@ -213,8 +213,8 @@ object PortUsageReader {
             throw CheckConfigException(
                 "${CheckConfigKeys.RULE}.${CheckConfigKeys.KIND}=" +
                     "${PortUsageKeys.KIND_LEGACY_PRESENT_IN_ANY_LINK} 已不再用于本项：" +
-                    "它判的是 **links**（在不在交叉里），而「已使用 / 已布纤」的正确语义是 " +
-                    "**topologies 成员**。以 links 判会让极性选择的爆炸半径失真" +
+                    "它判的是 links（在不在交叉里），而「已使用 / 已布纤」的正确语义是 " +
+                    "topologies 成员。以 links 判会让极性选择的爆炸半径失真" +
                     "（现场 links=0 而 topologies=126 ⇒ 126 个已布纤口会被判成「未使用」）。" +
                     "请改用 ${PortUsageKeys.KIND_PRESENT_IN_TOPOLOGIES}。",
             )
@@ -224,7 +224,7 @@ object PortUsageReader {
                 "${CheckConfigKeys.RULE}.${CheckConfigKeys.KIND}='$kindRaw' 不是检查项 11 的判据形态" +
                     "（本项只实现 ${PortUsageKeys.KIND_PRESENT_IN_TOPOLOGIES}）。" +
                     "§14.1 词汇表全集=${Section14_1Kinds.ALL}——出现 all_false / equals_when_idle 等，" +
-                    "通常是**把别的检查项的配置抄错了行**。",
+                    "通常是把别的检查项的配置抄错了行。",
             )
         }
 
@@ -257,7 +257,7 @@ object PortUsageReader {
                 throw CheckConfigException(
                     "给了 ${CheckConfigKeys.ROLE_RULES} 但 ${CheckConfigKeys.WHERE}." +
                         "${CheckConfigKeys.PORT_ROLE} 未限定角色 → 这些规则永远不会生效（死配置）。" +
-                        "检查项 11 的缺省范围是**全部光口**（§14.2：条数 284），" +
+                        "检查项 11 的缺省范围是全部光口（§14.2：条数 284），" +
                         "若要按角色收窄，请补上 where.port_role（并对齐 role_rules 的产出）。",
                 )
             }
@@ -364,7 +364,7 @@ object PortUsageJudge {
                 status = CheckStatus.OBSERVED,
                 expected = expected,
                 actual = fact.wire,
-                detail = "观测值（**不是结论**）：$detailOf" +
+                detail = "观测值（不是结论）：$detailOf" +
                     PortUsageKeys.POLICY_DECIDED +
                     "⚠️ 因此本项对「已布纤/未布纤」一律落 OBSERVED：不得读成通过（不是 PASS），" +
                     "不得读成故障（不是 FAIL），也不得读成跳过（不是 SKIPPED_*——本项评估了，" +
@@ -380,7 +380,7 @@ object PortUsageJudge {
                     expected = expected,
                     actual = fact.wire,
                     detail = "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                        "${UnusedPolicy.FAIL.wire}）：该口**已在布纤登记中** ⇒ 满足判据。$detailOf",
+                        "${UnusedPolicy.FAIL.wire}）：该口已在布纤登记中 ⇒ 满足判据。$detailOf",
                 )
             } else {
                 CheckResult(
@@ -390,10 +390,10 @@ object PortUsageJudge {
                     expected = expected,
                     actual = fact.wire,
                     detail = "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                        "${UnusedPolicy.FAIL.wire}）：**不在布纤登记中** ⇒ FAIL。$detailOf" +
-                        "⚠️ 这个 FAIL 是**配置选择**的结果，不是 §2 的默认口径" +
+                        "${UnusedPolicy.FAIL.wire}）：不在布纤登记中 ⇒ FAIL。$detailOf" +
+                        "⚠️ 这个 FAIL 是配置选择的结果，不是 §2 的默认口径" +
                         "（§2 只说「在任一 link 的 src 或 dst 中即视为已使用」，「未布纤不天然意味着 FAIL」）。" +
-                        "若要看真正的验收判据，需要给出**期望占用端口集**再比缺失/意外占用（尚未实现）。" +
+                        "若要看真正的验收判据，需要给出期望占用端口集再比缺失/意外占用（尚未实现）。" +
                         "缺省（不写该键）时为仅报告观测值。",
                 )
             }

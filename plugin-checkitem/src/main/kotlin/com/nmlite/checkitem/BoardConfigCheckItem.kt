@@ -118,7 +118,7 @@ object BoardConfigReader {
         ConfigCommon.rejectUnsupportedWhereKeys(
             where,
             supported = setOf(BoardConfigKeys.COMPONENT_TYPE),
-            itemScopeText = "检查项 1 是**板卡粒度**（§14.2 subject=board），只支持 where.component_type。",
+            itemScopeText = "检查项 1 是板卡粒度（§14.2 subject=board），只支持 where.component_type。",
         )
         val scopeTypes = where?.get(BoardConfigKeys.COMPONENT_TYPE)
             ?.let { parseComponentTypes(it, "${BoardConfigKeys.WHERE}.${BoardConfigKeys.COMPONENT_TYPE}") }
@@ -143,13 +143,13 @@ object BoardConfigReader {
             throw CheckConfigException(
                 "${CheckConfigKeys.RULE}.${CheckConfigKeys.KIND}=$kindRaw 不是检查项 1 的判据形态（本项只实现 $KIND）。" +
                     "§14.1 词汇表全集=${Section14_1Kinds.ALL}——出现 all_false / equals_when_idle 等，" +
-                    "通常是**把别的检查项的配置抄错了行**。",
+                    "通常是把别的检查项的配置抄错了行。",
             )
         }
         if (rule.containsKey(CheckConfigKeys.VALUE_DBM) || rule.containsKey(CheckConfigKeys.VALUE)) {
             throw CheckConfigException(
                 "${CheckConfigKeys.RULE} 不得给出 value/value_dbm：检查项 1 的期望板型码是" +
-                    "**按组件实例**的（§1.2 有 6 板型 / 10 实例），单一值只能表达其中一种。" +
+                    "按组件实例的（§1.2 有 6 板型 / 10 实例），单一值只能表达其中一种。" +
                     "静默采用它会让其余实例拿错的期望值比对，报出来像设备问题、实际是配置问题。" +
                     "请用 ${BoardConfigKeys.EXPECTATIONS}[] 逐实例给出。",
             )
@@ -207,7 +207,7 @@ object BoardConfigReader {
         if (raw[BoardConfigKeys.REQUIRE_CONFIG_NAME].asBoolOrNull() == true) {
             throw CheckConfigException(
                 "${BoardConfigKeys.REQUIRE_CONFIG_NAME}=true 本插件无法执行：§2 检查项 1 的" +
-                    "「+config/name 存在」子判据在 §13.2 的 Component 上**没有可读字段**" +
+                    "「+config/name 存在」子判据在 §13.2 的 Component 上没有可读字段" +
                     "（Component 只有 name/description/type/oper-status/properties…），" +
                     "解析器的 missingPaths 常量表里也没有 config/name。" +
                     "本项只实现「state/description == 板型码」。若该子判据要落地，" +
@@ -301,7 +301,7 @@ object BoardConfigJudge {
             val reason = if (recorded) {
                 "叶 ${BoardConfigReader.LEAF_DESCRIPTION} 本次未返回（已记入 missingPaths）"
             } else {
-                "叶 ${BoardConfigReader.LEAF_DESCRIPTION} 的值为 null，但**未**记入 missingPaths" +
+                "叶 ${BoardConfigReader.LEAF_DESCRIPTION} 的值为 null，但未记入 missingPaths" +
                     "（解析器与模型的缺失语义不一致，属需要上游修的观察）"
             }
             return ConfigCommon.applyMissingPolicy(

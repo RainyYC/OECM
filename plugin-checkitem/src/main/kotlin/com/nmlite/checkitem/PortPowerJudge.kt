@@ -150,7 +150,7 @@ object PortPowerJudge {
                 status = CheckStatus.SKIPPED_ROLE,
                 detail = "角色 ${role.wireName} 不在本检查项的 where.port_role=[${config.scopeText}] 内" +
                     "（如 ST1-4 无 ${leaf.displayName} 判据、网管口不参与光功率判据，§1.3 / §14.3）。" +
-                    "⚠️ 跳过是**结论**，必须如实进报告（§15 红线 3）——尤其检查项 4 的 272 业务口范围" +
+                    "⚠️ 跳过是结论，必须如实进报告（§15 红线 3）——尤其检查项 4 的 272 业务口范围" +
                     "与检查项 6 的 ST1-4 范围是互补且互斥的",
             )
         }
@@ -184,7 +184,7 @@ object PortPowerJudge {
                     status = CheckStatus.FAIL,
                     expected = "应激活方向 LINK_UP",
                     actual = "LINK_DOWN: ${verdict.reasons.joinToString(", ")}",
-                    detail = "交叉方向 DOWN → 单独立项上报（**不**套用无光判据，§2 / §13.3-4）。" +
+                    detail = "交叉方向 DOWN → 单独立项上报（不套用无光判据，§2 / §13.3-4）。" +
                         "判据只读 cross 的 state 叶：该口自身 link-state 与光功率不参与判定" +
                         "（两者相互独立，§4.5 实测）",
                 )
@@ -211,7 +211,7 @@ object PortPowerJudge {
                     "叶 ${leaf.leafPath} 本次未返回（已记入 missingPaths）"
 
                 else ->
-                    "叶 ${leaf.leafPath} 的值为 null，但**未**记入 missingPaths" +
+                    "叶 ${leaf.leafPath} 的值为 null，但未记入 missingPaths" +
                         "（解析器与模型的缺失语义不一致，属需要上游修的观察）"
             }
             return missingResult(port, config, checkId, reason)
@@ -257,7 +257,7 @@ object PortPowerJudge {
                 //    而不是让运维自己从"126 条意外/误插"里猜。
                 if (rule.kind == RuleKind.POWER_BY_FIBER_PRESENCE && snapshot.topologies.isEmpty()) {
                     append(
-                        "。⚠️⚠️ 本次**布纤登记为空表**：若设备本应有登记（现场常态是 126 条），" +
+                        "。⚠️⚠️ 本次布纤登记为空表：若设备本应有登记（现场常态是 126 条），" +
                             "先核实第 4 次取数（topologies）是否取全、响应里是否存在 topologies 容器 —— " +
                             "本判据无法区分「设备真的没有布纤登记」与「取回来的数据里没有容器」，" +
                             "这两种情况下同一份数据会得出完全相反的结论。",

@@ -124,7 +124,7 @@ class PortFaultLedCheckTest {
             val snapshot = PortLedFx.snapshot(listOf(PortLedFx.port("PORT-1-1-1", rxFault = null, txFault = null)))
             val r = bySubject(runFaultLed(snapshot, CfgLed.check10())).getValue("PORT-1-1-1")
             assertEquals(CheckStatus.DATA_MISSING, r.status)
-            assertTrue(r.detail!!.contains("**未**记入 missingPaths"), r.detail!!)
+            assertTrue(r.detail!!.contains("未记入 missingPaths"), r.detail!!)
         }
 
         @Test

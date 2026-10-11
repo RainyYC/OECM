@@ -64,7 +64,7 @@ internal object ServeCommand {
         out("")
         out(
             "启动巡检（--check=$deviceId）：先跑一次该设备的巡检，把报告放进内存供只读 HTTP 面取用；" +
-                "⚠️ 本笔**不做周期巡检**（那是后续单独一笔），故常驻期间报告**不会自动刷新**。",
+                "⚠️ 本笔不做周期巡检（那是后续单独一笔），故常驻期间报告不会自动刷新。",
         )
 
         // ⚠️ 走的是与 `check run` **同一条**路径（准入判定/配置校验/计划/传输/引擎都在 [CheckRunCommand.inspect] 里）：
@@ -87,8 +87,8 @@ internal object ServeCommand {
                 //    不要"降级成没有报告的常驻"——那会让运维以为服务正常、面板却永远是 NO_REPORT。
                 err("")
                 err(
-                    "启动巡检未能产出报告 ⇒ **serve 不会带着空面板常驻**（退出码 ${outcome.exitCode}，" +
-                        "与 `check run` 同一约定）。处置：修掉上面的原因后重试；" +
+                    "启动巡检未能产出报告 ⇒ serve 不会带着空面板常驻（退出码 ${outcome.exitCode}，" +
+                        "与 check run 同一约定）。处置：修掉上面的原因后重试；" +
                         "或先不带 --check 起服务（面板会明确显示还没有报告）。",
                 )
                 outcome.exitCode
@@ -121,8 +121,8 @@ internal object ServeCommand {
                 if (outcome.report.hasFailure()) {
                     out("")
                     out(
-                        "⚠️ 报告里有 FAIL 结论 —— **serve 不因此退出**（继续常驻，退出码 6 是 `check run` 的终态语义）。" +
-                            "面板上会照样显示这些 FAIL；修完设备后需要**重启本进程**或等后续的周期巡检。",
+                        "⚠️ 报告里有 FAIL 结论 —— serve 不因此退出（继续常驻，退出码 6 是 check run 的终态语义）。" +
+                            "面板上会照样显示这些 FAIL；修完设备后需要重启本进程或等后续的周期巡检。",
                     )
                 }
                 null

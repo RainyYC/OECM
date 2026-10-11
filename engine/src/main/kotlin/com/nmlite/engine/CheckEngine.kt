@@ -73,6 +73,10 @@ data class InspectionReport(
          *    在没有这两个字段之前，前端/插件只能**转述本枚举的 KDoc** ——
          *    而转述会漂移：文档改了、前端那句没改，面板上就开始撒谎。
          *    故把"含义 + 该谁处理"做成**数据**，由 API 直接给出。
+         *
+         * ⚠️ 本字段是**纯文本**：不得含 markdown 记号（`**`/反引号/链接…）。
+         *    契约、理由与"要强调怎么办"见 [DisplayText]；守卫在各模块的
+         *    `DisplayTextTest` / `DisplayTextContractTest`。
          */
         val meaning: String,
 
@@ -84,12 +88,14 @@ data class InspectionReport(
          *    NO_IMPLEMENTATION 要补插件（插件作者/交付方）；
          *    FAILED 是缺陷（插件作者，且要看 detail）；
          *    SKIPPED_BY_ITEM 是检查项按配置判定的"本设备不适用"（运维核对配置）。
+         *
+         * ⚠️ 同样是**纯文本**（不得含 markdown 记号）——见 [DisplayText]。
          */
         val owner: String,
     ) {
         /** 配置里关掉了（§2 的 #8/#9 默认如此） */
         DISABLED_BY_CONFIG(
-            meaning = "配置里把这一项关掉了，本次**没有执行**（§2 的 #8/#9 默认如此：写路径未启用）。",
+            meaning = "配置里把这一项关掉了，本次没有执行（§2 的 #8/#9 默认如此：写路径未启用）。",
             owner = "运维",
         ),
 
@@ -101,7 +107,7 @@ data class InspectionReport(
 
         /** 执行中抛异常（**隔离**：一项失败不得让整轮巡检中断，§6.3 的同类立场） */
         FAILED(
-            meaning = "这一项在执行中抛异常，本次没有结论（**其他项不受影响**，已按失败隔离继续跑完）。",
+            meaning = "这一项在执行中抛异常，本次没有结论（其他项不受影响，已按失败隔离继续跑完）。",
             owner = "插件作者（看 detail 里的异常类型与消息）",
         ),
 

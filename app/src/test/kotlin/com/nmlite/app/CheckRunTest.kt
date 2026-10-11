@@ -388,7 +388,7 @@ class CheckRunTest {
         )
 
         // ③ 报告必须讲清"观测值不是结论"（两处：逐项提示 + 状态口径一节）
-        assertTrue(reportLines.any { it.contains("是**观测值**（OBSERVED）") }, "逐项要给提示：\n$text")
+        assertTrue(reportLines.any { it.contains("是观测值（OBSERVED）") }, "逐项要给提示：\n$text")
         assertTrue(reportLines.any { it.contains("=== 状态口径") }, "要有状态口径一节：\n$text")
         val statusSection = text.substringAfter("=== 状态口径")
         assertTrue(
@@ -662,7 +662,7 @@ class CheckRunTest {
             assertTrue(text.contains(it), "渲染里应解释 $it：\n$text")
         }
         assertTrue(text.contains("没有插件提供这一项"), text)
-        assertTrue(text.contains("这是**缺陷**"), text)
+        assertTrue(text.contains("这是缺陷"), text)
     }
 
     @Test

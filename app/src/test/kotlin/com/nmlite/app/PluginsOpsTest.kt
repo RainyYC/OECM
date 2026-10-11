@@ -124,7 +124,7 @@ class PluginsOpsTest {
         assertTrue(l.loadedIds().contains("stub-ok"))
         // ★ 作用域必须说清：一次性 CLI 调用只影响**本进程**（否则运维以为"装到服务上了"）
         assertTrue(report.text.contains("作用域"), report.text)
-        assertTrue(report.text.contains("本**进程**的加载器"), report.text)
+        assertTrue(report.text.contains("本进程的加载器"), report.text)
         assertTrue(report.text.contains(pluginsDir.toString()), "要指出该把 jar 放哪里：${report.text}")
         println(report.text)
     }

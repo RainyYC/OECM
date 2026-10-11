@@ -140,7 +140,7 @@ internal object DeviceProfiles {
                 "设备 $id 没有凭据引用。请在档案里给出二者之一：" +
                     "${DeviceProfileFields.CREDENTIAL_STORE_KEY}=<凭据库键> 或 " +
                     "${DeviceProfileFields.CREDENTIAL_ENV}=<设备地址>。" +
-                    "⚠️ 口令本体**不得**写进配置（§9.2），只经环境变量或凭据库注入。",
+                    "⚠️ 口令本体不得写进配置（§9.2），只经环境变量或凭据库注入。",
             )
         }
         val credential = if (storeKey != null) CredentialRef.Store(storeKey) else CredentialRef.Env(envHost!!)

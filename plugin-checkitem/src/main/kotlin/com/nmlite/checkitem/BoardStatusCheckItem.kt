@@ -133,7 +133,7 @@ object BoardStatusReader {
         ConfigCommon.rejectUnsupportedWhereKeys(
             where,
             supported = setOf(BoardStatusKeys.COMPONENT_TYPE),
-            itemScopeText = "检查项 2 是**板卡粒度**（§14.2 subject=board），只支持 where.component_type。",
+            itemScopeText = "检查项 2 是板卡粒度（§14.2 subject=board），只支持 where.component_type。",
         )
         val scopeTypes = where?.get(BoardStatusKeys.COMPONENT_TYPE)
             ?.let { parseComponentTypes(it, "${BoardStatusKeys.WHERE}.${BoardStatusKeys.COMPONENT_TYPE}") }
@@ -166,7 +166,7 @@ object BoardStatusReader {
                 if (ruleNode.containsKey(BoardStatusKeys.VALUES)) {
                     throw CheckConfigException(
                         "${CheckConfigKeys.RULE}.${BoardStatusKeys.VALUES} 与 kind=$kindRaw 冲突：" +
-                            "`equals` 只接受一个 ${CheckConfigKeys.VALUE}；同时给 values 会让「到底按哪个判」取决于实现" +
+                            "equals 只接受一个 ${CheckConfigKeys.VALUE}；同时给 values 会让「到底按哪个判」取决于实现" +
                             "（[待验] §11.2-B2 的两种形态必须二选一）。",
                     )
                 }
@@ -186,7 +186,7 @@ object BoardStatusReader {
                 if (ruleNode.containsKey(CheckConfigKeys.VALUE)) {
                     throw CheckConfigException(
                         "${CheckConfigKeys.RULE}.${CheckConfigKeys.VALUE} 与 kind=$kindRaw 冲突：" +
-                            "`in_whitelist` 用 ${BoardStatusKeys.VALUES}[]；同时给 value 会导致「按哪个判」不确定。",
+                            "in_whitelist 用 ${BoardStatusKeys.VALUES}[]；同时给 value 会导致「按哪个判」不确定。",
                     )
                 }
                 val allowed = ruleNode[BoardStatusKeys.VALUES].asListOrNull()
@@ -216,7 +216,7 @@ object BoardStatusReader {
             else -> throw CheckConfigException(
                 "${CheckConfigKeys.RULE}.${CheckConfigKeys.KIND}=$kindRaw 不在检查项 2 实现的 kind " +
                     "$IMPLEMENTED_KINDS 内。§14.1 词汇表全集=${Section14_1Kinds.ALL}——" +
-                    "若这里出现 equals_when_idle / all_false 等，通常是**把别的检查项的配置抄错了行**；" +
+                    "若这里出现 equals_when_idle / all_false 等，通常是把别的检查项的配置抄错了行；" +
                     "若出现 whitelist 之类的别名，请改用 ${BoardStatusKeys.KIND_IN_WHITELIST}。" +
                     "⚠️ [待验] §11.2-B2：本项的比较方式是待裁决项，不接受未实现的写法。",
             )
@@ -303,11 +303,11 @@ object BoardStatusJudge {
         if (status == null) {
             val recorded = snapshot.isMissing(name, OPER_STATUS_LEAF_PATH)
             val reason = if (recorded) {
-                "叶 $OPER_STATUS_LEAF_PATH 本次未返回，**或**取值不被模型收录" +
+                "叶 $OPER_STATUS_LEAF_PATH 本次未返回，或取值不被模型收录" +
                     "（§11.2-B2：oper-status 全集未知；解析层对未识别取值记为缺失并给 null，" +
                     "以免把它当成一个正常状态比较）"
             } else {
-                "叶 $OPER_STATUS_LEAF_PATH 的值为 null，但**未**记入 missingPaths" +
+                "叶 $OPER_STATUS_LEAF_PATH 的值为 null，但未记入 missingPaths" +
                     "（解析器与模型的缺失语义不一致，属需要上游修的观察）"
             }
             return ConfigCommon.applyMissingPolicy(
