@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.nmlite.plugin.SpiContractTest" tests="9" skipped="0" failures="1" errors="0" timestamp="2026-10-10T13:35:18.177Z" hostname="rainy-aosc" time="0.018">
+<testsuite name="com.oecm.plugin.SpiContractTest" tests="9" skipped="0" failures="1" errors="0" timestamp="2026-10-10T13:35:18.177Z" hostname="rainy-aosc" time="0.018">
   <properties/>
-  <testcase name="★ DeviceDriver 签名里不得出现凭据【类型】—— 插件结构上不得持有凭据" classname="com.nmlite.plugin.SpiContractTest" time="0.002"/>
-  <testcase name="★ 受管资源【不得】暴露底层原语 —— 否则插件可绕过核心的生命周期管理" classname="com.nmlite.plugin.SpiContractTest" time="0.004"/>
-  <testcase name="★ CheckContext 不得提供任何发 RPC 的能力（§15 红线 1）" classname="com.nmlite.plugin.SpiContractTest" time="0.0"/>
-  <testcase name="★ CoreContext 不得暴露裸 Executor —— 泄漏防线在 API 层面（§6.3）" classname="com.nmlite.plugin.SpiContractTest" time="0.0"/>
-  <testcase name="★ DeviceRef 必须是不透明引用 —— 只有 id，不含地址/凭据" classname="com.nmlite.plugin.SpiContractTest" time="0.0"/>
-  <testcase name="★★ §6.3 三类受管资源必须齐全 —— 缺一类就有一条泄漏路径" classname="com.nmlite.plugin.SpiContractTest" time="0.002"/>
-  <testcase name="能力常量与能力接口一致，避免各处硬编码字符串" classname="com.nmlite.plugin.SpiContractTest" time="0.002">
+  <testcase name="★ DeviceDriver 签名里不得出现凭据【类型】—— 插件结构上不得持有凭据" classname="com.oecm.plugin.SpiContractTest" time="0.002"/>
+  <testcase name="★ 受管资源【不得】暴露底层原语 —— 否则插件可绕过核心的生命周期管理" classname="com.oecm.plugin.SpiContractTest" time="0.004"/>
+  <testcase name="★ CheckContext 不得提供任何发 RPC 的能力（§15 红线 1）" classname="com.oecm.plugin.SpiContractTest" time="0.0"/>
+  <testcase name="★ CoreContext 不得暴露裸 Executor —— 泄漏防线在 API 层面（§6.3）" classname="com.oecm.plugin.SpiContractTest" time="0.0"/>
+  <testcase name="★ DeviceRef 必须是不透明引用 —— 只有 id，不含地址/凭据" classname="com.oecm.plugin.SpiContractTest" time="0.0"/>
+  <testcase name="★★ §6.3 三类受管资源必须齐全 —— 缺一类就有一条泄漏路径" classname="com.oecm.plugin.SpiContractTest" time="0.002"/>
+  <testcase name="能力常量与能力接口一致，避免各处硬编码字符串" classname="com.oecm.plugin.SpiContractTest" time="0.002">
     <failure message="org.opentest4j.AssertionFailedError: expected: &lt;true&gt; but was: &lt;false&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: expected: &lt;true&gt; but was: &lt;false&gt;
 	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
 	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
@@ -15,14 +15,14 @@
 	at org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:36)
 	at org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:31)
 	at org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:183)
-	at com.nmlite.plugin.SpiContractTest.capability constants are consistent(CapabilityTest.kt:313)
+	at com.oecm.plugin.SpiContractTest.capability constants are consistent(CapabilityTest.kt:313)
 	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
 	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
 	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
 </failure>
   </testcase>
-  <testcase name="★ CrossService 是【独立】能力接口，不是 DeviceDriver / SouthboundProvider 的方法" classname="com.nmlite.plugin.SpiContractTest" time="0.001"/>
-  <testcase name="★★ 结构性保证：plugin-api 里【不存在】凭据类型 —— 插件想持有也拿不到类型" classname="com.nmlite.plugin.SpiContractTest" time="0.004"/>
+  <testcase name="★ CrossService 是【独立】能力接口，不是 DeviceDriver / SouthboundProvider 的方法" classname="com.oecm.plugin.SpiContractTest" time="0.001"/>
+  <testcase name="★★ 结构性保证：plugin-api 里【不存在】凭据类型 —— 插件想持有也拿不到类型" classname="com.oecm.plugin.SpiContractTest" time="0.004"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * NMLite — DSH 封闭验收用的**假模型**（OpenAI 兼容的 `/v1/chat/completions`）
+ * OECM — DSH 封闭验收用的**假模型**（OpenAI 兼容的 `/v1/chat/completions`）
  *
  * 【为什么要写它】
  *  "封闭之后 Agent 手里还有没有 `plugin_manager` 这个工具"是**运行期**的事实：

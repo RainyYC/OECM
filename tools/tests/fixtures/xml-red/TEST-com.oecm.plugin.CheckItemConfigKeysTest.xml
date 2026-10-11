@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.nmlite.plugin.CheckItemConfigKeysTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-10-10T13:35:18.142Z" hostname="rainy-aosc" time="0.029">
+<testsuite name="com.oecm.plugin.CheckItemConfigKeysTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-10-10T13:35:18.142Z" hostname="rainy-aosc" time="0.029">
   <properties/>
-  <testcase name="★ 不覆写 configKeys 的既有实现 ⇒ 默认**空集**（扩展不破坏既有插件，也不抛异常）" classname="com.nmlite.plugin.CheckItemConfigKeysTest" time="0.002"/>
-  <testcase name="声明是只读属性（插件不能在运行期改口，否则宿主的校验会跟着变）" classname="com.nmlite.plugin.CheckItemConfigKeysTest" time="0.025"/>
-  <testcase name="覆写后就是插件自己的声明（宿主按 checkId 取用）" classname="com.nmlite.plugin.CheckItemConfigKeysTest" time="0.001"/>
+  <testcase name="★ 不覆写 configKeys 的既有实现 ⇒ 默认**空集**（扩展不破坏既有插件，也不抛异常）" classname="com.oecm.plugin.CheckItemConfigKeysTest" time="0.002"/>
+  <testcase name="声明是只读属性（插件不能在运行期改口，否则宿主的校验会跟着变）" classname="com.oecm.plugin.CheckItemConfigKeysTest" time="0.025"/>
+  <testcase name="覆写后就是插件自己的声明（宿主按 checkId 取用）" classname="com.oecm.plugin.CheckItemConfigKeysTest" time="0.001"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>
