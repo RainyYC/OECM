@@ -232,6 +232,8 @@ class NetconfSnapshotLoaderTest {
                     "必须说明本次不产出快照，而不是产出一份不完整的：${ex.message}",
                 )
                 assertTrue(ex.cause != null, "必须保留底层原因（rpc-error 的细节）")
+                // 展示文本契约：这条长说明会**原样打在运维的终端上**（§15 的 detail 契约）
+                assertTrue(DisplayText.isClean(ex.message!!), "拒绝说明含 markdown 记号：${ex.message}")
                 // ★ 失败要早暴露：links 失败后**不再**发后续取数（topologies / alarms）
                 assertEquals(
                     2, dev.receivedRpcs.size,
@@ -261,6 +263,7 @@ class NetconfSnapshotLoaderTest {
                 assertFalse(ex is CrossLinksUnavailableException, "只有 links 步才用专用子类")
                 assertEquals(1, dev.receivedRpcs.size, "第一步就失败，不应继续")
                 assertTrue(ex.message!!.contains("拒绝产出"), ex.message!!)
+                assertTrue(DisplayText.isClean(ex.message!!), "拒绝说明含 markdown 记号：${ex.message}")
             } finally {
                 transport.close()
             }
@@ -286,6 +289,7 @@ class NetconfSnapshotLoaderTest {
                 assertEquals(SnapshotStep.TOPOLOGIES, ex.step, "必须能定位到是 topologies 这一步失败")
                 assertFalse(ex is CrossLinksUnavailableException, "只有 links 步才用专用子类")
                 assertTrue(ex.message!!.contains("拒绝产出"), ex.message!!)
+                assertTrue(DisplayText.isClean(ex.message!!), "拒绝说明含 markdown 记号：${ex.message}")
                 assertEquals(
                     3, dev.receivedRpcs.size,
                     "第三步失败后不再发第四次取数（fail-fast）：实际 ${dev.receivedRpcs.size} 次",
@@ -312,6 +316,7 @@ class NetconfSnapshotLoaderTest {
                 }
                 assertEquals(SnapshotStep.ALARMS, ex.step)
                 assertEquals(4, dev.receivedRpcs.size, "第四步失败时前四次都已发出")
+                assertTrue(DisplayText.isClean(ex.message!!), "拒绝说明含 markdown 记号：${ex.message}")
             } finally {
                 transport.close()
             }
