@@ -36,7 +36,62 @@ const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = join(here, "..");
 const pkg = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8"));
 
-const body = readFileSync(join(pkgRoot, "src", "client.js"), "utf8").trimEnd();
+const source = readFileSync(join(pkgRoot, "src", "client.js"), "utf8");
+const body = source.trimEnd();
+
+/**
+ * 取出源码里**真正的字符串字面量**（跳过注释），用来拦一类只有肉眼能发现的错：
+ * **这个面板没有 markdown 渲染器**，字符串里写 `**` 只会把记号原样显示给用户。
+ *
+ * ⚠️ 为什么要有这道检查（而不是"小心一点"）：
+ *    用户报的那一处（未跑标题）只是**一处**；实测同一个文件里还有 5 处
+ *    （五条错误提示里各一个）。这类"渲染文本里的记号"靠 review 很容易漏，
+ *    所以让 `--check` 直接失败。
+ * ⚠️ 扫描器是够用即止的：模板串里的 `${…}` 会被当成字符串内容（无害，我们只找 `**`）。
+ */
+function renderedStrings(text) {
+  const out = [];
+  let i = 0;
+  let mode = "code";
+  let quote = "";
+  let start = 0;
+  const opened = () => text.slice(0, i).split("\n").length;
+  while (i < text.length) {
+    const c = text[i];
+    const n = text[i + 1];
+    if (mode === "code") {
+      if (c === "/" && n === "*") { mode = "block"; i += 2; continue; }
+      if (c === "/" && n === "/") { mode = "line"; i += 2; continue; }
+      if (c === '"' || c === "'" || c === "`") { mode = "string"; quote = c; start = i + 1; i += 1; continue; }
+      i += 1; continue;
+    }
+    if (mode === "line") { if (c === "\n") mode = "code"; i += 1; continue; }
+    if (mode === "block") { if (c === "*" && n === "/") { mode = "code"; i += 2; continue; } i += 1; continue; }
+    if (c === "\\") { i += 2; continue; }
+    if (c === quote) { out.push({ line: opened(), text: text.slice(start, i) }); mode = "code"; i += 1; continue; }
+    i += 1;
+  }
+  return out;
+}
+
+/** 渲染文本里不许出现的记号（会**原样**显示给用户，因为面板没有 markdown 渲染器）。 */
+const FORBIDDEN_IN_STRINGS = [/\*\*/u];
+
+function lintRenderedStrings() {
+  const bad = [];
+  for (const s of renderedStrings(source)) {
+    for (const pattern of FORBIDDEN_IN_STRINGS) {
+      if (pattern.test(s.text)) bad.push({ line: s.line, text: s.text.slice(0, 80) });
+    }
+  }
+  if (bad.length > 0) {
+    console.error("✗ 渲染文本里出现 markdown 记号 `**`（本面板没有渲染器，会原样显示给用户）：");
+    for (const b of bad) console.error(`    src/client.js:${b.line}  ${b.text}`);
+    console.error("  改法：把强调换成真正的 <strong> 元素，或去掉记号（见 src/client.js 的文件头 ②）。");
+    process.exit(1);
+  }
+  return renderedStrings(source).length;
+}
 
 /** 与已发布产物逐字对齐的信封（见 @deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js 头部）。 */
 const artifact = `window.__ModuleLoader__.load({
@@ -56,6 +111,8 @@ ${body
 
 const outPath = join(pkgRoot, "lib", "client.js");
 
+const linted = lintRenderedStrings();
+
 if (process.argv.includes("--check")) {
   const current = readFileSync(outPath, "utf8");
   if (current !== artifact) {
@@ -63,7 +120,9 @@ if (process.argv.includes("--check")) {
     process.exit(1);
   }
   console.log("✓ lib/client.js 可由 src/client.js 逐字复现（" + artifact.length + " 字节）");
+  console.log("✓ 渲染文本检查：扫描 " + linted + " 个字符串字面量，没有 markdown 记号");
 } else {
   writeFileSync(outPath, artifact);
   console.log("✓ 已生成 lib/client.js（id=" + pkg.name + "，" + artifact.split("\n").length + " 行）");
+  console.log("✓ 渲染文本检查：扫描 " + linted + " 个字符串字面量，没有 markdown 记号");
 }

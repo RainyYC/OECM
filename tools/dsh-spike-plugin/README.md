@@ -264,3 +264,60 @@ DSH 的 webserver **只做路由分发，不代劳鉴权**。所以：
 4. 一个观察：**插件没挂载时面板根本不出现**（侧栏入口也来自插件），
    故代码里那条 `PLUGIN_ROUTE_UNAVAILABLE` 实际是**防御性**分支——
    用户看到的不是白屏，而是"侧栏里没有 NMLite"。
+
+---
+
+# t39 面板 UI：修了什么、以及**别再退回**的约定
+
+> 用户在真机浏览器里看了面板，给了五条意见。这一节记的是**改动与踩过的坑**，
+> 以及**布局/排版上必须遵守的约定**（下次改面板前先读这一节）。
+> 完整证据（改前/改后 DOM 断言 + 截图）在 `evidence/dom-assertions-t39.txt`。
+
+## §12 ⚠️ 布局约定：**根撑满 + 内部滚动体自己滚**
+
+DSH 的主槽位把面板放进一个**固定高度 + `overflow: hidden`** 的 flex 列
+（实测 `.centerCol`：`height=633px`、`overflow-y: hidden`；文档本身也不滚）。
+上一版把根 div 写成 `display:block; min-height:auto` ⇒ 它按内容长到 12180px、
+超出部分被裁掉，而**没有任何元素是可滚的** —— 用户看到的就是"页面滚不动、下部看不到"。
+
+**必须照 DSH 自己的页面（会话页实测 idiom）写**：
+
+```
+根     : height:100%; min-height:0; display:flex; flex-direction:column; overflow:hidden
+滚动体 : flex:1 1 0%; min-height:0; overflow-y:auto        ← 内容全放这里
+```
+⚠️ `min-height: 0` 是关键（flex 子项默认 `auto`，不写它内容仍会把滚动体顶大）。
+⚠️ 验收标准不是"加了 overflow"，而是**滚到底时最后一行 + 页脚都在视口内**（本笔实测：底边 566 / 613 ≤ 633）。
+
+## §13 ⚠️ 渲染文本里**不许有 markdown 记号**
+
+这个面板**没有 markdown 渲染器**：字符串里写 `**` 只会把记号原样显示给用户。
+`scripts/bundle.mjs` 现在会**扫描字符串字面量**并在发现记号时**让构建失败**（两个入口都拦）：
+
+```
+$ node scripts/bundle.mjs --check
+✓ 渲染文本检查：扫描 414 个字符串字面量，没有 markdown 记号
+```
+- 我自己的强调：用真正的 `<strong>`（不要记号）；
+- **后端文本**（`detail` 等）里的记号：`withEmphasis()` 只解析 `**` 并输出 `<strong>`
+  （**不碰 innerHTML**；记号本身用 `"*"+""` 拼出来，避免被上面那道检查误拦）。
+  ⚠️ 这一条是**必须**的：实测一次报告里后端 detail 自带 **78 处** `**` ——
+  只修自己的字符串，用户还会在别处看到同样的毛病。
+- ⚠️ 别用 `MarkdownText` 原语来渲染这些**表格单元格里的一行事实**：它面向整篇文档
+  （段落/代码块/KaTeX/块级间距），会带进不该有的排版。
+
+## §14 时间戳、按钮、排版：照 DSH 抄，别自创
+
+- **时间**：本地时区到秒（`2026-10-11 19:54:16`），**原始 ISO 放 `title`**（排障要精确值）；
+  三处时间（巡检开始 / NMLite 收到 / 本页取数）**各带标签**；取数时间额外给相对时间
+  （原语 `relativeTime` 的分档）。⚠️ 不要直接渲染 ISO + 纳秒。
+- **按钮**：用原语 `Button`（`variant="outline" size="md"` ⇒ 36px/12px 圆角，
+  与侧栏"新会话"38px/12px 同族）。⚠️ **不要**用原生 `<button>` 自画。
+- **状态标签**：用原语 `Tag` 的既有语义色板——`PASS=success`（绿）、`FAIL=danger`（红）、
+  **`OBSERVED=info`（蓝！）**、`DATA_MISSING=warning`、`SKIPPED_*=neutral`。
+  ⚠️ 纪律②（观测值不得着绿、且与 PASS 一眼可分）就是靠这条**落在色板选择上**的。
+- **排版**：字号 16/14/12、字重 500/400、间距 4/8/12/16/20；
+  颜色**一律**走 `--dsw-alias-*` token（`label-primary/secondary/tertiary`、`border-l2/l3`、
+  `bg-base/bg-layer-1`、`state-warn-label`、`state-error-primary`），不要写死 hex。
+- ⚠️ 原语里**没有**版式容器（`Card`/`Section`）与 `Text`/`Heading`/`Typography`：
+  层级只能靠"字号/字重/间距 + token"手写（已上报；不要再自创一套配色或圆角）。
