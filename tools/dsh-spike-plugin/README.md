@@ -351,6 +351,30 @@ $ node scripts/bundle.mjs --check
    故它只在**全局按钮**上（`Button` 会透传）：`aria-controls="nmlite-checks"`。
 7. **纪律不变**：折叠只是呈现方式 —— 状态名、计数、结论一个字都没动；
    折叠时**不渲染**结论行（`open && children`），所以省下的不只是高度。
-   ⚠️ 含 FAIL 的项用 `StateDot state="error"` + 红 `Tag`；**没有 FAIL 的项一律中性灰点**，
-   不给"通过"的绿 —— 一项可能只有 OBSERVED/SKIPPED 而没有任何 PASS，
-   给绿点就是前端替后端下结论。
+   ★ **状态点按后端报的计数取色**（`t42` 修正，规则见 §16；这里原来那条写错了）：
+   `FAIL>0` ⇒ 红（优先），无 FAIL 且 `PASS>0` ⇒ 绿，无 FAIL 且 `PASS==0` ⇒ 中性灰。
+   ⚠️ 曾经写成"没有 FAIL 就一律灰"，结果 `PASS=276` 的项与 `OBSERVED=284` 的项长得一样 ——
+   那不是"不替后端下结论"，而是**把后端报出来的 PASS 抹掉了**。
+
+## §16 状态点取色规则（t42 修正；**这条取代 §15 第 7 点里那句错话**）
+
+标题行状态点按**后端报的实际计数**取色 —— 判据是"后端到底报了什么"，不是"有没有 FAIL"：
+
+| 条件 | 点 | 含义 |
+|---|---|---|
+| `FAIL > 0` | 🔴 `error` | **优先级最高**：既 PASS 又 FAIL 的项是红的 |
+| 无 FAIL 且 `PASS > 0` | 🟢 `success` | 后端确实报了通过结论，就该显示为通过 |
+| 无 FAIL 且 `PASS == 0` | ⚪ `idle` | 只有 OBSERVED/SKIPPED/DATA_MISSING ⇒ **不给绿**（那才是替后端下结论） |
+
+★ **守门用例**：real-field 的**检查项 11**（`OBSERVED=284`，**没有任何 PASS**）**必须仍是灰的**；
+它若变绿，说明放松了纪律③。
+
+- ⚠️ **SKIPPED 保持中性**：它的语义是"不适用"，用户抱怨的是"与 PASS 分不开"，不是"它该有颜色"。
+- ⚠️ 别顺手改别的颜色：`OBSERVED` 仍是蓝（`info`）、`FAIL` 仍是红（`danger`）；
+  逐条结论行的 `Tag` 色板（`STATUS_STYLE`）与状态点保持同一套语义。
+- ★ **色彩不是唯一载体**（色盲可达性）：点外面包了一层
+  `span[role="img"]`，带 `aria-label` + `title`，文案只说后端报了什么：
+  `存在 FAIL 结论（N 条）` / `有 PASS 结论（N 条）` /
+  `无 PASS 也无 FAIL：只有观测值或跳过（OBSERVED=n · SKIPPED=n · DATA_MISSING=n）`。
+  另加了 `data-nmlite-spike="check-dot"` 与 `data-dot-state` 两个勾子便于断言。
+  （⚠️ `StateDot` 的 props 是白名单、**不透传** `title`/`aria-label`，所以只能包一层。）

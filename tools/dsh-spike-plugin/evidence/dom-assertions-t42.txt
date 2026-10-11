@@ -1,0 +1,124 @@
+# t42 折叠标题状态点取色：证据（原始输出，逐字抄）
+
+环境：`real-field` 四件套（全在我自己的端口；Lead 的 3000/3001/3921/8300 没动）
+
+- 假设备：`mock-device --scenario real-field --port 8301`（独立程序）
+- NMLite：`serve --check=MOCK1`（**不加 `--mock`**，档案含指纹信任锚）→ 只读面 **3922**
+- DSH：封闭 profile 在 **3099**（`tools/dsh-assemble.sh` 装配）
+- 报告：`counts={checksWithResults:8, results:1727, fail:1, notRun:4}`
+
+---
+
+## ① ★ 逐项实测点色（规则：`FAIL>0`⇒红 / 无 FAIL 且 `PASS>0`⇒绿 / 无 FAIL 且 `PASS==0`⇒灰）
+
+DOM 断言原文（`[data-nmlite-spike="check"]` → `[data-nmlite-spike="check-dot"]` → 内层 `span[data-state]` 的 computed `color`）：
+
+```json
+[{"id":"1", "hook":"error","点的state":"error","颜色":"rgb(236, 19, 19)",  "aria":"存在 FAIL 结论（1 条）"},
+ {"id":"2", "hook":"done", "点的state":"done", "颜色":"rgb(34, 197, 94)",  "aria":"有 PASS 结论（11 条）"},
+ {"id":"3", "hook":"done", "点的state":"done", "颜色":"rgb(34, 197, 94)",  "aria":"有 PASS 结论（276 条）"},
+ {"id":"4", "hook":"done", "点的state":"done", "颜色":"rgb(34, 197, 94)",  "aria":"有 PASS 结论（272 条）"},
+ {"id":"5", "hook":"idle", "点的state":"idle", "颜色":"rgb(212, 212, 212)","aria":"无 PASS 也无 FAIL：只有观测值或跳过（OBSERVED=0 · SKIPPED=280 · DATA_MISSING=4）"},
+ {"id":"6", "hook":"done", "点的state":"done", "颜色":"rgb(34, 197, 94)",  "aria":"有 PASS 结论（4 条）"},
+ {"id":"10","hook":"done", "点的state":"done", "颜色":"rgb(34, 197, 94)",  "aria":"有 PASS 结论（272 条）"},
+ {"id":"11","hook":"idle", "点的state":"idle", "颜色":"rgb(212, 212, 212)","aria":"无 PASS 也无 FAIL：只有观测值或跳过（OBSERVED=284 · SKIPPED=0 · DATA_MISSING=0）"}]
+```
+
+对验收表（**逐项对上**）：
+
+| 检查项 | 后端计数 | 期望 | 实测 |
+|---|---|---|---|
+| 1 | `PASS=9 FAIL=1 DATA_MISSING=1 SKIPPED_ROLE=1` | 🔴 红 | `error` / `rgb(236, 19, 19)` ✅ |
+| 2 | `PASS=11` | 🟢 绿 | `done` / `rgb(34, 197, 94)` ✅ |
+| 3 | `PASS=276 SKIPPED_ROLE=8` | 🟢 绿 | `done` / `rgb(34, 197, 94)` ✅ |
+| 4 | `PASS=272 SKIPPED_ROLE=12` | 🟢 绿 | `done` / `rgb(34, 197, 94)` ✅ |
+| 6 | `PASS=4 SKIPPED_ROLE=280` | （同规则）🟢 绿 | `done` / `rgb(34, 197, 94)` ✅ |
+| 10 | `PASS=272 SKIPPED_ROLE=12` | 🟢 绿 | `done` / `rgb(34, 197, 94)` ✅ |
+| **11** | **`OBSERVED=284`**（**没有任何 PASS**） | ⚪ **中性灰** | **`idle` / `rgb(212, 212, 212)` ✅ ← 守门用例通过** |
+| 5 | `SKIPPED_ROLE=280 DATA_MISSING=4`（无 PASS 无 FAIL） | （同规则）⚪ 灰 | `idle` / `rgb(212, 212, 212)` ✅（验收表没列，正好多覆盖一条） |
+
+⇒ **红/绿/灰三色一眼可分**，而检查项 11 仍是灰的（没有放松纪律③）。
+
+## ② ★ 这一笔踩到并修掉的两个坑（都是"只看属性会以为通过"的类型）
+
+### 坑 1：`jsx(type, props, key)` 的第三个参数**是 key，不是 children**
+第一版把子节点当第三个参数传：
+```js
+jsx("span", { ...属性... }, jsx(StateDot, {...}))     // ✗ 子节点没渲染
+```
+⇒ 外层 `span` 渲染出来了、`data-dot-state` 与 `aria-label` 都在，
+**但点本身根本没画出来**（`outerHTML` 里 wrapper 是空的）：
+
+```
+"<span data-nmlite-spike=\"check-dot\" data-dot-state=\"error\" role=\"img\" aria-label=\"存在 FAIL 结论（1 条）\" title=\"存在 FAIL 结论（1 条）\" style=\"display: inline-flex; align-items: center;\"></span>"
+```
+⚠️ 如果只断言"属性/aria 对不对"，这一版**会通过**。是"量实际颜色"把它抓出来的。
+修法：子节点写进 `props.children`（并加注释说明这个坑）。
+
+### 坑 2：`StateDot` 的词表是 `done | warning | ongoing | error | idle` —— **没有 `success`**
+第二版按验收表的文字写了 `state: "success"`：
+```json
+{"id":"2","点的state":"success","颜色":"rgb(129, 133, 140)"}     ← 灰！
+{"id":"11","点的state":"idle","颜色":"rgb(212, 212, 212)"}
+```
+`data-state="success"` 在 `StateDot.module.css` 里**没有对应规则** ⇒ 点退回**继承色**（灰）。
+（`success` 是 `Tag` 的 tone 词表，两个原语的词表不是一套 —— 很容易混。）
+修法：用 `done`（绿），并在注释里写明"别写 success"。
+
+> 两个坑都说明：**"属性看起来对"不等于"画出来了"**。这一笔的验收标准是**量实际 computed 颜色**。
+
+## ③ 注释与文档怎么改的
+
+- `src/client.js` 里那段**描述被否决规则**的注释整段重写：
+  先写"这里曾经写错过一版（t41）：没有 FAIL 就一律灰 ⇒ 把后端报的 276 条 PASS 抹掉了"，
+  再给三条判据（`FAIL>0` 红 → `PASS>0` 绿 → 否则灰），并点名**守门用例是检查项 11**。
+  另外把 `success`→`done` 的坑也写在同处。
+- `README.md`：**§15 第 7 点里那句错话**（"没有 FAIL 的项一律中性灰点"）改成指向新规则的说明；
+  新增 **§16 状态点取色规则**（表格 + 守门用例 + "SKIPPED 保持中性" + "别顺手改别的颜色" +
+  色彩不是唯一载体）。
+  ⚠️ 这条也重要：代码注释改了而 README 不改，下一个人照样会被误导。
+
+## ④ `title` / `aria-label` 补了什么（色盲可达性）
+
+模式：`StateDot` 的 props 是**白名单、不透传** `title`/`aria-label`，
+故把它包进 `<span role="img" aria-label=… title=… data-nmlite-spike="check-dot" data-dot-state=…>`。
+文案**只说后端报了什么**，不追加前端判断：
+
+| 情形 | 文案 |
+|---|---|
+| 红 | `存在 FAIL 结论（1 条）` |
+| 绿 | `有 PASS 结论（276 条）` |
+| 灰 | `无 PASS 也无 FAIL：只有观测值或跳过（OBSERVED=284 · SKIPPED=0 · DATA_MISSING=0）` |
+
+（实测三条 demo 见 §① 的 `aria` 字段；`title` 与 `aria-label` 同值。）
+
+## ⑤ 折叠行上的状态标签（`Tag`）核对
+
+`STATUS_STYLE` 未改（本来就对，**PASS 与 SKIPPED 一眼可分**）：
+
+```
+PASS:               tone="success"（绿）
+FAIL:               tone="danger"（红）
+OBSERVED:           tone="info"（蓝）        ← 未动
+DATA_MISSING:       tone="warning"（琥珀）
+SKIPPED_ROLE:       tone="neutral"（中性灰）  ← 保持中性（用户抱怨的是"分不开"，不是"该有颜色"）
+SKIPPED_IDLE_CROSS: tone="neutral"
+```
+
+## ⑥ `t39` / `t41` 的成果没被破坏
+
+```
+{"记号":0,                                  ← 渲染文本里没有 markdown 记号
+ "折叠行":8, "展开态":0,                      ← 默认全折叠仍在
+ "时间戳":"巡检开始 2026-10-11 20:35:40",      ← 本地格式仍在
+ "根高":"633px",                             ← 滚动容器仍在
+ "计数":"后端给的计数：checksWithResults=8 · results=1727 · fail=1 · notRun=4"}
+errors: （空）
+```
+
+`bundle.mjs --check`：`✓ 逐字复现（29272 字节）` + `✓ 扫描 483 个字符串字面量，没有 markdown 记号`。
+
+## ⑦ 截图
+
+- `dots-collapsed.png`：折叠态 —— 8 行标题一次看全，**红（1）/ 绿（2,3,4,6,10）/ 灰（5,11）** 三色一眼可分
+- `dots-gatekeeper.png`：同一屏里把**检查项 11（`OBSERVED=284`）**也框进来 —— 它是**灰的**（守门用例）
