@@ -1,0 +1,39 @@
+===== 解包 =====
+deploy 退出码=0（日志 /opt/logs-deploy.txt）
+
+===== 假设备 =====
+设备指纹=SHA256:SOsupAJGxWhyHFroCoKTtQhJYiUbSM3Zo/NEyrPz++w（设备日志尾部）:
+==============================================================================
+按 Ctrl-C 停止。
+
+
+===== OECM =====
+--- 等到端口后立刻 curl ---
+token 取到: O8Sm-jWp…
+  立刻: HTTP=404
+  再等 60s: HTTP=200
+  counts: "checksWithResults":8"results":1727"fail":1"notRun":4
+--- oecm.log 里与巡检/错误相关的行 ---
+2026-10-11T15:41:03.995395374Z INFO  [app.assemble] 只读 HTTP 面已就绪：http://127.0.0.1:3922/api/inspection-report（令牌文件 /opt/oecm-dsh/dsh-home/oecm-api-auth.tsv；⚠️ 本笔只有只读路由）
+只读 HTTP 面：http://127.0.0.1:3922/api/inspection-report（Bearer 令牌；文件 /opt/oecm-dsh/dsh-home/oecm-api-auth.tsv，权限 0600，不在本日志里回显）
+启动巡检（--check=MOCK1）：先跑一次该设备的巡检，把报告放进内存供只读 HTTP 面取用；⚠️ 本笔不做周期巡检（那是后续单独一笔），故常驻期间报告不会自动刷新。
+=== 巡检报告 ===
+  PENDING_CONVERGENCE：交叉作业后的收敛过渡期（OXC_EXIST），非异常（§4.7）。
+  FAILED：执行中抛异常（隔离：只影响这一项）。这是缺陷——按 detail 里的异常类型与消息定位。
+  SKIPPED_BY_ITEM：检查项自己判定'本设备不适用'（如 §2 的 ST1-4 无 input 叶）。这是有信息量的结论，不是失败；若与预期不符，查该检查项的取数范围。
+本次报告已就绪：http://127.0.0.1:3922/api/inspection-report（Bearer 令牌见 /opt/oecm-dsh/dsh-home/oecm-api-auth.tsv）
+⚠️ 报告里有 FAIL 结论 —— serve 不因此退出（继续常驻，退出码 6 是 check run 的终态语义）。面板上会照样显示这些 FAIL；修完设备后需要重启本进程或等后续的周期巡检。
+
+===== DSH（断网）=====
+--- dsh 进程还活着吗: 活着 ---
+--- dsh.log（全）---
+dsh web: http://127.0.0.1:3099/?token=_DqWtD6Y1J0LkAshkDCmn05PadWA5aOAJimILojC0UM
+--- 端口 3099: 在听 ---
+--- 在跑的命令行 ---
+bash /scripts/diag.sh 
+/opt/oecm-dsh/node/bin/node /opt/oecm-dsh/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js --profile oec
+/scripts/diag.sh: line 58: /proc/188/cmdline: No such file or directory
+/scripts/diag.sh: line 58: /proc/189/cmdline: No such file or directory
+/scripts/diag.sh: line 58: /proc/190/cmdline: No such file or directory
+java -cp /repo/mock-device/build/install/mock-device/lib/* com.oecm.mockdevice.MainKt --scenario rea
+/opt/java/openjdk/bin/java -classpath /opt/oecm-dsh/oecm/app/lib/app-0.1.0-P1.jar:/opt/oecm-dsh/oecm
