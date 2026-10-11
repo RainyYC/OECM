@@ -59,3 +59,7 @@ msg.txt
 
 # t33 验收夹具的临时目录（NMLite 配置 + **真令牌文件** + 报告 JSON）：绝不进版本控制。
 .probe-run/
+
+# 变异/探针临时产物（成员应在自己的 worktree 里做；这里是主工作区的兜底）
+mut-*/
+build-logs-*.log
