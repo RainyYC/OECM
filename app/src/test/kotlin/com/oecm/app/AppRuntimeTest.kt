@@ -1,8 +1,8 @@
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.audit.TamperReport
-import com.nmlite.host.whitelist.AdmissionDecision
-import com.nmlite.session.TransportNetconfSession
+import com.oecm.host.audit.TamperReport
+import com.oecm.host.whitelist.AdmissionDecision
+import com.oecm.session.TransportNetconfSession
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -47,9 +47,9 @@ class AppRuntimeTest {
         Files.createDirectories(tmp.resolve("plugins"))
         return AppConfigLoader.load(
             propertiesText = buildString {
-                appendLine("nmlite.plugins.dir=${tmp.resolve("plugins").asPropsValue()}")
-                appendLine("nmlite.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}")
-                appendLine("nmlite.scheduler.maxConcurrent=4")
+                appendLine("oecm.plugins.dir=${tmp.resolve("plugins").asPropsValue()}")
+                appendLine("oecm.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}")
+                appendLine("oecm.scheduler.maxConcurrent=4")
                 append(extra)
             },
         )
@@ -160,7 +160,7 @@ class AppRuntimeTest {
     // ------------------------------------------------------------------ 工具
 
     private fun watcherThreadAlive(): Boolean =
-        Thread.getAllStackTraces().keys.any { it.isAlive && it.name == "nmlite-plugin-watcher" }
+        Thread.getAllStackTraces().keys.any { it.isAlive && it.name == "oecm-plugin-watcher" }
 
     /** 监听线程应当在 close 后立刻消失；给一点点余量以防 CI 上的调度抖动。 */
     private fun awaitWatcherThreadGone(): Boolean {
@@ -174,9 +174,9 @@ class AppRuntimeTest {
 }
 
 /** 永远失败的传输层替身：本组测试不需要真的收发。 */
-private class FailingTransport : com.nmlite.southbound.transport.NetconfTransport {
+private class FailingTransport : com.oecm.southbound.transport.NetconfTransport {
     override val protocol: String = "failing"
-    override suspend fun rpc(request: com.nmlite.plugin.Rpc): com.nmlite.plugin.Reply =
+    override suspend fun rpc(request: com.oecm.plugin.Rpc): com.oecm.plugin.Reply =
         error("本替身不应当被调用")
 
     override fun close() = Unit

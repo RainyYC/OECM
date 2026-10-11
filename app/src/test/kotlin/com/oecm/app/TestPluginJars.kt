@@ -1,5 +1,5 @@
 /*
- * NMLite — app（测试载体）
+ * OECM — app（测试载体）
  * 测试期造**真的插件 jar**
  *
  * ============================================================================
@@ -21,7 +21,7 @@
  * ⚠️ 生成的 jar 是**内容稳定**的（固定时间戳），便于复现。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
@@ -42,7 +42,7 @@ object TestPluginJars {
      * @param id 插件 id（写进清单，也写进生成类的 descriptor）
      * @param provides `name@major.minor.patch` 列表
      * @param requires `name@major.x` 列表
-     * @param withManifest 是否写 `META-INF/nmlite-plugin.properties`
+     * @param withManifest 是否写 `META-INF/oecm-plugin.properties`
      *        （不写则走加载器的"实例化读 descriptor"回落路径）
      */
     fun build(
@@ -54,7 +54,7 @@ object TestPluginJars {
         spiVersion: String = "1.0.0",
         withManifest: Boolean = true,
     ): Path {
-        val pkg = "com.nmlite.testplugin"
+        val pkg = "com.oecm.testplugin"
         val cls = "Generated_" + id.replace('-', '_').replace('.', '_')
         val fqcn = "$pkg.$cls"
 
@@ -77,12 +77,12 @@ object TestPluginJars {
                 }
             }
             // 2) ServiceLoader 声明（插件发现的唯一入口）
-            jar.putNextEntry(JarEntry("META-INF/services/com.nmlite.plugin.Plugin"))
+            jar.putNextEntry(JarEntry("META-INF/services/com.oecm.plugin.Plugin"))
             jar.write("$fqcn\n".toByteArray())
             jar.closeEntry()
             // 3) 清单（可选）：加载器的两段式探查优先读它，从而**不解类**即可判定兼容性
             if (withManifest) {
-                jar.putNextEntry(JarEntry("META-INF/nmlite-plugin.properties"))
+                jar.putNextEntry(JarEntry("META-INF/oecm-plugin.properties"))
                 jar.write(descriptorProperties(id, spiVersion, provides, requires).toByteArray())
                 jar.closeEntry()
             }
@@ -124,11 +124,11 @@ object TestPluginJars {
         return """
             package $pkg;
 
-            import com.nmlite.plugin.Capability;
-            import com.nmlite.plugin.CapabilityRequirement;
-            import com.nmlite.plugin.CoreContext;
-            import com.nmlite.plugin.Plugin;
-            import com.nmlite.plugin.PluginDescriptor;
+            import com.oecm.plugin.Capability;
+            import com.oecm.plugin.CapabilityRequirement;
+            import com.oecm.plugin.CoreContext;
+            import com.oecm.plugin.Plugin;
+            import com.oecm.plugin.PluginDescriptor;
             import java.util.Arrays;
 
             /** 由 TestPluginJars 生成：只做生命周期空实现，供 app 的命令级测试使用。 */
@@ -179,6 +179,6 @@ object TestPluginJars {
     /** 固定时间戳的清单：让同一输入产出逐字节相同的 jar（可复现）。 */
     private fun manifest(): Manifest = Manifest().apply {
         mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
-        mainAttributes.putValue("Created-By", "TestPluginJars (nmlite app tests)")
+        mainAttributes.putValue("Created-By", "TestPluginJars (oecm app tests)")
     }
 }

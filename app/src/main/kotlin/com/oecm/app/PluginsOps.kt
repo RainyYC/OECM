@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * 插件运维命令的执行与渲染（install / unload / reload）
  *
  * ============================================================================
@@ -26,16 +26,16 @@
  * 必须打印出来，而不是留在日志里。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.plugin.PluginState
-import com.nmlite.plugin.loader.Blocked
-import com.nmlite.plugin.loader.DependentRef
-import com.nmlite.plugin.loader.NotFound
-import com.nmlite.plugin.loader.Ok
-import com.nmlite.plugin.loader.PluginLoader
-import com.nmlite.plugin.loader.PluginOutcome
-import com.nmlite.plugin.loader.Rejected
+import com.oecm.plugin.PluginState
+import com.oecm.plugin.loader.Blocked
+import com.oecm.plugin.loader.DependentRef
+import com.oecm.plugin.loader.NotFound
+import com.oecm.plugin.loader.Ok
+import com.oecm.plugin.loader.PluginLoader
+import com.oecm.plugin.loader.PluginOutcome
+import com.oecm.plugin.loader.Rejected
 import java.nio.file.Path
 
 /** 一次插件运维操作的结果：给人看的文本 + 给脚本用的退出码。 */
@@ -114,9 +114,9 @@ object PluginsOps {
     }
 
     /** 把某插件（及其它已具备条件的插件）推到稳态；返回该插件的最终状态。 */
-    private fun settle(loader: PluginLoader, id: String): com.nmlite.plugin.PluginStatus {
+    private fun settle(loader: PluginLoader, id: String): com.oecm.plugin.PluginStatus {
         runCatching { loader.reconcile() }
-        return loader.status(id) ?: com.nmlite.plugin.PluginStatus(id, com.nmlite.plugin.PluginState.UNLOADED)
+        return loader.status(id) ?: com.oecm.plugin.PluginStatus(id, com.oecm.plugin.PluginState.UNLOADED)
     }
 
     // ------------------------------------------------------------------ 渲染
@@ -134,7 +134,7 @@ object PluginsOps {
         action: String,
         target: String,
         outcome: PluginOutcome,
-        finalStatus: com.nmlite.plugin.PluginStatus,
+        finalStatus: com.oecm.plugin.PluginStatus,
         loader: PluginLoader,
         expect: Expect,
         extra: String? = null,
@@ -162,7 +162,7 @@ object PluginsOps {
      */
     fun exitCodeOf(
         outcome: PluginOutcome,
-        finalStatus: com.nmlite.plugin.PluginStatus,
+        finalStatus: com.oecm.plugin.PluginStatus,
         expect: Expect = Expect.STARTED,
     ): Int = when (outcome) {
         is Ok -> if (expect == Expect.STARTED && finalStatus.state != PluginState.STARTED) EXIT_REJECTED else EXIT_OK
@@ -172,7 +172,7 @@ object PluginsOps {
         is NotFound -> AppMain.EXIT_CONFIG_ERROR
     }
 
-    private fun StringBuilder.renderOk(finalStatus: com.nmlite.plugin.PluginStatus, expect: Expect) {
+    private fun StringBuilder.renderOk(finalStatus: com.oecm.plugin.PluginStatus, expect: Expect) {
         if (expect == Expect.GONE) {
             appendLine("结果      : 成功（已卸载）")
             appendLine("插件      : ${finalStatus.id}")

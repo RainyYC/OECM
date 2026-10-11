@@ -1,5 +1,5 @@
 /*
- * NMLite — app (test)
+ * OECM — app (test)
  * ★★ 验收：把**独立假设备**当成真设备接上去（`serve --check=<id>`，**不加 `--mock`**）
  *
  * ============================================================================
@@ -19,11 +19,11 @@
  * 后一条是前一条的对照：没有它，"能跑出报告"也可能只是"校验被绕过了"。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.mockdevice.MockDeviceHandle
-import com.nmlite.mockdevice.MockScenarios
-import com.nmlite.mockdevice.startMockDevice
+import com.oecm.mockdevice.MockDeviceHandle
+import com.oecm.mockdevice.MockScenarios
+import com.oecm.mockdevice.startMockDevice
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -39,7 +39,7 @@ import java.nio.file.Path
 @Timeout(300)
 class StandaloneMockAcceptanceTest {
 
-    private val dir: Path = CheckFixtures.tempDir("nmlite-standalone-")
+    private val dir: Path = CheckFixtures.tempDir("oecm-standalone-")
     private var device: MockDeviceHandle? = null
 
     @AfterEach
@@ -80,8 +80,8 @@ class StandaloneMockAcceptanceTest {
         val checksYaml = CheckFixtures.writeChecksYaml(dir)
         val cfg = dir.resolve("app.properties")
         val lines = listOf(
-            "nmlite.plugins.dir=" + plugins.asPropsValue(),
-            "nmlite.checks.config=" + checksYaml.asPropsValue(),
+            "oecm.plugins.dir=" + plugins.asPropsValue(),
+            "oecm.checks.config=" + checksYaml.asPropsValue(),
             "admission.segments=127.0.0.0/8",
             "admission.vendors.Huawei.models=TKP1OM256",
             "devices.MOCK1.host=127.0.0.1",
@@ -96,8 +96,8 @@ class StandaloneMockAcceptanceTest {
     }
 
     private fun credentialsEnv(): Map<String, String> = mapOf(
-        "NMLITE_DEVICE_MOCK1_USERNAME" to "mockuser",
-        "NMLITE_DEVICE_MOCK1_PASSWORD" to "mockpass",
+        "OECM_DEVICE_MOCK1_USERNAME" to "mockuser",
+        "OECM_DEVICE_MOCK1_PASSWORD" to "mockpass",
     )
 
     private data class Run(val code: Int, val out: String, val err: String)

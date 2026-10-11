@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * 只读 HTTP 面的路由（**业务内容在 app，鉴权与审计在 host**）
  *
  * ============================================================================
@@ -30,15 +30,15 @@
  *        ⚠️ 查不到名称的 checkId（理论上只会在有人绕过计划表时出现）⇒ 给 `null`，
  *        **不要**回退成"用 id 拼一个名字"（那会让漂移变成静默）。
  *
- *  2. **notRun 的口径** ← [com.nmlite.engine.InspectionReport.NotRunReason] 的
+ *  2. **notRun 的口径** ← [com.oecm.engine.InspectionReport.NotRunReason] 的
  *     `meaning` / `owner` 两个字段（engine 的模型）。API 直接把它们**作为数据**给出，
  *     前端不再转述任何 KDoc 文本（转述必然漂移：文档改了、前端那句没改，面板就开始撒谎）。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.web.WebResponse
-import com.nmlite.host.web.WebServer
+import com.oecm.host.web.WebResponse
+import com.oecm.host.web.WebServer
 
 /** 只读路由的注册与 JSON 渲染。 */
 object WebApiRoutes {

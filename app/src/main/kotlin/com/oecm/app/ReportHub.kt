@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * 最近一次巡检报告的存放点（只读 HTTP 面的数据来源）
  *
  * ============================================================================
@@ -37,9 +37,9 @@
  *    若按 startedAt，会把一份更旧（但开始得更晚）的结果当成"最近一次"。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.engine.InspectionReport
+import com.oecm.engine.InspectionReport
 import java.time.Clock
 import java.time.Instant
 

@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * `serve --check=<设备id>`：常驻进程**启动时跑一次**巡检，把报告留在内存里
  *
  * ============================================================================
@@ -31,12 +31,12 @@
  *    见 `app/src/README.md` 的"留待后续"。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.security.DeviceCredential
-import com.nmlite.host.device.DeviceProfile
-import com.nmlite.southbound.transport.NetconfTransport
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.host.security.DeviceCredential
+import com.oecm.host.device.DeviceProfile
+import com.oecm.southbound.transport.NetconfTransport
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import java.time.Clock
 
 /** `serve` 的启动阶段（跑 `--check` 那一次）。 */

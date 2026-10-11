@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * `check run` 的"判据来源"小节：把**本次实际交给插件的判据**逐项打出来
  *
  * ============================================================================
@@ -28,10 +28,10 @@
  *     DISABLED_BY_CONFIG 分支就返回了），列出来会让读者以为它们参与了判定。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.engine.CheckRun
-import com.nmlite.engine.InspectionReport
+import com.oecm.engine.CheckRun
+import com.oecm.engine.InspectionReport
 
 internal object CriteriaView {
 
@@ -47,7 +47,7 @@ internal object CriteriaView {
      * 渲染判据来源小节。
      *
      * @param report 引擎产出的报告（用它的 [InspectionReport.reports] 决定"哪些项真跑了"）
-     * @param runs 计划里的执行项（提供每项拿到的 [com.nmlite.plugin.CheckConfigView]）
+     * @param runs 计划里的执行项（提供每项拿到的 [com.oecm.plugin.CheckConfigView]）
      */
     fun render(report: InspectionReport, runs: List<CheckRun>): List<String> {
         val byId = runs.associateBy { it.checkId }

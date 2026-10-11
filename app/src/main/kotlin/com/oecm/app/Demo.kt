@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * `demo`：无设备端到端（§5.1 的收官证明）+ 插件热插拔证据（P2）
  *
  * ============================================================================
@@ -26,30 +26,30 @@
  *    请报 lead（见本仓 DOC-EXCHANGE R11）。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.audit.AuditLog
-import com.nmlite.mockdevice.MockDeviceConfig
-import com.nmlite.mockdevice.MockDeviceHandle
-import com.nmlite.mockdevice.startMockDevice
-import com.nmlite.plugin.PluginState
-import com.nmlite.plugin.PluginStatus
-import com.nmlite.plugin.Rpc
-import com.nmlite.plugin.loader.CapabilityRegistration
-import com.nmlite.plugin.loader.PluginLoader
-import com.nmlite.southbound.model.Alarm
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.CrossLink
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.model.MissingPathKey
-import com.nmlite.southbound.model.OpticalPort
-import com.nmlite.southbound.parse.NetconfXmlParser
-import com.nmlite.southbound.parse.NetconfXmlParserImpl
-import com.nmlite.southbound.transport.NetconfTransport
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
-import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
-import com.nmlite.southbound.transport.netconf.NetconfSshTransport
+import com.oecm.host.audit.AuditLog
+import com.oecm.mockdevice.MockDeviceConfig
+import com.oecm.mockdevice.MockDeviceHandle
+import com.oecm.mockdevice.startMockDevice
+import com.oecm.plugin.PluginState
+import com.oecm.plugin.PluginStatus
+import com.oecm.plugin.Rpc
+import com.oecm.plugin.loader.CapabilityRegistration
+import com.oecm.plugin.loader.PluginLoader
+import com.oecm.southbound.model.Alarm
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.CrossLink
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.MissingPathKey
+import com.oecm.southbound.model.OpticalPort
+import com.oecm.southbound.parse.NetconfXmlParser
+import com.oecm.southbound.parse.NetconfXmlParserImpl
+import com.oecm.southbound.transport.NetconfTransport
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.southbound.transport.netconf.NetconfConnectConfig
+import com.oecm.southbound.transport.netconf.NetconfSshTransport
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
@@ -167,7 +167,7 @@ data class PluginEvidence(
         appendLine("插件目录    : $pluginsDir")
         if (statuses.isEmpty()) {
             appendLine("插件状态    : （无已发现插件）")
-            appendLine("              把插件 jar 放进上面的目录，或用 nmlite.demo.pluginJar 指定一个路径")
+            appendLine("              把插件 jar 放进上面的目录，或用 oecm.demo.pluginJar 指定一个路径")
         } else {
             statuses.forEach { s ->
                 appendLine("插件状态    : ${s.state}  ${s.id}  原因=${s.reason ?: "-"}")
@@ -315,7 +315,7 @@ object DemoCommand {
                 //    加载器的保护是对的（拒绝后者、在册的继续服务），但若不说清楚，
                 //    那一行 "Rejected ... DISABLED" 会被误读成"插件起不来了"。
                 out(
-                    "（若原因是 id 冲突：同一个插件 id 同时由 plugins/ 里的 jar 与 nmlite.demo.pluginJar 提供；" +
+                    "（若原因是 id 冲突：同一个插件 id 同时由 plugins/ 里的 jar 与 oecm.demo.pluginJar 提供；" +
                         "在册的那个继续服务，上面『插件状态』即真实状态。）",
                 )
             }

@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * 设备档案加载与准入判定的测试（R13 的 `devices.*` 布局）
  *
  * ⚠️ 【三条语义各一条用例，缺一条就等于没钉住】
@@ -12,16 +12,16 @@
  *    Windows 路径直接拼进去会被改坏（本仓已在 Windows 上实测过）。故本文件里
  *    凡是要落进 properties 文本的临时路径，都走那个 helper。
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.device.ConnectDecision
-import com.nmlite.host.device.CredentialRef
-import com.nmlite.host.device.DeviceRegistry
-import com.nmlite.host.security.CredentialStore
-import com.nmlite.host.security.DeviceCredential
-import com.nmlite.host.security.Secret
-import com.nmlite.host.whitelist.DeviceWhitelist
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.host.device.ConnectDecision
+import com.oecm.host.device.CredentialRef
+import com.oecm.host.device.DeviceRegistry
+import com.oecm.host.security.CredentialStore
+import com.oecm.host.security.DeviceCredential
+import com.oecm.host.security.Secret
+import com.oecm.host.whitelist.DeviceWhitelist
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -50,7 +50,7 @@ class DeviceProfilesTest {
     }
 
     private fun tempPath(name: String): Path =
-        Files.createTempDirectory("nmlite-profiles-").also { tempDirs.add(it) }.resolve(name)
+        Files.createTempDirectory("oecm-profiles-").also { tempDirs.add(it) }.resolve(name)
 
     /** 把档案"注册"成可用的凭据（走真 CredentialStore，不 mock：§9.2 的通路要真跑）。 */
     private fun provideCredential(key: String) {
@@ -180,7 +180,7 @@ class DeviceProfilesTest {
                 // ⚠️ 刻意不给 model：整机型号真机从未见过（§11.2-B4）
                 "devices.PORT1.vendor" to "Huawei",
                 "devices.PORT1.credential.storeKey" to "port1",
-                "devices.PORT1.hostKey.knownHosts" to "/etc/nmlite/known_hosts",
+                "devices.PORT1.hostKey.knownHosts" to "/etc/oecm/known_hosts",
             ),
             globalKnownHosts,
         )
@@ -189,7 +189,7 @@ class DeviceProfilesTest {
         val decision = DeviceRegistry.of(profiles, permissiveWhitelist).decide("PORT1")
         assertTrue(decision is ConnectDecision.Refused, "缺型号必须拒绝接入，实际=$decision")
         val refused = decision as ConnectDecision.Refused
-        assertEquals(com.nmlite.host.device.RefusalReason.MODEL_UNKNOWN, refused.reason)
+        assertEquals(com.oecm.host.device.RefusalReason.MODEL_UNKNOWN, refused.reason)
         assertTrue(refused.detail.contains("B4"), "原因要指向 §11.2-B4：${refused.detail}")
         assertTrue(refused.fixHint.contains("整机型号"), refused.fixHint)
     }
@@ -215,7 +215,7 @@ class DeviceProfilesTest {
         val decision = DeviceRegistry.of(profiles, permissiveWhitelist).decide("PORT1")
         assertTrue(decision is ConnectDecision.Refused, "缺信任锚必须拒绝接入，实际=$decision")
         val refused = decision as ConnectDecision.Refused
-        assertEquals(com.nmlite.host.device.RefusalReason.HOST_KEY_UNCONFIGURED, refused.reason)
+        assertEquals(com.oecm.host.device.RefusalReason.HOST_KEY_UNCONFIGURED, refused.reason)
         assertTrue(refused.fixHint.contains("known_hosts"), refused.fixHint)
         assertFalse(refused.fixHint.contains("InsecureAcceptAny"), "不得把'不校验'当成修法：${refused.fixHint}")
     }
@@ -231,7 +231,7 @@ class DeviceProfilesTest {
                 plugins.dir=${tempPath("plugins").asPropsValue()}
                 devices.PORT1.host=10.1.2.3
                 devices.PORT1.credential.storeKey=port1
-                devices.PORT1.hostKey.knownHosts=/etc/nmlite/known_hosts
+                devices.PORT1.hostKey.knownHosts=/etc/oecm/known_hosts
             """.trimIndent() + "\n",
             baseDir = tempPath("base"),
         )
@@ -322,7 +322,7 @@ class DeviceProfilesTest {
         val checks = tempPath("checks.yaml")
         Files.write(checks, "version: 1\nchecks: []\n".toByteArray())
         val cfg = AppConfigLoader.load(
-            propertiesText = "nmlite.checks.config=${checks.asPropsValue()}\n",
+            propertiesText = "oecm.checks.config=${checks.asPropsValue()}\n",
             baseDir = tempPath("base3"),
         )
         assertEquals(checks, cfg.checksConfigPath)

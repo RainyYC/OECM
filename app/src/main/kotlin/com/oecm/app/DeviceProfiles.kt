@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * 设备档案的加载（properties → DeviceProfile）
  *
  * ============================================================================
@@ -10,9 +10,9 @@
  *   devices.PORT1.vendor=Huawei
  *   devices.PORT1.model=TKP1OM256
  *   devices.PORT1.credential.storeKey=port1      # 或 devices.PORT1.credential.env=PORT1
- *   devices.PORT1.hostKey.knownHosts=/etc/nmlite/known_hosts
+ *   devices.PORT1.hostKey.knownHosts=/etc/oecm/known_hosts
  *
- * ⚠️ 用**复数** `devices.`：`nmlite.device.hostKey.*` 已经占用了 `device.` 这个词，
+ * ⚠️ 用**复数** `devices.`：`oecm.device.hostKey.*` 已经占用了 `device.` 这个词，
  *    单数会有"这两个前缀是一回事吗"的歧义。
  *
  * ============================================================================
@@ -36,11 +36,11 @@
  *   故本解析器对 `devices.<id>.<未知字段>` 直接拒绝，并把允许的字段列出来。
  *   这与 AppConfigLoader 对凭据键的立场一致：配置错误在启动期就该响亮地失败。
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.device.CredentialRef
-import com.nmlite.host.device.DeviceProfile
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.host.device.CredentialRef
+import com.oecm.host.device.DeviceProfile
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import java.nio.file.Path
 
 /** `devices.*` 下的字段名（**唯一事实源**：解析与报错信息都用它）。 */
@@ -70,7 +70,7 @@ internal object DeviceProfiles {
      * 从扁平 properties 里解析出全部设备档案（按 id 排序，便于输出与对照）。
      *
      * @param props 全部配置键值（含非 devices.* 的，本函数只挑出自己那部分）
-     * @param globalHostKey 全局信任锚（`nmlite.device.hostKey.*`）。逐台配置优先于它；
+     * @param globalHostKey 全局信任锚（`oecm.device.hostKey.*`）。逐台配置优先于它；
      *        两者都没有时档案的 hostKey 为 null（⇒ 建连被拒，见文件头语义 2）。
      */
     fun parse(props: Map<String, String>, globalHostKey: HostKeyConfig): List<DeviceProfile> {

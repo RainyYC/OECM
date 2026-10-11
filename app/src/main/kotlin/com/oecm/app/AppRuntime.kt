@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * 装配：把核心五项接成一个可运行进程（§6.1 / §6.2 / §6.3）
  *
  * ============================================================================
@@ -27,30 +27,30 @@
  * 反过来的后果是：插件还在跑，而它依赖的会话已经被关掉了。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.audit.Actor
-import com.nmlite.host.audit.AuditLog
-import com.nmlite.host.audit.CoreAuditSink
-import com.nmlite.host.audit.FileAuditLog
-import com.nmlite.host.audit.InMemoryAuditLog
-import com.nmlite.host.audit.Subject
-import com.nmlite.host.schedule.JobScheduler
-import com.nmlite.host.security.Log
-import com.nmlite.host.security.Logs
-import com.nmlite.host.whitelist.DeviceWhitelist
-import com.nmlite.plugin.loader.CoreServices
-import com.nmlite.plugin.loader.PluginConfigSource
-import com.nmlite.plugin.loader.PluginLoader
-import com.nmlite.plugin.PluginState
-import com.nmlite.plugin.PluginStatus
-import com.nmlite.plugin.loader.PluginsDirectoryWatcher
-import com.nmlite.session.ManagedResourceRegistry
-import com.nmlite.session.ManagedSessionFactory
-import com.nmlite.session.SessionArbiter
-import com.nmlite.session.SessionConfig
-import com.nmlite.session.SessionFactory
-import com.nmlite.session.WriteChannel
+import com.oecm.host.audit.Actor
+import com.oecm.host.audit.AuditLog
+import com.oecm.host.audit.CoreAuditSink
+import com.oecm.host.audit.FileAuditLog
+import com.oecm.host.audit.InMemoryAuditLog
+import com.oecm.host.audit.Subject
+import com.oecm.host.schedule.JobScheduler
+import com.oecm.host.security.Log
+import com.oecm.host.security.Logs
+import com.oecm.host.whitelist.DeviceWhitelist
+import com.oecm.plugin.loader.CoreServices
+import com.oecm.plugin.loader.PluginConfigSource
+import com.oecm.plugin.loader.PluginLoader
+import com.oecm.plugin.PluginState
+import com.oecm.plugin.PluginStatus
+import com.oecm.plugin.loader.PluginsDirectoryWatcher
+import com.oecm.session.ManagedResourceRegistry
+import com.oecm.session.ManagedSessionFactory
+import com.oecm.session.SessionArbiter
+import com.oecm.session.SessionConfig
+import com.oecm.session.SessionFactory
+import com.oecm.session.WriteChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -102,12 +102,12 @@ class AppRuntime internal constructor(
     /** 最近一次巡检报告的存放点（只读 HTTP 面的数据来源；见 [ReportHub]）。 */
     val reportHub: ReportHub,
     /**
-     * 只读 HTTP 面（`nmlite.web.enabled=false` 时为 null）。
+     * 只读 HTTP 面（`oecm.web.enabled=false` 时为 null）。
      *
      * ⚠️ 默认**关闭**：默认打开会让每次装配（含全部测试）都去占一个端口，
      *    于是"端口被别的进程占用"会变成与本次改动无关的偶发失败。
      */
-    val webApi: com.nmlite.host.web.WebServer?,
+    val webApi: com.oecm.host.web.WebServer?,
     private val scope: CoroutineScope,
     private val clock: Clock,
 ) : AutoCloseable {
@@ -273,7 +273,7 @@ class AppRuntime internal constructor(
             // ⚠️ 放在 app.start 审计**之前**：端口实际是多少要能进那条审计（§9.1），
             //    否则"HTTP 面到底起在哪个端口"只能靠 stdout 猜。
             val reportHub = ReportHub(clock)
-            val webApi: com.nmlite.host.web.WebServer? = try {
+            val webApi: com.oecm.host.web.WebServer? = try {
                 startWebApi(config, audit, reportHub, clock)
             } catch (e: Throwable) {
                 // ⚠️ 装配后半段失败 ⇒ 把已经起来的**重资源**收回去，然后把失败抛出去。
@@ -334,18 +334,18 @@ class AppRuntime internal constructor(
             audit: AuditLog,
             reportHub: ReportHub,
             clock: Clock,
-        ): com.nmlite.host.web.WebServer? {
+        ): com.oecm.host.web.WebServer? {
             // ⚠️ companion 里没有实例的 log，故这里取同一名字的 logger（装配期的日志归 app.assemble）。
             val log = Logs.logger("app.assemble")
             if (!config.web.enabled) {
                 log.info("只读 HTTP 面未启用（${ConfigKeys.WEB_ENABLED}=false）")
                 return null
             }
-            val file = com.nmlite.host.web.ApiTokenFile.loadOrCreate(config.web.authFile)
-            val server = com.nmlite.host.web.HttpApiServer(
+            val file = com.oecm.host.web.ApiTokenFile.loadOrCreate(config.web.authFile)
+            val server = com.oecm.host.web.HttpApiServer(
                 requestedPort = config.web.port,
                 verifier = file.verifier(),
-                audit = com.nmlite.host.web.ApiAccessAudit(audit, clock),
+                audit = com.oecm.host.web.ApiAccessAudit(audit, clock),
             )
             WebApiRoutes.register(server, reportHub)
             val port = server.start()
@@ -415,7 +415,7 @@ object PluginListRenderer {
     }
 
     /** 渲染能力注册表（谁提供了什么）。插件没起来时这一段是定位依赖问题的关键。 */
-    fun renderCapabilities(registrations: List<com.nmlite.plugin.loader.CapabilityRegistration>): String {
+    fun renderCapabilities(registrations: List<com.oecm.plugin.loader.CapabilityRegistration>): String {
         if (registrations.isEmpty()) return "CAPABILITIES （空：没有任何插件成功注册能力）"
         val rows = registrations.map { r ->
             listOf(r.capability.name, r.capability.version, r.pluginId)

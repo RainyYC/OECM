@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * 启动配置：从文件 / 环境读，装配期校验
  *
  * ============================================================================
@@ -10,7 +10,7 @@
  * 目录在哪、审计写哪、并发上限多少、白名单允许哪些网段。这类配置的特点是
  * "key 少、必须能被运维一眼看懂、必须能被环境变量覆盖（容器部署）"。
  *
- * 故这里用 `.properties`（JDK 自带解析，离线可用、零依赖）+ `NMLITE_*` 环境覆盖。
+ * 故这里用 `.properties`（JDK 自带解析，离线可用、零依赖）+ `OECM_*` 环境覆盖。
  * **不是**为了少写代码——而是不想让启动层依赖一个"将来会变"的 YAML 解析器。
  * ============================================================================
  * 【§9.2：凭据不进配置文件 —— 这条在这里是"可执行的"，不只是注释】
@@ -22,13 +22,13 @@
  * 让它在启动时**响亮地失败**，比在评审时靠人看要可靠得多。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.device.DeviceProfile
-import com.nmlite.host.whitelist.DeviceWhitelist
-import com.nmlite.session.SessionConfig
-import com.nmlite.session.SessionConfigLoader
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.host.device.DeviceProfile
+import com.oecm.host.whitelist.DeviceWhitelist
+import com.oecm.session.SessionConfig
+import com.oecm.session.SessionConfigLoader
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
@@ -52,9 +52,9 @@ data class AdmissionConfig(
  * 真机路径的对端主机密钥信任锚（t12 的 fail-closed 修复在装配层的接法）。
  *
  * 三种载体互斥（同时给两种 = 信任决定含糊，启动期直接拒绝）：
- *   - `nmlite.device.hostKey.knownHosts=<path>` → [HostKeyPolicy.KnownHosts]（与 OpenSSH 一致，推荐）
- *   - `nmlite.device.hostKey.fingerprints=SHA256:...,SHA256:...` → [HostKeyPolicy.Fingerprints]
- *   - `nmlite.device.hostKey.tofu=<path>` → [HostKeyPolicy.TrustOnFirstUse]（首次信任并落盘）
+ *   - `oecm.device.hostKey.knownHosts=<path>` → [HostKeyPolicy.KnownHosts]（与 OpenSSH 一致，推荐）
+ *   - `oecm.device.hostKey.fingerprints=SHA256:...,SHA256:...` → [HostKeyPolicy.Fingerprints]
+ *   - `oecm.device.hostKey.tofu=<path>` → [HostKeyPolicy.TrustOnFirstUse]（首次信任并落盘）
  *
  * ⚠️ 三选一都**没有** = 不连任何设备（拒连并说明原因）。这不是保守过头：
  *    §9.2（最小权限账号）限制的是"认证后能干什么"，§9.7（白名单）限制的是"连哪些地址"，
@@ -134,7 +134,7 @@ data class WebApiConfig(
 ) {
     companion object {
         /** 与 host 的 `HttpApiServer.DEFAULT_PORT` 同源（不是两处各写一个字面量）。 */
-        val DEFAULT_PORT: Int = com.nmlite.host.web.HttpApiServer.DEFAULT_PORT
+        val DEFAULT_PORT: Int = com.oecm.host.web.HttpApiServer.DEFAULT_PORT
 
         /** 默认令牌文件名（**相对工作目录**，与 `plugins/`、`app.properties` 同一约定）。 */
         const val DEFAULT_AUTH_FILE: String = "api-auth.tsv"
@@ -192,16 +192,16 @@ data class AppConfig(
  *    它只会**静默失效**（用了默认值），而"我明明配了却不生效"是运维最难查的形态之一。
  */
 object ConfigKeys {
-    const val PLUGINS_DIR = "nmlite.plugins.dir"
-    const val AUDIT_PATH = "nmlite.audit.path"
-    const val MAX_CONCURRENT = "nmlite.scheduler.maxConcurrent"
-    const val DEVICE_CAPACITY = "nmlite.scheduler.deviceCapacity"
+    const val PLUGINS_DIR = "oecm.plugins.dir"
+    const val AUDIT_PATH = "oecm.audit.path"
+    const val MAX_CONCURRENT = "oecm.scheduler.maxConcurrent"
+    const val DEVICE_CAPACITY = "oecm.scheduler.deviceCapacity"
     const val ADMISSION_SEGMENTS = "admission.segments"
-    const val HOSTKEY_KNOWN_HOSTS = "nmlite.device.hostKey.knownHosts"
-    const val HOSTKEY_FINGERPRINTS = "nmlite.device.hostKey.fingerprints"
-    const val HOSTKEY_TOFU = "nmlite.device.hostKey.tofu"
+    const val HOSTKEY_KNOWN_HOSTS = "oecm.device.hostKey.knownHosts"
+    const val HOSTKEY_FINGERPRINTS = "oecm.device.hostKey.fingerprints"
+    const val HOSTKEY_TOFU = "oecm.device.hostKey.tofu"
     /** §14 判据配置（YAML）的路径。**没有它就没法跑巡检**：判据只能来自配置。 */
-    const val CHECKS_CONFIG = "nmlite.checks.config"
+    const val CHECKS_CONFIG = "oecm.checks.config"
 
     /** 设备档案前缀：`devices.<设备id>.<字段>`（**复数**：`device.` 已被 hostKey 占用）。 */
     const val DEVICE_PREFIX = "devices."
@@ -214,14 +214,14 @@ object ConfigKeys {
      *    **而它是对的** —— 令牌不该出现在配置文件里（会进 git / 备份 / 镜像快照）。
      *    故这里只配"令牌文件在哪"（`authFile`），令牌本体在该文件里（0600）。
      */
-    const val WEB_ENABLED = "nmlite.web.enabled"
-    const val WEB_PORT = "nmlite.web.port"
-    const val WEB_AUTH_FILE = "nmlite.web.authFile"
+    const val WEB_ENABLED = "oecm.web.enabled"
+    const val WEB_PORT = "oecm.web.port"
+    const val WEB_AUTH_FILE = "oecm.web.authFile"
 
-    const val DEMO_PORT = "nmlite.demo.port"
-    const val DEMO_USERNAME = "nmlite.demo.username"
-    const val DEMO_SAMPLES_DIR = "nmlite.demo.samplesDir"
-    const val DEMO_PLUGIN_JAR = "nmlite.demo.pluginJar"
+    const val DEMO_PORT = "oecm.demo.port"
+    const val DEMO_USERNAME = "oecm.demo.username"
+    const val DEMO_SAMPLES_DIR = "oecm.demo.samplesDir"
+    const val DEMO_PLUGIN_JAR = "oecm.demo.pluginJar"
 
     /** 插件配置前缀：`plugin.<插件 id>.<键>`（命名空间由 loader 的读侧隔离）。 */
     const val PLUGIN_PREFIX = "plugin."
@@ -236,22 +236,22 @@ object ConfigKeys {
 
     /** 环境变量覆盖的映射（容器部署用；环境变量优先于文件）。 */
     val ENV: Map<String, String> = mapOf(
-        PLUGINS_DIR to "NMLITE_PLUGINS_DIR",
-        AUDIT_PATH to "NMLITE_AUDIT_PATH",
-        MAX_CONCURRENT to "NMLITE_MAX_CONCURRENT",
-        DEVICE_CAPACITY to "NMLITE_DEVICE_CAPACITY",
-        ADMISSION_SEGMENTS to "NMLITE_ADMISSION_SEGMENTS",
-        HOSTKEY_KNOWN_HOSTS to "NMLITE_HOSTKEY_KNOWN_HOSTS",
-        HOSTKEY_FINGERPRINTS to "NMLITE_HOSTKEY_FINGERPRINTS",
-        HOSTKEY_TOFU to "NMLITE_HOSTKEY_TOFU",
-        CHECKS_CONFIG to "NMLITE_CHECKS_CONFIG",
-        DEMO_PORT to "NMLITE_DEMO_PORT",
-        DEMO_USERNAME to "NMLITE_DEMO_USERNAME",
-        DEMO_SAMPLES_DIR to "NMLITE_DEMO_SAMPLES_DIR",
-        DEMO_PLUGIN_JAR to "NMLITE_DEMO_PLUGIN_JAR",
-        WEB_ENABLED to "NMLITE_WEB_ENABLED",
-        WEB_PORT to "NMLITE_WEB_PORT",
-        WEB_AUTH_FILE to "NMLITE_WEB_AUTH_FILE",
+        PLUGINS_DIR to "OECM_PLUGINS_DIR",
+        AUDIT_PATH to "OECM_AUDIT_PATH",
+        MAX_CONCURRENT to "OECM_MAX_CONCURRENT",
+        DEVICE_CAPACITY to "OECM_DEVICE_CAPACITY",
+        ADMISSION_SEGMENTS to "OECM_ADMISSION_SEGMENTS",
+        HOSTKEY_KNOWN_HOSTS to "OECM_HOSTKEY_KNOWN_HOSTS",
+        HOSTKEY_FINGERPRINTS to "OECM_HOSTKEY_FINGERPRINTS",
+        HOSTKEY_TOFU to "OECM_HOSTKEY_TOFU",
+        CHECKS_CONFIG to "OECM_CHECKS_CONFIG",
+        DEMO_PORT to "OECM_DEMO_PORT",
+        DEMO_USERNAME to "OECM_DEMO_USERNAME",
+        DEMO_SAMPLES_DIR to "OECM_DEMO_SAMPLES_DIR",
+        DEMO_PLUGIN_JAR to "OECM_DEMO_PLUGIN_JAR",
+        WEB_ENABLED to "OECM_WEB_ENABLED",
+        WEB_PORT to "OECM_WEB_PORT",
+        WEB_AUTH_FILE to "OECM_WEB_AUTH_FILE",
     )
 }
 
@@ -308,7 +308,7 @@ object AppConfigLoader {
      * `credential.env` 的值是**设备地址**（用来派生环境变量名），故额外允许 `:`。
      *
      * ⚠️ 这不是放松，是避免一个**功能性误杀**：IPv6 地址形如 `fe80::1`，
-     *    没有冒号就写不出来；而 [com.nmlite.host.security.CredentialStore.fromEnvironment]
+     *    没有冒号就写不出来；而 [com.oecm.host.security.CredentialStore.fromEnvironment]
      *    的键派生里**明确**把 `:` 映射成 `_`（见其 envKey），说明该约定本就预期冒号。
      *    `storeKey` 是运维自取的标识符，不需要冒号，故仍按上面那条严格判。
      */
@@ -317,7 +317,7 @@ object AppConfigLoader {
     /**
      * 读取配置。
      *
-     * @param configPath `--config=` / `NMLITE_CONFIG` 指定的文件；null = 查找 [DEFAULT_FILE]
+     * @param configPath `--config=` / `OECM_CONFIG` 指定的文件；null = 查找 [DEFAULT_FILE]
      * @param env 环境变量视图（注入以便测试）
      * @param propertiesText 直接给定配置文件内容（测试用；null = 走文件系统）
      */
@@ -333,7 +333,7 @@ object AppConfigLoader {
         val file: Path? = when {
             propertiesText != null -> null
             configPath != null -> configPath
-            env["NMLITE_CONFIG"]?.isNotBlank() == true -> Path.of(env.getValue("NMLITE_CONFIG"))
+            env["OECM_CONFIG"]?.isNotBlank() == true -> Path.of(env.getValue("OECM_CONFIG"))
             Files.isRegularFile(baseDir.resolve(DEFAULT_FILE)) -> baseDir.resolve(DEFAULT_FILE)
             else -> null
         }
@@ -356,7 +356,7 @@ object AppConfigLoader {
         // ---- ⚠️ 反斜杠转义陷阱（Windows）：值里出现控制字符 ⇒ 路径已被 Properties 吃坏 ----
         //
         // java.util.Properties.load 把 `\` 当【转义引导符】。以下全部是实测结果：
-        //     C:\nmlite\plugins  →  C:<LF>mliteplugins   （\n 是已知转义）
+        //     C:\oecm\plugins  →  C:<LF>mliteplugins   （\n 是已知转义）
         //     C:\temp\x          →  C:<TAB>empx          （\t 是已知转义）
         //     C:\Users\rainy     →  C:Users<CR>ainy      （\r 是已知转义）
         //     C:\data\x          →  C:datax              （未知转义 ⇒ 反斜杠被【静默丢掉】）
@@ -378,8 +378,8 @@ object AppConfigLoader {
                     "被 properties 转义吃掉了。properties 格式里 \\ 是转义引导符：" +
                     "\\n/\\t/\\r 会变成真正的控制字符，未知转义（如 \\U、\\p）" +
                     "则静默丢掉反斜杠。两条出路：" +
-                    "① 路径写【正斜杠】（Windows 同样接受）：C:/nmlite/plugins；" +
-                    "② 改用环境变量（不做转义处理）：NMLITE_PLUGINS_DIR=C:\\nmlite\\plugins。",
+                    "① 路径写【正斜杠】（Windows 同样接受）：C:/oecm/plugins；" +
+                    "② 改用环境变量（不做转义处理）：OECM_PLUGINS_DIR=C:\\oecm\\plugins。",
             )
         }
 
@@ -390,7 +390,7 @@ object AppConfigLoader {
             throw ConfigException(
                 "配置文件里出现凭据类键：$offenders —— §9.2 要求「凭据不落文档、不落配置文件」。" +
                     "请改为环境变量或凭据库注入（设备口令见 CredentialStore.fromEnvironment，" +
-                    "命名约定 NMLITE_DEVICE_<HOST>_USERNAME/_PASSWORD）。" +
+                    "命名约定 OECM_DEVICE_<HOST>_USERNAME/_PASSWORD）。" +
                     "把口令写进配置会让它进 git / 备份 / 镜像快照，而每一份副本都比这次部署活得久。",
             )
         }
@@ -519,9 +519,9 @@ object AppConfigLoader {
     }
 
     /**
-     * `nmlite.web.*` → [WebApiConfig]。
+     * `oecm.web.*` → [WebApiConfig]。
      *
-     * ⚠️ 端口范围在这里校验：`nmlite.web.port=70000` 若被放过，会在**绑定那一刻**
+     * ⚠️ 端口范围在这里校验：`oecm.web.port=70000` 若被放过，会在**绑定那一刻**
      *    才失败（甚至表现为"启动失败"而看不出是配置写错）。配置期报错才说得清。
      * ⚠️ 布尔值只接受 true/false（不接受 1/0/yes）：配置解析不该猜语义，
      *    猜错的形态是"我明明配了 yes 却还是关闭"。

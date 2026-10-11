@@ -1,6 +1,6 @@
 /*
- * NMLite — app
- * 进程入口（`com.nmlite.app.MainKt`，见 build.gradle.kts 的 mainClass）
+ * OECM — app
+ * 进程入口（`com.oecm.app.MainKt`，见 build.gradle.kts 的 mainClass）
  *
  * ============================================================================
  * 【main 只做三件事：解析 → 装配 → 派发；其余全在可测的类里】
@@ -15,9 +15,9 @@
  *    finally 不会执行；而"插件线程没停就退进程"会留下半开的设备会话。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.plugin.CheckItem
+import com.oecm.plugin.CheckItem
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -207,7 +207,7 @@ object AppMain {
 
         // Ctrl-C：JVM 触发 shutdown hook → 按 §6.3 时序关闭。
         // ⚠️ hook 里不能抛异常（JVM 会把它当成 hook 失败，且看不到我们的日志），故整体 runCatching。
-        val hook = Thread({ runCatching { runtime.close() } }, "nmlite-shutdown-hook")
+        val hook = Thread({ runCatching { runtime.close() } }, "oecm-shutdown-hook")
         Runtime.getRuntime().addShutdownHook(hook)
 
         return try {

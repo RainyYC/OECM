@@ -1,5 +1,5 @@
 /*
- * NMLite — app (test)
+ * OECM — app (test)
  * 只读 HTTP 面的**装配**：路由接上去没有、报告从哪来、鉴权在不在、失败是否响亮
  *
  * ============================================================================
@@ -17,17 +17,17 @@
  * ⚠️ 端口一律 `0`（由 OS 分配），断言用实际端口 —— 不把固定端口写进断言。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.engine.CheckEngineImpl
-import com.nmlite.engine.InspectionReport
-import com.nmlite.plugin.Report
-import com.nmlite.host.web.HttpApiServer
-import com.nmlite.host.web.WebServerStartupException
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.DeviceRef as SouthboundDeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.engine.CheckEngineImpl
+import com.oecm.engine.InspectionReport
+import com.oecm.plugin.Report
+import com.oecm.host.web.HttpApiServer
+import com.oecm.host.web.WebServerStartupException
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.DeviceRef as SouthboundDeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -65,7 +65,7 @@ class WebApiTest {
                 // ⚠️ 路径一律走 asPropsValue()：`Properties.load` 会把 `\` 当转义吃掉，
                 //    Windows 上文件会落到错误位置且**不报错**（有专门的扫描测试盯这条，
                 //    见 PropertiesPathLintTest）。
-                "nmlite.plugins.dir=${plugins.asPropsValue()}",
+                "oecm.plugins.dir=${plugins.asPropsValue()}",
                 "admission.segments=10.0.0.0/8",
             ) + webLines).joinToString("\n") + "\n",
         )
@@ -77,9 +77,9 @@ class WebApiTest {
         val cfg = properties(
             dir,
             listOf(
-                "nmlite.web.enabled=true",
-                "nmlite.web.port=0",
-                "nmlite.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
+                "oecm.web.enabled=true",
+                "oecm.web.port=0",
+                "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
             ) + extra,
         )
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
@@ -212,7 +212,7 @@ class WebApiTest {
     @Test
     @DisplayName("★★ 报告 JSON 带检查项**名称**（唯一来源 = CheckPlan 的 §2 表），与 notRun 的 reason")
     fun reportJsonCarriesCheckNames() {
-        val dir = Files.createTempDirectory("nmlite-webapi-name-")
+        val dir = Files.createTempDirectory("oecm-webapi-name-")
         try {
             val (runtime, _) = assembleWithWeb(dir)
             runtime.use {
@@ -241,7 +241,7 @@ class WebApiTest {
     @Test
     @DisplayName("★★ notRun 的口径与责任人**作为数据**给出（唯一来源 = engine 的 NotRunReason 字段）")
     fun notRunCarriesMeaningAndOwner() {
-        val dir = Files.createTempDirectory("nmlite-webapi-notrun-")
+        val dir = Files.createTempDirectory("oecm-webapi-notrun-")
         try {
             val (runtime, _) = assembleWithWeb(dir)
             runtime.use {
@@ -323,9 +323,9 @@ class WebApiTest {
             val cfg = properties(
                 dir,
                 listOf(
-                    "nmlite.web.enabled=true",
-                    "nmlite.web.port=${occupied.localPort}",
-                    "nmlite.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
+                    "oecm.web.enabled=true",
+                    "oecm.web.port=${occupied.localPort}",
+                    "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
                 ),
             )
             val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
@@ -366,13 +366,13 @@ class WebApiTest {
     @Test
     @DisplayName("★ 配置校验：端口越界 / 布尔值含糊 ⇒ 配置期报错（不拖到绑定那一刻）")
     fun configValidation(@TempDir dir: Path) {
-        val badPort = properties(dir, listOf("nmlite.web.enabled=true", "nmlite.web.port=70000"))
+        val badPort = properties(dir, listOf("oecm.web.enabled=true", "oecm.web.port=70000"))
         val portError = assertThrows(ConfigException::class.java) {
             AppConfigLoader.load(configPath = badPort, env = emptyMap())
         }
         assertTrue(portError.message!!.contains("65535"), portError.message!!)
 
-        val badBool = properties(dir, listOf("nmlite.web.enabled=yes"))
+        val badBool = properties(dir, listOf("oecm.web.enabled=yes"))
         val boolError = assertThrows(ConfigException::class.java) {
             AppConfigLoader.load(configPath = badBool, env = emptyMap())
         }

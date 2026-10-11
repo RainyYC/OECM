@@ -1,11 +1,11 @@
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.plugin.PluginState
-import com.nmlite.plugin.PluginStatus
-import com.nmlite.plugin.loader.CapabilityRegistration
-import com.nmlite.host.audit.PluginSubjects
-import com.nmlite.host.audit.Subject
-import com.nmlite.plugin.Capability
+import com.oecm.plugin.PluginState
+import com.oecm.plugin.PluginStatus
+import com.oecm.plugin.loader.CapabilityRegistration
+import com.oecm.host.audit.PluginSubjects
+import com.oecm.host.audit.Subject
+import com.oecm.plugin.Capability
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -35,8 +35,8 @@ class PluginEvidenceTest {
     @DisplayName("证据渲染：状态/原因/能力/审计动作/受管资源数都在，且 BLOCKED 的原因必须显式提示")
     fun `证据渲染`() {
         val evidence = PluginEvidence(
-            pluginsDir = Path.of("/opt/nmlite/plugins"),
-            installedJar = "/tmp/nmlite-plugin-checkitem.jar",
+            pluginsDir = Path.of("/opt/oecm/plugins"),
+            installedJar = "/tmp/oecm-plugin-checkitem.jar",
             statuses = listOf(
                 PluginStatus("plugin-checkitem", PluginState.STARTED),
                 PluginStatus("plugin.cross", PluginState.BLOCKED, "requires capability 'cross-management@1.x'"),
@@ -49,7 +49,7 @@ class PluginEvidenceTest {
         )
         val text = evidence.render()
         assertTrue(text.startsWith("=== §1 插件热插拔证据"), text)
-        assertTrue(text.contains("本次装载的jar: /tmp/nmlite-plugin-checkitem.jar"), text)
+        assertTrue(text.contains("本次装载的jar: /tmp/oecm-plugin-checkitem.jar"), text)
         assertTrue(text.contains("STARTED  plugin-checkitem"), text)
         assertTrue(text.contains("BLOCKED  plugin.cross"), text)
         assertTrue(text.contains("requires capability 'cross-management@1.x'"), "BLOCKED 必须带原因：$text")
@@ -75,7 +75,7 @@ class PluginEvidenceTest {
         )
         val text = evidence.render()
         assertTrue(text.contains("（无已发现插件）"), text)
-        assertTrue(text.contains("nmlite.demo.pluginJar"), "要告诉使用者怎么喂一个插件进来：$text")
+        assertTrue(text.contains("oecm.demo.pluginJar"), "要告诉使用者怎么喂一个插件进来：$text")
         assertTrue(text.contains("能力注册表  : （空"), text)
         assertEquals(emptyList<String>(), evidence.startedIds)
     }
@@ -89,8 +89,8 @@ class PluginEvidenceTest {
         val pluginsDir = tmp.resolve("plugins")
         Files.createDirectories(pluginsDir)
         val config = AppConfigLoader.load(
-            propertiesText = "nmlite.plugins.dir=${pluginsDir.asPropsValue()}\n" +
-                    "nmlite.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}",
+            propertiesText = "oecm.plugins.dir=${pluginsDir.asPropsValue()}\n" +
+                    "oecm.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}",
         )
         val runtime = AppRuntime.assemble(
             config,
@@ -183,7 +183,7 @@ class PluginEvidenceTest {
      *    "本机还没构建过它"是正常状态，不该让本模块的测试变红。
      */
     private fun findCheckItemJar(): Path? {
-        System.getenv("NMLITE_CHECKITEM_JAR")?.let { raw ->
+        System.getenv("OECM_CHECKITEM_JAR")?.let { raw ->
             val p = Path.of(raw)
             if (Files.isRegularFile(p)) return p
         }

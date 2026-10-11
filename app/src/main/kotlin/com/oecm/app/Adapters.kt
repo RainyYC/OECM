@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * 跨模块适配器（装配层的"胶水"）
  *
  * ============================================================================
@@ -16,35 +16,35 @@
  * ⚠️ 【这份清单在缩短，而不是变长——这是判断归位是否正确的标志】
  *    原先把三类适配都放在装配层的理由各不相同，逐条复核后：
  *      · "NetconfTransport → NetconfSession" ——**理由不成立**（session 已依赖 southbound），
- *        已归位到 `com.nmlite.session.TransportNetconfSession`：适配器与它的端口
+ *        已归位到 `com.oecm.session.TransportNetconfSession`：适配器与它的端口
  *        （NetconfSession 接口）现在同处一个模块，第二个消费 session 的地方不必再抄一遍；
  *      · "SessionProvider"（缺 pluginId）与 "WriteAuditSink" —— 仍需要装配层转接，
  *        原因见各自的 KDoc（属真正的跨模块接缝：兄弟模块不得互相依赖）。
  *    ⚠️ 归位**不改变依赖方向**：没有新增任何模块依赖边。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.audit.Actor
-import com.nmlite.host.audit.CoreAuditSink
-import com.nmlite.host.audit.Subject
-import com.nmlite.host.security.CredentialStore
-import com.nmlite.host.security.DeviceCredential
-import com.nmlite.plugin.ManagedSession
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.plugin.loader.SessionProvider
-import com.nmlite.session.ManagedSessionFactory
-import com.nmlite.session.TransportNetconfSession
-import com.nmlite.session.NetconfSession
-import com.nmlite.session.SessionFactory
-import com.nmlite.session.WriteAuditRecord
-import com.nmlite.session.WriteAuditSink
-import com.nmlite.session.WriteSubject
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
-import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
-import com.nmlite.southbound.transport.netconf.NetconfSshTransport
+import com.oecm.host.audit.Actor
+import com.oecm.host.audit.CoreAuditSink
+import com.oecm.host.audit.Subject
+import com.oecm.host.security.CredentialStore
+import com.oecm.host.security.DeviceCredential
+import com.oecm.plugin.ManagedSession
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.plugin.loader.SessionProvider
+import com.oecm.session.ManagedSessionFactory
+import com.oecm.session.TransportNetconfSession
+import com.oecm.session.NetconfSession
+import com.oecm.session.SessionFactory
+import com.oecm.session.WriteAuditRecord
+import com.oecm.session.WriteAuditSink
+import com.oecm.session.WriteSubject
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.southbound.transport.netconf.NetconfConnectConfig
+import com.oecm.southbound.transport.netconf.NetconfSshTransport
 import java.time.Clock
 
 /**
@@ -87,7 +87,7 @@ internal class CredentialSessionFactory(
             ?: throw ConfigException(
                 "设备 ${device.opaqueId} 没有凭据：§9.2 要求凭据经环境变量或凭据库注入，不得落在配置文件里。" +
                     "环境变量命名约定见 CredentialStore.fromEnvironment " +
-                    "（NMLITE_DEVICE_<HOST>_USERNAME / _PASSWORD，HOST 中的 . : - 换成下划线并大写）。" +
+                    "（OECM_DEVICE_<HOST>_USERNAME / _PASSWORD，HOST 中的 . : - 换成下划线并大写）。" +
                     "注意：命名约定本身是 host 模块的待确认项（见其 KDoc），若运维已有约定需先对齐。",
             )
         val chars = cred.password.revealForSessionUse()

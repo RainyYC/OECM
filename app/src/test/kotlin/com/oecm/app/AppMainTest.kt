@@ -1,7 +1,7 @@
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.mockdevice.MockDeviceConfig
-import com.nmlite.mockdevice.startMockDevice
+import com.oecm.mockdevice.MockDeviceConfig
+import com.oecm.mockdevice.startMockDevice
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -24,8 +24,8 @@ class AppMainTest {
     private fun env(): Map<String, String> {
         Files.createDirectories(tmp.resolve("plugins"))
         return mapOf(
-            "NMLITE_PLUGINS_DIR" to tmp.resolve("plugins").toString(),
-            "NMLITE_AUDIT_PATH" to tmp.resolve("audit.jsonl").toString(),
+            "OECM_PLUGINS_DIR" to tmp.resolve("plugins").toString(),
+            "OECM_AUDIT_PATH" to tmp.resolve("audit.jsonl").toString(),
         )
     }
 
@@ -86,7 +86,7 @@ class AppMainTest {
         assertEquals(AppMain.EXIT_OK, code, err.toString())
         assertTrue(out.any { it.contains("已装配并常驻") }, out.toString())
         assertTrue(
-            Thread.getAllStackTraces().keys.none { it.isAlive && it.name == "nmlite-plugin-watcher" },
+            Thread.getAllStackTraces().keys.none { it.isAlive && it.name == "oecm-plugin-watcher" },
             "关闭后不得留下插件目录监听线程（否则进程退不掉）",
         )
     }
@@ -96,7 +96,7 @@ class AppMainTest {
     fun `配置错误退出码`() {
         val out = ArrayList<String>()
         val err = ArrayList<String>()
-        val bad = env() + mapOf("NMLITE_DEVICE_CAPACITY" to "0")
+        val bad = env() + mapOf("OECM_DEVICE_CAPACITY" to "0")
         assertEquals(AppMain.EXIT_CONFIG_ERROR, AppMain.run(arrayOf("plugins", "list"), bad, out::add, err::add))
         assertTrue(err.any { it.contains("配置错误") }, err.toString())
         assertTrue(err.any { it.contains("§11.3-C2") }, "容量非法时应当把『需要设备侧确认』的依据讲清：${err}")
@@ -169,7 +169,7 @@ class AppMainTest {
     fun `插件运维命令端到端`() {
         val tmpPlugins = tmp.resolve("plugins-op")
         java.nio.file.Files.createDirectories(tmpPlugins)
-        val e = env() + mapOf("NMLITE_PLUGINS_DIR" to tmpPlugins.toString())
+        val e = env() + mapOf("OECM_PLUGINS_DIR" to tmpPlugins.toString())
         val jar = TestPluginJars.build(tmp, "cli-stub.jar", id = "cli-stub")
 
         val out1 = ArrayList<String>()

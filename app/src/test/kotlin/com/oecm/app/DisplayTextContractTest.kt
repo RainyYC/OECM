@@ -1,5 +1,5 @@
 /*
- * NMLite — app (test)
+ * OECM — app (test)
  * ★ 展示文本契约的**端到端守卫**：CLI 与 API 两头都不许出现 markdown 记号
  *
  * ============================================================================
@@ -26,12 +26,12 @@
  *    已按流程上报，等写范围放开后再扩到全仓。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.engine.DisplayText
-import com.nmlite.host.security.CredentialStore
-import com.nmlite.mockdevice.MockScenarios
-import com.nmlite.mockdevice.startMockDevice
+import com.oecm.engine.DisplayText
+import com.oecm.host.security.CredentialStore
+import com.oecm.mockdevice.MockScenarios
+import com.oecm.mockdevice.startMockDevice
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -57,7 +57,7 @@ class DisplayTextContractTest {
         tempDirs.clear()
     }
 
-    private fun tempDir(): Path = CheckFixtures.tempDir("nmlite-plaintext-").also { tempDirs.add(it) }
+    private fun tempDir(): Path = CheckFixtures.tempDir("oecm-plaintext-").also { tempDirs.add(it) }
 
     private data class Cli(val code: Int, val out: String, val err: String) {
         val all: String get() = out + "\n" + err
@@ -123,8 +123,8 @@ class DisplayTextContractTest {
             Files.write(
                 cfg,
                 listOf(
-                    "nmlite.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
-                    "nmlite.checks.config=" + checksYaml.asPropsValue(),
+                    "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
+                    "oecm.checks.config=" + checksYaml.asPropsValue(),
                     "admission.segments=127.0.0.0/8",
                     "admission.vendors.Huawei.models=TKP1OM256",
                     "devices.MOCK1.host=127.0.0.1",
@@ -165,10 +165,10 @@ class DisplayTextContractTest {
             dir,
             CheckFixtures.writeChecksYaml(dir),
             listOf(
-                "nmlite.web.enabled=true",
-                "nmlite.web.port=0",
+                "oecm.web.enabled=true",
+                "oecm.web.port=0",
                 // ⚠️ 令牌文件必须显式指到临时目录：默认值相对工作目录，会在源码树里落一份凭据
-                "nmlite.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue(),
+                "oecm.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue(),
             ),
         )
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())

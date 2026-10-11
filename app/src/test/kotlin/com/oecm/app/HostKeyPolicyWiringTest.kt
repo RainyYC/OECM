@@ -1,13 +1,13 @@
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.security.CredentialStore
-import com.nmlite.mockdevice.MockDeviceConfig
-import com.nmlite.mockdevice.startMockDevice
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.transport.netconf.NetconfHostKeyException
-import com.nmlite.host.security.resetForTest
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.host.security.CredentialStore
+import com.oecm.mockdevice.MockDeviceConfig
+import com.oecm.mockdevice.startMockDevice
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.transport.netconf.NetconfHostKeyException
+import com.oecm.host.security.resetForTest
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -28,7 +28,7 @@ import java.nio.file.Path
  *    前两者限制的是"认证后能干什么"与"连哪些地址"，而"把口令交给了谁"只能靠对端身份校验回答。
  *    所以"未配置信任锚"必须表现为**连不上 + 说清怎么配**，绝不能表现为"照常连上"。
  *
- * ⚠️ 这里的 `open()` 不会真的建连：它只构造 [com.nmlite.southbound.transport.netconf.NetconfSshTransport]
+ * ⚠️ 这里的 `open()` 不会真的建连：它只构造 [com.oecm.southbound.transport.netconf.NetconfSshTransport]
  *    与受管会话门面（懒建链），故无需设备、也不会等待网络。
  */
 class HostKeyPolicyWiringTest {
@@ -42,8 +42,8 @@ class HostKeyPolicyWiringTest {
     fun reset() = CredentialStore.resetForTest()
 
     private fun env(): Map<String, String> = mapOf(
-        "NMLITE_DEVICE_10_1_0_1_USERNAME" to "netops",
-        "NMLITE_DEVICE_10_1_0_1_PASSWORD" to "s3cret",
+        "OECM_DEVICE_10_1_0_1_USERNAME" to "netops",
+        "OECM_DEVICE_10_1_0_1_PASSWORD" to "s3cret",
     )
 
     private fun factory(policy: HostKeyPolicy?) = CredentialSessionFactory(
@@ -92,7 +92,7 @@ class HostKeyPolicyWiringTest {
     @DisplayName("配置解析：三种信任锚各自成型、互斥；未配置时为 null（不是某个默认策略）")
     fun `信任锚的配置解析`() {
         val knownHosts = AppConfigLoader.load(
-            propertiesText = "${ConfigKeys.HOSTKEY_KNOWN_HOSTS}=/etc/nmlite/known_hosts",
+            propertiesText = "${ConfigKeys.HOSTKEY_KNOWN_HOSTS}=/etc/oecm/known_hosts",
         )
         assertInstanceOf(HostKeyPolicy.KnownHosts::class.java, knownHosts.hostKeyPolicyOrNull())
 
@@ -110,7 +110,7 @@ class HostKeyPolicyWiringTest {
 
         // 环境变量同样能配（容器部署）
         val viaEnv = AppConfigLoader.load(
-            env = mapOf("NMLITE_HOSTKEY_KNOWN_HOSTS" to "/etc/nmlite/known_hosts.env"),
+            env = mapOf("OECM_HOSTKEY_KNOWN_HOSTS" to "/etc/oecm/known_hosts.env"),
         )
         assertInstanceOf(HostKeyPolicy.KnownHosts::class.java, viaEnv.hostKeyPolicyOrNull())
 
@@ -133,8 +133,8 @@ class HostKeyPolicyWiringTest {
             // 故意给一个不匹配的指纹 ⇒ 命中"指纹不在白名单"这条拒绝路径
             val session = CredentialSessionFactory(
                 env = mapOf(
-                    "NMLITE_DEVICE_${key}_USERNAME" to dev.username,
-                    "NMLITE_DEVICE_${key}_PASSWORD" to dev.password,
+                    "OECM_DEVICE_${key}_USERNAME" to dev.username,
+                    "OECM_DEVICE_${key}_PASSWORD" to dev.password,
                 ),
                 clock = java.time.Clock.systemUTC(),
                 hostKeyPolicy = HostKeyPolicy.Fingerprints(setOf("SHA256:definitely-not-the-mock-key")),

@@ -1,14 +1,14 @@
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.mockdevice.MockDeviceConfig
-import com.nmlite.mockdevice.startMockDevice
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.parse.NetconfXmlParserImpl
-import com.nmlite.southbound.transport.NetconfTransport
-import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
-import com.nmlite.southbound.transport.netconf.NetconfSshTransport
+import com.oecm.mockdevice.MockDeviceConfig
+import com.oecm.mockdevice.startMockDevice
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.parse.NetconfXmlParserImpl
+import com.oecm.southbound.transport.NetconfTransport
+import com.oecm.southbound.transport.netconf.NetconfConnectConfig
+import com.oecm.southbound.transport.netconf.NetconfSshTransport
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -167,7 +167,7 @@ class DemoMockDeviceTest {
                         username = dev.username,
                         password = dev.password,
                         // mock 设备用临时主机密钥 ⇒ 演示路径显式选择不校验（真机路径不这么做）。
-                        hostKeyPolicy = com.nmlite.southbound.transport.netconf.HostKeyPolicy.InsecureAcceptAnyHostKey,
+                        hostKeyPolicy = com.oecm.southbound.transport.netconf.HostKeyPolicy.InsecureAcceptAnyHostKey,
                     ),
                 )
             } catch (e: NotImplementedError) {
@@ -188,8 +188,8 @@ class DemoMockDeviceTest {
     @DisplayName("依赖缺失的兜底分支（注入抛 NotImplementedError 的替身）⇒ 退出 3 且说明卡在哪一段")
     fun `依赖缺失时的兜底分支`() = runBlocking {
         val lines = ArrayList<String>()
-        val tmp = java.nio.file.Files.createTempDirectory("nmlite-demo-exit")
-        val config = AppConfigLoader.load(propertiesText = "nmlite.plugins.dir=${tmp.asPropsValue()}")
+        val tmp = java.nio.file.Files.createTempDirectory("oecm-demo-exit")
+        val config = AppConfigLoader.load(propertiesText = "oecm.plugins.dir=${tmp.asPropsValue()}")
         val runtime = AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, discoverPlugins = false))
         try {
             // ★ mock 设备起不来：说清"§2 未跑"，并指出 §1 证据不受影响
@@ -210,7 +210,7 @@ class DemoMockDeviceTest {
                 runtime,
                 out = { lines += it },
                 deviceFactory = { cfg ->
-                    com.nmlite.mockdevice.startMockDevice(cfg.copy(port = 0))
+                    com.oecm.mockdevice.startMockDevice(cfg.copy(port = 0))
                 },
                 transportFactory = { throw NotImplementedError("模拟：传输层仍是 TODO 体") },
             )

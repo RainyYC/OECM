@@ -1,14 +1,14 @@
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.audit.Actor
-import com.nmlite.host.audit.AuditLog
-import com.nmlite.host.audit.CoreAuditSink
-import com.nmlite.host.audit.InMemoryAuditLog
-import com.nmlite.host.audit.Subject
-import com.nmlite.plugin.AuditEvent
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.session.WriteAuditRecord
-import com.nmlite.session.WriteSubject
+import com.oecm.host.audit.Actor
+import com.oecm.host.audit.AuditLog
+import com.oecm.host.audit.CoreAuditSink
+import com.oecm.host.audit.InMemoryAuditLog
+import com.oecm.host.audit.Subject
+import com.oecm.plugin.AuditEvent
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.session.WriteAuditRecord
+import com.oecm.session.WriteSubject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test

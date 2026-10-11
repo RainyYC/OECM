@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * 最简命令入口（§6.1 / §5.2）
  *
  * ⚠️ 【本文件的定位：解析参数，不做业务】
@@ -11,7 +11,7 @@
  *    而这正是最容易退化的一类代码（参数名写错、默认值悄悄变）。
  *    解析器是纯函数（args + env → [Invocation]），所以它可以被单测钉住。
  */
-package com.nmlite.app
+package com.oecm.app
 
 import java.nio.file.Path
 
@@ -95,9 +95,9 @@ object Cli {
 
     fun usage(): String =
         """
-        NMLite 启动层 —— 装配核心五项并启动（不含业务逻辑）
+        OECM 启动层 —— 装配核心五项并启动（不含业务逻辑）
 
-        用法：nmlite [--config=<文件>] <命令>
+        用法：oecm [--config=<文件>] <命令>
 
         命令：
           serve [--wait-millis=N] [--check=<设备id> [--mock]]
@@ -127,7 +127,7 @@ object Cli {
 
         全局选项：
           --config=<文件>           配置文件路径（键值形式，见 app/src/README.md）
-                                    也可以用环境变量 NMLITE_CONFIG 指定
+                                    也可以用环境变量 OECM_CONFIG 指定
 
         说明：凭据不进配置文件、不进命令行（§9.2），只经环境变量或凭据库注入。
         """.trimIndent()
@@ -137,7 +137,7 @@ object Cli {
      */
     fun parse(args: List<String>, env: Map<String, String> = emptyMap()): Invocation {
         val rest = ArrayList<String>()
-        var configPath: Path? = env["NMLITE_CONFIG"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
+        var configPath: Path? = env["OECM_CONFIG"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
 
         var i = 0
         while (i < args.size) {

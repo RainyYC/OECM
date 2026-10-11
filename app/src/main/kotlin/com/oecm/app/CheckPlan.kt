@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * §2 的 12 项检查计划（装配层）
  *
  * ============================================================================
@@ -33,12 +33,12 @@
  *   ⚠️ 只对**将被执行**的项要求配置：未实现/已关闭的项永远不会读配置，
  *      对它们提出配置要求只会让运维为了"让命令能跑"去编一份没用的配置。
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.engine.CheckRun
-import com.nmlite.engine.unimplementedCheck
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckItem
+import com.oecm.engine.CheckRun
+import com.oecm.engine.unimplementedCheck
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckItem
 
 /** §2 的 12 项检查计划。 */
 internal object CheckPlan {

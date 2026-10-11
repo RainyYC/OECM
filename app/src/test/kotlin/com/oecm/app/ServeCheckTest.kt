@@ -1,5 +1,5 @@
 /*
- * NMLite — app (test)
+ * OECM — app (test)
  * `serve --check=<设备id>`：常驻进程启动时跑一次巡检，把报告留在内存里
  *
  * ============================================================================
@@ -18,17 +18,17 @@
  *    假报告能验证"存进去了"，但验证不了"这条路径真的产出了 12 项交代"。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.engine.CrossLinksUnavailableException
-import com.nmlite.host.device.DeviceProfile
-import com.nmlite.host.security.CredentialStore
-import com.nmlite.host.security.DeviceCredential
-import com.nmlite.host.security.Secret
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.transport.NetconfTransport
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.engine.CrossLinksUnavailableException
+import com.oecm.host.device.DeviceProfile
+import com.oecm.host.security.CredentialStore
+import com.oecm.host.security.DeviceCredential
+import com.oecm.host.security.Secret
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.transport.NetconfTransport
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -53,7 +53,7 @@ class ServeCheckTest {
         tempDirs.clear()
     }
 
-    private fun tempDir(): Path = CheckFixtures.tempDir("nmlite-serve-").also { tempDirs.add(it) }
+    private fun tempDir(): Path = CheckFixtures.tempDir("oecm-serve-").also { tempDirs.add(it) }
 
     /**
      * 装好"世界"：插件 + 判据配置 + 设备档案（可选 web 行）。
@@ -65,9 +65,9 @@ class ServeCheckTest {
     private fun assembleWorld(dir: Path, extraConfig: List<String> = emptyList()): AppRuntime {
         CheckFixtures.storeMockCredential()
         CheckFixtures.installAllPlugins(dir.resolve("plugins"))
-        val webEnabled = extraConfig.any { it.startsWith("nmlite.web.enabled=") }
-        val extra = if (webEnabled && extraConfig.none { it.startsWith("nmlite.web.authFile=") }) {
-            extraConfig + ("nmlite.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue())
+        val webEnabled = extraConfig.any { it.startsWith("oecm.web.enabled=") }
+        val extra = if (webEnabled && extraConfig.none { it.startsWith("oecm.web.authFile=") }) {
+            extraConfig + ("oecm.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue())
         } else {
             extraConfig
         }
@@ -87,7 +87,7 @@ class ServeCheckTest {
     @DisplayName("★★ serve --check：启动时跑一次，报告进 ReportHub（HTTP 面因此有真数据可取）")
     fun serveWithCheckLeavesReportInMemory() {
         val dir = tempDir()
-        val runtime = assembleWorld(dir, listOf("nmlite.web.enabled=true", "nmlite.web.port=0"))
+        val runtime = assembleWorld(dir, listOf("oecm.web.enabled=true", "oecm.web.port=0"))
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
         runtime.use {

@@ -1,4 +1,4 @@
-package com.nmlite.app
+package com.oecm.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -51,11 +51,11 @@ class CliTest {
     }
 
     @Test
-    @DisplayName("--config 两种写法都认；环境变量 NMLITE_CONFIG 是默认值")
+    @DisplayName("--config 两种写法都认；环境变量 OECM_CONFIG 是默认值")
     fun `配置文件路径来源`() {
         assertEquals(
-            java.nio.file.Path.of("/etc/nmlite.properties"),
-            assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("--config=/etc/nmlite.properties"))).configPath,
+            java.nio.file.Path.of("/etc/oecm.properties"),
+            assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("--config=/etc/oecm.properties"))).configPath,
         )
         assertEquals(
             java.nio.file.Path.of("/etc/a.properties"),
@@ -66,7 +66,7 @@ class CliTest {
             java.nio.file.Path.of("/env.properties"),
             assertInstanceOf(
                 Invocation.Run::class.java,
-                Cli.parse(listOf("plugins", "list"), mapOf("NMLITE_CONFIG" to "/env.properties")),
+                Cli.parse(listOf("plugins", "list"), mapOf("OECM_CONFIG" to "/env.properties")),
             ).configPath,
         )
         assertEquals(
@@ -75,7 +75,7 @@ class CliTest {
                 Invocation.Run::class.java,
                 Cli.parse(
                     listOf("--config=/cli.properties", "plugins", "list"),
-                    mapOf("NMLITE_CONFIG" to "/env.properties"),
+                    mapOf("OECM_CONFIG" to "/env.properties"),
                 ),
             ).configPath,
         )

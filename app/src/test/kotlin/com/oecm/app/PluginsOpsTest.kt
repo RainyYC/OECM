@@ -1,7 +1,7 @@
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.plugin.PluginState
-import com.nmlite.plugin.loader.PluginLoader
+import com.oecm.plugin.PluginState
+import com.oecm.plugin.loader.PluginLoader
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.AfterEach

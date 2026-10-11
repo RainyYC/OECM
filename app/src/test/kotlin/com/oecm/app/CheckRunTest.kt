@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * `check run` 的端到端测试：档案 → 准入 → 四次取数 → 12 项 → 报告
  *
  * ⚠️ 【本文件的证据为什么必须"真"】
@@ -15,26 +15,26 @@
  *   跳过会让"插件真被装载"这条证据消失，而报告仍显示"通过"——
  *   本项目已经吃够"测试绿着但什么都没验"的亏。故这里直接 fail。
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.engine.CheckRun
-import com.nmlite.engine.CheckEngineImpl
-import com.nmlite.engine.InspectionReport
-import com.nmlite.engine.NetconfSnapshotLoader
-import com.nmlite.engine.SnapshotLoader
-import com.nmlite.host.security.CredentialStore
-import com.nmlite.host.security.DeviceCredential
-import com.nmlite.host.security.Secret
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.PluginDescriptor
-import com.nmlite.plugin.Report
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.transport.NetconfTransport
+import com.oecm.engine.CheckRun
+import com.oecm.engine.CheckEngineImpl
+import com.oecm.engine.InspectionReport
+import com.oecm.engine.NetconfSnapshotLoader
+import com.oecm.engine.SnapshotLoader
+import com.oecm.host.security.CredentialStore
+import com.oecm.host.security.DeviceCredential
+import com.oecm.host.security.Secret
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CheckItem
+import com.oecm.plugin.PluginDescriptor
+import com.oecm.plugin.Report
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.transport.NetconfTransport
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -62,7 +62,7 @@ class CheckRunTest {
         tempDirs.clear()
     }
 
-    private fun tempDir(): Path = CheckFixtures.tempDir("nmlite-checkrun-").also { tempDirs.add(it) }
+    private fun tempDir(): Path = CheckFixtures.tempDir("oecm-checkrun-").also { tempDirs.add(it) }
 
     /**
      * §14 判据配置。
@@ -567,9 +567,9 @@ class CheckRunTest {
 
     /** 端到端计数：包住真实传输，数"这个命令一共发了几次 RPC"。 */
     private class CountingWrapper(
-        private val delegate: com.nmlite.southbound.transport.NetconfTransport,
+        private val delegate: com.oecm.southbound.transport.NetconfTransport,
         private val counter: java.util.concurrent.atomic.AtomicInteger,
-    ) : com.nmlite.southbound.transport.NetconfTransport {
+    ) : com.oecm.southbound.transport.NetconfTransport {
         override val protocol: String get() = delegate.protocol
         override suspend fun rpc(request: Rpc): Reply {
             counter.incrementAndGet()
@@ -712,8 +712,8 @@ class CheckRunTest {
         Files.write(
             cfg,
             """
-            nmlite.plugins.dir=${dir.resolve("plugins").asPropsValue()}
-            nmlite.checks.config=${writeChecksYaml(dir).asPropsValue()}
+            oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}
+            oecm.checks.config=${writeChecksYaml(dir).asPropsValue()}
             admission.segments=127.0.0.0/8
             admission.vendors.Huawei.models=TKP1OM256
             devices.PORT1.host=127.0.0.1
@@ -742,7 +742,7 @@ class CheckRunTest {
         Files.write(
             cfg,
             """
-            nmlite.plugins.dir=${dir.resolve("plugins").asPropsValue()}
+            oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}
             admission.segments=127.0.0.0/8
             admission.vendors.Huawei.models=TKP1OM256
             devices.PORT1.host=127.0.0.1
@@ -791,7 +791,7 @@ class CheckRunTest {
     private class StubItem(override val id: String, private val body: (CheckContext) -> Report) : CheckItem {
         override val interval: Duration = Duration.ofMinutes(5)
         override val descriptor: PluginDescriptor = PluginDescriptor(id = "stub-$id", spiVersion = "1.0.0")
-        override fun onLoad(ctx: com.nmlite.plugin.CoreContext) = Unit
+        override fun onLoad(ctx: com.oecm.plugin.CoreContext) = Unit
         override fun onStart() = Unit
         override fun onStop() = Unit
         override fun onUnload() = Unit
@@ -809,12 +809,12 @@ class CheckRunTest {
         missingPaths = emptySet(),
     )
 
-    private fun sampleProfile() = com.nmlite.host.device.DeviceProfile(
+    private fun sampleProfile() = com.oecm.host.device.DeviceProfile(
         id = "PORT1",
         host = "127.0.0.1",
         vendor = "Huawei",
         model = "TKP1OM256",
-        credential = com.nmlite.host.device.CredentialRef.Store("port1"),
-        hostKey = com.nmlite.southbound.transport.netconf.HostKeyPolicy.KnownHosts(Path.of("/etc/nmlite/known_hosts")),
+        credential = com.oecm.host.device.CredentialRef.Store("port1"),
+        hostKey = com.oecm.southbound.transport.netconf.HostKeyPolicy.KnownHosts(Path.of("/etc/oecm/known_hosts")),
     )
 }

@@ -1,5 +1,5 @@
 /*
- * NMLite — app (test)
+ * OECM — app (test)
  * `check run` / `serve --check` 共用的测试世界
  *
  * ============================================================================
@@ -13,11 +13,11 @@
  * 故"世界怎么搭"只写一份；两个测试文件各自只关心"跑完之后的行为"。
  * ============================================================================
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.host.security.CredentialStore
-import com.nmlite.host.security.DeviceCredential
-import com.nmlite.host.security.Secret
+import com.oecm.host.security.CredentialStore
+import com.oecm.host.security.DeviceCredential
+import com.oecm.host.security.Secret
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -27,7 +27,7 @@ import java.nio.file.Path
 internal object CheckFixtures {
 
     /** 临时目录（调用方负责删；[deleteTree] 是配套）。 */
-    fun tempDir(prefix: String = "nmlite-check-"): Path = Files.createTempDirectory(prefix)
+    fun tempDir(prefix: String = "oecm-check-"): Path = Files.createTempDirectory(prefix)
 
     /** 递归删除（尽力而为：测试清理失败不该盖过断言失败）。 */
     fun deleteTree(dir: Path) {
@@ -57,7 +57,7 @@ internal object CheckFixtures {
     /**
      * 配置：一台正常档案（三要素齐 + 信任锚 + 凭据引用 + 白名单），外加 [extra] 行。
      *
-     * @param extra 追加行（如只读 HTTP 面的 `nmlite.web.*`）。⚠️ 值里的路径必须走
+     * @param extra 追加行（如只读 HTTP 面的 `oecm.web.*`）。⚠️ 值里的路径必须走
      *        `.asPropsValue()`：`Properties.load` 会把 `\` 当转义吃掉（有专门扫描测试盯这条）。
      */
     fun writeConfig(dir: Path, checksYaml: Path, extra: List<String> = emptyList()): Path {
@@ -65,8 +65,8 @@ internal object CheckFixtures {
         // ⚠️ 用行列表拼装而不是一个多行字面量：`extra` 是可变的追加行，
         //    而多行字面量 + 追加最容易在图省事时把某个键漏进/漏出。
         val lines = listOf(
-            "nmlite.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
-            "nmlite.checks.config=" + checksYaml.asPropsValue(),
+            "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
+            "oecm.checks.config=" + checksYaml.asPropsValue(),
             "admission.segments=127.0.0.0/8",
             "admission.vendors.Huawei.models=TKP1OM256",
             "devices.PORT1.host=127.0.0.1",
@@ -81,8 +81,8 @@ internal object CheckFixtures {
 
     /** 真插件 jar（由 Gradle 通过系统属性下发；缺失即失败，不跳过）。 */
     fun checkItemJar(): Path {
-        val raw = System.getProperty("nmlite.checkitem.jar")
-        assertNotNull(raw, "缺少 -Dnmlite.checkitem.jar（应由 app/build.gradle.kts 下发）")
+        val raw = System.getProperty("oecm.checkitem.jar")
+        assertNotNull(raw, "缺少 -Doecm.checkitem.jar（应由 app/build.gradle.kts 下发）")
         val p = Path.of(raw!!)
         assertTrue(Files.isRegularFile(p), "plugin-checkitem 的 jar 不存在：$p（请先 :plugin-checkitem:jar）")
         return p
@@ -95,8 +95,8 @@ internal object CheckFixtures {
      *    于是"示例跑得全"这条证据静默消失，而报告仍然"绿着"。
      */
     fun checkItemJars(): List<Path> {
-        val dirRaw = System.getProperty("nmlite.checkitem.pluginJarsDir")
-        assertNotNull(dirRaw, "缺少 -Dnmlite.checkitem.pluginJarsDir（应由 app/build.gradle.kts 下发）")
+        val dirRaw = System.getProperty("oecm.checkitem.pluginJarsDir")
+        assertNotNull(dirRaw, "缺少 -Doecm.checkitem.pluginJarsDir（应由 app/build.gradle.kts 下发）")
         val dir = Path.of(dirRaw!!)
         val extra = if (Files.isDirectory(dir)) {
             Files.list(dir).use { s -> s.filter { it.fileName.toString().endsWith(".jar") }.sorted().toList() }

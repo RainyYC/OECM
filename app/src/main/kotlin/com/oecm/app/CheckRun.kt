@@ -1,5 +1,5 @@
 /*
- * NMLite — app
+ * OECM — app
  * `check run <设备id>`：档案 → 准入 → 取快照 → 跑检查项 → 巡检报告
  *
  * ============================================================================
@@ -33,29 +33,29 @@
  *   直接在装配层建 transport 交给 loader 即可（本文件 [buildTransport]）。
  *   一次性命令用一条会话跑完三次取数后关闭，符合 §9.6"每设备单会话复用"。
  */
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.engine.CheckEngine
-import com.nmlite.engine.CheckEngineImpl
-import com.nmlite.engine.InspectionReport
-import com.nmlite.engine.NetconfSnapshotLoader
-import com.nmlite.engine.SnapshotUnavailableException
-import com.nmlite.host.device.ConnectDecision
-import com.nmlite.host.device.DeviceProfile
-import com.nmlite.host.device.DeviceRegistry
-import com.nmlite.host.config.ChecksConfigYaml
-import com.nmlite.host.security.CredentialStore
-import com.nmlite.host.security.DeviceCredential
-import com.nmlite.mockdevice.MockDeviceConfig
-import com.nmlite.mockdevice.MockDeviceHandle
-import com.nmlite.mockdevice.startMockDevice
-import com.nmlite.plugin.CheckItem
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.transport.NetconfTransport
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
-import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
-import com.nmlite.southbound.transport.netconf.NetconfSshTransport
+import com.oecm.engine.CheckEngine
+import com.oecm.engine.CheckEngineImpl
+import com.oecm.engine.InspectionReport
+import com.oecm.engine.NetconfSnapshotLoader
+import com.oecm.engine.SnapshotUnavailableException
+import com.oecm.host.device.ConnectDecision
+import com.oecm.host.device.DeviceProfile
+import com.oecm.host.device.DeviceRegistry
+import com.oecm.host.config.ChecksConfigYaml
+import com.oecm.host.security.CredentialStore
+import com.oecm.host.security.DeviceCredential
+import com.oecm.mockdevice.MockDeviceConfig
+import com.oecm.mockdevice.MockDeviceHandle
+import com.oecm.mockdevice.startMockDevice
+import com.oecm.plugin.CheckItem
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.transport.NetconfTransport
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.southbound.transport.netconf.NetconfConnectConfig
+import com.oecm.southbound.transport.netconf.NetconfSshTransport
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 import java.time.Clock
@@ -77,7 +77,7 @@ internal sealed interface InspectionOutcome {
         val report: InspectionReport,
         val profile: DeviceProfile,
         val checksPath: Path,
-        val runs: List<com.nmlite.engine.CheckRun>,
+        val runs: List<com.oecm.engine.CheckRun>,
     ) : InspectionOutcome
 
     /** 没能产出报告（档案/准入/配置/快照）。[exitCode] **沿用** `check run` 的既有约定。 */
@@ -221,7 +221,7 @@ internal object CheckRunCommand {
         if (checksPath == null) {
             err(
                 "没有配置判据文件（§14）。请在配置里给出 ${ConfigKeys.CHECKS_CONFIG}=<checks.yaml> " +
-                    "（或环境变量 NMLITE_CHECKS_CONFIG）。" +
+                    "（或环境变量 OECM_CHECKS_CONFIG）。" +
                     "⚠️ 判据与阈值只能来自配置（§15 红线 4），不存在'用内置默认值先跑一遍'的路径。",
             )
             return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
@@ -270,8 +270,8 @@ internal object CheckRunCommand {
         out("检查计划：${plan.runs.size} 项（§2 全部十二项），插件提供 ${available.keys.sorted()}")
         // ⚠️ 把插件状态一并打出来：报告里"没有插件提供"时，运维的第一问是"插件装上了吗、
         //    为什么没起来"。没有这一行就只能去翻日志——而这正是最容易被忽略的一步。
-        val started = runtime.loader.statuses().filter { it.state == com.nmlite.plugin.PluginState.STARTED }
-        val notStarted = runtime.loader.statuses().filter { it.state != com.nmlite.plugin.PluginState.STARTED }
+        val started = runtime.loader.statuses().filter { it.state == com.oecm.plugin.PluginState.STARTED }
+        val notStarted = runtime.loader.statuses().filter { it.state != com.oecm.plugin.PluginState.STARTED }
         out("插件状态：已启动=${started.map { it.id }}；未启动=${notStarted.map { "${it.id}(${it.state}${it.reason?.let { r -> ": " + r } ?: ""})" }}")
 
         // ---- ⑥ 演示路径：起进程内 mock 设备 ----
@@ -346,15 +346,15 @@ internal object CheckRunCommand {
         )
     }
 
-    private fun snapshotFixHint(step: com.nmlite.engine.SnapshotStep): String = when (step) {
-        com.nmlite.engine.SnapshotStep.CROSS_LINKS ->
+    private fun snapshotFixHint(step: com.oecm.engine.SnapshotStep): String = when (step) {
+        com.oecm.engine.SnapshotStep.CROSS_LINKS ->
             "交叉数据是全部判据的前置：它取不到时不得降级成'无交叉'（会让所有交叉口按空闲口判、ONE_WAY 业务全量误报）。" +
                 "先查该设备的 <links/> 取值是否可用，再重跑。"
 
-        com.nmlite.engine.SnapshotStep.COMPONENTS -> "先查设备的 <components/> 取值（网络/权限/模型）。"
-        com.nmlite.engine.SnapshotStep.ALARMS -> "先查设备的 <alarms/> 取值。"
+        com.oecm.engine.SnapshotStep.COMPONENTS -> "先查设备的 <components/> 取值（网络/权限/模型）。"
+        com.oecm.engine.SnapshotStep.ALARMS -> "先查设备的 <alarms/> 取值。"
 
-        com.nmlite.engine.SnapshotStep.TOPOLOGIES ->
+        com.oecm.engine.SnapshotStep.TOPOLOGIES ->
             "先查设备的 <topologies/> 取值（该 huawei 私有模块是否可用、filter 是否被支持），再重跑。" +
                 "⚠️ 拓扑是'已布纤、未开通'的唯一证据源：它取不到时不得按'无拓扑登记'继续判，" +
                 "否则检查项 3 会把 126 个已布纤的口全量误报为异常。"

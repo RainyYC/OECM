@@ -1,9 +1,9 @@
-package com.nmlite.app
+package com.oecm.app
 
-import com.nmlite.plugin.Capability
-import com.nmlite.plugin.PluginState
-import com.nmlite.plugin.PluginStatus
-import com.nmlite.plugin.loader.CapabilityRegistration
+import com.oecm.plugin.Capability
+import com.oecm.plugin.PluginState
+import com.oecm.plugin.PluginStatus
+import com.oecm.plugin.loader.CapabilityRegistration
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -21,7 +21,7 @@ import java.nio.file.Path
  */
 class PluginListRendererTest {
 
-    private val dir = Path.of("/opt/nmlite/plugins")
+    private val dir = Path.of("/opt/oecm/plugins")
 
     @Test
     @DisplayName("空目录：给出汇总与下一步（而不是一片空白）")

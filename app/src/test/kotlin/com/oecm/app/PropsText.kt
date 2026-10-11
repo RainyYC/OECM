@@ -1,4 +1,4 @@
-package com.nmlite.app
+package com.oecm.app
 
 import java.nio.file.Path
 
@@ -12,7 +12,7 @@ import java.nio.file.Path
  * （不是推测，见 docs/运行与运维.md 的说明）：
  *
  * ```
- *     C:\nmlite\plugins  →  C:<LF>mliteplugins      （\n 是已知转义）
+ *     C:\oecm\plugins  →  C:<LF>mliteplugins      （\n 是已知转义）
  *     C:\temp\x          →  C:<TAB>empx             （\t 是已知转义）
  *     C:\Users\rainy     →  C:Users<CR>ainy         （\r 是已知转义）
  *     C:\data\x          →  C:datax                 （未知转义 ⇒ 反斜杠被【静默丢掉】）
@@ -21,11 +21,11 @@ import java.nio.file.Path
  * 换成正斜杠就没这个问题 —— Windows 的路径 API 同样接受 `/`：
  *
  * ```
- *     C:/nmlite/plugins  →  C:/nmlite/plugins       ✓
+ *     C:/oecm/plugins  →  C:/oecm/plugins       ✓
  * ```
  *
  * 这也正是给运维的建议（见 `docs/运行与运维.md`）：**properties 里的路径写正斜杠**；
- * 或者改用环境变量（`NMLITE_*` 不做任何转义处理）。
+ * 或者改用环境变量（`OECM_*` 不做任何转义处理）。
  *
  * ⚠️ 本函数存在的意义是让"拼 properties 文本"这件事**只有一处写法**，
  *    而不是每个用例各自记得转义 —— 那是注定会漏的（本仓第一次就漏了 3 处，

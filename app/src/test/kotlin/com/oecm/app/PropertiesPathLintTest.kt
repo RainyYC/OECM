@@ -1,5 +1,5 @@
 /*
- * NMLite — app（测试）
+ * OECM — app（测试）
  * 防回归扫描：**路径不得裸拼进 properties 文本**
  *
  * ============================================================================
@@ -25,7 +25,7 @@
  *    `toAbsolutePath` / `toString()` / `asFile` 等，且整段没有 `.asPropsValue()`。
  *    数字、枚举、主机名之类的插值不会命中。
  */
-package com.nmlite.app
+package com.oecm.app
 
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -78,7 +78,7 @@ class PropertiesPathLintTest {
         assertTrue(roots.size >= 3, "应当扫到至少 3 个测试源集（实际 $roots）——扫描逻辑失效会让本测试恒绿")
 
         // properties 键的识别：本仓的配置键都带这些前缀（见各模块的 ConfigKeys）
-        val keyLike = Regex("""\b(nmlite\.[a-z]|devices\.[A-Za-z]|admission\.|session\.|plugin\.[a-z])""")
+        val keyLike = Regex("""\b(oecm\.[a-z]|devices\.[A-Za-z]|admission\.|session\.|plugin\.[a-z])""")
         // "看起来是路径"的插值
         val pathish = Regex("""(resolve\(|Path\.of\(|toAbsolutePath|toString\(\)|asFile|getAbsolutePath)""")
 
@@ -126,7 +126,7 @@ class PropertiesPathLintTest {
         // 拿一条"一定会被抓到"的样本行，走同一套判据。
         // ⚠️ 没有这条对照，"offenders.isEmpty()"无法区分
         //    "没人写裸路径"与"我的正则写错了"——这正是本项目反复强调的负向对照。
-        val keyLike = Regex("""\b(nmlite\.[a-z]|devices\.[A-Za-z]|admission\.|session\.|plugin\.[a-z])""")
+        val keyLike = Regex("""\b(oecm\.[a-z]|devices\.[A-Za-z]|admission\.|session\.|plugin\.[a-z])""")
         val pathish = Regex("""(resolve\(|Path\.of\(|toAbsolutePath|toString\(\)|asFile|getAbsolutePath)""")
 
         fun offendersOf(line: String): List<String> =
@@ -136,15 +136,15 @@ class PropertiesPathLintTest {
                 .toList()
 
         assertTrue(
-            offendersOf("""appendLine("nmlite.audit.path=${'$'}{tmp.resolve("audit.jsonl")}")""").size == 1,
+            offendersOf("""appendLine("oecm.audit.path=${'$'}{tmp.resolve("audit.jsonl")}")""").size == 1,
             "裸路径样本没有被判据抓到——本测试失去意义",
         )
         assertTrue(
-            offendersOf("""appendLine("nmlite.audit.path=${'$'}{tmp.resolve("audit.jsonl").asPropsValue()}")""").isEmpty(),
+            offendersOf("""appendLine("oecm.audit.path=${'$'}{tmp.resolve("audit.jsonl").asPropsValue()}")""").isEmpty(),
             "合规写法被误报——判据过宽，会把对的代码判成错的",
         )
         assertTrue(
-            offendersOf("""appendLine("nmlite.scheduler.maxConcurrent=${'$'}{cfg.max}")""").isEmpty(),
+            offendersOf("""appendLine("oecm.scheduler.maxConcurrent=${'$'}{cfg.max}")""").isEmpty(),
             "非路径插值被误报——判据过宽",
         )
     }
