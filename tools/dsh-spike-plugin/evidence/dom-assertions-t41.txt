@@ -111,8 +111,12 @@ agent-browser press Space  ⇒ {"真实Space后":"false"}                     �
 
 ## ⑦ 截图
 
-- `fold-collapsed.png`：默认（8 项全折叠，一屏看完全貌；含 8 个标题行的计数与 FAIL 标签）
-- `fold-expanded.png`：展开两项（检查项 1（含 FAIL）+ 检查项 3（284 条））
+- `fold-collapsed.png`：默认折叠，滚到「逐项结论」这一段 —— 8 行标题一次看全：
+  每行 = 状态点 + `检查项 N · 名称` + `结论 N 条 · 各状态计数` + `（展开看 N 条）`；
+  **检查项 1 是唯一带红点与红色 `FAIL 1` 标签的**（其余是无 FAIL 的中性灰点）
+- `fold-expanded.png`：展开检查项 1（real-field 里唯一含 FAIL 的项）——
+  标题行**在展开状态下仍然**显示名称/计数/FAIL 标签（`keepContentWhenOpen`），
+  下面就是逐条结论，其中 `FAN-1-96` 那行的红色 `FAIL` 标签清晰可见
 
 ## ⑧ `t39` 的成果没被破坏
 
