@@ -199,7 +199,7 @@ class AppRuntime internal constructor(
             val whitelist: DeviceWhitelist = config.admission.toWhitelist()
             if (config.admission.isEmpty) {
                 log.warn(
-                    "纳管白名单为空 → fail-closed：**拒绝一切设备接入**（§9.7）。" +
+                    "纳管白名单为空 → fail-closed：拒绝一切设备接入（§9.7）。" +
                         "这是安全默认值：误配必须表现为连不上，而不是全放行。",
                 )
             }
@@ -218,7 +218,7 @@ class AppRuntime internal constructor(
             )
             if (config.deviceCapacity > 1) {
                 log.warn(
-                    "每设备执行容量 = ${config.deviceCapacity}（>1）：**已放宽 §6.4 的严格串行**。" +
+                    "每设备执行容量 = ${config.deviceCapacity}（>1）：已放宽 §6.4 的严格串行。" +
                         "只有在设备侧确认『读侧容忍并发』之后才允许这样配（§11.3-C2 仍是未验证项）。" +
                         "若这不是一次有意的、有依据的决定，请改回 1。",
                 )

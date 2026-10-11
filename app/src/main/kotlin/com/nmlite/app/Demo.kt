@@ -90,7 +90,7 @@ class SampleSet(
                     ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     ?: error(
                         "找不到 demo 样本：$dir/$name（应由 mock-device 的 " +
-                            "resources/scenarios/sample/ 提供；生产分发包**不含** mock-device，" +
+                            "resources/scenarios/sample/ 提供；生产分发包不含 mock-device，" +
                             "故生产包里 demo 不可用）",
                     )
             return SampleSet(

@@ -86,7 +86,7 @@ internal object ConfigCommon {
         val raw = value.asStringOrNull()?.trim().orEmpty()
         return PortRole.of(raw) ?: throw CheckConfigException(
             "$path 含闭集外角色：'$raw'。§15 闭集=$ROLE_CLOSURE_TEXT。" +
-                "注意：是 SR1/SR2 而**不是** SR，是 MONT/MONR 而**不是** MON，" +
+                "注意：是 SR1/SR2 而不是 SR，是 MONT/MONR 而不是 MON，" +
                 "ST1-4 要写成 ST1..ST4；网管口不属于本闭集（§15 红线 5）。" +
                 "§14.4-4：角色名写错会让整组端口不被检查，而报告里看不到任何 FAIL。",
         )
@@ -245,7 +245,7 @@ internal object ConfigCommon {
      *    而 §13.2 明确端口名是不透明字符串、**不得**从中 parse 槽位/板卡语义（§11 B3）。
      */
     const val BOARD_MODEL_GAP: String =
-        "⚠️ 其中 board_model 是**模型侧缺口**，不是本项漏实现：§13.2 的 Component / OpticalPort " +
+        "⚠️ 其中 board_model 是模型侧缺口，不是本项漏实现：§13.2 的 Component / OpticalPort " +
             "都没有『端口 → 所属板卡』的关联，而 §13.2 又明确端口名是不透明字符串、" +
             "不得从中 parse 槽位/板卡语义（§11 B3）。故本项无法按板型筛选——" +
             "请改用 where.port_role（本机 ST1-4 就只在 OCS-1-11 上，角色闭集已表达该事实）。"

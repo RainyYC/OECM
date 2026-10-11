@@ -182,14 +182,14 @@ object PluginsOps {
         }
         if (finalStatus.state != PluginState.STARTED) {
             // 装载/重载本身成功了，但插件没跑起来（最常见：缺依赖）
-            appendLine("结果      : **未启动**（装载已登记，但没能进入 STARTED）")
+            appendLine("结果      : 未启动（装载已登记，但没能进入 STARTED）")
             appendLine("插件      : ${finalStatus.id}")
             appendLine("状态      : ${finalStatus.state}")
             finalStatus.reason?.let { appendLine("原因      : $it") }
             appendLine(
                 "说明      : " + (stateHint(finalStatus.state) ?: "按上面的原因处理"),
             )
-            append("下一步    : 先满足它的依赖（把提供方装上），然后 `plugins reload ${finalStatus.id}`")
+            append("下一步    : 先满足它的依赖（把提供方装上），然后 plugins reload ${finalStatus.id}")
             return
         }
         appendLine("结果      : 成功")
@@ -200,12 +200,12 @@ object PluginsOps {
     }
 
     private fun StringBuilder.renderBlocked(outcome: Blocked) {
-        appendLine("结果      : 操作被拒（Blocked）：**在册状态未变**，目标插件没有被改动")
+        appendLine("结果      : 操作被拒（Blocked）：在册状态未变，目标插件没有被改动")
         appendLine("原因      : ${outcome.status.reason}")
         val live = outcome.dependents.filter { it.isLiveBlocker }
         val idle = outcome.dependents.filterNot { it.isLiveBlocker }
         if (live.isNotEmpty()) {
-            appendLine("阻塞方    :（它们是**活着**的依赖方，先卸/停它们再重试）")
+            appendLine("阻塞方    :（它们是活着的依赖方，先卸/停它们再重试）")
             live.forEach { appendLine("  · ${describeDependent(it)}") }
         }
         if (idle.isNotEmpty()) {
@@ -224,7 +224,7 @@ object PluginsOps {
         "${d.pluginId}（状态 ${d.state}，依赖能力 '${d.capability}'）"
 
     private fun StringBuilder.renderRejected(outcome: Rejected, loader: PluginLoader) {
-        appendLine("结果      : 操作被拒（Rejected）：**需人工干预**，不是等一等就会好")
+        appendLine("结果      : 操作被拒（Rejected）：需人工干预，不是等一等就会好")
         appendLine("原因      : ${outcome.status.reason}")
         appendLine("插件      : ${outcome.status.id}（状态 ${outcome.status.state}）")
         // 已装载的其它插件不受影响 —— 这一点必须说清，否则运维会以为"装坏了整个系统"
@@ -270,7 +270,7 @@ object PluginsOps {
      */
     private fun scopeNote(loader: PluginLoader, outcome: PluginOutcome): String = when (outcome) {
         is NotFound -> ""
-        else -> "作用域    : 本**进程**的加载器（一次性 CLI 调用结束即消失）。" +
+        else -> "作用域    : 本进程的加载器（一次性 CLI 调用结束即消失）。" +
             "要让运行中的服务生效，请把 jar 放进插件目录 ${loader.pluginsDir}（目录监听会装载它）；" +
             "或经进程内命令通道执行。"
     }

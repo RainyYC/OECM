@@ -375,11 +375,11 @@ object AppConfigLoader {
         if (controlCharKeys.isNotEmpty()) {
             throw ConfigException(
                 "配置值里出现控制字符：$controlCharKeys —— 最可能是 Windows 路径的反斜杠" +
-                    "被 properties 转义吃掉了。properties 格式里 `\\` 是转义引导符：" +
-                    "`\\n`/`\\t`/`\\r` 会变成真正的控制字符，未知转义（如 `\\U`、`\\p`）" +
+                    "被 properties 转义吃掉了。properties 格式里 \\ 是转义引导符：" +
+                    "\\n/\\t/\\r 会变成真正的控制字符，未知转义（如 \\U、\\p）" +
                     "则静默丢掉反斜杠。两条出路：" +
-                    "① 路径写【正斜杠】（Windows 同样接受）：`C:/nmlite/plugins`；" +
-                    "② 改用环境变量（不做转义处理）：`NMLITE_PLUGINS_DIR=C:\\nmlite\\plugins`。",
+                    "① 路径写【正斜杠】（Windows 同样接受）：C:/nmlite/plugins；" +
+                    "② 改用环境变量（不做转义处理）：NMLITE_PLUGINS_DIR=C:\\nmlite\\plugins。",
             )
         }
 
@@ -411,10 +411,10 @@ object AppConfigLoader {
         if (badReferences.isNotEmpty()) {
             // ⚠️ 只报键名，**不回显值**：那个值很可能就是口令本身。
             throw ConfigException(
-                "设备档案里的凭据**引用**键出现了不像'引用'的值：${badReferences.sorted()}。" +
-                    "这两个键（credential.storeKey / credential.env）要写的是**去哪取凭据**" +
+                "设备档案里的凭据引用键出现了不像'引用'的值：${badReferences.sorted()}。" +
+                    "这两个键（credential.storeKey / credential.env）要写的是去哪取凭据" +
                     "（凭据库的键名 / 设备的 IP），不是口令本身。" +
-                    "值里出现标识符不允许的字符（`@` `!` 空格 `/` 等）通常意味着口令被直接写进了配置文件" +
+                    "值里出现标识符不允许的字符（@ ! 空格 / 等）通常意味着口令被直接写进了配置文件" +
                     " —— 那正是 §9.2 明令禁止的" +
                     "（会进 git / 备份 / 镜像快照，而每一份副本都比这次部署活得久）。" +
                     "正确做法：值写成标识符（字母数字 . _ -，≤64 字符，env 形式可用 IPv6 的 :），" +

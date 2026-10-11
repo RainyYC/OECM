@@ -222,7 +222,7 @@ internal object CheckRunCommand {
             err(
                 "没有配置判据文件（§14）。请在配置里给出 ${ConfigKeys.CHECKS_CONFIG}=<checks.yaml> " +
                     "（或环境变量 NMLITE_CHECKS_CONFIG）。" +
-                    "⚠️ 判据与阈值**只能**来自配置（§15 红线 4），不存在'用内置默认值先跑一遍'的路径。",
+                    "⚠️ 判据与阈值只能来自配置（§15 红线 4），不存在'用内置默认值先跑一遍'的路径。",
             )
             return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
         }
@@ -244,7 +244,7 @@ internal object CheckRunCommand {
         //    于是"拼错的键检测不到"这条防线悄悄失效，报告全绿却没查。
         if (parsed.passedThroughByFallback.isNotEmpty()) {
             out(
-                "[判据配置] 提示：${parsed.passedThroughByFallback.sorted()} 是靠**过渡兜底集**识别的" +
+                "[判据配置] 提示：${parsed.passedThroughByFallback.sorted()} 是靠过渡兜底集识别的" +
                     "（不是插件声明）——说明有在册插件没有声明自己的配置键（或该项没有插件提供）。" +
                     "宿主侧的「读到的 ⊆ 声明的」契约因此不完整：这些键不会参与笔误检测。",
             )
@@ -258,11 +258,11 @@ internal object CheckRunCommand {
         )
         if (!plan.ok) {
             err(
-                "判据配置缺少**将被执行**的检查项的配置节：${plan.missingConfigFor.joinToString("、")}。",
+                "判据配置缺少将被执行的检查项的配置节：${plan.missingConfigFor.joinToString("、")}。",
             )
             err(
                 "处置：在 $checksPath 的 checks: 下为这些 id 补配置节（§14.3）。" +
-                    "⚠️ 这里刻意**不**用「空配置」继续跑：那会让插件读不到阈值却仍可能产出全绿结果——" +
+                    "⚠️ 这里刻意不用「空配置」继续跑：那会让插件读不到阈值却仍可能产出全绿结果——" +
                     "没有任何可信度的报告比没有报告更危险。未实现/已关闭的项不要求配置（它们不会被执行）。",
             )
             return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
@@ -303,7 +303,7 @@ internal object CheckRunCommand {
             val report = try {
                 runBlocking { engine.inspect(deviceRef, plan.runs) }
             } catch (e: SnapshotUnavailableException) {
-                err("本次**无法产出结论**：${e.message}")
+                err("本次无法产出结论：${e.message}")
                 err("处置：${snapshotFixHint(e.step)}")
                 return InspectionOutcome.Unavailable(EXIT_SNAPSHOT_UNAVAILABLE)
             }
@@ -348,7 +348,7 @@ internal object CheckRunCommand {
 
     private fun snapshotFixHint(step: com.nmlite.engine.SnapshotStep): String = when (step) {
         com.nmlite.engine.SnapshotStep.CROSS_LINKS ->
-            "交叉数据是全部判据的前置：它取不到时**不得**降级成'无交叉'（会让所有交叉口按空闲口判、ONE_WAY 业务全量误报）。" +
+            "交叉数据是全部判据的前置：它取不到时不得降级成'无交叉'（会让所有交叉口按空闲口判、ONE_WAY 业务全量误报）。" +
                 "先查该设备的 <links/> 取值是否可用，再重跑。"
 
         com.nmlite.engine.SnapshotStep.COMPONENTS -> "先查设备的 <components/> 取值（网络/权限/模型）。"
@@ -356,14 +356,14 @@ internal object CheckRunCommand {
 
         com.nmlite.engine.SnapshotStep.TOPOLOGIES ->
             "先查设备的 <topologies/> 取值（该 huawei 私有模块是否可用、filter 是否被支持），再重跑。" +
-                "⚠️ 拓扑是'已布纤、未开通'的唯一证据源：它取不到时**不得**按'无拓扑登记'继续判，" +
+                "⚠️ 拓扑是'已布纤、未开通'的唯一证据源：它取不到时不得按'无拓扑登记'继续判，" +
                 "否则检查项 3 会把 126 个已布纤的口全量误报为异常。"
     }
 
     /** 演示横幅：必须让人一眼看出"这不是真机"。 */
     private fun renderMockBanner(mock: MockDeviceHandle): String =
-        "⚠️ 演示模式：进程内 mock 设备 ${mock.host}:${mock.port}（**不是真机**）。" +
-            "对端身份**未校验**（mock 每次启动都生成新主机密钥）——仅限开发/验收。"
+        "⚠️ 演示模式：进程内 mock 设备 ${mock.host}:${mock.port}（不是真机）。" +
+            "对端身份未校验（mock 每次启动都生成新主机密钥）——仅限开发/验收。"
 }
 
 /** 报告是否含 FAIL 结论（决定退出码 6）。 */
@@ -421,8 +421,8 @@ internal object CheckReportRenderer {
                 //    报告是给人看的，"这一项到底判没判"必须写在脸上。
                 counts[CheckStatus.OBSERVED]?.let { n ->
                     appendLine(
-                        "      ⚠️ 其中 $n 条是**观测值**（OBSERVED）：本项如实记下观测事实，" +
-                            "但**未据此判故障**——不得读成「通过」，也不得读成「跳过」（§13.4）。",
+                        "      ⚠️ 其中 $n 条是观测值（OBSERVED）：本项如实记下观测事实，" +
+                            "但未据此判故障——不得读成「通过」，也不得读成「跳过」（§13.4）。",
                     )
                 }
                 // FAIL 的逐条打印（这是运维真正要看的），其余只给计数，避免几百行噪音。
@@ -456,7 +456,7 @@ internal object CheckReportRenderer {
         }
 
         appendLine()
-        appendLine("=== 状态口径（**跑过的项**里出现的状态；这一节与下面的 notRun 是两回事）===")
+        appendLine("=== 状态口径（跑过的项里出现的状态；这一节与下面的 notRun 是两回事）===")
         CheckStatus.entries.forEach { st ->
             appendLine("  ${st.name}：${explainStatus(st)}")
         }
@@ -478,7 +478,7 @@ internal object CheckReportRenderer {
                 // ⚠️ 观测值也不是结论：只写"没有 FAIL"会让人把 284 条 UNUSED 读成"全绿"。
                 val observations = report.reports.sumOf { r -> r.results.count { it.status == CheckStatus.OBSERVED } }
                 if (observations > 0) {
-                    append("⚠️ 另有 $observations 条**观测值**（OBSERVED）：它们只是事实记录，**不是结论**")
+                    append("⚠️ 另有 $observations 条观测值（OBSERVED）：它们只是事实记录，不是结论")
                     append("（既不代表通过，也不代表故障）；本项的判据口径见配置。")
                 }
                 // ⚠️ 绝不能只写"没有 FAIL"就结束：未跑的项（尤其**执行失败**的那些）
@@ -486,9 +486,9 @@ internal object CheckReportRenderer {
                 if (report.notRun.isNotEmpty()) {
                     append("⚠️ 未跑 ${report.notRun.size} 项没有结论")
                     if (failedItems > 0) {
-                        append("，其中 $failedItems 项是**执行中抛异常**（属缺陷，需立刻查）")
+                        append("，其中 $failedItems 项是执行中抛异常（属缺陷，需立刻查）")
                     }
-                    append("；**这不等于设备健康**，请按上面的处置口径逐类处理。")
+                    append("；这不等于设备健康，请按上面的处置口径逐类处理。")
                 }
             },
         )
@@ -505,23 +505,23 @@ internal object CheckReportRenderer {
         CheckStatus.FAIL -> "判据未通过（退出码 ${CheckRunCommand.EXIT_CHECKS_HAVE_FAIL}）。"
 
         CheckStatus.OBSERVED ->
-            "**观测值，不是结论**：本项对对象做了观测并如实记下（取值由各检查项自定，" +
+            "观测值，不是结论：本项对对象做了观测并如实记下（取值由各检查项自定，" +
                 "如布纤登记 × 交叉的 PATCHED_NOT_CROSSED / UNPATCHED），" +
-                "但**未据此判故障**。不得读成「通过」（不是 PASS），不得读成「故障」（不是 FAIL），" +
+                "但未据此判故障。不得读成「通过」（不是 PASS），不得读成「故障」（不是 FAIL），" +
                 "也不得读成「跳过」（不是 SKIPPED_*：本项评估了，只是不判）。" +
                 "⚠️ 它在「已跑」的项里——与 notRun 无关。"
 
         CheckStatus.SKIPPED_IDLE_CROSS ->
-            "**没评估**（交叉活跃 → 跳过空光判据）。跳过是结论，不是通过（§15 红线 3）。"
+            "没评估（交叉活跃 → 跳过空光判据）。跳过是结论，不是通过（§15 红线 3）。"
 
         CheckStatus.SKIPPED_ROLE ->
-            "**没评估**（角色不在本项范围，如 ST1-4 不在检查项 3/4 的范围）。跳过是结论，不是通过。"
+            "没评估（角色不在本项范围，如 ST1-4 不在检查项 3/4 的范围）。跳过是结论，不是通过。"
 
         CheckStatus.PENDING_CONVERGENCE ->
             "交叉作业后的收敛过渡期（OXC_EXIST），非异常（§4.7）。"
 
         CheckStatus.DATA_MISSING ->
-            "该读到的叶没读到：**不得**算通过，也**不得**算故障（§13.1-2）。"
+            "该读到的叶没读到：不得算通过，也不得算故障（§13.1-2）。"
 
         CheckStatus.DISABLED -> "该检查项被配置关闭（本状态出现在结果里的情况应当没有）。"
     }
@@ -532,13 +532,13 @@ internal object CheckReportRenderer {
             "运维自己的选择（配置里 enabled=false，§2 的 #8/#9 写路径默认如此）。要跑就改配置。"
 
         InspectionReport.NotRunReason.NO_IMPLEMENTATION ->
-            "**没有插件提供这一项**：待补齐实现。在补上之前本项没有任何结论，报告里不能当成通过。"
+            "没有插件提供这一项：待补齐实现。在补上之前本项没有任何结论，报告里不能当成通过。"
 
         InspectionReport.NotRunReason.FAILED ->
-            "**执行中抛异常**（隔离：只影响这一项）。这是**缺陷**——按 detail 里的异常类型与消息定位。"
+            "执行中抛异常（隔离：只影响这一项）。这是缺陷——按 detail 里的异常类型与消息定位。"
 
         InspectionReport.NotRunReason.SKIPPED_BY_ITEM ->
-            "检查项自己判定'本设备不适用'（如 §2 的 ST1-4 无 input 叶）。这是**有信息量的结论**，" +
+            "检查项自己判定'本设备不适用'（如 §2 的 ST1-4 无 input 叶）。这是有信息量的结论，" +
                 "不是失败；若与预期不符，查该检查项的取数范围。"
 
         null -> "引擎未给出原因：这是引擎的实现缺陷，请上报。"

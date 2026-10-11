@@ -85,10 +85,10 @@ internal class CredentialSessionFactory(
         val cred = credentialProvider?.invoke(device)
             ?: CredentialStore.fromEnvironment(device.opaqueId) { env[it] }
             ?: throw ConfigException(
-                "设备 ${device.opaqueId} 没有凭据：§9.2 要求凭据经**环境变量或凭据库**注入，不得落在配置文件里。" +
+                "设备 ${device.opaqueId} 没有凭据：§9.2 要求凭据经环境变量或凭据库注入，不得落在配置文件里。" +
                     "环境变量命名约定见 CredentialStore.fromEnvironment " +
                     "（NMLITE_DEVICE_<HOST>_USERNAME / _PASSWORD，HOST 中的 . : - 换成下划线并大写）。" +
-                    "注意：命名约定本身是 host 模块的**待确认项**（见其 KDoc），若运维已有约定需先对齐。",
+                    "注意：命名约定本身是 host 模块的待确认项（见其 KDoc），若运维已有约定需先对齐。",
             )
         val chars = cred.password.revealForSessionUse()
         val plain = try {
@@ -97,7 +97,7 @@ internal class CredentialSessionFactory(
             chars.fill('\u0000')
         }
         val policy = hostKeyPolicy ?: throw ConfigException(
-            "设备 ${device.opaqueId} 无法建连：**对端主机密钥的信任锚未配置**。" +
+            "设备 ${device.opaqueId} 无法建连：对端主机密钥的信任锚未配置。" +
                 "必须显式给出一个（三者互斥）：" +
                 "${ConfigKeys.HOSTKEY_KNOWN_HOSTS}=<known_hosts 路径>（推荐，与 OpenSSH 一致）、" +
                 "${ConfigKeys.HOSTKEY_FINGERPRINTS}=SHA256:...（多个用逗号分隔）、" +

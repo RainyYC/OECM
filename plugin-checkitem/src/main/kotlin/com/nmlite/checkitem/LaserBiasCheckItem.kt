@@ -95,7 +95,7 @@ object LaserBiasReader {
         ConfigCommon.rejectUnsupportedWhereKeys(
             where,
             supported = setOf(CheckConfigKeys.PORT_ROLE),
-            itemScopeText = "检查项 5 是**端口粒度**（§14.2 subject=port），只支持 where.port_role。",
+            itemScopeText = "检查项 5 是端口粒度（§14.2 subject=port），只支持 where.port_role。",
             knownGaps = mapOf("board_model" to ConfigCommon.BOARD_MODEL_GAP),
         )
         val scopeRoles = where?.get(CheckConfigKeys.PORT_ROLE)
@@ -115,8 +115,8 @@ object LaserBiasReader {
                 "${CheckConfigKeys.RULE}.${CheckConfigKeys.KIND}='$kindRaw' 不是检查项 5 的判据形态" +
                     "（本项只实现 ${LaserBiasKeys.KIND_GREATER_THAN_ZERO}：ST1-4 的激光器偏置电流 > 0）。" +
                     "§14.1 词汇表全集=${Section14_1Kinds.ALL}——" +
-                    "⚠️ 若这里出现 equals_when_idle / not_equals 等 **dBm 类** kind，说明把别的检查项的配置" +
-                    "抄错了行：laser-bias-current 的量纲是 ${UNIT}，**不是 dBm 族**，也不做 0.1 归一化（§1.4-6）。",
+                    "⚠️ 若这里出现 equals_when_idle / not_equals 等 dBm 类 kind，说明把别的检查项的配置" +
+                    "抄错了行：laser-bias-current 的量纲是 ${UNIT}，不是 dBm 族，也不做 0.1 归一化（§1.4-6）。",
             )
         }
         val strayThreshold = listOf(CheckConfigKeys.VALUE_DBM, CheckConfigKeys.VALUE)
@@ -124,7 +124,7 @@ object LaserBiasReader {
         if (strayThreshold != null) {
             throw CheckConfigException(
                 "${CheckConfigKeys.RULE}.$strayThreshold 对检查项 5 无意义：" +
-                    "${LaserBiasKeys.KIND_GREATER_THAN_ZERO} 按 §14.1 **没有取值字段**（判据是固定的 > 0）。" +
+                    "${LaserBiasKeys.KIND_GREATER_THAN_ZERO} 按 §14.1 没有取值字段（判据是固定的 > 0）。" +
                     "写上阈值只会让运维以为改它有效——而实际改不动。",
             )
         }
@@ -195,7 +195,7 @@ object LaserBiasJudge {
                 status = CheckStatus.SKIPPED_ROLE,
                 detail = "角色 ${role.wireName} 不在本检查项的 where.port_role=[${config.scopeText}] 内" +
                     "（§2 检查项 5 的范围是 ST1-4：只有这 4 个口带 transceiver 容器）。" +
-                    "⚠️ 跳过是**结论**，必须如实进报告（§15 红线 3）",
+                    "⚠️ 跳过是结论，必须如实进报告（§15 红线 3）",
             )
         }
 
@@ -212,12 +212,12 @@ object LaserBiasJudge {
             val reason = if (recorded) {
                 "叶 ${LaserBiasReader.LEAF_PATH} 本次未返回（已记入 missingPaths）"
             } else {
-                "叶 ${LaserBiasReader.LEAF_PATH} 的值为 null，但**未**记入 missingPaths" +
+                "叶 ${LaserBiasReader.LEAF_PATH} 的值为 null，但未记入 missingPaths" +
                     "（解析器与模型的缺失语义不一致，属需要上游修的观察）"
             }
             return ConfigCommon.applyMissingPolicy(
                 config.missingDataPolicy, CHECK_ID, port,
-                "数据缺失：$reason。⚠️ 该叶来自 `transceiver` 容器——它与 `optical-port` 是**兄弟**" +
+                "数据缺失：$reason。⚠️ 该叶来自 transceiver 容器——它与 optical-port 是兄弟" +
                     "（同在 component 下，§1.4 实测），不是它的子节点；查错地方会永远读不到。" +
                     "缺失【不得】当作 0（§13.1-2：读不到 ≠ 激光器关闭）",
             )
@@ -235,7 +235,7 @@ object LaserBiasJudge {
             expected = EXPECTED_TEXT,
             actual = "${currentMa} ${LaserBiasReader.UNIT}",
             detail = "角色 ${role.wireName}；判据 kind=${LaserBiasKeys.KIND_GREATER_THAN_ZERO}；" +
-                "量纲 ${LaserBiasReader.UNIT}（**不归一化**：非 dBm 族，§1.4-6）；" +
+                "量纲 ${LaserBiasReader.UNIT}（不归一化：非 dBm 族，§1.4-6）；" +
                 "叶 ${LaserBiasReader.LEAF_PATH}（transceiver 是 optical-port 的兄弟节点，§1.4）。" +
                 LaserBiasKeys.PENDING_UNIT,
         )

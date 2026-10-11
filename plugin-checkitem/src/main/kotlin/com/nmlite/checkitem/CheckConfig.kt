@@ -378,9 +378,9 @@ object CheckConfigReader {
                 throw CheckConfigException(
                     "${CheckConfigKeys.RULE}.${CheckConfigKeys.KIND}=${baseRule.kind.wire} 不是 " +
                         "${profile.label} 的基础判据形态（必须是 ${required.wire}）。" +
-                        "⚠️ 另两个 kind 描述的事实没错，但**不适用于本项**：真机证据表明" +
+                        "⚠️ 另两个 kind 描述的事实没错，但不适用于本项：真机证据表明" +
                         "「交叉成员」推不出该口该不该有光（现场 links=0 而 topologies=126）。" +
-                        "要对某类角色换判据（例如哨兵/监控口**常亮**），请用 " +
+                        "要对某类角色换判据（例如哨兵/监控口常亮），请用 " +
                         "${CheckConfigKeys.ROLE_OVERRIDES}——例外集必须来自配置（§15 红线 4/5）。",
                 )
             }
@@ -391,7 +391,7 @@ object CheckConfigReader {
         ConfigCommon.rejectUnsupportedWhereKeys(
             where,
             supported = setOf(CheckConfigKeys.PORT_ROLE),
-            itemScopeText = "${profile.label} 是**端口粒度**（§14.2 subject=port），只支持 where.port_role。",
+            itemScopeText = "${profile.label} 是端口粒度（§14.2 subject=port），只支持 where.port_role。",
             knownGaps = profile.whereGaps,
         )
         val scopeRoles = where?.get(CheckConfigKeys.PORT_ROLE)
@@ -456,7 +456,7 @@ object CheckConfigReader {
         if (crossAware && !profile.allowCrossAware) {
             throw CheckConfigException(
                 "${CheckConfigKeys.CROSS_AWARE}=true 对 ${profile.label} 无效：交叉感知只作用于" +
-                    "**空光判据**（kind=equals_when_idle，见 §2 的交叉感知分类规则）；" +
+                    "空光判据（kind=equals_when_idle，见 §2 的交叉感知分类规则）；" +
                     "本项是 not_equals（该有光的口），把交叉态套上去会让一条活跃交叉把" +
                     "「该有光却没光」这个真故障也一并跳过。请删掉该键。",
             )
@@ -499,9 +499,9 @@ object CheckConfigReader {
         val kind = RuleKind.of(kindRaw)?.takeIf { it in profile.allowedKinds } ?: throw CheckConfigException(
             "$path.${CheckConfigKeys.KIND}=$kindRaw 不在 ${profile.label} 实现的 kind " +
                 "$allowedWire 内。§14.1 词汇表全集=${Section14_1Kinds.ALL}——" +
-                "若这里出现 all_false / blacklist_absent 等，通常是**把别的检查项的配置抄错了行**；" +
-                "若出现本项**另一个方向**的 kind（检查项 4 要 equals_when_idle / 检查项 6 要 not_equals），" +
-                "抄错方向会得到一份**全反**的报告，故按项收紧。",
+                "若这里出现 all_false / blacklist_absent 等，通常是把别的检查项的配置抄错了行；" +
+                "若出现本项另一个方向的 kind（检查项 4 要 equals_when_idle / 检查项 6 要 not_equals），" +
+                "抄错方向会得到一份全反的报告，故按项收紧。",
         )
 
         val fromRule = node[CheckConfigKeys.VALUE_DBM].asDoubleOrNull()
