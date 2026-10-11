@@ -1,0 +1,195 @@
+# t39 面板 UI 修复：证据（原始输出，逐字抄）
+
+环境：**四件套**（假设备 + `serve --check=MOCK1 --mock` + 封闭 DSH + 我的插件）
+
+- NMLite：`java -cp "app/build/install/app/lib/*:mock-device/build/libs/mock-device-0.1.0-P1.jar" com.nmlite.app.MainKt --config=… serve --check=MOCK1 --mock --wait-millis=…`（端口 **3922**）
+- DSH：`DSH_HOME=<worktree>/.probe-dsh node <0.2.0-rc.2 绝对路径>/lib/bin.js --profile nmlite --port 3099 --no-open`
+  （profile 由 `tools/dsh-assemble.sh` 装配：封闭层 + 我们的插件 + 站点层指向 3922）
+- 浏览器：`agent-browser`（`HOME`/`XDG_RUNTIME_DIR`/`TMPDIR` 指向 `.probe-dsh`，否则只读 `$HOME` 建不了 socket）
+- ⚠️ 端口 3921 被 Lead 的实例占着 —— 我**没有动它**，改用自己的 3922。
+
+---
+
+## ① 滚动（本笔第一优先）：根因与验证
+
+### 根因（不是"没加 overflow"）
+
+改前，从我的面板根往上遍历祖先链 + 滚动度量（**逐字**）：
+
+```
+[["div.","h=12180px","maxH=none","minH=auto","ofY=visible","disp=block","flex=row"],
+ ["div.","h=auto","minH=0px","disp=contents"],
+ ["div.pI_x6G_centerCol","h=633px","maxH=none","minH=auto","ofY=hidden","disp=flex","flex=column"],
+ ["div.pI_x6G_frame","h=633px","minH=0px","ofY=hidden","disp=grid"],
+ ["body","h=633px","ofY=visible","disp=block"]]
+innerH=633  docScrollHeight=633  rootScrollH=12220  rootClientH=12220
+```
+
+⇒ 结论：DSH 的主槽位把面板放进一个**固定高度 633px + `overflow-y: hidden`** 的 flex 列里；
+我的根 div 是 `display:block; min-height:auto`，于是它按**内容**长到 **12180px**，
+超出部分被 `.centerCol` 裁掉；而**文档本身也不滚**（`docScrollHeight 633 == innerH 633`）。
+所以页面不是"滚不动"，而是**根本没有可滚的容器**（我上一版把滚动寄托在"页面会滚"上）。
+
+### DSH 自己的页面怎么做的（实测会话页）
+
+```
+root   : h=633px, display=flex, flex-direction=column
+scroll : class=…_scrollBody, flex="1 1 0%", min-height=0px, overflow-y=auto
+```
+
+### 改法（照抄这条 idiom）
+
+```
+根     : height:100%; min-height:0; display:flex; flex-direction:column; overflow:hidden
+滚动体 : flex:1 1 0%; min-height:0; overflow-y:auto
+```
+⚠️ `min-height: 0` 是关键：flex 子项默认 `min-height:auto`，不写它，内容仍会把滚动体顶大。
+
+### 改后实测
+
+```
+root  : {h:"633px", minH:"0px", disp:"flex", dir:"column", ofY:"hidden"}
+scroll: {h:"553px", flex:"1 1 0%", minH:"0px", ofY:"auto", clientH:573, scrollH:10963, canScroll:true}
+outerColH: "633px"
+```
+
+**滚到底的验收（要的不是"加了 overflow"）**：
+
+```
+总行数=95
+滚动前最后一行底边=10956   （视口 633 —— 这就是用户"下部大量信息看不到"）
+滚动后最后一行底边=566     视口高度=633   滚动后可见=true   scrollTop=10390
+```
+
+修复后同时把它们一起量了（含页脚）：
+
+```
+{滚动体:{clientH:573, scrollH:10732, ofY:"auto"},
+ 最后一行底边:566, 页脚底边:613, 视口高:633, 都可见:true}
+```
+
+---
+
+## ② markdown 记号：**不止用户看到的那一处**
+
+改前，`src/client.js` 里**渲染用的字符串**带 `**` 的共 **8 处**（注释里的不算）：
+
+```
+221:  jsx("div", …, children: "⊘ 未跑 " + String(notRun.length) + " 项：这些项**没有结论**" })
+261:  API_UNREACHABLE: "这一类是**连不上**：NMLite 没起、端口不对、或 apiBase 写错。"
+262:  AUTH_REJECTED: "这一类是**鉴权**：令牌无效/过期（与网络不通是两回事，别去查网络）。"
+263:  NO_REPORT: "这一类是**还没跑过巡检**：去 NMLite 那边执行一次 `check run`。"
+264:  TOKEN_UNREADABLE: "这一类是**令牌文件读不到**：确认 NMLite 起过一次、路径正确、权限可读。"
+265:  UPSTREAM_ERROR: "这一类是**上游返回了非预期响应**：看 detail 里的原文。"
+```
+
+改法：**渲染文本里不许出现记号**，强调一律用真正的 `<strong>`；并且加了一道**永久检查**。
+
+```
+$ node scripts/bundle.mjs --check
+✓ lib/client.js 可由 src/client.js 逐字复现（22254 字节）
+✓ 渲染文本检查：扫描 414 个字符串字面量，没有 markdown 记号
+```
+
+**变异验证**（把"正在取报告…"改成"正在取**报告**…"，必须失败）：
+
+```
+✗ 渲染文本里出现 markdown 记号 `**`（本面板没有渲染器，会原样显示给用户）：
+    src/client.js:388  正在取**报告**…
+改法：把强调换成真正的 <strong> 元素，或去掉记号（见 src/client.js 的文件头 ②）。
+exit=1        ← 两个入口（build / --check）都拦住
+```
+
+### ★ 还有一处**用户的意见没直接提到**的同类问题：后端文本自带记号
+
+第一版修完我自己的字符串后，**面板文本里仍有 78 处 `**`** —— 来源不是我的代码，而是
+**报告数据里的 `detail`**（引擎自己写的说明用 `**` 强调，实测同一次报告里几十处，例如
+`… 未布纤不天然意味着 **FAIL**，也不天然意味着不适用 …`）。
+
+⇒ 加 `withEmphasis()`：把**后端文本**里的 `**x**` 渲染成真正的 `<strong>`（**只认这一种记号**，
+字符串按 `"*"+""` 拼出以免被上面的检查拦到；全程用 React 元素拼，**不碰 innerHTML**）。
+
+```
+改后：{markers: 0, strong总数: 52, 未跑标题: "⊘ 未跑 4 项：这些项没有结论"}
+```
+
+（`strong` 52 个 = 我写死的 1 个 + 后端 detail 里解析出来的 51 个。）
+
+---
+
+## ③ 时间戳：三处、本地时区、原始值不丢
+
+改前：
+
+```
+设备 MOCK1 · 巡检开始 2026-10-11T11:54:16.694961470Z · NMLite 收到 2026-10-11T11:54:17.001921336Z · 本页取数于 2026-10-11T11:56:36.049Z
+```
+
+改后（DOM 断言，逐字）：
+
+```
+[{"槽":"started-at", "文本":"巡检开始\n2026-10-11 19:54:16",  "title":"2026-10-11T11:54:16.694961470Z"},
+ {"槽":"received-at","文本":"NMLite 收到\n2026-10-11 19:54:17", "title":"2026-10-11T11:54:17.001921336Z"},
+ {"槽":"fetched-at", "文本":"本页取数\n2026-10-11 20:01:51\n（刚刚）", "title":"2026-10-11T12:01:51.601Z"}]
+```
+
+- 本地时区（UTC+8：11:54Z → 19:54）、到秒；**三处各带标签**，不再并排三个 ISO 串；
+- **原始值放 `title`**（悬停或断言里都能拿到精确 UTC）；
+- `本页取数` 额外给相对时间（"刚刚 / N 分钟前"），用的是原语 `relativeTime` 的分档。
+
+---
+
+## ④ 按钮：用 DSH 原语（对照物 = 侧栏"新会话"）
+
+```
+我的按钮 : {h:"36px", radius:"12px", border:"1px solid rgba(0,0,0,0.12)", fontSize:"14px", fontWeight:"400", tag:"BUTTON"}
+新会话   : {h:"38px", radius:"12px", border:"1px solid rgba(0,0,0,0.12)", fontSize:"14px", fontWeight:"500", tag:"BUTTON"}
+```
+
+⇒ 同一族观感（圆角/描边/字号一致，高度差 2px）。用的是原语
+`@deepseek-ai/dsh-client-ui-primitives` 的 `Button`（`variant="outline" size="md"`），
+**没有再画一套**。
+
+---
+
+## ⑤ 排版：照 DSH 抄（token + 既有色板）
+
+- 字号 16/14/12、字重 500/400、间距 4/8/12/16/20、圆角走 `--dsw-radius-md`；
+- 文字色一律走 token：`--dsw-alias-label-primary/secondary/tertiary`、分隔线 `--dsw-alias-border-l2/l3`、
+  背景 `--dsw-alias-bg-base/bg-layer-1`、警告色 `--dsw-alias-state-warn-label`、错误色 `--dsw-alias-state-error-primary`
+  （**全部**取自 DSH 自己的 client 包里实际使用的 token 名，浅色/深色主题都能对上）；
+- 状态标签改用原语 `Tag` 的既有语义色板：
+
+```
+标签样例: [{tag:"SPAN", text:"PASS", cls:"_tag_brmue_4", bg:"color(srgb 0.133 0.772 0.368 / 0.1)"},   ← success 绿
+           {tag:"SPAN", text:"FAIL", cls:"_tag_brmue_4", bg:"color(srgb 0.925 0.074 0.074 / 0.1)"}]   ← danger 红
+```
+
+- **纪律②仍然成立**：`PASS` = `success`（绿）、`OBSERVED` = `info`（蓝）、`notRun` 块保持中性虚线，
+  见截图（图例里六种状态的色与说明并排）。
+
+## ⑥ 数据仍是真报告（封闭 + 面板都没被这次改动破坏）
+
+```
+计数: "后端给的计数：checksWithResults=8 · results=95 · fail=5 · notRun=4"
+状态分布: {PASS:37, FAIL:5, SKIPPED_ROLE:37, DATA_MISSING:2, SKIPPED_IDLE_CROSS:2, OBSERVED:12}
+页面错误: （空）
+```
+
+（与 NMLite API 的 JSON 逐项相等 ⇒ 前端没有重算、没有改名。）
+
+## ⑦ 截图
+
+- `ui-before.png`：改前（原始 ISO 时间戳、原生观感按钮、自造彩色胶囊、**右侧没有滚动条**）
+- `ui-after-top.png`：改后顶部（本地时间戳 + 相对时间、DSH 按钮、Tag 图例、未跑块；右侧出现滚动条）
+- `ui-after-bottom.png`：**滚到底**（最后一行的结论 + 页脚说明都可见 —— 本笔第一优先的验收）
+
+## ⑧ `ui-primitives` 里用了哪些、缺什么
+
+用了：`Button`（variant/size）、`Tag`（tone 既有语义色板）、`relativeTime`（相对时间分档）。
+**没找到**（如实报告，没自造）：
+- 没有 `Card`/`Section`/`Panel` 这类**版式容器**原语，也没有 `Typography`/`Text`/`Heading`
+  ⇒ 页面层级只能用"字号/字重/间距 + token"手写（本笔就是这么做的）；
+- 没有"带说明的键值行"原语（我用 `flex + gap` 拼）；
+- `MarkdownText` **有**，但它面向"助手回复的整篇文档"（段落/代码块/KaTeX/块级间距），
+  用在表格单元格里的一行事实会带进块级排版 ⇒ 改用 10 行的 `withEmphasis()` 只解析 `**`。
