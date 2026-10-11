@@ -69,3 +69,10 @@ build-logs-*.log
 .probe-*/
 .probe-*
 .dsh-home/
+
+# t46 交付包（几百 MB，绝不进仓库）：tar、staging、构建期 store/cache 都在这
+.bundle-out/
+
+# t46 现场仿真目录（交付包解到这里；它不是仓库的一部分）—— 注意用通配，
+# 因为验证时会开好几份（.deploy-sim、.deploy-sim2…），只写一个名字漏掉其余
+.deploy-sim*/

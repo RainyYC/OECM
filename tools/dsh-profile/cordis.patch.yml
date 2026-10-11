@@ -50,3 +50,15 @@
 #      （嵌套行本来就是 disabled: true），且是用户要的 AI 能力。
 - id: preset-cordis
   disabled: true
+
+# ---- ④ 我们**用不上**的两档（顺手把 146M 的负担变成"只装不跑"）------------------
+# office-to-pdf：把 Office 文档转 PDF —— 它才是 **146M `libreoffice-kit-wasm`** 的**真正消费者**
+#   （⚠️ 我一开始按 lead 的线索以为是 documentpreview，查下来不是，已核实并回报）。
+#   本系统只读巡检报告，不做文档转换 ⇒ 关掉。
+# ui-sidebar-documentpreview：右侧栏的"文档预览"。也用不上 ⇒ 关掉。
+#   ⚠️ 说明：**关 row ≠ 不下载**（pnpm 装的是包声明的依赖）。
+#      "装不装"另有一套办法（见 tools/dsh-bundle.sh 的 --prune-office-wasm 与 README 的结论）。
+- id: office-to-pdf
+  disabled: true
+- id: ui-sidebar-documentpreview
+  disabled: true

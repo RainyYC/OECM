@@ -96,7 +96,7 @@ EOF
 echo "▸ 已写站点层：$DSH_HOME/cordis.patch.yml（apiBase=$API_BASE）"
 
 # ---- ⑤ 自检：dump 一下合成结果，确认封闭行的状态 ------------------------------
-echo "▸ 封闭层自检（应当全部 disabled）"
+echo "▸ 封闭层自检（应当全部 disabled，共 8 条）"
 # ⚠️ 合成结果先落临时文件再解析：heredoc 会占用 stdin，
 #    写成 `cmd | python3 - <<'PY'` 时 python 读到的其实是**脚本本身**
 #    （自检会全 ✗，但封闭其实是好的 —— 这类"检查器自己有 bug"最难发现）。
@@ -106,7 +106,9 @@ node "$DSH_BIN" --profile "$PROFILE" --dump-config >"$DUMP" 2>/dev/null
 python3 - "$DUMP" <<'PY'
 import re, sys
 want = ["ui-plugin-manager", "ui-settings-plugins", "ui-settings-plugin-inventory",
-        "plugin-manager", "tool-plugin-manager", "preset-cordis"]
+        "plugin-manager", "tool-plugin-manager", "preset-cordis",
+        # 用不上的两档（office-to-pdf 是 146M libreoffice wasm 的真正消费者）
+        "office-to-pdf", "ui-sidebar-documentpreview"]
 lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
 blocks, i = {}, 0
 while i < len(lines):
