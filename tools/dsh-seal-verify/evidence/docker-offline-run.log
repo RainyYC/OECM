@@ -1,0 +1,60 @@
+======== 0. 环境自证：镜像里没有 Node/包管理器/python ========
+  ✅ 镜像里没有 node
+  ✅ 镜像里没有 npm
+  ✅ 镜像里没有 pnpm
+  ✅ 镜像里没有 python3
+  ✅ 镜像里没有 python
+  java: openjdk version "21.0.12.1" 2026-08-18 LTS
+
+======== 1. 现场第 1 步：校验和 ========
+  ✅ sha256sum -c 通过（oecm-dsh-bundle-0.1.0.tar.gz: OK）
+
+======== 2. 现场第 2、3 步：解包 + 写站点层（用交付包里的脚本）========
+  ✅ deploy 脚本跑通（exit=0，且**不依赖 python3**）
+  ✅ deploy 自检：没有路径依赖
+  ✅ deploy 自检：没有指向仓库的符号链接
+  ✅ 插件不是符号链接（是真目录）
+  ✅ 现场目录 grep link: 为空
+
+======== 3. 「假设备」（现场是内网真机，这里是 stand-in）========
+  ✅ 假设备起来了（指纹 SHA256:h6E2hgC4QUlno…）
+
+======== 4. 交付包里的 OECM（JVM 用镜像的 java）========
+  ✅ 只读面出报告：HTTP=200
+  ✅ 报告计数  checksWithResults :8 results :1727 fail :1 notRun :4（与主机侧 real-field 一致）
+
+======== 5. 交付包里的 DSH（Node 来自包内 + 假代理断网）========
+  ✅ DSH 端口接受了请求（未带 token ⇒ HTTP=401，应当 401）
+  ✅ DSH 接受 token 并 303 换 cookie（HTTP=303）
+  ✅ 跟着重定向拿到首页：HTTP=200（32844 字节）
+  面板 URL: http://127.0.0.1:3099/?token=FymaV78VhzT6zfP5kYXGj02T48HB7Y6qpQ9CW2EmG00
+  ✅ 首页的客户端清单里有我们的插件
+
+======== 6. ★ 整条链路（走 DSH 自己的宿主路由 → 包内 Node → OECM API）========
+  ✅ DSH 的 /oecm/inspection-report 返回 HTTP=200
+  面板拿到的计数： checksWithResults :8 results :1727 fail :1 notRun :4
+  ✅ 这条链路上拿到的也是 1727
+
+======== 7. 封闭层 ========
+  ✅ 封闭 ui-plugin-manager
+  ✅ 封闭 ui-settings-plugins
+  ✅ 封闭 ui-settings-plugin-inventory
+  ✅ 封闭 plugin-manager
+  ✅ 封闭 tool-plugin-manager
+  ✅ 封闭 preset-cordis
+  ✅ 封闭 office-to-pdf
+  ✅ 封闭 ui-sidebar-documentpreview
+  （整个组合里 disabled 共 32 条）
+
+======== 8. 谁在跑 ========
+/scripts/verify.sh: line 116: /proc/287/cmdline: No such file or directory
+/scripts/verify.sh: line 116: /proc/288/cmdline: No such file or directory
+/scripts/verify.sh: line 116: /proc/289/cmdline: No such file or directory
+  /opt/oecm-dsh/node/bin/node /opt/oecm-dsh/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js --p
+  java -cp /repo/mock-device/build/install/mock-device/lib/* com.oecm.mockdevice.MainKt --sc
+  /opt/java/openjdk/bin/java -classpath /opt/oecm-dsh/oecm/app/lib/app-0.1.0-P1.jar:/opt/oec
+  端口 3099: ✅
+  端口 3922: ✅
+  端口 8301: ✅
+
+======== 结论：23 项通过 / 0 项失败 ========

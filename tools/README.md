@@ -233,3 +233,14 @@ tar.gz               126 M     + .sha256
    这个类名不存在了。现在改成直接调 installDist 自带的 `bin/app`（classpath 与主类由构建期生成，
    **天然跟得上改名**）；另外配置键前缀也从 `nmlite.*` 变成了 `oecm.*`（写错不报错，
    只会"配置全是空的"—— 也踩了一次）。
+
+## 真容器验收（"现场能不能用"的硬证据）
+
+`--network none` + 只装了 JRE 的镜像（**没有 node/npm/python3**）里，23 项断言全过：
+校验和 → `dsh-deploy.sh` 解包 → `grep link:` 为空 → 包内 OECM 出报告（1727）→
+包内 DSH 起得来 → **走 DSH 自己的宿主路由 `/oecm/inspection-report` 拿到 1727** →
+封闭层 8/8 disabled；宿主浏览器截图确认面板照常渲染。
+证据：`tools/dsh-seal-verify/evidence/docker-offline-run.log`、`…/docker-panel.png`。
+
+⚠️ **容器测试抓到的一个真缺陷**：`dsh-deploy.sh` 原本用 `python3` 读 manifest / 写站点层 ——
+在最小 JRE 镜像里**直接挂掉**。已改成纯 shell。教训：**"我机器上有"不等于"现场有"**。

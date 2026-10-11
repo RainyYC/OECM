@@ -66,25 +66,26 @@ BUNDLE_ROOT="$TARGET"
 
 # ---- ③ 改**站点层**（现场要改的就这一处：API 基址 + 令牌文件路径）-------------
 DSH_HOME="$BUNDLE_ROOT/dsh-home"
-PROFILE="$(python3 -c "import json;print(json.load(open('$BUNDLE_ROOT/manifest.json'))['profile'])")"
+# ⚠️ 本脚本**不许依赖 python3**：现场可能只有一个最小 JRE 镜像（实测 eclipse-temurin:21-jre
+#    里就没有 python3）—— 第一版在这里直接 `command not found` 挂掉。现在只用 shell 工具。
+PROFILE="$(grep -oE '"profile"[[:space:]]*:[[:space:]]*"[^"]*"' "$BUNDLE_ROOT/manifest.json" 2>/dev/null \
+  | sed -E 's/.*:[[:space:]]*"([^"]*)"$/\1/' | head -1)"
+[ -n "$PROFILE" ] || { echo "✗ 从 manifest.json 里读不出 profile（包不完整？）" >&2; exit 3; }
 [ -n "$TOKEN_FILE" ] || TOKEN_FILE="$DSH_HOME/oecm-api-auth.tsv"
-python3 - "$DSH_HOME/cordis.patch.yml" "$API_BASE" "$TOKEN_FILE" <<'PY'
-import sys, json
-path, api_base, token_file = sys.argv[1], sys.argv[2], sys.argv[3]
-doc = (
-    "# OECM 站点层（由 tools/dsh-deploy.sh 生成；**改完要重启 DSH**）\n"
-    "# 封闭层（profile 的 cordis.patch.yml）在**这之前**应用；本层只放本机差异。\n"
-    "- insert:\n"
-    "    - id: oecm-dsh-spike\n"
-    "      name: oecm-dsh-spike\n"
-    "      config:\n"
-    f"        apiBase: {json.dumps(api_base)}\n"
-    "        # ★ 只放**令牌文件路径**：令牌本体留在 0600 文件里由宿主进程读取（§9.2）\n"
-    f"        tokenFile: {json.dumps(token_file)}\n"
-)
-open(path, "w", encoding="utf-8").write(doc)
-print(f"    已写站点层：{path}（apiBase={api_base}）")
-PY
+# YAML 的**单引号标量**：把内嵌的 `'` 写成 `''` 即可安全转义（纯 shell 就能做，不需要 python）
+sq() { printf '%s' "$1" | sed "s/'/''/g"; }
+cat > "$DSH_HOME/cordis.patch.yml" <<EOF
+# OECM 站点层（由 tools/dsh-deploy.sh 生成；**改完要重启 DSH**）
+# 封闭层（profile 的 cordis.patch.yml）在**这之前**应用；本层只放本机差异。
+- insert:
+    - id: oecm-dsh-spike
+      name: oecm-dsh-spike
+      config:
+        apiBase: '$(sq "$API_BASE")'
+        # ★ 只放**令牌文件路径**：令牌本体留在 0600 文件里由宿主进程读取（§9.2）
+        tokenFile: '$(sq "$TOKEN_FILE")'
+EOF
+echo "    已写站点层：$DSH_HOME/cordis.patch.yml（apiBase=$API_BASE）"
 
 # ---- ④ OECM 侧 properties（按参数生成；设备档案现场填）------------------------
 PROPS="$BUNDLE_ROOT/oecm/app.properties"
