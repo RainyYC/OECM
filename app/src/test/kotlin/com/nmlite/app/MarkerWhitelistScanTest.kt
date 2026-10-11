@@ -135,24 +135,32 @@ class MarkerWhitelistScanTest {
         assertEquals(expectedWhitelistSize, whitelist.size, "白名单条目数被钉死：加/删条目必须同步常量并说明理由")
     }
 
+    /**
+     * 条目是否**经得起重新推导**（类别 + 字面量形态）。
+     *
+     * ⚠️ 这条判据被**两处**使用：① 真实白名单的逐条检查；② 下面那条"中文展示文本塞不进来"的
+     *    自证。**必须共用同一个函数**——否则把函数改成 `true` 时自证那条仍会绿
+     *    （变异验证第一版就抓到了这个假"存活"：断言写了两份判据，等于只改了一份）。
+     */
+    private fun looksJustified(a: Allowed): Boolean =
+        (a.category == Allowed.Category.JUDGE_DEFINITION && a.path.endsWith("engine/DisplayText.kt")) ||
+            a.literalStart.contains("\\") || a.literalStart.contains("[")
+
     @Test
     @DisplayName("★★ 白名单**不是**变绿工具：条目必须经得起类别重新推导（中文展示文本塞不进来）")
     fun `whitelist entries must look like regex or judge-definition`() {
         whitelist.forEach { a ->
-            val entryLooksLikeJudgeDefinition =
-                a.category == Allowed.Category.JUDGE_DEFINITION && a.path.endsWith("engine/DisplayText.kt")
-            val entryLooksLikeRegex = a.literalStart.contains("\\") || a.literalStart.contains("[")
             assertTrue(
-                entryLooksLikeJudgeDefinition || entryLooksLikeRegex,
+                looksJustified(a),
                 "条目 ${a.path}:${a.line} 既不是判据定义、也不像正则字面量 ⇒ 白名单不许这样扩（理由：${a.reason}）",
             )
             assertTrue(a.reason.length >= 20, "每条必须有**可核对的理由**：${a.path}:${a.line}")
         }
-        // 反向自证：一段中文展示文本（真漏点）**不可能**通过类别推导
+        // 反向自证：一段中文展示文本（真漏点）**不可能**通过类别推导。
+        // ⚠️ 走**同一个** looksJustified（走两份判据就等于没守住，见该函数的注释）
         val leaked = Allowed("host/src/main/...", 1, "\"不要写进配置文件\"", Allowed.Category.REGEX_LITERAL, "试图蒙混")
         assertTrue(
-            !(leaked.literalStart.contains("\\") || leaked.literalStart.contains("[")) &&
-                !(leaked.category == Allowed.Category.JUDGE_DEFINITION && leaked.path.endsWith("engine/DisplayText.kt")),
+            !looksJustified(leaked),
             "中文展示文本必须**通不过**类别推导（否则白名单就成了变绿工具）",
         )
     }
