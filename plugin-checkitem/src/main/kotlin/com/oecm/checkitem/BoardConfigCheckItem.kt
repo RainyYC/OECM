@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 检查项 1：单板配置/逻辑板（§2 表第 1 行）
  *
  * ============================================================================
@@ -34,14 +34,14 @@
  *     而不是"接受配置但静默不检查"（静默不检查的后果是运维以为子判据在生效）。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.DeviceSnapshot
 
 /** 检查项 1 的插件身份（与本插件 jar 的清单文件逐字一致）。 */
 object BoardConfigSpec {
@@ -342,7 +342,7 @@ class BoardConfigCheckItem : BaseCheckItemPlugin() {
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
     /**
-     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
      * 检查项 "1"：本项只实现 §14.1 的 `equals`（期望板型码逐实例给在 `board_expectations`）。
      *

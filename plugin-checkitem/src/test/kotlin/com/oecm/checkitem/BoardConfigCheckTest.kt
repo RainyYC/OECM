@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 1（单板配置/逻辑板）的判定断言：通过 / 失败 / 缺失 / 不适用 + 配置即判据
  *
  * ⚠️ 本组最重要的一条不是"能判对"，而是 **"判据只能来自配置"**：
@@ -7,10 +7,10 @@
  *    P1OM256… 写进代码当默认值），症状是"改配置不生效"——而报告结论会整体反过来，
  *    却没有任何错误信息。故本文件专门有一组"阈值来自配置 + 硬编码会红"的断言。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.ComponentType
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.ComponentType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test
 
 class BoardConfigCheckTest {
 
-    private fun bySubject(results: List<com.nmlite.southbound.model.CheckResult>) =
+    private fun bySubject(results: List<com.oecm.southbound.model.CheckResult>) =
         results.associateBy { it.subject }
 
     @Nested
@@ -132,7 +132,7 @@ class BoardConfigCheckTest {
         fun `uncovered component is skipped explicitly`() {
             val snapshot = BoardFx.snapshot(
                 BoardFx.componentsWith(
-                    extra = listOf(BoardFx.component("FAN-1-98", "P1FAN", ComponentType.FAN, com.nmlite.southbound.model.OperStatus.ACTIVE)),
+                    extra = listOf(BoardFx.component("FAN-1-98", "P1FAN", ComponentType.FAN, com.oecm.southbound.model.OperStatus.ACTIVE)),
                 ),
             )
             val results = bySubject(runBoardConfig(snapshot, CfgBoards.check1()))

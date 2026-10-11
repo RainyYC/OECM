@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 检查项插件的常量与描述符（§2 检查项 3 / §6.2 / §15）
  *
  * ============================================================================
@@ -7,9 +7,9 @@
  *
  * 本插件有三处必须逐字一致、且任何一处写错都不会报错的标识：
  *   1. `PluginDescriptor.id`（能力注册表主键 / 重复 id 判定的依据）
- *   2. `META-INF/nmlite-plugin.properties` 里的 id / spiVersion / provides / requires
+ *   2. `META-INF/oecm-plugin.properties` 里的 id / spiVersion / provides / requires
  *      （加载器在**不解类**的前提下读它做兼容性判定与依赖规划）
- *   3. `META-INF/services/com.nmlite.plugin.Plugin` 里的实现类全限定名
+ *   3. `META-INF/services/com.oecm.plugin.Plugin` 里的实现类全限定名
  *
  * 三处不一致的失败形态都是"装了但没反应"或"启动即 DISABLED"，没有任何栈能指向
  * 那句写错的字符串。故这里只留**一个**来源，并用测试钉住三者两两一致
@@ -21,11 +21,11 @@
  *    产品版本每次发版都动，会让"改了产品号 → 全部插件一夜过期"。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.Capability
-import com.nmlite.plugin.CapabilityRequirement
-import com.nmlite.plugin.PluginDescriptor
+import com.oecm.plugin.Capability
+import com.oecm.plugin.CapabilityRequirement
+import com.oecm.plugin.PluginDescriptor
 import java.time.Duration
 
 /**
@@ -37,7 +37,7 @@ import java.time.Duration
  */
 object CheckItemSpec {
 
-    /** 插件 id（注册表主键）。与 jar 的 artifact 名 `nmlite-plugin-checkitem` 呼应。 */
+    /** 插件 id（注册表主键）。与 jar 的 artifact 名 `oecm-plugin-checkitem` 呼应。 */
     const val PLUGIN_ID: String = "plugin-checkitem"
 
     /** 本插件针对哪一版 plugin-api 编译（§6.2）。兼容性按主版本判定。 */
@@ -62,7 +62,7 @@ object CheckItemSpec {
      * 本插件【不依赖】任何能力。
      *
      * ⚠️ 这不是偷懒，而是本插件设计上成立的证据：
-     *    检查项拿到的是核心注入的 [com.nmlite.southbound.model.DeviceSnapshot]，
+     *    检查项拿到的是核心注入的 [com.oecm.southbound.model.DeviceSnapshot]，
      *    它不自己拿会话、不发 RPC、不查能力注册表（§15 红线 1）。
      *    故 `requires` 为空是有意义的断言——`PluginWiringTest` 会钉住它，
      *    一旦有人为了"顺手读一下设备"而加一条 requires，测试就会红。

@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * §14 判据配置的读取与校验（本插件视角的"配置契约"）
  *
  * ============================================================================
@@ -32,15 +32,15 @@
  * 在 §14 配置里透传；缺了它们本插件会当场拒绝运行，而不是悄悄少检查一批端口。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.CheckConfigView
+import com.oecm.plugin.CheckConfigView
 
 /**
  * 配置不可用 / 本插件无法忠实执行该配置。
  *
  * ⚠️ 继承 [IllegalArgumentException]：配置错误是"调用方给错了参数"，
- *    不是设备故障、也不是数据缺失。它与 [com.nmlite.southbound.model.CheckStatus]
+ *    不是设备故障、也不是数据缺失。它与 [com.oecm.southbound.model.CheckStatus]
  *    里的 DATA_MISSING 是不同的东西——那个是"设备没给数据"，这个是"配置本身错了"，
  *    后者重试一万次结果相同（同 plugin-api 对 BLOCKED/DISABLED 的区分口径）。
  */
@@ -211,7 +211,7 @@ enum class MissingDataPolicy(val wire: String) {
 /** 一条判据规则（kind + 阈值）。阈值单位恒为 dBm（§1.4-6 已在解析层归一化）。 */
 data class PortRule(val kind: RuleKind, val thresholdDbm: Double) {
 
-    /** 人可读的期望形态，进 [com.nmlite.southbound.model.CheckResult.expected]。 */
+    /** 人可读的期望形态，进 [com.oecm.southbound.model.CheckResult.expected]。 */
     fun expectedText(): String = when (kind) {
         RuleKind.EQUALS_WHEN_IDLE -> "== ${dbmText(thresholdDbm)}"
         RuleKind.NOT_EQUALS -> "!= ${dbmText(thresholdDbm)}"

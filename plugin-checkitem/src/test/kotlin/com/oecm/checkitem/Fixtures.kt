@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 测试夹具：用 §13.2 的模型对象直接构造快照与配置
  *
  * ⚠️ 本文件刻意**不依赖任何实现模块**（southbound / plugin-loader / session / host）：
@@ -7,31 +7,31 @@
  *    这也顺带证明了依赖约束（§6.2）没有被测试偷偷绕过——若某天有人为了让测试跑通
  *    引入了 southbound 实现，本文件的 import 列表会立刻变长，一眼可见。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.AuditEvent
-import com.nmlite.plugin.AuditSink
-import com.nmlite.plugin.Capability
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CoreContext
-import com.nmlite.plugin.ManagedExecutor
-import com.nmlite.plugin.ManagedSession
-import com.nmlite.plugin.ManagedWatchService
-import com.nmlite.plugin.PluginConfig
-import com.nmlite.plugin.PluginDescriptor
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.CrossLink
-import com.nmlite.southbound.model.CrossMode
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.model.LinkState
-import com.nmlite.southbound.model.MissingPathKey
-import com.nmlite.southbound.model.OpticalPort
-import com.nmlite.southbound.model.TopologyEntry
-import com.nmlite.southbound.model.OpticalPower
-import com.nmlite.southbound.model.PortLinkState
+import com.oecm.plugin.AuditEvent
+import com.oecm.plugin.AuditSink
+import com.oecm.plugin.Capability
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CoreContext
+import com.oecm.plugin.ManagedExecutor
+import com.oecm.plugin.ManagedSession
+import com.oecm.plugin.ManagedWatchService
+import com.oecm.plugin.PluginConfig
+import com.oecm.plugin.PluginDescriptor
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.CrossLink
+import com.oecm.southbound.model.CrossMode
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.LinkState
+import com.oecm.southbound.model.MissingPathKey
+import com.oecm.southbound.model.OpticalPort
+import com.oecm.southbound.model.TopologyEntry
+import com.oecm.southbound.model.OpticalPower
+import com.oecm.southbound.model.PortLinkState
 import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
@@ -234,7 +234,7 @@ internal object Fx {
         snapshot: DeviceSnapshot,
         config: Map<String, Any?>,
         ctx: FakeCoreContext = FakeCoreContext(),
-    ): List<com.nmlite.southbound.model.CheckResult> {
+    ): List<com.oecm.southbound.model.CheckResult> {
         val item = InputPowerCheckItem()
         item.onLoad(ctx)
         item.onStart()
@@ -247,8 +247,8 @@ internal object Fx {
     }
 
     fun bySubject(
-        results: List<com.nmlite.southbound.model.CheckResult>,
-    ): Map<String, com.nmlite.southbound.model.CheckResult> = results.associateBy { it.subject }
+        results: List<com.oecm.southbound.model.CheckResult>,
+    ): Map<String, com.oecm.southbound.model.CheckResult> = results.associateBy { it.subject }
 }
 
 // ============================================================================

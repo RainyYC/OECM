@@ -1,10 +1,10 @@
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.PluginDescriptor
-import com.nmlite.plugin.Report
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CheckItem
+import com.oecm.plugin.PluginDescriptor
+import com.oecm.plugin.Report
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -111,7 +111,7 @@ class ConfigKeyDeclarationTest {
             override val interval: Duration = Duration.ofMinutes(5)
             override val descriptor: PluginDescriptor = CheckItemSpec.DESCRIPTOR
             override val configKeys: Set<String> = setOf("properties") // ← 漏了 propertes 之外的键
-            override fun onLoad(ctx: com.nmlite.plugin.CoreContext) = Unit
+            override fun onLoad(ctx: com.oecm.plugin.CoreContext) = Unit
             override fun onStart() = Unit
             override fun onStop() = Unit
             override fun onUnload() = Unit

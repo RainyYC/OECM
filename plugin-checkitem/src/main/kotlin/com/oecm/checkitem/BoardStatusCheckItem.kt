@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 检查项 2：单板工作状态（§2 表第 2 行）
  *
  * ============================================================================
@@ -33,15 +33,15 @@
  *      故"白名单里有、但模型不认识"的值不会误判成 PASS。这是刻意保住的防线。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.model.OperStatus
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.OperStatus
 
 /** 检查项 2 的插件身份（与本插件 jar 的清单文件逐字一致）。 */
 object BoardStatusSpec {
@@ -351,7 +351,7 @@ class BoardStatusCheckItem : BaseCheckItemPlugin() {
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
     /**
-     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
      * 检查项 "2"：§14.1 给本项的是 `equals`；**`in_whitelist` 是本插件补充的 kind**（判 "oper-status ∈ 白名单"）。
      * ⚠️ 它此前**装不上**：宿主 §14.4-2 只认 §14.1 的已知集，于是"插件实现了 yet 配置写不出来"

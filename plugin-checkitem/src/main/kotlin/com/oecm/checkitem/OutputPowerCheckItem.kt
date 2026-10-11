@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 检查项 4：TKP1OM256 **输出**光功率（§2 表第 4 行）
  *
  * ============================================================================
@@ -20,10 +20,10 @@
  *   分类本身只在 southbound-model 的 CrossClassifier（§13.3），本层只把裁决翻译成结果。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.CheckContext
-import com.nmlite.southbound.model.CheckResult
+import com.oecm.plugin.CheckContext
+import com.oecm.southbound.model.CheckResult
 
 /**
  * 检查项 4：TKP1OM256 输出光功率（空闲业务口 == -60.0 dBm）。
@@ -89,7 +89,7 @@ class OutputPowerCheckItem : BaseCheckItemPlugin() {
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
     /**
-     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
      * 检查项 "4"：§14.1 的 `equals_when_idle`（"空闲 ⇒ 不输出"）。
      *

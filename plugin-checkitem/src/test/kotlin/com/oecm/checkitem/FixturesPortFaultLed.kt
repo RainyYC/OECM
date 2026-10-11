@@ -1,19 +1,19 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 10（哨兵/MON 灭灯）的夹具：灭灯 property 的口与配置构造
  *
  * ⚠️ [PortLedFx.mgmt] 刻意构造"网管口"形态（有 patch-version、**没有** rx/tx-port-fault），
  *    用来钉住 §1.3 / §2 的范围事实：网管口不属本项范围，必须 SKIPPED_ROLE 而不是 FAIL。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.CrossLink
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.model.MissingPathKey
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.CrossLink
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.MissingPathKey
 import java.time.Instant
 
 // ============================================================================

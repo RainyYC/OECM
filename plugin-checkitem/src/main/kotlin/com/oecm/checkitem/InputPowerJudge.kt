@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 检查项 3 的判定入口：TKP1OM256 输入光功率（交叉感知三分类）
  *
  * ============================================================================
@@ -21,11 +21,11 @@
  * 本文件没有任何对象能发 RPC，`CheckContext` 的类型里也没有这个能力。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CrossLink
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CrossLink
+import com.oecm.southbound.model.DeviceSnapshot
 
 /** 检查项 3（输入光功率）的判定器。 */
 object InputPowerJudge {

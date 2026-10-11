@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem（测试载体）
+ * OECM — plugin-checkitem（测试载体）
  * 记录检查项**实际读了哪些配置键**，并据此守住 [CheckItem.configKeys] 这条契约
  *
  * ============================================================================
@@ -18,10 +18,10 @@
  * 于是**已有的 200+ 用例**同时成为这条契约的守卫——不需要为每个检查项另写一份配置。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckItem
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckItem
 
 /**
  * 记录被读取的**键路径**的配置视图。

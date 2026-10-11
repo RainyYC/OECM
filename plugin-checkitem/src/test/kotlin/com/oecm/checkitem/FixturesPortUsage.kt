@@ -1,20 +1,20 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 11（TKP1OMC 光口使用，数据源 = links）的夹具与配置构造
  *
  * ⚠️ 数据源不是 components 而是 links（独立数据根）。夹具因此提供：
  *   - 一批 PORT-* 组件（候选集的来源，§14.2：284 条）；
  *   - 若干 CrossLink（用既有 [Fx] 的构造器，保证与检查项 3/4 用的是同一套 §13.3 事实表）。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.CrossLink
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.model.TopologyEntry
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.CrossLink
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.TopologyEntry
 import java.time.Instant
 
 internal object UsageFx {

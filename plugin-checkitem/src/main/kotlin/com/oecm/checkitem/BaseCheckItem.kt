@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 检查项插件的公共生命周期与插件身份（§6.3 / §6.2）
  *
  * ============================================================================
@@ -25,22 +25,22 @@
  *    并由 `CheckItemPluginWiringTest` 用**同一组断言**同时钉住四个检查项。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.AuditEvent
-import com.nmlite.plugin.Capability
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.CoreContext
-import com.nmlite.plugin.PluginDescriptor
-import com.nmlite.plugin.Report
-import com.nmlite.southbound.model.CheckResult
+import com.oecm.plugin.AuditEvent
+import com.oecm.plugin.Capability
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CheckItem
+import com.oecm.plugin.CoreContext
+import com.oecm.plugin.PluginDescriptor
+import com.oecm.plugin.Report
+import com.oecm.southbound.model.CheckResult
 import java.time.Duration
 
 /**
  * 一个检查项插件的身份（id / 能力 / 描述符 / 建议间隔）。
  *
- * ⚠️ [descriptor] 必须与**该插件 jar 的** `META-INF/nmlite-plugin.properties` 逐字一致：
+ * ⚠️ [descriptor] 必须与**该插件 jar 的** `META-INF/oecm-plugin.properties` 逐字一致：
  *    加载器按清单规划（不解类），运行时按实例校验（[descriptor]）。两处不一致时
  *    症状是"装配计划与实际不符"，最难查的一类不一致。
  *    `CheckItemPluginWiringTest` 会读回每个插件 jar 的清单资源比对。

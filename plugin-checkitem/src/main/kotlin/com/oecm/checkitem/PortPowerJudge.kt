@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 端口光功率的**共用**判定器（检查项 3 用 input-power，检查项 4 用 output-power）
  *
  * ============================================================================
@@ -29,16 +29,16 @@
  *    [CrossClassifier]（§13.3 的唯一实现）。本文件只把它的裁决翻译成 CheckResult。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.CrossClassifier
-import com.nmlite.southbound.model.CrossLink
-import com.nmlite.southbound.model.CrossVerdict
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.model.OpticalPort
-import com.nmlite.southbound.model.OpticalPower
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.CrossClassifier
+import com.oecm.southbound.model.CrossLink
+import com.oecm.southbound.model.CrossVerdict
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.OpticalPort
+import com.oecm.southbound.model.OpticalPower
 
 /**
  * 光功率叶（检查项 3 / 4 的区别只有这一个维度）。

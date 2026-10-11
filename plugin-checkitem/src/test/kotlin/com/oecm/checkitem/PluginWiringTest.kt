@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 热插拔接线：SPI 声明 / 清单 / 生命周期 / 依赖卫生（§6.2 / §6.3 / §15）
  *
  * ============================================================================
@@ -9,7 +9,7 @@
  *
  *   - `META-INF/services/...` 里类名写错 → ServiceLoader 发现不到任何实现，
  *     加载器报的是"这个 jar 里没有插件"，没有任何栈指向那个字符串。
- *   - `META-INF/nmlite-plugin.properties` 与代码里的 descriptor 不一致 →
+ *   - `META-INF/oecm-plugin.properties` 与代码里的 descriptor 不一致 →
  *     加载器按清单规划、运行时按实例校验，症状是"装配计划与实际不符"。
  *   - 依赖了 plugin-api 之外的模块 → 插件在别人的类加载器里被重新加载一份 SPI 接口，
  *     ServiceLoader 静默发现不到任何实现（plugin-api 的 [Spi] 注释里记着这个坑）。
@@ -18,16 +18,16 @@
  * 故本文件逐条把"接线"变成可断言的证据，而不是靠读代码相信。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.Capability
-import com.nmlite.plugin.CapabilityRequirement
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.ManagedSession
-import com.nmlite.plugin.Plugin
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.CheckStatus
+import com.oecm.plugin.Capability
+import com.oecm.plugin.CapabilityRequirement
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.ManagedSession
+import com.oecm.plugin.Plugin
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.CheckStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -57,7 +57,7 @@ class PluginWiringTest {
         assertTrue(
             discovered.any { it is InputPowerCheckItem },
             "ServiceLoader 未发现 ${InputPowerCheckItem::class.java.name}：" +
-                "META-INF/services/com.nmlite.plugin.Plugin 写错时，失败的形态正是'装了但没反应'。" +
+                "META-INF/services/com.oecm.plugin.Plugin 写错时，失败的形态正是'装了但没反应'。" +
                 "实际发现：${discovered.map { it::class.java.name }}",
         )
 
@@ -70,7 +70,7 @@ class PluginWiringTest {
     @Test
     @DisplayName("★ SPI 声明文件的内容就是实现类全限定名（逐字），且非空")
     fun serviceFileDeclaresExactlyOurClass() {
-        val text = classpathText("META-INF/services/com.nmlite.plugin.Plugin")
+        val text = classpathText("META-INF/services/com.oecm.plugin.Plugin")
         val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
 
         assertEquals(
@@ -85,9 +85,9 @@ class PluginWiringTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★ META-INF/nmlite-plugin.properties 必须存在，且与代码里的描述符逐字一致")
+    @DisplayName("★ META-INF/oecm-plugin.properties 必须存在，且与代码里的描述符逐字一致")
     fun manifestAgreesWithCodeDescriptor() {
-        val props = loadProperties("META-INF/nmlite-plugin.properties")
+        val props = loadProperties("META-INF/oecm-plugin.properties")
         val d = CheckItemSpec.DESCRIPTOR
 
         assertEquals(d.id, props.getProperty("id"), "清单 id 与代码 descriptor.id 不一致")
@@ -236,7 +236,7 @@ class PluginWiringTest {
         val leftoverReferences = item::class.java.declaredFields.mapNotNull { f ->
             f.isAccessible = true
             val v = f.get(item)
-            if (v is com.nmlite.plugin.CoreContext) "${f.name}=${v::class.java.name}" else null
+            if (v is com.oecm.plugin.CoreContext) "${f.name}=${v::class.java.name}" else null
         }
         assertTrue(
             leftoverReferences.isEmpty(),
@@ -369,7 +369,7 @@ class PluginWiringTest {
         Rpc::class.java.name,
         Reply::class.java.name,
         ManagedSession::class.java.name,
-        "com.nmlite.plugin.DeviceDriver",
+        "com.oecm.plugin.DeviceDriver",
     )
 
     private fun assertNoDeviceAccess(cls: Class<*>) {

@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 1（单板配置/逻辑板）的夹具：按 §1.2 的板卡表直接构造快照与配置
  *
  * ⚠️ 与 [Fixtures]（检查项 3 的夹具）分开一个文件，是为了让下一位补光口级四项的成员
@@ -9,16 +9,16 @@
  * ⚠️ 本文件同样**不依赖任何实现模块**（southbound 实现 / plugin-loader / host）：
  *    检查项的输入是核心注入的 DeviceSnapshot，据此构造用例即可完整验收。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.CrossLink
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.model.MissingPathKey
-import com.nmlite.southbound.model.OperStatus
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.CrossLink
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.MissingPathKey
+import com.oecm.southbound.model.OperStatus
 import java.time.Instant
 
 // ============================================================================

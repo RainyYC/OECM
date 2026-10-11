@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * §14 配置的读取与校验（本插件拒绝执行它无法忠实执行的配置）
  *
  * ============================================================================
@@ -16,7 +16,7 @@
  * 四条的现场表现都是"没有任何 FAIL"，而全绿是最贵的错——它让人相信不需要再查。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

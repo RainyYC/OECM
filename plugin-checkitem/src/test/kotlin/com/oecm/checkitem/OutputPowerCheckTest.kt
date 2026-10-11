@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 4（TKP1OM256 输出光功率）的判定断言
  *
  * ⚠️ 本组的第一条断言就是"方向"：#4 的业务口要 `== -60.0`（空闲=无光正常）。
@@ -7,10 +7,10 @@
  *    故这里既钉 #4 自己的方向，也在 SourceOutputPowerCheckTest 里钉"同一份快照、
  *    两项结论相反"这一对，防止"两份报告同时全反"。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.LinkState
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.LinkState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -20,11 +20,11 @@ import org.junit.jupiter.api.Test
 
 class OutputPowerCheckTest {
 
-    private fun bySubject(results: List<com.nmlite.southbound.model.CheckResult>) =
+    private fun bySubject(results: List<com.oecm.southbound.model.CheckResult>) =
         results.associateBy { it.subject }
 
     /** 全集 = 272 业务口 + 若干特殊口（与 §1.3 的角色表一致）。 */
-    private fun fullSnapshot(extra: List<OutPortFx> = emptyList(), links: List<com.nmlite.southbound.model.CrossLink> = emptyList()) =
+    private fun fullSnapshot(extra: List<OutPortFx> = emptyList(), links: List<com.oecm.southbound.model.CrossLink> = emptyList()) =
         OutPowerFx.snapshot(
             OutPowerFx.businessPorts() + OutPowerFx.sourcePorts() + listOf(
                 OutPowerFx.lit("PORT-1-1-SR1", -60.0),

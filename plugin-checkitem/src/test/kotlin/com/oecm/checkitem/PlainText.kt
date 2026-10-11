@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 展示文本契约的**检查器**（本模块的副本）
  *
  * ============================================================================
@@ -13,9 +13,9 @@
  *    **都不是**记号（删了会改语义或误报），详见 engine 的 `DisplayText`。。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckResult
 import org.junit.jupiter.api.Assertions.assertTrue
 
 internal object PlainText {

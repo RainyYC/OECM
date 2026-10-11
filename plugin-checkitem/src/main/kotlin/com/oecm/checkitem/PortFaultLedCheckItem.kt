@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 检查项 10：哨兵/MON 灭灯（§2 表第 10 行）
  *
  * ============================================================================
@@ -33,14 +33,14 @@
  *   "本项结论不受交叉影响"——否则两套检测会在实现里悄悄退化成一套。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.DeviceSnapshot
 
 /** 检查项 10 的插件身份（与本插件 jar 的清单文件逐字一致）。 */
 object PortFaultLedSpec {
@@ -360,7 +360,7 @@ class PortFaultLedCheckItem : BaseCheckItemPlugin() {
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
     /**
-     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
      * 检查项 "10"：§14.1 的 `all_false`（故障灯全灭才正常）。
      *

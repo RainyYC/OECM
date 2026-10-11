@@ -1,20 +1,20 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 5（TKP1OMC 激光器开关，laser-bias-current）的夹具与配置构造
  *
  * ⚠️ 关键设备事实（§1.4 实测）：`transceiver` 与 `optical-port` 是**兄弟节点**，
  *    故夹具把电流放在 [Component.laserBiasCurrentMa] 上，**不**放 OpticalPort ——
  *    与模型一致。"按 optical-port/state/… 去 OpticalPort 上找"的实现在这里读不到值。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.CrossLink
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.model.MissingPathKey
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.CrossLink
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.MissingPathKey
 import java.time.Instant
 
 internal object LaserFx {

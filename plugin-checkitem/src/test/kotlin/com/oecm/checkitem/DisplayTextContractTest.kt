@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 展示文本契约：**detail / expected / actual 是纯文本**（不含 markdown 记号）
  *
  * ============================================================================
@@ -18,10 +18,10 @@
  *       故用"造一批带记号的结果"来证明 [PlainText] 真的会红。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -169,8 +169,8 @@ class DisplayTextContractTest {
         assertTrue(results.size >= 8, "八项都应有结果：${results.size}")
         // 明细要够多：全都是"一条 PASS"就守不住 FAIL/DATA_MISSING 那些更长的文案
         assertTrue(
-            results.any { it.status == com.nmlite.southbound.model.CheckStatus.FAIL } ||
-                results.any { it.status == com.nmlite.southbound.model.CheckStatus.DATA_MISSING },
+            results.any { it.status == com.oecm.southbound.model.CheckStatus.FAIL } ||
+                results.any { it.status == com.oecm.southbound.model.CheckStatus.DATA_MISSING },
             "这批结果里应当有 FAIL 或 DATA_MISSING（否则守不住长文案）",
         )
         PlainText.assertPlain(results, "八项全跑")

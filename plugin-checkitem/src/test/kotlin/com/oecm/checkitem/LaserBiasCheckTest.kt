@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 5（TKP1OMC 激光器开关）的判定断言
  *
  * ⚠️ 本组有一条别人替代不了的断言：**量纲**。
@@ -7,9 +7,9 @@
  *    （0.53 > 0 仍然 PASS）——它只会在报告里把量纲写错十倍。
  *    故这里用 `actual == "5.3 mA"` 把量纲钉死：缩放一旦发生，这条立刻红。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckStatus
+import com.oecm.southbound.model.CheckStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test
 
 class LaserBiasCheckTest {
 
-    private fun bySubject(results: List<com.nmlite.southbound.model.CheckResult>) =
+    private fun bySubject(results: List<com.oecm.southbound.model.CheckResult>) =
         results.associateBy { it.subject }
 
     @Nested

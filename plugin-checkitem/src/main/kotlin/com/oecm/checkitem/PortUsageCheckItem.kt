@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 检查项 11：TKP1OMC 光口使用（§2 表第 11 行）
  *
  * ============================================================================
@@ -43,14 +43,14 @@
  *      它的语义是"在册光口都应被交叉使用"，缺省路径**不经过它**。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.CrossClassifier
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.CrossClassifier
+import com.oecm.southbound.model.DeviceSnapshot
 
 /** 检查项 11 的插件身份（与本插件 jar 的清单文件逐字一致）。 */
 object PortUsageSpec {
@@ -417,7 +417,7 @@ class PortUsageCheckItem : BaseCheckItemPlugin() {
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
     /**
-     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
      * 检查项 "11"：本插件补充的 `present_in_topologies`（是否在**布纤登记**中）。
      * ⚠️ 与 §14.1 的 `present_in_any_link` **不是**同一个判据：后者判"在不在交叉里"，

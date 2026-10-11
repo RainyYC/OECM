@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 四个检查项**共用**的配置读取原语（§14 / §15 红线 5）
  *
  * ============================================================================
@@ -18,10 +18,10 @@
  *    "合并为一条"）。抽取时逐字保留，不得顺手润色。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
 
 // ============================================================================
 // 弱类型取值（配置来自 YAML/Map，两种来源都要吃得下）

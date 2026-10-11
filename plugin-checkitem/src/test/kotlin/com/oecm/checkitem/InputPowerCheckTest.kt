@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 3 的判据语义：**按布纤登记（topologies）分集合** + 角色分流 + 缺失语义（§2 / §15）
  *
  * ============================================================================
@@ -24,12 +24,12 @@
  * （把实现改坏 → 确认这些断言真的会红 → 还原）。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.DeviceSnapshot
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows

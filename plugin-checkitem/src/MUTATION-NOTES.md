@@ -14,7 +14,7 @@
 | M4 | `opticalPort?.inputPower ?: OpticalPower(-60.0)`（把缺失当成"无光"） | §13.1-2 | 2（★`叶缺失 != 无光`、`missing_data_policy 三种处置可切换`） |
 | M5 | `run` 里 `filter { it.status != SKIPPED_ROLE }`（把跳过静默丢掉） | §15 红线 3 | 4（★`候选端口一个都不能消失`、`ST1-4 → SKIPPED_ROLE`、`1-11 MONT/MONR → SKIPPED_ROLE`、`SR/MON 分流`） |
 | M6 | `roleOf` 里按名字猜角色（`if (port.contains("-SR")) SR1`） | §15 红线 5 | 2（★`角色判定来自配置…未知口返回 null（不猜）`、`SR/MON 分流`） |
-| M7 | 清空 `META-INF/services/com.nmlite.plugin.Plugin` | §6.3 热插拔 | 2（★`ServiceLoader 能在运行时发现本插件`、`SPI 声明内容逐字正确`） |
+| M7 | 清空 `META-INF/services/com.oecm.plugin.Plugin` | §6.3 热插拔 | 2（★`ServiceLoader 能在运行时发现本插件`、`SPI 声明内容逐字正确`） |
 | M8 | `onStop` 里加 `check(lifecycle == STARTED)`（假设 onStart 成功过） | §6.3 半启动 | 1（★`onStop 必须能在【半启动】状态被调用`） |
 
 结论：**8 个变异全部被现有断言捕获，没有一个逃逸**。其中 M3 是最关键的一条——

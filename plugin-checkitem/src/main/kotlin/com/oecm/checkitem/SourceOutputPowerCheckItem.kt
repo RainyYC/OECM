@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 检查项 6：TKP1OMC **输出**光功率（§2 表第 6 行）
  *
  * ============================================================================
@@ -21,10 +21,10 @@
  * 【判定体与检查项 3/4 共用】复用 [PortPowerJudge]（叶 = OUTPUT）。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.CheckContext
-import com.nmlite.southbound.model.CheckResult
+import com.oecm.plugin.CheckContext
+import com.oecm.southbound.model.CheckResult
 
 /** 检查项 6 的插件身份（与本插件 jar 的清单文件逐字一致）。 */
 object SourceOutputPowerSpec {
@@ -66,7 +66,7 @@ class SourceOutputPowerCheckItem : BaseCheckItemPlugin() {
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
     /**
-     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
      * 检查项 "6"：§14.1 的 `not_equals`（ST1-4 必须有光）。
      *

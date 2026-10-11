@@ -1,15 +1,15 @@
 /*
- * NMLite — plugin-checkitem
+ * OECM — plugin-checkitem
  * 检查项插件的实现本体（§2 检查项 3 / §6.3 生命周期 / §15 契约）
  *
  * ============================================================================
  * 【这是一个"真实的、可热插拔的"插件，而不是一个 SPI 演示】
  *
  * 它必须能通过 `ServiceLoader` 被核心在运行时发现（META-INF/services 声明）、
- * 在**实例化之前**就能被加载器判定兼容性（META-INF/nmlite-plugin.properties 清单）、
+ * 在**实例化之前**就能被加载器判定兼容性（META-INF/oecm-plugin.properties 清单）、
  * 并且只依赖 plugin-api 这一小块（§6.2）。
  *
- * 生命周期纪律（plugin-api [com.nmlite.plugin.Plugin] 注释里的四条）在本类里的落地：
+ * 生命周期纪律（plugin-api [com.oecm.plugin.Plugin] 注释里的四条）在本类里的落地：
  *
  *  - onLoad 只做准备：存上下文、读**插件私有**配置（只有巡检间隔一项）。
  *    不申请受管资源、不起线程、不发 IO。这一点可被测试证伪：
@@ -35,14 +35,14 @@
  *  在卸载后天然不留线程/监听器（§6.3 说的"真正泄漏的是线程与监听器"）。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.AuditEvent
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.CoreContext
-import com.nmlite.plugin.PluginDescriptor
-import com.nmlite.plugin.Report
+import com.oecm.plugin.AuditEvent
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CheckItem
+import com.oecm.plugin.CoreContext
+import com.oecm.plugin.PluginDescriptor
+import com.oecm.plugin.Report
 import java.time.Duration
 
 /**
@@ -64,7 +64,7 @@ class InputPowerCheckItem : CheckItem {
      *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
      */
     /**
-     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.nmlite.plugin.CheckItem.ruleKinds]）。
+     * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
      * 检查项 3：本项的**基础判据** `power_by_fiber_presence` 是本插件对 §14.1 的扩展
      * （按布纤登记分集合）；`not_equals` 供 `role_overrides` 用（SR/MON 这类常亮口）。

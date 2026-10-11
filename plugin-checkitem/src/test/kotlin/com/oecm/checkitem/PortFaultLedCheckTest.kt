@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 10（哨兵/MON 灭灯）的判定断言
  *
  * ⚠️ 本组有两块"不能错"的地方，各自都专门钉了一组断言：
@@ -11,11 +11,11 @@
  *     不得互为代理"。故本项**不读** crossLinks——用"交叉 DOWN 但灭灯正常"与
  *     "交叉活跃但属性缺失"两个方向各钉一条。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.LinkState
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.LinkState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test
 
 class PortFaultLedCheckTest {
 
-    private fun bySubject(results: List<com.nmlite.southbound.model.CheckResult>) =
+    private fun bySubject(results: List<com.oecm.southbound.model.CheckResult>) =
         results.associateBy { it.subject }
 
     /** §2 的口数：256 个数字业务口 + 16 个 B 口 = 272。 */

@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 6（TKP1OMC 输出光功率，ST1-4）的判定断言
  *
  * ⚠️ 本组承担一件别的组替代不了的事：**把"方向"钉成一对**。
@@ -7,9 +7,9 @@
  *    若有人把两者的实现或配置抄反，**两份报告会同时全反**：全空的业务口全判 FAIL、
  *    不发光的哨兵口全判 PASS。故这里有一条"同一份快照、两项结论相反"的对照断言。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckStatus
+import com.oecm.southbound.model.CheckStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test
 
 class SourceOutputPowerCheckTest {
 
-    private fun bySubject(results: List<com.nmlite.southbound.model.CheckResult>) =
+    private fun bySubject(results: List<com.oecm.southbound.model.CheckResult>) =
         results.associateBy { it.subject }
 
     /** ST1-4 加若干范围外的口（业务口 / 监控口），用于钉"范围"。 */

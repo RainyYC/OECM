@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 4 / 6（输出光功率，方向相反的一对）的夹具
  *
  * ⚠️ 这两个检查项读**同一个叶**（optical-port/state/output-power），判据方向却相反：
@@ -7,17 +7,17 @@
  *    故夹具刻意只提供"叶值"一种事实，把方向差异完全留给配置与判定——
  *    这样"两份报告同时全反"这类缺陷才会在断言里现形。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.CrossLink
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.model.MissingPathKey
-import com.nmlite.southbound.model.OpticalPort
-import com.nmlite.southbound.model.OpticalPower
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.CrossLink
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.MissingPathKey
+import com.oecm.southbound.model.OpticalPort
+import com.oecm.southbound.model.OpticalPower
 import java.time.Instant
 
 /** 一个端口在快照里关于 output-power 的形态（三种真实设备事实）。 */

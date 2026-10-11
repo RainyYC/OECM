@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 11（TKP1OMC 光口使用）的判定断言
  *
  * ⚠️ 本组要钉四件容易被"看起来合理"的写法搞砸的事：
@@ -11,10 +11,10 @@
  *     （`rule.when_unused: fail`）必须由配置显式选择、缺省路径不经过它；
  *  ④ **空 topologies 表**在两种口径下都要给出**明确结论**，而不是崩或消失。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.LinkState
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.LinkState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -25,10 +25,10 @@ import org.junit.jupiter.api.Test
 
 class PortUsageCheckTest {
 
-    private fun bySubject(results: List<com.nmlite.southbound.model.CheckResult>) =
+    private fun bySubject(results: List<com.oecm.southbound.model.CheckResult>) =
         results.associateBy { it.subject }
 
-    private fun smallSnapshot(links: List<com.nmlite.southbound.model.CrossLink>) =
+    private fun smallSnapshot(links: List<com.oecm.southbound.model.CrossLink>) =
         UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2"), UsageFx.port("PORT-1-1-3")), links)
 
     @Nested

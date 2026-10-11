@@ -1,15 +1,15 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 2（单板工作状态）的夹具：配置构造与运行入口
  *
  * ⚠️ 板卡快照的构造复用 FixturesBoards.kt 的 [BoardFx]（同一份 §1.2 事实表），
  *    本文件只补检查项 2 特有的**判据形态**（`equals` 单值 / `in_whitelist` 白名单，
  *    见 §11.2-B2 的待裁决问题）。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.DeviceSnapshot
 
 /** 检查项 2 的配置构造（判据形态可变：`equals` 单值 / `in_whitelist` 白名单）。 */
 internal object CfgStatus {

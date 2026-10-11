@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 各检查项插件（#1/#2/#4/#5/#6/#10/#11）的接线与生命周期断言（§6.2 / §6.3 / §15）
  *
  * ============================================================================
@@ -18,17 +18,17 @@
  *    两个插件抢同一个 id/能力——全都是**不会报错**的失败形态。
  * ============================================================================
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.plugin.Capability
-import com.nmlite.plugin.CapabilityRequirement
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CoreContext
-import com.nmlite.plugin.ManagedSession
-import com.nmlite.plugin.Plugin
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.CheckStatus
+import com.oecm.plugin.Capability
+import com.oecm.plugin.CapabilityRequirement
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CoreContext
+import com.oecm.plugin.ManagedSession
+import com.oecm.plugin.Plugin
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.CheckStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -119,7 +119,7 @@ class CheckItemPluginWiringTest {
         @DisplayName("★ 每个插件 jar 的清单与代码描述符一致（加载器按清单规划、运行期按实例校验）")
         fun `manifest agrees with the code descriptor`() {
             extras.forEach { e ->
-                val props = loadProperties(File("src/plugin-jars/${e.slug}/META-INF/nmlite-plugin.properties"))
+                val props = loadProperties(File("src/plugin-jars/${e.slug}/META-INF/oecm-plugin.properties"))
                 val d = e.spec.descriptor
 
                 assertEquals(d.id, props.getProperty("id"), "[${e.slug}] 清单 id 与代码不一致")
@@ -141,7 +141,7 @@ class CheckItemPluginWiringTest {
         @DisplayName("★ 每个插件 jar 的 SPI 声明恰好一行，且就是该实现类（写错则热插拔静默失效）")
         fun `service file declares exactly the implementation class`() {
             extras.forEach { e ->
-                val text = File("src/plugin-jars/${e.slug}/META-INF/services/com.nmlite.plugin.Plugin").readText()
+                val text = File("src/plugin-jars/${e.slug}/META-INF/services/com.oecm.plugin.Plugin").readText()
                 val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
                 assertEquals(
                     listOf(e.implClass.name), lines,
@@ -153,7 +153,7 @@ class CheckItemPluginWiringTest {
         @Test
         @DisplayName("★ 主 jar 的 SPI 声明仍只有一行（一个 jar 一个插件：加载器明确拒绝多实现）")
         fun `main jar still declares a single plugin`() {
-            val text = classpathText("META-INF/services/com.nmlite.plugin.Plugin")
+            val text = classpathText("META-INF/services/com.oecm.plugin.Plugin")
             val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
             assertEquals(
                 listOf(InputPowerCheckItem::class.java.name), lines,
@@ -165,7 +165,7 @@ class CheckItemPluginWiringTest {
         @Test
         @DisplayName("主 jar 的清单未被改动（仍是检查项 3）")
         fun `main manifest untouched`() {
-            val props = loadProperties(File("src/main/resources/META-INF/nmlite-plugin.properties"))
+            val props = loadProperties(File("src/main/resources/META-INF/oecm-plugin.properties"))
             assertEquals("plugin-checkitem", props.getProperty("id"))
             assertEquals("check-item.input-power@1.0.0", props.getProperty("provides"))
         }
@@ -315,7 +315,7 @@ class CheckItemPluginWiringTest {
                 Rpc::class.java.name,
                 Reply::class.java.name,
                 ManagedSession::class.java.name,
-                "com.nmlite.plugin.DeviceDriver",
+                "com.oecm.plugin.DeviceDriver",
             )
             extras.forEach { e ->
                 val classes = listOf(

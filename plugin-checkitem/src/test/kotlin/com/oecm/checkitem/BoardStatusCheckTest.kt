@@ -1,5 +1,5 @@
 /*
- * NMLite — plugin-checkitem (test)
+ * OECM — plugin-checkitem (test)
  * 检查项 2（单板工作状态）的判定断言
  *
  * ⚠️ 本组要钉住的核心是 §11.2-B2 的处理方式：**比较方式由配置裁决**
@@ -7,11 +7,11 @@
  *    故最关键的断言是：同一份快照，只改配置里的比较方式 → 结论相反。
  *    那正是"判 = ACTIVE 还是 ∈ 白名单"这个待验问题在代码里的形态。
  */
-package com.nmlite.checkitem
+package com.oecm.checkitem
 
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.OperStatus
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.OperStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test
 
 class BoardStatusCheckTest {
 
-    private fun bySubject(results: List<com.nmlite.southbound.model.CheckResult>) =
+    private fun bySubject(results: List<com.oecm.southbound.model.CheckResult>) =
         results.associateBy { it.subject }
 
     /** 一块处于 STANDBY 的板（B2 未闭环前的"合法但未见过的值"）。 */
