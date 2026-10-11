@@ -265,14 +265,57 @@ function CheckItem(props) {
   for (const r of entry.results) counts[r.status] = (counts[r.status] ?? 0) + 1;
   const order = Object.keys(counts).sort();
 
-  // ★ 含 FAIL 的项要**一眼可见**：红点 + 红标签（不靠读者去数 `FAIL=1` 那几个字符）。
-  // ⚠️ 反过来：**没有 FAIL 的项一律中性灰，不给"通过"的绿点** ——
-  //    那会是前端替后端下结论（纪律③）：一项可能只有 OBSERVED/SKIPPED 而没有任何 PASS。
+  /**
+   * 标题行的状态点：**按后端报的计数取色**（不是"有没有 FAIL"）。
+   *
+   * ⚠️ 这里曾经写错过一版（t41）：写成"没有 FAIL 就一律中性灰"，
+   *    结果 `PASS=276 SKIPPED_ROLE=8` 的项与 `OBSERVED=284` 的项**长得一模一样** ——
+   *    那不是"不替后端下结论"，而是**把后端报出来的 276 条 PASS 抹掉了**（用户当场发现）。
+   *    ⇒ 判据只能是"**后端到底报了什么**"：
+   *      · `FAIL > 0`             ⇒ error（红）—— **优先级最高**（既 PASS 又 FAIL 的项是红的）
+   *      · 无 FAIL 且 `PASS > 0`  ⇒ **done**（绿）—— 后端确实报了通过结论，就该显示为通过
+   *         ⚠️⚠️ 原语 `StateDot` 的词表是 `done | warning | ongoing | error | idle`，
+   *        **没有 `success`**（`success` 是 `Tag` 的 tone 词表，两者不是一套）。
+   *        第一版写的就是 `success` ⇒ CSS 里没有那条规则 ⇒ 点退回继承色（灰），
+   *        而 `data-state` 属性看上去"对"，只看属性会以为通过了 —— 必须**量实际颜色**。
+   *      · 无 FAIL 且 `PASS == 0` ⇒ idle（中性灰）—— ★ 这一条是对的、要保留：
+   *        一项可能**只有 OBSERVED/SKIPPED/DATA_MISSING 而没有任何 PASS**
+   *        （real-field 的检查项 11：`OBSERVED=284`），那种项给绿才是替后端下结论（纪律③）。
+   *    ⇒ 守门用例就是检查项 11：它**必须仍然是灰的**。
+   */
   const failCount = counts.FAIL ?? 0;
-  const icon = jsx(
-    primitives.StateDot,
-    { key: "dot", state: failCount > 0 ? "error" : "idle", "aria-hidden": "true" },
-  );
+  const passCount = counts.PASS ?? 0;
+  // ⚠️ 取值必须是 **StateDot 的词表**（done/error/idle）—— 写 `success` 会静默退回继承色（灰）。
+  const dotState = failCount > 0 ? "error" : passCount > 0 ? "done" : "idle";
+
+  /**
+   * ⚠️ 色彩不该是**唯一**的信息载体（色盲可达性）：给点一句文字说明，
+   *    同时放 `role="img"` + `aria-label`（读屏）与 `title`（悬停）。
+   *    说明文字**只说后端报了什么**，不追加前端判断。
+   *    ⚠️ `StateDot` 的 props 是白名单、**不透传** `title`/`aria-label`，所以包一层。
+   */
+  const dotLabel =
+    dotState === "error"
+      ? "存在 FAIL 结论（" + String(failCount) + " 条）"
+      : dotState === "done"
+        ? "有 PASS 结论（" + String(passCount) + " 条）"
+        : "无 PASS 也无 FAIL：只有观测值或跳过（OBSERVED=" + String(counts.OBSERVED ?? 0) +
+          " · SKIPPED=" + String((counts.SKIPPED_ROLE ?? 0) + (counts.SKIPPED_IDLE_CROSS ?? 0)) +
+          " · DATA_MISSING=" + String(counts.DATA_MISSING ?? 0) + "）";
+
+  const icon = jsxs("span", {
+    key: "dot",
+    "data-nmlite-spike": "check-dot",
+    "data-dot-state": dotState,
+    role: "img",
+    "aria-label": dotLabel,
+    title: dotLabel,
+    style: { display: "inline-flex", alignItems: "center" },
+    // ⚠️⚠️ 子节点必须写在 `props.children` 里：`jsx(type, props, key)` 的**第三个参数是 key**，
+    //    不是 children。第一版就是把它当 children 传了 ⇒ 外层 span 渲染出来了、
+    //    属性与 aria 都在，**但点本身根本没画出来**（而且 DOM 断言只看属性时会"通过"）。
+    children: jsx(primitives.StateDot, { key: "d", state: dotState, "aria-hidden": "true" }),
+  });
 
   // 标题行（折叠/展开**都**显示 —— keepContentWhenOpen 的效果，见原语实现）
   const headerContent = jsxs("span", {
