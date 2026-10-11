@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device / 响应脚本
+ * OECM — mock-device / 响应脚本
  * 把 `MockDeviceConfig.responses` 的 key 解释成**匹配规则**，value 解释成**回复**。
  *
  * 为什么需要脚本化响应（而不是只实现协议）：
@@ -31,7 +31,7 @@
  *    规则匹配里的 `contains`/裸 key 是**用户显式要求**的文本匹配（那是匹配语言），
  *    而"这段内容是什么形态"是协议判断，混淆两者会静默走错分支。
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 internal class ResponseRules(private val responses: Map<String, String>) {
 

@@ -1,12 +1,12 @@
 /*
- * NMLite — mock-device / 独立程序入口
+ * OECM — mock-device / 独立程序入口
  *
  * ============================================================================
  * 【这个入口为谁而存在】
  *
  * 用户在外网调 UI 效果时需要一台"能被当成真设备接上去"的东西：不经过 `--mock`
  * （那条路绕过对端身份校验，证明不了"档案 → 准入 → 信任锚 → 取数 → 报告"的完整链路），
- * 而是一个**独立进程**，在别的终端里跑着，NMLite 用设备档案去连它。
+ * 而是一个**独立进程**，在别的终端里跑着，OECM 用设备档案去连它。
  *
  * 故这里不做任何"聪明事"：
  *   · 参数就那么几个（端口/场景/凭据/主机密钥），打印的信息是运维真正要抄的两行：
@@ -15,10 +15,10 @@
  *   · 口令**真的校验**（错凭据会被拒绝，与真机一致），不是"来者不拒"。
  *
  * ⚠️ 只绑回环（127.0.0.1）：假设备**不该**被外部网络访问到。要给别人用，
- *    请让对方连你自己机器上的 NMLite，而不是把假设备暴露出去。
+ *    请让对方连你自己机器上的 OECM，而不是把假设备暴露出去。
  * ============================================================================
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -95,7 +95,7 @@ fun main(args: Array<String>) {
 /** 启动横幅：运维要抄的两行在最上面，其余是"这是什么、怎么接"的说明。 */
 private fun printBanner(handle: MockDeviceHandle, scenario: MockScenario) {
     println("=".repeat(78))
-    println("NMLite 假设备（mock-device）—— 它不是真机：数据是脚本化的，只在回环上监听")
+    println("OECM 假设备（mock-device）—— 它不是真机：数据是脚本化的，只在回环上监听")
     println("=".repeat(78))
     println("场景      : ${scenario.name} —— ${scenario.headline}")
     println("数据来源  : ${scenario.provenance}")
@@ -115,10 +115,10 @@ private fun printBanner(handle: MockDeviceHandle, scenario: MockScenario) {
     println("known_hosts 一行（可直接追加）:")
     println("  ${handle.hostKeyKnownHostsLine}")
     println()
-    println("NMLite 侧（**不加 --mock**）：")
+    println("OECM 侧（**不加 --mock**）：")
     println("  devices.MOCK1.host=${handle.host}")
     println("  devices.MOCK1.port=${handle.port}")
-    println("  devices.MOCK1.credential.env=MOCK1     # 再给 NMLITE_DEVICE_MOCK1_USERNAME/PASSWORD")
+    println("  devices.MOCK1.credential.env=MOCK1     # 再给 OECM_DEVICE_MOCK1_USERNAME/PASSWORD")
     println("  devices.MOCK1.hostKey.fingerprints=${handle.hostKeyFingerprint}")
     println("（完整示例见 mock-device/README.md；指纹与 known_hosts 二选一即可）")
     println("=".repeat(78))
@@ -187,7 +187,7 @@ mock-device —— 模拟 NETCONF 设备（把外网开发/UI 调效果当真机
   --scenario <name>       数据场景（默认 ${MockScenarios.DEFAULT}；--list-scenarios 看全部）
   --username <u>          登录用户名（默认 ${MockScenarios.DEFAULT_USERNAME}）
   --password <p>          登录口令（默认 ${MockScenarios.DEFAULT_PASSWORD}）
-  --host-key <path>       主机密钥文件路径（默认 ${'$'}{user.home}/.nmlite/mock-device/hostkey.ser）
+  --host-key <path>       主机密钥文件路径（默认 ${'$'}{user.home}/.oecm/mock-device/hostkey.ser）
                           同一路径**重启后指纹不变** ⇒ 客户端可以配真实信任锚
   --no-persistent-host-key 用临时主机密钥（每次启动都不同；只适合一次性演示）
   --list-scenarios        列出场景及各自演示什么
@@ -196,7 +196,7 @@ mock-device —— 模拟 NETCONF 设备（把外网开发/UI 调效果当真机
 例：
   mock-device --port 8300 --scenario real-field --username mockuser --password mockpass
 
-⚠️ 只绑 127.0.0.1（假设备不该被外部网络访问到）。NMLite 侧请按真机配置档案，
+⚠️ 只绑 127.0.0.1（假设备不该被外部网络访问到）。OECM 侧请按真机配置档案，
    并在 devices.<id>.hostKey.fingerprints 里写上面打印的指纹（**不要**用 --mock）。
 """.trimIndent()
     }

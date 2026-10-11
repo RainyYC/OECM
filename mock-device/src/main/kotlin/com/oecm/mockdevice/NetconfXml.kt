@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device / XML 辅助
+ * OECM — mock-device / XML 辅助
  * mock 内部的 DOM 读写工具：解析、序列化、子元素遍历、message-id 改写。
  *
  * 为什么用 JDK 原生 DOM 而不是引第三方库：
@@ -10,7 +10,7 @@
  *    客户端发来的 XML 若不合法，真实设备会回 `malformed-message`，
  *    mock 必须同样回，否则客户端永远不会发现自己的报文坏了。
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.w3c.dom.Document
 import org.w3c.dom.Element
@@ -74,7 +74,7 @@ internal object NetconfXml {
     fun parseFragment(xml: String): List<Element> {
         val stripped = xml.trim().replace(Regex("^<\\?xml[^>]*\\?>\\s*"), "")
         if (stripped.isBlank()) return emptyList()
-        val wrapped = "<nmlite-fragment>$stripped</nmlite-fragment>"
+        val wrapped = "<oecm-fragment>$stripped</oecm-fragment>"
         val doc = parse(wrapped)
         return childElements(doc.documentElement)
     }

@@ -1,4 +1,4 @@
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -40,7 +40,7 @@ class MockDeviceProtocolTest {
     }
 
     private val data = """
-        <components xmlns="http://example.com/nmlite">
+        <components xmlns="http://example.com/oecm">
           <component><name>PORT-1-1-1</name><power>-60.0</power></component>
           <component><name>PORT-1-1-2</name><power>-61.0</power></component>
         </components>

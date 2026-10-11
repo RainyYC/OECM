@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device / NETCONF 协议侧状态机
+ * OECM — mock-device / NETCONF 协议侧状态机
  *
  * 本文件**不碰 socket**：输入一段 RPC 原文，输出一段回复原文。这样做的理由：
  *   - 协议侧行为（hello 协商 / message-id / 子树过滤 / candidate+confirmed-commit）
@@ -15,7 +15,7 @@
  *      报 `The request requires a resource that already is in use`；
  *   ④ `discard-changes` 未被通告 → 直接拒，不给"顺手支持一下"的假象。
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.w3c.dom.Document
 import org.w3c.dom.Element

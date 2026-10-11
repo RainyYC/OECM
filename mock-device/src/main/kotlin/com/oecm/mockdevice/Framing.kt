@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device / framing
+ * OECM — mock-device / framing
  * RFC 6242 §4 的两种 framing 的**纯函数**编解码。
  *
  * 为什么单独一个文件、且不碰任何 IO：
@@ -24,7 +24,7 @@
  * 报文的 framing 由协商决定，所以两种解码器都要有，且解码器必须支持
  * "一次只喂半个块头"（TCP 不保证消息边界）。
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream

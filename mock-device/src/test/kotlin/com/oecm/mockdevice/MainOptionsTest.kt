@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device (test)
+ * OECM — mock-device (test)
  * 命令行参数：这是**用户唯一直接接触的界面**，改错了没人会收到编译错误
  *
  * ============================================================================
@@ -14,7 +14,7 @@
  *   ④ 缺省值就是文档里写的那些（端口 830、场景 healthy、凭据 mockuser/mockpass）。
  * ============================================================================
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

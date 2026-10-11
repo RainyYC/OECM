@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device / MINA SSHD 服务端
+ * OECM — mock-device / MINA SSHD 服务端
  *
  * 这一层只做三件事，别的都不做：
  *   ① 起一个**真的** SSH 服务（SshServer），注册 `netconf` **subsystem**
@@ -13,7 +13,7 @@
  *    framing、message-id 全都不经过真实字节流，"客户端发出的字节"也就无从断言。
  *    这两条工作线（传输层测试、app 演示）要的恰恰是真实对端。
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.apache.sshd.server.Environment
 import org.apache.sshd.server.ExitCallback

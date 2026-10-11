@@ -1,4 +1,4 @@
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.channel.ChannelSubsystem
@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
 class MockDeviceServerTest {
 
     private val data = """
-        <components xmlns="http://example.com/nmlite">
+        <components xmlns="http://example.com/oecm">
           <component><name>PORT-1-1-1</name><power>-60.0</power></component>
           <component><name>PORT-1-1-2</name><power>-61.0</power></component>
         </components>

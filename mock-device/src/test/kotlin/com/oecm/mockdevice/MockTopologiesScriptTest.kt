@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device (test)
+ * OECM — mock-device (test)
  * 第 4 个数据源 topologies 的脚本能力（响应脚本 + 数据存储两条路径）
  *
  * ============================================================================
@@ -17,7 +17,7 @@
  *      包括现场形态「字段存在但全零/空」。
  * ============================================================================
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

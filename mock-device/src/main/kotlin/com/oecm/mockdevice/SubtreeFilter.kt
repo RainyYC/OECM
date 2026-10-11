@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device / subtree filter
+ * OECM — mock-device / subtree filter
  * RFC 6241 §6.4.1 的子集过滤（subtree filtering），按**真实设备的能力边界**裁剪：
  *   - 支持：按节点名逐层选中（containment node），返回被选中的子树；
  *   - 支持：叶子按名选中（content match node 的**值被忽略**）；
@@ -15,7 +15,7 @@
  * ⚠️ 同样地，"filter 里出现 `nc:select`" 是真机上不被支持的能力，
  *    本文件提供 [usesSelectionNode] 供协议层拒绝，而不是悄悄按子树处理。
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.w3c.dom.Document
 import org.w3c.dom.Element

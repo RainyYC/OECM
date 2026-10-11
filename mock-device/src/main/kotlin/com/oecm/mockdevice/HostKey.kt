@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device / 主机密钥
+ * OECM — mock-device / 主机密钥
  *
  * ============================================================================
  * 【为什么主机密钥必须持久化 —— 这是"等价于真机"的第一道坎】
@@ -19,10 +19,10 @@
  *
  * ⚠️ 密钥文件是**本机开发资产**，不是凭据：它是服务端自己的密钥材料，
  *    权限按文件系统默认（不特意 chmod）。但它**不该进版本库**——
- *    独立程序的默认路径在 `~/.nmlite/mock-device/` 下（用户目录，天然在仓库外）。
+ *    独立程序的默认路径在 `~/.oecm/mock-device/` 下（用户目录，天然在仓库外）。
  * ============================================================================
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.apache.sshd.common.config.keys.KeyUtils
 import org.apache.sshd.common.config.keys.PublicKeyEntry
@@ -45,10 +45,10 @@ object HostKey {
     /** 独立程序的默认密钥文件（用户目录下，仓库外）。 */
     const val DEFAULT_FILE_NAME: String = "hostkey.ser"
 
-    /** 默认路径：`~/.nmlite/mock-device/hostkey.ser`。 */
+    /** 默认路径：`~/.oecm/mock-device/hostkey.ser`。 */
     fun defaultPath(): Path = Path.of(
         System.getProperty("user.home") ?: ".",
-        ".nmlite",
+        ".oecm",
         "mock-device",
         DEFAULT_FILE_NAME,
     )

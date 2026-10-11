@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device
+ * OECM — mock-device
  * 模拟 NETCONF 设备的对端（开发/测试用）
  *
  * 签名已冻结：southbound 的传输测试与 app 的演示模式立刻能引用它。
@@ -12,7 +12,7 @@
  *   - MockDeviceProtocol.kt  协议侧状态机（hello / get / edit-config / confirmed-commit）
  *   - MinaMockDevice.kt      MINA SSHD 服务端 + `netconf` subsystem
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 /** mock 设备的行为配置。 */
 data class MockDeviceConfig(

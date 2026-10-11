@@ -1,4 +1,4 @@
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals

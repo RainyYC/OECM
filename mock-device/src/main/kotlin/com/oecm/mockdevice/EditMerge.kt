@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device / edit-config 合并语义
+ * OECM — mock-device / edit-config 合并语义
  * RFC 6241 §7.2 的编辑操作子集：merge / replace / create / delete / remove。
  *
  * 为什么 mock 需要真的实现合并，而不是回个 `<ok/>` 了事：
@@ -13,7 +13,7 @@
  * ⚠️ 边界要说清：mock 不校验 YANG 模型（不检查叶子是否存在、类型是否合法）。
  *    它验证的是**协议侧行为**（谁的报文长什么样、设备怎么答），不是数据模型。
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.w3c.dom.Element
 

@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device (test)
+ * OECM — mock-device (test)
  * 主机密钥：**持久化**、指纹、known_hosts 行
  *
  * ============================================================================
@@ -17,7 +17,7 @@
  *      独立程序默认落盘，测试/一次性演示才用临时密钥。
  * ============================================================================
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -32,7 +32,7 @@ import java.nio.file.Path
 class HostKeyTest {
 
     private fun tempKeyPath(): Path =
-        Files.createTempDirectory("nmlite-hostkey-").resolve("nested").resolve("hostkey.ser")
+        Files.createTempDirectory("oecm-hostkey-").resolve("nested").resolve("hostkey.ser")
 
     @Test
     @DisplayName("★ 同一路径两次加载 ⇒ 同一把密钥（重启之间指纹不变，客户端才能配信任锚）")
@@ -50,7 +50,7 @@ class HostKeyTest {
     }
 
     @Test
-    @DisplayName("★ 密钥文件的父目录不存在时也能落盘（默认路径在 ~/.nmlite/mock-device/ 下）")
+    @DisplayName("★ 密钥文件的父目录不存在时也能落盘（默认路径在 ~/.oecm/mock-device/ 下）")
     fun `creates parent directories`() {
         val path = tempKeyPath()
         assertFalse(Files.exists(path.parent), "前置条件：父目录还不存在")
@@ -97,7 +97,7 @@ class HostKeyTest {
     fun `default path is outside the repo`() {
         val p = HostKey.defaultPath()
         assertEquals(HostKey.DEFAULT_FILE_NAME, p.fileName.toString())
-        assertTrue(p.toString().contains(".nmlite"), "实际=$p")
+        assertTrue(p.toString().contains(".oecm"), "实际=$p")
         assertTrue(
             p.parent.toString().contains("mock-device"),
             "默认路径要能一眼看出属于哪个工具：$p",

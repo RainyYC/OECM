@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device (test)
+ * OECM — mock-device (test)
  * 场景：数据**如实**（尤其 `real-field` 的集合关系）
  *
  * ============================================================================
@@ -18,7 +18,7 @@
  *   · 296 = 284 口 + 12 组件（§1.4 的总数）。
  * ============================================================================
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

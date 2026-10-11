@@ -1,5 +1,5 @@
 /*
- * NMLite — mock-device (test)
+ * OECM — mock-device (test)
  * ★ 独立程序形态：**从客户端看，除了"在回环上、数据是脚本化的"，与真机不应可区分**
  *
  * ============================================================================
@@ -17,7 +17,7 @@
  * ⚠️ 本组不测"argv 解析"与"启动横幅文案"（那是 [MainOptions] 的事，另有用例钉关键项）。
  * ============================================================================
  */
-package com.nmlite.mockdevice
+package com.oecm.mockdevice
 
 import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.session.ClientSession
@@ -49,7 +49,7 @@ class StandaloneDeviceEquivalenceTest {
     }
 
     private fun tempKeyPath(): java.nio.file.Path =
-        Files.createTempDirectory("nmlite-standalone-").resolve("hostkey.ser")
+        Files.createTempDirectory("oecm-standalone-").resolve("hostkey.ser")
 
     /** 独立程序形态的设备（落盘主机密钥 + 真客户端会验的指纹）。 */
     private fun standaloneDevice(
