@@ -1,0 +1,6 @@
+cordis.yml
+# DSH 每次启动都会重写 cordis.yml（它由 patch 层合成）⇒ 不要提交、不要设只读
+
+node_modules/
+pnpm-lock.yaml
+cordis.patch.local.yml

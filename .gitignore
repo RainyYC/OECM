@@ -63,3 +63,9 @@ msg.txt
 # 变异/探针临时产物（成员应在自己的 worktree 里做；这里是主工作区的兜底）
 mut-*/
 build-logs-*.log
+
+# t38 封闭验收：临时 DSH_HOME / profile / 假模型日志 / 截图 —— 绝不进版本控制
+# （.probe-run 里还有 NMLite 的真令牌文件）
+.probe-*/
+.probe-*
+.dsh-home/
