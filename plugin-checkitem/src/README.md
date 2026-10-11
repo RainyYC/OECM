@@ -154,6 +154,28 @@ checks:
 - `where` 里出现 `board_model` / `component_type` 等本项不认识的筛选键 → 拒绝：
   静默忽略筛选键会让检查范围超出运维的意图，而报告里看不出来。
 
+## 展示文本是**纯文本**（detail / expected / actual 不得含 markdown 记号）
+
+八个检查项写的 `detail` 就是运维在 CLI、面板与第三方 JSON 里读到的那句话。
+契约（engine 的 `DisplayText` 文件头写了完整理由）：**它是纯文本，不得含 `**` / 反引号 /
+`[文字](链接)` 这类 markdown 记号**。
+
+为什么不定成"detail 是 markdown"：同一份文本有三个消费端（CLI / JSON / GUI），
+要求每一个都自带渲染器是**把成本推给三个地方**；而终端里记号不是强调、是噪音
+（本项目实际出现过面字面的 `**`）。
+
+**要强调怎么办 —— 靠结构，不靠记号**：
+   · 结论强度 ⇒ **状态**（PASS / FAIL / OBSERVED / SKIPPED_* / DATA_MISSING）；
+   · "该谁处理" ⇒ `notRun.reason.owner` 字段；
+   · "缺什么数据" ⇒ `expected` / `actual` 字段；
+   · 段首 `⚠️` 与中文引号「」是纯字符，可以继续用。
+
+**守卫**：`PlainText.assertPlain(...)` 挂在每个用例的公共出口上（`runItem` / `Fx.runCheck` /
+`runPortUsage` 的收尾）⇒ 200+ 个既有用例同时守着这条契约；另有
+`DisplayTextContractTest` 专门扫**配置校验消息**（它们不走"结果"那条路，但同样打在终端上）。
+守卫**刻意不误报**领域记号：`SKIPPED_*` / `PORT-*` / `#8` / 列表项 `- ` / 标识符里的 `_`
+都不是记号（误报会让人去改不是记号的东西）。
+
 ## 插件声明（`configKeys` / `ruleKinds`）—— 核心不得硬编码只属于插件域的名字表
 
 两份声明都是**插件与宿主之间的契约**（宿主据此校验 §14 配置），

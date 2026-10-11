@@ -167,6 +167,10 @@ internal fun runItem(
         } finally {
             assertDeclaresEveryAccessedKey(item, view)
         }
+    }.also { results ->
+        // ⚠️ 第二份契约守卫（与 configKeys 那条同址）：展示文本必须是**纯文本**。
+        //    挂在这里 ⇒ 每个既有用例都成为它的守卫，不需要为每个检查项另写配置。
+        PlainText.assertPlain(results, "检查项 ${item.id}（${'$'}{item.descriptor.id}）")
     }
 }
 

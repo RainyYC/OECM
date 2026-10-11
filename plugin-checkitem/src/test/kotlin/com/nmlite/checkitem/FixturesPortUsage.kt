@@ -99,4 +99,5 @@ internal object CfgUsage {
 }
 
 internal fun runPortUsage(snapshot: DeviceSnapshot, config: Map<String, Any?>): List<CheckResult> =
+    // 展示文本契约的守卫由 runItem 统一挂（见 FixturesBoards.kt）
     runItem(PortUsageCheckItem(), snapshot, config)
