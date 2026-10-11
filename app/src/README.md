@@ -242,11 +242,12 @@ ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = declaredKeys, declar
 的正确语义是**布纤登记成员**；以 links 判会让极性选择的爆炸半径失真 126 倍。
 观测值里同时给出"布纤登记 × 交叉"两个独立事实（如 `PATCHED_NOT_CROSSED` = 已布纤但无交叉）。
 ⚠️ 检查项 11 的口径（曾作为 **DOC-EXCHANGE R15** 上报）**已裁决**：
-§2-11 只说"在任一 link 的 src 或 dst 中即视为已使用"，未说"不在任何 link 中"判什么；
-裁决结果是维护侧建议、用户确认的口径 —— **缺省仅报告 USED / UNUSED 的观测值，不据此判故障**。
-故示例配置里**不写**任何附加键（`rule: { kind: present_in_any_link }`），
-每个口产出一条 `OBSERVED`（`actual = USED | UNUSED`）。要试"在册光口都应被交叉使用"的
-严格口径，加一行 `when_unused: fail` 即可（未使用 ⇒ FAIL）；旧的 `skip` 取值已删除。
+§2-11 只说"在任一 link 的 src 或 dst 中即视为已使用"，未说"不在任何 link 中"判什么。
+用户裁决 = **只检查已在用的口**（在 `topologies` **或** `links` 中）；真·空口逐条 `SKIPPED_ROLE`
+（**可见**：计数行会显示有多少口没被检查）。在范围内的口**缺省仅报告观测值**（不据此判故障）。
+故示例配置里**不写** `when_unused`（缺省 `skip`）；另有 `observe`（空口也报观测，旧缺省）与
+`fail`（空口 ⇒ FAIL，严格口径）两个显式取值——**三个取值都保留**：删键会让既有配置在启动期被拒。
+★ 交叉**就是使用**：`UNPATCHED_BUT_CROSSED`（无登记、却有交叉）**在范围内**，不许被"没登记就跳过"误伤。
 
 ### 本轮变异验证（改坏 → 完整 `:app:test` 必须变红 → `git checkout` 还原）
 
@@ -256,7 +257,7 @@ ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = declaredKeys, declar
 | M2 | #6 的 kind 抄成 #4 的 `equals_when_idle` | 2 条 ★方向防线 |
 | M3 | #6 打开 `cross_aware` | 2 条 ★方向防线 |
 | M4 | #5 给 `greater_than_zero` 加 `value_dbm` | 3 条 |
-| M5 | #11 缺 `when_unused` | 2 条 ★极性必填 |
+| M5 | #11 缺 `when_unused` | 2 条 ★（当时该键必填；现已降级为可选，缺省 `skip`） |
 | M6 | #11 极性由 `skip` 改成 `fail` | 1 条（报告里 `when_unused` 可见） |
 | M7 | 判据来源不打印 `metric` | 1 条（#4/#6"同一个叶"的对照消失） |
 | M8 | 样本删掉 255/256 | 1 条（#11 变成"没有任何口在使用"） |
@@ -265,7 +266,8 @@ ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = declaredKeys, declar
 
 ⚠️ 上表是**当时那一轮**的记录：那时检查项 11 的口径还是"`when_unused` 必填
 （缺了就拒绝运行）"。该口径已被裁决取代（见上文"观测值在报告里怎么读"与 DOC-EXCHANGE R15）：
-**缺省仅报告观测值**，`when_unused` 降级为可选的严格模式。保留这张表是因为
+**缺省仅报告观测值**，`when_unused` 降级为可选；再往后（t44）用户裁决了**范围**：
+**只检查已在用的口**（缺省 `when_unused: skip`）。保留这张表是因为
 "旧口径下这些变异确实被抓住了"这件事仍是证据；但不要照着它去写配置。
 
 结论：10 个变异全部被捕获，没有一个逃逸。驱动器是临时脚本（跑完即删），

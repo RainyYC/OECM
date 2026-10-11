@@ -102,7 +102,7 @@ data class ParsedChecksConfig(
     val ok: Boolean get() = errors.isEmpty() && config != null
 
     fun describe(): String = buildString {
-        append(if (ok) "§14 判据配置：通过" else "§14 判据配置：**拒绝**")
+        append(if (ok) "§14 判据配置：通过" else "§14 判据配置：拒绝")
         if (errors.isNotEmpty()) {
             appendLine()
             append("错误 ${errors.size} 条：")
@@ -121,7 +121,7 @@ data class ParsedChecksConfig(
         }
         if (warnings.isNotEmpty()) {
             appendLine()
-            append("警告 ${warnings.size} 条（不拦路，均为**真正未知**的键）：")
+            append("警告 ${warnings.size} 条（不拦路，均为真正未知的键）：")
             warnings.forEach { appendLine().append("  · $it") }
         }
     }.trimEnd()

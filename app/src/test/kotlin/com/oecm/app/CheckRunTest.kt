@@ -218,17 +218,18 @@ class CheckRunTest {
         // #6 / #5：ST1-4 四个口都应有结论
         assertTrue(block("6").contains("PASS=4"), "#6 应判 ST1-4 四个口（输出光功率 != -60.0）：${block("6")}")
         assertTrue(block("5").contains("PASS=4"), "#5 应判 ST1-4 四个口（激光器电流 > 0）：${block("5")}")
-        // #11：**全部是观测值**（缺省口径），且观测值给出"布纤登记 × 交叉"两个独立事实。
-        // ⚠️ 期望值按插件侧语义推导（本样本：components 里 11 个 PORT-* + topologies 里多一个
-        //    悬空的 PORT-9-9-9 = 12 个口）。这几条断言在 host 支持新 rule.kind 之前
-        //    无法端到端观察到（见 checks-sample.yaml 顶部的"已知阻塞"）。
+        // #11 ★★ 范围口径（用户裁决）：**只检查已在用的口**（在 topologies 或 links 中）。
+        // ⚠️ 期望值按插件侧语义推导：本样本 components 里 11 个 PORT-* + topologies 里多一个
+        //    悬空的 PORT-9-9-9 = **12 个候选口**（候选集不变、逐条都看得见）；
+        //    其中"在用"的是 topologies 5 口（1/2/255/256/9-9-9）+ 只在 links 里的 SR1
+        //    = **6 条观测**，其余 **6 条**逐条 SKIPPED_ROLE（真·空口，可见、不消失）。
         assertTrue(
-            block("11").contains("OBSERVED=12"),
-            "#11 缺省应把每个候选口都记为观测值（11 个组件口 + 1 个悬空登记）：${block("11")}",
+            block("11").contains("OBSERVED=6") && block("11").contains("SKIPPED_ROLE=6"),
+            "#11 缺省应只检查已在用的口（本样本 6 在用 / 6 真·空口）：${block("11")}",
         )
         assertTrue(
             !block("11").contains("FAIL="),
-            "#11 缺省不得判故障（R15：未布纤不天然意味着 FAIL）：${block("11")}",
+            "#11 缺省不得判故障（R15：未使用不天然意味着 FAIL）：${block("11")}",
         )
         assertTrue(
             block("11").contains("· OBSERVED PORT-1-1-255：PATCHED_AND_CROSSED"),
@@ -236,11 +237,25 @@ class CheckRunTest {
         )
         assertTrue(
             block("11").contains("· OBSERVED PORT-1-1-1：PATCHED_NOT_CROSSED"),
-            "**已布纤但无交叉**（现场 126 口的形态）必须与「未布纤」分得开：${block("11")}",
+            "已布纤但无交叉（现场 126 口的形态）必须与「未布纤」分得开：${block("11")}",
+        )
+        // ★★★ 本笔的关键：SR1 **没有布纤登记却有交叉** —— 它是"在用"的（交叉就是使用），
+        //      故**绝不许被"没登记就跳过"误伤**：必须在报告里，且写明是矛盾形态。
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-1-1-SR1：UNPATCHED_BUT_CROSSED"),
+            "★ 矛盾形态（无登记、却有交叉）必须留在报告里（它不是被跳过的那种）：${block("11")}",
         )
         assertTrue(
-            block("11").contains("· OBSERVED PORT-1-1-3：UNPATCHED"),
-            "未布纤要如实报出：${block("11")}",
+            block("11").contains("矛盾形态") && block("11").contains("不会被范围收窄跳过"),
+            "要把它当成**异常形态**呈现给运维：${block("11")}",
+        )
+        // 对照：真·空口（无登记、无交叉）确实被跳过，且**计数可见**。
+        // ⚠️ CLI 的明细只逐条列观测行与 FAIL 行（避免被上百行"跳过"刷屏），
+        //    故这里断言的是**计数行**；逐条的跳过明细在 JSON/面板里（`detail` 写明"真·空口/不是角色跳过"），
+        //    由插件侧用例（PortUsageCheckTest）与 API 侧断言钉住。
+        assertTrue(
+            block("11").contains("SKIPPED_ROLE=6"),
+            "真·空口的跳过必须在报告里可见（计数行）：${block("11")}",
         )
         assertTrue(
             block("11").contains("· OBSERVED PORT-9-9-9：PATCHED_NOT_IN_COMPONENTS"),
@@ -377,13 +392,13 @@ class CheckRunTest {
             "观测行不得用通过/失败的符号：\n${obsRows.take(3).joinToString("\n")}",
         )
         assertTrue(
-            obsRows.any { it.contains("PATCHED_") } && obsRows.any { it.contains("UNPATCHED") },
-            "观测值要同时出现「已布纤」与「未布纤」两类：\n${obsRows.take(5).joinToString("\n")}",
+            obsRows.any { it.contains("PATCHED_") } && obsRows.any { it.contains("UNPATCHED_BUT_CROSSED") },
+            "观测值要同时出现「已布纤」与「矛盾形态」两类：\n${obsRows.take(5).joinToString("\n")}",
         )
 
         // ② 计数行里观测值**不**混进 PASS/FAIL
         assertTrue(
-            reportLines.any { it.trimStart().startsWith("状态：") && it.contains("OBSERVED=12") },
+            reportLines.any { it.trimStart().startsWith("状态：") && it.contains("OBSERVED=") },
             "观测值应作为独立计数出现：\n${reportLines.filter { it.contains("状态：") }.joinToString("\n")}",
         )
 

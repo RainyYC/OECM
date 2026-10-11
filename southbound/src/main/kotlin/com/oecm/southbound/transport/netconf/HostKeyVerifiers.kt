@@ -158,7 +158,7 @@ private class PolicyServerKeyVerifier(
                 if (insecureWarned.compareAndSet(false, true)) {
                     warn(
                         "⚠️ 主机密钥校验已关闭（HostKeyPolicy.InsecureAcceptAnyHostKey）：" +
-                            "对端身份**未校验**，中间人可冒充设备并取得凭据。" +
+                            "对端身份未校验，中间人可冒充设备并取得凭据。" +
                             "仅限开发/测试；生产请改用 HostKeyPolicy.KnownHosts / " +
                             "TrustOnFirstUse / Fingerprints。目标=${host}:${port}，对端指纹=$fingerprint",
                     )
@@ -223,7 +223,7 @@ private class PolicyServerKeyVerifier(
         val expected = matching.mapNotNull { HostKeyFingerprint.base64Of(it.keyEntry) }
         if (presentedBase64 != null && expected.any { it == presentedBase64 }) return true
         return reject(
-            "主机密钥与信任库中的记录**不一致**（可能是中间人攻击，也可能是设备重装/换密钥）。" +
+            "主机密钥与信任库中的记录不一致（可能是中间人攻击，也可能是设备重装/换密钥）。" +
                 "若确认是后者，请删除旧条目后重新纳管",
             fingerprint, pasteReady, path,
         )

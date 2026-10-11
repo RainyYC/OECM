@@ -179,7 +179,7 @@ class ChecksConfigValidator {
                     "rule.kind",
                     "rule.kind=$kind 不在 §14.1 词汇表 $validKinds 内，" +
                         "也没有任何检查项声明它（检查项 $id 声明的是 $declaredKinds）（§14.4-2）。" +
-                        "⚠️ 本条防的是**打错的 kind**（如 equal_when_idle）：若这确实是本插件" +
+                        "⚠️ 本条防的是打错的 kind（如 equal_when_idle）：若这确实是本插件" +
                         "要用的新判据，请在插件的 CheckItem.ruleKinds 里声明它。",
                 )
             } else if (kind !in validKinds) {

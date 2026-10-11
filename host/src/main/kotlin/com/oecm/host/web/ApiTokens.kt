@@ -206,7 +206,7 @@ class ApiTokenFile private constructor(
                 val parts = line.split(Regex("\\s+"))
                 if (parts.size != 3) {
                     throw ApiTokenFileException(
-                        "令牌文件 $path 第 ${i + 1} 行格式错：需要 `<令牌> <用户 id> <来源>`，" +
+                        "令牌文件 $path 第 ${i + 1} 行格式错：需要 <令牌> <用户 id> <来源>，" +
                             "实际 ${parts.size} 个字段。⚠️ 行内容不回显（可能含令牌）。",
                     )
                 }
@@ -214,7 +214,7 @@ class ApiTokenFile private constructor(
                 if (token.length < MIN_TOKEN_LENGTH) {
                     throw ApiTokenFileException(
                         "令牌文件 $path 第 ${i + 1} 行的令牌过短（< $MIN_TOKEN_LENGTH 字符）：" +
-                            "短令牌可被爆破，后果是**别人能冒充人**（来源与主体都会失真）。",
+                            "短令牌可被爆破，后果是别人能冒充人（来源与主体都会失真）。",
                     )
                 }
                 val source = CallerSource.fromWire(sourceWire)
@@ -339,7 +339,7 @@ object TokenFilePermissions {
         runCatching { Files.getPosixFilePermissions(path) }.getOrElse { e ->
             log.warn(
                 "无法读取令牌文件的权限位（$path）：${e::class.simpleName}: ${e.message}。" +
-                    "⚠️ 这多半是非 POSIX 平台（如 Windows）或特殊挂载点：**本次不因此拒绝启动**，" +
+                    "⚠️ 这多半是非 POSIX 平台（如 Windows）或特殊挂载点：本次不因此拒绝启动，" +
                     "但请自行确认该文件只有本账号可读 —— 它里面的令牌能冒充'人'调 API。",
             )
             null
@@ -361,7 +361,7 @@ object TokenFilePermissions {
         if (!tooOpen) return
         val mode = PosixFilePermissions.toString(perms)
         throw ApiTokenFileException(
-            "令牌文件权限过宽（$path = $mode）：group/other 可读 ⇒ **拒绝启动**。" +
+            "令牌文件权限过宽（$path = $mode）：group/other 可读 ⇒ 拒绝启动。" +
                 "该文件里的令牌能冒充'人'调 API（审计的来源与主体都会失真），" +
                 "而 §9.2 的立场是'不递刀' —— 静默容忍等于把整条立场放空。" +
                 "修法：chmod 600 ${path.fileName}（只需要 owner 的读/写）。" +

@@ -177,24 +177,30 @@ class StandaloneMockAcceptanceTest {
     }
 
     @Test
-    @DisplayName("★★ 场景→报告：#11 的观测形态（现场 links=0 ⇒ 只有「未交叉」那几档）")
+    @DisplayName("★★ 场景→报告：#11 范围收窄的算术（现场 links=0 ⇒ 126 在用 + 158 跳过 = 284）")
     fun `real field shows usage observations`() {
         val dev = startStandalone(scenario = "real-field")
         val run = serveCheck(writeDeviceConfig(dev.hostKeyFingerprint, dev.port))
 
         val c11 = block(run.out, "11")
-        assertTrue(c11.contains("OBSERVED=284"), "#11 缺省仅报告观测值：$c11")
+        // ★★ 范围口径（用户裁决）：只检查已在用的口。现场 126 口有布纤登记、links=0
+        //    ⇒ **126 条观测 + 158 条跳过 = 284 个候选口**（收窄的算术必须成立，否则有口"消失"了）。
+        assertTrue(c11.contains("OBSERVED=126"), "#11 只检查已在用的口（现场 126 口有登记）：$c11")
+        assertTrue(c11.contains("SKIPPED_ROLE=158"), "其余 158 个真·空口要**可见地**跳过：$c11")
         assertFalse(c11.contains("✗ FAIL"), "#11 缺省不判故障：$c11")
         assertTrue(
             c11.contains("· OBSERVED PORT-1-1-1：PATCHED_NOT_CROSSED"),
-            "**已布纤但无交叉**（现场 126 口的形态）要看得见：$c11",
+            "已布纤但无交叉（现场 126 口的形态）要看得见：$c11",
         )
-        // ⚠️ 报告对逐条观测有**行数上限**（避免一份报告被 284 行事实淹掉），
-        //    而 real-field 的前 126 个口全是"已布纤"⇒ 打印出来的那几行都是 PATCHED_NOT_CROSSED。
-        //    "未布纤"那一档由**换一个场景**（sample，口少、两类都会打印）来钉，别在这里强求。
+        // ⚠️ 现场 links=0 ⇒ UNPATCHED_BUT_CROSSED 在这里**不可能**出现（那一档由 sample 场景钉，
+        //    见下一条用例）：这条断言是"不该出现的东西没出现"的对照。
+        assertFalse(
+            c11.contains("UNPATCHED_BUT_CROSSED"),
+            "现场交叉为 0 ⇒ 不该凭空报出矛盾形态：$c11",
+        )
         assertTrue(
             c11.contains("284 条结论"),
-            "候选集应当覆盖全部 284 个光口（含未布纤的）：$c11",
+            "候选集仍覆盖全部 284 个光口（跳过的也在报告里，只是不逐条列）：$c11",
         )
         assertTrue(run.out.contains("[判据 11] 判据 kind=present_in_topologies"), run.out.takeLast(2000))
     }
@@ -224,20 +230,28 @@ class StandaloneMockAcceptanceTest {
         }
     }
 
-    /** 报告里"未布纤"那一档要看得见（口少的场景才打印得到，见上一条的说明）。 */
+    /** 报告里各种形态都要看得见——尤其"无登记却有交叉"那条矛盾形态（本笔的关键验收）。 */
     @Test
-    @DisplayName("★ 观测形态的完整覆盖：sample 场景里 PATCHED_NOT_CROSSED 与 UNPATCHED 同时出现")
+    @DisplayName("★★★ sample 场景：#11 的五种形态都看得见，含**矛盾形态** UNPATCHED_BUT_CROSSED")
     fun `observation categories are both visible with a small scenario`() {
         val dev = startStandalone(scenario = "sample")
         val run = serveCheck(writeDeviceConfig(dev.hostKeyFingerprint, dev.port))
 
         val c11 = block(run.out, "11")
         assertTrue(c11.contains("：PATCHED_NOT_CROSSED"), "已布纤但无交叉：$c11")
-        assertTrue(c11.contains("：UNPATCHED"), "未布纤：$c11")
         assertTrue(
             c11.contains("：PATCHED_AND_CROSSED"),
             "sample 的 255/256 既已布纤又在活跃交叉里 ⇒ 应报 PATCHED_AND_CROSSED：$c11",
         )
+        // ★★★ 本笔的关键验收：sample 里那条**矛盾形态**（SR1：无布纤登记、却有交叉）
+        //      属于"已在用"⇒ 必须在报告里，且带上"矛盾形态"的字样（它不是被跳过的那种）。
+        assertTrue(
+            c11.contains("· OBSERVED PORT-1-1-SR1：UNPATCHED_BUT_CROSSED"),
+            "★ 无登记却有交叉 = 矛盾形态，绝不许被「没登记就跳过」误伤：$c11",
+        )
+        assertTrue(c11.contains("矛盾形态"), "要把它当成异常呈现：$c11")
+        // 对照：真·空口（无登记、无交叉）是被跳过的，且**计数可见**（不逐条列，避免刷屏）
+        assertTrue(c11.contains("SKIPPED_ROLE="), "跳过要可见（计数行）：$c11")
     }
 
     /** 找一个当前空闲的端口（重启要复用同一个端口，不能用 0）。 */

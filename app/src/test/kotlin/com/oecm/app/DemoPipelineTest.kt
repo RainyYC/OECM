@@ -111,7 +111,10 @@ class DemoPipelineTest {
         assertEquals(22, report.components.size)
         assertEquals(12, report.boardCount, "12 块板卡/其它组件（无 optical-port，含未登记的 FAN-1-98）")
         assertEquals(10, report.portCount, "10 个带 optical-port 的口（业务口×5 + SR1 + ST1..ST4）")
-        assertEquals(1, report.crossLinks.size, "样本里有一条 TWO_WAY 交叉")
+        assertEquals(
+            2, report.crossLinks.size,
+            "样本里有两条 link：255↔256（正常在用）+ SR1→255（★ 刻意造的矛盾形态：无布纤登记却有交叉）",
+        )
         assertEquals(0, report.alarms.size, "样本按 §4.3 的真机形态：当前告警为空")
         assertTrue(
             report.missingPaths.isNotEmpty(),
@@ -178,7 +181,7 @@ class DemoMockDeviceTest {
             transport.use { t ->
                 val report = DemoPipeline.run(DeviceRef(dev.host), t, samples = samples)
                 assertEquals(22, report.components.size, "mock 设备应当返回样本里的 22 个组件\n${report.render()}")
-                assertEquals(1, report.crossLinks.size)
+                assertEquals(2, report.crossLinks.size)
                 assertTrue(dev.receivedRpcs.isNotEmpty(), "客户端确实发出了 RPC（真实字节，可核对形态）")
             }
         }

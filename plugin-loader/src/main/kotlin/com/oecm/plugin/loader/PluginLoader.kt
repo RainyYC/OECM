@@ -859,7 +859,7 @@ class PluginLoader(
         val detail = dependents.joinToString("、") { "${it.pluginId}（依赖 ${it.capability}，状态 ${it.state}）" }
         return "被依赖的插件不允许先于其后继卸载（§6.2）：插件 $targetId 正被以下插件依赖：$detail。" +
             "请先卸载这些依赖方，或接受它们停机；" +
-            "本实现**不提供** force 之类的绕过路径——没有绕过路径，就没有绕过依赖校验的后门。"
+            "本实现不提供 force 之类的绕过路径——没有绕过路径，就没有绕过依赖校验的后门。"
     }
 
     /** 计算某组 requires 中**当前未被满足**的（用于 BLOCKED 的原因文本）。 */

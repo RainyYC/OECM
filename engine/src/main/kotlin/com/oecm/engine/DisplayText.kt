@@ -60,8 +60,24 @@ object DisplayText {
         RegexOption.MULTILINE,
     )
 
-    /** [text] 里出现的记号（空列表 = 干净）。 */
-    fun violations(text: String): List<String> = MARKER_PATTERN.findAll(text).map { it.value }.toList()
+    /**
+     * 脱敏掩码：连续 3 个以上星号（[Redactor] 的 `***`）。
+     *
+     * ⚠️ 它**不是**记号，而是**安全功能**：把口令/令牌在日志里盖住。
+     *    判据必须显式排除它——否则任何"脱敏后的输出"都会被误报成"含记号"，
+     *    而"误报会让人去改**不是记号**的东西"（改掩码就是安全事故）。
+     *    （负向对照见 `DisplayTextTest` / host 的 `DisplayTextContractTest`。）
+     */
+    val MASK_PATTERN: Regex = Regex("""\*{3,}""")
+
+    /** [text] 里出现的记号（空列表 = 干净）。**脱敏掩码不算**。 */
+    fun violations(text: String): List<String> {
+        val masks = MASK_PATTERN.findAll(text).map { it.range }.toList()
+        return MARKER_PATTERN.findAll(text)
+            .filterNot { m -> masks.any { m.range.first >= it.first && m.range.last <= it.last } }
+            .map { it.value }
+            .toList()
+    }
 
     /** [text] 是否干净（不含记号）。 */
     fun isClean(text: String): Boolean = !MARKER_PATTERN.containsMatchIn(text)

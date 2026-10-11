@@ -72,7 +72,7 @@ internal object CfgUsage {
 
     @Suppress("LongParameterList")
     fun check11(
-        whenUnused: String? = null,   // null = 不写该键 = 缺省口径（仅报告观测值）
+        whenUnused: String? = null,   // null = 不写该键 = 缺省口径（只检查已在用的口）
         kind: String = "present_in_topologies",
         scopeRoles: List<String>? = null,
         roleRules: List<Map<String, Any?>>? = null,

@@ -10,6 +10,9 @@ package com.oecm.southbound.model
  * @param checkId "1".."12"，与 §2 编号一致
  * @param subject 组件名 / 端口名
  * @param expected / actual 均以 dBm 表述（若涉功率）
+ * @param detail 给运维看的说明。⚠️ 纯文本：不得含 markdown 记号（`**`/反引号/链接）——
+ *   要强调请用 status 与配置字段。契约见 engine 的 DisplayText（那里写了"为什么"与"要强调怎么办"）。
+ *   ⚠️ 本模型**不依赖** engine（依赖方向是 engine → southbound-model），这句只是文档指向。
  */
 data class CheckResult(
     val checkId: String,

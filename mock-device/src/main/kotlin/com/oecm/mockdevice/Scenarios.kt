@@ -212,14 +212,14 @@ object MockScenarios {
         val element = Regex("(?m)^\\s*<data/>\\s*$")
         val alarmsReply = base.reply(DataRoot.ALARMS).let { reply ->
             val hits = element.findAll(reply).count()
-            require(hits == 1) { "alarms 场景：期望样本里恰好 1 处 <data/> **元素**，实际 $hits 处" }
+            require(hits == 1) { "alarms 场景：期望样本里恰好 1 处 <data/> 元素，实际 $hits 处" }
             element.replace(reply) { "<data>" + ALARM_SAMPLE + "</data>" }
         }
         require(alarmsReply.contains("<alarm>")) { "alarms 场景没能把告警塞进 <data/>（样本形态变了？）" }
         return MockScenario(
             name = "alarms",
             headline = "sample + 1 条告警（给将来的 #7 与 UI 告警面板留东西）",
-            provenance = "⚠️ 那 1 条告警是**构造**的：真机当前告警为空（§4.3 实测 <data/>），" +
+            provenance = "⚠️ 那 1 条告警是构造的：真机当前告警为空（§4.3 实测 <data/>），" +
                 "故它不是实测读数，只为让面板有东西可显示",
             replies = DataRoot.entries.associateWith { root ->
                 if (root == DataRoot.ALARMS) alarmsReply else base.reply(root)
