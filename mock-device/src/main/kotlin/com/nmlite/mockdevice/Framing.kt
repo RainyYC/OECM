@@ -251,7 +251,7 @@ class ChunkedDecoder(
                 }
 
                 State.EXPECT_HASH -> {
-                    if (b != NetconfFraming.HASH) fail("`\\n` 之后必须是 `#`，收到 0x${hex(b)}")
+                    if (b != NetconfFraming.HASH) fail("\\n 之后必须是 #，收到 0x${hex(b)}")
                     state = State.AFTER_HASH
                     i++
                 }
@@ -286,7 +286,7 @@ class ChunkedDecoder(
                             if (chunkSize > maxChunkBytes) {
                                 fail("单块 $chunkSize 字节超过本实现上限 $maxChunkBytes")
                             }
-                            if (chunkSize == 0L) fail("chunk-data 至少 1 字节，`#0` 非法")
+                            if (chunkSize == 0L) fail("chunk-data 至少 1 字节，#0 非法")
                             remaining = chunkSize
                             state = State.CHUNK_DATA
                             i++
@@ -308,7 +308,7 @@ class ChunkedDecoder(
                 }
 
                 State.END_LF -> {
-                    if (b != NetconfFraming.LF) fail("结束标记必须写成 `\\n##\\n`，缺收尾 LF")
+                    if (b != NetconfFraming.LF) fail("结束标记必须写成 \\n##\\n，缺收尾 LF")
                     completed += message.toByteArray()
                     message.reset()
                     // 复位：下一条报文又是从 `\n#` 开始。

@@ -315,7 +315,7 @@ class FileAuditLog(private val path: Path) : AuditLog {
             return TamperReport(
                 anchorPoint.record.seq.toInt(),
                 "尾部锚点落后于审计文件（锚点 seq=$anchorSeq，文件末行 seq=${realLast.record.seq}）。" +
-                    "这是进程在更新锚点前崩溃的良性特征，但**请人工确认**末几条记录是否为您所知的操作。",
+                    "这是进程在更新锚点前崩溃的良性特征，但请人工确认末几条记录是否为您所知的操作。",
             )
         }
 
@@ -323,7 +323,7 @@ class FileAuditLog(private val path: Path) : AuditLog {
             dataLines.size,
             "尾部被截断或锚点被篡改：锚点 seq=$anchorSeq hash=${anchorHash.take(8)}…，" +
                 "文件末行 seq=${realLast.record.seq} hash=${realLast.hash.take(8)}…。" +
-                "注意：删除**文件末尾**的记录不会破坏哈希链、也不破坏序号连续性，" +
+                "注意：删除文件末尾的记录不会破坏哈希链、也不破坏序号连续性，" +
                 "只有锚点能发现。",
         )
     }

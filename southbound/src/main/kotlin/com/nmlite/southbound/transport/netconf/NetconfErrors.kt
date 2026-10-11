@@ -81,17 +81,17 @@ private fun hostKeyMessage(
     trustStore: Path?,
     policyDescription: String,
 ): String = buildString {
-    append("⚠️ 对端主机密钥校验失败（**不是**超时，也**不是**认证失败）：$host:$port\n")
+    append("⚠️ 对端主机密钥校验失败（不是超时，也不是认证失败）：$host:$port\n")
     append("  原因：$reason\n")
     append("  对端出示的指纹：$fingerprint\n")
     append("  策略：$policyDescription\n")
     append("  处置（任选其一）：\n")
-    append("    1) 先与设备控制台/交付单核对指纹；确认无误后把下面这一行**追加**到 ")
+    append("    1) 先与设备控制台/交付单核对指纹；确认无误后把下面这一行追加到 ")
     append(trustStore ?: "known_hosts")
     append("：\n       $knownHostsLine\n")
     append("    2) 或改用 HostKeyPolicy.Fingerprints(setOf(\"$fingerprint\"))\n")
     append("    3) 或改用 HostKeyPolicy.TrustOnFirstUse(<路径>)\n")
-    append("  ⚠️ 若指纹与预期不符：**不要**写进信任库——先按中间人袭击处置（查路由/网关/设备）。\n")
+    append("  ⚠️ 若指纹与预期不符：不要写进信任库——先按中间人袭击处置（查路由/网关/设备）。\n")
     append("  仅开发/测试：HostKeyPolicy.InsecureAcceptAnyHostKey（不校验对端身份，会打 WARN）")
 }
 
