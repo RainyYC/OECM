@@ -88,16 +88,20 @@ NMLITE_DEVICE_MOCK1_USERNAME=mockuser NMLITE_DEVICE_MOCK1_PASSWORD=mockpass \
 
 ### 3. 实测（本仓，real-field 场景）
 
+⚠️ 现场 `links`=0 ⇒ #11 的"在用"只剩有布纤登记的 126 口：**126 OBSERVED + 158 SKIPPED_ROLE**。
+   "无登记却有交叉"那条**矛盾形态**（`UNPATCHED_BUT_CROSSED`）现场造不出来，
+   由 **`sample` 场景**负责钉（`PORT-1-1-SR1`），见 plugin-checkitem 的用例。
+
 ```
 已跑      : 8    未跑：4
 [3] TKP1OM256 输入光功率 —— 跑过，284 条结论
       状态：PASS=276 SKIPPED_ROLE=8          ← ★ 零 FAIL：126 个已布纤口全 PASS
 [11] TKP1OMC 光口使用 —— 跑过，284 条结论
-      状态：OBSERVED=284                      ← 仅报告观测值
+      状态：OBSERVED=126 SKIPPED_ROLE=158     ← ★ 范围收窄：只检查已在用的口
       · OBSERVED PORT-1-1-1：PATCHED_NOT_CROSSED（已布纤但无交叉：布了纤、未开通业务）
 结论：1 条 FAIL（退出码 6）
 [判据 3] 判据 kind=power_by_fiber_presence（在布纤登记中 ⇒ 期望有光；不在 ⇒ 期望无光）…
-[判据 11] 判据 kind=present_in_topologies（是否在布纤登记中；缺省仅报告观测值）；metric=topologies
+[判据 11] 判据 kind=present_in_topologies（是否在布纤登记中；缺省只检查已在用的口）；metric=topologies
 ```
 
 那条唯一的 FAIL 来自 **#1 板卡配置**：`FAN-1-96` 的实际板型码是 `P1FANR`，而台账登记的是
