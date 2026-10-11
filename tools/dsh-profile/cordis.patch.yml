@@ -1,0 +1,52 @@
+# ============================================================================
+# NMLite 的 DSH 封闭层（profile patch）
+#
+# 【为什么这份文件存在】
+# 用户要求 DSH 在本系统里是**封闭的内部组件**，而不是通用工作台：
+# "仅在我们软件系统要求时才会有 dsh 升级 / 插件增删之类的操作"。
+# ⇒ 本层的唯一目的：**把"改 DSH 构成"的能力从运行时移除**
+#    （装/卸/启停插件、改 preset 的 Agent 工具集）。
+#
+# 【本层是什么、不是什么】
+#  · 它是**配置层**：DSH 的 patch 是一层"声明式覆盖"，不是权限系统。
+#    ⇒ 能挡住**界面/会话里的**运维动作，挡不住**手改文件**的人
+#      （见 README"封闭能挡什么、挡不住什么"，那里有实测的反向验证）。
+#  · 它**刻意不碰** AI 的执行类工具（终端/子代理/工作流/网络搜索）——
+#    用户明确把 AI 当作"更自由化更灵活的管理方式"，那些能力是他要的。
+#
+# 【语法】顶层数组；按 row id 覆盖。`disabled: true` = 该 row 不激活
+#        （实测：禁用后客户端 roster 不收录它 ⇒ 界面**不出现入口**，不是死链）。
+# ============================================================================
+
+# ---- ① 界面：插件管理入口（三个都要，少一个就还有一条路）-------------------
+# ui-plugin-manager         = 侧栏的 "Plugins" 页（能装/卸/启停插件）
+# ui-settings-plugins       = 设置里的 "插件" 页
+# ui-settings-plugin-inventory = 设置里的 "插件清单" 页
+- id: ui-plugin-manager
+  disabled: true
+- id: ui-settings-plugins
+  disabled: true
+- id: ui-settings-plugin-inventory
+  disabled: true
+
+# ---- ② 宿主服务与工具：装/卸插件的执行体 ----------------------------------
+# plugin-manager      = 宿主侧插件管理服务（enable/disable/watch）
+# tool-plugin-manager = 给 Agent 的 plugin_manager 工具
+#   ⚠️ 顶层这一行在 web 模板里本来就是 disabled；这里**显式再钉一次**：
+#      若哪天上游把它改成默认启用，本层的意图仍然成立（不依赖上游默认值）。
+- id: plugin-manager
+  disabled: true
+- id: tool-plugin-manager
+  disabled: true
+
+# ---- ③ preset：去掉"会话内造/管插件"那一档 --------------------------------
+# preset-cordis（Creator，order 4）是**唯一**在 profile 模式下启用
+#   `tool-plugin-manager` 的 preset（其嵌套行是 `disabled: !!js '!ctx.get(profileContext)'`），
+#   它还带 `tool-cordis`。关掉它 ⇒ 会话里既没有 plugin_manager，也没有 cordis 工具。
+#   ⚠️ 嵌套行**改不到**（row id-patch 不索引 preset config.plugins 里的行），
+#      所以只能整档关——这也是"换成自己的 preset"的做法，但整档关更少维护。
+# 保留：preset-standard（$3 的常规工具集：终端/子代理/工作流/网络搜索…）、
+#      preset-ptc、preset-minimal —— 它们**不含**可用的 plugin_manager
+#      （嵌套行本来就是 disabled: true），且是用户要的 AI 能力。
+- id: preset-cordis
+  disabled: true
