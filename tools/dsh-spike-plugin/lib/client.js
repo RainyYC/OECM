@@ -241,31 +241,90 @@ window.__ModuleLoader__.load({
 		  });
 		}
 
-		/** 一个检查项：checkId + 各类结论的计数 + 逐条结论。 */
-		function CheckSection(props) {
+		/**
+		 * 一个检查项的**可折叠区块**（t41）：默认折叠，标题行信息完整，逐条结论在展开后才渲染。
+		 *
+		 * ⚠️ 折叠原语用的是 DSH 自己的 `DisclosureRow`（**不是**自己造的视觉）：
+		 *    它给到 `role="button"` + `tabIndex=0` + `aria-expanded` + **Enter/Space** 切换
+		 *    （见原语实现：`expandOnRowClick` ⇒ 这一套都挂上）。
+		 *    ⚠️ 它**不透传 `aria-controls`**（props 里没有属性透传渠道）—— 全局那个按钮才有
+		 *       （`Button` 会把 `...rest` 透传下去）。这是如实记录，不是我漏了。
+		 *
+		 * ⚠️ 纪律不变：折叠只是**呈现方式**。状态名、计数、结论一个字都没动；
+		 *    标题行里的每个数字仍是后端 JSON 的字段或它的一次计数。
+		 *
+		 * @param props.entry 后端给的 `{checkId, name, results[]}`
+		 * @param props.open 是否展开（**受控**：状态由面板持有，才能在"重新取一次"后保留）
+		 * @param props.onToggle 切换回调（面板侧按 checkId 记）
+		 */
+		function CheckItem(props) {
+		  const React = require("react");
+		  // ⚠️ `DisclosureRow` 是 `memo` 的（浅比较）：回调必须**稳定**，否则每渲染一次都要重建子树。
+		  //    面板给的 `onToggle` 是 useCallback 稳定的；这里再按 checkId 绑一次。
+		  const onToggle = React.useCallback(function () { props.onToggle(props.checkId); }, [props.onToggle, props.checkId]);
 		  const jsxs = require("react/jsx-runtime").jsxs;
 		  const jsx = require("react/jsx-runtime").jsx;
+		  const primitives = require(PRIMITIVES);
 		  const entry = props.entry;
+
 		  const counts = {};
 		  for (const r of entry.results) counts[r.status] = (counts[r.status] ?? 0) + 1;
 		  const order = Object.keys(counts).sort();
-		  return jsxs("section", {
-		    "data-nmlite-spike": "check",
-		    "data-check-id": entry.checkId,
-		    style: { marginBottom: "20px" },
+
+		  // ★ 含 FAIL 的项要**一眼可见**：红点 + 红标签（不靠读者去数 `FAIL=1` 那几个字符）。
+		  // ⚠️ 反过来：**没有 FAIL 的项一律中性灰，不给"通过"的绿点** ——
+		  //    那会是前端替后端下结论（纪律③）：一项可能只有 OBSERVED/SKIPPED 而没有任何 PASS。
+		  const failCount = counts.FAIL ?? 0;
+		  const icon = jsx(
+		    primitives.StateDot,
+		    { key: "dot", state: failCount > 0 ? "error" : "idle", "aria-hidden": "true" },
+		  );
+
+		  // 标题行（折叠/展开**都**显示 —— keepContentWhenOpen 的效果，见原语实现）
+		  const headerContent = jsxs("span", {
+		    key: "hdr",
+		    "data-nmlite-spike": "check-counts",
+		    style: { display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "12px", color: "var(--dsw-alias-label-secondary)" },
 		    children: [
-		      jsxs("header", {
-		        key: "h",
-		        style: { display: "flex", gap: "12px", alignItems: "baseline", flexWrap: "wrap", padding: "12px 0 8px", borderBottom: "1px solid var(--dsw-alias-border-l2)" },
-		        children: [
-		          jsx("strong", { key: "i", "data-nmlite-spike": "check-id", style: { fontSize: "16px", fontWeight: 500 }, children: "检查项 " + entry.checkId }),
-		          jsx("span", { key: "c", "data-nmlite-spike": "check-counts", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)" }, children: "结论 " + String(entry.results.length) + " 条 · " + order.map((k) => k + "=" + String(counts[k])).join(" · ") }),
-		        ],
-		      }),
-		      jsx("div", { key: "b", children: entry.results.map((r, i) => jsx(ResultRow, { key: String(i), result: r })) }),
+		      jsx("span", { key: "n", children: "结论 " + String(entry.results.length) + " 条 · " + order.map((k) => k + "=" + String(counts[k])).join(" · ") }),
+		      failCount > 0
+		        ? jsx(primitives.Tag, { key: "f", tone: "danger", children: "FAIL " + String(failCount) }, "fail")
+		        : null,
+		      props.open
+		        ? null
+		        : jsx("span", { key: "c", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "（展开看 " + String(entry.results.length) + " 条）" }),
 		    ],
 		  });
+
+		  const name = entry.name ?? "";
+		  const title = name === "" ? "检查项 " + entry.checkId : "检查项 " + entry.checkId + " · " + name;
+
+		  return jsx("div", {
+		    "data-nmlite-spike": "check",
+		    "data-check-id": entry.checkId,
+		    "data-expanded": props.open ? "true" : "false",
+		    style: { marginBottom: "12px" },
+		    children: jsx(primitives.DisclosureRow, {
+		      icon: icon,
+		      title: title,
+		      open: props.open,
+		      expandable: true,
+		      expandOnRowClick: true, // ⇒ role=button + tabIndex + aria-expanded + Enter/Space
+		      keepContentWhenOpen: true, // ⇒ 计数/FAIL 标签在展开后仍留在标题行上
+		      onToggle: onToggle,
+		      collapsedContent: headerContent,
+		      className: "nmlite-check-row",
+		      children: jsx("div", {
+		        "data-nmlite-spike": "check-body",
+		        style: { paddingLeft: "4px", borderTop: "1px solid var(--dsw-alias-border-l2)" },
+		        children: entry.results.map((r, i) => jsx(ResultRow, { key: String(i), result: r })),
+		      }),
+		    }),
+		  });
 		}
+
+		/** `memo` 包一层：折叠项多、每条结论重，避免每次重渲染都重建整棵子树。 */
+		const CheckItemMemo = require("react").memo(CheckItem);
 
 		/**
 		 * 未跑项：**不是绿色、不是"已完成"**，而是明确的"没有结论"。
@@ -384,6 +443,27 @@ window.__ModuleLoader__.load({
 		  const [state, setState] = React.useState({ phase: "loading" });
 		  const [nonce, setNonce] = React.useState(0);
 
+		  /**
+		   * 折叠状态：**按 checkId 记**，由面板持有（`DisclosureRow` 是受控组件）。
+		   *
+		   * ★ 为什么要放在这里、而不是放在取数 effect 里：
+		   *   "重新取一次"只改 `nonce` ⇒ 取数 effect 重跑并 `setState(...)`，
+		   *   但它**从不碰** `expanded` ⇒ 用户刚展开的项**原样保留**。
+		   *   ⚠️ 唯一的重置时机是**设备变了**（`report.device` 与上一次不同）：
+		   *      换了设备就是换了一个上下文，沿用上一台的展开集合没有意义
+		   *      （同一台设备重跑巡检 —— device 不变 —— **不重置**，这正是用户要的）。
+		   */
+		  const [expanded, setExpanded] = React.useState(function () { return new Set(); });
+		  const deviceRef = React.useRef(null);
+		  const toggleOne = React.useCallback(function (checkId) {
+		    setExpanded(function (prev) {
+		      const next = new Set(prev);
+		      if (next.has(checkId)) next.delete(checkId);
+		      else next.add(checkId);
+		      return next;
+		    });
+		  }, []);
+
 		  React.useEffect(() => {
 		    let alive = true;
 		    setState({ phase: "loading" });
@@ -399,6 +479,12 @@ window.__ModuleLoader__.load({
 		        if (body === null) {
 		          setState({ phase: "error", error: { code: "UPSTREAM_ERROR", message: "本插件的宿主路由没有返回 JSON", detail: "HTTP " + String(res.status) } });
 		        } else if (body.ok === true) {
+		          // ⚠️ 只在**换了设备**时清空折叠状态（见 expanded 的注释）；同设备重跑不清。
+		          const device = body.report ? String(body.report.device) : null;
+		          if (deviceRef.current !== null && device !== deviceRef.current) {
+		            setExpanded(new Set());
+		          }
+		          deviceRef.current = device;
 		          setState({ phase: "ok", envelope: body });
 		        } else {
 		          setState({ phase: "error", error: body.error ?? { code: "UPSTREAM_ERROR", message: "未知错误形状", detail: JSON.stringify(body).slice(0, 200) } });
@@ -423,6 +509,9 @@ window.__ModuleLoader__.load({
 		  } else {
 		    const report = state.envelope.report;
 		    const counts = report.counts ?? {};
+		    const entries = report.reports ?? [];
+		    // "全部展开"只在这些项**都**展开时才成立（0 项时不算展开 —— 否则按钮文案会反）
+		    const allExpanded = entries.length > 0 && entries.every((e) => expanded.has(e.checkId));
 		    body = jsxs("div", { key: "b", children: [
 		      jsxs("div", {
 		        key: "m",
@@ -440,8 +529,44 @@ window.__ModuleLoader__.load({
 		      jsx(Legend, { key: "l" }),
 		      jsx(NotRunSection, { key: "n", notRun: report.notRun ?? [] }),
 		      jsxs("div", { key: "r", children: [
-		        jsx("h2", { key: "h", style: { fontSize: "16px", fontWeight: 500, margin: "0 0 4px" }, children: "逐项结论（" + String((report.reports ?? []).length) + " 项有结果）" }),
-		        (report.reports ?? []).map((entry) => jsx(CheckSection, { key: entry.checkId, entry: entry })),
+		        jsx("h2", { key: "h", style: { fontSize: "16px", fontWeight: 500, margin: "0 0 4px" }, children: "逐项结论（" + String(entries.length) + " 项有结果）" }),
+		        jsxs("div", {
+		          key: "ctl",
+		          style: { display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", margin: "8px 0 12px" },
+		          children: [
+		            jsx(Button, {
+		              key: "all",
+		              "data-nmlite-spike": "toggle-all",
+		              variant: "outline",
+		              size: "sm",
+		              // ⚠️ `Button` 会把 `...rest` 透传下去 ⇒ 这才是 `aria-controls` 能挂上的地方
+		              "aria-controls": "nmlite-checks",
+		              "aria-expanded": allExpanded ? "true" : "false",
+		              onClick: function () {
+		                // 语义：**覆盖式** —— 按一次把**所有**项设成同一个目标状态，
+		                // 因此它会覆盖单项的手工选择；之后单项仍可自由开关（见 README §15）。
+		                setExpanded(allExpanded ? new Set() : new Set(entries.map((e) => e.checkId)));
+		              },
+		              children: allExpanded ? "全部折叠" : "全部展开",
+		            }),
+		            jsx("span", { key: "t", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children:
+		              "默认折叠：先看全貌，再按需展开。展开状态在“重新取一次”后保留（换设备才重置）。" }),
+		          ],
+		        }),
+		        jsx("div", {
+		          key: "list",
+		          id: "nmlite-checks",
+		          "data-nmlite-spike": "checks",
+		          children: entries.map((entry) =>
+		            jsx(CheckItemMemo, {
+		              key: entry.checkId,
+		              checkId: entry.checkId,
+		              entry: entry,
+		              open: expanded.has(entry.checkId),
+		              onToggle: toggleOne,
+		            }),
+		          ),
+		        }),
 		      ] }),
 		      jsx("div", { key: "d", "data-nmlite-spike": "disclaimer", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginTop: "8px", paddingTop: "8px", borderTop: "1px solid var(--dsw-alias-border-l2)" }, children:
 		        "本面板只呈现后端结论，不做判定：所有状态名与计数均来自 NMLite 的只读 API，未在前端重算或改名。" }),

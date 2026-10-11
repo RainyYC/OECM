@@ -1,0 +1,145 @@
+# t41 每个检查项独立折叠：证据（原始输出，逐字抄）
+
+环境：**real-field 规模的四件套**（都在我自己的端口上，没碰 Lead 的 3000/3001/3921/8300）
+
+- 假设备（**独立程序**，t35 的形态）：`mock-device --scenario real-field --port 8301 --host-key …`
+  ⇒ 指纹 `SHA256:+6WTY4D08F7H/z3jxqJxrlkBKKVK4LkUl3dyqQv7bJA`
+- NMLite：`serve --check=MOCK1 --wait-millis=…`（**不加 `--mock`**；档案按真机配：host/port/vendor/model/凭据环境变量/**指纹信任锚**），只读面在 **3922**
+- DSH：封闭 profile（`tools/dsh-assemble.sh`）在 **3099**
+- 浏览器：`agent-browser`（`HOME`/`XDG_RUNTIME_DIR`/`TMPDIR` 指到 worktree 内）
+
+**报告规模**（与 Lead 的 real-field 观察一致）：
+
+```
+counts: {checksWithResults: 8, results: 1727, fail: 1, notRun: 4}
+每项条数: [('1',12), ('2',11), ('3',284), ('4',284), ('5',284), ('6',284), ('10',284), ('11',284)]
+```
+
+---
+
+## ① 默认进面板 = 全部折叠
+
+```
+{"滚动体scrollHeight":1012,          ← ★ 对照：全展开是 170028（见下）
+ "区块数":8, "展开的区块":0, "渲染的结论行":0,
+ "全局按钮文案":["全部展开"],
+ "计数":"后端给的计数：checksWithResults=8 · results=1727 · fail=1 · notRun=4"}
+```
+
+⚠️ 折叠时**结论行一条都不渲染**（`open && children`，见原语实现）——所以省下的不只是视觉高度，
+还有 1727 个 React 子树。
+
+## ② 展开一项：只有那一项变化
+
+```
+点 [data-check-id="1"] 的标题行之后：
+{"各项状态":["1:true","2:false","3:false","4:false","5:false","6:false","10:false","11:false"],
+ "渲染的结论行":12, "scrollHeight":2230, "全局按钮文案":"全部展开"}
+```
+
+⇒ 8 项里只有 1 项为 `true`，其余不受影响；渲染行数 = 该项的 12 条。
+
+## ③ 含 FAIL 的项：FAIL 行能看到，标题行也一眼可见
+
+```
+{"FAIL行数":1,
+ "FAIL行文本":"FAIL | 不满足判据 | FAN-1-96 | 板型码判据来自配置的 board_expectations（§15 红线 4：代码里没有 §1.2 的板型码表）；组件类型=FAN；判据 kind=equals | expected=P1",
+ "标题行里的FAIL标签":1,           ← 红色 Tag「FAIL 1」
+ "该区块行数":12}
+```
+
+（real-field 里唯一的 FAIL 在检查项 1；标题行还有 `StateDot state="error"` 的红点。）
+⚠️ 反过来：**没有 FAIL 的项一律中性灰点**，不给"通过"的绿 —— 那会是前端替后端下结论（纪律③）。
+
+## ④ ★ 折叠状态扛住了「重新取一次」
+
+```
+展开 3 与 11：
+{"点取数前":["1:false","2:false","3:true","4:false","5:false","6:false","10:false","11:true"]}
+
+点 [data-nmlite-spike="refresh"] 之后：
+{"重新取数后":["1:false","2:false","3:true","4:false","5:false","6:false","10:false","11:true"],
+ "取数时间":"本页取数 2026-10-11 20:21:45 （刚刚）"}       ← ★ 取数时间确实变了（证明真的重取了一次）
+```
+
+⇒ **展开集合逐项不变**，而取数时间是新的 ⇒ 不是"没取数"，是**取数了但状态保留**。
+
+**重置规则**（README §15 有正式表述）：只有**换了设备**（`report.device` 与上一次不同）才清空；
+同一台设备重跑巡检**不清**。
+
+## ⑤ 全部展开 / 全部折叠（两个方向）
+
+```
+点「全部展开」：
+{"全部展开":["true"], "结论行":1727, "scrollHeight":170028, "按钮文案":"全部折叠"}
+
+点「全部折叠」：
+{"全部折叠":["false"], "结论行":0, "scrollHeight":1012, "按钮文案":"全部展开"}
+```
+
+★ 170028 与 Lead 实测的 170208 是同一量级 —— 也就是说"全部展开"就等于**改造前那种平铺**，
+而默认态是 **1012**。**170028 → 1012（约 168 倍）**。
+
+## ⑥ 键盘与 aria（★ 用**真实按键**，不是 `dispatchEvent`）
+
+aria 结构（`DisclosureRow` 原语给到的）：
+
+```
+{"行":{"role":"button","tabindex":"0","ariaExpanded":"false"},
+ "全局按钮":{"tag":"BUTTON","ariaExpanded":"false","ariaControls":"nmlite-checks","目标存在":true}}
+```
+
+真实按键（`agent-browser press`，走浏览器事件，不是脚本里 dispatch）：
+
+```
+focus 检查项 5 的标题行 → true（document.activeElement === 该行）
+agent-browser press Enter  ⇒ {"真实Enter后":"true","该区块行数":284}     ← 展开，且渲染出 284 条
+agent-browser press Space  ⇒ {"真实Space后":"false"}                     ← 收起
+```
+
+真实 Tab 顺序（连按 40 次）：
+
+```
+{"按了40次Tab后焦点":"DIV._row_jhda5_16", "是折叠行": true}
+```
+
+⇒ 折叠行**在 Tab 焦点序列里**（`tabindex=0`），Enter/Space 都能切换。
+
+⚠️ **`aria-controls` 没有加在单项上**：`DisclosureRow` 的 props 里**没有属性透传渠道**
+（它的 props 是白名单，`...rest` 不落到行上）。全局那个按钮有能力加（`Button` 透传 `...rest`），
+所以 `aria-controls="nmlite-checks"` 加在**全局按钮**上。这是如实记录，不是漏了。
+
+## ⑦ 截图
+
+- `fold-collapsed.png`：默认折叠，滚到「逐项结论」这一段 —— 8 行标题一次看全：
+  每行 = 状态点 + `检查项 N · 名称` + `结论 N 条 · 各状态计数` + `（展开看 N 条）`；
+  **检查项 1 是唯一带红点与红色 `FAIL 1` 标签的**（其余是无 FAIL 的中性灰点）
+- `fold-expanded.png`：展开检查项 1（real-field 里唯一含 FAIL 的项）——
+  标题行**在展开状态下仍然**显示名称/计数/FAIL 标签（`keepContentWhenOpen`），
+  下面就是逐条结论，其中 `FAN-1-96` 那行的红色 `FAIL` 标签清晰可见
+
+## ⑧ `t39` 的成果没被破坏
+
+```
+{"记号数":0,                      ← 渲染文本里没有 markdown 记号
+ "本地时间戳":"巡检开始 2026-10-11 20:16:39",
+ "滚动体":"auto", "根高度":"633px"}
+errors: （空）
+```
+
+（滚动容器/时间戳格式/`Button`+`Tag` 原语/token 全部保留；`data-nmlite-spike` 勾子新增了
+`checks` / `toggle-all` / `check-body`，原有 `check` / `check-id` / `check-counts` / `result` /
+`status` / `subject` / `detail` / `meta` / `started-at`… 一个都没删。）
+
+## ⑨ 原语盘点（有没有折叠原语）
+
+**有**，且用的就是它：
+
+| 原语 | 结论 |
+|---|---|
+| `DisclosureRow` | ★ **用了**。受控（`open` + `onToggle`），`expandOnRowClick` ⇒ `role="button"` + `tabIndex=0` + `aria-expanded` + **Enter/Space**；`collapsedContent` + `keepContentWhenOpen` ⇒ 标题行在两种状态都显示计数/FAIL 标签 |
+| `FoldToggle` | 包里有（`lib/types/FoldToggle.d.ts`，是"头尾折叠控件"带 `hidden` 计数），但 **`index.d.ts` 没有导出它** ⇒ 从种子模块拿不到，**没用**（如实记录，没有绕道 import 内部路径） |
+| `Collapse` / `Accordion` / `Details` | **不存在** |
+
+⇒ 没有自己造折叠视觉：行样式完全交给 `DisclosureRow`。
+（`t39` 已报告过"没有版式容器/文字原语"，这条与它同类。）
