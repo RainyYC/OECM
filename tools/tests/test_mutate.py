@@ -4,7 +4,7 @@
 mutate_test.py —— 变异驱动**自身**的测试
 
 ============================================================================
-【为什么在临时 git 仓库里测，而不是在 NMLite 仓库里测】
+【为什么在临时 git 仓库里测，而不是在 OECM 仓库里测】
     这个工具会跑 `git checkout --`。拿它去测它自己，就是在用"会丢工作"的
     工具去动真仓库——一旦某条用例写错，赔的是别人的未提交代码。
     故每条用例都 `git init` 到一个**独立的临时目录**：那里的"丢工作"没有任何代价，
@@ -44,7 +44,7 @@ class TempRepo:
     """一个隔离的临时 git 仓库（用例的全部副作用都落在这里，用完即删）。"""
 
     def __init__(self) -> None:
-        self.dir = Path(tempfile.mkdtemp(prefix="nmlite-mutate-test-"))
+        self.dir = Path(tempfile.mkdtemp(prefix="oecm-mutate-test-"))
         self._git("init", "-q", ".")
         self._git("config", "user.email", "t@example.invalid")
         self._git("config", "user.name", "test")
@@ -394,7 +394,7 @@ class WorksInGitWorktree(unittest.TestCase):
     """
 
     def test_worktree_里也能写日志且不弄脏工作区(self) -> None:
-        base = Path(tempfile.mkdtemp(prefix="nmlite-mutate-wt-"))
+        base = Path(tempfile.mkdtemp(prefix="oecm-mutate-wt-"))
         try:
             main = base / "main"
             main.mkdir()
@@ -580,7 +580,7 @@ class XmlVerdictEndToEnd(MutateTestBase):
 
     def test_XML_模式_tests为0_的报法与没有XML不同(self) -> None:
         # ② XML 在、但 tests=0：跑了却没执行任何用例 —— 与"没有 XML"**分开报**
-        zero_src = Path(tempfile.mkdtemp(prefix="nmlite-zero-xml-"))
+        zero_src = Path(tempfile.mkdtemp(prefix="oecm-zero-xml-"))
         try:
             shutil.copytree(FIXTURES / "xml-ok", zero_src, dirs_exist_ok=True)
             for xml in zero_src.rglob("*.xml"):

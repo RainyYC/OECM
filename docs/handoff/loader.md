@@ -30,7 +30,7 @@
 ### 0.5.1 最终状态（真实输出）
 
 ```
-cd /home/rainy/NMLite/.worktrees/loader
+cd /home/rainy/OECM/.worktrees/loader
 ./gradlew --offline :plugin-loader:loaderTest --rerun-tasks
 → BUILD SUCCESSFUL，42 tests completed, 0 failed
 ```
@@ -101,7 +101,7 @@ M4a（回收被改成只摘表不关句柄）时**这条用例没红**——正�
 → **已修**：夹具改为「先申请资源、最后 throw」，并在模板处写明顺序不可颠倒；
 用例除登记计数外，另加一条**只能由真的调了 `closeManaged` 满足**的断言——
 直接数受管执行器的线程（`ManagedExecutorImpl` 的线程名是
-`nmlite-plugin-<插件 id>-<name>`，§6.3 说「真正泄漏的就是线程」）。
+`oecm-plugin-<插件 id>-<name>`，§6.3 说「真正泄漏的就是线程」）。
 插件实例在 DISABLED 后已被置空、ClassLoader 已关，**插件侧无可观测途径**，
 故这条断言刻意只看核心侧事实。M4a 复测：该用例**红**。
 
@@ -151,7 +151,7 @@ M4a（回收被改成只摘表不关句柄）时**这条用例没红**——正�
 
 ---
 
-## 2. 已实现的文件（`src/main/kotlin/com/nmlite/plugin/loader/`）
+## 2. 已实现的文件（`src/main/kotlin/com/oecm/plugin/loader/`）
 
 | 文件 | 职责 |
 |---|---|
@@ -376,7 +376,7 @@ loader 依赖 `plugin-api` 的以下类型（均已冻结并提交）：
 
 ```bash
 # 1. 进入分支（worktree 已存在）
-cd /home/rainy/NMLite/.worktrees/loader
+cd /home/rainy/OECM/.worktrees/loader
 
 # 2. 跑测试（注意：不是 ./gradlew build，loaderTest 不挂 check）
 ./gradlew --offline :plugin-loader:loaderTest --rerun-tasks

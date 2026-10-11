@@ -1,5 +1,5 @@
 [gradlew] gradle     = /home/rainy/.gradle/wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv/gradle-9.7.1/bin/gradle
-[gradlew] user home  = /home/rainy/NMLite/.worktrees/mutate/.gradle-home
+[gradlew] user home  = /home/rainy/OECM/.worktrees/mutate/.gradle-home
 Starting a Gradle Daemon, 5 busy and 1 incompatible and 14 stopped Daemons could not be reused, use --status for details
 > Task :plugin-api:checkKotlinGradlePluginConfigurationErrors SKIPPED
 > Task :southbound-model:checkKotlinGradlePluginConfigurationErrors SKIPPED
@@ -84,7 +84,7 @@ SpiContractTest > ★ CrossService 是【独立】能力接口，不是 DeviceDr
 
 SpiContractTest > ★★ 结构性保证：plugin-api 里【不存在】凭据类型 —— 插件想持有也拿不到类型 PASSED
 
-[Incubating] Problems report is available at: file:///home/rainy/NMLite/.worktrees/mutate/build/reports/problems/problems-report.html
+[Incubating] Problems report is available at: file:///home/rainy/OECM/.worktrees/mutate/build/reports/problems/problems-report.html
 
 Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
 

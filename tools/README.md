@@ -50,7 +50,7 @@ cat .git/mutate-log.jsonl              # 原始行（每行一条：ts/name/what
 python3 tools/mutate.py run \
   --name "AM6 命令在引擎之外额外发 RPC" \
   --what "端到端只允许三次 RPC（§2/§4.8 禁止逐口）" \
-  --file app/src/main/kotlin/com/nmlite/app/CheckRun.kt \
+  --file app/src/main/kotlin/com/oecm/app/CheckRun.kt \
   --replace 'val report = try {' \
   --with 'runBlocking { plan.runs.forEach { transport.rpc(Rpc("x", "y")) } } // MUTATION
             val report = try {' \

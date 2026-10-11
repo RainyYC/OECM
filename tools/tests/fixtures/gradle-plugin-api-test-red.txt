@@ -1,5 +1,5 @@
 [gradlew] gradle     = /home/rainy/.gradle/wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv/gradle-9.7.1/bin/gradle
-[gradlew] user home  = /home/rainy/NMLite/.worktrees/mutate/.gradle-home
+[gradlew] user home  = /home/rainy/OECM/.worktrees/mutate/.gradle-home
 Starting a Gradle Daemon, 5 busy and 1 incompatible and 14 stopped Daemons could not be reused, use --status for details
 > Task :plugin-api:checkKotlinGradlePluginConfigurationErrors SKIPPED
 > Task :southbound-model:checkKotlinGradlePluginConfigurationErrors SKIPPED
@@ -36,7 +36,7 @@ CapabilityTest > 版本兼容语义（最要紧的一组） > ★ 需求必须�
         at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:36)
         at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:31)
         at app//org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:183)
-        at app//com.nmlite.plugin.CapabilityTest$CompatibilitySemantics.requirement is a range not an exact version(CapabilityTest.kt:117)
+        at app//com.oecm.plugin.CapabilityTest$CompatibilitySemantics.requirement is a range not an exact version(CapabilityTest.kt:117)
 
 CapabilityTest > 版本兼容语义（最要紧的一组） > ★ 主版本不同即不满足：非破坏性升级不该被拦住，但破坏性升级必须拦住 FAILED
     org.opentest4j.AssertionFailedError: expected: <false> but was: <true>
@@ -46,7 +46,7 @@ CapabilityTest > 版本兼容语义（最要紧的一组） > ★ 主版本不�
         at app//org.junit.jupiter.api.AssertFalse.assertFalse(AssertFalse.java:36)
         at app//org.junit.jupiter.api.AssertFalse.assertFalse(AssertFalse.java:31)
         at app//org.junit.jupiter.api.Assertions.assertFalse(Assertions.java:231)
-        at app//com.nmlite.plugin.CapabilityTest$CompatibilitySemantics.different major is rejected(CapabilityTest.kt:99)
+        at app//com.oecm.plugin.CapabilityTest$CompatibilitySemantics.different major is rejected(CapabilityTest.kt:99)
 
 CapabilityTest > 版本兼容语义（最要紧的一组） > ★ 主版本相同即满足：1.x 的消费方接受 1.0.0 / 1.9.9 FAILED
     org.opentest4j.AssertionFailedError: expected: <true> but was: <false>
@@ -56,7 +56,7 @@ CapabilityTest > 版本兼容语义（最要紧的一组） > ★ 主版本相�
         at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:36)
         at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:31)
         at app//org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:183)
-        at app//com.nmlite.plugin.CapabilityTest$CompatibilitySemantics.same major is satisfied(CapabilityTest.kt:91)
+        at app//com.oecm.plugin.CapabilityTest$CompatibilitySemantics.same major is satisfied(CapabilityTest.kt:91)
 
 CapabilityTest > 版本兼容语义（最要紧的一组） > parseOrNull handles both x-suffix and full version() PASSED
 
@@ -110,7 +110,7 @@ SpiContractTest > 能力常量与能力接口一致，避免各处硬编码字�
         at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:36)
         at app//org.junit.jupiter.api.AssertTrue.assertTrue(AssertTrue.java:31)
         at app//org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:183)
-        at app//com.nmlite.plugin.SpiContractTest.capability constants are consistent(CapabilityTest.kt:313)
+        at app//com.oecm.plugin.SpiContractTest.capability constants are consistent(CapabilityTest.kt:313)
 
 SpiContractTest > ★ CrossService 是【独立】能力接口，不是 DeviceDriver / SouthboundProvider 的方法 PASSED
 
@@ -118,13 +118,13 @@ SpiContractTest > ★★ 结构性保证：plugin-api 里【不存在】凭据�
 
 32 tests completed, 4 failed
 
-[Incubating] Problems report is available at: file:///home/rainy/NMLite/.worktrees/mutate/build/reports/problems/problems-report.html
+[Incubating] Problems report is available at: file:///home/rainy/OECM/.worktrees/mutate/build/reports/problems/problems-report.html
 
 FAILURE: Build failed with an exception.
 
 * What went wrong:
 Execution failed for task ':plugin-api:test'.
-> There were failing tests. See the report at: file:///home/rainy/NMLite/.worktrees/mutate/plugin-api/build/reports/tests/test/index.html
+> There were failing tests. See the report at: file:///home/rainy/OECM/.worktrees/mutate/plugin-api/build/reports/tests/test/index.html
 
 * Try:
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).

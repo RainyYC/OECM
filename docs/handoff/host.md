@@ -1,6 +1,6 @@
 # host 模块交接说明（task-5）
 
-> 交接人：host（实现成员）  ·  工作树：`/home/rainy/NMLite/.worktrees/host`  ·  分支：`p2-host`
+> 交接人：host（实现成员）  ·  工作树：`/home/rainy/OECM/.worktrees/host`  ·  分支：`p2-host`
 > 交接时刻的 HEAD：`20ad88e`  ·  基线：`4529bb2`（lead 提交的模块骨架）
 > 本文件**未提交**，按 lead 要求留在磁盘上。
 
@@ -60,11 +60,11 @@
 
 | 文件 | 行数 | 状态 |
 |---|---|---|
-| `host/src/main/kotlin/com/nmlite/host/config/ChecksConfigValidator.kt` | 300 | 已实现，21 条测试已通过 |
-| `host/src/main/kotlin/com/nmlite/host/config/PluginConfigRegistry.kt` | 96 | 已实现，测试已通过 |
-| `host/src/test/kotlin/com/nmlite/host/config/ConfigValidationTest.kt` | 350 | 已实现，已通过 |
-| `host/src/main/kotlin/com/nmlite/host/schedule/JobScheduler.kt` | 434 | 已实现，**能编译，但零测试** |
-| `host/src/main/kotlin/com/nmlite/host/whitelist/DeviceWhitelist.kt` | 267 | 已实现，**能编译，但零测试** |
+| `host/src/main/kotlin/com/oecm/host/config/ChecksConfigValidator.kt` | 300 | 已实现，21 条测试已通过 |
+| `host/src/main/kotlin/com/oecm/host/config/PluginConfigRegistry.kt` | 96 | 已实现，测试已通过 |
+| `host/src/test/kotlin/com/oecm/host/config/ConfigValidationTest.kt` | 350 | 已实现，已通过 |
+| `host/src/main/kotlin/com/oecm/host/schedule/JobScheduler.kt` | 434 | 已实现，**能编译，但零测试** |
+| `host/src/main/kotlin/com/oecm/host/whitelist/DeviceWhitelist.kt` | 267 | 已实现，**能编译，但零测试** |
 
 > ⚠️ `JobScheduler.kt` / `DeviceWhitelist.kt` 是**未验证**代码。
 > 它们编译通过不等于行为正确——本项目的纪律是"变异验证过的断言才算覆盖"，
@@ -74,7 +74,7 @@
 
 ## 3. 当前构建与测试状态（真实输出，非记忆）
 
-命令：`cd /home/rainy/NMLite/.worktrees/host && ./gradlew --offline :host:test --rerun-tasks`
+命令：`cd /home/rainy/OECM/.worktrees/host && ./gradlew --offline :host:test --rerun-tasks`
 
 ```
 BUILD SUCCESSFUL in 27s
@@ -168,7 +168,7 @@ FAILED 行数：0
 而**总在报警的警报等于没有警报**。
 
 ### 坑 3：`fromEnvironment` 的环境变量命名约定，我不确定
-我定的约定是 `NMLITE_DEVICE_<HOST>_USERNAME` / `_PASSWORD`，
+我定的约定是 `OECM_DEVICE_<HOST>_USERNAME` / `_PASSWORD`，
 `<HOST>` 做 `uppercase` + `.`/`:`/`-` → `_` 替换。
 **这是我自拟的，不是文档规定**（§9.2 只说"经环境变量注入"，没给命名）。
 风险：运维侧可能已有约定；且替换规则会让 `10.1.0.1` 与 `10-1-0-1` 撞名。
@@ -226,11 +226,11 @@ FAILED 行数：0
 ## 7. 契约依赖
 
 ### 依赖 `plugin-api` 的类型（**未做任何修改**，遵守写范围）
-- `com.nmlite.plugin.AuditSink` —— `CoreAuditSink` 实现它（`append(event)`）
-- `com.nmlite.plugin.AuditEvent`（`action` / `result` / `detail`）—— 被转成 `AuditRecord`
-- `com.nmlite.plugin.PluginConfig`（`get` / `getOrDefault` / `keys`）—— `NamespacedPluginConfig` 实现它
-- `com.nmlite.plugin.CoreContext` —— **只读参考**，未实现（属 plugin-loader 的 task-4）
-- `com.nmlite.southbound.model.DeviceRef` —— `JobScheduler` 用它做每设备队列的 key
+- `com.oecm.plugin.AuditSink` —— `CoreAuditSink` 实现它（`append(event)`）
+- `com.oecm.plugin.AuditEvent`（`action` / `result` / `detail`）—— 被转成 `AuditRecord`
+- `com.oecm.plugin.PluginConfig`（`get` / `getOrDefault` / `keys`）—— `NamespacedPluginConfig` 实现它
+- `com.oecm.plugin.CoreContext` —— **只读参考**，未实现（属 plugin-loader 的 task-4）
+- `com.oecm.southbound.model.DeviceRef` —— `JobScheduler` 用它做每设备队列的 key
   （用 `opaqueId` 作 map key）
 
 ### 发现但**未上报**的契约问题（现在补报给 lead）
@@ -266,7 +266,7 @@ FAILED 行数：0
 ## 8. 接手者 5 分钟上手清单
 
 ```bash
-cd /home/rainy/NMLite/.worktrees/host
+cd /home/rainy/OECM/.worktrees/host
 git log --oneline -4          # 只有 3 笔是我的
 git status --short            # 4 个 ?? 目录 = 未提交的配置/调度/白名单代码
 ./gradlew --offline :host:test --rerun-tasks   # 应当 52 passed / 0 failed

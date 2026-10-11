@@ -1,11 +1,11 @@
 window.__ModuleLoader__.load({
-	id: "nmlite-dsh-spike",
+	id: "oecm-dsh-spike",
 	factory: (require) => {
 		var module = { exports: {} };
 		var exports = module.exports;
 		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 		/*
-		 * NMLite — P6 插件（**浏览器半边**）：渲染 NMLite 的巡检报告
+		 * OECM — P6 插件（**浏览器半边**）：渲染 OECM 的巡检报告
 		 *
 		 * ============================================================================
 		 * 【这一版修的是"用户真的在浏览器里看到的问题"（t39）】
@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
 		 *
 		 *   ③ **时间戳**：原来是 `2026-10-11T11:11:26.341666155Z`（ISO + 纳秒）。
 		 *      现在按**浏览器本地时区**渲染到秒，**原始值放 `title`**（排障要精确值）；
-		 *      三处时间（巡检开始 / NMLite 收到 / 本页取数）各带标签，不再并排三个 ISO 串。
+		 *      三处时间（巡检开始 / OECM 收到 / 本页取数）各带标签，不再并排三个 ISO 串。
 		 *
 		 *   ④ **按钮用 DSH 原语**：`@deepseek-ai/dsh-client-ui-primitives`（种子模块，可直接 require）
 		 *      的 `Button`（variant=outline、size=md ⇒ 36px 高 / 12px 圆角，
@@ -51,10 +51,10 @@ window.__ModuleLoader__.load({
 		 * ⚠️ 令牌不在这个文件里：浏览器只 fetch **本插件的同源路由**，
 		 *    令牌留在 DSH 宿主进程（见 lib/index.js 的文件头）。
 		 */
-		const PANEL_ID = "nmlite-spike";
+		const PANEL_ID = "oecm-spike";
 
 		/** 本插件宿主半边注册的路由（同源；**里面没有令牌**）。 */
-		const ROUTE = "nmlite/inspection-report";
+		const ROUTE = "oecm/inspection-report";
 
 		/** DSH 原语（种子模块；`require` 由宿主运行时解析）。 */
 		const PRIMITIVES = "@deepseek-ai/dsh-client-ui-primitives";
@@ -171,7 +171,7 @@ window.__ModuleLoader__.load({
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const t = formatLocal(props.iso);
 		  return jsxs("span", {
-		    "data-nmlite-spike": props.slot,
+		    "data-oecm-spike": props.slot,
 		    style: { display: "inline-flex", alignItems: "baseline", gap: "6px" },
 		    children: [
 		      jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: props.label }),
@@ -182,11 +182,11 @@ window.__ModuleLoader__.load({
 		}
 
 		/** 侧栏入口图标（自绘 SVG，不依赖任何图标包）。 */
-		function NmliteIcon(props) {
+		function OecmIcon(props) {
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const size = props && typeof props.size === "number" ? props.size : 18;
 		  return jsx("svg", {
-		    "data-nmlite-spike": "icon",
+		    "data-oecm-spike": "icon",
 		    width: size,
 		    height: size,
 		    viewBox: "0 0 24 24",
@@ -209,7 +209,7 @@ window.__ModuleLoader__.load({
 		  const r = props.result;
 		  const style = statusStyle(r.status);
 		  return jsxs("div", {
-		    "data-nmlite-spike": "result",
+		    "data-oecm-spike": "result",
 		    "data-status": r.status,
 		    style: {
 		      display: "grid",
@@ -229,9 +229,9 @@ window.__ModuleLoader__.load({
 		        ],
 		      }),
 		      jsxs("span", { key: "b", style: { minWidth: 0 }, children: [
-		        jsx("code", { key: "sub", "data-nmlite-spike": "subject", style: { fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: r.subject }),
+		        jsx("code", { key: "sub", "data-oecm-spike": "subject", style: { fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: r.subject }),
 		        r.detail !== null && r.detail !== undefined
-		          ? jsx("div", { key: "d", "data-nmlite-spike": "detail", style: { color: "var(--dsw-alias-label-secondary)", marginTop: "2px" }, children: withEmphasis(r.detail) })
+		          ? jsx("div", { key: "d", "data-oecm-spike": "detail", style: { color: "var(--dsw-alias-label-secondary)", marginTop: "2px" }, children: withEmphasis(r.detail) })
 		          : null,
 		        (r.expected !== null && r.expected !== undefined) || (r.actual !== null && r.actual !== undefined)
 		          ? jsx("div", { key: "e", style: { color: "var(--dsw-alias-label-tertiary)", fontSize: "12px", marginTop: "2px" }, children: ["expected=", withEmphasis(r.expected), "  actual=", withEmphasis(r.actual)] })
@@ -311,7 +311,7 @@ window.__ModuleLoader__.load({
 
 		  const icon = jsxs("span", {
 		    key: "dot",
-		    "data-nmlite-spike": "check-dot",
+		    "data-oecm-spike": "check-dot",
 		    "data-dot-state": dotState,
 		    role: "img",
 		    "aria-label": dotLabel,
@@ -326,7 +326,7 @@ window.__ModuleLoader__.load({
 		  // 标题行（折叠/展开**都**显示 —— keepContentWhenOpen 的效果，见原语实现）
 		  const headerContent = jsxs("span", {
 		    key: "hdr",
-		    "data-nmlite-spike": "check-counts",
+		    "data-oecm-spike": "check-counts",
 		    style: { display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "12px", color: "var(--dsw-alias-label-secondary)" },
 		    children: [
 		      jsx("span", { key: "n", children: "结论 " + String(entry.results.length) + " 条 · " + order.map((k) => k + "=" + String(counts[k])).join(" · ") }),
@@ -343,7 +343,7 @@ window.__ModuleLoader__.load({
 		  const title = name === "" ? "检查项 " + entry.checkId : "检查项 " + entry.checkId + " · " + name;
 
 		  return jsx("div", {
-		    "data-nmlite-spike": "check",
+		    "data-oecm-spike": "check",
 		    "data-check-id": entry.checkId,
 		    "data-expanded": props.open ? "true" : "false",
 		    style: { marginBottom: "12px" },
@@ -356,9 +356,9 @@ window.__ModuleLoader__.load({
 		      keepContentWhenOpen: true, // ⇒ 计数/FAIL 标签在展开后仍留在标题行上
 		      onToggle: onToggle,
 		      collapsedContent: headerContent,
-		      className: "nmlite-check-row",
+		      className: "oecm-check-row",
 		      children: jsx("div", {
-		        "data-nmlite-spike": "check-body",
+		        "data-oecm-spike": "check-body",
 		        style: { paddingLeft: "4px", borderTop: "1px solid var(--dsw-alias-border-l2)" },
 		        children: entry.results.map((r, i) => jsx(ResultRow, { key: String(i), result: r })),
 		      }),
@@ -381,7 +381,7 @@ window.__ModuleLoader__.load({
 		  if (notRun.length === 0) return null;
 		  const n = String(notRun.length);
 		  return jsxs("section", {
-		    "data-nmlite-spike": "not-run-section",
+		    "data-oecm-spike": "not-run-section",
 		    style: {
 		      border: "1px dashed var(--dsw-alias-border-l3)",
 		      borderRadius: "var(--dsw-radius-md, 8px)",
@@ -390,22 +390,22 @@ window.__ModuleLoader__.load({
 		      marginBottom: "20px",
 		    },
 		    children: [
-		      jsxs("div", { key: "t", "data-nmlite-spike": "not-run-headline", style: { fontWeight: 500, marginBottom: "4px" }, children: [
+		      jsxs("div", { key: "t", "data-oecm-spike": "not-run-headline", style: { fontWeight: 500, marginBottom: "4px" }, children: [
 		        jsx("span", { key: "g", "aria-hidden": "true", children: "⊘ " }),
 		        "未跑 " + n + " 项：这些项",
 		        jsx("strong", { key: "s", children: "没有结论" }),
 		      ] }),
-		      jsx("div", { key: "w", "data-nmlite-spike": "not-run-warning", style: { color: "var(--dsw-alias-state-warn-label)", marginBottom: "8px" }, children:
+		      jsx("div", { key: "w", "data-oecm-spike": "not-run-warning", style: { color: "var(--dsw-alias-state-warn-label)", marginBottom: "8px" }, children:
 		        "未跑 " + n + " 项没有结论，这不等于设备健康。请按下面四类口径逐类处理。" }),
 		      jsx("ul", { key: "l", style: { margin: 0, paddingLeft: "18px" }, children: notRun.map((item, i) => {
 		        const doc = notRunDoctrine(item.reason);
-		        return jsxs("li", { key: String(i), "data-nmlite-spike": "not-run-item", "data-reason": item.reason, style: { marginBottom: "8px" }, children: [
+		        return jsxs("li", { key: String(i), "data-oecm-spike": "not-run-item", "data-reason": item.reason, style: { marginBottom: "8px" }, children: [
 		          jsxs("div", { key: "a", children: [
 		            jsx("strong", { key: "i", children: "检查项 " + item.checkId }),
-		            jsx("span", { key: "r", "data-nmlite-spike": "not-run-reason", style: { marginLeft: "6px" }, children: item.reason }),
+		            jsx("span", { key: "r", "data-oecm-spike": "not-run-reason", style: { marginLeft: "6px" }, children: item.reason }),
 		          ] }),
-		          jsx("div", { key: "c", "data-nmlite-spike": "not-run-meaning", style: { color: "var(--dsw-alias-label-secondary)" }, children: withEmphasis(doc.meaning) }),
-		          jsx("div", { key: "d", "data-nmlite-spike": "not-run-owner", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: "该谁处理：" + doc.owner }),
+		          jsx("div", { key: "c", "data-oecm-spike": "not-run-meaning", style: { color: "var(--dsw-alias-label-secondary)" }, children: withEmphasis(doc.meaning) }),
+		          jsx("div", { key: "d", "data-oecm-spike": "not-run-owner", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: "该谁处理：" + doc.owner }),
 		          item.detail !== null && item.detail !== undefined
 		            ? jsx("div", { key: "e", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: withEmphasis(item.detail) })
 		            : null,
@@ -421,7 +421,7 @@ window.__ModuleLoader__.load({
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const Tag = require(PRIMITIVES).Tag;
 		  return jsxs("div", {
-		    "data-nmlite-spike": "legend",
+		    "data-oecm-spike": "legend",
 		    style: { display: "flex", flexDirection: "column", gap: "6px", marginBottom: "20px" },
 		    children: [
 		      jsx("div", { key: "t", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: "状态名一律照抄后端给的词汇表；颜色用 DSH 原语 Tag 的既有语义色。" }),
@@ -442,14 +442,14 @@ window.__ModuleLoader__.load({
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const e = props.error;
 		  const hint = {
-		    API_UNREACHABLE: "这一类是连不上：NMLite 没起、端口不对、或 apiBase 写错。",
+		    API_UNREACHABLE: "这一类是连不上：OECM 没起、端口不对、或 apiBase 写错。",
 		    AUTH_REJECTED: "这一类是鉴权：令牌无效或过期（与网络不通是两回事，别去查网络）。",
-		    NO_REPORT: "这一类是还没跑过巡检：去 NMLite 那边执行一次 check run（或 serve --check）。",
-		    TOKEN_UNREADABLE: "这一类是令牌文件读不到：确认 NMLite 起过一次、路径正确、权限可读。",
+		    NO_REPORT: "这一类是还没跑过巡检：去 OECM 那边执行一次 check run（或 serve --check）。",
+		    TOKEN_UNREADABLE: "这一类是令牌文件读不到：确认 OECM 起过一次、路径正确、权限可读。",
 		    UPSTREAM_ERROR: "这一类是上游返回了非预期响应：看 detail 里的原文。",
 		  }[e.code];
 		  return jsxs("div", {
-		    "data-nmlite-spike": "error",
+		    "data-oecm-spike": "error",
 		    "data-error-code": e.code,
 		    style: {
 		      border: "1px solid var(--dsw-alias-state-error-primary)",
@@ -459,10 +459,10 @@ window.__ModuleLoader__.load({
 		      maxWidth: "760px",
 		    },
 		    children: [
-		      jsx("div", { key: "m", "data-nmlite-spike": "error-message", style: { fontWeight: 500, color: "var(--dsw-alias-state-error-primary)" }, children: e.message }),
+		      jsx("div", { key: "m", "data-oecm-spike": "error-message", style: { fontWeight: 500, color: "var(--dsw-alias-state-error-primary)" }, children: e.message }),
 		      jsx("div", { key: "c", style: { fontFamily: "var(--dsw-font-family-mono, monospace)", fontSize: "12px", color: "var(--dsw-alias-label-secondary)", margin: "6px 0" }, children: "code = " + e.code }),
 		      hint !== undefined ? jsx("div", { key: "h", style: { color: "var(--dsw-alias-label-secondary)" }, children: hint }) : null,
-		      e.detail !== undefined && e.detail !== null ? jsx("div", { key: "d", "data-nmlite-spike": "error-detail", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginTop: "6px" }, children: withEmphasis(e.detail) }) : null,
+		      e.detail !== undefined && e.detail !== null ? jsx("div", { key: "d", "data-oecm-spike": "error-detail", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginTop: "6px" }, children: withEmphasis(e.detail) }) : null,
 		    ],
 		  });
 		}
@@ -477,7 +477,7 @@ window.__ModuleLoader__.load({
 		 *    根 `height:100%; min-height:0; display:flex; flex-direction:column`
 		 *    滚动体 `flex:1 1 0%; min-height:0; overflow-y:auto`。
 		 */
-		function NmlitePanel() {
+		function OecmPanel() {
 		  const React = require("react");
 		  const jsxs = require("react/jsx-runtime").jsxs;
 		  const jsx = require("react/jsx-runtime").jsx;
@@ -536,7 +536,7 @@ window.__ModuleLoader__.load({
 		      .catch((e) => {
 		        if (!alive) return;
 		        // ⚠️ 这是"连本插件的宿主路由都失败"（插件没挂上/宿主没起来），
-		        //    与"宿主连不上 NMLite"是**两层**，故给不同的 code。
+		        //    与"宿主连不上 OECM"是**两层**，故给不同的 code。
 		        setState({ phase: "error", error: { code: "PLUGIN_ROUTE_UNAVAILABLE", message: "连本插件的宿主路由失败（插件可能没挂载）", detail: String(e.message ?? e) } });
 		      });
 		    return () => {
@@ -546,7 +546,7 @@ window.__ModuleLoader__.load({
 
 		  let body;
 		  if (state.phase === "loading") {
-		    body = jsx("div", { "data-nmlite-spike": "loading", style: { color: "var(--dsw-alias-label-secondary)" }, children: "正在取报告…" });
+		    body = jsx("div", { "data-oecm-spike": "loading", style: { color: "var(--dsw-alias-label-secondary)" }, children: "正在取报告…" });
 		  } else if (state.phase === "error") {
 		    body = jsx(ErrorView, { error: state.error });
 		  } else {
@@ -558,16 +558,16 @@ window.__ModuleLoader__.load({
 		    body = jsxs("div", { key: "b", children: [
 		      jsxs("div", {
 		        key: "m",
-		        "data-nmlite-spike": "meta",
+		        "data-oecm-spike": "meta",
 		        style: { display: "flex", flexWrap: "wrap", gap: "4px 16px", fontSize: "12px", marginBottom: "12px" },
 		        children: [
 		          jsx("span", { key: "d", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "设备 " + String(report.device) }),
 		          jsx(TimeItem, { key: "s", slot: "started-at", label: "巡检开始", iso: report.startedAt }),
-		          jsx(TimeItem, { key: "r", slot: "received-at", label: "NMLite 收到", iso: report.receivedAt }),
+		          jsx(TimeItem, { key: "r", slot: "received-at", label: "OECM 收到", iso: report.receivedAt }),
 		          jsx(TimeItem, { key: "f", slot: "fetched-at", label: "本页取数", iso: state.envelope.fetchedAt, hint: relativeHint(state.envelope.fetchedAt) }),
 		        ],
 		      }),
-		      jsx("div", { key: "c", "data-nmlite-spike": "counts", style: { marginBottom: "16px" }, children:
+		      jsx("div", { key: "c", "data-oecm-spike": "counts", style: { marginBottom: "16px" }, children:
 		        "后端给的计数：" + "checksWithResults=" + String(counts.checksWithResults) + " · results=" + String(counts.results) + " · fail=" + String(counts.fail) + " · notRun=" + String(counts.notRun) }),
 		      jsx(Legend, { key: "l" }),
 		      jsx(NotRunSection, { key: "n", notRun: report.notRun ?? [] }),
@@ -579,11 +579,11 @@ window.__ModuleLoader__.load({
 		          children: [
 		            jsx(Button, {
 		              key: "all",
-		              "data-nmlite-spike": "toggle-all",
+		              "data-oecm-spike": "toggle-all",
 		              variant: "outline",
 		              size: "sm",
 		              // ⚠️ `Button` 会把 `...rest` 透传下去 ⇒ 这才是 `aria-controls` 能挂上的地方
-		              "aria-controls": "nmlite-checks",
+		              "aria-controls": "oecm-checks",
 		              "aria-expanded": allExpanded ? "true" : "false",
 		              onClick: function () {
 		                // 语义：**覆盖式** —— 按一次把**所有**项设成同一个目标状态，
@@ -598,8 +598,8 @@ window.__ModuleLoader__.load({
 		        }),
 		        jsx("div", {
 		          key: "list",
-		          id: "nmlite-checks",
-		          "data-nmlite-spike": "checks",
+		          id: "oecm-checks",
+		          "data-oecm-spike": "checks",
 		          children: entries.map((entry) =>
 		            jsx(CheckItemMemo, {
 		              key: entry.checkId,
@@ -611,13 +611,13 @@ window.__ModuleLoader__.load({
 		          ),
 		        }),
 		      ] }),
-		      jsx("div", { key: "d", "data-nmlite-spike": "disclaimer", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginTop: "8px", paddingTop: "8px", borderTop: "1px solid var(--dsw-alias-border-l2)" }, children:
-		        "本面板只呈现后端结论，不做判定：所有状态名与计数均来自 NMLite 的只读 API，未在前端重算或改名。" }),
+		      jsx("div", { key: "d", "data-oecm-spike": "disclaimer", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginTop: "8px", paddingTop: "8px", borderTop: "1px solid var(--dsw-alias-border-l2)" }, children:
+		        "本面板只呈现后端结论，不做判定：所有状态名与计数均来自 OECM 的只读 API，未在前端重算或改名。" }),
 		    ] });
 		  }
 
 		  return jsxs("div", {
-		    "data-nmlite-spike": "panel-root",
+		    "data-oecm-spike": "panel-root",
 		    style: {
 		      // ⚠️ 撑满槽位给的固定高度区域，把滚动交给下面的滚动体（见文件头 ①）
 		      height: "100%",
@@ -635,16 +635,16 @@ window.__ModuleLoader__.load({
 		    children: [
 		      jsxs("header", {
 		        key: "h",
-		        "data-nmlite-spike": "header",
+		        "data-oecm-spike": "header",
 		        style: { flex: "0 0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", padding: "16px 20px 8px" },
 		        children: [
-		          jsx("h1", { key: "t", "data-nmlite-spike": "title", style: { margin: 0, fontSize: "16px", fontWeight: 500 }, children: "NMLite 巡检报告" }),
-		          jsx(Button, { key: "r", "data-nmlite-spike": "refresh", variant: "outline", size: "md", onClick: () => setNonce((n) => n + 1), children: "重新取一次" }),
+		          jsx("h1", { key: "t", "data-oecm-spike": "title", style: { margin: 0, fontSize: "16px", fontWeight: 500 }, children: "OECM 巡检报告" }),
+		          jsx(Button, { key: "r", "data-oecm-spike": "refresh", variant: "outline", size: "md", onClick: () => setNonce((n) => n + 1), children: "重新取一次" }),
 		        ],
 		      }),
 		      jsx("div", {
 		        key: "s",
-		        "data-nmlite-spike": "scroll",
+		        "data-oecm-spike": "scroll",
 		        style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "0 20px 20px" },
 		        children: body,
 		      }),
@@ -654,10 +654,10 @@ window.__ModuleLoader__.load({
 
 		function apply(ctx) {
 		  ctx.slots.inject("main", function* () {
-		    yield ctx.slots.register({ name: "main", key: PANEL_ID }, NmlitePanel);
+		    yield ctx.slots.register({ name: "main", key: PANEL_ID }, OecmPanel);
 		  });
 		  ctx.slots.inject("sidebar.panellist", function* () {
-		    yield ctx.slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: 0, label: () => "NMLite" }, NmliteIcon);
+		    yield ctx.slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: 0, label: () => "OECM" }, OecmIcon);
 		  });
 		}
 

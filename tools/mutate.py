@@ -37,7 +37,7 @@ mutate.py —— 变异驱动（把"先提交再变异"从纪律落成工具强�
 
   python3 tools/mutate.py run \
     --name "AM6 命令在引擎之外额外发 RPC" \
-    --file app/src/main/kotlin/com/nmlite/app/CheckRun.kt \
+    --file app/src/main/kotlin/com/oecm/app/CheckRun.kt \
     --replace 'val report = try {' --with 'runBlocking { plan.runs.forEach { transport.rpc(Rpc("<rpc/>", "x")) } }
             val report = try {' \
     --test ':app:test'

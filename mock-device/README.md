@@ -37,7 +37,7 @@ mock-device/build/install/mock-device/bin/mock-device \
 数据来源  : 内网真机只读核查（§1.3/§1.4）：links=0、topologies=126、126 个业务口带光 5.4~7.9 dBm…
 监听      : 127.0.0.1:8300（SSH + netconf subsystem；只绑回环）
 凭据      : 用户名 mockuser（口令按启动参数；**错误凭据会被拒绝**，与真机一致）
-主机密钥  : /home/<you>/.nmlite/mock-device/hostkey.ser（本次新建并落盘 ⇒ 重启不变）
+主机密钥  : /home/<you>/.oecm/mock-device/hostkey.ser（本次新建并落盘 ⇒ 重启不变）
 指纹      : SHA256:qx1iANBlNIGqi+CeppYOuuA3UVz7DIYVXBpAKdHIWAU   ← 写 devices.<id>.hostKey.fingerprints
 known_hosts 一行（可直接追加）:
   [127.0.0.1]:8300 ecdsa-sha2-nistp521 AAAAE2VjZHNh…
@@ -50,20 +50,20 @@ known_hosts 一行（可直接追加）:
 | `--port <n>` | 监听端口（默认 `830`，NETCONF 的标准端口；`0` = 系统分配随机端口） |
 | `--scenario <name>` | 数据场景（默认 `healthy`；`--list-scenarios` 看全部） |
 | `--username` / `--password` | 登录凭据（默认 `mockuser` / `mockpass`）；**错的会被拒** |
-| `--host-key <path>` | 主机密钥文件（默认 `~/.nmlite/mock-device/hostkey.ser`）。同一路径**重启后指纹不变** |
+| `--host-key <path>` | 主机密钥文件（默认 `~/.oecm/mock-device/hostkey.ser`）。同一路径**重启后指纹不变** |
 | `--no-persistent-host-key` | 临时密钥（每次启动都不同）——**只适合一次性演示**：客户端没法配信任锚 |
 | `--list-scenarios` / `--help` | 列出场景 / 帮助 |
 
 ⚠️ **只绑 `127.0.0.1`**：假设备不该被外部网络访问到。要让别人看，请让对方访问你机器上的
-NMLite 面板，而不是把假设备暴露出去。
+OECM 面板，而不是把假设备暴露出去。
 ⚠️ 主机密钥文件是**本机开发资产**（不是凭据）。默认路径在用户目录下，天然在仓库之外。
 
-### 2. NMLite 侧：**完全按真机配**（终端 B）
+### 2. OECM 侧：**完全按真机配**（终端 B）
 
 ```properties
 # app.properties —— 注意：没有任何 mock 相关开关
-nmlite.plugins.dir=<插件目录>
-nmlite.checks.config=<checks.yaml>
+oecm.plugins.dir=<插件目录>
+oecm.checks.config=<checks.yaml>
 admission.segments=127.0.0.0/8
 admission.vendors.Huawei.models=TKP1OM256
 devices.MOCK1.host=127.0.0.1
@@ -75,8 +75,8 @@ devices.MOCK1.hostKey.fingerprints=SHA256:qx1i…    # ← 上面打印的指纹
 ```
 
 ```bash
-NMLITE_DEVICE_MOCK1_USERNAME=mockuser NMLITE_DEVICE_MOCK1_PASSWORD=mockpass \
-  nmlite serve --check MOCK1                       # ← 注意：没有 --mock
+OECM_DEVICE_MOCK1_USERNAME=mockuser OECM_DEVICE_MOCK1_PASSWORD=mockpass \
+  oecm serve --check MOCK1                       # ← 注意：没有 --mock
 ```
 
 ⚠️ 不想写指纹也可以写 `devices.MOCK1.hostKey.knownHosts=<path>`，把启动输出里那行

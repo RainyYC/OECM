@@ -1,0 +1,455 @@
+/*
+ * OECM — app (test)
+ * 只读 HTTP 面的**装配**：路由接上去没有、报告从哪来、鉴权在不在、失败是否响亮
+ *
+ * ============================================================================
+ * 【本文件测的是"接缝"，不是 host 的协议行为】
+ *
+ * host 侧的协议行为（401 三态、回环、不回显令牌、审计）由 `HttpApiServerTest` 覆盖。
+ * 这里只回答 app 独有的三个问题：
+ *   1. **报告从哪来**：路由只读内存里的最近一次 —— 所以"没跑过巡检"必须是 404，
+ *      而**绝不能**是"路由顺手跑一次"（那会让任何持令牌者都能让设备被巡检）。
+ *      本文件用**计数替身**盯住这一点：给路由打请求，会话工厂的调用数必须仍是 0。
+ *   2. **鉴权真的在**：app 装出来的面必须带 host 的鉴权（无令牌 → 401）。
+ *   3. **失败响亮**：端口被占用时 `assemble` 必须**抛**，而不是降级到别的端口
+ *      或返回一个"看起来装好了"的 runtime。
+ *
+ * ⚠️ 端口一律 `0`（由 OS 分配），断言用实际端口 —— 不把固定端口写进断言。
+ * ============================================================================
+ */
+package com.oecm.app
+
+import com.oecm.engine.CheckEngineImpl
+import com.oecm.engine.InspectionReport
+import com.oecm.plugin.Report
+import com.oecm.host.web.HttpApiServer
+import com.oecm.host.web.WebServerStartupException
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.DeviceRef as SouthboundDeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+
+@Timeout(60)
+class WebApiTest {
+
+    // ========================================================================
+    // 夹具
+    // ========================================================================
+
+    private fun properties(@TempDir dir: Path, webLines: List<String> = emptyList()): Path {
+        val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }
+        val cfg = dir.resolve("app.properties")
+        Files.writeString(
+            cfg,
+            (listOf(
+                // ⚠️ 路径一律走 asPropsValue()：`Properties.load` 会把 `\` 当转义吃掉，
+                //    Windows 上文件会落到错误位置且**不报错**（有专门的扫描测试盯这条，
+                //    见 PropertiesPathLintTest）。
+                "oecm.plugins.dir=${plugins.asPropsValue()}",
+                "admission.segments=10.0.0.0/8",
+            ) + webLines).joinToString("\n") + "\n",
+        )
+        return cfg
+    }
+
+    /** 装一个开了 HTTP 面的 runtime（`port = 0`）。同时给出"会话工厂被调了几次"的计数。 */
+    private fun assembleWithWeb(dir: Path, extra: List<String> = emptyList()): Pair<AppRuntime, AtomicInteger> {
+        val cfg = properties(
+            dir,
+            listOf(
+                "oecm.web.enabled=true",
+                "oecm.web.port=0",
+                "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
+            ) + extra,
+        )
+        val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
+        val sessions = AtomicInteger(0)
+        val runtime = AppRuntime.assemble(
+            config,
+            AssemblyOverrides(
+                startWatcher = false,
+                env = emptyMap(),
+                // ⚠️ 计数替身：只读路由**不得**触碰会话（它没有触发巡检的能力）。
+                sessionFactory = { device ->
+                    sessions.incrementAndGet()
+                    error("只读路由不得建会话（device=$device）")
+                },
+            ),
+        )
+        return runtime to sessions
+    }
+
+    private fun get(port: Int, path: String, token: String? = null): HttpResponse<String> {
+        val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).GET()
+        token?.let { builder.header("Authorization", "Bearer $it") }
+        return HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofString())
+    }
+
+    /** 从生成的令牌文件里取第一条"人"令牌（运维就是这么做的）。 */
+    private fun tokenOf(authFile: Path, source: String): String =
+        Files.readAllLines(authFile)
+            .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith(source) }
+            .trim().split(Regex("\\s+"))[0]
+
+    /** 把文本转成"出现在 JSON 字符串里的形态"（用于断言包含关系，与 host 的 quote 规则一致）。 */
+    private fun esc(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"")
+
+    private fun report(device: String = "OXC-1"): InspectionReport = InspectionReport(
+        device = SouthboundDeviceRef(device),
+        startedAt = Instant.parse("2024-06-01T00:00:00Z"),
+        reports = listOf(
+            Report(
+                checkId = "3",
+                results = listOf(
+                    CheckResult("3", "PORT-1-1-1", CheckStatus.PASS, expected = "> -60.0 dBm", actual = "6.0 dBm"),
+                    CheckResult("3", "PORT-1-1-9", CheckStatus.FAIL, expected = "← 有拓扑登记", actual = "无拓扑登记"),
+                ),
+            ),
+        ),
+        notRun = listOf(InspectionReport.NotRun("8", InspectionReport.NotRunReason.DISABLED_BY_CONFIG, "写路径未启用")),
+    )
+
+    // ========================================================================
+    // 一、装配：默认关闭 / 打开后可用 / 只读
+    // ========================================================================
+
+    @Test
+    @DisplayName("★ 默认**关闭**：不打开就不占端口（否则每次装配都可能撞端口）")
+    fun disabledByDefault(@TempDir dir: Path) {
+        val config = AppConfigLoader.load(configPath = properties(dir), env = emptyMap())
+
+        assertFalse(config.web.enabled, "默认必须是关闭")
+        assertEquals(HttpApiServer.DEFAULT_PORT, config.web.port, "默认端口与 host 同源")
+        // ⚠️ 这一条是**变异验证发现缺口后补的**：上面两条走的是**配置加载器**的默认，
+        //    而加载器总是显式赋值 ⇒ 把数据类的默认改成 true 时，上面两条仍会绿。
+        //    "默认关闭"这条性质有两个入口（加载器 + 数据类），两个都要钉住。
+        assertFalse(WebApiConfig().enabled, "数据类的默认也必须是关闭（直接构造的用法同样不能占端口）")
+        AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = emptyMap())).use { runtime ->
+            assertNull(runtime.webApi, "未启用时不得起 HTTP 面")
+        }
+    }
+
+    @Test
+    @DisplayName("★ 打开后：只绑回环、路由就位；无令牌 → 401（鉴权真的接上了）")
+    fun enabledServerIsLoopbackAndAuthenticated(@TempDir dir: Path) {
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            val web = runtime.webApi
+            assertNotNull(web, "启用后必须起 HTTP 面")
+            assertEquals("127.0.0.1", web!!.boundAddress!!.hostAddress, "只允许回环监听")
+            assertTrue(web.port > 0, "port=0 时必须拿到 OS 分配的实际端口")
+
+            val unauthorized = get(web.port, WebApiRoutes.PATH_INSPECTION_REPORT)
+            assertEquals(401, unauthorized.statusCode(), "app 装出来的面必须带 host 的鉴权")
+            assertEquals(0, sessions.get(), "鉴权失败不该触碰会话")
+        }
+    }
+
+    // ========================================================================
+    // 二、报告从哪来：内存里的最近一次（**不触发巡检**）
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 没跑过巡检 → 404（且**零会话**）：只读路由不得替调用方触发设备取数")
+    fun noReportYields404AndNeverTouchesDevices(@TempDir dir: Path) {
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            val token = tokenOf(runtime.config.web.authFile, "human")
+            val res = get(runtime.webApi!!.port, WebApiRoutes.PATH_INSPECTION_REPORT, token)
+
+            assertEquals(404, res.statusCode(), "没有报告时必须是 404：${res.body()}")
+            assertTrue(res.body().contains("no_report"), res.body())
+            assertTrue(
+                res.body().contains("不会") && res.body().contains("触发巡检"),
+                "响应要说清'HTTP 面不会替你触发巡检'：${res.body()}",
+            )
+            assertEquals(0, sessions.get(), "★ 只读路由绝不能建会话（建会话就有触发巡检的可能）")
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 报告入内存后：200 + JSON 含设备/结论/未跑项，且仍然零会话")
+    fun publishedReportIsServedAsJson(@TempDir dir: Path) {
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            // 模拟一次 `check run` 的产出（本测试只关心"存进去之后能不能读出来"）
+            runtime.reportHub.put(report("OXC-1"))
+            val token = tokenOf(runtime.config.web.authFile, "human")
+            val res = get(runtime.webApi!!.port, WebApiRoutes.PATH_INSPECTION_REPORT, token)
+
+            assertEquals(200, res.statusCode(), res.body())
+            val body = res.body()
+            assertTrue(body.contains("\"device\":\"OXC-1\""), body)
+            assertTrue(body.contains("\"checkId\":\"3\""), body)
+            assertTrue(body.contains("PORT-1-1-9"), body)
+            assertTrue(body.contains("\"status\":\"FAIL\""), body)
+            assertTrue(body.contains("\"reason\":\"DISABLED_BY_CONFIG\""), "未跑项也要给出来：$body")
+            assertTrue(body.contains("\"fail\":1"), "汇总计数必须正确：$body")
+            assertEquals(0, sessions.get(), "★ 读报告不得触碰会话")
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 报告 JSON 带检查项**名称**（唯一来源 = CheckPlan 的 §2 表），与 notRun 的 reason")
+    fun reportJsonCarriesCheckNames() {
+        val dir = Files.createTempDirectory("oecm-webapi-name-")
+        try {
+            val (runtime, _) = assembleWithWeb(dir)
+            runtime.use {
+                runtime.reportHub.put(report("OXC-1"))
+                val token = tokenOf(runtime.config.web.authFile, "human")
+                val body = get(runtime.webApi!!.port, WebApiRoutes.PATH_INSPECTION_REPORT, token).body()
+
+                // ★ 名称来自 CheckPlan.TWELVE（app 侧 §2 表），不是插件、不是前端另存一份
+                val expectedName = CheckPlan.TWELVE.single { it.id == "3" }.name
+                assertTrue(
+                    body.contains("\"name\":\"" + expectedName.replace("\"", "\\\"") + "\""),
+                    "报告项必须带 §2 的名称（面板不该只显示'检查项 3'）：$body",
+                )
+                // 未跑项也带名称与原因
+                assertTrue(body.contains("\"checkId\":\"8\""), body)
+                assertTrue(
+                    body.contains("\"reason\":\"DISABLED_BY_CONFIG\""),
+                    "notRun 要给出机器可判的 reason：$body",
+                )
+            }
+        } finally {
+            CheckFixtures.deleteTree(dir)
+        }
+    }
+
+    @Test
+    @DisplayName("★★ notRun 的口径与责任人**作为数据**给出（唯一来源 = engine 的 NotRunReason 字段）")
+    fun notRunCarriesMeaningAndOwner() {
+        val dir = Files.createTempDirectory("oecm-webapi-notrun-")
+        try {
+            val (runtime, _) = assembleWithWeb(dir)
+            runtime.use {
+                runtime.reportHub.put(report("OXC-1"))
+                val token = tokenOf(runtime.config.web.authFile, "human")
+                val body = get(runtime.webApi!!.port, WebApiRoutes.PATH_INSPECTION_REPORT, token).body()
+
+                val reason = InspectionReport.NotRunReason.DISABLED_BY_CONFIG
+                // ⚠️ 断言的是"API 给出的就是枚举里的那份文本"（同一个事实来源），
+                //    而不是"API 里有一段看着像口径的话"——后者会在枚举改动后静默漂移。
+                assertTrue(body.contains("\"meaning\":\"" + esc(reason.meaning) + "\""), "缺少 meaning：$body")
+                assertTrue(body.contains("\"owner\":\"" + esc(reason.owner) + "\""), "缺少 owner：$body")
+                assertTrue(reason.meaning.isNotBlank() && reason.owner.isNotBlank(), "四类的口径与责任人不得为空")
+            }
+        } finally {
+            CheckFixtures.deleteTree(dir)
+        }
+    }
+
+    @Test
+    @DisplayName("★ 名称查不到时落成 JSON null（**不要**回退成用 id 拼一个名字）")
+    fun unknownCheckIdYieldsNullName() {
+        assertNull(WebApiRoutes.nameOfCheck("99"), "计划表里没有的 id ⇒ null")
+        assertEquals(CheckPlan.TWELVE.single { it.id == "7" }.name, WebApiRoutes.nameOfCheck("7"))
+
+        val stored = ReportHub.Stored(report().copy(reports = listOf(Report("99", emptyList()))), Instant.now())
+        val json = WebApiRoutes.renderReportJson(stored)
+        assertTrue(json.contains("\"name\":null"), "未知 checkId 的名称必须是 null：$json")
+    }
+
+    @Test
+    @DisplayName("★ 按设备取报告：`?device=` 命中/未命中分别是 200 与 404（且提示已知设备）")
+    fun reportByDevice(@TempDir dir: Path) {
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            runtime.reportHub.put(report("OXC-1"))
+            val token = tokenOf(runtime.config.web.authFile, "human")
+            val port = runtime.webApi!!.port
+
+            val hit = get(port, "${WebApiRoutes.PATH_INSPECTION_REPORT}?device=OXC-1", token)
+            assertEquals(200, hit.statusCode(), hit.body())
+            assertTrue(hit.body().contains("OXC-1"))
+
+            val miss = get(port, "${WebApiRoutes.PATH_INSPECTION_REPORT}?device=OXC-9", token)
+            assertEquals(404, miss.statusCode())
+            assertTrue(miss.body().contains("OXC-1"), "404 里要给出已知设备，运维才知道该查什么：${miss.body()}")
+            assertEquals(0, sessions.get())
+        }
+    }
+
+    @Test
+    @DisplayName("★ 幂等：同一请求打两次结果一致（只读路由不得有副作用）")
+    fun routeIsIdempotent(@TempDir dir: Path) {
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            runtime.reportHub.put(report())
+            val token = tokenOf(runtime.config.web.authFile, "human")
+            val port = runtime.webApi!!.port
+
+            val first = get(port, WebApiRoutes.PATH_INSPECTION_REPORT, token)
+            val second = get(port, WebApiRoutes.PATH_INSPECTION_REPORT, token)
+
+            assertEquals(200, first.statusCode())
+            assertEquals(first.body().replace("\"receivedAt\":\"[^\"]*\"".toRegex(), "\"receivedAt\":\"X\""),
+                second.body().replace("\"receivedAt\":\"[^\"]*\"".toRegex(), "\"receivedAt\":\"X\""),
+                "两次响应除接收时刻外必须一致（幂等）")
+            assertEquals(0, sessions.get())
+        }
+    }
+
+    // ========================================================================
+    // 三、失败响亮
+    // ========================================================================
+
+    @Test
+    @DisplayName("★ 端口被占用 ⇒ assemble 抛（不换端口、不返回'看起来装好了'的 runtime）")
+    fun portInUseFailsAssembly(@TempDir dir: Path) {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { occupied ->
+            val cfg = properties(
+                dir,
+                listOf(
+                    "oecm.web.enabled=true",
+                    "oecm.web.port=${occupied.localPort}",
+                    "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
+                ),
+            )
+            val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
+
+            val thrown = assertThrows(WebServerStartupException::class.java) {
+                AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = emptyMap()))
+            }
+            assertTrue(thrown.message!!.contains("无法绑定"), thrown.message!!)
+        }
+    }
+
+    @Test
+    @DisplayName("★ 令牌文件：首次装配生成 0600 两条（人/Agent），且**只在文件里**（日志不回显）")
+    fun tokenFileIsGeneratedWithStrictPermissions(@TempDir dir: Path) {
+        val (runtime, _) = assembleWithWeb(dir)
+        runtime.use {
+            val authFile = runtime.config.web.authFile
+            assertTrue(Files.exists(authFile), "首次装配必须生成令牌文件")
+            assertEquals(
+                "rw-------",
+                java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(authFile)),
+                "令牌文件必须是 0600",
+            )
+            val human = tokenOf(authFile, "human")
+            val agent = tokenOf(authFile, "agent")
+            assertTrue(human.length >= 16 && agent.length >= 16)
+            assertFalse(human == agent, "人与 Agent 必须是**两条不同**的令牌（来源才可判定）")
+
+            // 两条令牌都能用，且来源不同（来源由令牌在服务端判定）
+            runtime.reportHub.put(report())
+            val port = runtime.webApi!!.port
+            assertEquals(200, get(port, WebApiRoutes.PATH_INSPECTION_REPORT, human).statusCode())
+            assertEquals(200, get(port, WebApiRoutes.PATH_INSPECTION_REPORT, agent).statusCode())
+            assertEquals(401, get(port, WebApiRoutes.PATH_INSPECTION_REPORT, "not-a-real-token-000000").statusCode())
+        }
+    }
+
+    @Test
+    @DisplayName("★ 配置校验：端口越界 / 布尔值含糊 ⇒ 配置期报错（不拖到绑定那一刻）")
+    fun configValidation(@TempDir dir: Path) {
+        val badPort = properties(dir, listOf("oecm.web.enabled=true", "oecm.web.port=70000"))
+        val portError = assertThrows(ConfigException::class.java) {
+            AppConfigLoader.load(configPath = badPort, env = emptyMap())
+        }
+        assertTrue(portError.message!!.contains("65535"), portError.message!!)
+
+        val badBool = properties(dir, listOf("oecm.web.enabled=yes"))
+        val boolError = assertThrows(ConfigException::class.java) {
+            AppConfigLoader.load(configPath = badBool, env = emptyMap())
+        }
+        assertTrue(boolError.message!!.contains("true/false"), boolError.message!!)
+    }
+
+    // ========================================================================
+    // 四、只读面的边界（本笔不放开写路径）
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 本笔只有只读路由：装配出来的面里不存在任何写路径（POST/PUT/DELETE 全部 405）")
+    fun noWriteRoutesAreRegistered(@TempDir dir: Path) {
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            val token = tokenOf(runtime.config.web.authFile, "human")
+            val port = runtime.webApi!!.port
+            val client = HttpClient.newHttpClient()
+
+            for (method in listOf("POST", "PUT", "DELETE", "PATCH")) {
+                val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port${WebApiRoutes.PATH_INSPECTION_REPORT}"))
+                    .header("Authorization", "Bearer $token")
+                val req = when (method) {
+                    "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString("{}")).build()
+                    "PUT" -> builder.PUT(HttpRequest.BodyPublishers.ofString("{}")).build()
+                    "DELETE" -> builder.DELETE().build()
+                    else -> builder.method("PATCH", HttpRequest.BodyPublishers.ofString("{}")).build()
+                }
+                val res = client.send(req, HttpResponse.BodyHandlers.ofString())
+                assertEquals(405, res.statusCode(), "$method 不得被接受（本笔只有只读路由）")
+            }
+            assertEquals(0, sessions.get(), "任何写法都不得触碰设备会话")
+        }
+    }
+
+    // ========================================================================
+    // 五、报告存放点自身的语义
+    // ========================================================================
+
+    @Test
+    @DisplayName("ReportHub：按**收到时刻**定'最近一次'（不是报告的 startedAt）")
+    fun hubLatestFollowsReceiptOrder() {
+        val hub = ReportHub()
+        val older = report("A").copy(startedAt = Instant.parse("2024-06-01T10:00:00Z"))
+        val newer = report("B").copy(startedAt = Instant.parse("2024-06-01T09:00:00Z"))
+
+        hub.put(older)
+        hub.put(newer)
+
+        assertEquals("B", hub.latest()!!.report.device.opaqueId, "最近一次按收到顺序，与报告自己的时刻无关")
+        assertEquals("A", hub.byDevice("A")!!.report.device.opaqueId)
+        assertEquals(2, hub.deviceCount())
+        assertEquals(listOf("A", "B"), hub.deviceIds())
+    }
+
+    @Test
+    @DisplayName("ReportHub：空时 latest 为 null（路由据此答 404，而不是 200+空报告）")
+    fun hubIsEmptyInitially() {
+        assertNull(ReportHub().latest())
+        assertNull(ReportHub().byDevice("X"))
+        assertEquals(0, ReportHub().deviceCount())
+    }
+
+    @Test
+    @DisplayName("JSON 渲染：null 落成 JSON 的 null（不是空串），且转义正确")
+    fun jsonRenderingEscapesAndKeepsNulls() {
+        val stored = ReportHub.Stored(
+            report().copy(
+                reports = listOf(
+                    Report("3", listOf(CheckResult("3", "PORT\"X\\1\n", CheckStatus.DATA_MISSING))),
+                ),
+            ),
+            Instant.parse("2024-06-01T00:00:01Z"),
+        )
+        val json = WebApiRoutes.renderReportJson(stored)
+
+        assertTrue(json.contains("\"expected\":null"), "null 必须是 JSON null：$json")
+        assertTrue(json.contains("PORT\\\"X\\\\1\\n"), "引号/反斜杠/换行必须被转义：$json")
+    }
+}

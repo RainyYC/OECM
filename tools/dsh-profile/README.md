@@ -1,4 +1,4 @@
-# NMLite 的**封闭 DSH**（profile + 装配脚本）
+# OECM 的**封闭 DSH**（profile + 装配脚本）
 
 > 用户的要求（原话）：
 > "这个 dsh 应该是在**系统中封闭**的，**仅在我们软件系统要求时才会有 dsh 升级 / 插件增删之类的操作**，
@@ -18,7 +18,7 @@
 
 放在 `tools/dsh-profile/` 的理由：`tools/` 已经是"DSH 侧集成物"的所在地
 （`tools/dsh-spike-plugin/` 是那个客户端插件），封闭层与它同属"怎么把 DSH 装成我们的内部组件"。
-不放 `app/`：它不是 NMLite 的发行物，而是**部署形态**。
+不放 `app/`：它不是 OECM 的发行物，而是**部署形态**。
 
 ## ② 封闭层到底关了哪些 row（逐条）
 
@@ -43,8 +43,8 @@
 
 ```bash
 # 装配（幂等）：DSH_HOME 指到**我们自己的目录**（这是封闭的前提）
-NMLITE_API_TOKEN_FILE=/abs/path/api-auth.tsv \
-  tools/dsh-assemble.sh /srv/nmlite/.dsh-home
+OECM_API_TOKEN_FILE=/abs/path/api-auth.tsv \
+  tools/dsh-assemble.sh /srv/oecm/.dsh-home
 ```
 
 装配脚本做四件事（每一步都有理由）：
@@ -60,7 +60,7 @@ NMLITE_API_TOKEN_FILE=/abs/path/api-auth.tsv \
 启动：
 
 ```bash
-DSH_HOME=/srv/nmlite/.dsh-home node <0.2.0-rc.2 的绝对路径>/lib/bin.js --profile nmlite --port 3099 --no-open
+DSH_HOME=/srv/oecm/.dsh-home node <0.2.0-rc.2 的绝对路径>/lib/bin.js --profile oecm --port 3099 --no-open
 ```
 
 ⚠️ **发行必须钉死 launcher**：本机 PATH 上的 `dsh` 是 **0.1.2-rc.1**（没有 `--from-default-profile`），
@@ -70,7 +70,7 @@ pnpm 全局装的才是 **0.2.0-rc.2**。装配脚本会**校验版本**并在�
 
 **能挡**：**界面与会话里的**插件管理动作。
 
-- 侧栏不再有 Plugins 入口；设置里不再有插件页/插件清单页（实测：`aside/nav` 里只剩 `NMLite`；
+- 侧栏不再有 Plugins 入口；设置里不再有插件页/插件清单页（实测：`aside/nav` 里只剩 `OECM`；
   页面文本里**一处**"插件"都没有）；
 - 客户端 roster 里**根本不含** `ui-plugin-manager` 的 bundle（实测：59 条清单里没有它）
   —— 不是"入口被隐藏"，是**这半边没被分发给浏览器**；
@@ -83,7 +83,7 @@ pnpm 全局装的才是 **0.2.0-rc.2**。装配脚本会**校验版本**并在�
 - 有文件写权限的人改 `$DSH_HOME/cordis.patch.yml`（站点层在封闭层**之后**应用）
   或加 `--patch`、或直接跑 CLI（`dsh plugin add` 对我们的 profile 照样有效）⇒ **封闭即被解除**。
 - ★ **实测**（`evidence.md` §4）：在站点层加 `- id: ui-plugin-manager` + `disabled: false` 重启后，
-  侧栏的 **Plugins 入口回来了**（`sidebar = ["NMLite","插件"]`）。拿掉那段又恢复封闭。
+  侧栏的 **Plugins 入口回来了**（`sidebar = ["OECM","插件"]`）。拿掉那段又恢复封闭。
   这是**如实记录**：本层不是"防篡改"，它防的是"界面/会话里的顺手操作"，不是"手里有 shell 的人"。
 - 上游自己也可能引入新的插件管理入口（升级时变了不会报错）。
 

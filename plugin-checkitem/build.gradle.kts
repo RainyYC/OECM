@@ -2,7 +2,7 @@
 // plugin-checkitem — 检查项插件（可热插拔）
 //
 // ⚠️ 本模块刻意做成**独立发布物**的形态：构建产物是一个带
-//    META-INF/services/com.nmlite.plugin.Plugin 声明的 jar，
+//    META-INF/services/com.oecm.plugin.Plugin 声明的 jar，
 //    由核心的 plugin-loader 在运行时装载——用于验证 §6.3 的热插拔链路
 //    真的能把一个"外部插件"插进来跑。
 //
@@ -27,10 +27,10 @@ dependencies {
 
 // 产出一个可直接投放到 plugins/ 目录的 jar
 tasks.named<Jar>("jar") {
-    archiveBaseName.set("nmlite-plugin-checkitem")
+    archiveBaseName.set("oecm-plugin-checkitem")
     manifest {
         attributes(
-            "Implementation-Title" to "NMLite checkitem plugin",
+            "Implementation-Title" to "OECM checkitem plugin",
             "Implementation-Version" to project.version,
         )
     }
@@ -47,7 +47,7 @@ tasks.named<Jar>("jar") {
 //   这也是加载器错误信息里给的建议（"若确需多插件，请各打成独立 jar"）。
 //
 // 【主 jar 不变】
-//   `nmlite-plugin-checkitem-<version>.jar` 仍是检查项 3（id=plugin-checkitem），
+//   `oecm-plugin-checkitem-<version>.jar` 仍是检查项 3（id=plugin-checkitem），
 //   清单与 SPI 声明一字未改——app 侧的集成测试按名字找它，行为不受影响。
 //
 // 【资源从哪来】
@@ -64,14 +64,14 @@ data class ExtraPluginJar(val slug: String, val taskName: String, val baseName: 
 
 val extraPluginJars = listOf(
     // ---- 组件级（检查项 1 / 2 / 10）----
-    ExtraPluginJar("board-config", "boardConfigPluginJar", "nmlite-plugin-checkitem-board-config"),
-    ExtraPluginJar("board-status", "boardStatusPluginJar", "nmlite-plugin-checkitem-board-status"),
-    ExtraPluginJar("port-fault-led", "portFaultLedPluginJar", "nmlite-plugin-checkitem-port-fault-led"),
+    ExtraPluginJar("board-config", "boardConfigPluginJar", "oecm-plugin-checkitem-board-config"),
+    ExtraPluginJar("board-status", "boardStatusPluginJar", "oecm-plugin-checkitem-board-status"),
+    ExtraPluginJar("port-fault-led", "portFaultLedPluginJar", "oecm-plugin-checkitem-port-fault-led"),
     // ---- 光口级（检查项 4 / 5 / 6 / 11）----
-    ExtraPluginJar("output-power", "outputPowerPluginJar", "nmlite-plugin-checkitem-output-power"),
-    ExtraPluginJar("source-output-power", "sourceOutputPowerPluginJar", "nmlite-plugin-checkitem-source-output-power"),
-    ExtraPluginJar("laser-bias-current", "laserBiasPluginJar", "nmlite-plugin-checkitem-laser-bias-current"),
-    ExtraPluginJar("port-usage", "portUsagePluginJar", "nmlite-plugin-checkitem-port-usage"),
+    ExtraPluginJar("output-power", "outputPowerPluginJar", "oecm-plugin-checkitem-output-power"),
+    ExtraPluginJar("source-output-power", "sourceOutputPowerPluginJar", "oecm-plugin-checkitem-source-output-power"),
+    ExtraPluginJar("laser-bias-current", "laserBiasPluginJar", "oecm-plugin-checkitem-laser-bias-current"),
+    ExtraPluginJar("port-usage", "portUsagePluginJar", "oecm-plugin-checkitem-port-usage"),
 )
 
 val extraJarTasks = extraPluginJars.map { spec ->
@@ -84,8 +84,8 @@ val extraJarTasks = extraPluginJars.map { spec ->
         // 类照常全量打进每个 jar（同一份代码），但 META-INF 换成该插件自己的清单与 SPI 声明：
         // 这是"一个 jar 一个插件"的关键——其余实现类只是同模块的代码，不参与本 jar 的声明。
         from(sourceSets.main.get().output) {
-            exclude("META-INF/nmlite-plugin.properties")
-            exclude("META-INF/services/com.nmlite.plugin.Plugin")
+            exclude("META-INF/oecm-plugin.properties")
+            exclude("META-INF/services/com.oecm.plugin.Plugin")
         }
         from(layout.projectDirectory.dir("src/plugin-jars/${spec.slug}"))
     }

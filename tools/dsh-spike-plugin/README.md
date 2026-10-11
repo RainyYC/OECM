@@ -1,4 +1,4 @@
-# DSH 客户端插件 spike（NMLite P6 最高风险项）
+# DSH 客户端插件 spike（OECM P6 最高风险项）
 
 > **一句话结论：能复刻，而且不需要那个未随包发布的 tsdown preset。**
 > 产物协议的全部要点只有"外层包一层 `__ModuleLoader__.load({id, factory})`"，
@@ -18,13 +18,13 @@
 
 | # | 目标 | 证据 |
 |---|---|---|
-| 1 | **能被 DSH 装载**（启动不报错） | 启动日志只有 `dsh web: http://127.0.0.1:3099/?token=…` 一行；页面 `errors` 与 `console` 均为空；服务端渲染的 HTML 里客户端清单含 `nmlite-dsh-spike/client.js`（`plugins/??…,nmlite-dsh-spike/client.js,…&rev=…` 的 preload 列表） |
-| 2 | **在 `main` 槽位注册面板** | `document.querySelectorAll('[data-nmlite-spike="panel-root"]').length === 1`（点击侧栏后） |
-| 3 | **侧栏 `sidebar.panellist` 出现入口** | `document.querySelectorAll('button[aria-label="NMLite"]').length === 1`；`evidence/sidebar-entry.png` 截图里侧栏第二行就是它（带自绘 SVG 图标） |
-| 4 | **点击后渲染出可辨认内容** | 合成点击后 `aria-current="page"`、面板数 `1`、标题 `"NMLite spike OK"`、`now = 2026-10-10T12:25:22.579Z`（每秒刷新）、按钮 `点击计数：0` → 点击后 `点击计数：1`（**React 状态真的在工作**）；`evidence/panel-rendered.png` |
+| 1 | **能被 DSH 装载**（启动不报错） | 启动日志只有 `dsh web: http://127.0.0.1:3099/?token=…` 一行；页面 `errors` 与 `console` 均为空；服务端渲染的 HTML 里客户端清单含 `oecm-dsh-spike/client.js`（`plugins/??…,oecm-dsh-spike/client.js,…&rev=…` 的 preload 列表） |
+| 2 | **在 `main` 槽位注册面板** | `document.querySelectorAll('[data-oecm-spike="panel-root"]').length === 1`（点击侧栏后） |
+| 3 | **侧栏 `sidebar.panellist` 出现入口** | `document.querySelectorAll('button[aria-label="OECM"]').length === 1`；`evidence/sidebar-entry.png` 截图里侧栏第二行就是它（带自绘 SVG 图标） |
+| 4 | **点击后渲染出可辨认内容** | 合成点击后 `aria-current="page"`、面板数 `1`、标题 `"OECM spike OK"`、`now = 2026-10-10T12:25:22.579Z`（每秒刷新）、按钮 `点击计数：0` → 点击后 `点击计数：1`（**React 状态真的在工作**）；`evidence/panel-rendered.png` |
 
 ⚠️ 关于"点击"的一个**诚实说明**：我用 agent-browser 的**真实鼠标点击**
-（`agent-browser click 'button[aria-label="NMLite"]'`）报了 `✓ Done`，但 `aria-current`
+（`agent-browser click 'button[aria-label="OECM"]'`）报了 `✓ Done`，但 `aria-current`
 仍是 `null`、面板没渲染；改用页面内 `.click()` 后一切正常（同样的选择器、同一个页面）。
 ⇒ 判定为**测试工具侧的命中问题**（首启弹窗/提示层遮挡了坐标命中），**不是插件问题**：
 同一次会话里用同样的 `.click()` 点内置的「插件」入口也能正常切面板。
@@ -74,7 +74,7 @@ HOME=$PWD/.probe-dsh XDG_RUNTIME_DIR=$PWD/.probe-dsh/run TMPDIR=$PWD/.probe-dsh/
      ⇒ 面板注册的 `key` 必须等于侧栏条目的 `id`（同一常量）
    - 侧栏点击：`onClick: () => selectPanel(id)` ⇒ 点侧栏就是切 `activePanelId`
 5. **清单来源**：不是猜的——我直接抓了服务端渲染的 HTML，
-   preload 列表里出现 `nmlite-dsh-spike/client.js` 就是"被收录"的硬证据。
+   preload 列表里出现 `oecm-dsh-spike/client.js` 就是"被收录"的硬证据。
 
 ## §3 我手写的包装与产物差在哪（逐项对照）
 
@@ -139,7 +139,7 @@ HOME=$PWD/.probe-dsh XDG_RUNTIME_DIR=$PWD/.probe-dsh/run TMPDIR=$PWD/.probe-dsh/
    "declares no dsh.bundle — installed as a plain dependency, not a profile layer"），
    HTML 里就没有我的 id；补了 `cordis.patch.yml` 的 `- insert:` 之后才出现。
 2. **改 `cordis.patch.yml` 不能直接"加一行插件"**：那份文件是**按 id 打补丁**的
-   （`entry "nmlite-dsh-spike" not found`），新增要写成 `- insert: [...]`。
+   （`entry "oecm-dsh-spike" not found`），新增要写成 `- insert: [...]`。
 3. **单独取 `plugins/<pkg>/client.js` 是 404**：客户端 bundle 是**合并**请求
    （`plugins/??a/client.js,b/client.js&rev=…`），不是每包一个 URL。
    任何"按包名去 fetch 产物"的部署假设都是错的。
@@ -159,7 +159,7 @@ HOME=$PWD/.probe-dsh XDG_RUNTIME_DIR=$PWD/.probe-dsh/run TMPDIR=$PWD/.probe-dsh/
   （`node <该路径> --version` → `0.2.0-rc.2`）
   ⚠️ **PATH 上的 `dsh` 是 0.1.2-rc.1**（`/home/rainy/.nvm/.../lib/node_modules/@deepseek-ai/dsh/lib/bin.js`），
   它没有 `--from-default-profile`，**本 spike 一次都没用它**。
-- **隔离**：全程 `DSH_HOME=/home/rainy/NMLite/.probe-dsh`（profile 名 `spike`），
+- **隔离**：全程 `DSH_HOME=/home/rainy/OECM/.probe-dsh`（profile 名 `spike`），
   端口 `3099`（非默认），`--no-open`，`--store-dir`/`--cache-dir` 都指向 `.probe-dsh`。
 - **"没碰过真 DSH"的证据**（会话窗口内）：
   - DSH 安装目录：`find <dsh 安装目录> <dsh-web-app 目录> <nvm 全局 @deepseek-ai> -mmin -180` → **空**
@@ -185,18 +185,18 @@ HOME=$PWD/.probe-dsh XDG_RUNTIME_DIR=$PWD/.probe-dsh/run TMPDIR=$PWD/.probe-dsh/
 
 ```
 浏览器（DSH 里的 React 面板）
-   ↓ fetch `/nmlite/inspection-report`（同源、**无令牌**）
-DSH 宿主进程（本插件的 lib/index.js：读 0600 令牌文件 → 带 Bearer 调 NMLite）
+   ↓ fetch `/oecm/inspection-report`（同源、**无令牌**）
+DSH 宿主进程（本插件的 lib/index.js：读 0600 令牌文件 → 带 Bearer 调 OECM）
    ↓
-NMLite host 的只读 HTTP 面（127.0.0.1:3921，Bearer 鉴权）
+OECM host 的只读 HTTP 面（127.0.0.1:3921，Bearer 鉴权）
 ```
 
 profile patch 的那一行（`config` 由插件的 `apply(ctx, config)` 收到）：
 
 ```yaml
 - insert:
-    - id: nmlite-dsh-spike
-      name: nmlite-dsh-spike
+    - id: oecm-dsh-spike
+      name: oecm-dsh-spike
       config:
         apiBase: 'http://127.0.0.1:3921'          # 只允许回环（要跨机须显式 allowNonLoopback）
         tokenFile: /abs/path/api-auth.tsv          # ★ 只放**路径**，不放令牌
@@ -204,7 +204,7 @@ profile patch 的那一行（`config` 由插件的 `apply(ctx, config)` 收到�
 
 **★ 令牌不进浏览器**的三条落点：
 1. 浏览器只 fetch **本插件的同源路由**（实测网络面板里唯一的请求是
-   `GET http://127.0.0.1:3099/nmlite/inspection-report`，**没有**对 3921 的直连、**没有** Authorization 头）；
+   `GET http://127.0.0.1:3099/oecm/inspection-report`，**没有**对 3921 的直连、**没有** Authorization 头）；
 2. 令牌只在宿主进程里存活，随每次请求从 0600 文件读（**不进**配置、不进日志、不进响应体）；
    有 19 条 `node --test` 断言盯着"成功/失败两条路径的响应体里逐字不含令牌"；
 3. 页面里 grep 不到 `Bearer` / 令牌 / `3921`（DOM 断言）。
@@ -218,9 +218,9 @@ profile patch 的那一行（`config` 由插件的 `apply(ctx, config)` 收到�
 
 DSH 的 webserver **只做路由分发，不代劳鉴权**。所以：
 
-> `/nmlite/inspection-report` 的**可达性完全等于"谁能打开这个 DSH 页面"**
+> `/oecm/inspection-report` 的**可达性完全等于"谁能打开这个 DSH 页面"**
 > —— 在"DSH 只监听回环 + operator 的浏览器会话"这个前提下可接受；
-> 它**不是**"自带保护"的路由，保护等级**低于** NMLite 自己那条要 Bearer 令牌的回环 API。
+> 它**不是**"自带保护"的路由，保护等级**低于** OECM 自己那条要 Bearer 令牌的回环 API。
 
 能读到的只有**只读报告**（本插件没有任何写路径、没有触发巡检的能力），
 但任何要把它暴露到更大范围的部署，**必须先补上鉴权**。
@@ -237,8 +237,8 @@ DSH 的 webserver **只做路由分发，不代劳鉴权**。所以：
 
 | 边界 | 面板显示 | 判据 |
 |---|---|---|
-| NMLite 起了但**没跑过巡检** | `NO_REPORT` + "本次 NMLite 启动以来还没跑过 `check run`…HTTP 面不会替你触发巡检" | 面板里**没有**空表（`[data-nmlite-spike="check"]` 数量 0） |
-| NMLite **不可达** | `API_UNREACHABLE` + "检查 NMLite 是否在跑、端口与 apiBase 是否一致" | 与鉴权问题**不同 code** |
+| OECM 起了但**没跑过巡检** | `NO_REPORT` + "本次 OECM 启动以来还没跑过 `check run`…HTTP 面不会替你触发巡检" | 面板里**没有**空表（`[data-oecm-spike="check"]` 数量 0） |
+| OECM **不可达** | `API_UNREACHABLE` + "检查 OECM 是否在跑、端口与 apiBase 是否一致" | 与鉴权问题**不同 code** |
 | **令牌错** | `AUTH_REJECTED` + "令牌取自 …api-auth.tsv 的 human 那一行…" | 与网络不通**不同 code**；页面上不出现那个错令牌 |
 
 截图：`evidence/boundary-no-report.png` / `boundary-unreachable.png` / `boundary-auth-rejected.png`。
@@ -247,7 +247,7 @@ DSH 的 webserver **只做路由分发，不代劳鉴权**。所以：
 
 1. **报告与只读面无法并存（本笔最大的缺口）**：
    `ReportHub` 是**进程内内存**对象，写入点只有一处
-   （`app/src/main/kotlin/com/nmlite/app/CheckRun.kt:239 runtime.reportHub.put(report)`），
+   （`app/src/main/kotlin/com/oecm/app/CheckRun.kt:239 runtime.reportHub.put(report)`），
    而 `check run` 打印完报告就**退出**；`serve` 起不到报告。
    ⇒ 生产上**没有任何办法**让"带 HTTP 面的常驻进程"持有最近一次报告，
    运维看到的面板永远是 `NO_REPORT`（除非用本笔那个"把 stdout 停住"的验收夹具——
@@ -263,7 +263,7 @@ DSH 的 webserver **只做路由分发，不代劳鉴权**。所以：
    现在的兜底是"未登记的原因如实显示原名 + 提示本面板未登记"。
 4. 一个观察：**插件没挂载时面板根本不出现**（侧栏入口也来自插件），
    故代码里那条 `PLUGIN_ROUTE_UNAVAILABLE` 实际是**防御性**分支——
-   用户看到的不是白屏，而是"侧栏里没有 NMLite"。
+   用户看到的不是白屏，而是"侧栏里没有 OECM"。
 
 ---
 
@@ -309,7 +309,7 @@ $ node scripts/bundle.mjs --check
 ## §14 时间戳、按钮、排版：照 DSH 抄，别自创
 
 - **时间**：本地时区到秒（`2026-10-11 19:54:16`），**原始 ISO 放 `title`**（排障要精确值）；
-  三处时间（巡检开始 / NMLite 收到 / 本页取数）**各带标签**；取数时间额外给相对时间
+  三处时间（巡检开始 / OECM 收到 / 本页取数）**各带标签**；取数时间额外给相对时间
   （原语 `relativeTime` 的分档）。⚠️ 不要直接渲染 ISO + 纳秒。
 - **按钮**：用原语 `Button`（`variant="outline" size="md"` ⇒ 36px/12px 圆角，
   与侧栏"新会话"38px/12px 同族）。⚠️ **不要**用原生 `<button>` 自画。
@@ -348,7 +348,7 @@ $ node scripts/bundle.mjs --check
 6. **可访问性**：由原语提供 —— `role="button"` + `tabIndex=0` + `aria-expanded` +
    **Enter/Space** 切换（实测用浏览器真实按键验证，并实测 Tab 焦点序列里能落到折叠行）。
    ⚠️ `DisclosureRow` **不透传 `aria-controls`**（props 白名单，没有 `...rest`），
-   故它只在**全局按钮**上（`Button` 会透传）：`aria-controls="nmlite-checks"`。
+   故它只在**全局按钮**上（`Button` 会透传）：`aria-controls="oecm-checks"`。
 7. **纪律不变**：折叠只是呈现方式 —— 状态名、计数、结论一个字都没动；
    折叠时**不渲染**结论行（`open && children`），所以省下的不只是高度。
    ★ **状态点按后端报的计数取色**（`t42` 修正，规则见 §16；这里原来那条写错了）：
@@ -376,5 +376,5 @@ $ node scripts/bundle.mjs --check
   `span[role="img"]`，带 `aria-label` + `title`，文案只说后端报了什么：
   `存在 FAIL 结论（N 条）` / `有 PASS 结论（N 条）` /
   `无 PASS 也无 FAIL：只有观测值或跳过（OBSERVED=n · SKIPPED=n · DATA_MISSING=n）`。
-  另加了 `data-nmlite-spike="check-dot"` 与 `data-dot-state` 两个勾子便于断言。
+  另加了 `data-oecm-spike="check-dot"` 与 `data-dot-state` 两个勾子便于断言。
   （⚠️ `StateDot` 的 props 是白名单、**不透传** `title`/`aria-label`，所以只能包一层。）

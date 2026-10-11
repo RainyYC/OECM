@@ -1,5 +1,5 @@
 /*
- * NMLite — P6 插件宿主半边的测试（**零依赖**：Node 自带的 node:test）
+ * OECM — P6 插件宿主半边的测试（**零依赖**：Node 自带的 node:test）
  *
  * ⚠️ 为什么这个模块没有测试框架也要有测试：
  *    宿主半边里最要紧的两件事都**看不见**——
@@ -17,9 +17,9 @@ import { join } from "node:path";
 
 import { apply, ErrorCode, fetchReport, readConfig, readToken, ROUTE_PATH, SpikeConfigError } from "../lib/index.js";
 
-/** 造一个只含 human 行的令牌文件（0600 语义在 NMLite 侧保证，这里只管内容）。 */
+/** 造一个只含 human 行的令牌文件（0600 语义在 OECM 侧保证，这里只管内容）。 */
 async function tokenFile(text = "TOKEN-human Human human\nTOKEN-agent Bot agent\n") {
-  const dir = await mkdtemp(join(tmpdir(), "nmlite-spike-"));
+  const dir = await mkdtemp(join(tmpdir(), "oecm-spike-"));
   const path = join(dir, "api-auth.tsv");
   await writeFile(path, text, { mode: 0o600 });
   return path;
@@ -50,7 +50,7 @@ function fakeFetch(outcome) {
 
 test("配置里出现 token ⇒ 启动即拒绝，且说清正确做法", () => {
   assert.throws(
-    () => readConfig({ apiBase: "http://127.0.0.1:3921", token: "nmlite_abc123" }),
+    () => readConfig({ apiBase: "http://127.0.0.1:3921", token: "oecm_abc123" }),
     (e) => e instanceof SpikeConfigError && /只接受令牌文件路径/.test(e.message) && /token/.test(e.message),
   );
 });
@@ -67,7 +67,7 @@ test("其它疑似凭据键同样拒绝（apiToken / authorization / secret / pa
 
 test("把令牌误填进 tokenFile（不是路径）⇒ 拒绝，并点明它应该是路径", () => {
   assert.throws(
-    () => readConfig({ apiBase: "http://127.0.0.1:3921", tokenFile: "nmlite_abc123" }),
+    () => readConfig({ apiBase: "http://127.0.0.1:3921", tokenFile: "oecm_abc123" }),
     (e) => e instanceof SpikeConfigError && /绝对路径/.test(e.message),
   );
 });
@@ -202,7 +202,7 @@ test("★ 注册的路由：handler 把信封 JSON 写回，且**带上令牌去
     assert.equal(status, 200);
     assert.match(body, /"ok":true/);
     assert.doesNotMatch(body, /TOKEN-human/);
-    // ★ 令牌确实**只**出现在宿主发给 NMLite 的那一次请求头里
+    // ★ 令牌确实**只**出现在宿主发给 OECM 的那一次请求头里
     assert.equal(seen.length, 1);
     assert.equal(seen[0].auth, "Bearer TOKEN-human");
     assert.match(seen[0].url, /^http:\/\/127\.0\.0\.1:3921\/api\/inspection-report$/);

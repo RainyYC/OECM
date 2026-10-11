@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# NMLite — 装配一个**封闭的** DSH（内部组件），供本系统使用
+# OECM — 装配一个**封闭的** DSH（内部组件），供本系统使用
 #
 # 【为什么需要这个脚本】
 #  · 封闭的前提是 **DSH_HOME 是我们自己的目录**。若用默认的 `~/.dsh`，
@@ -12,9 +12,9 @@
 # 【用法】
 #   tools/dsh-assemble.sh [DSH_HOME]              # 缺省 <仓库根>/.dsh-home
 #   环境变量：
-#     NMLITE_DSH_PROFILE      profile 名（缺省 nmlite）
-#     NMLITE_API_BASE         NMLite 只读 HTTP 面基址（缺省 http://127.0.0.1:3921）
-#     NMLITE_API_TOKEN_FILE   NMLite 令牌文件绝对路径（**不放令牌本体**）
+#     OECM_DSH_PROFILE      profile 名（缺省 oecm）
+#     OECM_API_BASE         OECM 只读 HTTP 面基址（缺省 http://127.0.0.1:3921）
+#     OECM_API_TOKEN_FILE   OECM 令牌文件绝对路径（**不放令牌本体**）
 #     DSH_BIN                 dsh 入口（缺省自动探测 0.2.0-rc.2 的绝对路径）
 #
 # 【幂等性】可重复执行：profile 已存在就复用；patch 与插件按当前仓库内容对齐。
@@ -27,9 +27,9 @@ PROFILE_DIR="$ROOT/tools/dsh-profile"
 PLUGIN_DIR="$ROOT/tools/dsh-spike-plugin"
 
 DSH_HOME="${1:-$ROOT/.dsh-home}"
-PROFILE="${NMLITE_DSH_PROFILE:-nmlite}"
-API_BASE="${NMLITE_API_BASE:-http://127.0.0.1:3921}"
-TOKEN_FILE="${NMLITE_API_TOKEN_FILE:-$DSH_HOME/nmlite-api-auth.tsv}"
+PROFILE="${OECM_DSH_PROFILE:-oecm}"
+API_BASE="${OECM_API_BASE:-http://127.0.0.1:3921}"
+TOKEN_FILE="${OECM_API_TOKEN_FILE:-$DSH_HOME/oecm-api-auth.tsv}"
 
 # ---- ⚠️ 必须钉死 launcher ----------------------------------------------------
 # 本机 PATH 上的 `dsh` 是 0.1.2-rc.1（**没有** --from-default-profile），
@@ -82,14 +82,14 @@ node "$DSH_BIN" plugin --profile "$PROFILE" add "$PLUGIN_DIR" \
 #   ⇒ 站点差异集中在这一处，不污染封闭层。
 #   ⚠️ 同一层也是"封闭能被绕过"的入口（手改它就等于改构成）——见 README。
 cat > "$DSH_HOME/cordis.patch.yml" <<EOF
-# NMLite 站点层（由 tools/dsh-assemble.sh 生成，**不要手改**；改完要重启 DSH）
+# OECM 站点层（由 tools/dsh-assemble.sh 生成，**不要手改**；改完要重启 DSH）
 # profile 层（封闭层）在此之前应用；本层只放"本机差异"。
 - insert:
-    - id: nmlite-dsh-spike
-      name: nmlite-dsh-spike
+    - id: oecm-dsh-spike
+      name: oecm-dsh-spike
       config:
         apiBase: '$API_BASE'
-        # ★ 只放**令牌文件路径**：令牌本体留在 NMLite 生成的 0600 文件里，
+        # ★ 只放**令牌文件路径**：令牌本体留在 OECM 生成的 0600 文件里，
         #   由宿主进程读取（§9.2）。写了 token: 本体会被插件**启动即拒绝**。
         tokenFile: $TOKEN_FILE
 EOF
@@ -132,5 +132,5 @@ cat <<EOF
 
 ✓ 装配完成。启动（⚠️ 用上面那个 dsh，别用 PATH 上的）：
     DSH_HOME=$DSH_HOME node $DSH_BIN --profile $PROFILE --port 3099 --no-open
-  另：NMLite 侧要先起只读 HTTP 面，面板才有报告可取（apiBase=$API_BASE）。
+  另：OECM 侧要先起只读 HTTP 面，面板才有报告可取（apiBase=$API_BASE）。
 EOF

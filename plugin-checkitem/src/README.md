@@ -7,9 +7,9 @@ TKP1OMC 光口使用（数据源是 `links`）。
 构建产物是**每项一个 jar**（可投放进 `plugins/` 目录、由 plugin-loader 在运行时装载）——
 它是"插件化架构是否真的成立"的验收载体，也是"12 项检查引擎"的主体。
 
-- SPI 声明：`src/main/resources/META-INF/services/com.nmlite.plugin.Plugin`
-- 插件清单：`src/main/resources/META-INF/nmlite-plugin.properties`（加载器**不解类**即可读）
-- 产物：`plugin-checkitem/build/libs/nmlite-plugin-checkitem-<version>.jar`
+- SPI 声明：`src/main/resources/META-INF/services/com.oecm.plugin.Plugin`
+- 插件清单：`src/main/resources/META-INF/oecm-plugin.properties`（加载器**不解类**即可读）
+- 产物：`plugin-checkitem/build/libs/oecm-plugin-checkitem-<version>.jar`
 - 只依赖 `plugin-api`（§6.2；`southbound-model` 的类型经 plugin-api 的 `api` 依赖传递而来）
 - 不申请任何受管资源、不发任何 NETCONF 请求（§15 红线 1）
 
@@ -21,14 +21,14 @@ TKP1OMC 光口使用（数据源是 `links`）。
 
 | jar | 插件 id | 能力 | §2 检查项 |
 |---|---|---|---|
-| `nmlite-plugin-checkitem-<v>.jar` | `plugin-checkitem` | `check-item.input-power` | 3 |
-| `nmlite-plugin-checkitem-board-config-<v>.jar` | `plugin-checkitem-board-config` | `check-item.board-config` | 1 |
-| `nmlite-plugin-checkitem-board-status-<v>.jar` | `plugin-checkitem-board-status` | `check-item.board-status` | 2 |
-| `nmlite-plugin-checkitem-port-fault-led-<v>.jar` | `plugin-checkitem-port-fault-led` | `check-item.port-fault-led` | 10 |
-| `nmlite-plugin-checkitem-output-power-<v>.jar` | `plugin-checkitem-output-power` | `check-item.output-power` | 4 |
-| `nmlite-plugin-checkitem-source-output-power-<v>.jar` | `plugin-checkitem-source-output-power` | `check-item.source-output-power` | 6 |
-| `nmlite-plugin-checkitem-laser-bias-current-<v>.jar` | `plugin-checkitem-laser-bias-current` | `check-item.laser-bias-current` | 5 |
-| `nmlite-plugin-checkitem-port-usage-<v>.jar` | `plugin-checkitem-port-usage` | `check-item.port-usage` | 11 |
+| `oecm-plugin-checkitem-<v>.jar` | `plugin-checkitem` | `check-item.input-power` | 3 |
+| `oecm-plugin-checkitem-board-config-<v>.jar` | `plugin-checkitem-board-config` | `check-item.board-config` | 1 |
+| `oecm-plugin-checkitem-board-status-<v>.jar` | `plugin-checkitem-board-status` | `check-item.board-status` | 2 |
+| `oecm-plugin-checkitem-port-fault-led-<v>.jar` | `plugin-checkitem-port-fault-led` | `check-item.port-fault-led` | 10 |
+| `oecm-plugin-checkitem-output-power-<v>.jar` | `plugin-checkitem-output-power` | `check-item.output-power` | 4 |
+| `oecm-plugin-checkitem-source-output-power-<v>.jar` | `plugin-checkitem-source-output-power` | `check-item.source-output-power` | 6 |
+| `oecm-plugin-checkitem-laser-bias-current-<v>.jar` | `plugin-checkitem-laser-bias-current` | `check-item.laser-bias-current` | 5 |
+| `oecm-plugin-checkitem-port-usage-<v>.jar` | `plugin-checkitem-port-usage` | `check-item.port-usage` | 11 |
 
 - 主 jar 落在 `build/libs/`（app 侧集成测试按名字找它，**保持不变**）；
 - 另外七个落在 `build/plugin-jars/`（刻意不与主 jar 混放：混放会让"取 build/libs 里第一个 jar"
@@ -64,7 +64,7 @@ check-item.source-output-power  1.0.0    plugin-checkitem-source-output-power
 2. 能力注册表里出现 `check-item.input-power@1.0.0`（`provides` 声明的能力）；
 3. 插件 `onStart` 落一条审计（action = `check-item.start`，detail 含 checkId 与生效间隔）。
 
-⚠️ 若"装了但没反应"，先查 `META-INF/services/com.nmlite.plugin.Plugin` 里的类名是否
+⚠️ 若"装了但没反应"，先查 `META-INF/services/com.oecm.plugin.Plugin` 里的类名是否
 与实现类逐字一致 —— 这是唯一一个写错后**没有任何报错**的接线点
 （`PluginWiringTest` 用 `ServiceLoader` 直接钉住了它）。
 
@@ -78,7 +78,7 @@ KOTLIN_STDLIB=$(find <GRADLE_USER_HOME> -name 'kotlin-stdlib-2.1.0.jar' | head -
 # 探针源码见本仓提交信息/测试记录；核心三行：
 #   URLClassLoader cl = new URLClassLoader(new URL[]{jar, pluginApi, southboundModel, kotlinStdlib},
 #                                          ClassLoader.getPlatformClassLoader());
-#   Class<?> spi = cl.loadClass("com.nmlite.plugin.Plugin");
+#   Class<?> spi = cl.loadClass("com.oecm.plugin.Plugin");
 #   ServiceLoader.load(spi, cl) ...
 ```
 
@@ -86,7 +86,7 @@ KOTLIN_STDLIB=$(find <GRADLE_USER_HOME> -name 'kotlin-stdlib-2.1.0.jar' | head -
 
 ```
 插件类由谁加载  : java.net.URLClassLoader@...
-ServiceLoader 发现: com.nmlite.checkitem.InputPowerCheckItem
+ServiceLoader 发现: com.oecm.checkitem.InputPowerCheckItem
   id         = plugin-checkitem
   spiVersion = 1.0.0
   provides   = [check-item.input-power@1.0.0]
