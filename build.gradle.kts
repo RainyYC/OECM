@@ -1,5 +1,5 @@
 // ============================================================================
-// NMLite 根构建脚本
+// OECM 根构建脚本
 // 硬约束（§0）：禁止 Spring / Spring Boot，禁止 CCAE 生态。此处不引任何 Spring 依赖。
 //
 // ⚠️ 版本目录访问器（libs.*）【不能】在 subprojects/allprojects 块里使用——
@@ -11,7 +11,7 @@ plugins {
 }
 
 allprojects {
-    group = "com.nmlite"
+    group = "com.oecm"
     version = "0.1.0-P1"
 }
 

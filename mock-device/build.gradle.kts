@@ -42,7 +42,7 @@ dependencies {
 //    生产部署里不该出现"能冒充 NETCONF 设备"的东西。
 //    但反过来是成立的：这个分发包**自带**一切（本模块自己的 installDist）。
 application {
-    mainClass.set("com.nmlite.mockdevice.MainKt")
+    mainClass.set("com.oecm.mockdevice.MainKt")
     applicationName = "mock-device"
 }
 
