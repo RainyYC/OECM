@@ -4,7 +4,8 @@
 
 - 入口：`com.nmlite.app.MainKt`
 - 依赖：plugin-api / plugin-loader / host / session / southbound / southbound-model / mock-device
-- 示例数据：`src/main/resources/samples/`（无设备演示用）
+- 示例数据：**`mock-device` 的 `src/main/resources/scenarios/sample/`**（无设备演示用；
+  app 侧只是按 classpath 路径读它，见 `SampleSet`）
 
 详见 goal-V2.2.md §6.1 / §5.2。
 

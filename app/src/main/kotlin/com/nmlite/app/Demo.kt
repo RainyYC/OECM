@@ -56,7 +56,12 @@ import java.time.Instant
 
 /**
  * demo / `check run --mock` 用的样本集：请求与回复成对，来自 classpath
- * （`app/src/main/resources/samples/`）。
+ * （**`mock-device` 的 `scenarios/sample/`**，经由 app 对 mock-device 的依赖出现在运行时类路径上）。
+ *
+ * ⚠️ 为什么样本搬到了 mock-device 侧：它现在是**独立程序**（`mock-device --scenario …`），
+ *    而独立程序不该依赖 app 的资源。数据只能有一份——否则"进程内的假设备"与"独立跑的
+ *    假设备"迟早分叉，而用户在外网调 UI 时用的正是后者。
+ *    本类因此只是"按 classpath 路径读同一批文件"的适配器（路径换了，形态没变）。
  *
  * ⚠️ 为什么是**四**对而不是三对：§1.4 的 `running` 顶层有 4 根，缺 `topologies` 会让
  *    "已布纤未开通"（现场：`links`=0 而 `topologies`=126）与"空闲口"无法区分 ——
@@ -75,14 +80,19 @@ class SampleSet(
     val getAlarmsReply: String,
 ) {
     companion object {
-        const val DEFAULT_DIR: String = "/samples"
+        /** 样本目录 = `sample` 场景的数据目录（与 `MockScenarios.of("sample")` 读的是同一批文件）。 */
+        const val DEFAULT_DIR: String = "/scenarios/sample"
 
         /** 从 classpath 读取；缺任何一个都直接抛（示例数据缺失是部署错误，不是可降级项）。 */
         fun fromClasspath(dir: String = DEFAULT_DIR): SampleSet {
             fun read(name: String): String =
                 SampleSet::class.java.getResourceAsStream("$dir/$name")
                     ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    ?: error("找不到 demo 样本：$dir/$name（应在 app 的 resources/samples 下）")
+                    ?: error(
+                        "找不到 demo 样本：$dir/$name（应由 mock-device 的 " +
+                            "resources/scenarios/sample/ 提供；生产分发包**不含** mock-device，" +
+                            "故生产包里 demo 不可用）",
+                    )
             return SampleSet(
                 getComponentsRpc = read("rpc-get-components.xml"),
                 getComponentsReply = read("reply-get-components.xml"),

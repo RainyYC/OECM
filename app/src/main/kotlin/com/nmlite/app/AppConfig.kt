@@ -82,7 +82,7 @@ data class DemoConfig(
     val port: Int = 0,
     val username: String = DEFAULT_USERNAME,
     val password: String = DEFAULT_PASSWORD,
-    /** 样本目录覆盖（默认用 app jar 内的 `samples/`）。 */
+    /** 样本目录覆盖（默认用 mock-device 的 `scenarios/sample/`）。 */
     val samplesDir: String? = null,
     /**
      * demo 时额外装载的插件 jar（可选）。
