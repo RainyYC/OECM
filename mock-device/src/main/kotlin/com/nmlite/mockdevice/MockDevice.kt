@@ -50,6 +50,17 @@ data class MockDeviceConfig(
      *    没有它，写路径只能验证"设备回了 ok"，验证不了"设备状态真的变了/真回滚了"。
      */
     val dataXml: String? = null,
+    /**
+     * 主机密钥的落盘路径；**null = 内存密钥（每次启动都不同）**。
+     *
+     * ⚠️ 追加项（在末尾、带默认值）：既有调用方（app 的 demo / `--mock`、southbound 的
+     *    传输测试）行为**完全不变**——它们要的就是"每次都不同的临时设备"。
+     *
+     * ⚠️ 独立程序**必须**给出它：真机的主机密钥长期不变，客户端才可能配得上信任锚。
+     *    内存密钥会让 `hostKey.fingerprints` / `known_hosts` 在下次启动时失配，
+     *    表现为"拒绝连接"（看起来像产品缺陷，其实是假设备换了身份）。
+     */
+    val hostKeyPath: java.nio.file.Path? = null,
 ) {
     companion object {
         /** 最小合法 `<ok/>` 回复。 */
@@ -79,6 +90,33 @@ interface MockDeviceHandle : AutoCloseable {
 
     /** 清空接收记录（便于分阶段断言）。 */
     fun clearReceived()
+
+    /**
+     * 主机密钥指纹（OpenSSH 风格 `SHA256:…`）。空串 = 实现不提供。
+     *
+     * ⚠️ 追加项（带默认实现，不改上面已冻结的成员）：独立程序启动时把它打印出来，
+     *    运维据此写 `devices.<id>.hostKey.fingerprints` 或 `known_hosts`——
+     *    有了它，"进程内演示"之外的路径才能用**真实信任锚**（而不是跳过校验）。
+     */
+    val hostKeyFingerprint: String get() = ""
+
+    /** 主机密钥类型（`ssh-rsa` / `ecdsa-sha2-nistp256` …）；空串 = 不提供。 */
+    val hostKeyType: String get() = ""
+
+    /** 主机密钥落盘路径；null = 内存密钥（每次启动都不同，故无法配信任锚）。 */
+    val hostKeyPath: java.nio.file.Path? get() = null
+
+    /** 本次的主机密钥是**新建**的还是**复用**的（启动输出要如实说）。 */
+    val hostKeyCreated: Boolean get() = false
+
+    /**
+     * 可直接粘进 `known_hosts` 的一行（含 `[host]:port` 与公钥体）。
+     *
+     * ⚠️ 由设备侧生成而不是让运维手抄：端口不是 22 时格式必须是 `[host]:port`，
+     *    写错的后果是"明明加了条目却还是被拒"——非常难查（见 [HostKey.knownHostsLine]）。
+     *    空串 = 实现不提供（或本次是临时密钥，没有可粘贴的身份）。
+     */
+    val hostKeyKnownHostsLine: String get() = ""
 
     /**
      * 迄今收到的客户端 hello 原文（按到达顺序）。

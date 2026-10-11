@@ -46,6 +46,9 @@ internal class MinaMockDevice(private val config: MockDeviceConfig) : MockDevice
 
     private val sessionCounter = AtomicInteger(0)
 
+    /** 主机密钥（在 [start] 时加载/生成；指纹与路径都从这里对外报出）。 */
+    private lateinit var hostKey: HostKey.Loaded
+
     private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "mock-device-timer").apply { isDaemon = true }
     }
@@ -64,6 +67,17 @@ internal class MinaMockDevice(private val config: MockDeviceConfig) : MockDevice
 
     override val password: String get() = config.password
 
+    override val hostKeyFingerprint: String get() = hostKey.fingerprint
+
+    override val hostKeyType: String get() = hostKey.keyType
+
+    override val hostKeyPath: java.nio.file.Path? get() = hostKey.path
+
+    override val hostKeyCreated: Boolean get() = hostKey.created
+
+    override val hostKeyKnownHostsLine: String
+        get() = HostKey.knownHostsLine(HOST, port, hostKey.publicKey)
+
     override val receivedRpcs: List<String> get() = rpcLog.toList()
 
     override val receivedHellos: List<String> get() = helloLog.toList()
@@ -75,8 +89,11 @@ internal class MinaMockDevice(private val config: MockDeviceConfig) : MockDevice
     fun start() {
         sshd.host = HOST
         sshd.port = config.port
-        // 内存主机密钥：mock 是测试替身，不落盘、也不要求客户端校验指纹。
-        sshd.keyPairProvider = SimpleGeneratorHostKeyProvider()
+        // 主机密钥：给了路径就**落盘复用**（真机形态——同一台设备的身份长期不变），
+        // 没给就内存生成（测试替身形态：每次都是新设备）。
+        // ⚠️ 落盘是"客户端能配出真实信任锚"的前提，见 HostKey 的文件头。
+        hostKey = HostKey.loadOrCreate(config.hostKeyPath)
+        sshd.keyPairProvider = hostKey.provider
         sshd.passwordAuthenticator = PasswordAuthenticator { user, pass, _ ->
             user == config.username && pass == config.password
         }
