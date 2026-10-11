@@ -1,7 +1,7 @@
 # HANDOFF — task-7「假插件测试载体」（成员 fakeplugins）
 
 > 交接时间：本次会话被 Lead 叫停，转为交接。
-> 工作树：`/home/rainy/NMLite/.worktrees/fakeplugins`　分支：`p2-fakeplugins`（基于 `master` 的 `4529bb2`）
+> 工作树：`/home/rainy/OECM/.worktrees/fakeplugins`　分支：`p2-fakeplugins`（基于 `master` 的 `4529bb2`）
 > 写范围（未越界）：`plugin-loader/src/test/**` + `plugin-loader/build.gradle.kts` 的 test 相关部分。
 
 ---
@@ -30,7 +30,7 @@ $ git status --short
 
 ### 2.1 文件清单（21 个文件，2924 行）
 
-**Kotlin 工具与测试（5 个，`plugin-loader/src/test/kotlin/com/nmlite/plugin/loader/test/`）**
+**Kotlin 工具与测试（5 个，`plugin-loader/src/test/kotlin/com/oecm/plugin/loader/test/`）**
 
 | 文件 | 行数 | 作用 |
 |---|---|---|
@@ -59,7 +59,7 @@ _shared/java-stub/.../AbsentHelper.java       编译期桩（绝不进 jar）
 | `fake-consumer-v2` | requires `cross-management@2.x`（**主版本字面量 2，刻意不推导**） | §6.2 主版本不匹配 → 依赖不满足 | **BLOCKED**（不是 DISABLED） |
 | `fake-incompatible-spi` | spiVersion `2.0.0`，无任何 requires | §6.2 SPI 不兼容 → 需人工干预；刻意无 requires 以免被误判为 BLOCKED | **DISABLED** |
 | `fake-broken-descriptor` | 类完好，描述符 id 为空串（**惰性构造**，读描述符时才抛） | §6.3 坏 jar 不拖垮核心；与类加载失败是不同**阶段**的失败 | DISABLED |
-| `fake-broken-class` | 引用不存在的 `com.nmlite.plugin.fake.absent.NowhereToBeFound` | 同上，但失败在 **ServiceLoader 迭代期**（jar 里没有实现类字节码） | DISABLED |
+| `fake-broken-class` | 引用不存在的 `com.oecm.plugin.fake.absent.NowhereToBeFound` | 同上，但失败在 **ServiceLoader 迭代期**（jar 里没有实现类字节码） | DISABLED |
 | `fake-broken-linkage` | 编译期有桩、运行期无桩 → `NoClassDefFoundError` | Error 家族：`catch (Exception)` 接不住 | DISABLED |
 | `fake-broken-init` | 静态初始化器抛 `ExceptionInInitializerError` | Error 家族，且类**能加载**、只初始化失败 | DISABLED |
 | `fake-resource-leaker` | onStart 申请 **2 个**受管 executor + 周期任务（50ms 心跳自增计数） | §6.3 泄漏防线：onStop 后核心**强制回收**，心跳必须停 | STARTED→回收 |
@@ -111,7 +111,7 @@ FAILURE: Build failed with an exception.
 * What went wrong:
 Execution failed for task ':plugin-loader:test'.
 > There were failing tests. See the report at:
-  file:///home/rainy/NMLite/.worktrees/fakeplugins/plugin-loader/build/reports/tests/test/index.html
+  file:///home/rainy/OECM/.worktrees/fakeplugins/plugin-loader/build/reports/tests/test/index.html
 
 BUILD FAILED in 26s
 8 actionable tasks: 8 executed
@@ -272,15 +272,15 @@ Lead 提到我上一条消息说"Now mutation-checking the resource reclamation 
 1. **假插件是 Java 写的，在测试运行时用 JDK 自带的 `javax.tools.JavaCompiler` 编译成 jar。**
    零新增依赖、零联网，**不需要**在 `build.gradle.kts` 里加任何依赖。
 2. **jar 产出在** `plugin-loader/build/fake-plugins/<name>/<name>.jar`。
-3. **每个 jar 内自带** `com/nmlite/plugin/fake/FakePluginBase.class` 与
-   `META-INF/services/com.nmlite.plugin.Plugin`，**不含** plugin-api 的类
+3. **每个 jar 内自带** `com/oecm/plugin/fake/FakePluginBase.class` 与
+   `META-INF/services/com.oecm.plugin.Plugin`，**不含** plugin-api 的类
    （那些走父加载器，即 parent-first）。
 
 ### 7.1 怎么生成假插件 jar
 
 ```kotlin
-import com.nmlite.plugin.loader.test.JavaPluginPackager
-import com.nmlite.plugin.loader.test.FakePluginSpecs
+import com.oecm.plugin.loader.test.JavaPluginPackager
+import com.oecm.plugin.loader.test.FakePluginSpecs
 
 // 一次打包全部 14 个（含 4 个刻意坏的）。每个测试类做一次即可，jar 不可变、可全程复用。
 val catalog = JavaPluginPackager.buildAll()
@@ -309,8 +309,8 @@ val badJar: Path = JavaPluginPackager.misDeclaredVariant("fake-simple")
 ### 7.2 怎么放进 plugins 目录
 
 ```kotlin
-import com.nmlite.plugin.loader.test.PluginsDir
-import com.nmlite.plugin.loader.test.FakePluginSpecs
+import com.oecm.plugin.loader.test.PluginsDir
+import com.oecm.plugin.loader.test.FakePluginSpecs
 import java.time.Duration
 
 PluginsDir.create().use { dir ->                 // 临时目录，close() 时整棵删除
@@ -489,7 +489,7 @@ class MyHotSwapTest {
 
 ### 7.6 你可以依赖的不变量
 
-- 每个 jar 都有 `META-INF/services/com.nmlite.plugin.Plugin`，且**坏插件也照常声明**
+- 每个 jar 都有 `META-INF/services/com.oecm.plugin.Plugin`，且**坏插件也照常声明**
   （加载器遇到的必须是"发现得了但装不上"）。
 - 每个 jar 自带 `FakePluginBase.class`，**不含** plugin-api 的类、`FakeRecorder`、编译期桩。
 - 打包**可复现**：同一输入两次打包逐字节相同（时间戳固定）。
@@ -568,7 +568,7 @@ class MyHotSwapTest {
 依据（按强度排序）：
 
 1. **事实核查：两者零代码重叠。** `src/loaderTest/` 的 4 个文件**不 import**
-   任何 `com.nmlite.plugin.loader.test.*`（本分支夹具包的类，即 `FakeRecorder` /
+   任何 `com.oecm.plugin.loader.test.*`（本分支夹具包的类，即 `FakeRecorder` /
    `JavaPluginPackager` / `Fixtures` / `FakePluginSpecs`），自带
    `FakePluginCompiler` / `FakePluginProbe`；本分支 `src/test/` 也完全不引用 loader 的 `main`
    （其类注释明说"本类完全不碰 plugin-loader 的任何实现"，用原生
@@ -577,7 +577,7 @@ class MyHotSwapTest {
    一边是**预置 jar 形态的通用 catalog + 载体自检**，
    一边是**逐用例就地编译、专测装卸重载/拓扑/资源回收**。这属于互补，不是冗余。
 
-   > 核查方式与时效：`grep -rn 'com\.nmlite\.plugin\.loader\.test\.\|FakeRecorder\|JavaPluginPackager\|PluginsDir' src/loaderTest`
+   > 核查方式与时效：`grep -rn 'com\.oecm\.plugin\.loader\.test\.\|FakeRecorder\|JavaPluginPackager\|PluginsDir' src/loaderTest`
    > 在 `p2-loader`（核查点为 `02aedb2`）上无交叉引用命中；同期 loaderTest 为 4 个文件、
    > 1600 行量级且仍在增长，两处的具体行数**会变**——但"零交叉引用"这条结论由 grep 复核，
    > 不依赖行数。

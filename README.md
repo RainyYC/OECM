@@ -1,4 +1,4 @@
-# NMLite
+# OECM
 
 LM-Plan **光网络管理面**（南向 NETCONF/SSH → 检查引擎 → 报告）。
 
