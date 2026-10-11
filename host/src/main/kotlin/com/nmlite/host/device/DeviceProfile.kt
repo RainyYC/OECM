@@ -258,7 +258,7 @@ class DeviceRegistry private constructor(
             id = id,
             reason = RefusalReason.CREDENTIAL_UNAVAILABLE,
             detail = "设备 ${profile.id} 的凭据取不到（引用：${profile.credential.describe()}）。",
-            fixHint = "把凭据注入进程（环境变量或凭据库），**不要**写进配置文件（§9.2）。" +
+            fixHint = "把凭据注入进程（环境变量或凭据库），不要写进配置文件（§9.2）。" +
                 "环境变量命名见 CredentialStore.fromEnvironment 的说明。",
         )
 
@@ -267,7 +267,7 @@ class DeviceRegistry private constructor(
             return ConnectDecision.Refused(
                 id = id,
                 reason = RefusalReason.VENDOR_NOT_ALLOWED,
-                detail = "设备 ${profile.id} 的档案里厂商未知（null），而 §9.7 的准入是 IP+厂商+型号的**合取**，" +
+                detail = "设备 ${profile.id} 的档案里厂商未知（null），而 §9.7 的准入是 IP+厂商+型号的合取，" +
                     "未知维度永远无法满足。允许的厂商：${whitelist.allowedVendors.ifEmpty { listOf("（空）") }.joinToString("、")}",
                 fixHint = "登记该设备的厂商（可用带外手段确认），并确认它在该厂商白名单里。",
             )
@@ -277,10 +277,10 @@ class DeviceRegistry private constructor(
             return ConnectDecision.Refused(
                 id = id,
                 reason = RefusalReason.MODEL_UNKNOWN,
-                detail = "设备 ${profile.id} 的档案里型号未知（null）。§11.2-B4：整机型号字符串**真机从未见过**" +
-                    "（现有一切「型号」都是板卡型号），故它当前必须表现为**连不上**。" +
+                detail = "设备 ${profile.id} 的档案里型号未知（null）。§11.2-B4：整机型号字符串真机从未见过" +
+                    "（现有一切「型号」都是板卡型号），故它当前必须表现为连不上。" +
                     "厂商 ${profile.vendor} 的白名单型号：${whitelist.allowedModelsFor(profile.vendor).ifEmpty { listOf("（空）") }.joinToString("、")}",
-                fixHint = "带外取得该设备的**整机型号**（如控制台/交付单），把它同时登记到**档案**与**白名单**里。" +
+                fixHint = "带外取得该设备的整机型号（如控制台/交付单），把它同时登记到档案与白名单里。" +
                     "⚠️ 不要用「放宽白名单到任意型号」来绕过——那等于取消 §9.7 的第三维。",
             )
         }

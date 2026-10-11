@@ -94,36 +94,45 @@ fun main(args: Array<String>) {
 
 /** 启动横幅：运维要抄的两行在最上面，其余是"这是什么、怎么接"的说明。 */
 private fun printBanner(handle: MockDeviceHandle, scenario: MockScenario) {
-    println("=".repeat(78))
-    println("NMLite 假设备（mock-device）—— 它不是真机：数据是脚本化的，只在回环上监听")
-    println("=".repeat(78))
-    println("场景      : ${scenario.name} —— ${scenario.headline}")
-    println("数据来源  : ${scenario.provenance}")
-    println("监听      : ${handle.host}:${handle.port}（SSH + netconf subsystem；只绑回环）")
-    println("凭据      : 用户名 ${handle.username}（口令按启动参数；**错误凭据会被拒绝**，与真机一致）")
-    println()
+    bannerLines(handle, scenario).forEach(::println)
+}
 
+/**
+ * 横幅的**每一行**（与打印分开：这是**面向运维的展示文本**，必须有断言盯着它，
+ * 而"直接 println"没法断言。见 `DisplayTextContractTest`）。
+ *
+ * ⚠️ 契约：纯文本，不得含 markdown 记号 —— 运维在终端里看到的 `**` 不是强调，是噪音。
+ */
+internal fun bannerLines(handle: MockDeviceHandle, scenario: MockScenario): List<String> = buildList {
+    add("=".repeat(78))
+    add("NMLite 假设备（mock-device）—— 它不是真机：数据是脚本化的，只在回环上监听")
+    add("=".repeat(78))
+    add("场景      : ${scenario.name} —— ${scenario.headline}")
+    add("数据来源  : ${scenario.provenance}")
+    add("监听      : ${handle.host}:${handle.port}（SSH + netconf subsystem；只绑回环）")
+    add("凭据      : 用户名 ${handle.username}（口令按启动参数；错误凭据会被拒绝，与真机一致）")
+    add("")
     // ★ 主机密钥：这两行是"把假设备当真机接上去"的关键。
     if (handle.hostKeyPath == null) {
-        println("⚠️ 主机密钥 : **临时**（--no-persistent-host-key）⇒ 每次启动指纹都不同，")
-        println("            客户端**无法**配置可信锚（只能用 AcceptAny）。要真机式用法请去掉该开关。")
+        add("⚠️ 主机密钥 : 临时（--no-persistent-host-key）⇒ 每次启动指纹都不同，")
+        add("            客户端无法配置可信锚（只能用 AcceptAny）。要真机式用法请去掉该开关。")
     } else {
         val how = if (handle.hostKeyCreated) "本次新建并落盘" else "复用已有"
-        println("主机密钥  : ${handle.hostKeyPath}（$how ⇒ 重启不变）")
+        add("主机密钥  : ${handle.hostKeyPath}（$how ⇒ 重启不变）")
     }
-    println("指纹      : ${handle.hostKeyFingerprint}   ← 写 devices.<id>.hostKey.fingerprints")
-    println("known_hosts 一行（可直接追加）:")
-    println("  ${handle.hostKeyKnownHostsLine}")
-    println()
-    println("NMLite 侧（**不加 --mock**）：")
-    println("  devices.MOCK1.host=${handle.host}")
-    println("  devices.MOCK1.port=${handle.port}")
-    println("  devices.MOCK1.credential.env=MOCK1     # 再给 NMLITE_DEVICE_MOCK1_USERNAME/PASSWORD")
-    println("  devices.MOCK1.hostKey.fingerprints=${handle.hostKeyFingerprint}")
-    println("（完整示例见 mock-device/README.md；指纹与 known_hosts 二选一即可）")
-    println("=".repeat(78))
-    println("按 Ctrl-C 停止。")
-    println()
+    add("指纹      : ${handle.hostKeyFingerprint}   ← 写 devices.<id>.hostKey.fingerprints")
+    add("known_hosts 一行（可直接追加）:")
+    add("  ${handle.hostKeyKnownHostsLine}")
+    add("")
+    add("NMLite 侧（不加 --mock）：")
+    add("  devices.MOCK1.host=${handle.host}")
+    add("  devices.MOCK1.port=${handle.port}")
+    add("  devices.MOCK1.credential.env=MOCK1     # 再给 NMLITE_DEVICE_MOCK1_USERNAME/PASSWORD")
+    add("  devices.MOCK1.hostKey.fingerprints=${handle.hostKeyFingerprint}")
+    add("（完整示例见 mock-device/README.md；指纹与 known_hosts 二选一即可）")
+    add("=".repeat(78))
+    add("按 Ctrl-C 停止。")
+    add("")
 }
 
 /** 命令行参数（刻意只有一个类：参数少，解析逻辑不值得再拆一层）。 */
@@ -188,7 +197,7 @@ mock-device —— 模拟 NETCONF 设备（把外网开发/UI 调效果当真机
   --username <u>          登录用户名（默认 ${MockScenarios.DEFAULT_USERNAME}）
   --password <p>          登录口令（默认 ${MockScenarios.DEFAULT_PASSWORD}）
   --host-key <path>       主机密钥文件路径（默认 ${'$'}{user.home}/.nmlite/mock-device/hostkey.ser）
-                          同一路径**重启后指纹不变** ⇒ 客户端可以配真实信任锚
+                          同一路径重启后指纹不变 ⇒ 客户端可以配真实信任锚
   --no-persistent-host-key 用临时主机密钥（每次启动都不同；只适合一次性演示）
   --list-scenarios        列出场景及各自演示什么
   --help                  显示本帮助
@@ -197,7 +206,7 @@ mock-device —— 模拟 NETCONF 设备（把外网开发/UI 调效果当真机
   mock-device --port 8300 --scenario real-field --username mockuser --password mockpass
 
 ⚠️ 只绑 127.0.0.1（假设备不该被外部网络访问到）。NMLite 侧请按真机配置档案，
-   并在 devices.<id>.hostKey.fingerprints 里写上面打印的指纹（**不要**用 --mock）。
+   并在 devices.<id>.hostKey.fingerprints 里写上面打印的指纹（不要用 --mock）。
 """.trimIndent()
     }
 }

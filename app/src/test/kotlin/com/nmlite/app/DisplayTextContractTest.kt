@@ -210,6 +210,94 @@ class DisplayTextContractTest {
         }
     }
 
+    // ========================================================================
+    // ④ ★ 三条**拒绝路径**（这几行以前没人看过：运维配错时看到的第一段文字）
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 拒绝路径①：凭据取不到 —— host 的拒绝说明（含「不要写进配置文件」那句）不含记号")
+    fun `credential refusal path is plain text`() {
+        val dir = tempDir()
+        CheckFixtures.installAllPlugins(dir.resolve("plugins"))
+        val cfg = CheckFixtures.writeConfig(dir, CheckFixtures.writeChecksYaml(dir))
+
+        // 档案里写的是"从环境变量取"，但进程环境里没有 ⇒ CREDENTIAL_UNAVAILABLE（退出码 5）
+        val run = runCli(cfg, "check", "run", "PORT1", "--mock")
+
+        assertEquals(5, run.code, "凭据取不到 ⇒ 设备被拒接入（DEVICE_REFUSED）：\n${run.all.takeLast(800)}")
+        assertTrue(run.all.contains("CREDENTIAL_UNAVAILABLE"), run.all.takeLast(800))
+        // ★ 这就是 t40 报回来的那句（清理后仍是"不要写进配置文件"）
+        assertTrue(run.all.contains("不要写进配置文件"), run.all.takeLast(800))
+        assertPlain("拒绝路径①（凭据缺失）", run.all)
+    }
+
+    @Test
+    @DisplayName("★★ 拒绝路径②：指纹不匹配 —— southbound 的主机密钥失败说明（含粘贴就绪的 known_hosts 行）不含记号")
+    fun `host key mismatch path is plain text`() {
+        val dir = tempDir()
+        startMockDevice(
+            MockScenarios.of("real-field").config(
+                port = 0, username = "mockuser", password = "mockpass",
+                hostKeyPath = dir.resolve("hostkey.ser"),
+            ),
+        ).use { device ->
+            CheckFixtures.storeMockCredential()
+            CheckFixtures.installAllPlugins(dir.resolve("plugins"))
+            val checksYaml = CheckFixtures.writeChecksYaml(dir)
+            val cfg = dir.resolve("wrong-fingerprint.properties")
+            Files.write(
+                cfg,
+                listOf(
+                    "nmlite.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
+                    "nmlite.checks.config=" + checksYaml.asPropsValue(),
+                    "admission.segments=127.0.0.0/8",
+                    "admission.vendors.Huawei.models=TKP1OM256",
+                    "devices.MOCK1.host=127.0.0.1",
+                    "devices.MOCK1.port=${device.port}",
+                    "devices.MOCK1.vendor=Huawei",
+                    "devices.MOCK1.model=TKP1OM256",
+                    "devices.MOCK1.credential.storeKey=port1",
+                    // ★ 故意写一个**别的**指纹 ⇒ 走"指纹不在白名单内"那条拒绝路径
+                    "devices.MOCK1.hostKey.fingerprints=SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                ).joinToString("\n").plus("\n").toByteArray(),
+            )
+
+            val run = runCli(cfg, "check", "run", "MOCK1")
+
+            assertEquals(7, run.code, "取不到快照 ⇒ SNAPSHOT_UNAVAILABLE（退出码 7）：\n${run.all.takeLast(900)}")
+            assertTrue(run.all.contains("主机密钥校验失败"), run.all.takeLast(900))
+            assertTrue(run.all.contains("known_hosts"), "要给出可粘贴的处置：\n${run.all.takeLast(900)}")
+            assertPlain("拒绝路径②（指纹不匹配）", run.all)
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 拒绝路径③：判据配置非法 —— host 的配置校验消息（含打错 kind 的说明）不含记号")
+    fun `invalid checks config path is plain text`() {
+        val dir = tempDir()
+        CheckFixtures.storeMockCredential()
+        CheckFixtures.installAllPlugins(dir.resolve("plugins"))
+        val badYaml = dir.resolve("checks-bad.yaml")
+        Files.write(
+            badYaml,
+            listOf(
+                "version: 1",
+                "checks:",
+                "  - id: \"3\"",
+                "    name: 输入光功率",
+                "    rule:",
+                "      kind: equal_when_idle   # 打错的 kind（正确是 equals_when_idle）",
+            ).joinToString("\n").plus("\n").toByteArray(),
+        )
+        val cfg = CheckFixtures.writeConfig(dir, badYaml)
+
+        val run = runCli(cfg, "check", "run", "PORT1", "--mock")
+
+        assertEquals(2, run.code, "配置非法 ⇒ 退出码 2（配置错误）：\n${run.all.takeLast(900)}")
+        assertTrue(run.all.contains("equal_when_idle"), "要指出打错的那个 kind：\n${run.all.takeLast(900)}")
+        assertPlain("拒绝路径③（配置非法）", run.all)
+    }
+
     // ------------------------------------------------------------------ 断言
 
     /** 断言整段文本干净，失败时**把记号所在的上下文打出来**（否则只报"有记号"很难查）。 */
