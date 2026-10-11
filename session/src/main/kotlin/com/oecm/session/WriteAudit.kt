@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * 写操作记账（§9.1 / §9.5）
  *
  * ============================================================================
@@ -30,9 +30,9 @@
  * 故此处自带一份最小定义，两者语义一致、由 app 层做适配。
  * 若 Lead 决定把它提到 plugin-api，本文件改为 typealias 即可，无逻辑改动。
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceRef
 import java.time.Instant
 
 /**

@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * 受管资源工厂（§6.3 泄漏防线）
  *
  * ============================================================================
@@ -20,11 +20,11 @@
  * 不依赖插件自觉（依赖自觉一定会漏）。
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.ManagedExecutor
-import com.nmlite.plugin.ManagedResource
-import com.nmlite.plugin.ManagedTask
+import com.oecm.plugin.ManagedExecutor
+import com.oecm.plugin.ManagedResource
+import com.oecm.plugin.ManagedTask
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicLong
  *  - 回收后该插件再申请资源应得到已关闭的句柄（不静默创建新线程）
  *
  * ⚠️ 幂等很关键：「reload 失败后再 unload」「卸载请求重试」都会重复触碰
- *    同一批资源（plugin-api 的 [com.nmlite.plugin.IdempotentGuard] 注释亦提到这点）。
+ *    同一批资源（plugin-api 的 [com.oecm.plugin.IdempotentGuard] 注释亦提到这点）。
  *    非幂等的回收实现会在第二次调用抛异常，进而中断卸载流程，
  *    留下一个既没卸载干净、又无法重试的插件。
  */

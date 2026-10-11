@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * 会话仲裁的可调参数（§9.3 / §9.6）
  *
  * ⚠️ 本文件刻意把"已实测的事实"与"未验证的假设"分开标注。
@@ -20,7 +20,7 @@
  *     测试断言"待验项必须带依据、且必须能被外部配置"——
  *     于是"把假设伪装成确定值"这件事会在 CI 里失败，而不是只靠人读注释。
  */
-package com.nmlite.session
+package com.oecm.session
 
 import java.time.Duration
 

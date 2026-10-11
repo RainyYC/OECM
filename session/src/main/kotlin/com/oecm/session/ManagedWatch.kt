@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * 受管目录监听器（§6.3 泄漏防线的第二类受管资源）
  *
  * ============================================================================
@@ -22,10 +22,10 @@
  *    仍归 loader（它才知道"当前是哪个插件在调用"）。本模块只提供"给定 pluginId
  *    申请受管监听器"的能力 —— 与受管会话的分工完全一致（见 [ManagedSessionFactory]）。
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.ManagedWatch
-import com.nmlite.plugin.ManagedWatchService
+import com.oecm.plugin.ManagedWatch
+import com.oecm.plugin.ManagedWatchService
 import java.nio.file.ClosedWatchServiceException
 import java.nio.file.FileSystems
 import java.nio.file.Path

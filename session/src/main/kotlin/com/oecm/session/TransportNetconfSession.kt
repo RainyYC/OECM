@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * NetconfSession 的传输层实现（NetconfTransport → NetconfSession）
  *
  * ============================================================================
@@ -37,12 +37,12 @@
  *     [allocateSessionId] 是唯一的默认取值来源，测试直接钉住它的两条性质。
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.transport.NetconfTransport
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.transport.NetconfTransport
 import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean

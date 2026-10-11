@@ -1,5 +1,5 @@
 /*
- * NMLite — session (test)
+ * OECM — session (test)
  * 主动会话健康巡检（HANDOFF §4.1 第二条缺口的证据）
  *
  * ============================================================================
@@ -13,9 +13,9 @@
  *  3. 探针与业务 RPC 同一套串行/并发约束（它同样是 RPC，不得绕过 I2/I3）
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.Rpc
+import com.oecm.plugin.Rpc
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin

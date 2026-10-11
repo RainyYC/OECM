@@ -1,5 +1,5 @@
 /*
- * NMLite — session (test)
+ * OECM — session (test)
  * 写记账的两处 [待验] 缺口 + §9.1 的 who 三要素（HANDOFF §4.2 的证据）
  *
  * ============================================================================
@@ -16,10 +16,10 @@
  *     而真相是数据可能已经不在设备上了。故这里断言这个区别在返回值和审计里可见。
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.DeviceRef
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.DeviceRef
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

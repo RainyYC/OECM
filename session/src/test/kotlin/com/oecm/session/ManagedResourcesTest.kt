@@ -1,5 +1,5 @@
 /*
- * NMLite — session (test)
+ * OECM — session (test)
  * 受管资源回收断言（§6.3 泄漏防线）
  *
  * ============================================================================
@@ -16,7 +16,7 @@
  * 资源计数是否归零、已回收插件是否拿不到存活资源。
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -136,7 +136,7 @@ class ManagedResourcesTest {
     fun oneFailingResourceDoesNotAbortReclaim() {
         val registry = ManagedResourceRegistry()
         val good = ManagedExecutorImpl("plugin-A", "good", registry)
-        val bad = object : com.nmlite.plugin.ManagedResource {
+        val bad = object : com.oecm.plugin.ManagedResource {
             override val resourceKind: String get() = "bad"
             override fun closeManaged() = throw RuntimeException("模拟：关闭失败")
         }
@@ -231,7 +231,7 @@ class ManagedResourcesTest {
 
         val lease = sessions.acquire("plugin-A", fake.device, "巡检")
         // 通过租约做一次真实读，确认租约可用
-        lease.rpc(com.nmlite.plugin.Rpc(xml = "<rpc><get-config><source><running/></source></get-config></rpc>"))
+        lease.rpc(com.oecm.plugin.Rpc(xml = "<rpc><get-config><source><running/></source></get-config></rpc>"))
         val underlying = arbiter.currentSessionForTest(fake.device)
         assertTrue(underlying!!.isOpen)
         assertEquals(1, registry.sizeOf("plugin-A"))
@@ -248,7 +248,7 @@ class ManagedResourcesTest {
 
         // 回收后经该租约下发必须失败，而不是静默重建一个新会话
         try {
-            lease.rpc(com.nmlite.plugin.Rpc(xml = "<rpc><get-config/></rpc>"))
+            lease.rpc(com.oecm.plugin.Rpc(xml = "<rpc><get-config/></rpc>"))
             throw AssertionError("已回收的租约不得继续下发 RPC（§6.3 泄漏防线）")
         } catch (e: DirectWriteForbiddenException) {
             // 期望
@@ -276,7 +276,7 @@ class ManagedResourcesTest {
         assertFalse((a as ManagedSessionFacade).isActive)
         assertTrue((b as ManagedSessionFacade).isActive, "B 的租约不得被 A 的卸载牵连")
         // 两个门面共享同一底层会话（§9.6 每设备单会话复用）
-        b.rpc(com.nmlite.plugin.Rpc(xml = "<rpc><get-config><source><running/></source></get-config></rpc>"))
+        b.rpc(com.oecm.plugin.Rpc(xml = "<rpc><get-config><source><running/></source></get-config></rpc>"))
         assertEquals(1, host.openCountOf(fake.device), "两个插件共用同一设备的同一会话")
         arbiter.close()
     }

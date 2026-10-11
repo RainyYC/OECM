@@ -1,5 +1,5 @@
 /*
- * NMLite — session (test)
+ * OECM — session (test)
  * NetconfSession 的传输层实现（t14 归位后的断言）
  *
  * ============================================================================
@@ -17,12 +17,12 @@
  *    不允许实现里 [java.time.Instant.now] 硬编码（否则测试要么靠 sleep，要么测不了）。
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.transport.NetconfTransport
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.transport.NetconfTransport
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

@@ -1,5 +1,5 @@
 /*
- * NMLite — engine
+ * OECM — engine
  * 巡检取数的四个 RPC 过滤（§2 的"数据根"映射 + 一处已知扩展）
  *
  * ============================================================================
@@ -23,13 +23,13 @@
  *   （§1.4-2 实测设备不支持叶子值过滤，所以"只取某个口"在客户端侧也无从表达。）
  * ============================================================================
  */
-package com.nmlite.engine
+package com.oecm.engine
 
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.transport.netconf.NetconfRpcTemplates
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.transport.netconf.NetconfRpcTemplates
 
 /**
- * 巡检需要的三份数据（与 [com.nmlite.southbound.model.DeviceSnapshot] 的字段一一对应）。
+ * 巡检需要的三份数据（与 [com.oecm.southbound.model.DeviceSnapshot] 的字段一一对应）。
  *
  * ⚠️ 枚举顺序 = RPC 发送顺序，也 = 失败时的报告顺序。首步 components 最大（实测 ~652KB/4.6s），
  *    它的成功与否决定后面还有没有必要发；links/alarms 小得多。
@@ -61,7 +61,7 @@ enum class SnapshotStep(
  * §2 的三次全量取数模板。
  *
  * 三者都是**整棵子树**（不是按对象过滤），返回的报文交给
- * [com.nmlite.southbound.parse.NetconfXmlParser] 解析。message-id 由传输层注入
+ * [com.oecm.southbound.parse.NetconfXmlParser] 解析。message-id 由传输层注入
  * （见 southbound 的 `NetconfSessionProtocol.rpc`），故这里不写 —— 写了反而会被替换掉。
  */
 object InspectionFilters {

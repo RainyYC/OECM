@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * HTTP 服务实现 —— **本模块唯一引用 `com.sun.net.httpserver` 的文件**
  *
  * ============================================================================
@@ -33,10 +33,10 @@
  * 而"只监听本机"这个前提会静默失效（没人会去看 netstat）。故没有"监听地址"这个配置项。
  * ============================================================================
  */
-package com.nmlite.host.web
+package com.oecm.host.web
 
-import com.nmlite.host.security.Log
-import com.nmlite.host.security.Logs
+import com.oecm.host.security.Log
+import com.oecm.host.security.Logs
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.io.IOException
@@ -104,7 +104,7 @@ class HttpApiServer(
         val pool = Executors.newFixedThreadPool(maxInFlight) { r ->
             // ⚠️ daemon：忘记 close 的调用方不会把 JVM 挂住（测试里尤其重要——
             //    一个非 daemon 的池会让测试进程结束后仍然存活）。
-            Thread(r, "nmlite-web-api").apply { isDaemon = true }
+            Thread(r, "oecm-web-api").apply { isDaemon = true }
         }
         val bound = try {
             // ⚠️ 回环地址是**常量**（见文件头）：没有"监听地址"配置项，也就没有配错的机会。
@@ -116,7 +116,7 @@ class HttpApiServer(
             throw WebServerStartupException(
                 "HTTP 面无法绑定 $LOOPBACK:$requestedPort —— ${e.message}。" +
                     "⚠️ 端口被占用不会自动换端口：静默换端口会让运维按配置去连一个没人监听的端口，" +
-                    "症状是'连接被拒'而真因无人得知。请释放端口或改 ${'$'}nmlite.web.port。",
+                    "症状是'连接被拒'而真因无人得知。请释放端口或改 ${'$'}oecm.web.port。",
                 e,
             )
         }
@@ -280,7 +280,7 @@ class HttpApiServer(
          * 默认端口。
          *
          * ⚠️ 选一个不常见的值（而不是 8080/8000）：本机可能已有别的开发服务，
-         *    撞端口会让 NMLite **启动失败**（这是刻意行为，见 [WebServerStartupException]），
+         *    撞端口会让 OECM **启动失败**（这是刻意行为，见 [WebServerStartupException]），
          *    此时运维只需改一个配置项；但若默认值恰好是"另一个常用服务的端口"，
          *    这类失败会频繁到让人以为是 bug。
          */

@@ -1,5 +1,5 @@
 /*
- * NMLite — session (test)
+ * OECM — session (test)
  * 会话配置：外部可配置 + [待验] 必须可机检（§9.3 禁止硬编码 / §11 读法约定）
  *
  * ============================================================================
@@ -14,9 +14,9 @@
  * requestTimeout 必须挂 §4.8 实测（如果哪天有人把它改标成待验，这里也会红）。
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.PluginConfig
+import com.oecm.plugin.PluginConfig
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows

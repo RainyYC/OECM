@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * 任务调度 —— §6.4 任务模型 + §9.6 有界并发 / 单设备失败降级
  *
  * ============================================================================
@@ -68,15 +68,15 @@
  *      —— 不让异常冒泡到父作用域（那会取消兄弟任务，是协程里最经典的踩坑）
  * ============================================================================
  */
-package com.nmlite.host.schedule
+package com.oecm.host.schedule
 
-import com.nmlite.host.audit.Actor
-import com.nmlite.host.audit.AuditLog
-import com.nmlite.host.audit.AuditRecord
-import com.nmlite.host.audit.AuditResult
-import com.nmlite.host.security.Log
-import com.nmlite.host.security.Logs
-import com.nmlite.southbound.model.DeviceRef
+import com.oecm.host.audit.Actor
+import com.oecm.host.audit.AuditLog
+import com.oecm.host.audit.AuditRecord
+import com.oecm.host.audit.AuditResult
+import com.oecm.host.security.Log
+import com.oecm.host.security.Logs
+import com.oecm.southbound.model.DeviceRef
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

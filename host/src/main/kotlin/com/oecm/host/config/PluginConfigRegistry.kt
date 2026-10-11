@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * 插件配置命名空间（§9.3 + §6.3）
  *
  * ============================================================================
@@ -25,9 +25,9 @@
  *    [NamespacedPluginConfig] 是插件的**私有**配置空间，两者并列，不互相包含。
  * ============================================================================
  */
-package com.nmlite.host.config
+package com.oecm.host.config
 
-import com.nmlite.plugin.PluginConfig
+import com.oecm.plugin.PluginConfig
 
 /**
  * 插件配置的命名空间隔离容器。

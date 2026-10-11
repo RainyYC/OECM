@@ -1,5 +1,5 @@
 /*
- * NMLite — host (test)
+ * OECM — host (test)
  * 插件声明的 `rule.kind`：宿主放行集 = §14.1 已知集 ∪ 声明集
  *
  * ============================================================================
@@ -11,16 +11,16 @@
  * 故这里从 `declaredKindsOf(...)` 到 `parseFile(...)` 走完整条链。
  * ============================================================================
  */
-package com.nmlite.host.config
+package com.oecm.host.config
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.CoreContext
-import com.nmlite.plugin.PluginDescriptor
-import com.nmlite.plugin.Report
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.model.DeviceRef
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CheckItem
+import com.oecm.plugin.CoreContext
+import com.oecm.plugin.PluginDescriptor
+import com.oecm.plugin.Report
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.DeviceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue

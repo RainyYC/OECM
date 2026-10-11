@@ -1,8 +1,8 @@
 /*
- * NMLite — host
+ * OECM — host
  * 审计记录与日志出口（§9.1）
  */
-package com.nmlite.host.audit
+package com.oecm.host.audit
 
 import java.time.Instant
 
@@ -83,7 +83,7 @@ data class Actor(
  * @param result 结果，用 [AuditResult] 的线级字符串（见该对象）。
  * @param detail 补充细节（设备名、端口、参数摘要等）。
  *               **不得放凭据**（§9.2）—— 由落盘路径的
- *               `com.nmlite.host.security.Redactor` 兜底。
+ *               `com.oecm.host.security.Redactor` 兜底。
  */
 class AuditRecord(
     /** 单调递增序号，由 [AuditLog] 在 append 时分配。默认 0 表示"尚未入库"。 */

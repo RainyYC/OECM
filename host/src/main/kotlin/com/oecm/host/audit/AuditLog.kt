@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * 审计日志 —— append-only + 并发安全（§9.1）
  *
  * ============================================================================
@@ -38,9 +38,9 @@
  *    用不可中断的 synchronized 把这条性质写进类型。
  * ============================================================================
  */
-package com.nmlite.host.audit
+package com.oecm.host.audit
 
-import com.nmlite.host.security.Redactor
+import com.oecm.host.security.Redactor
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path

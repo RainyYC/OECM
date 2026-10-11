@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * 日志门面 —— 脱敏的**唯一收口点**（§9.2）
  *
  * ============================================================================
@@ -39,7 +39,7 @@
  * 脱敏这条不变量**保持在我们的代码里**。
  * ============================================================================
  */
-package com.nmlite.host.security
+package com.oecm.host.security
 
 import java.io.PrintStream
 import java.time.Instant

@@ -1,5 +1,5 @@
 /*
- * NMLite — host (test)
+ * OECM — host (test)
  * 令牌模型：文件（0600）/ 解析 / 常量时间校验 / 来源映射
  *
  * ⚠️ 关于"常量时间比较"：它**无法用断言钉住**（时间不是可靠的断言对象）。
@@ -8,11 +8,11 @@
  *    编一个"看起来在测时间"的用例会让后来者以为它被保护住了 —— 那比不写更坏。
  * ============================================================================
  */
-package com.nmlite.host.web
+package com.oecm.host.web
 
-import com.nmlite.host.security.CapturingLogBackend
-import com.nmlite.host.security.Logs
-import com.nmlite.host.security.Redactor
+import com.oecm.host.security.CapturingLogBackend
+import com.oecm.host.security.Logs
+import com.oecm.host.security.Redactor
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -35,7 +35,7 @@ class ApiTokensTest {
     }
 
     private fun entries(vararg pairs: Pair<String, CallerSource>) = pairs.mapIndexed { i, (token, source) ->
-        ApiTokenEntry(com.nmlite.host.security.Secret.of(token), "user$i", source)
+        ApiTokenEntry(com.oecm.host.security.Secret.of(token), "user$i", source)
     }
 
     // ========================================================================
@@ -239,8 +239,8 @@ class ApiTokensTest {
     fun verifierMatchesOnlyExactTokens() {
         val verifier = ApiTokenVerifier(
             listOf(
-                ApiTokenEntry(com.nmlite.host.security.Secret.of("human-token-0123456789ab"), "operator", CallerSource.HUMAN),
-                ApiTokenEntry(com.nmlite.host.security.Secret.of("agent-token-0123456789ab"), "dsh-agent", CallerSource.AGENT),
+                ApiTokenEntry(com.oecm.host.security.Secret.of("human-token-0123456789ab"), "operator", CallerSource.HUMAN),
+                ApiTokenEntry(com.oecm.host.security.Secret.of("agent-token-0123456789ab"), "dsh-agent", CallerSource.AGENT),
             ),
         )
 

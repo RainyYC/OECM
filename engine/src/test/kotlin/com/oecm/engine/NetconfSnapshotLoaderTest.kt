@@ -1,5 +1,5 @@
 /*
- * NMLite — engine (test)
+ * OECM — engine (test)
  * 真实取数链路：四次 RPC（§2 + topologies） → 解析 → 组装快照；以及"取不到"的失败路径
  *
  * ============================================================================
@@ -20,22 +20,22 @@
  * 对端，于是"SSH → subsystem → 子树过滤 → 解析"这段无需真机即可端到端跑通（§5.1）。
  * ============================================================================
  */
-package com.nmlite.engine
+package com.oecm.engine
 
-import com.nmlite.mockdevice.MockDeviceConfig
-import com.nmlite.mockdevice.startMockDevice
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.LinkState
-import com.nmlite.southbound.parse.ComponentsParseResult
-import com.nmlite.southbound.parse.NetconfXmlParser
-import com.nmlite.southbound.parse.ParseOutcome
-import com.nmlite.southbound.transport.NetconfTransport
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
-import com.nmlite.southbound.transport.netconf.NS_NETCONF_BASE
-import com.nmlite.southbound.transport.netconf.NetconfConnectConfig
-import com.nmlite.southbound.transport.netconf.NetconfSshTransport
+import com.oecm.mockdevice.MockDeviceConfig
+import com.oecm.mockdevice.startMockDevice
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.LinkState
+import com.oecm.southbound.parse.ComponentsParseResult
+import com.oecm.southbound.parse.NetconfXmlParser
+import com.oecm.southbound.parse.ParseOutcome
+import com.oecm.southbound.transport.NetconfTransport
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.southbound.transport.netconf.NS_NETCONF_BASE
+import com.oecm.southbound.transport.netconf.NetconfConnectConfig
+import com.oecm.southbound.transport.netconf.NetconfSshTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -461,7 +461,7 @@ $topologies
             "<error-severity>error</error-severity><error-message>$message</error-message>" +
             "</rpc-error></rpc-reply>"
 
-    private fun transportFor(dev: com.nmlite.mockdevice.MockDeviceHandle) = NetconfSshTransport(
+    private fun transportFor(dev: com.oecm.mockdevice.MockDeviceHandle) = NetconfSshTransport(
         NetconfConnectConfig(
             host = dev.host,
             port = dev.port,
@@ -522,7 +522,7 @@ $topologies
 
         private var callIndex = 0
 
-        private fun missingFor(xml: String): Set<com.nmlite.southbound.model.MissingPathKey> {
+        private fun missingFor(xml: String): Set<com.oecm.southbound.model.MissingPathKey> {
             val step = when {
                 xml.contains("<components") -> SnapshotStep.COMPONENTS
                 xml.contains("<links") -> SnapshotStep.CROSS_LINKS
@@ -530,7 +530,7 @@ $topologies
                 else -> SnapshotStep.ALARMS
             }
             return missingByStep[step].orEmpty()
-                .map { com.nmlite.southbound.model.MissingPathKey.parseOrNull(it)!! }
+                .map { com.oecm.southbound.model.MissingPathKey.parseOrNull(it)!! }
                 .toSet()
         }
 
@@ -539,17 +539,17 @@ $topologies
             return ComponentsParseResult(emptyList(), emptyMap(), missingFor(xml))
         }
 
-        override fun parseCrossLinks(xml: String): ParseOutcome<List<com.nmlite.southbound.model.CrossLink>> {
+        override fun parseCrossLinks(xml: String): ParseOutcome<List<com.oecm.southbound.model.CrossLink>> {
             callIndex++
             return ParseOutcome(emptyList(), missingFor(xml))
         }
 
-        override fun parseAlarms(xml: String): ParseOutcome<List<com.nmlite.southbound.model.Alarm>> {
+        override fun parseAlarms(xml: String): ParseOutcome<List<com.oecm.southbound.model.Alarm>> {
             callIndex++
             return ParseOutcome(emptyList(), missingFor(xml))
         }
 
-        override fun parseTopologies(xml: String): ParseOutcome<List<com.nmlite.southbound.model.TopologyEntry>> {
+        override fun parseTopologies(xml: String): ParseOutcome<List<com.oecm.southbound.model.TopologyEntry>> {
             callIndex++
             return ParseOutcome(emptyList(), missingFor(xml))
         }

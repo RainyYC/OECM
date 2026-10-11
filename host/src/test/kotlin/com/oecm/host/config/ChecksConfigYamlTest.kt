@@ -1,4 +1,4 @@
-package com.nmlite.host.config
+package com.oecm.host.config
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

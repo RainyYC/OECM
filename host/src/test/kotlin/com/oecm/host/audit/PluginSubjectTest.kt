@@ -1,5 +1,5 @@
 /*
- * NMLite — host (test)
+ * OECM — host (test)
  * 插件审计事件的主体：**按主体查得到**（§9.1 缺陷的验收断言）
  *
  * ============================================================================
@@ -16,10 +16,10 @@
  *   M-d  `recordsOf` 改用 subjectId 前缀匹配（把 plugin:cross 与 cross-mgmt 混起来）
  * ============================================================================
  */
-package com.nmlite.host.audit
+package com.oecm.host.audit
 
-import com.nmlite.plugin.AuditEvent
-import com.nmlite.plugin.AuditSink
+import com.oecm.plugin.AuditEvent
+import com.oecm.plugin.AuditSink
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull

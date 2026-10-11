@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * 会话抽象（§6.2 / §5.1 / §9.6）
  *
  * ⚠️ 本模块存在的理由（§6.2 原文，这是约束推理而非设计偏好）：
@@ -14,11 +14,11 @@
  *    §5.1 原话：把 NETCONF 传输抽象为接口后，解析器/检查项/判据逻辑的单测
  *    可注入 fake transport → 无需设备即可完成全部开发。
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.Rpc
-import com.nmlite.plugin.Reply
-import com.nmlite.southbound.model.DeviceRef
+import com.oecm.plugin.Rpc
+import com.oecm.plugin.Reply
+import com.oecm.southbound.model.DeviceRef
 import java.time.Instant
 
 /**

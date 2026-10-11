@@ -1,4 +1,4 @@
-package com.nmlite.host.whitelist
+package com.oecm.host.whitelist
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf

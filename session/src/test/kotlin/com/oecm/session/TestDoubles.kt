@@ -1,5 +1,5 @@
 /*
- * NMLite — session (test)
+ * OECM — session (test)
  * 假会话与假设备（§5.1「无设备开发路径」）
  *
  * ⚠️ 这些 fake 【不是】为"让测试跑通"而存在的桩，它们是本模块唯一的验证载体：
@@ -10,11 +10,11 @@
  * 而不是只返回一个成功。一个只返回成功的 fake 会让全部断言退化为
  * "函数被调用了"——那是这类测试最典型的失效方式。
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.DeviceRef
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.DeviceRef
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap

@@ -1,10 +1,10 @@
-package com.nmlite.host.device
+package com.oecm.host.device
 
-import com.nmlite.host.security.CredentialStore
-import com.nmlite.host.security.resetForTest
-import com.nmlite.host.whitelist.DeviceWhitelist
-import com.nmlite.host.whitelist.AdmissionDecision
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.host.security.CredentialStore
+import com.oecm.host.security.resetForTest
+import com.oecm.host.whitelist.DeviceWhitelist
+import com.oecm.host.whitelist.AdmissionDecision
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -33,8 +33,8 @@ class DeviceProfileTest {
     )
 
     private val env = mapOf(
-        "NMLITE_DEVICE_10_1_0_7_USERNAME" to "netops",
-        "NMLITE_DEVICE_10_1_0_7_PASSWORD" to "s3cret",
+        "OECM_DEVICE_10_1_0_7_USERNAME" to "netops",
+        "OECM_DEVICE_10_1_0_7_PASSWORD" to "s3cret",
     )
 
     private fun profile(
@@ -42,7 +42,7 @@ class DeviceProfileTest {
         host: String = "10.1.0.7",
         vendor: String? = "huawei",
         model: String? = "TKP1OM256",
-        hostKey: HostKeyPolicy? = HostKeyPolicy.KnownHosts(Path.of("/etc/nmlite/known_hosts")),
+        hostKey: HostKeyPolicy? = HostKeyPolicy.KnownHosts(Path.of("/etc/oecm/known_hosts")),
         credential: CredentialRef = CredentialRef.Env(host),
     ) = DeviceProfile(
         id = id,

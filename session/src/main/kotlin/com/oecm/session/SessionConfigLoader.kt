@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * 会话配置的外部加载（§9.3「禁止硬编码」/ §5-3 的接线缺口）
  *
  * ============================================================================
@@ -14,9 +14,9 @@
  * 静默回落的表现是"调了参数没反应"，而这类问题在真机上会被误判成
  * "设备行为诡异"（正是 §11 C1 想避免的那种排查成本）。
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.PluginConfig
+import com.oecm.plugin.PluginConfig
 import java.time.Duration
 
 /** 配置加载失败。**启动即报错**，不带着半份配置跑（§14.4 的同一条原则）。 */

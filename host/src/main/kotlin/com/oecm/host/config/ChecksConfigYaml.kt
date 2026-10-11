@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * §14 判据配置：YAML → [ChecksConfig] 解析 + 校验（启动即拒绝）
  *
  * ============================================================================
@@ -63,7 +63,7 @@
  *        当前行为（未知键 ⇒ 警告，不拦路）由测试钉住。
  * ============================================================================
  */
-package com.nmlite.host.config
+package com.oecm.host.config
 
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlList
@@ -71,8 +71,8 @@ import com.charleskorn.kaml.YamlMap
 import com.charleskorn.kaml.YamlNull
 import com.charleskorn.kaml.YamlNode
 import com.charleskorn.kaml.YamlScalar
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckItem
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckItem
 import java.nio.file.Files
 import java.nio.file.Path
 

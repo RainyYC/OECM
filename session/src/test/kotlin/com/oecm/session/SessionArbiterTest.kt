@@ -1,5 +1,5 @@
 /*
- * NMLite — session (test)
+ * OECM — session (test)
  * 会话仲裁器断言（§6.2 / §6.4 / §9.6）
  *
  * ============================================================================
@@ -22,10 +22,10 @@
  *    阻塞式 sleep 会在并发数超过线程池上限时让"并发"退化为"排队"，
  *    于是串行断言假通过、跨设备对照断言假失败。挂起式延迟没有这个问题。
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -555,7 +555,7 @@ private class MeteredFactory(private val latencyMillis: Long) : SessionFactory {
     val peakInFlight = AtomicInteger(0)
     val completed = AtomicInteger(0)
 
-    override suspend fun open(device: com.nmlite.southbound.model.DeviceRef): NetconfSession {
+    override suspend fun open(device: com.oecm.southbound.model.DeviceRef): NetconfSession {
         val base = FakeSession(device, "sess-${device.opaqueId}", 0)
         return object : NetconfSession by base {
             override suspend fun rpc(request: Rpc): Reply {
@@ -589,7 +589,7 @@ private class MeetupFactory(
     val arrived = AtomicInteger(0)
     val error = AtomicReference<Throwable?>(null)
 
-    override suspend fun open(device: com.nmlite.southbound.model.DeviceRef): NetconfSession {
+    override suspend fun open(device: com.oecm.southbound.model.DeviceRef): NetconfSession {
         val base = FakeSession(device, "sess-${device.opaqueId}", 0)
         return object : NetconfSession by base {
             override suspend fun rpc(request: Rpc): Reply {

@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * 会话仲裁器（§6.2 核心第 4 项 / §6.4 / §9.6）
  *
  * ============================================================================
@@ -41,11 +41,11 @@
  *      排队中的同设备任务会各占一个许可，N 个同设备请求就能把许可耗尽，
  *      于是"有界并发"变成"同设备请求饿死其它设备"——上限失效且症状是超时。
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.DeviceRef
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.DeviceRef
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -192,7 +192,7 @@ class SessionArbiter(
      * 最近一次下发（含失败）的调用凭证。
      *
      * ⚠️ §9.1：本节把 who 的"会话 id + message-id"两项交给审计侧——
-     *    插件经 [com.nmlite.plugin.ManagedSession] 只拿到 [Reply]，
+     *    插件经 [com.oecm.plugin.ManagedSession] 只拿到 [Reply]，
      *    拿不到 message-id；核心侧（适配层）在收到插件的 RPC 之后，
      *    可用本方法补齐 who 的这两项，而不必让插件自报（自报无法对账）。
      */

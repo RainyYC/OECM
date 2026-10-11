@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * 写路径（§9.5 + §4.6 实测约束）
  *
  * ============================================================================
@@ -29,10 +29,10 @@
  *     "确认一个 pending confirmed" 用空 `<commit/>` 是否被接受，
  *     均需真机确认（并入 §11.1 A6 的 RPC 形态验证）。
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.Reply
-import com.nmlite.southbound.model.DeviceRef
+import com.oecm.plugin.Reply
+import com.oecm.southbound.model.DeviceRef
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap

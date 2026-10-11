@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * `CheckConfigView` 的 host 侧实现（§14 的读取侧）
  *
  * ============================================================================
@@ -33,9 +33,9 @@
  * "插件确实从配置里取了阈值"（§15 红线 4 的可执行形式），而不是靠读代码相信它。
  * ============================================================================
  */
-package com.nmlite.host.config
+package com.oecm.host.config
 
-import com.nmlite.plugin.CheckConfigView
+import com.oecm.plugin.CheckConfigView
 
 /**
  * 一个配置槽位的**四种**状态（见文件头：为什么 `String?` 不够）。

@@ -1,5 +1,5 @@
 /*
- * NMLite — engine (test)
+ * OECM — engine (test)
  * 检查引擎的编排契约：一次快照 / 失败隔离 / notRun 四分类 / 不判定业务语义
  *
  * ============================================================================
@@ -21,20 +21,20 @@
  *    `NetconfSnapshotLoaderTest` 用 mock-device 覆盖。
  * ============================================================================
  */
-package com.nmlite.engine
+package com.oecm.engine
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.CoreContext
-import com.nmlite.plugin.PluginDescriptor
-import com.nmlite.plugin.Report
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.Component
-import com.nmlite.southbound.model.ComponentType
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CheckItem
+import com.oecm.plugin.CoreContext
+import com.oecm.plugin.PluginDescriptor
+import com.oecm.plugin.Report
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.Component
+import com.oecm.southbound.model.ComponentType
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers

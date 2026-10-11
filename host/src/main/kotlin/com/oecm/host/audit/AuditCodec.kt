@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * 审计落盘编解码（JSON Lines）+ 篡改检测的哈希链
  *
  * ============================================================================
@@ -27,7 +27,7 @@
  *    与 §9.2 的凭据防线同一定位：**降低顺手作恶的机会，并让作恶留下痕迹**。
  * ============================================================================
  */
-package com.nmlite.host.audit
+package com.oecm.host.audit
 
 import java.security.MessageDigest
 import java.time.Instant

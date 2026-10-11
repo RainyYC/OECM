@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * 审计主体（§9.1「who」的泛化）
  *
  * ============================================================================
@@ -58,7 +58,7 @@
  *    与"某人填了个假的"。
  * ============================================================================
  */
-package com.nmlite.host.audit
+package com.oecm.host.audit
 
 /**
  * 审计主体 —— 一次操作的**发起方**（§9.1 的 who 的前半部分）。
@@ -93,7 +93,7 @@ sealed interface Subject {
     /**
      * 插件发起的行为。
      *
-     * @param pluginId 插件 id（与 [com.nmlite.plugin.PluginDescriptor.id] 一致）。
+     * @param pluginId 插件 id（与 [com.oecm.plugin.PluginDescriptor.id] 一致）。
      *                 **必填且不可伪造** —— 它由核心在加载器侧写死（见 [PluginAuditKeys]），
      *                 插件无法自称是别的插件。
      * @param jobId    作业标识。

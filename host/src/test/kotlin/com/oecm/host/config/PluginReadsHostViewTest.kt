@@ -1,8 +1,8 @@
-package com.nmlite.host.config
+package com.oecm.host.config
 
-import com.nmlite.checkitem.CheckConfigReader
-import com.nmlite.checkitem.MissingDataPolicy
-import com.nmlite.checkitem.PortRole
+import com.oecm.checkitem.CheckConfigReader
+import com.oecm.checkitem.MissingDataPolicy
+import com.oecm.checkitem.PortRole
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -64,7 +64,7 @@ class PluginReadsHostViewTest {
         assertEquals(3, cfg.roleRules.size)
         assertEquals(setOf("PORT-1-11-MONT", "PORT-1-11-MONR"), cfg.notApplicablePorts)
         assertEquals(MissingDataPolicy.REPORT, cfg.missingDataPolicy)
-        assertInstanceOf(com.nmlite.checkitem.PortRule::class.java, cfg.baseRule)
+        assertInstanceOf(com.oecm.checkitem.PortRule::class.java, cfg.baseRule)
         assertEquals(1, cfg.overrides.size)
     }
 

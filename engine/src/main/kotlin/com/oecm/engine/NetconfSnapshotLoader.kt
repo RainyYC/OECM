@@ -1,5 +1,5 @@
 /*
- * NMLite — engine
+ * OECM — engine
  * 真实快照实现：四次 RPC（§2 + topologies） → 解析 → 组装 [DeviceSnapshot]
  *
  * ============================================================================
@@ -28,15 +28,15 @@
  *    即"我们没能拿到这份数据"，而不是"拿到的数据里没有交叉"。
  * ============================================================================
  */
-package com.nmlite.engine
+package com.oecm.engine
 
-import com.nmlite.plugin.Reply
-import com.nmlite.plugin.Rpc
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
-import com.nmlite.southbound.parse.NetconfXmlParser
-import com.nmlite.southbound.parse.NetconfXmlParserImpl
-import com.nmlite.southbound.transport.NetconfTransport
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.parse.NetconfXmlParser
+import com.oecm.southbound.parse.NetconfXmlParserImpl
+import com.oecm.southbound.transport.NetconfTransport
 import kotlinx.coroutines.CancellationException
 import java.time.Clock
 import java.time.Instant

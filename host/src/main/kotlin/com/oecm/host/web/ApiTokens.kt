@@ -1,12 +1,12 @@
 /*
- * NMLite — host
+ * OECM — host
  * API 令牌模型（§9.8 鉴权 / R17「责任主体 + 执行来源」）
  *
  * ============================================================================
  * 【本笔最需要想清楚的一件事：**执行来源必须由服务端判定**】
  *
  * 需求：审计要记「谁（责任主体）+ 来源（人 / Agent）」。
- * 而"来源"如果只是请求里的一个字段（如 `X-NMLite-Source: human`），
+ * 而"来源"如果只是请求里的一个字段（如 `X-OECM-Source: human`），
  * 那么**客户端可以随便声称** —— 一个 Agent 自称"人"，审计就再也回答不了
  * "这次改动是人做的还是 Agent 做的"。本系统的写路径**真的会掉业务**，
  * 所以"来源不可伪称"不是洁癖。
@@ -23,7 +23,7 @@
  * ============================================================================
  * 【令牌从哪来（选择与理由）】
  *
- * 由 NMLite **首次启动生成**，落在自有文件里（权限 **0600**），运维把它填进 DSH 插件配置。
+ * 由 OECM **首次启动生成**，落在自有文件里（权限 **0600**），运维把它填进 DSH 插件配置。
  * 与另外两个候选的对比：
  *
  *   · "只从环境变量读" —— 环境变量会进 `/proc/<pid>/environ`（同机可读）、
@@ -64,12 +64,12 @@
  *   免得后人用"再加一个来源"去解决权限问题。
  * ============================================================================
  */
-package com.nmlite.host.web
+package com.oecm.host.web
 
-import com.nmlite.host.security.Log
-import com.nmlite.host.security.Logs
-import com.nmlite.host.security.Redactor
-import com.nmlite.host.security.Secret
+import com.oecm.host.security.Log
+import com.oecm.host.security.Logs
+import com.oecm.host.security.Redactor
+import com.oecm.host.security.Secret
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -136,7 +136,7 @@ class ApiTokenFile private constructor(
     companion object {
         /** 文件头（同时是格式说明：运维打开文件就知道怎么改）。 */
         val HEADER: String = listOf(
-            "# NMLite API 令牌（§9.8）—— 本文件权限必须是 0600，不得进 git / 备份 / 镜像",
+            "# OECM API 令牌（§9.8）—— 本文件权限必须是 0600，不得进 git / 备份 / 镜像",
             "# 每行：<令牌> <用户 id> <来源 human|agent>",
             "# ⚠️ 来源由令牌决定（服务端判定），客户端无法伪称；人、Agent 请各用一条。",
             "# ⚠️ 本进程不在日志/审计里回显令牌；改完本文件需重启进程生效。",

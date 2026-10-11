@@ -1,5 +1,5 @@
 /*
- * NMLite — host (test)
+ * OECM — host (test)
  * HTTP 面的协议行为与安全不变量（§9.8 鉴权 / §9.1 审计 / R17 来源）
  *
  * ============================================================================
@@ -19,14 +19,14 @@
  *    将来换成 ktor 时，这组断言（连同它的意图）应当原样复用。
  * ============================================================================
  */
-package com.nmlite.host.web
+package com.oecm.host.web
 
-import com.nmlite.host.audit.AuditResult
-import com.nmlite.host.audit.InMemoryAuditLog
-import com.nmlite.host.security.CapturingLogBackend
-import com.nmlite.host.security.Logs
-import com.nmlite.host.security.Redactor
-import com.nmlite.host.security.Secret
+import com.oecm.host.audit.AuditResult
+import com.oecm.host.audit.InMemoryAuditLog
+import com.oecm.host.security.CapturingLogBackend
+import com.oecm.host.security.Logs
+import com.oecm.host.security.Redactor
+import com.oecm.host.security.Secret
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -228,7 +228,7 @@ class HttpApiServerTest {
             val res = get(
                 server.port, "/api/ping",
                 authorization = "Bearer $agentToken",
-                extra = mapOf("X-NMLite-Source" to "human", "X-NMLite-User" to "operator"),
+                extra = mapOf("X-OECM-Source" to "human", "X-OECM-User" to "operator"),
             )
 
             assertEquals(200, res.statusCode())
@@ -332,7 +332,7 @@ class HttpApiServerTest {
             assertTrue(res.body().contains("internal_error"), res.body())
             assertFalse(res.body().contains(secretDetail), "响应体不得泄漏内部细节：${res.body()}")
             assertFalse(res.body().contains("IllegalStateException"), "响应体不得含异常类型名：${res.body()}")
-            assertFalse(res.body().contains("at com.nmlite"), "响应体不得含堆栈帧：${res.body()}")
+            assertFalse(res.body().contains("at com.oecm"), "响应体不得含堆栈帧：${res.body()}")
             // 但服务端日志里要有（否则这条 500 无从排查）。
             // ⚠️ 细节在日志行的 **error 字段**里（异常对象），不在 message 里 ——
             //    故断言要去看那张字段，而不是 joinedText()（后者只拼 message）。

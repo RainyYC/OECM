@@ -1,5 +1,5 @@
 /*
- * NMLite — engine (test)
+ * OECM — engine (test)
  * 展示文本契约：**报告 detail（及其它给运维看的文本）是纯文本**，不含 markdown 记号
  *
  * ============================================================================
@@ -19,18 +19,18 @@
  *    （那儿才有真实失败路径的夹具）——见那四个用例末尾的 `DisplayText.assertClean`。
  * ============================================================================
  */
-package com.nmlite.engine
+package com.oecm.engine
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.CoreContext
-import com.nmlite.plugin.PluginDescriptor
-import com.nmlite.plugin.Report
-import com.nmlite.southbound.model.CheckResult
-import com.nmlite.southbound.model.CheckStatus
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CheckItem
+import com.oecm.plugin.CoreContext
+import com.oecm.plugin.PluginDescriptor
+import com.oecm.plugin.Report
+import com.oecm.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

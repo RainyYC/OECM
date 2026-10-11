@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * 设备档案（纳管）
  *
  * ============================================================================
@@ -34,14 +34,14 @@
  *     前者的修法是"去拿到整机型号并登记"，后者是"这台不该纳管"——两件事，别混。
  * ============================================================================
  */
-package com.nmlite.host.device
+package com.oecm.host.device
 
-import com.nmlite.host.security.CredentialStore
-import com.nmlite.host.security.DeviceCredential
-import com.nmlite.host.whitelist.AdmissionDecision
-import com.nmlite.host.whitelist.AdmissionRequest
-import com.nmlite.host.whitelist.DeviceWhitelist
-import com.nmlite.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.host.security.CredentialStore
+import com.oecm.host.security.DeviceCredential
+import com.oecm.host.whitelist.AdmissionDecision
+import com.oecm.host.whitelist.AdmissionRequest
+import com.oecm.host.whitelist.DeviceWhitelist
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
 
 /**
  * 一台纳管设备的档案。
@@ -123,7 +123,7 @@ sealed interface CredentialRef {
     /** 供错误消息/审计显示——**不得**包含任何口令或端口等细节。 */
     fun describe(): String = when (this) {
         is Store -> "credential-store:$storeKey"
-        is Env -> "env:NMLITE_DEVICE_<host>_USERNAME/_PASSWORD($host)"
+        is Env -> "env:OECM_DEVICE_<host>_USERNAME/_PASSWORD($host)"
     }
 }
 

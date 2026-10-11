@@ -1,5 +1,5 @@
 /*
- * NMLite — session (test)
+ * OECM — session (test)
  * 受管目录监听器（§6.3 第二类受管资源，HANDOFF §4.3 缺口的证据）
  *
  * ============================================================================
@@ -13,9 +13,9 @@
  * 回收后记账表归零、关闭后再注册当场报错。
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.ManagedWatch
+import com.oecm.plugin.ManagedWatch
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull

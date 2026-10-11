@@ -1,5 +1,5 @@
 /*
- * NMLite — engine / 展示文本的契约
+ * OECM — engine / 展示文本的契约
  *
  * ============================================================================
  * 【契约：报告 detail（以及其它给运维看的文本）是**纯文本**，不得含 markdown 记号】
@@ -16,7 +16,7 @@
  * ⚠️ 要强调怎么办 —— **靠结构，不靠记号**：
  *   · 结论强度用**状态**表达（PASS / FAIL / OBSERVED / SKIPPED_* / DATA_MISSING）；
  *   · "该谁处理"用**字段**表达（[InspectionReport.NotRunReason.owner]）；
- *   · "缺什么数据"用 [com.nmlite.southbound.model.CheckResult.expected] / `actual` 表达；
+ *   · "缺什么数据"用 [com.oecm.southbound.model.CheckResult.expected] / `actual` 表达；
  *   · 段首的 `⚠️` 与中文引号「」是**纯文本字符**，可以继续用（它们不依赖渲染器）。
  *
  * 【本对象做什么、不做什么】
@@ -35,9 +35,9 @@
  *    · `- ` 列表项与 `_下划线_` **不算**：CLI 的缩进列表与标识符里的下划线与它们无法区分。
  * ============================================================================
  */
-package com.nmlite.engine
+package com.oecm.engine
 
-import com.nmlite.southbound.model.CheckResult
+import com.oecm.southbound.model.CheckResult
 
 /** 展示文本（报告 detail 等）的契约与检查器。见文件头的契约说明。 */
 object DisplayText {

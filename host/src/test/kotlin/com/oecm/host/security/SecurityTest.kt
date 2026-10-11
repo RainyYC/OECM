@@ -1,4 +1,4 @@
-package com.nmlite.host.security
+package com.oecm.host.security
 
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals

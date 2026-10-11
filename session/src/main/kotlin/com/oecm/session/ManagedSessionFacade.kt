@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * 受管会话门面（plugin-api 的 ManagedSession 适配）
  *
  * ============================================================================
@@ -18,12 +18,12 @@
  *  - `rpc` 【不得】成为写操作的旁路 → 由 [WriteRpcClassifier] 拒绝（§9.1/§9.5）。
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.ManagedSession
-import com.nmlite.plugin.Rpc
-import com.nmlite.plugin.Reply
-import com.nmlite.southbound.model.DeviceRef
+import com.oecm.plugin.ManagedSession
+import com.oecm.plugin.Rpc
+import com.oecm.plugin.Reply
+import com.oecm.southbound.model.DeviceRef
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**

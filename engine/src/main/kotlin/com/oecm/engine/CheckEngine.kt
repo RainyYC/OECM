@@ -1,17 +1,17 @@
 /*
- * NMLite — engine
+ * OECM — engine
  * 检查引擎：取快照 → 逐个跑检查项 → 聚合成巡检报告
  *
  * ⚠️ 本文件的签名是**冻结的接缝**：app 侧要立刻按它装配，另外两条工作线
  *    （检查项插件、配置链）也要按它对齐。改动前先报告 Lead。
  */
-package com.nmlite.engine
+package com.oecm.engine
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.Report
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckItem
+import com.oecm.plugin.Report
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
 import java.time.Instant
 
 /**

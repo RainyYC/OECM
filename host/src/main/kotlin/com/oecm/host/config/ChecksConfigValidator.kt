@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * §14.4 判据配置启动校验（启动即校验，失败即拒绝启动）
  *
  * ============================================================================
@@ -29,7 +29,7 @@
  *    YAML 解析用极简递归下降（只需对象/字符串/列表/布尔，够了）。
  * ============================================================================
  */
-package com.nmlite.host.config
+package com.oecm.host.config
 
 /**
  * §14.4 校验错误。
@@ -60,7 +60,7 @@ class ChecksConfigValidator {
      * §14.1 的 rule.kind 词汇表（**文档里已知的那些**）。
      *
      * ⚠️ 它**不再是**放行集的全部：实际放行集是「本集 ∪ 在册检查项声明的 kind」
-     *    （见 [validate] 的 `declaredKinds`）。理由见 [com.nmlite.plugin.CheckItem.ruleKinds]：
+     *    （见 [validate] 的 `declaredKinds`）。理由见 [com.oecm.plugin.CheckItem.ruleKinds]：
      *    核心硬编码一份只属于插件域的名字表，会让"装一个带新判据的插件"必须先改核心源码，
      *    与 §0 的"运行时热插拔"直接冲突（`configKeys` 那次修的是同一个病）。
      */
@@ -96,7 +96,7 @@ class ChecksConfigValidator {
      * 校验一份判据配置。
      *
      * @param declaredKinds **插件声明的 `rule.kind`**：`checkId → kind 集`
-     *   （由 [ChecksConfigYaml.declaredKindsOf] 从在册的 [com.nmlite.plugin.CheckItem] 得到）。
+     *   （由 [ChecksConfigYaml.declaredKindsOf] 从在册的 [com.oecm.plugin.CheckItem] 得到）。
      *   这些 kind 与 §14.1 的已知集**并集**放行 —— 但"未知且未声明"仍然报错（§14.4-2 的本意）。
      * @return 全部错误列表；空列表 = 通过。
      */

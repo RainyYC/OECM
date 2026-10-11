@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * 凭据存储 —— §9.2 的"不落文档、不落配置文件、内存中保存"
  *
  * ============================================================================
@@ -33,9 +33,9 @@
  * 真正的防线在进程外：§9.2 最小权限账号 / §9.7 白名单 / §9.8 读写分级。
  * ============================================================================
  */
-package com.nmlite.host.security
+package com.oecm.host.security
 
-import com.nmlite.host.security.Secret
+import com.oecm.host.security.Secret
 
 /**
  * 一台设备的凭据（§9.1 接入信息：SSH 账号 + 密码）。
@@ -84,14 +84,14 @@ object CredentialStore {
      * 从环境变量注入一台设备的凭据。
      *
      * 约定环境变量名：
-     *   `NMLITE_DEVICE_<HOST>_USERNAME` / `NMLITE_DEVICE_<HOST>_PASSWORD`
+     *   `OECM_DEVICE_<HOST>_USERNAME` / `OECM_DEVICE_<HOST>_PASSWORD`
      * 其中 `<HOST>` 是 host 字符串中的 `.`、`:`、`-` 替换为 `_`、并转大写。
      *
      * ⚠️⚠️ 【这是本模块自拟的临时约定，尚未获得文档/运维确认 —— 不要当成"标准做法"】
      *
      * 依据核查（2026-10，接手者复核）：
      *   - `goal-V2.2.md` §9.2 只说"经环境变量或凭据库注入"，**没有规定命名**；
-     *     全文检索 `NMLITE_` 零命中（该串只出现在本文件的注释里）。
+     *     全文检索 `OECM_` 零命中（该串只出现在本文件的注释里）。
      *   - 除本文件与测试外，**全仓没有任何调用点**（P3 之前不会接真实会话）。
      *   - 故它既不是文档要求，也没有被任何实现依赖。保留 / 改名 / 改形态
      *     现在的成本都接近 0 —— 但 P3 一接上真实部署就会变成有成本。
@@ -168,7 +168,7 @@ object CredentialStore {
      * 测试通过 [fromEnvironment] 的 [env] 注入来钉住它，而不是绕过对象状态直接调它。
      */
     private fun envKey(host: String): String =
-        "NMLITE_DEVICE_" + host.uppercase().replace('.', '_').replace(':', '_').replace('-', '_')
+        "OECM_DEVICE_" + host.uppercase().replace('.', '_').replace(':', '_').replace('-', '_')
 }
 
 /**

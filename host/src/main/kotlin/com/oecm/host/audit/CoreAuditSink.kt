@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * 核心侧 AuditSink 实现（§9.1）
  *
  * ============================================================================
@@ -9,7 +9,7 @@
  * 而 §9.1 的 who = **发起方身份 + 会话 id + RPC message-id** 是由**核心**在写通道上补全的。
  *
  * 所以这个类的输入是：
- *   - 来自插件的 [com.nmlite.plugin.AuditEvent]（action / result / detail）
+ *   - 来自插件的 [com.oecm.plugin.AuditEvent]（action / result / detail）
  *   - 来自核心会话层的 [Actor]（who 的三个字段，核心知道、插件不知道）
  *
  * 输出是落进 [AuditLog] 的一条完整 [AuditRecord]。
@@ -18,10 +18,10 @@
  *    传入的 [AuditEvent] 里没有 who 字段。这是刻意的设计（§9.1）。
  * ============================================================================
  */
-package com.nmlite.host.audit
+package com.oecm.host.audit
 
-import com.nmlite.plugin.AuditEvent
-import com.nmlite.plugin.AuditSink
+import com.oecm.plugin.AuditEvent
+import com.oecm.plugin.AuditSink
 import java.time.Clock
 import java.time.Instant
 

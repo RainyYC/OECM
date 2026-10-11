@@ -1,4 +1,4 @@
-package com.nmlite.host.audit
+package com.oecm.host.audit
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -237,7 +237,7 @@ class AuditTest {
     @Test
     @DisplayName("★ 落盘审计：哈希链校验通过，且内容与内存一致")
     fun `file audit writes verifiable chain`() {
-        val dir = Files.createTempDirectory("nmlite-audit")
+        val dir = Files.createTempDirectory("oecm-audit")
         val path = dir.resolve("audit.ndjson")
         val log = FileAuditLog.open(path)
 
@@ -254,7 +254,7 @@ class AuditTest {
     @Test
     @DisplayName("★ 篡改检测：改动一行 → 报错；删除中间一行 → 报错；删除末行 → 报错")
     fun `tampering is detected`() {
-        val dir = Files.createTempDirectory("nmlite-audit-tamper")
+        val dir = Files.createTempDirectory("oecm-audit-tamper")
 
         fun freshLog(): Pair<FileAuditLog, java.nio.file.Path> {
             val p = dir.resolve("a-${System.nanoTime()}.ndjson")
@@ -328,7 +328,7 @@ class AuditTest {
     @Test
     @DisplayName("★ 进程重启后继续追加：序号与哈希链接续，不得复位成 GENESIS")
     fun `reopening an existing file resumes the chain`() {
-        val dir = Files.createTempDirectory("nmlite-audit-resume")
+        val dir = Files.createTempDirectory("oecm-audit-resume")
         val path = dir.resolve("audit.ndjson")
 
         val first = FileAuditLog.open(path)
@@ -353,7 +353,7 @@ class AuditTest {
     @Test
     @DisplayName("★ 落盘是追加而非覆盖：已有内容必须保留")
     fun `file log appends and never truncates`() {
-        val dir = Files.createTempDirectory("nmlite-audit-append")
+        val dir = Files.createTempDirectory("oecm-audit-append")
         val path = dir.resolve("audit.ndjson")
 
         FileAuditLog.open(path).append(record(Subject.System("first")))

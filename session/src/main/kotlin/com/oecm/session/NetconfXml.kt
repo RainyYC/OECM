@@ -1,5 +1,5 @@
 /*
- * NMLite — session
+ * OECM — session
  * NETCONF 写报文生成与分类（§4.6 实测形态）
  *
  * ============================================================================
@@ -18,9 +18,9 @@
  * 前者生成正确形态，后者供测试断言"我们生成的报文里不含这个子串"。
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
-import com.nmlite.plugin.Rpc
+import com.oecm.plugin.Rpc
 import java.time.Duration
 
 /** NETCONF 报文的生成与判别。全部为纯函数，便于单测断言报文形态。 */

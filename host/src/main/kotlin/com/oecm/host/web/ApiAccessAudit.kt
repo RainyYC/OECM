@@ -1,5 +1,5 @@
 /*
- * NMLite — host
+ * OECM — host
  * HTTP 调用的审计（§9.1 的 who / R17 的「责任主体 + 执行来源」）
  *
  * ============================================================================
@@ -45,13 +45,13 @@
  * （另有一道：令牌在加载时已登记进 [Redactor]，即便将来有人误拼进 detail 也会被抹掉。）
  * ============================================================================
  */
-package com.nmlite.host.web
+package com.oecm.host.web
 
-import com.nmlite.host.audit.Actor
-import com.nmlite.host.audit.AuditLog
-import com.nmlite.host.audit.AuditRecord
-import com.nmlite.host.audit.AuditResult
-import com.nmlite.host.audit.Subject
+import com.oecm.host.audit.Actor
+import com.oecm.host.audit.AuditLog
+import com.oecm.host.audit.AuditRecord
+import com.oecm.host.audit.AuditResult
+import com.oecm.host.audit.Subject
 import java.time.Clock
 import java.time.Instant
 

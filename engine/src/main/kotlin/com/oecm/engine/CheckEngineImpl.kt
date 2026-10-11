@@ -1,5 +1,5 @@
 /*
- * NMLite — engine
+ * OECM — engine
  * 检查引擎实现：一次快照 → 逐个跑检查项 → 聚合报告（失败隔离 + notRun 四分类）
  *
  * ============================================================================
@@ -30,16 +30,16 @@
  *   但隔离**不等于**静默：失败的那项必须在 notRun 里带 detail 出现（§9.1 的可追责口径）。
  * ============================================================================
  */
-package com.nmlite.engine
+package com.oecm.engine
 
-import com.nmlite.plugin.CheckConfigView
-import com.nmlite.plugin.CheckContext
-import com.nmlite.plugin.CheckItem
-import com.nmlite.plugin.CoreContext
-import com.nmlite.plugin.PluginDescriptor
-import com.nmlite.plugin.Report
-import com.nmlite.southbound.model.DeviceRef
-import com.nmlite.southbound.model.DeviceSnapshot
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CheckItem
+import com.oecm.plugin.CoreContext
+import com.oecm.plugin.PluginDescriptor
+import com.oecm.plugin.Report
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
 import kotlinx.coroutines.CancellationException
 import java.time.Clock
 import java.time.Duration
@@ -182,7 +182,7 @@ class UnimplementedCheckItem(
     override val interval: Duration = Duration.ofDays(3650)
 
     /**
-     * 占位描述符：仅为满足 [CheckItem] 的接口（它继承 [com.nmlite.plugin.Plugin]）。
+     * 占位描述符：仅为满足 [CheckItem] 的接口（它继承 [com.oecm.plugin.Plugin]）。
      * ⚠️ 它**不是**一个真插件，永远不会被 plugin-loader 注册。
      */
     override val descriptor: PluginDescriptor = PluginDescriptor(

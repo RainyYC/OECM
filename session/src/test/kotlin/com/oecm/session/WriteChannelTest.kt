@@ -1,5 +1,5 @@
 /*
- * NMLite — session (test)
+ * OECM — session (test)
  * 写路径断言（§9.1 / §9.5 / §4.6 实测约束）
  *
  * ============================================================================
@@ -25,7 +25,7 @@
  *    断言这一点：超时后设备状态归零，且我们没有发出额外报文。
  * ============================================================================
  */
-package com.nmlite.session
+package com.oecm.session
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -85,7 +85,7 @@ class WriteChannelTest {
         val clock: AdvanceableClock,
     )
 
-    private fun createRequest(device: com.nmlite.southbound.model.DeviceRef) = WriteRequest(
+    private fun createRequest(device: com.oecm.southbound.model.DeviceRef) = WriteRequest(
         device = device,
         action = "cross.add",
         kind = WriteKind.CREATE,
@@ -101,7 +101,7 @@ class WriteChannelTest {
      *    不藏在 payload 的属性和 xmlns 里 —— 否则"谁在删什么"既无法校验，
      *    也无法被测试识别（这正是本测试早期版本漏判 delete 的原因）。
      */
-    private fun deleteRequest(device: com.nmlite.southbound.model.DeviceRef) = WriteRequest(
+    private fun deleteRequest(device: com.oecm.southbound.model.DeviceRef) = WriteRequest(
         device = device,
         action = "cross.delete",
         kind = WriteKind.DELETE,
@@ -533,7 +533,7 @@ class WriteChannelTest {
         // 读是允许的
         // 读用 get-config（真机上读配置就是它；<get> 不带 filter 的形态本假设备不建模）
         lease.rpc(
-            com.nmlite.plugin.Rpc(
+            com.oecm.plugin.Rpc(
                 xml = "<rpc><get-config><source><running/></source></get-config></rpc>",
                 label = "read",
             )
@@ -547,7 +547,7 @@ class WriteChannelTest {
         )
         writeForms.forEach { xml ->
             try {
-                lease.rpc(com.nmlite.plugin.Rpc(xml = xml, label = "sneaky"))
+                lease.rpc(com.oecm.plugin.Rpc(xml = xml, label = "sneaky"))
                 throw AssertionError("写类报文必须被 ManagedSession.rpc 拒绝：$xml")
             } catch (e: DirectWriteForbiddenException) {
                 // 期望
@@ -629,10 +629,10 @@ class WriteChannelTest {
 }
 
 /** 在 commit 阶段返回错误的假设备，用于验证失败回滚路径。 */
-private class DeviceCommittingWithError(device: com.nmlite.southbound.model.DeviceRef) :
+private class DeviceCommittingWithError(device: com.oecm.southbound.model.DeviceRef) :
     FakeNetconfDevice(device) {
 
-    override fun handle(rpc: com.nmlite.plugin.Rpc): FakeNetconfDevice.ReplyOrError {
+    override fun handle(rpc: com.oecm.plugin.Rpc): FakeNetconfDevice.ReplyOrError {
         val outcome = super.handle(rpc)
         // 让 commit 阶段失败（模拟设备拒绝或链路中断）
         return if (rpc.label == "commit-confirmed" || rpc.label == "commit") {
