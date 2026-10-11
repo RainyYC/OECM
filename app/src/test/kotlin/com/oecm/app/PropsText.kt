@@ -12,7 +12,8 @@ import java.nio.file.Path
  * （不是推测，见 docs/运行与运维.md 的说明）：
  *
  * ```
- *     C:\oecm\plugins  →  C:<LF>mliteplugins      （\n 是已知转义）
+ *     C:\net\oecm\plugins  →  C:<LF>etoecmplugins   （\n 已知 ⇒ 真换行；\o/\p 未知 ⇒ 反斜杠被静默丢掉）
+ *     ⚠️ 路径示例按「含哪个转义」挑，不按项目名挑（原因见 AppConfig 同一段注释）。
  *     C:\temp\x          →  C:<TAB>empx             （\t 是已知转义）
  *     C:\Users\rainy     →  C:Users<CR>ainy         （\r 是已知转义）
  *     C:\data\x          →  C:datax                 （未知转义 ⇒ 反斜杠被【静默丢掉】）

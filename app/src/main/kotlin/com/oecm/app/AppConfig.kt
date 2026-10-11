@@ -356,7 +356,9 @@ object AppConfigLoader {
         // ---- ⚠️ 反斜杠转义陷阱（Windows）：值里出现控制字符 ⇒ 路径已被 Properties 吃坏 ----
         //
         // java.util.Properties.load 把 `\` 当【转义引导符】。以下全部是实测结果：
-        //     C:\oecm\plugins  →  C:<LF>mliteplugins   （\n 是已知转义）
+        //     C:\net\oecm\plugins  →  C:<LF>etoecmplugins（\n 已知 ⇒ 真换行；\o/\p 未知 ⇒ 反斜杠被静默丢掉）
+        //     ⚠️ 示例路径是「按含哪个转义来挑」的（net 给 \n），**不**是按项目名挑的：
+        //        项目改名会让「品牌名当路径片段」的示例**换一种转义**，从而不再触发本防线（真实踩过）。
         //     C:\temp\x          →  C:<TAB>empx          （\t 是已知转义）
         //     C:\Users\rainy     →  C:Users<CR>ainy      （\r 是已知转义）
         //     C:\data\x          →  C:datax              （未知转义 ⇒ 反斜杠被【静默丢掉】）

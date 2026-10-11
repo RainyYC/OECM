@@ -160,10 +160,19 @@ class AppConfigTest {
     @Test
     @DisplayName("★ Windows 反斜杠路径被转义吃坏 ⇒ 拒绝而非静默用错值（\\n 变真换行）")
     fun `反斜杠路径被转义吃坏时拒绝`() {
-        // 运维写的：oecm.plugins.dir=C:\oecm\plugins
-        // Properties 解析出：C:<LF>mliteplugins  —— 值里混进了一个真换行
+        // 运维写的：oecm.plugins.dir=C:\net\oecm\plugins
+        // Properties 解析出：C:<LF>etoecmplugins —— 值里混进了一个真换行（`\o`/`\p` 未知 ⇒ 反斜杠被丢掉）
+        //
+        // ⚠️⚠️ 示例里的 `net` 是「**按含哪个转义来挑**，不是按项目名挑」：
+        //    这条路径原来是「品牌名当目录名」的形态 —— 它之所以能触发本防线，
+        //    **只是因为旧品牌名恰好以 n 开头**、凑出了 `\n`。
+        //    凑出了 `\n`。改名之后它变成 `C:\oecm\plugins`：`\o` 是**未知转义**，
+        //    Properties 只是静默把反斜杠丢掉，值里**没有**控制字符 ⇒ 这道防线**不再响**。
+        //    本次是「用例变红」发现的（不幸中的万幸）；换名字时若碰巧落到别的已知转义上，
+        //    它就会**静默通过** —— 那才是真正坏的形态。
+        //    ⇒ 教训：测试夹具里的路径不要借项目名的「巧合」，要显式挑转义。
         val e = assertThrows(ConfigException::class.java) {
-            load("oecm.plugins.dir=C:\\oecm\\plugins")
+            load("oecm.plugins.dir=C:\\net\\oecm\\plugins")
         }
         assertTrue(e.message!!.contains("控制字符"), "原因要说清是控制字符：${e.message}")
         assertTrue(e.message!!.contains("正斜杠"), "要给可执行的出路（正斜杠）：${e.message}")
