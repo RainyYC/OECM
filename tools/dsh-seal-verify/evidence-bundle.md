@@ -26,10 +26,12 @@
     DSH 依赖树        370M
     Node 运行时       117M
     DSH_HOME（profile）4.1M
-▸ tar = 126M   2333327ccbf5b148a7ea7207689b9b8380535580b492c94c07f1b2cee354aee4  oecm-dsh-bundle-0.1.0.tar.gz
+▸ tar = 126M   85e51dd8e6d3dbf49fa790416673a9fd311f06d7553b201903d808e37e57ed2e  oecm-dsh-bundle-0.1.0.tar.gz
 ```
 
-**bundle 实际大小（拆分）**：tar.gz **126 MB** = OECM 9.1M + DSH 依赖树 370M + Node 117M + profile 4.1M
+**bundle 实际大小（拆分）**：tar.gz **126 MB**（上面这一份就是**最终交付产物**：
+sha256 `85e51dd8e6d3dbf49fa790416673a9fd311f06d7553b201903d808e37e57ed2e`，
+§③ 的离线验收就是解**这一份**跑的） = OECM 9.1M + DSH 依赖树 370M + Node 117M + profile 4.1M
 （未压缩 ~500 MB；剔除 146M wasm 前后差 **146 MB**）。
 
 ## ② `link:` 已消除（证据）
