@@ -1,0 +1,227 @@
+/*
+ * NMLite — app (test)
+ * ★ 展示文本契约的**端到端守卫**：CLI 与 API 两头都不许出现 markdown 记号
+ *
+ * ============================================================================
+ * 【为什么这条守卫必须放在 app（而不是各模块各自测自己的字符串）】
+ *
+ * 契约（`detail` 等展示文本是纯文本）在 engine 的 `DisplayText` 里定义，各模块的守卫
+ * 只能扫**自己产出的字符串**。而用户看到的文本是**三者拼起来**的：
+ * 插件写的 detail、引擎写的 notRun 说明、app 写的渲染行与处置口径。
+ * 任何一处漏了记号，用户就会在终端或面板里看到字面的 `**`。
+ *
+ * 故这里按**用户实际拿到的产物**来断言：
+ *   ① CLI：`check run`（进程内 mock，八项跑全 ⇒ 明细最多）的**全部输出**；
+ *   ② CLI：`check run MOCK1` 打**独立假设备的 real-field 场景**（284 个光口那种规模）；
+ *   ③ API：`GET /api/inspection-report` 的**整个响应体**（JSON 里的 detail 与 notRun 文本都在里面）。
+ *
+ * ⚠️ 断言"整段文本不含记号"比"挑几个字段检查"更严：它连渲染行、处置口径、
+ *    我没想到的角落一起守住了。反过来也要一条"内容真的在"的对照
+ *    （否则一个空的响应体也能让守卫变绿——那正是假绿）。
+ *
+ * ⚠️ 本文件只守**本笔写范围内**的产出方（engine / plugin-checkitem / app）。
+ *    实测发现**别的模块**也把记号写进了运维可见的文本（报告见 t40 的输出），
+ *    但那些文件不在本笔写范围内（host / southbound / plugin-loader / session / mock-device），
+ *    故这里不把它们拉进断言——否则守卫会长期红着，而"长期红的守卫"等于没有守卫。
+ *    已按流程上报，等写范围放开后再扩到全仓。
+ * ============================================================================
+ */
+package com.nmlite.app
+
+import com.nmlite.engine.DisplayText
+import com.nmlite.host.security.CredentialStore
+import com.nmlite.mockdevice.MockScenarios
+import com.nmlite.mockdevice.startMockDevice
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+
+@Timeout(300)
+class DisplayTextContractTest {
+
+    private val tempDirs = ArrayList<Path>()
+
+    @AfterEach
+    fun cleanup() {
+        runCatching { CredentialStore.clear() }
+        tempDirs.forEach { CheckFixtures.deleteTree(it) }
+        tempDirs.clear()
+    }
+
+    private fun tempDir(): Path = CheckFixtures.tempDir("nmlite-plaintext-").also { tempDirs.add(it) }
+
+    private data class Cli(val code: Int, val out: String, val err: String) {
+        val all: String get() = out + "\n" + err
+    }
+
+    private fun runCli(config: Path, vararg args: String): Cli {
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+        val code = AppMain.run(
+            arrayOf("--config=${config.asPropsValue()}", *args),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        return Cli(code, lines.joinToString("\n"), errors.joinToString("\n"))
+    }
+
+    // ========================================================================
+    // ① CLI：进程内 mock（八项跑全，样本场景）
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ CLI（--mock）：整段输出（含逐条 detail 与处置口径）不含任何 markdown 记号")
+    fun `cli output with mock device is plain text`() {
+        val dir = tempDir()
+        CheckFixtures.storeMockCredential()
+        CheckFixtures.installAllPlugins(dir.resolve("plugins"))
+        val cfg = CheckFixtures.writeConfig(dir, CheckFixtures.writeChecksYaml(dir))
+
+        val run = runCli(cfg, "check", "run", "PORT1", "--mock")
+
+        assertTrue(run.code == AppMain.EXIT_OK || run.code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际退出码=${run.code}\n${run.err}")
+        // 对照：内容真的在（空输出也能"不含记号"）
+        assertTrue(run.all.contains("[3] "), "报告应当跑出八项：\n${run.all.takeLast(600)}")
+        assertTrue(run.all.contains("FAIL"), "样本场景应当有 FAIL 结论（明细最多的一档）：\n${run.all.takeLast(600)}")
+        assertTrue(run.all.contains("OBSERVED"), "样本场景应当有观测值（#11）：\n${run.all.takeLast(600)}")
+
+        assertPlain("CLI（--mock）", run.all)
+    }
+
+    // ========================================================================
+    // ② CLI：独立假设备的 real-field 场景（284 口规模）
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ CLI（独立假设备 real-field，**无 --mock**）：输出同样不含记号")
+    fun `cli output against standalone real-field device is plain text`() {
+        val dir = tempDir()
+        startMockDevice(
+            MockScenarios.of("real-field").config(
+                port = 0,
+                username = "mockuser",
+                password = "mockpass",
+                hostKeyPath = dir.resolve("hostkey.ser"),
+            ),
+        ).use { device ->
+            // 凭据走**进程内凭据库**（`storeKey`）：本用例只关心"产出的文本干不干净"，
+            // 不想把"凭据怎么注入"这条正交的路径也拖进来（它有专门的用例）
+            CheckFixtures.storeMockCredential()
+            CheckFixtures.installAllPlugins(dir.resolve("plugins"))
+            val checksYaml = CheckFixtures.writeChecksYaml(dir)
+            val cfg = dir.resolve("app.properties")
+            Files.write(
+                cfg,
+                listOf(
+                    "nmlite.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
+                    "nmlite.checks.config=" + checksYaml.asPropsValue(),
+                    "admission.segments=127.0.0.0/8",
+                    "admission.vendors.Huawei.models=TKP1OM256",
+                    "devices.MOCK1.host=127.0.0.1",
+                    "devices.MOCK1.port=${device.port}",
+                    "devices.MOCK1.vendor=Huawei",
+                    "devices.MOCK1.model=TKP1OM256",
+                    "devices.MOCK1.credential.storeKey=port1",
+                    // ★ 真机式的信任锚：指纹来自假设备启动时打印的那一个
+                    "devices.MOCK1.hostKey.fingerprints=${device.hostKeyFingerprint}",
+                ).joinToString("\n").plus("\n").toByteArray(),
+            )
+
+            val run = runCli(cfg, "check", "run", "MOCK1")
+
+            assertTrue(
+                run.code == AppMain.EXIT_OK || run.code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL,
+                "实际退出码=${run.code}\n${run.err}",
+            )
+            // 对照：real-field 的 284 个光口确实跑到了（规模大的报告最容易藏记号）
+            assertTrue(run.all.contains("284 条结论"), "real-field 应跑出 284 个光口：\n${run.all.takeLast(600)}")
+            assertTrue(run.all.contains("PATCHED_NOT_CROSSED"), "观测形态要看得见：\n${run.all.takeLast(600)}")
+
+            assertPlain("CLI（real-field）", run.all)
+        }
+    }
+
+    // ========================================================================
+    // ③ API：/api/inspection-report 的整个响应体
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ API：GET /api/inspection-report 的整个响应体不含记号（detail 与 notRun 文本都在里面）")
+    fun `api report payload is plain text`() {
+        val dir = tempDir()
+        CheckFixtures.storeMockCredential()
+        CheckFixtures.installAllPlugins(dir.resolve("plugins"))
+        val cfg = CheckFixtures.writeConfig(
+            dir,
+            CheckFixtures.writeChecksYaml(dir),
+            listOf(
+                "nmlite.web.enabled=true",
+                "nmlite.web.port=0",
+                // ⚠️ 令牌文件必须显式指到临时目录：默认值相对工作目录，会在源码树里落一份凭据
+                "nmlite.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue(),
+            ),
+        )
+        val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
+
+        AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = emptyMap())).use { runtime ->
+            val lines = ArrayList<String>()
+            val errors = ArrayList<String>()
+            // 走真实路径产出报告（真插件 + 真传输 + mock 设备），再经 ReportHub 给只读 HTTP 面
+            val stop = ServeCommand.startupCheckIfRequested(
+                runtime.config,
+                runtime,
+                Command.Serve(waitMillis = null, checkDeviceId = "PORT1", mockDevice = true),
+                env = emptyMap(),
+                out = { lines += it },
+                err = { errors += it },
+            )
+            assertEquals(null, stop, "应有报告：${errors.joinToString("\n")}")
+            val port = requireNotNull(runtime.webApi) { "HTTP 面应已启用" }.port
+            val token = Files.readAllLines(dir.resolve("api-auth.tsv"))
+                .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith("human") }
+                .trim().split(Regex("\\s+"))[0]
+
+            val response = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/inspection-report"))
+                    .header("Authorization", "Bearer $token")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            assertEquals(200, response.statusCode(), "应取到报告：${response.body().take(300)}")
+
+            val body = response.body()
+            // 对照：报告真的在里面（否则空的 200 也能让守卫变绿）
+            assertTrue(body.contains("\"checkId\""), "响应体应含检查项结构：${body.take(300)}")
+            assertTrue(body.contains("detail"), "响应体应含 detail 字段：${body.take(300)}")
+            assertTrue(body.contains("OBSERVED") || body.contains("FAIL"), "响应体应含真实结论：${body.take(300)}")
+
+            assertPlain("API /api/inspection-report", body)
+        }
+    }
+
+    // ------------------------------------------------------------------ 断言
+
+    /** 断言整段文本干净，失败时**把记号所在的上下文打出来**（否则只报"有记号"很难查）。 */
+    private fun assertPlain(where: String, text: String) {
+        val bad = DisplayText.violations(text)
+        val context = bad.take(3).joinToString(" / ") { marker ->
+            val at = text.indexOf(marker)
+            text.substring((at - 40).coerceAtLeast(0), (at + 40).coerceAtMost(text.length))
+        }
+        assertTrue(
+            bad.isEmpty(),
+            "$where：检出 ${bad.size} 处 markdown 记号（契约=纯文本）⇒ $bad\n上下文：$context",
+        )
+    }
+}

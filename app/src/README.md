@@ -184,6 +184,18 @@ NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
 这一段**只呈现不解释**（语义在各检查项 README 与 §2 原文里，复述一遍必然分叉），
 也**不重复实现配置校验**（那是插件的事，§14.4）。未跑的项不列：它们永远不会读配置。
 
+### 报告文本是**纯文本**（含 CLI 与 `GET /api/inspection-report`）
+
+`check run` 的终端输出与只读 HTTP 面的响应体里，那些说明文字（`detail` / 处置口径 /
+notRun 的 `meaning`·`owner`）都是**纯文本**，不含 markdown 记号。契约在 engine 的
+`DisplayText`（含"要强调怎么办"：靠**状态**与**字段**，不靠 `**`）。
+
+守卫：`DisplayTextContractTest` 按**用户实际拿到的产物**断言——`check run`（进程内 mock）、
+`check run`（独立假设备的 `real-field` 场景，284 个光口）、以及
+`/api/inspection-report` 的**整个响应体**；引擎与插件侧各有自己的单元守卫。
+⚠️ 本仓**别的模块**也把记号写进过运维可见的文本（已上报，不在本笔写范围内）——
+故守卫只覆盖 engine / plugin-checkitem / app 三个产出方。
+
 ### 插件声明接进 `check run`：配置键 + 判据 kind（一条通路，两个声明）
 
 `check run` 用**同一批在册检查项**取两份声明并一起交给配置层：
