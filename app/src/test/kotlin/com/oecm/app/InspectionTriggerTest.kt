@@ -49,8 +49,6 @@ class InspectionTriggerTest {
     // 夹具
     // ========================================================================
 
-    private fun pathValue(p: Path): String = p.toAbsolutePath().toString().replace("\\", "/")
-
     /**
      * 装配一个真 runtime（HTTP 面开启、端口 0）。
      *
@@ -67,7 +65,7 @@ class InspectionTriggerTest {
         Files.writeString(
             cfg,
             (listOf(
-                "oecm.plugins.dir=${pathValue(plugins)}",
+                "oecm.plugins.dir=${plugins.asPropsValue()}",
                 "admission.segments=10.0.0.0/8",
                 // ⚠️ 信任锚（§9.7 三关之一）：这里用 TOFU，因为夹具不生成 known_hosts。
                 "oecm.device.hostKey.tofu=true",
@@ -85,7 +83,7 @@ class InspectionTriggerTest {
                 "devices.outsider.credential.storeKey=outsider",
                 "oecm.web.enabled=true",
                 "oecm.web.port=0",
-                "oecm.web.authFile=${pathValue(dir.resolve("api-auth.tsv"))}",
+                "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
             ) + extra).joinToString("\n") + "\n",
         )
         val config = AppConfigLoader.load(configPath = cfg, env = env)
