@@ -243,8 +243,9 @@ ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = declaredKeys, declar
 观测值里同时给出"布纤登记 × 交叉"两个独立事实（如 `PATCHED_NOT_CROSSED` = 已布纤但无交叉）。
 ⚠️ 检查项 11 的口径（曾作为 **DOC-EXCHANGE R15** 上报）**已裁决**：
 §2-11 只说"在任一 link 的 src 或 dst 中即视为已使用"，未说"不在任何 link 中"判什么。
-用户裁决 = **只检查已在用的口**（在 `topologies` **或** `links` 中）；真·空口逐条 `SKIPPED_ROLE`
-（**可见**：计数行会显示有多少口没被检查）。在范围内的口**缺省仅报告观测值**（不据此判故障）。
+用户裁决 = **只检查已在用的口**（在 `topologies` **或** `links` 中）；真·空口逐条
+**`SKIPPED_UNUSED`**（范围跳过；**可见**：计数行会显示有多少口没被检查）。
+★ 它与 `SKIPPED_ROLE`（按**角色**跳过）分开，是为了让运维的**筛选**有意义（t52）。在范围内的口**缺省仅报告观测值**（不据此判故障）。
 故示例配置里**不写** `when_unused`（缺省 `skip`）；另有 `observe`（空口也报观测，旧缺省）与
 `fail`（空口 ⇒ FAIL，严格口径）两个显式取值——**三个取值都保留**：删键会让既有配置在启动期被拒。
 ★ 交叉**就是使用**：`UNPATCHED_BUT_CROSSED`（无登记、却有交叉）**在范围内**，不许被"没登记就跳过"误伤。

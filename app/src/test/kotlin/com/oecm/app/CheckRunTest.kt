@@ -38,6 +38,7 @@ import com.oecm.southbound.transport.NetconfTransport
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -224,8 +225,13 @@ class CheckRunTest {
         //    其中"在用"的是 topologies 5 口（1/2/255/256/9-9-9）+ 只在 links 里的 SR1
         //    = **6 条观测**，其余 **6 条**逐条 SKIPPED_ROLE（真·空口，可见、不消失）。
         assertTrue(
-            block("11").contains("OBSERVED=6") && block("11").contains("SKIPPED_ROLE=6"),
+            block("11").contains("OBSERVED=6") && block("11").contains("SKIPPED_UNUSED=6"),
             "#11 缺省应只检查已在用的口（本样本 6 在用 / 6 真·空口）：${block("11")}",
+        )
+        // ★ 空口不再混进 SKIPPED_ROLE（那会把"范围跳过"与"角色跳过"的筛选混在一起）
+        assertFalse(
+            block("11").contains("SKIPPED_ROLE="),
+            "空口必须落 SKIPPED_UNUSED，不得再出现在 SKIPPED_ROLE 里：${block("11")}",
         )
         assertTrue(
             !block("11").contains("FAIL="),
@@ -254,8 +260,8 @@ class CheckRunTest {
         //    故这里断言的是**计数行**；逐条的跳过明细在 JSON/面板里（`detail` 写明"真·空口/不是角色跳过"），
         //    由插件侧用例（PortUsageCheckTest）与 API 侧断言钉住。
         assertTrue(
-            block("11").contains("SKIPPED_ROLE=6"),
-            "真·空口的跳过必须在报告里可见（计数行）：${block("11")}",
+            block("11").contains("SKIPPED_UNUSED=6"),
+            "真·空口的范围跳过必须在报告里可见（计数行）：${block("11")}",
         )
         assertTrue(
             block("11").contains("· OBSERVED PORT-9-9-9：PATCHED_NOT_IN_COMPONENTS"),

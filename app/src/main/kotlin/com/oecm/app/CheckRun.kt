@@ -517,6 +517,11 @@ internal object CheckReportRenderer {
         CheckStatus.SKIPPED_ROLE ->
             "没评估（角色不在本项范围，如 ST1-4 不在检查项 3/4 的范围）。跳过是结论，不是通过。"
 
+        CheckStatus.SKIPPED_UNUSED ->
+            "没评估（本项的范围不覆盖它：对象未被使用，口径由配置给出，" +
+                "如检查项 11 的「只检查已在用的口」）。跳过是结论，不是通过；" +
+                "⚠️ 也不是「不适用」——该不该被使用是规划问题，本项判不了（R15）。"
+
         CheckStatus.PENDING_CONVERGENCE ->
             "交叉作业后的收敛过渡期（OXC_EXIST），非异常（§4.7）。"
 
