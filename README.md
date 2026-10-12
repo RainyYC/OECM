@@ -92,9 +92,10 @@ grep -rhoE "^\s*@(Test|ParameterizedTest|RepeatedTest)\b" --include="*.kt" <模�
 
 ⚠️ 模式必须是 **`@Test\b`**，**不是 `\b@Test\b`**（`@` 是非词字符，前面不构成词边界，会数出 0）。
 
-## 这台机器上的两个已知坑
+## 这台机器上的三个已知坑
 
-都是**人在这个环境里干活时**踩的，与被测代码无关；各已有两人独立踩过，故记下来。
+都是**人在这个环境里干活时**踩的，与被测代码无关；①②各已有两人独立踩过，③**骗过人一次**
+（t30 的执行者一度以为是自己改坏了大面积功能），故一并记下来。
 
 **① 变异/探针的输出放哪：gitignored 路径就够，不要求"工作区外"**
 
@@ -119,6 +120,40 @@ echo "$TMPDIR"      # /tmp 是 tmpfs，且【每次 bash 调用都重置】
 
 ⇒ 要么用 `pgrep` 先看清楚再 `kill <pid>`，要么把模式写成 `[m]ock-device` 这种
 **自不匹配**的形式。
+
+**③ 旧 worktree 的过期构建产物会"伪造"一大批红灯**（★ 已骗过人一次）
+
+**症状**：一次跑出**几十条红**，而且**看着像大面积回归** —— 逐条查下去才发现，
+红的地方**不是你改的那些**。实测（`t30`，2026-10-12）：`app` 一次 **27 条失败**，
+散在五个类里（`StandaloneMockAcceptanceTest` 7 / `ServeCheckTest` 7 /
+`DisplayTextContractTest` 6 / `CheckRunTest` 6 / `PluginEvidenceTest` 1），
+报的话是"额外插件 jar 应为 7 个（…）"与"jar 内未发现任何 Plugin 实现
+（缺少 `META-INF/services/com.oecm.plugin.Plugin` 声明）"。
+
+**真因**：**很久没构建过的旧 worktree** 的 `<模块>/build/` 里还躺着**重命名前**的产物 ——
+`plugin-checkitem/build/plugin-jars/` 与 `build/libs/` 里**同时**有
+`nmlite-plugin-checkitem-*.jar`（**改名前的名字**，且**没有 SPI 声明**）与新的
+`oecm-plugin-checkitem-*.jar`。于是：
+① 测试把旧 jar 一起算进"额外 jar 的数量"（7 个变 14 个）；
+② 旧 jar 没有 `META-INF/services/com.oecm.plugin.Plugin` ⇒ 装载被判 `DISABLED`。
+
+**处置**：**在【旧】worktree 上动手之前先 clean**：
+
+```bash
+./gradlew --offline :plugin-checkitem:clean :app:clean   # 或直接 clean（全仓）
+```
+
+实测：clean 之前 `app` **27 红**，clean 之后 **0 红**，**一条断言都没改**。
+
+**★ 怎么分辨**："**红得又多、又不像自己改的**" ⇒ **先 clean 再跑**，
+**别先怀疑自己的改动**。自查一条命令就够：
+
+```bash
+ls plugin-checkitem/build/plugin-jars/ | grep '^nmlite-'   # 有输出 = 旧产物在场
+```
+
+实测：`.worktrees/topo`（10-10 的旧工作树）里还有 **7 个** `nmlite-*`；
+该清理过的 worktree（`.worktrees/criteria`，t30 里 clean 过）为 **0**。
 
 ## 文档索引
 

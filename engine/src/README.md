@@ -44,8 +44,13 @@ engine 与 app 各自的计数断言钉住（改数字时不得削弱这一半�
    mock 上的量测（50 口 + 50 条拓扑，回环 SSH）仅供参考、**不得外推真机**：
    components 44ms / links 6ms / **topologies 16ms**（11571 B）/ alarms 4ms，整轮 320ms
    （含首次 SSH 建连）。内网复测后请把数值与响应体积补进 §1.4。
-2. **app 的 demo/check-run 演示路径尚未接第 4 对样本**：`DemoCommand.sampleScript(SampleSet)`
-   与 `SampleSet`（app 主源）只读三对样本 ⇒ topologies 那次 RPC 落到 mock 的默认回复（`<ok/>`）
-   ⇒ 引擎按"设备没有拓扑登记"处理（不报错，但 demo 拿不到拓扑）。真机路径不受影响。
-   样本文件**已经放好**（`app/src/main/resources/samples/rpc-get-topologies.xml` 与
-   `reply-get-topologies.xml`），接进 `SampleSet`/`sampleScript` 是一行级改动。
+2. ~~**app 的 demo/check-run 演示路径尚未接第 4 对样本**~~ —— **已接（t30）**：
+   `SampleSet` / `DemoCommand.sampleScript(SampleSet)` 现在读**四**对样本（含 `topologies`），
+   样本就在 `mock-device` 侧（`src/main/resources/scenarios/sample/` 的
+   `rpc-get-topologies.xml` / `reply-get-topologies.xml`，`SampleSet.DEFAULT_DIR = "/scenarios/sample"`）。
+   依据：`app` 的 `DemoPipelineTest` 的那条「样本集有**四**对（含 topologies）」用例
+   （`fun sample set covers four data sources`）—— 它断言四对请求/回复**都非空**
+   （缺失即 `error`，不是降级）、请求各自打的是自己的数据根，
+   且 `sampleScript` **同时**给出子树名与原文两种键。
+   ⇒ 原缺口（"topologies 那次 RPC 落到 mock 默认回复 `<ok/>` ⇒ 引擎按『设备没有拓扑登记』处理"）
+     **不再存在**；真机路径本来就取设备、不受影响。
