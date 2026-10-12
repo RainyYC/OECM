@@ -50,8 +50,8 @@ class NetconfSshTransportMockDeviceTest {
             port = dev.port,
             username = dev.username,
             password = dev.password,
-            connectTimeoutMillis = 5_000,
-            idleTimeoutMillis = 5_000,
+            connectTimeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
+            idleTimeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
             // ⚠️ 不安全，仅测试：不校验对端身份（详见 HostKeyVerificationMockDeviceTest）
             hostKeyPolicy = HostKeyPolicy.InsecureAcceptAnyHostKey,
         ),

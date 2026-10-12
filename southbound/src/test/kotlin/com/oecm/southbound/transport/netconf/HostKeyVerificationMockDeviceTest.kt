@@ -56,8 +56,8 @@ class HostKeyVerificationMockDeviceTest {
         port = dev.port,
         username = dev.username,
         password = dev.password,
-        connectTimeoutMillis = 5_000,
-        idleTimeoutMillis = 5_000,
+        connectTimeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
+        idleTimeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
         hostKeyPolicy = policy,
     )
 
@@ -96,8 +96,8 @@ class HostKeyVerificationMockDeviceTest {
                         port = dev.port,
                         username = dev.username,
                         password = dev.password,
-                        connectTimeoutMillis = 5_000,
-                        idleTimeoutMillis = 5_000,
+                        connectTimeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
+                        idleTimeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
                     ),
                 )
                 try {

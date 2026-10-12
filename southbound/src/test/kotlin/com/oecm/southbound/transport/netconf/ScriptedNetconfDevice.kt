@@ -186,7 +186,7 @@ internal class ScriptedNetconfDevice(
      * ⚠️ 超时**明确失败**（抛 AssertionError 并带上诊断），不返回 null、不静默：
      *    "等不到"本身就是测试要看的结论，把它变成 null 只会让后面的断言更难懂。
      */
-    fun awaitHelloNegotiated(timeoutMillis: Long = 5_000): NetconfFraming {
+    fun awaitHelloNegotiated(timeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS): NetconfFraming {
         if (!helloHandled.await(timeoutMillis, TimeUnit.MILLISECONDS)) {
             throw AssertionError(
                 "设备线程未在 ${timeoutMillis}ms 内处理完客户端 hello（negotiatedFraming=" +
@@ -200,7 +200,7 @@ internal class ScriptedNetconfDevice(
     }
 
     /** 等设备线程收到至少 [count] 条 hello，返回快照。 */
-    fun awaitHellos(count: Int = 1, timeoutMillis: Long = 5_000): List<String> {
+    fun awaitHellos(count: Int = 1, timeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS): List<String> {
         awaitHelloNegotiated(timeoutMillis)
         val got = receivedHellos
         if (got.size < count) {
@@ -215,7 +215,7 @@ internal class ScriptedNetconfDevice(
      * @return true = 在期限内到达；false = 期限到了还没到（**由调用方决定这算不算失败**：
      *         "设备没收到"在某些用例里正是要断言的结论）
      */
-    fun awaitRpcCount(count: Int, timeoutMillis: Long = 5_000): Boolean {
+    fun awaitRpcCount(count: Int, timeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         synchronized(rpcMonitor) {
             while (rpcCount < count) {
