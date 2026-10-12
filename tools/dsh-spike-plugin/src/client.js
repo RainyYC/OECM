@@ -90,20 +90,18 @@ const STATUS_STYLE = {
   // ⚠️ 两者**不是同族**（一个是设备侧的过渡态，一个是运维的配置选择）⇒ 颜色**刻意不同**：
   //    过渡态用 `info`（蓝，与 `OBSERVED` 同属「事实 · 不是结论」那一档），
   //    配置关闭用 `neutral`（灰，与跳过族同属「没有结论可看」那一档）。
-  PENDING_CONVERGENCE: { tone: "info", suffix: "交叉作业后的收敛过渡期（OXC_EXIST），后端明说非异常（§4.7）；不是判据结论" },
-  DISABLED: { tone: "neutral", suffix: "该检查项被配置关闭（§14 的 checks 8/9 默认关闭）；后端口径：本状态出现在结果里的情况应当没有" },
   // ★ 灰档（阶梯第 5 档）的成员不只"跳过"族（t60）：
   //   `DISABLED` 的后端语义是"该检查项被配置关闭"，
   //   `PENDING_CONVERGENCE` 是"交叉作业后的收敛过渡期（非异常）"——
   //   两者**都不是"不适用"**，给它们各自的说法，别再让它们落到"未登记"。
-  
-    // ★ 合并裁决（Lead）：`PENDING_CONVERGENCE` 保 t58 的 `info`，`DISABLED` 保 t60 的文案。
-    //   理由：t60 分支基于 t58 之前的 master ⇒ 它的"灰档"归属是【分支落后】造成的，
-    //   不是独立结论；而后端**明说** `PENDING_CONVERGENCE` 非异常（§4.7）
-    //   ⇒ 它是"**事实 · 不是结论**"那一档（同 `OBSERVED`），与"没什么可看的灰"是**不同的事实**。
-    //   `DISABLED` 用 t60 的文案：它**明确否定了两种误读**。
-    PENDING_CONVERGENCE: { tone: "info", suffix: "交叉作业后的收敛过渡期（OXC_EXIST），后端明说非异常（§4.7）；不是判据结论" },
-    DISABLED: { tone: "neutral", suffix: "该检查项被配置关闭（§14 的 checks 8/9 默认关闭）—— 不是「不适用」，也不是「跳过」" },};
+  // ★★ 合并裁决（Lead，t58 × t60 冲突）：
+  //   `PENDING_CONVERGENCE` 保 t58 的 `info`，`DISABLED` 保 t60 的文案。
+  //   理由：t60 分支基于 t58 之前的 master ⇒ 它的"灰档"归属是【分支落后】造成的，
+  //   不是独立结论；而后端**明说** `PENDING_CONVERGENCE` 非异常（§4.7）
+  //   ⇒ 它是"**事实 · 不是结论**"那一档（同 `OBSERVED`），与"没什么可看的灰"是**不同的事实**。
+  PENDING_CONVERGENCE: { tone: "info", suffix: "交叉作业后的收敛过渡期（OXC_EXIST），后端明说非异常（§4.7）；不是判据结论" },
+  DISABLED: { tone: "neutral", suffix: "该检查项被配置关闭（§14 的 checks 8/9 默认关闭）—— 不是「不适用」，也不是「跳过」" },
+};
 
 const UNKNOWN_STYLE = { tone: "outline", suffix: "未登记的状态（后端出现了本面板未登记的名字 —— 如实显示，不猜好坏）" };
 
