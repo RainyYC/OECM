@@ -54,6 +54,15 @@ class PropertiesPathLintTest {
      *    后者会"在外层还没消费完时就把内层流关掉"，实测抛
      *    `IllegalStateException`（stream has already been operated upon or closed 的同类形态）。
      *    嵌套惰性流是这类扫描代码最常见的坑，故这里直接物化成 List。
+     *
+     * ⚠️⚠️ **范围**（t56 的教训，别把这里的 `maxDepth` 改大）：本函数从**仓库根**开始
+     *    遍历 —— 它**当前**不会走进 `.worktrees/<别的分支>`，但那是**深度上的巧合**：
+     *    `.worktrees/<branch>/<module>` 正好落在第 3 层、且不叫 `src`
+     *    （副本自己的 `src` 在第 4 层，超出 maxDepth）。
+     *    ⇒ 把 maxDepth 调大、或在模块下再加一层目录，本网就会开始扫**别的分支的测试源**，
+     *      症状与 t56 一模一样：**本地红、CI 绿**（结论取决于这台机器上有哪些 worktree）。
+     *    要改范围请按 `settings.gradle.kts` 的**模块表**来，不要按目录深度。
+     *    （同源缺陷的完整记录：`docs/handoff/scannet.md`；扫描源的统一实现：`TrackedSources`。）
      */
     private fun testSourceRoots(root: Path): List<Path> {
         val out = ArrayList<Path>()
