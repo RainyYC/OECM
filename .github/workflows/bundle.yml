@@ -75,6 +75,27 @@ jobs:
         with:
           version: 10
 
+      # ⚠️ 必须显式钉 Gradle 版本 —— 否则 CI 用的根本不是我们钉的那个。
+      #    原因在仓库自带的 `gradlew`（它是**自定义** wrapper，不是标准 wrapper）：
+      #      1) 先找【已缓存】的 $GRADLE_USER_HOME/wrapper/dists/gradle-<ver>-bin
+      #      2) 找不到就【静默回退】到 PATH 上的 `gradle`
+      #    而 GitHub runner **预装了 Gradle**（实测那次是 9.8.0），
+      #    于是 CI 在 9.8.0 上构建+测试，而我们钉的是 9.7.1
+      #    ⇒ **CI 测的不是我们发出去的东西**（而且没有任何提示）。
+      #    `gradle/actions/setup-gradle` 会把指定版本放进 PATH，正好被 2b 采纳。
+      - name: 钉住 Gradle 9.7.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.7.1"
+
+      - name: ★ 确认用的就是钉住的 Gradle 版本
+        run: |
+          set -euo pipefail
+          WANT="9.7.1"
+          GOT="$(gradle --version 2>/dev/null | sed -n 's/^Gradle \([0-9.]*\)$/\1/p' | head -1)"
+          echo "PATH 上的 gradle = ${GOT:-读不到}"
+          [ "$GOT" = "$WANT" ] || { echo "::error::PATH 上的 gradle 是 ${GOT:-空}，期望 $WANT —— gradlew 会静默回退到它"; exit 1; }
+
       # ----------------------------------------------------------------------
       # 1) 构建 + 全量测试
       # ----------------------------------------------------------------------
