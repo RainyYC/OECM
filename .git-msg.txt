@@ -1,0 +1,54 @@
+test(app): t65 合并后的白名单收口 —— 断言逼出的两处更正（Lead 执行）
+
+  ★ 这两处**都是那条"精确集合"断言逼出来的**，而且它按设计先红了一次。
+
+■ 起因
+
+  `t65` 落地后，`InspectionTriggerTest` 的"非 GET 恰好是白名单"断言**红了** ——
+  **那是设计好的摩擦**（`t66` 用 `assumeTrue` 跳过时，Lead 拦下并要求改成精确集合，
+  理由：**跳过是"将来静默启用"，精确集合是"变更时逼人看一眼"**）。
+
+  ★★ 而它的失败信息**直接告诉合并者该做什么** —— Lead 就是照它做的：
+  > ⚠️ **若你是 t65 的合并者**：这次红是预期的、也是好事 ——
+  > 请把 `expectedToday` 换成契约 §5.1 冻结的五条（一行改动），
+  > **不要**改成 ⊆ 白名单、**不要**加跳过。
+
+■ ① `expectedToday` → `frozenContractFive`
+
+■ ② ★★ 而它**又逼出第二件事**：冻结集里的路径形态**与实测不符**
+
+  冻结集写的是 `POST /api/inspection/requests/{id}/approve`（**路径参数**形态），
+  而**实测**是：
+
+  ```
+  [POST /api/inspection/triggers, POST /api/inspection/requests,
+   POST /api/inspection/requests/approve, …/reject, …/execute]
+  ```
+
+  ⇒ 这正是 `t65` 报的那条"**路径参数 `{id}` 做不到**"：
+    `WebServer.register(method, path, handler)` 是**精确匹配、无任何通配机制**，
+    而 `WebServer*` 当时是划给并行任务的写范围
+    ⇒ **id 改放请求体**（approve/reject/execute）与**查询串**（`GET …requests?id=`）。
+
+  **Lead 裁决：接受这个形态。** 理由：
+    ★ **为路径好看而给 `WebServer` 加通配匹配 = 为一个语义上毫无收益的东西
+      新增一层攻击面**（路径解析、越界、歧义匹配）。语义与状态码**逐条不变**。
+
+  ⚠️ **偏离写进了代码注释**（不只是这里）：说明设计文写的是 `{id}`、实测是什么、
+    为什么接受、以及**若要换回去必须两处一起改**（否则这条断言会红 —— 而这正是它该有的行为）。
+
+■ ③ 顺带清掉一处过时文案
+
+  `WebApiTest` 里"**非 GET 只剩触发那一条**"在 `t65` 之后**已是假话**。
+  改成把**分工**写清：
+  · **负命题**（"非 GET 恰好是白名单里那些"）由 `InspectionTriggerTest`
+    经 `WebServer.registered()` **只读接缝**独立钉住
+  · 本用例只负责另一半：**只读路径**仍拒一切写方法
+  · 并把"触发路由确已注册"那句改成**正向证据**的措辞
+    （证明上面的 405 不是"路由全都没注册"造成的）
+
+■ 核实
+
+  · `:app:test --rerun-tasks` ⇒ **BUILD SUCCESSFUL**（187 用例）
+  · 全仓 `build --rerun-tasks` ⇒ **BUILD SUCCESSFUL in 1m47s**，
+    ★ **1277 用例 / 0 跳过 / 声明 == 执行** ✓

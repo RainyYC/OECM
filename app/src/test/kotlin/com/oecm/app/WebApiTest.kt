@@ -384,12 +384,14 @@ class WebApiTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★★ 只读路径仍然拒绝一切写方法（POST/PUT/DELETE/PATCH 全部 405）——非 GET 只剩触发那一条")
+    @DisplayName("★★ 只读路径仍然拒绝一切写方法（POST/PUT/DELETE/PATCH 全部 405）")
     fun noWriteRoutesAreRegistered(@TempDir dir: Path) {
         // ⚠️⚠️ 这条验收**变过**（t64 触发路径落地），不是被删掉：
         //   原来那句结论是"装配出来的面里**不存在任何写路径**"——那在 t64 之前是对的，
         //   因为当时根本没有写路由（用户裁定"Agent 可写但每次需审批"，而审批链尚未落地）。
-        //   t64 起，非 GET **恰好只有一条**：`POST /api/inspection/triggers`
+        //   ⚠️ 「非 GET 恰好是白名单里那些」这条【负命题】由 InspectionTriggerTest 用
+        //   WebServer.registered() 只读接缝独立钉住（t66）；
+        //   本用例只负责另一半：**只读路径**仍然拒绝一切写方法。两者分工，别在这里重复。
         //   （人的直接触发；它要求 `inspection.trigger` 能力 ⇒ agent 令牌必 403）。
         //   故这里改成"**只读路径**仍然拒绝写方法"，而"那条写路由存在且要求能力"
         //   由 `InspectionTriggerTest` 正向钉住（否则本用例会变成一句空洞的假话）。
@@ -413,7 +415,8 @@ class WebApiTest {
             }
             assertEquals(0, sessions.get(), "只读路径上的任何写法都不得触碰设备会话")
 
-            // ★ 证明"非 GET 只剩一条"这句话是有内容的：触发路由**已注册**（人令牌不是 405），
+            // ★ 正向证据：触发路由**确已注册**（人令牌不是 405）——
+            //   证明上面的 405 不是「路由全都没注册」造成的，
             //   而 agent 令牌在它上面是 403（能力维度），两者一起才构成"只有这一条写路由"。
             val trigger = HttpRequest.newBuilder(
                 URI("http://127.0.0.1:$port${InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS}"),

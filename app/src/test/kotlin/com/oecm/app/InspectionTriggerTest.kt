@@ -638,7 +638,7 @@ class InspectionTriggerTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★★ 非 GET 路由恰好是白名单里那些（今天 1 条；t65 落地后这里会红 ⇒ 补成契约五条）")
+    @DisplayName("★★ 非 GET 路由恰好是白名单里那五条（多一条 = 未经契约评审的写路径；少一条 = 没接上）")
     fun exactlyFiveNonGetRoutes(@TempDir dir: Path) {
         val runtime = assemble(dir)
         try {
@@ -660,25 +660,33 @@ class InspectionTriggerTest {
             //     改成契约 §5.1 冻结的五条（**一行**）；那次红是**好事**：
             //     路由白名单变了就该有人看一眼，而不是"静默地从跳过变成执行"。
             //
-            // ★ 契约 §5.1 冻结的五条（**t65 落地后**：把 today 换成这个集合，别的不动）
-            @Suppress("UNUSED_VARIABLE")
+            // ★★ 契约 §5.1 冻结的五条 —— **实际路径形态**。
+            //
+            // ⚠️⚠️ 【与设计文 §5.1 的一处刻意偏离，合并时按实测更正】
+            //    设计文写的是 `POST /api/inspection/requests/{id}/approve` 这种**路径参数**形态，
+            //    但 `WebServer.register(method, path, handler)` 是**精确匹配、无任何通配机制**，
+            //    而 `WebServer*` 当时是划给并行任务的写范围 ⇒
+            //    **id 改放请求体**（approve/reject/execute）与**查询串**（`GET …requests?id=`）。
+            //    ⇒ **语义与状态码逐条不变，只有路径形态变了**（Lead 已裁决接受，理由：
+            //      为路径好看而给 `WebServer` 加通配匹配 = **为一个语义上无收益的东西新增一层攻击面**）。
+            //    ⚠️ 若要换回 `{id}` 形态：先允许动 `WebServer`（接缝 `registered()` 已就位），
+            //      再改这张表 —— **两处必须一起改**，否则这条断言会红（这正是它该有的行为）。
             val frozenContractFive = setOf(
                 "POST /api/inspection/triggers",
                 "POST /api/inspection/requests",
-                "POST /api/inspection/requests/{id}/approve",
-                "POST /api/inspection/requests/{id}/reject",
-                "POST /api/inspection/requests/{id}/execute",
+                "POST /api/inspection/requests/approve",
+                "POST /api/inspection/requests/reject",
+                "POST /api/inspection/requests/execute",
             )
-            // ★ 今天**真实**的集合（t64 只落了人的直接触发这一条；其余四条属 t65）
-            val expectedToday = setOf("POST /api/inspection/triggers")
+            val expectedToday = frozenContractFive
 
             assertEquals(
                 expectedToday, nonGet,
                 "装配出来的非 GET 路由集合变了（多一条 = 新增了未经契约评审的写路径；" +
                     "少一条 = 那条路径没接上）。\n" +
-                    "⚠️ **若你是 t65（审批四条路由）的合并者**：这次红是预期的、也是好事 —— " +
-                    "请把本用例的 `expectedToday` 换成契约 §5.1 冻结的五条 " +
-                    "`frozenContractFive`（一行改动），**不要**改成 ⊆ 白名单、**不要**加跳过。\n" +
+                    "⚠️ **若你新增或删除了一条非 GET 路由**：这次红是预期的、也是好事 —— " +
+                    "写路径变了，就该有人看一眼。请对照契约 §5.1 冻结的五条 `frozenContractFive` " +
+                    "改它（一行改动），**不要**改成 ⊆ 白名单、**不要**加跳过。\n" +
                     "实测=$nonGet",
             )
         } finally {
