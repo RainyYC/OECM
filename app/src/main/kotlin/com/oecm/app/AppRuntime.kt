@@ -363,9 +363,19 @@ class AppRuntime internal constructor(
             WebApiRoutes.register(server, reportHub)
             // ⚠️ 触发面单独一个文件：`WebApiRoutes` 的"全 GET、不碰传输层"这条性质要保住。
             //    真正跑巡检仍走 InspectionRunner（与 CLI 同一份闸口）。
+            // ⚠️ 触发器**只建一个**：审批链的 `/execute` 与人的直接触发必须共用同一本在飞账本
+            //    与同一份最短间隔 —— 否则"同设备同时只允许一次"会被两条入口各自放行一次。
+            val trigger = InspectionTrigger(config, runtimeProvider, env, config.inspectionMinIntervalMs, clock)
             InspectionTriggerRoutes.register(
                 server = server,
-                trigger = InspectionTrigger(config, runtimeProvider, env, config.inspectionMinIntervalMs, clock),
+                trigger = trigger,
+                config = config,
+                env = env,
+            )
+            // 审批链的路由（契约 §5.1 剩下的几条）：申请 / 列待批 / 单条 / 批准 / 拒绝 / 执行。
+            InspectionApprovalRoutes.register(
+                server = server,
+                approval = InspectionApproval(config, runtimeProvider, trigger, clock),
                 config = config,
                 env = env,
             )

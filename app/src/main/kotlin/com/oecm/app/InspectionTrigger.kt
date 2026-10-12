@@ -137,7 +137,36 @@ internal class InspectionTrigger(
         val startedAt: Instant,
         /** 自由文本（reason）只带**长度**进审计；正文不落库（契约 §6）。 */
         val reasonLength: Int,
+        /** 审批引用：本笔是"Agent 获批后执行"时那条申请 id；人直接触发时为 null。 */
+        val approvalRef: String?,
     )
+
+    /**
+     * **只判定、不提交**：现在能不能触发这台设备？
+     *
+     * @return null = 可以；[TriggerResult.Busy] / [TriggerResult.TooSoon] = 现在不行（原因与状态码都在这）。
+     *
+     * ⚠️ 存在的理由（契约 §3.4 的执行顺序）：`/execute` 要先确认"设备现在打得动"，
+     *    再去 `claim` 消费那张**单次票**。否则设备正在跑（409）会把票烧掉 ——
+     *    而"设备忙"不是申请人的错，票该留给他。⚠️ 这与"执行失败不归还"**不矛盾**：
+     *    那条说的是**已经跑起来之后**的失败（分不清设备有没有被碰到）；"设备忙"根本没开始跑。
+     * ⚠️ 与 [trigger] 之间存在一个极小的 TOCTOU 窗口（precheck 之后、claim 之前别人抢了位）
+     *    —— 那个极窄窗口里票会被烧掉，且**留审计**。契约里从不把限流当安全边界。
+     */
+    fun precheck(deviceId: String): TriggerResult? = synchronized(lock) {
+        val running = inFlight[deviceId]
+        if (running != null) {
+            return@synchronized TriggerResult.Busy(deviceId, running.jobId, running.by, running.startedAt)
+        }
+        val last = lastAcceptedAt[deviceId]
+        if (last != null && minIntervalMillis > 0) {
+            val elapsed = Instant.now(clock).toEpochMilli() - last.toEpochMilli()
+            if (elapsed < minIntervalMillis) {
+                return@synchronized TriggerResult.TooSoon(deviceId, minIntervalMillis - elapsed)
+            }
+        }
+        null
+    }
 
     /**
      * 触发一次巡检。
@@ -145,7 +174,13 @@ internal class InspectionTrigger(
      * ⚠️ **判定是同步的**（在锁内）：HTTP 线程立刻知道 409/429/受理，任务在后台跑。
      *    这样"同设备并发触发 ⇒ 只有一个被受理"是**确定性**的（不靠 sleep/重试）。
      */
-    fun trigger(deviceId: String, caller: AuthenticatedCaller, reasonLength: Int = 0): TriggerResult {
+    fun trigger(
+        deviceId: String,
+        caller: AuthenticatedCaller,
+        reasonLength: Int = 0,
+        /** 审批引用（契约 §6 的 `approval_ref`）：Agent 获批执行时带那条申请 id。 */
+        approvalRef: String? = null,
+    ): TriggerResult {
         val actor = Actor(Subject.User(caller.userId))
         val by = "${caller.subjectId}(${caller.source.wire})"
         val now = Instant.now(clock)
@@ -164,7 +199,7 @@ internal class InspectionTrigger(
             }
             lastAcceptedAt[deviceId] = now
             // 先占坑再提交：提交是异步的，若先提交再记账，另一个线程可能插到中间看到"没人跑"。
-            val placeholder = Flight(jobId = "(提交中)", by = by, startedAt = now, reasonLength = reasonLength)
+            val placeholder = Flight(jobId = "(提交中)", by = by, startedAt = now, reasonLength = reasonLength, approvalRef = approvalRef)
             inFlight[deviceId] = placeholder
             statuses[deviceId] = TriggerStatus.Running(deviceId, "(提交中)", by, now)
             TriggerResult.Accepted(deviceId, "(提交中)", now)
@@ -173,7 +208,7 @@ internal class InspectionTrigger(
         // 被拒绝的两种情形：留痕（refused 也要进审计，见 §9.1 与 t53 的纪律）
         if (decision is TriggerResult.Busy) {
             audit(
-                caller, "busy",
+                caller, "busy", approvalRef,
                 "device" to deviceId,
                 "jobId" to decision.jobId,
                 "by" to decision.by,
@@ -183,7 +218,7 @@ internal class InspectionTrigger(
         }
         if (decision is TriggerResult.TooSoon) {
             audit(
-                caller, "too_soon",
+                caller, "too_soon", approvalRef,
                 "device" to deviceId,
                 "retryAfterMillis" to decision.retryAfterMillis.toString(),
                 "minIntervalMillis" to minIntervalMillis.toString(),
@@ -198,14 +233,14 @@ internal class InspectionTrigger(
             actor = actor,
             label = "inspection:$deviceId",
         ) {
-            runOnce(deviceId, caller, now, reasonLength)
+            runOnce(deviceId, caller, now, reasonLength, approvalRef)
         }
         synchronized(lock) {
-            inFlight[deviceId] = Flight(job.id, by, now, reasonLength)
+            inFlight[deviceId] = Flight(job.id, by, now, reasonLength, approvalRef)
             statuses[deviceId] = TriggerStatus.Running(deviceId, job.id, by, now)
         }
         audit(
-            caller, "accepted",
+            caller, "accepted", approvalRef,
             "device" to deviceId,
             "jobId" to job.id,
             "reasonLength" to reasonLength.toString(),
@@ -226,7 +261,8 @@ internal class InspectionTrigger(
         reasonLength: Int,
     ) {
         audit(
-            caller, "refused",
+            // ⚠️ approvalRef 显式给 null：这条是**路由侧**的 404 留痕，不属于任何一次批准执行。
+            caller, "refused", null,
             "device" to deviceId,
             "reason" to reason,
             "reasonLength" to reasonLength.toString(),
@@ -248,6 +284,7 @@ internal class InspectionTrigger(
         caller: AuthenticatedCaller,
         startedAt: Instant,
         reasonLength: Int,
+        approvalRef: String?,
     ) {
         val out = StringBuilder()
         val err = StringBuilder()
@@ -281,6 +318,7 @@ internal class InspectionTrigger(
         audit(
             caller,
             if (ok) "success" else "failed",
+            approvalRef,
             "device" to deviceId,
             "jobId" to jobId,
             "message" to message,
@@ -292,7 +330,19 @@ internal class InspectionTrigger(
     private fun firstLine(text: String): String =
         text.lineSequence().firstOrNull { it.isNotBlank() }?.take(200) ?: "(无输出)"
 
-    private fun audit(caller: AuthenticatedCaller, result: String, vararg detail: Pair<String, String>) {
+    /**
+     * 写一条 `inspection.trigger` 审计。
+     *
+     * @param approvalRef 审批引用：Agent 获批执行时带那条申请 id（契约 §6 的 `approval_ref`）。
+     *        ⚠️ 有值时**必须**写进去：否则同一台设备上两次「获批执行」的审计长一样，
+     *        事后分不出哪次是哪个批准 —— 那正是审批链要能回答的问题。
+     */
+    private fun audit(
+        caller: AuthenticatedCaller,
+        result: String,
+        approvalRef: String? = null,
+        vararg detail: Pair<String, String>,
+    ) {
         runtimeProvider().audit.append(
             AuditRecord(
                 at = Instant.now(clock),
@@ -302,9 +352,11 @@ internal class InspectionTrigger(
                 detail = buildMap {
                     put("source", caller.source.wire)
                     put("subject", caller.subjectId)
+                    if (approvalRef != null) put("approval_ref", approvalRef)
                     detail.forEach { (k, v) -> put(k, v) }
                 },
             ),
         )
     }
+
 }
