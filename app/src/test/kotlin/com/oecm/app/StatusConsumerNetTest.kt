@@ -329,10 +329,16 @@ class StatusConsumerNetTest {
             bundle.contains("function syntaxCheck("),
             "bundle.mjs 里的 JS 语法校验被删了：`--check` 只证明「产物没被手工改过」，不证明「能跑」（t61）",
         )
-        listOf("src/client.js", "lib/client.js").forEach { label ->
+        // ⚠️ 断言**调用点**（不是"文件里出现过 `syntaxCheck(`"）：t61 的第一次版本只数了出现次数，
+        //    把"src 那侧被注释掉"判成了绿（变异 M3 存活）—— 教训：断言要盯**真的会失效的那个东西**。
+        //    这里要求**行首未注释**的调用，且参数里点名了**两侧各自的路径**。
+        listOf(
+            "src/client.js" to Regex("""(?m)^\s*syntaxCheck\([^)]*"src/client\.js""""),
+            "lib/client.js" to Regex("""(?m)^\s*syntaxCheck\([^)]*lib/client\.js"""),
+        ).forEach { (label, call) ->
             assertTrue(
-                bundle.contains("syntaxCheck(") && Regex("""syntaxCheck\(\s*[^)]*""").findAll(bundle).count() >= 2,
-                "语法校验要**两侧都验**（作者态源码 + 产物）：$label",
+                call.containsMatchIn(bundle),
+                "语法校验要**两侧都验**（作者态源码 + 产物），$label 那一侧的行首调用不见了：${call.pattern}",
             )
         }
         assertTrue(bundle.contains("--check"), "bundle.mjs 该有 --check 路径")
