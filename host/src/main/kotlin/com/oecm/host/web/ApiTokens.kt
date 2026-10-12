@@ -100,7 +100,18 @@ enum class CallerSource(val wire: String) {
 }
 
 /** 鉴权通过后的调用方：**服务端判定**的身份与来源。 */
-data class AuthenticatedCaller(val userId: String, val source: CallerSource) {
+data class AuthenticatedCaller(
+    val userId: String,
+    val source: CallerSource,
+    /**
+     * 这个令牌**实际拥有**的能力 = 声明的 ∩ 来源上限（见 [ApiCapability]）。
+     *
+     * ⚠️ 默认值 = 来源上限，是刻意的：`AuthenticatedCaller` 的构造点分布在 host
+     *    与各处测试里，加一个必填参数会让它们**编译不过**——而"顺手改一堆测试"
+     *    正是把网改松的典型路径。默认 = 上限 ⇒ 现有调用点行为不变。
+     */
+    val capabilities: Set<ApiCapability> = ApiCapability.ceilingOf(source),
+) {
     init {
         require(userId.isNotBlank()) { "调用方 userId 不得为空（§9.1 的 who 不可匿名）" }
     }
@@ -117,6 +128,8 @@ class ApiTokenEntry(
     val token: Secret,
     val userId: String,
     val source: CallerSource,
+    /** 令牌文件第 4 列声明（缺省 = [ApiCapability.ceilingOf] 来源上限）；已与上限求交。 */
+    val capabilities: Set<ApiCapability> = ApiCapability.ceilingOf(source),
 )
 
 /**
@@ -176,8 +189,10 @@ class ApiTokenFile private constructor(
             }
 
             val generated = listOf(
-                entryOf(newToken(random), DEFAULT_HUMAN_USER, CallerSource.HUMAN),
-                entryOf(newToken(random), DEFAULT_AGENT_USER, CallerSource.AGENT),
+                // ⚠️ 首启生成**仍写 3 列**（declared = null ⇒ 取上限）：默认路径不得
+                //    产生"旧二进制读不懂"的文件（契约 §2.4 的升级顺序要求）。
+                entryOf(newToken(random), DEFAULT_HUMAN_USER, CallerSource.HUMAN, null),
+                entryOf(newToken(random), DEFAULT_AGENT_USER, CallerSource.AGENT, null),
             )
             writeNew(path, generated)
             register(generated, registerForRedaction)
@@ -204,9 +219,9 @@ class ApiTokenFile private constructor(
                 val line = raw.trim()
                 if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
                 val parts = line.split(Regex("\\s+"))
-                if (parts.size != 3) {
+                if (parts.size !in 3..4) {
                     throw ApiTokenFileException(
-                        "令牌文件 $path 第 ${i + 1} 行格式错：需要 <令牌> <用户 id> <来源>，" +
+                        "令牌文件 $path 第 ${i + 1} 行格式错：需要 <令牌> <用户 id> <来源> [<能力,能力>]，" +
                             "实际 ${parts.size} 个字段。⚠️ 行内容不回显（可能含令牌）。",
                     )
                 }
@@ -222,7 +237,24 @@ class ApiTokenFile private constructor(
                         "令牌文件 $path 第 ${i + 1} 行的来源无法识别：只支持 " +
                             CallerSource.entries.joinToString("/") { it.wire } + "（来源不可猜、不兜底）。",
                     )
-                entries += entryOf(token, userId, source)
+                // 第 4 列（可选）：声明的能力。⚠️ 缺省 = 来源上限（旧文件行为不变）；
+                // 未知名字一律**启动失败**（fail-closed：拼错的能力名会静默不生效）。
+                val declaredWire = parts.getOrNull(3)?.trim().orEmpty()
+                val declared = if (declaredWire.isEmpty()) {
+                    null
+                } else {
+                    declaredWire.split(',', ' ')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .map { name ->
+                            ApiCapability.fromWire(name) ?: throw ApiTokenFileException(
+                                "令牌文件 $path 第 ${i + 1} 行的能力名无法识别：" +
+                                    "支持 ${ApiCapability.entries.joinToString("/") { it.wire }}。" +
+                                    "⚠️ 未知能力名会让「收窄」静默不生效，故一律启动失败。",
+                            )
+                        }.toSet()
+                }
+                entries += entryOf(token, userId, source, declared)
             }
             if (entries.isEmpty()) {
                 throw ApiTokenFileException("令牌文件 $path 里没有任何有效令牌（只有注释/空行）——API 会全部 401。")
@@ -245,12 +277,21 @@ class ApiTokenFile private constructor(
             return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
         }
 
-        private fun entryOf(token: String, userId: String, source: CallerSource): ApiTokenEntry {
+        private fun entryOf(
+            token: String,
+            userId: String,
+            source: CallerSource,
+            declared: Set<ApiCapability>?,
+        ): ApiTokenEntry {
             val trimmedUser = userId.trim()
             if (trimmedUser.isEmpty() || trimmedUser.any { it.isWhitespace() }) {
                 throw ApiTokenFileException("用户 id 不得为空或含空白：'$userId'（它进审计主体，必须可检索）")
             }
-            return ApiTokenEntry(Secret.of(token), trimmedUser, source)
+            // ★ effective = declared ∩ ceiling(source)：配置只能**收窄**，不能扩张。
+            //   声明的多余能力被**静默降级**为上限（契约 §2.4：不报错，因为那是"更安全"的方向）。
+            val ceiling = ApiCapability.ceilingOf(source)
+            val effective = declared?.intersect(ceiling) ?: ceiling
+            return ApiTokenEntry(Secret.of(token), trimmedUser, source, effective)
         }
 
         private fun writeNew(path: Path, entries: List<ApiTokenEntry>) {
@@ -392,7 +433,9 @@ object TokenFilePermissions {
 class ApiTokenVerifier(entries: List<ApiTokenEntry>) {
 
     private val stored: List<Pair<ByteArray, AuthenticatedCaller>> = entries.map {
-        digest(it.token) to AuthenticatedCaller(it.userId, it.source)
+        // ⚠️ 必须把**求交后**的能力带过去：漏了这一步，令牌第 4 列的"收窄"就静默失效
+        //    （默认值 = 上限，而默认值恰好是最宽的那个）。
+        digest(it.token) to AuthenticatedCaller(it.userId, it.source, it.capabilities)
     }
 
     /** 校验通过返回调用方；否则 null（**不区分**"没这条令牌"与"令牌错"）。 */

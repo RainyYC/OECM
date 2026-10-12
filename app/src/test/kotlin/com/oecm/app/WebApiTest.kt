@@ -384,8 +384,15 @@ class WebApiTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★★ 本笔只有只读路由：装配出来的面里不存在任何写路径（POST/PUT/DELETE 全部 405）")
+    @DisplayName("★★ 只读路径仍然拒绝一切写方法（POST/PUT/DELETE/PATCH 全部 405）——非 GET 只剩触发那一条")
     fun noWriteRoutesAreRegistered(@TempDir dir: Path) {
+        // ⚠️⚠️ 这条验收**变过**（t64 触发路径落地），不是被删掉：
+        //   原来那句结论是"装配出来的面里**不存在任何写路径**"——那在 t64 之前是对的，
+        //   因为当时根本没有写路由（用户裁定"Agent 可写但每次需审批"，而审批链尚未落地）。
+        //   t64 起，非 GET **恰好只有一条**：`POST /api/inspection/triggers`
+        //   （人的直接触发；它要求 `inspection.trigger` 能力 ⇒ agent 令牌必 403）。
+        //   故这里改成"**只读路径**仍然拒绝写方法"，而"那条写路由存在且要求能力"
+        //   由 `InspectionTriggerTest` 正向钉住（否则本用例会变成一句空洞的假话）。
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
             val token = tokenOf(runtime.config.web.authFile, "human")
@@ -404,7 +411,20 @@ class WebApiTest {
                 val res = client.send(req, HttpResponse.BodyHandlers.ofString())
                 assertEquals(405, res.statusCode(), "$method 不得被接受（本笔只有只读路由）")
             }
-            assertEquals(0, sessions.get(), "任何写法都不得触碰设备会话")
+            assertEquals(0, sessions.get(), "只读路径上的任何写法都不得触碰设备会话")
+
+            // ★ 证明"非 GET 只剩一条"这句话是有内容的：触发路由**已注册**（人令牌不是 405），
+            //   而 agent 令牌在它上面是 403（能力维度），两者一起才构成"只有这一条写路由"。
+            val trigger = HttpRequest.newBuilder(
+                URI("http://127.0.0.1:$port${InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS}"),
+            ).header("Authorization", "Bearer $token")
+                .POST(HttpRequest.BodyPublishers.ofString("""{"device":"whatever"}"""))
+                .build()
+            val triggerRes = client.send(trigger, HttpResponse.BodyHandlers.ofString())
+            assertTrue(
+                triggerRes.statusCode() != 405,
+                "触发路由必须已注册（405 = 路由不存在）：${triggerRes.statusCode()}",
+            )
         }
     }
 
