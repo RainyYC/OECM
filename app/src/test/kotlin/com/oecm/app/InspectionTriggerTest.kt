@@ -630,38 +630,56 @@ class InspectionTriggerTest {
     // ② 契约 §7.2①：**非 GET 恰好五条**（负命题：没有第六条）
     //
     // ⚠️ 只有等 `t65` 的四条路由（requests / approve / reject / execute）真的落地，
-    //    这条断言才有内容。故这里用**显式前置检查**（`assumeTrue`）：
-    //    · 不足五条 ⇒ 本条**跳过**（JUnit 会把它记成 skipped，不是"绿"）并说明原因；
-    //    · 一旦五条齐了，**精确相等**的断言自动开始执行 —— 无需再改代码。
+    //    这条断言才有内容。但**不用** `assumeTrue` 跳过（本仓 CI 有硬规则：任何一条被跳过即红
+    //    —— "跳过会掩盖未执行"；树里另两处 `assumeTrue` 是**条件性**的，正常构建不触发，
+    //    而"五条"在 t65 落地前**必然**触发）。改为断言**今天真实**的集合：
+    //    "没有第六条"这个负命题**今天就生效**，t65 合并后本断言会红并提示"把集合补成契约五条"。
     // ⚠️ 刻意**不做**"⊆ 白名单"的弱化版：那正是这条断言唯一在意的负命题的反面。
     // ========================================================================
 
     @Test
-    @DisplayName("★★ 非 GET 路由恰好五条（不足五条 ⇒ 显式跳过并说明待 t65；齐了则精确断言，多一条也红）")
+    @DisplayName("★★ 非 GET 路由恰好是白名单里那些（今天 1 条；t65 落地后这里会红 ⇒ 补成契约五条）")
     fun exactlyFiveNonGetRoutes(@TempDir dir: Path) {
         val runtime = assemble(dir)
         try {
             val registered = runtime.webApi!!.registered()
             assertTrue(registered.size >= 2, "路由集合读不到（接缝失效）：$registered")
-            val nonGet = registered.filter { it.method != "GET" }.map { "${it.method} ${it.path}" }.sorted()
+            val nonGet = registered.filter { it.method != "GET" }.map { "${it.method} ${it.path}" }.toSet()
 
-            // 契约 §5.1 冻结的五条（顺序无关，故排序后比集合）
-            val frozen = listOf(
+            // ⚠️⚠️ 【本断言的形态：断言**今天真实**的集合 —— 不跳过、不弱化】
+            //
+            // 先说清为什么**不用** `assumeTrue` 跳过：本仓 CI（`.github/workflows/bundle.yml`）
+            // 有一条硬规则 —— **只要有任何一条用例被跳过就直接红**
+            // （"跳过会掩盖未执行"）。树里另外两处 `assumeTrue` 是**条件性**的
+            //（jar 缺失才跳、TODO 体未落地才跳），正常全量构建里不触发；
+            // 而"非 GET 五条"在 t65 落地前**必然**触发 ⇒ 会打破 CI。
+            //
+            // ⇒ 改成断言**今天为真**的那个集合。这比跳过**更强**，不是妥协：
+            //   · "**没有第六条**"这个负命题**今天就生效**（精确相等 ⇒ 多一条立刻红）；
+            //   · t65 一合并（另外四条路由落地）⇒ 本断言**会红** ⇒ 逼人把下面这行
+            //     改成契约 §5.1 冻结的五条（**一行**）；那次红是**好事**：
+            //     路由白名单变了就该有人看一眼，而不是"静默地从跳过变成执行"。
+            //
+            // ★ 契约 §5.1 冻结的五条（**t65 落地后**：把 today 换成这个集合，别的不动）
+            @Suppress("UNUSED_VARIABLE")
+            val frozenContractFive = setOf(
                 "POST /api/inspection/triggers",
                 "POST /api/inspection/requests",
                 "POST /api/inspection/requests/{id}/approve",
                 "POST /api/inspection/requests/{id}/reject",
                 "POST /api/inspection/requests/{id}/execute",
-            ).sorted()
-
-            org.junit.jupiter.api.Assumptions.assumeTrue(
-                nonGet.size >= frozen.size,
-                "待 t65 的另外四条路由合并后启用：当前非 GET 只有 $nonGet（本断言要求「恰好五条」）",
             )
+            // ★ 今天**真实**的集合（t64 只落了人的直接触发这一条；其余四条属 t65）
+            val expectedToday = setOf("POST /api/inspection/triggers")
+
             assertEquals(
-                frozen, nonGet,
-                "非 GET 路由集合必须**恰好**是契约冻结的五条：" +
-                    "多一条 = 新增了未经契约评审的写路径；少一条 = 那条路径没接上。实测=$nonGet",
+                expectedToday, nonGet,
+                "装配出来的非 GET 路由集合变了（多一条 = 新增了未经契约评审的写路径；" +
+                    "少一条 = 那条路径没接上）。\n" +
+                    "⚠️ **若你是 t65（审批四条路由）的合并者**：这次红是预期的、也是好事 —— " +
+                    "请把本用例的 `expectedToday` 换成契约 §5.1 冻结的五条 " +
+                    "`frozenContractFive`（一行改动），**不要**改成 ⊆ 白名单、**不要**加跳过。\n" +
+                    "实测=$nonGet",
             )
         } finally {
             runtime.close()
