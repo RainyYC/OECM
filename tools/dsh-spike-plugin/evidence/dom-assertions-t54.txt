@@ -1,0 +1,87 @@
+# t54 面板补 SKIPPED_UNUSED：证据（原始输出，逐字抄）
+
+环境：`sample` 场景假设备（8301）+ OECM（3922）+ 封闭 DSH（3099）——**全是我自己的端口**
+（Lead 的 3000/3001/3921/8300 没动）。判据配置用仓库里那份（不需要临时配置：
+`sample` 本身就产 `SKIPPED_UNUSED`）。
+
+报告里确实出现了该状态：
+
+```
+counts: {'checksWithResults': 8, 'results': 95, 'fail': 5, 'notRun': 4}
+  检查项 11 {'OBSERVED': 6, 'SKIPPED_UNUSED': 6}
+      例： PORT-1-1-3 | 范围跳过（配置 rule.when_unused=skip，缺省）：本项只检查已在用的口（在 topologies 或 links 中）；该…
+```
+
+## ① ★ 实测颜色（computed style，不是看属性）
+
+同一次展开（项 2/3/11）里五种状态的 Tag：
+
+```json
+{"PASS":          {"色":"rgb(34, 197, 94)",  "背景":"color(srgb 0.133333 0.772549 0.368627 / 0.1)"},
+ "FAIL":          {"色":"rgb(236, 19, 19)",  "背景":"color(srgb 0.92549 0.0745098 0.0745098 / 0.1)"},
+ "OBSERVED":      {"色":"rgb(65, 118, 230)", "背景":"color(srgb 0.254902 0.462745 0.901961 / 0.1)"},
+ "SKIPPED_ROLE":  {"色":"rgb(97, 102, 107)", "背景":"rgb(245, 246, 247)"},
+ "SKIPPED_UNUSED":{"色":"rgb(97, 102, 107)", "背景":"rgb(245, 246, 247)"},
+ "_每种状态的行数":"PASS:14 FAIL:3 SKIPPED_ROLE:5 OBSERVED:6 SKIPPED_UNUSED:6"}
+```
+
+⇒ **`SKIPPED_UNUSED` 是 `rgb(97,102,107)`（中性灰），不是绿**：
+绿是 `rgb(34,197,94)`（同一屏里 PASS 就是它）——两者相差极大 ✓ 纪律①满足。
+⇒ ⚠️ **它与 `SKIPPED_ROLE` 的色**一样**，这是**有意**的**：`t52` 的 KDoc 写的是
+   "与 [SKIPPED_ROLE] 同族（中性 / **不得着绿**，也不得用失败的红叉）"。
+   两者的区别在**名字与原因**，不在色（见 ②③）。
+
+## ② 折叠标题行里显示的是**本名**（后面给的什么就印什么）
+
+```json
+[{"项":"3", "标题计数":"结论 11 条 · FAIL=3 · PASS=3 · SKIPPED_ROLE=5"},
+ {"项":"11","标题计数":"结论 12 条 · OBSERVED=6 · SKIPPED_UNUSED=6"}]
+```
+⇒ 两个"跳过"族的名字**逐字不同**、且都是后端给的写法（面板没自造别名）✓ 纪律③满足。
+
+## ③ 两个跳过族的**文案**并排（可区分性的正面证据）
+
+```
+SKIPPED_ROLE | 不适用（按角色跳过：本项不评估该角色的对象）
+             | PORT-1-11-ST1 | 角色 ST1 不在本检查项的 where.port_role=[BUSINESS,MONR,MONT,SR1,SR2] 内（…）
+
+SKIPPED_UNUSED | 范围跳过（本项的范围不覆盖这个对象，故不评估它；不是「不适用」——
+               | 该不该被使用是规划问题，本项判不了）
+               | PORT-1-1-3 | 范围跳过（配置 rule.when_unused=skip，缺省）：本项只检查已在用的口（在 topologies 或 links 中）…
+```
+⇒ 一眼可分：**按角色跳过** vs **按范围跳过**；而且后者的文案**明确写了"不是「不适用」"**
+（纪律②：维护侧 R15 的"未使用并不天然意味着不适用"；措辞与 `t52` 的 KDoc 一致）。
+
+## ④ legend 自动带上新状态，且**不再落"未登记"兜底**
+
+```json
+{"legend里跳过的三个":["SKIPPED_ROLE 不适用（按角色跳过：本项不评估该角色的对象）",
+                      "SKIPPED_IDLE_CROSS 交叉活跃时跳过哨兵检查",
+                      "SKIPPED_UNUSED 范围跳过（本项的范围不覆盖这个对象，故不评估它；不是「不适用」——该不该被使用是规划问题，本项判不了）"],
+ "是否出现过未登记文案": false}
+```
+⇒ `是否出现过未登记文案: false` —— 即 `UNKNOWN_STYLE`（"未登记的状态…不猜好坏"）**不再被这个状态命中**
+（补这一行之前它就是那条兜底）。legend 是 `Object.keys(STATUS_STYLE)` 渲染的 ⇒ 新状态自动进 legend ✓。
+
+## ⑤ 顺带：折叠标记的阶梯（`t48`）没被弄坏，且"跳过"合计把范围跳过算了进去
+
+```json
+[{"项":"11","档":"info","颜色":"rgb(65, 118, 230)","aria":"只有观测值、没有结论（OBSERVED=6 · 跳过 6 条）"}]
+```
+⇒ 第 11 项仍是**蓝**（不是绿、不是灰：`OBSERVED>0` ⇒ 阶梯第 4 档 ✓ `t48` 的结论不变）；
+且"跳过 6 条"**把 6 条 `SKIPPED_UNUSED` 算进去了**（改之前会把这一族漏掉 ⇒ 显示"跳过 0 条"）。
+
+## ⑥ `bundle.mjs --check`
+
+```
+✓ 已生成 lib/client.js（id=oecm-dsh-spike，763 行）
+✓ 渲染文本检查：扫描 526 个字符串字面量，没有 markdown 记号
+✓ lib/client.js 可由 src/client.js 逐字复现（33478 字节）
+✓ 渲染文本检查：扫描 526 个字符串字面量，没有 markdown 记号
+```
+⇒ 新文案里**没有** `**` / 反引号（那个守卫在 t42/t48/t52 各抓过一次，这次一次过）。
+
+## ⑦ 截图
+- `evidence/skipped-unused-legend.png`：legend 一屏 —— 两个"跳过"族的**名字与原因并排**，
+  且 PASS/FAIL/OBSERVED/DATA_MISSING 的色与它们分明。
+- `evidence/skipped-unused-rows.png`：展开项 11 —— `SKIPPED_UNUSED`（灰）与 `OBSERVED`（蓝）逐行的样子。
