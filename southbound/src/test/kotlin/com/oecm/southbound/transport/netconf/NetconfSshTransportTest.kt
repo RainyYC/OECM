@@ -164,7 +164,20 @@ class NetconfSshTransportTest {
             //    三次 RPC 其实被"同一个线程"天然串起来了 —— 于是去掉那把锁它也可能照绿，
             //    验的是调度器而不是产品。这里改用 Dispatchers.Default（多线程）：
             //    此时**只有那把 mutex** 能保证不交错，用例才真的在验产品。
-            val results = (1..3).map { async(Dispatchers.Default) { transport.rpc(getRpc()) } }.awaitAll()
+            // ⚠️ 包一层是为了**诊断**：并发写若破坏串行化，症状往往是"解不出报文"这类
+            //    底层异常（实测去掉 mutex 后表现为 IndexOutOfBoundsException）。
+            //    直接把裸异常抛出去，读者会以为是解码器的 bug，而不是"串行化被破坏"。
+            //    ⚠️ 这里只**包装信息**，不改变任何判据：任何异常仍然让用例红。
+            val results = try {
+                (1..3).map { async(Dispatchers.Default) { transport.rpc(getRpc()) } }.awaitAll()
+            } catch (t: Throwable) {
+                throw AssertionError(
+                    "同一传输实例上的并发 RPC 未能串行完成：${t::class.simpleName}: ${t.message}。" +
+                        "本用例的判据是【同一实例上的 RPC 必须排队】（§4.6 实测：并发写会触发设备 21001899）。" +
+                        "出现解码/索引类底层异常通常说明三条报文交错写进了同一条通道——即串行化被破坏。",
+                    t,
+                )
+            }
             assertEquals(3, results.size)
             assertEquals(1, transport.connectionCount, "同一实例只应建一条会话")
             assertEquals(listOf(1, 2, 3), device.receivedRpcs.map { it.messageId },
