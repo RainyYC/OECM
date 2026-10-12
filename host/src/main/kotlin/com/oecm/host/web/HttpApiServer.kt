@@ -84,6 +84,9 @@ class HttpApiServer(
     override val boundAddress: InetAddress?
         get() = server?.address?.address
 
+    override fun registered(): List<RegisteredRoute> =
+        routes.keys.map { RegisteredRoute(it.method, it.path) }
+
     override fun register(method: String, path: String, handler: WebHandler) {
         check(!started.get()) {
             "路由只能在 start() 之前注册：运行期改路由集合会让审计与鉴权判定的输入变得不可复现"

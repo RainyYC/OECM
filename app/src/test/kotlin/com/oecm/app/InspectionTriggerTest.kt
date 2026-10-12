@@ -579,6 +579,48 @@ class InspectionTriggerTest {
         override fun close() = delegate.close()
     }
 
+    // ========================================================================
+    // ② 契约 §7.2①：**非 GET 恰好五条**（负命题：没有第六条）
+    //
+    // ⚠️ 只有等 `t65` 的四条路由（requests / approve / reject / execute）真的落地，
+    //    这条断言才有内容。故这里用**显式前置检查**（`assumeTrue`）：
+    //    · 不足五条 ⇒ 本条**跳过**（JUnit 会把它记成 skipped，不是"绿"）并说明原因；
+    //    · 一旦五条齐了，**精确相等**的断言自动开始执行 —— 无需再改代码。
+    // ⚠️ 刻意**不做**"⊆ 白名单"的弱化版：那正是这条断言唯一在意的负命题的反面。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 非 GET 路由恰好五条（不足五条 ⇒ 显式跳过并说明待 t65；齐了则精确断言，多一条也红）")
+    fun exactlyFiveNonGetRoutes(@TempDir dir: Path) {
+        val runtime = assemble(dir)
+        try {
+            val registered = runtime.webApi!!.registered()
+            assertTrue(registered.size >= 2, "路由集合读不到（接缝失效）：$registered")
+            val nonGet = registered.filter { it.method != "GET" }.map { "${it.method} ${it.path}" }.sorted()
+
+            // 契约 §5.1 冻结的五条（顺序无关，故排序后比集合）
+            val frozen = listOf(
+                "POST /api/inspection/triggers",
+                "POST /api/inspection/requests",
+                "POST /api/inspection/requests/{id}/approve",
+                "POST /api/inspection/requests/{id}/reject",
+                "POST /api/inspection/requests/{id}/execute",
+            ).sorted()
+
+            org.junit.jupiter.api.Assumptions.assumeTrue(
+                nonGet.size >= frozen.size,
+                "待 t65 的另外四条路由合并后启用：当前非 GET 只有 $nonGet（本断言要求「恰好五条」）",
+            )
+            assertEquals(
+                frozen, nonGet,
+                "非 GET 路由集合必须**恰好**是契约冻结的五条：" +
+                    "多一条 = 新增了未经契约评审的写路径；少一条 = 那条路径没接上。实测=$nonGet",
+            )
+        } finally {
+            runtime.close()
+        }
+    }
+
     private fun repoRoot(): Path {
         var p: Path = Path.of("").toAbsolutePath()
         while (!Files.exists(p.resolve(".git"))) {

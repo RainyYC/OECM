@@ -116,6 +116,9 @@ data class WebResponse(
     }
 }
 
+/** 一条已注册的路由（[WebServer.registered] 的返回元素）。 */
+data class RegisteredRoute(val method: String, val path: String)
+
 /** 路由处理体。**同步**执行（JDK 服务器是线程模型；一次请求一个线程）。 */
 fun interface WebHandler {
     fun handle(request: WebRequest): WebResponse
@@ -155,6 +158,16 @@ interface WebServer : AutoCloseable {
      *    允许运行期注册会让"路由集合"可变，而路由集合是审计与鉴权判定的输入。
      */
     fun register(method: String, path: String, handler: WebHandler)
+
+    /**
+     * **只读**地列出已注册的路由（方法 + 路径，注册顺序）。
+     *
+     * ⚠️ 存在的唯一理由是让"路由集合"这类**负命题**可被断言：
+     *    契约 §7.2① 要钉住"非 GET **恰好五条**"——"没有第六条"是这个断言唯一在意的性质，
+     *    而它必须从**真正装配出来的面**上读，不能靠读源码猜。
+     * ⚠️ 它是**只读**的：不提供注册/注销入口（注册只允许在 [start] 之前，见上）。
+     */
+    fun registered(): List<RegisteredRoute>
 
     /** 绑定并开始服务。返回实际端口。 */
     fun start(): Int
