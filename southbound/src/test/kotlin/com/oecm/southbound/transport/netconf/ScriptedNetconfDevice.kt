@@ -21,6 +21,8 @@ package com.oecm.southbound.transport.netconf
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -44,6 +46,13 @@ internal class ScriptedNetconfDevice(
      * 处理一条 RPC：返回回复 XML（message-id 由设备回显），返回 null = **故意不回**（测超时）。
      */
     private val responder: (ReceivedRpc) -> String? = { rpc -> okReply(rpc.messageId) },
+    /**
+     * **测试专用的故障注入**：设备线程在处理客户端 hello **之前**会在这里等。
+     *
+     * ⚠️ 只用于"把偶发竞态变成可复现"的回归用例（把窗口撑开成确定的一段时间），
+     *    默认 `null` = 不等待。生产/普通用例不受影响。
+     */
+    private val helloHandlingGate: CountDownLatch? = null,
 ) : AutoCloseable {
 
     internal data class ReceivedRpc(
@@ -69,10 +78,29 @@ internal class ScriptedNetconfDevice(
     val receivedHellos: MutableList<String> = CopyOnWriteArrayList()
     val receivedRpcs: MutableList<ReceivedRpc> = CopyOnWriteArrayList()
 
-    /** 设备侧最终协商到的 framing（null = 还没看到客户端 hello）。 */
+    /**
+     * 设备侧最终协商到的 framing（null = 还没看到客户端 hello）。
+     *
+     * ⚠️ **裸读这个字段就是在断言另一个线程的状态**（见类注释）。
+     *    `@Volatile` 只保证**可见性**，不保证**时序**——测试要断言 outcome 就得用
+     *    [awaitHelloNegotiated]。这里保留它是为了让回归用例能演示"裸读为什么会红"。
+     */
     @Volatile
     var negotiatedFraming: NetconfFraming? = null
         private set
+
+    /** 设备线程处理完客户端 hello（并据此确定 framing）时放行。 */
+    private val helloHandled = CountDownLatch(1)
+
+    /**
+     * `receivedRpcs` 的条件变量锁（配 [awaitRpcCount]）。
+     *
+     * ⚠️ 用**监视器 + wait/notify** 而不是"睡一会儿再看一眼"：后者是轮询，
+     *    既可能睡不够（假失败）又可能白等（拖慢 CI），而且它把一个时序问题
+     *    换成了另一个时序问题。等待只有在"事件已经通知我"或"截止时间到了"时才结束。
+     */
+    private val rpcMonitor = Object()
+    private var rpcCount = 0
 
     private val decoderRef = AtomicReference<MessageFramingDecoder>()
     private val deviceEncoder = AtomicReference<(String) -> ByteArray>()
@@ -112,16 +140,25 @@ internal class ScriptedNetconfDevice(
     private fun handle(message: String) {
         val trimmed = message.trim()
         if (trimmed.contains("<hello")) {
-            receivedHellos.add(trimmed)
-            val clientAdvertises11 = trimmed.contains(NetconfFraming.CAP_BASE_11)
-            val framing = NetconfFraming.negotiate(clientAdvertises11, capabilities)
-            negotiatedFraming = framing
-            decoderRef.set(framing.newDecoder())
-            deviceEncoder.set { xml ->
-                when (framing) {
-                    NetconfFraming.CHUNKED -> Rfc6242Framing.encodeMessage(xml)
-                    NetconfFraming.EOM -> EomFraming.encode(xml)
+            // ⚠️ 故障注入点：把设备线程挡在这里，让"客户端已 open 完成、设备还没处理 hello"
+            //    这个窗口从"偶发"变成"确定存在"。仅测试用（默认 null）。
+            helloHandlingGate?.await()
+            try {
+                val clientAdvertises11 = trimmed.contains(NetconfFraming.CAP_BASE_11)
+                val framing = NetconfFraming.negotiate(clientAdvertises11, capabilities)
+                receivedHellos.add(trimmed)
+                negotiatedFraming = framing
+                decoderRef.set(framing.newDecoder())
+                deviceEncoder.set { xml ->
+                    when (framing) {
+                        NetconfFraming.CHUNKED -> Rfc6242Framing.encodeMessage(xml)
+                        NetconfFraming.EOM -> EomFraming.encode(xml)
+                    }
                 }
+            } finally {
+                // ⚠️ 放行必须在 finally 里：否则处理中途抛异常时等待方会一直等到超时才报错，
+                //    错误信息会指向"超时"而不是真正的失败原因（诊断方向被带偏）。
+                helloHandled.countDown()
             }
             return
         }
@@ -131,8 +168,64 @@ internal class ScriptedNetconfDevice(
             messageId = NetconfMessages.extractMessageId(trimmed),
         )
         receivedRpcs.add(rpc)
+        synchronized(rpcMonitor) {
+            rpcCount++
+            (rpcMonitor as java.lang.Object).notifyAll()
+        }
         val reply = responder(rpc) ?: return
         writeRaw(deviceEncoder.get()(reply))
+    }
+
+    // ========================================================================
+    // 确定性等待（读**别的线程**写的状态时**必须**走这里）
+    // ========================================================================
+
+    /**
+     * 等设备线程处理完客户端 hello，返回它协商到的 framing。
+     *
+     * ⚠️ 超时**明确失败**（抛 AssertionError 并带上诊断），不返回 null、不静默：
+     *    "等不到"本身就是测试要看的结论，把它变成 null 只会让后面的断言更难懂。
+     */
+    fun awaitHelloNegotiated(timeoutMillis: Long = 5_000): NetconfFraming {
+        if (!helloHandled.await(timeoutMillis, TimeUnit.MILLISECONDS)) {
+            throw AssertionError(
+                "设备线程未在 ${timeoutMillis}ms 内处理完客户端 hello（negotiatedFraming=" +
+                    "$negotiatedFraming, receivedHellos=${receivedHellos.size}）。" +
+                    "这通常说明：客户端根本没发出 hello，或设备线程卡住了——" +
+                    "**不要**改成 sleep/轮询，要查为什么这个事件没有发生。",
+            )
+        }
+        return negotiatedFraming
+            ?: throw AssertionError("设备已处理完 hello，但 negotiatedFraming 仍为 null（替身自身的缺陷）")
+    }
+
+    /** 等设备线程收到至少 [count] 条 hello，返回快照。 */
+    fun awaitHellos(count: Int = 1, timeoutMillis: Long = 5_000): List<String> {
+        awaitHelloNegotiated(timeoutMillis)
+        val got = receivedHellos
+        if (got.size < count) {
+            throw AssertionError("设备只收到 ${got.size} 条 hello（期望 ≥$count）：$got")
+        }
+        return got.toList()
+    }
+
+    /**
+     * 等设备线程收到至少 [count] 条 RPC。
+     *
+     * @return true = 在期限内到达；false = 期限到了还没到（**由调用方决定这算不算失败**：
+     *         "设备没收到"在某些用例里正是要断言的结论）
+     */
+    fun awaitRpcCount(count: Int, timeoutMillis: Long = 5_000): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        synchronized(rpcMonitor) {
+            while (rpcCount < count) {
+                val remainNanos = deadline - System.nanoTime()
+                if (remainNanos <= 0) return false
+                // 余量 +1ms：`wait(0)` 是"无限等"，而纳秒余量不足 1ms 时会取整成 0。
+                (rpcMonitor as java.lang.Object).wait(remainNanos / 1_000_000 + 1)
+            }
+            return true
+        }
     }
 
     private fun helloXml(): String = buildString {
