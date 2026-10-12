@@ -105,6 +105,9 @@ internal class ScriptedNetconfDevice(
     private val decoderRef = AtomicReference<MessageFramingDecoder>()
     private val deviceEncoder = AtomicReference<(String) -> ByteArray>()
     private val closed = AtomicBoolean(false)
+
+    /** 设备线程的异常（诊断用；见 runDevice 的 catch）。 */
+    private val deviceFailureRef = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
     private val thread: Thread
 
     init {
@@ -132,10 +135,30 @@ internal class ScriptedNetconfDevice(
                     handle(msg.toString(Charsets.UTF_8))
                 }
             }
-        } catch (_: Throwable) {
-            // 测试收尾时管道会断开，属正常。
+        } catch (t: Throwable) {
+            // ⚠️⚠️ 【这个 catch 原来把一切都吞掉了 —— 它是最坏的一种测试替身行为】
+            //    设备线程一旦因为**任何**异常退出，客户端就在那儿等到超时，
+            //    而失败信息只会说"等待 RPC 回复超时" ⇒ 读者根本不知道设备已经死了、
+            //    更不知道是怎么死的（t49 排查时正是卡在这一步：30 秒的停顿在整体只慢 30% 的运行里
+            //    无法用"被抢"解释，却拿不到任何现场）。
+            //    现在：① 记下异常；② 关掉管道，让等待方**立刻**看到一个明确的"设备断了"，
+            //    而不是干等满超时——症状从"不明超时"变成"设备线程失败：<原因>"。
+            if (!closed.get()) {
+                deviceFailureRef.compareAndSet(null, t)
+                runCatching { deviceToClientOut.close() }
+            }
+        } finally {
+            // 设备线程退出 ⇒ 管道这一侧不再有写者：主动关闭，等价于"设备断了这条会话"。
+            runCatching { deviceToClientOut.close() }
         }
     }
+
+    /** 设备线程是否因异常退出（null = 正常活着/正常收尾）。诊断用。 */
+    val deviceFailure: Throwable? get() = deviceFailureRef.get()
+
+    /** 设备线程若已因异常退出，返回一句可读的成因（否则返回空串）。 */
+    private fun deviceFailureHint(): String =
+        deviceFailure?.let { "\n  ⚠️ 设备线程已因异常退出：${it::class.simpleName}: ${it.message}" } ?: ""
 
     private fun handle(message: String) {
         val trimmed = message.trim()
@@ -192,6 +215,7 @@ internal class ScriptedNetconfDevice(
                 "设备线程未在 ${timeoutMillis}ms 内处理完客户端 hello（negotiatedFraming=" +
                     "$negotiatedFraming, receivedHellos=${receivedHellos.size}）。" +
                     "这通常说明：客户端根本没发出 hello，或设备线程卡住了——" +
+                    deviceFailureHint() +
                     "**不要**改成 sleep/轮询，要查为什么这个事件没有发生。",
             )
         }
