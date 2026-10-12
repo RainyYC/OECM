@@ -227,6 +227,22 @@ class StatusConsumerNetTest {
             unexpectedlyMissing.isEmpty(),
             "新增状态必须同时补面板 STATUS_STYLE（面板不在本笔写范围 ⇒ 请报 Lead）：$unexpectedlyMissing",
         )
+        // ★★ 网必须**真的会红**：拿一份"少登记了一个状态"的面板片段跑同一个判据，
+        //    它必须报出缺的那个名字（与 N3 的自检同形：不依赖"去改 tools/ 做变异"）。
+        val fewer = """
+            const STATUS_STYLE = {
+              PASS: { tone: "success", suffix: "通过" },
+              FAIL: { tone: "danger", suffix: "不满足" },
+            };
+        """.trimIndent()
+        val detected = names.filterNot { it in panelStatusStyleKeys(fewer) }.filterNot { it in excused.keys }.toSet()
+        // 该片段只登记 PASS/FAIL ⇒ **除了两条已登记的待办**，其余状态全都该被判据报成"未覆盖"
+        assertEquals(
+            (names.toSet() - setOf("PASS", "FAIL")) - excused.keys, detected,
+            "判据自检失败：这份只登记两个状态的片段，本该把其余状态全部报成未覆盖（实际=$detected）",
+        )
+        assertTrue("SKIPPED_UNUSED" in detected, "自检必须覆盖到 t52 新加的那个值：$detected")
+
         // 钉死条目数 + 逐条必须"真的还没覆盖"（躺着的条目会红，逼人把待办做掉）
         assertEquals(2, excused.size, "未覆盖清单的条目数是钉死的（加/删都要有理由）")
         excused.forEach { (name, why) ->
