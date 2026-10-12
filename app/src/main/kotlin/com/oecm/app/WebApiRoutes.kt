@@ -39,6 +39,7 @@ package com.oecm.app
 
 import com.oecm.host.web.WebResponse
 import com.oecm.host.web.WebServer
+import com.oecm.southbound.model.CheckStatus
 
 /** 只读路由的注册与 JSON 渲染。 */
 object WebApiRoutes {
@@ -96,7 +97,9 @@ object WebApiRoutes {
     /** 报告 → JSON（手工拼装：本项目的离线约束下不引 JSON 库，见 host 的 `WebResponse.quote`）。 */
     internal fun renderReportJson(stored: ReportHub.Stored): String {
         val report = stored.report
-        val failCount = report.reports.sumOf { r -> r.results.count { it.status.name == "FAIL" } }
+        // ⚠️ 用**具名常量**比较，不用字符串 "FAIL"（t55）：字符串比较会在改名时静默失配，
+        //    也会让"这个汇总依赖哪些状态"这件事变得不可搜索。
+        val failCount = report.reports.sumOf { r -> r.results.count { it.status == CheckStatus.FAIL } }
         return buildString {
             append("{")
             append("\"device\":").append(quote(report.device.opaqueId)).append(',')
