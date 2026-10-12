@@ -1,0 +1,176 @@
+# t48 状态点取色阶梯：证据（原始输出，逐字抄）
+
+用户反馈（实测）：**除 PASS/FAIL 以外一律灰** ⇒ `DATA_MISSING`（没检查完整）与 `SKIPPED`
+（按设计不适用）长得一模一样，"一眼扫出哪项要看"的作用被抹掉。
+
+规则（本版）：`FAIL` > `DATA_MISSING` > `PASS` > `OBSERVED` > 其余(SKIPPED)。
+
+环境：`real-field` 假设备（8301）+ OECM（3922）+ 封闭 DSH（3099），全用我自己的端口
+（Lead 的 3000/3001/3921/8300 没动）。
+
+---
+
+## ① ★ 逐项实测（**computed color**，不是属性）
+
+`real-field` + 一份**临时判据配置**（`not_applicable_ports` 把检查项 6 的 4 个 ST 口
+标成"设计上不适用" ⇒ 该项 284 条结论**全是** `SKIPPED_ROLE`）⇒ 一屏凑齐五种情形：
+
+| 项 | 后端计数 | 阶梯取值 | 子元素 | **实测颜色** | 期望 |
+|---|---|---|---|---|---|
+| 1 | `PASS=9 FAIL=1 DATA_MISSING=1 SKIPPED_ROLE=1` | `error` | `span[data-state=error]` | `rgb(236, 19, 19)` 🔴 | 红 ✓ |
+| 2 | `PASS=11` | `done` | `span[data-state=done]` | `rgb(34, 197, 94)` 🟢 | 绿 ✓ |
+| 3 | `PASS=276 SKIPPED_ROLE=8` | `done` | `span[data-state=done]` | `rgb(34, 197, 94)` 🟢 | 绿 ✓ |
+| 4 | `PASS=272 SKIPPED_ROLE=12` | `done` | `span[data-state=done]` | `rgb(34, 197, 94)` 🟢 | 绿 ✓ |
+| **5** | **`SKIPPED_ROLE=280 DATA_MISSING=4`** | **`warning`** | `span[data-state=warning]` | **`rgb(245, 158, 11)` 🟠** | **橙（不再灰）✓ ← 用户这条意见的守门用例** |
+| **6** | **`SKIPPED_ROLE=284`（全不适用）** | **`idle`** | `span[data-state=idle]` | **`rgb(212, 212, 212)` ⚪** | **灰 ✓（只剩"没什么可说"）** |
+| 10 | `PASS=272 SKIPPED_ROLE=12` | `done` | `span[data-state=done]` | `rgb(34, 197, 94)` 🟢 | 绿 ✓ |
+| **11** | **`OBSERVED=126 SKIPPED_ROLE=158`** | **`info`** | **`svg`**（info 图标） | **`rgb(65, 118, 230)` 🔵** | **蓝（不许绿、不许灰）✓ ← 纪律③守门用例** |
+
+**去重后颜色数 = 5，阶梯种类数 = 5**（断言原文）：
+
+```json
+{"每种阶梯取到的颜色":{"error":"rgb(236, 19, 19)","done":"rgb(34, 197, 94)",
+ "warning":"rgb(245, 158, 11)","idle":"rgb(212, 212, 212)","info":"rgb(65, 118, 230)"},
+ "去重后颜色数":5,"阶梯种类数":5}
+```
+
+## ② ★ 第 11 项：**不是绿、也不是灰**（纪律③守门）
+
+```json
+{"第11项颜色":"rgb(65, 118, 230)","是绿吗":false,"是灰吗":false,"是蓝吗":true,
+ "图标真的画出来了吗":true,"图标路径数":3}
+```
+
+⚠️ `图标真的画出来了吗: true` 这条是**必查项**：t42 踩过
+"外层 span 渲染出来了、属性/aria 全在，**但标记本身根本没画出来**"（`jsx` 第三参是 key），
+所以这次连"子元素是否真的存在、里面有几个 path"一起断言。
+
+## ③ 点色与标签色**同源**（不是两套色）
+
+```json
+{"点的颜色":"rgb(65, 118, 230)","OBSERVED标签颜色":"rgb(65, 118, 230)","相同":true,
+ "DATA_MISSING标签颜色":"rgb(245, 158, 11)"}
+```
+
+## ④ `ongoing` 到底渲染成什么（**不可用**，已回报 Lead）
+
+`StateDot` 的词表是 `done | warning | ongoing | error | idle`，**没有 info/蓝**。实测：
+
+- `ongoing` 的 CSS 是 `.spinner { color: var(--dsw-alias-label-tertiary) }`，
+  而且它渲染成一个**旋转的转圈 SVG**（`spinnerMotion` 无限旋转 + `spinnerArc` 呼吸），
+  **不是圆点** —— 语义是"进行中"，拿来表示"观测值"是错的。
+- 在浏览器里解析 token 实测（把 var 挂到面板内的元素上读 computed color）：
+
+```json
+{"label_tertiary":"rgb(129, 133, 140)",            ← ongoing 用的就是这个（灰）
+ "state_business_primary":"rgb(65, 118, 230)",     ← 我用它做 info（= Tag[tone=info] 的 token）
+ "state_warn_primary":"rgb(245, 158, 11)",
+ "state_success_primary":"rgb(34, 197, 94)",
+ "state_idle_primary":"rgb(212, 212, 212)",
+ "state_error_primary":"rgb(236, 19, 19)",
+ "与 info 蓝相同吗":false}
+```
+
+⇒ `ongoing` 是**灰**、且是**旋转动画**、语义也不对 ⇒ **没用它**。
+第 4 档改用**原语的 info 图标** `IconInfoOutlineRegular` + 主题语义 token
+`--dsw-alias-state-business-primary`（**与 `Tag[data-tone='info']` 同一个 token**，
+见 `Tag.module.css`）⇒ 颜色与 `OBSERVED` 标签**同源**，且**没有硬写 hex**。
+
+（试过用 `window.__ModuleLoader__.create(id)` 直接拿原语渲染一个 ongoing 出来对照，
+但那个 API 不暴露 `require`：`ModuleLoader 的键 = ["mode","pendingQueue","load","create"]`，
+`create()` 拿不到这些 id ⇒ 改用上面的 CSS + token 解析作证。）
+
+## ⑤ aria-label 逐项文案（五种情形各说各的）
+
+| 项 | aria-label / title |
+|---|---|
+| 1 | `存在 FAIL 结论（1 条）` |
+| 2 | `有 PASS 结论（11 条）` |
+| 3 | `有 PASS 结论（276 条）` |
+| 4 | `有 PASS 结论（272 条）` |
+| **5** | **`有 4 个叶子没读到 —— 这一项没被完整检查`** |
+| **6** | **`全部不适用（跳过 284 条）—— 没有结论可看`** |
+| 10 | `有 PASS 结论（272 条）` |
+| **11** | **`只有观测值、没有结论（OBSERVED=126 · 跳过 158 条）`** |
+
+⚠️ 上一版把"有叶子没读到 / 只有观测 / 全是不适用"**三种不同事实共用一句话**
+（`无 PASS 也无 FAIL：只有观测值或跳过…`）—— 那本身就是失真，本版拆开。
+
+## ⑥ 产物与不变量
+
+- `node scripts/bundle.mjs --check`：`✓ 逐字复现（31224 字节）` +
+  `✓ 扫描 504 个字符串字面量，没有 markdown 记号`（⚠️ 中途它拦下过一次：
+  我在 aria 文案里写了 `**强调**`，被"渲染文本不许有记号"这条永久检查红掉 ⇒ 已去掉）。
+- 折叠/滚动/时间戳等 t39~t42 成果未动；页面 errors 为空。
+- 截图：`evidence/ladder-five-colors.png`（折叠态一屏：红 1 / 绿 2,3,4,10 / 橙 5 / 灰 6 / 蓝 11）。
+
+## ⑦ "只有 SKIPPED"那一项是**怎么构造的**
+
+- 现状里**没有**这样的项（`sample` 里最接近的 5/6 都带 `PASS=4`；`real-field` 的 5 带 `DATA_MISSING=4`）
+  ⇒ 按任务要求**造一个**。
+- 构造方式**只用插件本来就声明了的配置键**：检查项 6 的插件（`SourceOutputPowerCheckItem`）
+  在 `configKeys` 里声明了 `not_applicable_ports`（"设计上就没有该叶的口（落 SKIPPED_ROLE）"），
+  于是**复制** `checks-sample.yaml` 成一份**临时**配置，只在检查项 6 的配置节里加：
+  `not_applicable_ports: [PORT-1-11-ST1, PORT-1-11-ST2, PORT-1-11-ST3, PORT-1-11-ST4]`
+  （正好覆盖它 `where: { port_role: [ST1..ST4] }` 的全部在范围口）。
+- 结果：检查项 6 = `{'SKIPPED_ROLE': 284}`（**100% 不适用**）⇒ 走阶梯第 5 档 ⇒ 灰 ✓。
+- ⚠️ 这份临时配置**没有进仓库**（放 `.probe-run/cfg/`，gitignore）；仓库里的判据配置一字未动。
+- ⚠️ 被否掉的构造法（记下来免得别人再试）：把 `missing_data_policy` 从 `report` 改成
+  `pass`/`fail` —— 那会**把"没读到"直接写成 PASS/FAIL**，等于伪造结论，不能用来验收。
+
+---
+
+# 附：Lead 裁决后的改版复验（**换实现 ⇒ 证据必须重跑，不能沿用**）
+
+裁决：info 档**不要用 14px 图标**，改成**自绘 10px 圆点**（理由：这一列是竖着扫的，
+混进一个大图标"那一列就不成列了"；颜色一致性由**同一个 token** 结构保证，与形状无关）。
+要求四条：①自绘 10px 圆点、颜色仍走同一个 token、**不许 hex**；②**重新量**"点色 == 标签色"；
+③**形状也要断言**；④不动其它四档。
+
+## ① 实现
+外层 10px 定位槽（`position:relative;display:inline-block;flex:none`）+ 内层
+`inset:20%` 的圆（`border-radius:50%`、`background:currentColor`），
+颜色仍来自外层 `color: var(--dsw-alias-state-business-primary)` —— **无 hex**。
+其余四档仍是 `StateDot`（**没动**）。
+
+## ② 逐档实测（槽位 / 画出来的圆 / 圆角 / 颜色）
+| 项 | 档 | 实现 | 槽位 | 画出尺寸 | 圆角 | 颜色 |
+|---|---|---|---|---|---|---|
+| 1 | `error` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(236, 19, 19)` |
+| 2 | `done` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(34, 197, 94)` |
+| 3 | `done` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(34, 197, 94)` |
+| 4 | `done` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(34, 197, 94)` |
+| 5 | `warning` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(245, 158, 11)` |
+| 6 | `idle` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(212, 212, 212)` |
+| 10 | `done` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(34, 197, 94)` |
+| **11** | **`info`** | **自绘圆点** | **10x10** | **6px x 6px** | **50%** | **`rgb(65, 118, 230)`** |
+
+（StateDot 的圆是 `::after` 伪元素 ⇒ 用 `getComputedStyle(el, "::after")` 读它的
+`width/height/border-radius/background`；自绘的那档直接读内层元素的 computed style ✓）
+
+## ③ ★ 形状断言（聚合成一句话）
+```json
+{"标记个数":8, "形状指纹去重":1, "形状指纹":["10/10/6/6/50"],
+ "颜色去重":5,
+ "每档颜色":{"error":"rgb(236, 19, 19)","done":"rgb(34, 197, 94)",
+   "warning":"rgb(245, 158, 11)","idle":"rgb(212, 212, 212)","info":"rgb(65, 118, 230)"}}
+```
+⇒ **五档形状指纹只有 1 种**（槽 10×10、画出 6×6、圆角 50%）、**颜色 5 种** ——
+"看起来就是一列"这件事**有断言**。
+⚠️ 第一版这个断言读出来是"形状去重 2"，看着像不一致，其实是**我探针的字符串格式差异**
+（伪元素 `width` 已带单位 `"6px"`，我自绘那档又拼了个 `"px"` ⇒ `6pxx6px` vs `6x6`）。
+把数值归一后 = 1 种 ✓。**教训：断言看着红时，先分清是"被测对象不一致"还是"量法不一致"。**
+
+## ④ ★ 等式重验（换实现后重跑，不沿用上一版结论）
+```json
+{"点":"rgb(65, 118, 230)", "OBSERVED标签":"rgb(65, 118, 230)", "相等":true,
+ "DATA_MISSING标签":"rgb(245, 158, 11)"}
+```
+⇒ `点的颜色 == OBSERVED 标签的颜色` **仍然成立** ✓（同一个 token ⇒ 结构保证）。
+
+## ⑤ 其余四档：未动
+只有 `marker.kind === "info"` 那一支改了实现；`error/warning/done/idle` 仍走 `StateDot`
+（上表逐项可见"实现"列）。
+
+`bundle.mjs --check`：`✓ 逐字复现（32058 字节）` + `✓ 扫描 515 个字面量无 markdown 记号`。
+截图：`evidence/ladder-five-colors.png`（已换成这一版：8 个**同样大小**的圆点，五色分明）。
