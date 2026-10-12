@@ -131,7 +131,13 @@ internal class InspectionTrigger(
     /** 每设备最近一次触发的状态（供轮询；内存态，重启即清）。 */
     private val statuses = ConcurrentHashMap<String, TriggerStatus>()
 
-    private data class Flight(val jobId: String, val by: String, val startedAt: Instant)
+    private data class Flight(
+        val jobId: String,
+        val by: String,
+        val startedAt: Instant,
+        /** 自由文本（reason）只带**长度**进审计；正文不落库（契约 §6）。 */
+        val reasonLength: Int,
+    )
 
     /**
      * 触发一次巡检。
@@ -158,7 +164,7 @@ internal class InspectionTrigger(
             }
             lastAcceptedAt[deviceId] = now
             // 先占坑再提交：提交是异步的，若先提交再记账，另一个线程可能插到中间看到"没人跑"。
-            val placeholder = Flight(jobId = "(提交中)", by = by, startedAt = now)
+            val placeholder = Flight(jobId = "(提交中)", by = by, startedAt = now, reasonLength = reasonLength)
             inFlight[deviceId] = placeholder
             statuses[deviceId] = TriggerStatus.Running(deviceId, "(提交中)", by, now)
             TriggerResult.Accepted(deviceId, "(提交中)", now)
@@ -192,10 +198,10 @@ internal class InspectionTrigger(
             actor = actor,
             label = "inspection:$deviceId",
         ) {
-            runOnce(deviceId, caller, now)
+            runOnce(deviceId, caller, now, reasonLength)
         }
         synchronized(lock) {
-            inFlight[deviceId] = Flight(job.id, by, now)
+            inFlight[deviceId] = Flight(job.id, by, now, reasonLength)
             statuses[deviceId] = TriggerStatus.Running(deviceId, job.id, by, now)
         }
         audit(
@@ -237,7 +243,12 @@ internal class InspectionTrigger(
     // 任务体：跑巡检 + 记账 + 落审计
     // ========================================================================
 
-    private fun runOnce(deviceId: String, caller: AuthenticatedCaller, startedAt: Instant) {
+    private fun runOnce(
+        deviceId: String,
+        caller: AuthenticatedCaller,
+        startedAt: Instant,
+        reasonLength: Int,
+    ) {
         val out = StringBuilder()
         val err = StringBuilder()
         var ok = false
@@ -273,6 +284,7 @@ internal class InspectionTrigger(
             "device" to deviceId,
             "jobId" to jobId,
             "message" to message,
+            "reasonLength" to reasonLength.toString(),
         )
     }
 
