@@ -612,6 +612,38 @@ class PluginLoaderTest : LoaderTestBase() {
     }
 
     @Test
+    fun `★ 谎报 provides 的插件：依赖会被判为满足，但"查询拿不到实现"必须看得见`() {
+        // ⚠️ 这是"两个视图互相矛盾"的现场：
+        //    requires 满足按**名字**判定 ⇒ 消费方照样 STARTED；
+        //    capabilities(Class) 按**实例**判定 ⇒ 拿到 null ⇒ 消费方于是静默降级，
+        //    它会以为"这台设备不支持交叉"，而真因是**提供方没实现那个接口**。
+        //    fake 插件模板生成的类只实现 Plugin，故它天然就是这种"谎报"形态。
+        val h = harness()
+        h.fakePlugin(providerSpec(id = "liar")) // 声明 provides=cross-management@1.0.0，但没实现 CrossService
+        h.fakePlugin(consumerSpec(id = "consumer"))
+
+        h.loader.discoverAndStart()
+
+        // ① 按名字的视图：依赖被判定满足（消费方正常启动）
+        assertEquals(PluginState.STARTED, h.loader.status("consumer")?.state)
+        // ② 按实例的视图：查不到实现
+        assertNull(
+            h.loader.registry.lookupByType(com.oecm.plugin.CrossService::class.java),
+            "实例没实现 CrossService ⇒ 类型查询必须是 null（这是原本就有的行为）",
+        )
+        // ③ ★ 不得静默：加载器要能给出可运维的诊断
+        val diag = h.loader.capabilityDiagnostics()
+        assertNotNull(diag, "有声明却查不到实现时，加载器必须能给出诊断（否则消费方只能静默降级）")
+        assertTrue(diag!!.contains("liar"), "要点名声明方：$diag")
+        assertTrue(diag.contains("cross-management@1.0.0"), "要写出声明的能力：$diag")
+        assertTrue(diag.contains("处置"), "要给出处置建议：$diag")
+        // ⚠️ 文本契约（不得含 markdown 记号）由 src/test 的 CapabilityRegistryTest 钉住：
+        //    那段文本就来自 registry.describeDiagnostics()，两个 source set 共享同一实现。
+        // ④ 端到端打印一段真实诊断（供报告与运维样例引用）
+        println("[t57 诊断样例]\n$diag")
+    }
+
+    @Test
     fun `三层依赖链必须按逆拓扑序卸载`() {
         val h = harness()
         // A 提供 cap-a，B 依赖 cap-a 并提供 cap-b，C 依赖 cap-b。
