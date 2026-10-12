@@ -28,6 +28,9 @@
  *    它只搬运 `CheckResult`，新值自动流过
  *  ⑦ **消费者清单是钉死的**（N6）：`main` 源里引用 `CheckStatus` 的**模块/文件**必须与
  *    登记表逐条一致 ⇒ 新增一个文件（尤其新模块）会红，逼人先分类"它是枚举还是生产"
+ *    ⚠️ 这里的"`main` 源" = **本仓库 git 跟踪的**文件（`TrackedSources`，t56）。
+ *       原来用的是 `Files.walk(repoRoot)`，它会走进 `.worktrees/<别的分支>` ⇒
+ *       本网在**主工作区**红（多出一个叫 `.worktrees` 的"模块"）、在 **CI** 上绿。
  *
  * ⚠️ 纪律：本文件只查"**汇总口径**"，**不碰判据**（t55 的范围）。
  * ⚠️ 面板目录（`tools/`）在 t55 写范围外 ⇒ 这里只**读**它、只报缺口，不改它。
@@ -312,14 +315,18 @@ class StatusConsumerNetTest {
             "plugin-checkitem" to emptyMap(),
         )
 
-        val found = Files.walk(root).use { s ->
-            s.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }
-                .filter { it.toString().replace('\\', '/').contains("/src/main/") }
-                .filter { !it.toString().contains("/build/") }
-                .filter { Files.readString(it).contains("CheckStatus") }
-                .map { root.relativize(it).toString().replace('\\', '/') }
-                .toList()
-        }
+        // ⚠️ 范围：**本仓库跟踪的** main 源（t56）。这里原来也是 `Files.walk(root)` ——
+        //    它不看 gitignore，于是走进了 `.worktrees/<别的分支>`（别的分支的副本），
+        //    让本网变成"本地红、CI 绿"：结论取决于这台机器上恰好有哪些目录。
+        //    主工作区实测红：
+        //      expected: <[app, southbound-model, plugin-checkitem]>
+        //      but was: <[app, southbound-model, .worktrees, plugin-checkitem]>
+        //    ——多出来的那个 "模块" 叫 `.worktrees`，即**别的分支的工作区副本**。
+        val found = TrackedSources.trackedKtSources(root, "/src/main/")
+            .map { root.relativize(it).toString().replace('\\', '/') }
+            .filter { Files.readString(root.resolve(it)).contains("CheckStatus") }
+        // ★ 牙：登记表里的路径必须真实存在于跟踪清单里（否则扫描源不可信 ⇒ 本网可能在假绿）
+        TrackedSources.assertAllTracked(root, pinned.values.flatMap { it.keys }, "CheckStatus 消费者登记表")
         val foundModules = found.map { it.substringBefore('/') }.toSet()
         assertEquals(
             pinned.keys, foundModules,
