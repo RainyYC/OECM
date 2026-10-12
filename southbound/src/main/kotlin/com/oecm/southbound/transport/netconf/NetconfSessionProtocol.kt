@@ -253,17 +253,22 @@ internal class NetconfSessionProtocol(
         //     故合规设备**不应**主动发通知；真收到时，错误信息要把这一点与"怎么查"都写清楚。
         val echoed = NetconfMessages.extractMessageId(replyXml)
         if (echoed == null) {
+            // ⚠️ 这段文本**刻意不带记号**（`**`／反引号／成对星号）：
+            //    它是发给运维的错误信息，而全仓有静态网（MarkerWhitelistScanTest）
+            //    钉住"main 源里带记号的字面量必须有**可重新推导的**类别与理由"，
+            //    而"中文展示文本"**不是**合法类别（t40 的教训）——
+            //    正确做法是把记号清掉（用「」这类中文标点做强调），而不是往白名单里塞条目。
             throw NetconfProtocolException(
-                "收到的报文**没有 message-id**，不能当作 RPC(message-id=$messageId) 的回复。" +
-                    "RFC 6241 §4.1 要求 <rpc-reply> **必须**带与请求相同的 message-id；" +
+                "收到的报文没有 message-id，不能当作 RPC(message-id=$messageId) 的回复。" +
+                    "RFC 6241 §4.1 要求 <rpc-reply> 必须带与请求相同的 message-id；" +
                     "缺了它，这条报文在协议上就不是本次请求的回复。\n" +
                     "  它看起来是：${describeUnsolicited(replyXml)}\n" +
-                    "  ⚠️ 我方 hello **没有通告** `notification`/`interleave`，" +
+                    "  ⚠️ 我方 hello 没有通告 notification/interleave，" +
                     "合规设备不应主动推送此类报文 ⇒ 多半是对端固件/配置的问题（或中间件插话）。\n" +
                     "  收到的报文前 200 字符：${replyXml.take(200)}\n" +
-                    "  处置建议：① 抓包确认对端是在**我们没有请求**时就发的（记下时间点与载荷）；" +
+                    "  处置建议：① 抓包确认对端是在「我们没有请求」时就发的（记下时间点与载荷）；" +
                     "② 确认对端型号/固件版本并上报，便于固化为已知问题；" +
-                    "③ 若该设备确需主动推送，则需要先通告 `notification` 并实现交错（interleave）处理" +
+                    "③ 若该设备确需主动推送，则需要先通告 notification 并实现交错（interleave）处理" +
                     "——本层只做请求-应答，不支持交错。",
             )
         }
