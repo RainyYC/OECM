@@ -243,7 +243,7 @@ checks:
 | `[待验] §11.2-B2` | 检查项 2 的 kind/取值/每条结果 detail | 设备侧 `oper-status` 全集未知，仅见 `ACTIVE`：判 `== ACTIVE` 还是 `∈ 白名单` 未裁决 | 由配置选择形态（两种都实现）；真机事实到手后把选定的形态回填进 §14.1/§14.3，并删除本标注 |
 | 契约缺口（无编号） | 检查项 1 的 `require_config_name` | §2 的「+config/name 存在」子判据在 §13.2 的 `Component` 上**没有可读字段**，missingPaths 也没有该路径 → 本项只实现 `description == 板型码` | 模型侧补 `configName` 字段或缺失路径常量后，再实现该子判据 |
 | `[待验]`（模型侧） | 检查项 2 的白名单取值校验 | 配置里写模型 `OperStatus` 未收录的取值会被拒绝；真机若确有该合法值，需先补进 §13.2 的模型 | 补模型枚举 → 配置即可写 |
-| **`[待验] §2-11 极性`** | 检查项 11 的文件头、校验消息、每条结果 detail | §2 只说"在任一 link 的 src/dst 中即视为已使用"，**未定义"未使用"该判什么** | 已裁决（DOC-EXCHANGE R15）：**只检查已在用的口**（在 `topologies` **或** `links` 中）；真·空口逐条 `SKIPPED_ROLE`（缺省 `skip`），`observe`/`fail` 为旧口径可选值 |
+| **`[待验] §2-11 极性`** | 检查项 11 的文件头、校验消息、每条结果 detail | §2 只说"在任一 link 的 src/dst 中即视为已使用"，**未定义"未使用"该判什么** | 已裁决（DOC-EXCHANGE R15）：**只检查已在用的口**（在 `topologies` **或** `links` 中）；真·空口逐条 **`SKIPPED_UNUSED`（范围跳过）**（缺省 `skip`），`observe`/`fail` 为旧口径可选值 |
 | **`[待验] topologies 的"容器缺席"`**（转内网确认） | 检查项 3 的空表提示、检查项 11 的空表观测 | 「RPC 成功但响应里没有 `topologies` 容器」按 §4.5 为 `links` 确立的语义算"设备没有该数据"（**不是**取不到）。**设备是否真的存在"有布纤登记、但响应里没有该容器"的形态？** | 若存在，则"容器缺席 = 无登记"对 topologies **不成立**，需回改**取数层**（本插件已把两种读法写进结论，见下）；若不存在，把结论写进文档并删除本标注 |
 | **`[待验] links 的引用完整性`**（只报告） | 检查项 11 的观测维度 | `links` 引用的端口**不在** `components` 里是否算异常——**未实现判定**（样本自身即为反例） | 先要文档结论；现有观测口径（`UNPATCHED_BUT_CROSSED` / `PATCHED_NOT_IN_COMPONENTS`）可无风险上线 |
 | `[待验] §13.2 单位` | 检查项 5 的文件头、结果 detail | `laser-bias-current` 的单位（**mA**）在 §13.2 标注为"属【待验】：真机仅见 5.3/2.7/7.3/8.1 量级" | `> 0` 判据不受影响；真机核对后若单位不同，改报告量纲即可 |
@@ -359,11 +359,14 @@ MONT/MONR 与业务口落 `SKIPPED_ROLE`。**不做交叉感知**：ST1-4 是光
 
 前四个取值里**在范围内的**一律是观测值：不是通过（`PASS`）、不是故障（`FAIL`）、也不是跳过
 （`SKIPPED_*` 的语义是"没评估"，而本项评估了）。
-⚠️ `UNPATCHED`（无登记、无交叉）**不在范围内** ⇒ 缺省下逐条 `SKIPPED_ROLE`（detail 写明
-"真·空口、不是角色跳过、也不是不适用"）；`observe` 口径下它照旧报 `OBSERVED`。
+⚠️ `UNPATCHED`（无登记、无交叉）**不在范围内** ⇒ 缺省下逐条 **`SKIPPED_UNUSED`**（范围跳过；
+detail 写明"本项范围不覆盖它、不是不适用"）；`observe` 口径下它照旧报 `OBSERVED`。
+★ 为什么用 `SKIPPED_UNUSED` 而不是 `SKIPPED_ROLE`（t52）：状态码的用途是**聚合与筛选**——
+把空口（real-field 158 条）与真正因角色跳过的（8 条）混在一个取值里，按 `SKIPPED_ROLE`
+筛出来的结果就没有意义了。
 
 `rule.when_unused` 的三个取值（**都不删，既有配置文件行为不变**）：
-  · 不写 / `skip`（**缺省**）：真·空口**不检查**（逐条 `SKIPPED_ROLE`）；
+  · 不写 / `skip`（**缺省**）：真·空口**不检查**（逐条 `SKIPPED_UNUSED`）；
   · `observe`（旧缺省）：空口也报观测值（`OBSERVED` + `UNPATCHED`）；
   · `fail`（严格模式）：空口 ⇒ `FAIL`（语义 = "在册光口都应已布纤"）。
 `topologies` 为空表是"设备没有布纤登记"这个**正常态**：缺省下每个口都是真·空口 ⇒ 逐条跳过
@@ -374,6 +377,8 @@ MONT/MONR 与业务口落 `SKIPPED_ROLE`。**不做交叉感知**：ST1-4 是光
 否则"设备与台账不一致"会从报告里整条消失（§15 红线 3）。
 范围之外的口（监控/哨兵/光源/网管口）落 `SKIPPED_ROLE` 而不是 `DATA_MISSING`——
 范围判定先于"组件在不在快照里"。
+⚠️ 与本项新增的 `SKIPPED_UNUSED` 的分工：`SKIPPED_ROLE` = 按**角色**（`where.port_role` /
+`not_applicable_ports`）跳过；`SKIPPED_UNUSED` = 按**范围口径**跳过（真·空口，`when_unused: skip`）。
 
 ## 插件私有配置
 
