@@ -47,7 +47,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal sealed interface TriggerResult {
 
     /** 已受理（任务在后台跑）。 */
-    data class Accepted(val deviceId: String, val jobId: String) : TriggerResult
+    data class Accepted(val deviceId: String, val jobId: String, val startedAt: Instant) : TriggerResult
 
     /** 该设备**正在跑**（同设备同时只允许一次）⇒ 409。 */
     data class Busy(
@@ -98,12 +98,27 @@ internal sealed interface TriggerStatus {
  */
 internal class InspectionTrigger(
     private val config: AppConfig,
-    private val runtime: AppRuntime,
-    private val minIntervalMillis: Long = config.inspectionMinIntervalMs,
+    /** 运行期取用 AppRuntime（装配期还没有它：HTTP 面要在 runtime 之前建）。 */
+    private val runtimeProvider: () -> AppRuntime,
     /** 凭据引用的取值环境（与 CLI 同源：`check run` 也是从 env 取引用）。 */
     private val env: Map<String, String>,
+    minIntervalOverride: Long? = null,
     private val clock: Clock = Clock.systemUTC(),
+    /**
+     * 真正跑巡检的那一步。默认 = [InspectionRunner.inspect]（**唯一**生产实现）。
+     *
+     * ⚠️ 留成参数只为**可确定性测试**：409（在飞）要求"第一次真的还在跑"，
+     *    429（间隔）要求"第一次立刻结束"——两者都不能靠 sleep 去碰运气。
+     *    生产路径永远用默认值 ⇒ 闸口不会被替换掉。
+     */
+    private val pipeline: (String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome =
+        { id, out, err ->
+            InspectionRunner.inspect(config, runtimeProvider(), id, false, env, out, err, clock)
+        },
 ) {
+
+    /** 最短间隔：默认取配置；构造时显式给了就以它为准（测试用来把 429 变成确定性的）。 */
+    private val minIntervalMillis: Long = minIntervalOverride ?: config.inspectionMinIntervalMs
 
     private val lock = Any()
 
@@ -124,7 +139,7 @@ internal class InspectionTrigger(
      * ⚠️ **判定是同步的**（在锁内）：HTTP 线程立刻知道 409/429/受理，任务在后台跑。
      *    这样"同设备并发触发 ⇒ 只有一个被受理"是**确定性**的（不靠 sleep/重试）。
      */
-    fun trigger(deviceId: String, caller: AuthenticatedCaller): TriggerResult {
+    fun trigger(deviceId: String, caller: AuthenticatedCaller, reasonLength: Int = 0): TriggerResult {
         val actor = Actor(Subject.User(caller.userId))
         val by = "${caller.subjectId}(${caller.source.wire})"
         val now = Instant.now(clock)
@@ -146,12 +161,18 @@ internal class InspectionTrigger(
             val placeholder = Flight(jobId = "(提交中)", by = by, startedAt = now)
             inFlight[deviceId] = placeholder
             statuses[deviceId] = TriggerStatus.Running(deviceId, "(提交中)", by, now)
-            TriggerResult.Accepted(deviceId, "(提交中)")
+            TriggerResult.Accepted(deviceId, "(提交中)", now)
         }
 
         // 被拒绝的两种情形：留痕（refused 也要进审计，见 §9.1 与 t53 的纪律）
         if (decision is TriggerResult.Busy) {
-            audit(caller, "busy", "device" to deviceId, "jobId" to decision.jobId, "by" to decision.by)
+            audit(
+                caller, "busy",
+                "device" to deviceId,
+                "jobId" to decision.jobId,
+                "by" to decision.by,
+                "reasonLength" to reasonLength.toString(),
+            )
             return decision
         }
         if (decision is TriggerResult.TooSoon) {
@@ -160,12 +181,13 @@ internal class InspectionTrigger(
                 "device" to deviceId,
                 "retryAfterMillis" to decision.retryAfterMillis.toString(),
                 "minIntervalMillis" to minIntervalMillis.toString(),
+                "reasonLength" to reasonLength.toString(),
             )
             return decision
         }
 
         val accepted = decision as TriggerResult.Accepted
-        val job: Job = runtime.scheduler.submit(
+        val job: Job = runtimeProvider().scheduler.submit(
             device = DeviceRef(deviceId),
             actor = actor,
             label = "inspection:$deviceId",
@@ -176,8 +198,33 @@ internal class InspectionTrigger(
             inFlight[deviceId] = Flight(job.id, by, now)
             statuses[deviceId] = TriggerStatus.Running(deviceId, job.id, by, now)
         }
-        audit(caller, "accepted", "device" to deviceId, "jobId" to job.id)
-        return TriggerResult.Accepted(deviceId, job.id)
+        audit(
+            caller, "accepted",
+            "device" to deviceId,
+            "jobId" to job.id,
+            "reasonLength" to reasonLength.toString(),
+        )
+        return TriggerResult.Accepted(deviceId, job.id, now)
+    }
+
+    /**
+     * 记录一次**未进入触发流程**的拒绝（路由侧的 404：档案里没有 / 不在白名单）。
+     *
+     * @param reason 形如 `unknown_device:NotWhitelisted` —— 取值受限于枚举名，
+     *               **不是**自由文本（契约 §4.3 的"取值"那条）。
+     */
+    fun auditRefusal(
+        deviceId: String,
+        caller: AuthenticatedCaller,
+        reason: String,
+        reasonLength: Int,
+    ) {
+        audit(
+            caller, "refused",
+            "device" to deviceId,
+            "reason" to reason,
+            "reasonLength" to reasonLength.toString(),
+        )
     }
 
     /** 最近一次触发的状态（没触发过 ⇒ null）。 */
@@ -196,16 +243,8 @@ internal class InspectionTrigger(
         var ok = false
         var message = ""
         try {
-            val outcome = InspectionRunner.inspect(
-                config = config,
-                runtime = runtime,
-                deviceId = deviceId,
-                useMockDevice = false,
-                env = env,
-                out = { out.appendLine(it) },
-                err = { err.appendLine(it) },
-                clock = clock,
-            )
+            // ⚠️ useMockDevice 恒 false：远程可达的面绝不能走"不校验信任锚"那条路。
+            val outcome = pipeline(deviceId, { out.appendLine(it) }, { err.appendLine(it) })
             when (outcome) {
                 is InspectionOutcome.Reported -> {
                     ok = true
@@ -242,7 +281,7 @@ internal class InspectionTrigger(
         text.lineSequence().firstOrNull { it.isNotBlank() }?.take(200) ?: "(无输出)"
 
     private fun audit(caller: AuthenticatedCaller, result: String, vararg detail: Pair<String, String>) {
-        runtime.audit.append(
+        runtimeProvider().audit.append(
             AuditRecord(
                 at = Instant.now(clock),
                 actor = Actor(Subject.User(caller.userId)),

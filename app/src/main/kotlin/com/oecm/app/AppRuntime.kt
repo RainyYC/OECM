@@ -269,12 +269,17 @@ class AppRuntime internal constructor(
                 null
             }
 
+            // ⚠️ 触发路由必须在 `server.start()` **之前**注册，而"跑一次巡检"需要完整的
+            //    AppRuntime（它要用 loader/registry/审计…）。两者构成循环，故用一个
+            //    **延迟取用**的持有者：装配期注册路由，运行期才真正取 runtime。
+            val runtimeRef = java.util.concurrent.atomic.AtomicReference<AppRuntime?>(null)
+
             // ---- 只读 HTTP 面（默认关闭）----
             // ⚠️ 放在 app.start 审计**之前**：端口实际是多少要能进那条审计（§9.1），
             //    否则"HTTP 面到底起在哪个端口"只能靠 stdout 猜。
             val reportHub = ReportHub(clock)
             val webApi: com.oecm.host.web.WebServer? = try {
-                startWebApi(config, audit, reportHub, clock)
+                startWebApi(config, audit, reportHub, clock, overrides.env) { runtimeRef.get() ?: error("Web 触发路由被调用时 AppRuntime 仍未装配完成") }
             } catch (e: Throwable) {
                 // ⚠️ 装配后半段失败 ⇒ 把已经起来的**重资源**收回去，然后把失败抛出去。
                 //    不降级（例如"换个端口"）：那会让运维按配置去连一个没人监听的端口。
@@ -302,7 +307,11 @@ class AppRuntime internal constructor(
                 ),
             )
 
-            return AppRuntime(
+            // ⚠️ 触发路由必须在 `server.start()` **之前**注册，而"跑一次巡检"需要完整的
+            //    AppRuntime（它要用 loader/registry/审计…）。两者构成循环，故用一个
+            //    **延迟取用**的持有者：装配期注册路由，运行期才真正取 runtime。
+            //    取不到 = 装配失败（不可能发生：注册与赋值之间没有可被外部调用的窗口）。
+            val runtime = AppRuntime(
                 config = config,
                 audit = audit,
                 coreAudit = coreAudit,
@@ -320,6 +329,8 @@ class AppRuntime internal constructor(
                 scope = scope,
                 clock = clock,
             )
+            runtimeRef.set(runtime)
+            return runtime
         }
 
         /**
@@ -334,6 +345,8 @@ class AppRuntime internal constructor(
             audit: AuditLog,
             reportHub: ReportHub,
             clock: Clock,
+            env: Map<String, String>,
+            runtimeProvider: () -> AppRuntime,
         ): com.oecm.host.web.WebServer? {
             // ⚠️ companion 里没有实例的 log，故这里取同一名字的 logger（装配期的日志归 app.assemble）。
             val log = Logs.logger("app.assemble")
@@ -348,6 +361,14 @@ class AppRuntime internal constructor(
                 audit = com.oecm.host.web.ApiAccessAudit(audit, clock),
             )
             WebApiRoutes.register(server, reportHub)
+            // ⚠️ 触发面单独一个文件：`WebApiRoutes` 的"全 GET、不碰传输层"这条性质要保住。
+            //    真正跑巡检仍走 InspectionRunner（与 CLI 同一份闸口）。
+            InspectionTriggerRoutes.register(
+                server = server,
+                trigger = InspectionTrigger(config, runtimeProvider, env, config.inspectionMinIntervalMs, clock),
+                config = config,
+                env = env,
+            )
             val port = server.start()
             log.info(
                 "只读 HTTP 面已就绪：http://127.0.0.1:$port${WebApiRoutes.PATH_INSPECTION_REPORT}" +
