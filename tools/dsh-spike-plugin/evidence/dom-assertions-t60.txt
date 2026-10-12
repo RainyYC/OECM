@@ -1,0 +1,35 @@
+t60 实机证据：灰档 aria 的改动前后对照（同一个夹具、同一个浏览器，只换 bundle）
+夹具：build/t60/probe/report-t60.json（11 项，含绿/红对照与 5 个灰档形状）
+实例：修复前 = 3098（master 的 lib/client.js）；修复后 = 3099（本笔）
+取法：点侧栏 OECM 入口 → 读 [data-oecm-spike="check-dot"] 的 aria-label / data-dot-state /
+      其内层 StateDot 的 computed borderTopColor（该原语用边框色画点）
+
+【检查项 9：只有 DISABLED=1（F4 的实测形状）】
+  修复前 aria : 全部不适用（跳过 0 条）—— 没有结论可看
+  修复后 aria : 没有结论可看：配置关闭 1 条（DISABLED —— 不是「不适用」，也不是「跳过」）—— 跳过与配置关闭都不是「通过」
+  颜色（两者） : idle，点色 rgb(212, 212, 212)  ← 灰；对照：PASS=rgb(34, 197, 94) 绿、FAIL=rgb(236, 19, 19) 红
+                ⇒ ★ 仍**不着绿**（与绿色对照不同值），也不是红
+
+【逐项对照（修复前 → 修复后）】
+  1  PASS=3              : 有 PASS 结论（3 条）                          → 同（未改）
+  2  FAIL=2              : 存在 FAIL 结论（2 条）                        → 同（未改）
+  7  SKIPPED_ROLE=3      : 全部不适用（跳过 3 条）—— 没有结论可看        → ★ 逐字相同（t48 的验收形状）
+  9  DISABLED=1          : 全部不适用（跳过 0 条）—— 没有结论可看        → 没有结论可看：配置关闭 1 条（DISABLED —— 不是「不适用」，也不是「跳过」）—— 跳过与配置关闭都不是「通过」
+  11 OBSERVED=6 + SKIPPED_UNUSED=6 : 只有观测值、没有结论（OBSERVED=6 · 跳过 6 条，其中范围跳过 6 条） → ★ 逐字相同
+  12 SKIPPED_ROLE=2 + SKIPPED_UNUSED=5 : 只有跳过、没有结论（按角色跳过 2 条 · 范围跳过 5 条）          → ★ 逐字相同
+  13 SKIPPED_UNUSED=4    : 本项的范围不覆盖这些对象：范围跳过 4 条 —— 没有结论可看 → ★ 逐字相同
+  14 SKIPPED_UNUSED=3 + DISABLED=2 : 本项的范围不覆盖这些对象：范围跳过 3 条 —— 没有结论可看
+       → 本项的范围不覆盖这些对象：范围跳过 3 条 · 配置关闭 2 条（DISABLED —— 不是「不适用」，也不是「跳过」）—— 没有结论可看
+       ⚠️ 修复前它把 DISABLED=2 **整条漏掉**（漏算），修复后点出来了
+  15 PENDING_CONVERGENCE=1 : 全部不适用（跳过 0 条）—— 没有结论可看
+       → 没有结论可看：收敛过渡期 1 条（PENDING_CONVERGENCE —— 非异常）—— 跳过与配置关闭都不是「通过」
+  16 SOME_FUTURE_STATUS=2（面板未登记） : 全部不适用（跳过 0 条）—— 没有结论可看
+       → 没有结论可看：SOME_FUTURE_STATUS 2 条（后端报出的状态名，本面板未登记）—— 跳过与配置关闭都不是「通过」
+       ⇒ ★ 根因已治：灰档再来新成员（含面板不认识的）也会被**点名**，不再被一句话吞掉
+  17 DISABLED=1 + PENDING_CONVERGENCE=2 + SOME_FUTURE_STATUS=3 : 全部不适用（跳过 0 条）—— 没有结论可看
+       → 没有结论可看：配置关闭 1 条（DISABLED —— 不是「不适用」，也不是「跳过」） · 收敛过渡期 2 条（PENDING_CONVERGENCE —— 非异常） · SOME_FUTURE_STATUS 3 条（后端报出的状态名，本面板未登记）—— 跳过与配置关闭都不是「通过」
+
+【截图】
+  before-panel.png      修复前（3098，DISABLED=1 那行的 aria 由 dump 给出，图上可见该行与灰点）
+  after-panel.png       修复后（3099）
+  after-panel-clean.png 修复后（关掉 DSH 的 API Key 弹窗，整页）
