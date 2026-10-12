@@ -117,6 +117,71 @@ class NetconfProtocolTest {
     }
 
     // ========================================================================
+    // ★★ 交棒回归：切 framing 时必须把"已经收下的剩余字节"交给新解码器
+    //
+    // CI 上两次偶发失败的**真正根因**（不是超时偏紧）：
+    //   客户端 `open()` 一返回就发第一条 RPC，两次写几乎同时到 ⇒ 设备的一次 read
+    //   同时拿到 `hello` + `那条分块 RPC`。设备切到分块解码器时**没交棒**，
+    //   旧解码器里存着的那条 RPC 字节就被永久丢掉 ⇒ 客户端一直等到超时。
+    //   症状之所以诡异（永远是 message-id=1、设备线程还活着、30 秒预算也照样超时），
+    //   正是因为"字节丢了"而不是"慢"。
+    // ========================================================================
+
+    @Test
+    fun `★★ 连发时切 framing 必须交棒——否则第一条 RPC 会被永久丢掉（CI 根因回归）`() {
+        // 门挡在"开始读之前"：把 hello 与紧随其后的分块 RPC **都写进管道**再放行 ⇒
+        // 设备的一次 read **必然**同时拿到两段（确定性构造"连发"，不靠运气）。
+        val gate = CountDownLatch(1)
+        val device = ScriptedNetconfDevice(supportsChunked = true, beforeFirstReadGate = gate)
+
+        val hello = """<hello xmlns="$base"><capabilities>""" +
+            """<capability>${NetconfFraming.CAP_BASE_10}</capability>""" +
+            """<capability>${NetconfFraming.CAP_BASE_11}</capability>""" +
+            """</capabilities></hello>"""
+        val rpc = """<rpc xmlns="$base" message-id="1"><get/></rpc>"""
+        device.clientOutput.write(EomFraming.encode(hello))
+        // 连发的第二条：分块编码（客户端按协商结果发，但设备此刻还没开始读）
+        device.clientOutput.write(Rfc6242Framing.encodeMessage(rpc, 1 shl 20))
+        device.clientOutput.flush()
+        gate.countDown()
+
+        assertTrue(
+            device.awaitRpcCount(1, TestBudget.WALL_CLOCK_TOLERANCE_MS),
+            "设备没收到与 hello **连发**的那条 RPC —— 切分块解码器时丢了剩余字节。" +
+                "这就是 CI 上 `等待 RPC 回复超时（…message-id=1…）` 的根因：" +
+                "字节被永久丢掉，加大超时没有用。",
+        )
+        assertEquals(NetconfFraming.CHUNKED, device.awaitHelloNegotiated())
+        assertEquals("get", device.receivedRpcs.single().operation)
+    }
+
+    @Test
+    fun `★★ drainPending 交出的正是新解码器能解出的那条报文（纯函数级）`() {
+        // 这一条不依赖线程与调度：直接把"连发"的字节喂给 EOM 解码器，
+        // 取出 hello，再把剩余字节交棒给分块解码器 —— 断言它能解出那条 RPC。
+        val hello = """<hello xmlns="$base"><capabilities></capabilities></hello>"""
+        val rpc = """<rpc xmlns="$base" message-id="1"><get/></rpc>"""
+        val decoder = NetconfFraming.EOM.newDecoder()
+        // ⚠️ 两段必须**一次 feed 喂进去**：这才对应真实的"一次 read 拿到连发的两段"。
+        //    （解码器内部有 `scanFrom` 增量扫描优化：它假定"喂一次就取一次"，
+        //      所以分两次 feed 又不 poll 会漏掉分隔符 —— 那是调用约定，不是缺陷。）
+        val both = EomFraming.encode(hello) + Rfc6242Framing.encodeMessage(rpc, 1 shl 20)
+        decoder.feed(both)
+
+        assertEquals(hello, decoder.pollMessage(), "先解出 hello")
+        val leftover = decoder.drainPending()
+        assertTrue(leftover.isNotEmpty(), "旧解码器手里必须还留着那条分块 RPC 的字节")
+
+        val fresh = NetconfFraming.CHUNKED.newDecoder()
+        fresh.feed(leftover, 0, leftover.size)
+        assertEquals(rpc, fresh.pollMessage(), "交棒之后新解码器必须能解出那条 RPC")
+        assertTrue(
+            decoder.drainPending().isEmpty(),
+            "drainPending 必须**取走**字节（幂等为空），否则会重复投递",
+        )
+    }
+
+    // ========================================================================
     // ★ 竞态回归：'触发动作返回了' ≠ '它已经发生了'
     //
     // CI 上真实失败（用户上报）：

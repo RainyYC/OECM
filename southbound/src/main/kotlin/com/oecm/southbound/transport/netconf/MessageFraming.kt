@@ -35,6 +35,28 @@ interface MessageFramingDecoder {
     fun pollMessageBytes(): ByteArray?
 
     fun pollMessage(): String? = pollMessageBytes()?.toString(StandardCharsets.UTF_8)
+
+    /**
+     * 交出"已经收下、但还没组成完整报文"的字节，并从解码器内部**移除**它们。
+     *
+     * ⚠️ 【为什么必须有它：切 framing 时**必须交棒**，否则字节被永久丢掉】
+     *    hello 阶段用 EOM（`]]>]]>`）解码；协商出 1.1 之后要换成分块解码。
+     *    而"客户端/对端**连发**"是完全合法的：一次 read 里可能同时含有
+     *      hello 段 + 紧跟在它后面的第一条（分块）报文。
+     *    此时旧解码器已经拿到了后面那段字节并**存在自己内部**；
+     *    若只是 `decoder = 新解码器`，那些字节就**再也回不来了** ——
+     *    症状是"对端永远不回"，而它会一直等到超时（**加大超时也没用：字节已经丢了**）。
+     *    正确做法：切之前 `drainPending()`，把结果 `feed` 给新解码器。
+     *    （`mock-device` 早就踩过并写了这一手，见 `MinaMockDevice` 的"原样交棒"注释；
+     *      脚本化测试替身漏了它，于是 CI 上表现为偶发超时：见 docs/P2-验收清单.md §9.5.2。）
+     *
+     * 默认空实现：只有"会囤积跨报文字节"的解码器需要覆盖它。
+     */
+    fun drainPending(): ByteArray = EMPTY_BYTES
+
+    companion object {
+        private val EMPTY_BYTES = ByteArray(0)
+    }
 }
 
 /** wire 上实际使用的 framing。 */
@@ -151,6 +173,17 @@ class EomFramingDecoder(
         buffer.write(rest)
         scanFrom = 0
         return message
+    }
+
+    /**
+     * 交出缓冲区里"还没见到分隔符"的字节（可能就是紧随 hello 之后的第一条报文）。
+     * ⚠️ 必须连同 `scanFrom` 一起复位，否则下次扫描会从错误位置开始。
+     */
+    override fun drainPending(): ByteArray {
+        val rest = buffer.toByteArray()
+        buffer.reset()
+        scanFrom = 0
+        return rest
     }
 
     private fun indexOfDelimiter(data: ByteArray, from: Int): Int {

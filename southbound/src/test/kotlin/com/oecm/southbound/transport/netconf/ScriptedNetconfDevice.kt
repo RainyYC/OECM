@@ -53,6 +53,14 @@ internal class ScriptedNetconfDevice(
      *    默认 `null` = 不等待。生产/普通用例不受影响。
      */
     private val helloHandlingGate: CountDownLatch? = null,
+    /**
+     * **测试专用的故障注入**：设备线程在**开始读之前**会在这里等。
+     *
+     * 用途：确定性地构造"对端**连发**"——把 hello 与紧随其后的第一条报文在门开之前
+     * 全部写进管道，于是设备的一次 read **必然**同时拿到两段（不靠运气）。
+     * 这正是"切 framing 必须交棒"那条回归用例需要的前提。
+     */
+    private val beforeFirstReadGate: CountDownLatch? = null,
 ) : AutoCloseable {
 
     internal data class ReceivedRpc(
@@ -124,14 +132,17 @@ internal class ScriptedNetconfDevice(
         writeRaw(EomFraming.encode(helloXml()))
         val buf = ByteArray(8192)
         try {
+            beforeFirstReadGate?.await()
             while (!closed.get()) {
                 val n = clientToDeviceIn.read(buf)
                 if (n < 0) break
                 if (n == 0) continue
-                val decoder = decoderRef.get()
-                decoder.feed(buf, 0, n)
+                decoderRef.get().feed(buf, 0, n)
+                // ⚠️ 每次 poll 都**重新取**解码器：handle() 处理完 hello 会换解码器，
+                //    而"换"的时候必须把旧解码器手里的剩余字节交棒过来（见 handle）。
+                //    这里若把 decoder 缓存在局部变量里，交棒过来的字节就取不出来了。
                 while (true) {
-                    val msg = decoder.pollMessageBytes() ?: break
+                    val msg = decoderRef.get().pollMessageBytes() ?: break
                     handle(msg.toString(Charsets.UTF_8))
                 }
             }
@@ -171,7 +182,19 @@ internal class ScriptedNetconfDevice(
                 val framing = NetconfFraming.negotiate(clientAdvertises11, capabilities)
                 receivedHellos.add(trimmed)
                 negotiatedFraming = framing
-                decoderRef.set(framing.newDecoder())
+                val old = decoderRef.get()
+                val fresh = framing.newDecoder()
+                decoderRef.set(fresh)
+                // ★★ 交棒：旧解码器里可能**已经**存着"紧接着 hello 的第一条报文"的字节。
+                //    典型场景：客户端 `open()` 一返回就发第一条 RPC，两次写几乎同时到达，
+                //    设备的一次 read 就把 hello + 那条 RPC 一起读了进来 —— 这是**合法**的连发。
+                //    不交棒 ⇒ 那条 RPC 永久丢失 ⇒ 客户端干等到超时（**加多大超时都没用**）。
+                //    ⚠️ 这正是 CI 上两次偶发失败的根因（message-id 永远是 1、设备线程还活着、
+                //       30 秒预算也照样超时 —— 因为字节被丢了，不是慢）。
+                val leftover = old.drainPending()
+                if (leftover.isNotEmpty()) {
+                    fresh.feed(leftover, 0, leftover.size)
+                }
                 deviceEncoder.set { xml ->
                     when (framing) {
                         NetconfFraming.CHUNKED -> Rfc6242Framing.encodeMessage(xml)
