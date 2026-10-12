@@ -272,42 +272,87 @@ window.__ModuleLoader__.load({
 		  const order = Object.keys(counts).sort();
 
 		  /**
-		   * 标题行的状态点：**按后端报的计数取色**（不是"有没有 FAIL"）。
+		   * 标题行的状态标记：**按后端报的计数走一条优先级阶梯**（判据是"后端到底报了什么"）。
 		   *
-		   * ⚠️ 这里曾经写错过一版（t41）：写成"没有 FAIL 就一律中性灰"，
-		   *    结果 `PASS=276 SKIPPED_ROLE=8` 的项与 `OBSERVED=284` 的项**长得一模一样** ——
-		   *    那不是"不替后端下结论"，而是**把后端报出来的 276 条 PASS 抹掉了**（用户当场发现）。
-		   *    ⇒ 判据只能是"**后端到底报了什么**"：
-		   *      · `FAIL > 0`             ⇒ error（红）—— **优先级最高**（既 PASS 又 FAIL 的项是红的）
-		   *      · 无 FAIL 且 `PASS > 0`  ⇒ **done**（绿）—— 后端确实报了通过结论，就该显示为通过
-		   *         ⚠️⚠️ 原语 `StateDot` 的词表是 `done | warning | ongoing | error | idle`，
-		   *        **没有 `success`**（`success` 是 `Tag` 的 tone 词表，两者不是一套）。
-		   *        第一版写的就是 `success` ⇒ CSS 里没有那条规则 ⇒ 点退回继承色（灰），
-		   *        而 `data-state` 属性看上去"对"，只看属性会以为通过了 —— 必须**量实际颜色**。
-		   *      · 无 FAIL 且 `PASS == 0` ⇒ idle（中性灰）—— ★ 这一条是对的、要保留：
-		   *        一项可能**只有 OBSERVED/SKIPPED/DATA_MISSING 而没有任何 PASS**
-		   *        （real-field 的检查项 11：`OBSERVED=284`），那种项给绿才是替后端下结论（纪律③）。
-		   *    ⇒ 守门用例就是检查项 11：它**必须仍然是灰的**。
+		   * 这条规则被写错过两次，两次都是"**推宽了**"，记在这里免得再来第三次：
+		   *   · t41：写成"没有 FAIL 就一律中性灰" ⇒ `PASS=276` 的项与 `OBSERVED=284` 的项
+		   *     **长得一模一样** —— 那不是"不替后端下结论"，而是**把后端报出来的 PASS 抹掉了**。
+		   *   · t42：改成"有 PASS 给绿、其余灰" ⇒ 又把 `DATA_MISSING`（**没检查完整**）
+		   *     与 `SKIPPED`（**按设计不适用**）**混成同一个视觉信号**，
+		   *     "一眼扫出哪项要看"的作用被抹掉（用户实测反馈）。
+		   * ⇒ 判据始终是"**后端报了什么**"，且**不同的事实要给不同的信号**。于是有阶梯：
+		   *
+		   *   1. `FAIL > 0`         ⇒ `error`（红）—— **最高优先级**（既 PASS 又 FAIL 的项是红的）
+		   *   2. `DATA_MISSING > 0` ⇒ `warning`（橙）—— ★ **在 PASS 之上**：
+		   *      "9 条通过 + 1 条没读到"与"10 条都通过"是**不同的事实**，前者**不可当全绿**
+		   *      （`DATA_MISSING` 的后端语义就是"取数缺叶（本次没读到，**不等于没有问题**）"）
+		   *   3. `PASS > 0`         ⇒ `done`（绿）—— 确实报了通过结论（且无 FAIL、无缺叶）
+		   *   4. `OBSERVED > 0`     ⇒ 信息色（蓝）—— 只有观测值、**没有结论**
+		   *      （`OBSERVED` 的后端语义："观测值 · **不是结论**（既不代表通过，也不代表故障）"）
+		   *   5. 其余（只有 `SKIPPED_*`）⇒ `idle`（灰）—— 全是不适用，**这才是"没什么可说"**
+		   *
+		   * ⚠️ **绝不在没有 PASS 时给绿**（纪律③：UI 不替后端判定）——
+		   *    守门用例是 real-field 的**检查项 11**（`OBSERVED=284`、无 PASS）：它**不许变绿**。
+		   *    ⚠️ 但"不给绿"≠"一律灰"：给 `DATA_MISSING`/`OBSERVED` 各自**可区分**的颜色，
+		   *    恰恰是**如实呈现**后端已经写下的语义；给它们同一个灰才是失真。
+		   *
+		   * ⚠️⚠️ 原语 `StateDot` 的词表是 `done | warning | ongoing | error | idle`，**没有 info/蓝**：
+		   *    · `success` 是 **`Tag` 的 tone 词表**，不是 StateDot 的 —— 写它 CSS 里没有对应规则，
+		   *      点会**静默退回继承色（灰）**，而 `data-state` 属性看上去还是对的（t42 踩过，必须**量颜色**）。
+		   *    · `ongoing` 实测**不是**可区分的蓝：它渲染成一个**旋转的转圈 SVG**，颜色是
+		   *      `--dsw-alias-label-tertiary`（灰）—— 而且语义是"进行中"，用来表示"观测值"是错的。
+		   *    ⇒ 情形 4 改用**原语的 info 图标** `IconInfoOutlineRegular`，颜色用**主题语义 token**
+		   *      `--dsw-alias-state-business-primary` —— ⚠️ 这正是原语 `Tag[data-tone='info']`
+		   *      自己用的那个 token（见 `Tag.module.css`），所以"点"与结论行上 `OBSERVED` 标签**同源**；
+		   *      **没有硬写任何 hex**。（已回报：`StateDot` 缺 info 这一档。）
 		   */
 		  const failCount = counts.FAIL ?? 0;
+		  const missingCount = counts.DATA_MISSING ?? 0;
 		  const passCount = counts.PASS ?? 0;
-		  // ⚠️ 取值必须是 **StateDot 的词表**（done/error/idle）—— 写 `success` 会静默退回继承色（灰）。
-		  const dotState = failCount > 0 ? "error" : passCount > 0 ? "done" : "idle";
+		  const observedCount = counts.OBSERVED ?? 0;
+		  const skippedCount = (counts.SKIPPED_ROLE ?? 0) + (counts.SKIPPED_IDLE_CROSS ?? 0);
+
+		  // 阶梯（顺序就是优先级，别随手调）：FAIL > DATA_MISSING > PASS > OBSERVED > 其余
+		  const marker =
+		    failCount > 0
+		      ? { kind: "state", state: "error" }
+		      : missingCount > 0
+		        ? { kind: "state", state: "warning" }
+		        : passCount > 0
+		          ? { kind: "state", state: "done" }
+		          : observedCount > 0
+		            ? { kind: "info" }
+		            : { kind: "state", state: "idle" };
+		  // 给 DOM 断言用的名字（info 不是 StateDot 的 state，所以单独一个取值）
+		  const dotState = marker.kind === "info" ? "info" : marker.state;
 
 		  /**
-		   * ⚠️ 色彩不该是**唯一**的信息载体（色盲可达性）：给点一句文字说明，
+		   * ⚠️ 色彩不该是**唯一**的信息载体（色盲可达性）：给标记一句文字说明，
 		   *    同时放 `role="img"` + `aria-label`（读屏）与 `title`（悬停）。
 		   *    说明文字**只说后端报了什么**，不追加前端判断。
+		   *    ⚠️ 五种情形**必须各说各的** —— 上一版把"有叶子没读到/只有观测/全是不适用"
+		   *    三种**不同的事实**共用一句话，那本身就是失真。
 		   *    ⚠️ `StateDot` 的 props 是白名单、**不透传** `title`/`aria-label`，所以包一层。
 		   */
 		  const dotLabel =
 		    dotState === "error"
 		      ? "存在 FAIL 结论（" + String(failCount) + " 条）"
-		      : dotState === "done"
-		        ? "有 PASS 结论（" + String(passCount) + " 条）"
-		        : "无 PASS 也无 FAIL：只有观测值或跳过（OBSERVED=" + String(counts.OBSERVED ?? 0) +
-		          " · SKIPPED=" + String((counts.SKIPPED_ROLE ?? 0) + (counts.SKIPPED_IDLE_CROSS ?? 0)) +
-		          " · DATA_MISSING=" + String(counts.DATA_MISSING ?? 0) + "）";
+		      : dotState === "warning"
+		        ? "有 " + String(missingCount) + " 个叶子没读到 —— 这一项没被完整检查"
+		        : dotState === "done"
+		          ? "有 PASS 结论（" + String(passCount) + " 条）"
+		          : dotState === "info"
+		            ? "只有观测值、没有结论（OBSERVED=" + String(observedCount) +
+		              " · 跳过 " + String(skippedCount) + " 条）"
+		            : "全部不适用（跳过 " + String(skippedCount) + " 条）—— 没有结论可看";
+
+		  // ⚠️ 子节点必须写在 `props.children` 里：`jsx(type, props, key)` 的**第三个参数是 key**，
+		  //    不是 children。t42 第一版就是把它当 children 传了 ⇒ 外层 span 渲染出来了、
+		  //    属性与 aria 都在，**但点本身根本没画出来**（而且 DOM 断言只看属性时会"通过"）。
+		  const markerChild =
+		    marker.kind === "info"
+		      ? jsx(primitives.IconInfoOutlineRegular, { key: "i", "aria-hidden": "true" })
+		      : jsx(primitives.StateDot, { key: "d", state: marker.state, "aria-hidden": "true" });
 
 		  const icon = jsxs("span", {
 		    key: "dot",
@@ -316,11 +361,12 @@ window.__ModuleLoader__.load({
 		    role: "img",
 		    "aria-label": dotLabel,
 		    title: dotLabel,
-		    style: { display: "inline-flex", alignItems: "center" },
-		    // ⚠️⚠️ 子节点必须写在 `props.children` 里：`jsx(type, props, key)` 的**第三个参数是 key**，
-		    //    不是 children。第一版就是把它当 children 传了 ⇒ 外层 span 渲染出来了、
-		    //    属性与 aria 都在，**但点本身根本没画出来**（而且 DOM 断言只看属性时会"通过"）。
-		    children: jsx(primitives.StateDot, { key: "d", state: dotState, "aria-hidden": "true" }),
+		    style:
+		      marker.kind === "info"
+		        // 主题的**语义 token**（与原语 Tag 的 info tone 同一个），不是自造 hex
+		        ? { display: "inline-flex", alignItems: "center", color: "var(--dsw-alias-state-business-primary)" }
+		        : { display: "inline-flex", alignItems: "center" },
+		    children: markerChild,
 		  });
 
 		  // 标题行（折叠/展开**都**显示 —— keepContentWhenOpen 的效果，见原语实现）
