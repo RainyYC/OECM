@@ -1,0 +1,223 @@
+# t58 面板补 PENDING_CONVERGENCE / DISABLED：证据（原始输出，逐字抄）
+
+环境（**全是我自己的端口**；Lead 的 3000/3001/3921/8300 没动）：
+
+| 件 | 端口 | 备注 |
+|---|---|---|
+| OECM 只读 HTTP 面 | **3922** | `serve --check=MOCK1 --mock`（进程内 sample 假设备），令牌文件 `.probe-t58/api-auth.tsv`（0600，自动生成） |
+| 报告 stub（把夹具报告按 OECM 接口形状吐出来） | **3923** | `.probe-t58/stub-report-server.mjs`（只答 `/api/inspection-report`） |
+| 封闭 DSH（我自己的 DSH_HOME） | **3099** | `tools/dsh-assemble.sh .probe-t58/dsh-home`（profile `oecm`，站点层 apiBase=`http://127.0.0.1:3923`） |
+
+启动命令（逐字）：
+
+```bash
+# ① OECM（sample 场景 + 只读面）
+OECM_DEVICE_MOCK1_USERNAME=mockuser OECM_DEVICE_MOCK1_PASSWORD=mockpass \
+  ./gradlew --offline :app:run --args="--config=$PWD/.probe-t58/app.properties serve --check=MOCK1 --mock --wait-millis=600000"
+# ② 报告 stub
+node .probe-t58/stub-report-server.mjs $PWD/.probe-t58/report-injected.json 3923 &
+# ③ 封闭 DSH
+OECM_API_BASE=http://127.0.0.1:3923 OECM_API_TOKEN_FILE=$PWD/.probe-t58/api-auth.tsv \
+  tools/dsh-assemble.sh $PWD/.probe-t58/dsh-home
+DSH_HOME=$PWD/.probe-t58/dsh-home node <0.2.0-rc.2>/lib/bin.js --profile oecm --port 3099 --no-open
+#   ⇒ dsh web: http://127.0.0.1:3099/?token=…
+```
+
+链路自检（**宿主半边真的取到了报告**）：
+
+```
+$ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:3099/oecm/inspection-report
+200
+$ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:3923/api/inspection-report
+200
+```
+
+---
+
+## ① ⚠️ 先说一条**发现**：这两个状态**没有任何生产路径产出**
+
+```bash
+$ grep -rn "CheckStatus.PENDING_CONVERGENCE\|CheckStatus.DISABLED" --include=*.kt \
+    app/src/main southbound-model/src/main engine/src plugin-checkitem/src host/src southbound/src
+app/src/main/kotlin/com/oecm/app/CheckRun.kt:525:        CheckStatus.PENDING_CONVERGENCE ->
+app/src/main/kotlin/com/oecm/app/CheckRun.kt:531:        CheckStatus.DISABLED -> "该检查项被配置关闭（本状态出现在结果里的情况应当没有）。"
+```
+
+⇒ 生产代码里它们**只出现在"读法"（`explainStatus`）里，没有任何产出点**；
+`DISABLED` 的 KDoc 自己就写着「本状态出现在结果里的情况应当没有」。
+⇒ 这也解释了为什么此前"漏登记"只是**外观问题**：没有任何真实报告会让它们出现。
+
+⇒ 因此本次"实机量色"用一份**含这两个状态的报告**喂给面板（面板是**渲染器**：
+它渲染后端给的状态名）。为了不假装它是真报告，注入的两行 detail 里都写了
+"t58 面板夹具注入"，逐字如下。
+
+## ② 报告与夹具注入
+
+真实报告（sample 场景，95 条结论）：
+
+```
+counts: {'checksWithResults': 8, 'results': 95, 'fail': 5, 'notRun': 4}
+项 10「哨兵/MON 灭灯」: {'PASS': 3, 'FAIL': 1, 'DATA_MISSING': 1, 'SKIPPED_ROLE': 11}
+```
+
+夹具（真报告副本 + 两行注入；原件 `.probe-t58/report-real.json`，夹具 `.probe-t58/report-injected.json`）：
+
+```
+注入完成： {'checksWithResults': 9, 'results': 97, 'fail': 5, 'notRun': 4}
+项 10 状态： ['PENDING_CONVERGENCE', 'PASS', 'FAIL', 'PASS', 'PASS', 'DATA_MISSING']
+
+PENDING_CONVERGENCE: {"subject": "PORT-1-11-ST1", "status": "PENDING_CONVERGENCE",
+  "detail": "t58 面板夹具注入（后端当前没有任何生产路径产出该状态）：交叉作业后的收敛过渡期（OXC_EXIST），非异常（§4.7）"}
+DISABLED: 新项 checkId="9"（§14 的写路径项默认关闭） {"subject": "MOCK1", "status": "DISABLED",
+  "detail": "t58 面板夹具注入：该检查项被配置关闭（§14 的 checks 8/9 默认关闭）"}
+```
+
+⇒ 面板会同时出现 **PASS（绿，真报告里的行）** 与这两个新状态 ⇒ 一屏之内可比色。
+
+## ③ N2 的"跑前 / 跑后"（证明它从"让你补"变成"让你删待办"）
+
+⚠️ 前置事实：`tools/` 下的 JS **不是 Gradle 的输入** ⇒ 只改 JS 后 `:app:test`
+会是 `UP-TO-DATE` 并给出**过期**的 PASS；必须 `--rerun-tasks`（已实测：899ms 的假绿）。
+
+**(a) 补之前**（两条待办在账本里豁免它们）：
+
+```
+StatusConsumerNetTest > ★★ 面板 STATUS_STYLE 覆盖每个状态（覆盖不了的**逐条登记理由**，条目数钉死） PASSED
+6 tests completed / BUILD SUCCESSFUL
+```
+
+**(b) 只补了 JS 之后**（网按设计红，**指示**去删待办）：
+
+```
+StatusConsumerNetTest > ★★ 面板 STATUS_STYLE 覆盖每个状态… FAILED
+  org.opentest4j.AssertionFailedError: 清单里的 PENDING_CONVERGENCE 已经被面板覆盖了
+    ⇒ 请把它从待办清单删掉：面板未登记（会显示「未登记的状态」，不猜好坏）；已报 Lead 待补
+    ==> expected: <true> but was: <false>
+6 tests completed, 1 failed / BUILD FAILED
+```
+
+**(c) 账本归零之后**（`excused` → 空表、钉死常量 2 → 0）：
+
+```
+StatusConsumerNetTest > ★★ 面板 STATUS_STYLE 覆盖每个状态… PASSED
+（6 例全 PASSED）/ BUILD SUCCESSFUL in 48s
+```
+
+## ④ ★★ 网**仍然有牙**（"清单归零 ≠ 网变弱"）
+
+**(i) 反向对照：把已覆盖的一个状态名从面板里去掉**（临时把 `OBSERVED:` 改成 `OBSERVED_TYPO:`）：
+
+```
+StatusConsumerNetTest > ★★ 面板 STATUS_STYLE 覆盖每个状态… FAILED
+  org.opentest4j.AssertionFailedError: 新增状态必须同时补面板 STATUS_STYLE
+    （面板不在本笔写范围 ⇒ 请报 Lead）：[OBSERVED] ==> expected: <true> but was: <false>
+6 tests completed, 1 failed / BUILD FAILED
+```
+
+**(ii) 账本对照：往 `excused` 里临时塞一条"其实已经覆盖了"的**（`OBSERVED`，并把钉死值临时改 1）：
+
+```
+StatusConsumerNetTest > ★★ 面板 STATUS_STYLE 覆盖每个状态… FAILED
+  org.opentest4j.AssertionFailedError: 清单里的 OBSERVED 已经被面板覆盖了 ⇒ 请把它从待办清单删掉：
+    临时探针：这个其实已经被面板覆盖了，本条必须报出来 ==> expected: <true> but was: <false>
+6 tests completed, 1 failed / BUILD FAILED
+```
+
+⇒ 两处临时改动均已 `git checkout --` 还原，工作区干净；那条
+`assertTrue(name in missing, "…请把它从待办清单删掉")` **一个字没动**。
+
+## ⑤ `bundle.mjs`（`--check` 必须过）
+
+```
+$ node scripts/bundle.mjs
+✓ 已生成 lib/client.js（id=oecm-dsh-spike，776 行）
+✓ 渲染文本检查：扫描 530 个字符串字面量，没有 markdown 记号
+$ node scripts/bundle.mjs --check
+✓ lib/client.js 可由 src/client.js 逐字复现（34298 字节）
+✓ 渲染文本检查：扫描 530 个字符串字面量，没有 markdown 记号
+```
+
+## ⑥ ★★ 实机量色：**本会话起不了浏览器（如实记录，未完成这一条）**
+
+`agent-browser` 在本会话**任何**启动方式都失败，Chrome 一律 `SIGTRAP`（exit 133，
+"追踪或断点陷阱"）。逐字实测：
+
+```
+$ agent-browser --session t58 open "http://127.0.0.1:3099/?token=…"
+✗ Auto-launch failed: Chrome exited early (exit code: unknown) without writing DevToolsActivePort
+  Hint: try passing --args "--no-sandbox" if Chrome crashes silently in your environment
+
+$ <chrome-147>/chrome --headless --no-sandbox --disable-dev-shm-usage … --dump-dom about:blank
+timeout: 被监视的命令已核心转储        （exit=133 = 128+5 SIGTRAP）
+# 也试过：--headless=old、--single-process、--no-zygote、--disable-gpu、
+#         系统 chrome 146（/usr/bin/google-chrome）、隔离 HOME/XDG_RUNTIME_DIR/TMPDIR
+#         ⇒ 全部同一结果；资源不是原因（可用内存 2.1G、/dev/shm 6.8G、ulimit 无限制）
+```
+
+⇒ **截图与 computed color 这两条我这轮交不出来**（不是"没做"，是**起不来**）。
+
+### 待执行：把这段贴进面板页即可拿到全部量色与 legend 证据
+
+```js
+(() => {
+  const cs = (el) => { const s = getComputedStyle(el); return { tone: el.getAttribute("data-tone"), 色: s.color, 背景: s.backgroundColor, 文本: el.textContent.trim() }; };
+  // 展开"哨兵/MON 灭灯"(项 10) 与我注入的那一项(项 9)
+  ["10", "9"].forEach((id) => {
+    const card = document.querySelector('[data-oecm-spike="check"][data-check-id="' + id + '"]');
+    const row = card && card.querySelector('[role="button"]');
+    if (row && card.getAttribute("data-expanded") !== "true") row.click();
+  });
+  const legendTags = Array.from(document.querySelectorAll('[data-oecm-spike="legend"] [data-tone]'));
+  const rows = Array.from(document.querySelectorAll('[data-oecm-spike="result"]'));
+  const colorOfStatus = (st) => rows.filter((r) => r.getAttribute("data-status") === st)
+      .map((r) => { const t = r.querySelector("[data-tone]"); return t ? cs(t) : null; });
+  return JSON.stringify({
+    legend: legendTags.map(cs),
+    新状态的行: { PENDING_CONVERGENCE: colorOfStatus("PENDING_CONVERGENCE"), DISABLED: colorOfStatus("DISABLED") },
+    PASS_对照: colorOfStatus("PASS").slice(0, 2),
+    是否仍出现未登记兜底文案: document.body.innerText.includes("未登记的状态"),
+    检查项标题计数: Array.from(document.querySelectorAll('[data-oecm-spike="check-counts"]')).map((e) => e.textContent.trim()),
+  }, null, 1);
+})()
+```
+
+**期望（与 t48/t54 用同一个 tone 量过的值对齐）**：
+
+| 状态 | tone | 期望 computed color | 出处（同 tone 已有实测） |
+|---|---|---|---|
+| `PENDING_CONVERGENCE` | `info` | `rgb(65, 118, 230)` | t48/t54：`Tag[tone=info]`（`OBSERVED`）实测 |
+| `DISABLED` | `neutral` | `rgb(97, 102, 107)` | t54：`Tag[tone=neutral]`（`SKIPPED_*`）实测 |
+| `PASS`（对照） | `success` | `rgb(34, 197, 94)` | t48/t54 实测 |
+
+⇒ 三者**两两可区分**；两个新状态都**不是绿**（纪律①）。
+⚠️ 但"**期望**"不等于"**量到**"：t42 的教训正是"tone 写错 ⇒ 静默退回继承色（灰）"，
+   所以这一条**必须真的跑一遍**才算数 —— 这是本笔唯一未闭合的验收项。
+
+### 退一步的**静态**佐证（能查到的都查了，但它**不等于**量色）
+
+DSH 原语的色板（`@deepseek-ai/dsh-client-ui-primitives@0.2.0-rc.2` 的 `lib/Tag.module.css`）：
+
+```
+.tag[data-tone='success'] { color: var(--dsw-alias-state-success-primary); }   ← PASS 用的
+.tag[data-tone='info']    { color: var(--dsw-alias-state-business-primary); }  ← 本次 PENDING_CONVERGENCE 用的
+.tag[data-tone='neutral'] { color: var(--dsw-alias-label-secondary); }         ← 本次 DISABLED 用的
+.tag[data-tone='danger']  { color: var(--dsw-alias-state-error-primary); }     ← FAIL 用的
+```
+
+⇒ 三件事**静态可证**：① `info` / `neutral` **都是真实存在的 tone**（有对应 CSS 规则 ⇒
+不会像 t42 那次"tone 词表写错 ⇒ 静默退回继承色"）；② 三者取的是**三个不同的主题 token**
+（不是同一个色）；③ 两个新状态**都不是 `success`**（纪律① 在**声明层**就没有破）。
+token 的具体数值沿用 t48/t54 的**实测**（`state-business-primary`=rgb(65,118,230)、
+`label-secondary`=rgb(97,102,107)、`state-success-primary`=rgb(34,197,94)）。
+
+⚠️ 但静态只能证到"tone 存在且取值不同"，**证不到"这一行真的渲染成那个颜色"**——
+后者必须 computed style。故本条**仍记为未闭合**。
+
+### 端口仍在、实例仍活（接手者可直接接着跑）
+
+```
+$ ss -ltnp | grep -E ":3099|:3922|:3923"
+LISTEN 127.0.0.1:3099   （DSH，我自己的）
+LISTEN 127.0.0.1:3922   （OECM sample+mock）
+LISTEN 127.0.0.1:3923   （报告 stub ← 夹具报告）
+```
