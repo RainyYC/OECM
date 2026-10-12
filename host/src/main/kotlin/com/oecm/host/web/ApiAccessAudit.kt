@@ -129,6 +129,38 @@ class ApiAccessAudit(
         ),
     )
 
+    /**
+     * 记一次**兜底失败**（t67）：在"已经应答 500"或"连响应都发不出去"的路径上补记。
+     *
+     * ⚠️ 为什么不复用 [recordRejected]：那个是**鉴权拒绝**（status 恒 401、result=rejected）——
+     *    把 500 记成 rejected 会让"这次失败是调用方的问题还是我们的问题"无从区分（见 [resultOf] 的注释）。
+     * ⚠️ [caller] **可为 null**：失败可能发生在鉴权**之前** ⇒ 主体记为 `System("web-api")`
+     *    （"本组件观察到了这次失败"，与 [recordRejected] 同一口径），"对方是谁"如实记为未鉴权，
+     *    **不编一个用户**（[Subject] 没有任何一档是"匿名"）。
+     * ⚠️ detail 里的 `fallback=true` 把这条与正常路径记下的同状态记录**区分开**
+     *    （运维据此知道"这次是兜底路径补记的，现场在日志里"）。
+     */
+    fun recordFailure(
+        caller: AuthenticatedCaller?,
+        method: String,
+        path: String,
+        status: Int,
+        durationMillis: Long,
+    ): AuditRecord = log.append(
+        AuditRecord(
+            at = Instant.now(clock),
+            actor = caller?.let { Actor(Subject.User(it.userId)) } ?: Actor(Subject.System(SUBJECT_JOB)),
+            action = actionOf(method),
+            result = resultOf(status),
+            detail = baseDetail(method, path, status, durationMillis) + buildMap {
+                put("via", VIA_HTTP)
+                put("caller", if (caller == null) "unauthenticated" else "authenticated")
+                caller?.let { put("source", it.source.wire) }
+                put("fallback", "true")
+            },
+        ),
+    )
+
     private fun baseDetail(method: String, path: String, status: Int, durationMillis: Long): Map<String, String> =
         mapOf(
             "method" to method.uppercase(),
