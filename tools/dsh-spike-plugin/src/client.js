@@ -79,6 +79,12 @@ const STATUS_STYLE = {
   //      范围内的对象，范围由配置口径给出）。混在一起的后果是 t52 那笔的意义
   //      （按角色筛选不再捞到空口）在界面上又糊回去。
   SKIPPED_UNUSED: { tone: "neutral", suffix: "范围跳过（本项的范围不覆盖这个对象，故不评估它；不是「不适用」——该不该被使用是规划问题，本项判不了）" },
+  // ★ 灰档（阶梯第 5 档）的成员不只"跳过"族（t60）：
+  //   `DISABLED` 的后端语义是"该检查项被配置关闭"，
+  //   `PENDING_CONVERGENCE` 是"交叉作业后的收敛过渡期（非异常）"——
+  //   两者**都不是"不适用"**，给它们各自的说法，别再让它们落到"未登记"。
+  PENDING_CONVERGENCE: { tone: "neutral", suffix: "收敛过渡期（交叉作业后的过渡态，非异常；也不是「不适用」）" },
+  DISABLED: { tone: "neutral", suffix: "该检查项被配置关闭（§14 的 checks 8/9 默认关闭）—— 不是「不适用」，也不是「跳过」" },
 };
 
 const UNKNOWN_STYLE = { tone: "outline", suffix: "未登记的状态（后端出现了本面板未登记的名字 —— 如实显示，不猜好坏）" };
@@ -293,7 +299,11 @@ function CheckItem(props) {
    *   3. `PASS > 0`         ⇒ `done`（绿）—— 确实报了通过结论（且无 FAIL、无缺叶）
    *   4. `OBSERVED > 0`     ⇒ 信息色（蓝）—— 只有观测值、**没有结论**
    *      （`OBSERVED` 的后端语义："观测值 · **不是结论**（既不代表通过，也不代表故障）"）
-   *   5. 其余（只有 `SKIPPED_*`）⇒ `idle`（灰）—— 全是不适用，**这才是"没什么可说"**
+   *   5. 其余 ⇒ `idle`（灰）—— **这一档里有 5 个语义不同的成员**（t60 逐个点名，别再写死一句话）：
+   *      `SKIPPED_ROLE`（按角色跳过；后端原话含"不适用"）、`SKIPPED_IDLE_CROSS`（交叉活跃时跳过判据）、
+   *      `SKIPPED_UNUSED`（范围跳过：**不是**"不适用"）、`DISABLED`（该检查项**被配置关闭**：
+   *      **既不是"不适用"也不是"跳过"**，F4 实测）、`PENDING_CONVERGENCE`（收敛过渡期：非异常）。
+   *      ⇒ 文案按**实际出现的状态**组句（见 `dotLabel`）；后端报了、本面板没登记的名字**原样显示**。
    *
    * ⚠️ **绝不在没有 PASS 时给绿**（纪律③：UI 不替后端判定）——
    *    守门用例是 real-field 的**检查项 11**（`OBSERVED=284`、无 PASS）：它**不许变绿**。
@@ -319,6 +329,32 @@ function CheckItem(props) {
   const skippedRoleCount = (counts.SKIPPED_ROLE ?? 0) + (counts.SKIPPED_IDLE_CROSS ?? 0);
   const skippedUnusedCount = counts.SKIPPED_UNUSED ?? 0;
   const skippedCount = skippedRoleCount + skippedUnusedCount;
+  // ★★ 灰档（阶梯第 5 档"其余"）的成员**逐个点名**（t60 治的根因：文案不能"按档位写死"）：
+  //    · SKIPPED_ROLE        按角色跳过（后端原话就含"不适用"）⇒ 唯一能说"不适用"的成员
+  //    · SKIPPED_IDLE_CROSS  交叉活跃时跳过"无光"判据（t48/t54 的句子保留原样）
+  //    · SKIPPED_UNUSED      范围跳过（R15：**不是**"不适用"）
+  //    · DISABLED            该检查项**被配置关闭**（F4：说"全部不适用"是失真）
+  //    · PENDING_CONVERGENCE 交叉作业后的收敛过渡期（非异常）
+  //    ⇒ 句子按**实际出现的状态**组：灰档将来再加成员也会被点名；
+  //      连"后端报了、本面板没登记"的名字也**原样显示**（绝不吞掉、绝不替它下结论）。
+  const disabledCount = counts.DISABLED ?? 0;
+  const pendingConvergenceCount = counts.PENDING_CONVERGENCE ?? 0;
+  const grayNamed = ["SKIPPED_ROLE", "SKIPPED_IDLE_CROSS", "SKIPPED_UNUSED", "DISABLED", "PENDING_CONVERGENCE"];
+  const grayUnnamed = Object.keys(counts)
+    .filter((k) => grayNamed.indexOf(k) < 0 && ["FAIL", "DATA_MISSING", "PASS", "OBSERVED"].indexOf(k) < 0)
+    .sort();
+  // 灰档里"跳过族"之外成员的句子片段（t48/t54 验过的那两句保持原样，这里只**追加**）
+  const grayExtraParts = [];
+  if (disabledCount > 0) {
+    grayExtraParts.push("配置关闭 " + String(disabledCount) + " 条（DISABLED —— 不是「不适用」，也不是「跳过」）");
+  }
+  if (pendingConvergenceCount > 0) {
+    grayExtraParts.push("收敛过渡期 " + String(pendingConvergenceCount) + " 条（PENDING_CONVERGENCE —— 非异常）");
+  }
+  grayUnnamed.forEach((k) => {
+    grayExtraParts.push(k + " " + String(counts[k]) + " 条（后端报出的状态名，本面板未登记）");
+  });
+  const grayExtra = grayExtraParts.length > 0 ? " · " + grayExtraParts.join(" · ") : "";
 
   // 阶梯（顺序就是优先级，别随手调）：FAIL > DATA_MISSING > PASS > OBSERVED > 其余
   const marker =
@@ -353,16 +389,25 @@ function CheckItem(props) {
             ? "只有观测值、没有结论（OBSERVED=" + String(observedCount) +
               " · 跳过 " + String(skippedCount) + " 条" +
               // 有范围跳过时**点明数量**：否则运维会把"跳过"一律读成"不适用"
-              (skippedUnusedCount > 0 ? "，其中范围跳过 " + String(skippedUnusedCount) + " 条" : "") + "）"
+              (skippedUnusedCount > 0 ? "，其中范围跳过 " + String(skippedUnusedCount) + " 条" : "") +
+              grayExtra + "）"
             // ⚠️ 只有"按角色跳过"时才能说"不适用"；一旦含范围跳过，那句话就**失真**
             //    （纪律②：未使用不天然意味着不适用）。
             //    ⚠️ 纯 `SKIPPED_ROLE` 的那句**一字不改** —— t48 的验收证据就是它。
+            // ★ t60：灰档里还可能有 `DISABLED` / `PENDING_CONVERGENCE` / 未登记的名字 ——
+            //   它们的语义**都不是"不适用"**，所以**逐个点名**（`grayExtra`），不并入那一句。
+            //   ⚠️ 上面那两句（t48/t54 验过的）**只在灰档只有跳过族时逐字生效**，本笔只追加。
             : skippedUnusedCount > 0
               ? skippedRoleCount > 0
                 ? "只有跳过、没有结论（按角色跳过 " + String(skippedRoleCount) +
-                  " 条 · 范围跳过 " + String(skippedUnusedCount) + " 条）"
-                : "本项的范围不覆盖这些对象：范围跳过 " + String(skippedUnusedCount) + " 条 —— 没有结论可看"
-              : "全部不适用（跳过 " + String(skippedCount) + " 条）—— 没有结论可看";
+                  " 条 · 范围跳过 " + String(skippedUnusedCount) + " 条" + grayExtra + "）"
+                : "本项的范围不覆盖这些对象：范围跳过 " + String(skippedUnusedCount) + " 条" + grayExtra +
+                  " —— 没有结论可看"
+              : grayExtraParts.length > 0
+                ? "没有结论可看：" + grayExtraParts.join(" · ") +
+                  (skippedRoleCount > 0 ? " · 按角色跳过 " + String(skippedRoleCount) + " 条" : "") +
+                  " —— 跳过与配置关闭都不是「通过」"
+                : "全部不适用（跳过 " + String(skippedCount) + " 条）—— 没有结论可看";
 
   /**
    * info 档的标记：**自绘一个与 `StateDot` 几何完全一致的小圆点**。
