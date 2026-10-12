@@ -53,6 +53,14 @@ internal class ScriptedNetconfDevice(
      *    默认 `null` = 不等待。生产/普通用例不受影响。
      */
     private val helloHandlingGate: CountDownLatch? = null,
+    /**
+     * **测试专用的故障注入**：设备线程在**开始读之前**会在这里等。
+     *
+     * 用途：确定性地构造"对端**连发**"——把 hello 与紧随其后的第一条报文在门开之前
+     * 全部写进管道，于是设备的一次 read **必然**同时拿到两段（不靠运气）。
+     * 这正是"切 framing 必须交棒"那条回归用例需要的前提。
+     */
+    private val beforeFirstReadGate: CountDownLatch? = null,
 ) : AutoCloseable {
 
     internal data class ReceivedRpc(
@@ -105,6 +113,9 @@ internal class ScriptedNetconfDevice(
     private val decoderRef = AtomicReference<MessageFramingDecoder>()
     private val deviceEncoder = AtomicReference<(String) -> ByteArray>()
     private val closed = AtomicBoolean(false)
+
+    /** 设备线程的异常（诊断用；见 runDevice 的 catch）。 */
+    private val deviceFailureRef = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
     private val thread: Thread
 
     init {
@@ -121,21 +132,44 @@ internal class ScriptedNetconfDevice(
         writeRaw(EomFraming.encode(helloXml()))
         val buf = ByteArray(8192)
         try {
+            beforeFirstReadGate?.await()
             while (!closed.get()) {
                 val n = clientToDeviceIn.read(buf)
                 if (n < 0) break
                 if (n == 0) continue
-                val decoder = decoderRef.get()
-                decoder.feed(buf, 0, n)
+                decoderRef.get().feed(buf, 0, n)
+                // ⚠️ 每次 poll 都**重新取**解码器：handle() 处理完 hello 会换解码器，
+                //    而"换"的时候必须把旧解码器手里的剩余字节交棒过来（见 handle）。
+                //    这里若把 decoder 缓存在局部变量里，交棒过来的字节就取不出来了。
                 while (true) {
-                    val msg = decoder.pollMessageBytes() ?: break
+                    val msg = decoderRef.get().pollMessageBytes() ?: break
                     handle(msg.toString(Charsets.UTF_8))
                 }
             }
-        } catch (_: Throwable) {
-            // 测试收尾时管道会断开，属正常。
+        } catch (t: Throwable) {
+            // ⚠️⚠️ 【这个 catch 原来把一切都吞掉了 —— 它是最坏的一种测试替身行为】
+            //    设备线程一旦因为**任何**异常退出，客户端就在那儿等到超时，
+            //    而失败信息只会说"等待 RPC 回复超时" ⇒ 读者根本不知道设备已经死了、
+            //    更不知道是怎么死的（t49 排查时正是卡在这一步：30 秒的停顿在整体只慢 30% 的运行里
+            //    无法用"被抢"解释，却拿不到任何现场）。
+            //    现在：① 记下异常；② 关掉管道，让等待方**立刻**看到一个明确的"设备断了"，
+            //    而不是干等满超时——症状从"不明超时"变成"设备线程失败：<原因>"。
+            if (!closed.get()) {
+                deviceFailureRef.compareAndSet(null, t)
+                runCatching { deviceToClientOut.close() }
+            }
+        } finally {
+            // 设备线程退出 ⇒ 管道这一侧不再有写者：主动关闭，等价于"设备断了这条会话"。
+            runCatching { deviceToClientOut.close() }
         }
     }
+
+    /** 设备线程是否因异常退出（null = 正常活着/正常收尾）。诊断用。 */
+    val deviceFailure: Throwable? get() = deviceFailureRef.get()
+
+    /** 设备线程若已因异常退出，返回一句可读的成因（否则返回空串）。 */
+    private fun deviceFailureHint(): String =
+        deviceFailure?.let { "\n  ⚠️ 设备线程已因异常退出：${it::class.simpleName}: ${it.message}" } ?: ""
 
     private fun handle(message: String) {
         val trimmed = message.trim()
@@ -148,7 +182,19 @@ internal class ScriptedNetconfDevice(
                 val framing = NetconfFraming.negotiate(clientAdvertises11, capabilities)
                 receivedHellos.add(trimmed)
                 negotiatedFraming = framing
-                decoderRef.set(framing.newDecoder())
+                val old = decoderRef.get()
+                val fresh = framing.newDecoder()
+                decoderRef.set(fresh)
+                // ★★ 交棒：旧解码器里可能**已经**存着"紧接着 hello 的第一条报文"的字节。
+                //    典型场景：客户端 `open()` 一返回就发第一条 RPC，两次写几乎同时到达，
+                //    设备的一次 read 就把 hello + 那条 RPC 一起读了进来 —— 这是**合法**的连发。
+                //    不交棒 ⇒ 那条 RPC 永久丢失 ⇒ 客户端干等到超时（**加多大超时都没用**）。
+                //    ⚠️ 这正是 CI 上两次偶发失败的根因（message-id 永远是 1、设备线程还活着、
+                //       30 秒预算也照样超时 —— 因为字节被丢了，不是慢）。
+                val leftover = old.drainPending()
+                if (leftover.isNotEmpty()) {
+                    fresh.feed(leftover, 0, leftover.size)
+                }
                 deviceEncoder.set { xml ->
                     when (framing) {
                         NetconfFraming.CHUNKED -> Rfc6242Framing.encodeMessage(xml)
@@ -186,12 +232,13 @@ internal class ScriptedNetconfDevice(
      * ⚠️ 超时**明确失败**（抛 AssertionError 并带上诊断），不返回 null、不静默：
      *    "等不到"本身就是测试要看的结论，把它变成 null 只会让后面的断言更难懂。
      */
-    fun awaitHelloNegotiated(timeoutMillis: Long = 5_000): NetconfFraming {
+    fun awaitHelloNegotiated(timeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS): NetconfFraming {
         if (!helloHandled.await(timeoutMillis, TimeUnit.MILLISECONDS)) {
             throw AssertionError(
                 "设备线程未在 ${timeoutMillis}ms 内处理完客户端 hello（negotiatedFraming=" +
                     "$negotiatedFraming, receivedHellos=${receivedHellos.size}）。" +
                     "这通常说明：客户端根本没发出 hello，或设备线程卡住了——" +
+                    deviceFailureHint() +
                     "**不要**改成 sleep/轮询，要查为什么这个事件没有发生。",
             )
         }
@@ -200,7 +247,7 @@ internal class ScriptedNetconfDevice(
     }
 
     /** 等设备线程收到至少 [count] 条 hello，返回快照。 */
-    fun awaitHellos(count: Int = 1, timeoutMillis: Long = 5_000): List<String> {
+    fun awaitHellos(count: Int = 1, timeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS): List<String> {
         awaitHelloNegotiated(timeoutMillis)
         val got = receivedHellos
         if (got.size < count) {
@@ -215,7 +262,7 @@ internal class ScriptedNetconfDevice(
      * @return true = 在期限内到达；false = 期限到了还没到（**由调用方决定这算不算失败**：
      *         "设备没收到"在某些用例里正是要断言的结论）
      */
-    fun awaitRpcCount(count: Int, timeoutMillis: Long = 5_000): Boolean {
+    fun awaitRpcCount(count: Int, timeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         synchronized(rpcMonitor) {
             while (rpcCount < count) {

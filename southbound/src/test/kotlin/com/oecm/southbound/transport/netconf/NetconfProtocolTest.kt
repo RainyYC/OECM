@@ -43,7 +43,7 @@ class NetconfProtocolTest {
     ): T {
         val protocol = NetconfSessionProtocol(device.clientInput, device.clientOutput)
         try {
-            protocol.open(2_000)
+            protocol.open(TestBudget.WALL_CLOCK_TOLERANCE_MS)
             return block(protocol)
         } finally {
             protocol.close()
@@ -89,7 +89,7 @@ class NetconfProtocolTest {
             //      （`expected: <CHUNKED> but was: <null>`）：设备线程还没处理我们的 hello。
             //      改成确定性等待：等到"设备已确定 framing"这个事件，或明确超时失败。
             assertEquals(NetconfFraming.CHUNKED, device.awaitHelloNegotiated())
-            val reply = protocol.rpc(getRpc(), 3_000)
+            val reply = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             assertEquals(1, device.receivedRpcs.size,
                 "设备用分块解码器收到了 RPC —— 证明客户端真的用了分块编码")
             assertEquals("get", device.receivedRpcs.single().operation)
@@ -110,10 +110,75 @@ class NetconfProtocolTest {
         withSession(device) { protocol ->
             assertEquals(NetconfFraming.EOM, protocol.framing, "对端不支持 1.1 → 必须退回 ]]>]]>")
             assertEquals(NetconfFraming.EOM, device.awaitHelloNegotiated())
-            val reply = protocol.rpc(getRpc(), 3_000)
+            val reply = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             assertEquals(1, device.receivedRpcs.size, "EOM 路径也必须能真的收发")
             assertTrue(reply.xml.contains("<ok/>"))
         }
+    }
+
+    // ========================================================================
+    // ★★ 交棒回归：切 framing 时必须把"已经收下的剩余字节"交给新解码器
+    //
+    // CI 上两次偶发失败的**真正根因**（不是超时偏紧）：
+    //   客户端 `open()` 一返回就发第一条 RPC，两次写几乎同时到 ⇒ 设备的一次 read
+    //   同时拿到 `hello` + `那条分块 RPC`。设备切到分块解码器时**没交棒**，
+    //   旧解码器里存着的那条 RPC 字节就被永久丢掉 ⇒ 客户端一直等到超时。
+    //   症状之所以诡异（永远是 message-id=1、设备线程还活着、30 秒预算也照样超时），
+    //   正是因为"字节丢了"而不是"慢"。
+    // ========================================================================
+
+    @Test
+    fun `★★ 连发时切 framing 必须交棒——否则第一条 RPC 会被永久丢掉（CI 根因回归）`() {
+        // 门挡在"开始读之前"：把 hello 与紧随其后的分块 RPC **都写进管道**再放行 ⇒
+        // 设备的一次 read **必然**同时拿到两段（确定性构造"连发"，不靠运气）。
+        val gate = CountDownLatch(1)
+        val device = ScriptedNetconfDevice(supportsChunked = true, beforeFirstReadGate = gate)
+
+        val hello = """<hello xmlns="$base"><capabilities>""" +
+            """<capability>${NetconfFraming.CAP_BASE_10}</capability>""" +
+            """<capability>${NetconfFraming.CAP_BASE_11}</capability>""" +
+            """</capabilities></hello>"""
+        val rpc = """<rpc xmlns="$base" message-id="1"><get/></rpc>"""
+        device.clientOutput.write(EomFraming.encode(hello))
+        // 连发的第二条：分块编码（客户端按协商结果发，但设备此刻还没开始读）
+        device.clientOutput.write(Rfc6242Framing.encodeMessage(rpc, 1 shl 20))
+        device.clientOutput.flush()
+        gate.countDown()
+
+        assertTrue(
+            device.awaitRpcCount(1, TestBudget.WALL_CLOCK_TOLERANCE_MS),
+            "设备没收到与 hello **连发**的那条 RPC —— 切分块解码器时丢了剩余字节。" +
+                "这就是 CI 上 `等待 RPC 回复超时（…message-id=1…）` 的根因：" +
+                "字节被永久丢掉，加大超时没有用。",
+        )
+        assertEquals(NetconfFraming.CHUNKED, device.awaitHelloNegotiated())
+        assertEquals("get", device.receivedRpcs.single().operation)
+    }
+
+    @Test
+    fun `★★ drainPending 交出的正是新解码器能解出的那条报文（纯函数级）`() {
+        // 这一条不依赖线程与调度：直接把"连发"的字节喂给 EOM 解码器，
+        // 取出 hello，再把剩余字节交棒给分块解码器 —— 断言它能解出那条 RPC。
+        val hello = """<hello xmlns="$base"><capabilities></capabilities></hello>"""
+        val rpc = """<rpc xmlns="$base" message-id="1"><get/></rpc>"""
+        val decoder = NetconfFraming.EOM.newDecoder()
+        // ⚠️ 两段必须**一次 feed 喂进去**：这才对应真实的"一次 read 拿到连发的两段"。
+        //    （解码器内部有 `scanFrom` 增量扫描优化：它假定"喂一次就取一次"，
+        //      所以分两次 feed 又不 poll 会漏掉分隔符 —— 那是调用约定，不是缺陷。）
+        val both = EomFraming.encode(hello) + Rfc6242Framing.encodeMessage(rpc, 1 shl 20)
+        decoder.feed(both)
+
+        assertEquals(hello, decoder.pollMessage(), "先解出 hello")
+        val leftover = decoder.drainPending()
+        assertTrue(leftover.isNotEmpty(), "旧解码器手里必须还留着那条分块 RPC 的字节")
+
+        val fresh = NetconfFraming.CHUNKED.newDecoder()
+        fresh.feed(leftover, 0, leftover.size)
+        assertEquals(rpc, fresh.pollMessage(), "交棒之后新解码器必须能解出那条 RPC")
+        assertTrue(
+            decoder.drainPending().isEmpty(),
+            "drainPending 必须**取走**字节（幂等为空），否则会重复投递",
+        )
     }
 
     // ========================================================================
@@ -162,7 +227,7 @@ class NetconfProtocolTest {
             gate.countDown() // 放行设备线程（等价于"设备终于处理完了"）
             assertEquals(
                 NetconfFraming.CHUNKED,
-                device.awaitHelloNegotiated(5_000),
+                device.awaitHelloNegotiated(TestBudget.WALL_CLOCK_TOLERANCE_MS),
                 "确定性等待必须等到设备真正协商完成（而不是赌它已经完成）",
             )
             // 等待之后，同一个字段的读取才有依据；依赖它的其它断言也才有依据：
@@ -195,7 +260,7 @@ class NetconfProtocolTest {
         val device = ScriptedNetconfDevice(helloHasSessionId = false)
         val protocol = NetconfSessionProtocol(device.clientInput, device.clientOutput)
         try {
-            val e = assertThrows(NetconfProtocolException::class.java) { protocol.open(2_000) }
+            val e = assertThrows(NetconfProtocolException::class.java) { protocol.open(TestBudget.WALL_CLOCK_TOLERANCE_MS) }
             assertTrue(e.message!!.contains("session-id"), "错误要指出缺什么：${e.message}")
         } finally {
             protocol.close()
@@ -211,9 +276,9 @@ class NetconfProtocolTest {
     fun `message-id 从 1 开始逐次递增，且设备收到的与之一致`() {
         val device = ScriptedNetconfDevice()
         withSession(device) { protocol ->
-            protocol.rpc(getRpc(), 3_000)
-            protocol.rpc(getRpc(), 3_000)
-            protocol.rpc(getRpc(), 3_000)
+            protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+            protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+            protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
 
             assertEquals(3, protocol.lastRpcMessageId, "§9.1 的审计要能取到最近一次 message-id")
             assertEquals(listOf(1, 2, 3), device.receivedRpcs.map { it.messageId },
@@ -225,7 +290,7 @@ class NetconfProtocolTest {
     fun `审计可以从回复 XML 里取回同一个 message-id`() {
         val device = ScriptedNetconfDevice()
         withSession(device) { protocol ->
-            val reply = protocol.rpc(getRpc(), 3_000)
+            val reply = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             assertEquals(protocol.lastRpcMessageId, NetconfMessages.extractMessageId(reply.xml),
                 "§9.1：who 里的 RPC message-id 有两条取法（传输层属性 / 回复 XML），两者必须一致")
         }
@@ -241,7 +306,7 @@ class NetconfProtocolTest {
         )
         withSession(device) { protocol ->
             val e = assertThrows(NetconfProtocolException::class.java) {
-                protocol.rpc(getRpc(), 3_000)
+                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             }
             assertTrue(e.message!!.contains("message-id"), e.message!!)
         }
@@ -262,7 +327,7 @@ class NetconfProtocolTest {
             },
         )
         withSession(device) { protocol ->
-            val reply = protocol.rpc(getRpc(), 3_000)
+            val reply = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             assertFalse(reply.xml.contains("<ok/>"), "前提：成功的 get 回复本来就没有 <ok/>")
             assertTrue(reply.xml.contains("PORT-1-1-1"), "数据必须原样返回")
         }
@@ -281,7 +346,7 @@ class NetconfProtocolTest {
         )
         withSession(device) { protocol ->
             val e = assertThrows(NetconfRpcErrorException::class.java) {
-                protocol.rpc(editConfigRpc(), 3_000)
+                protocol.rpc(editConfigRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             }
             assertEquals(1, e.messageId)
             assertTrue(e.message!!.contains("already is in use"), "设备原因必须原样透出：${e.message}")
@@ -294,7 +359,7 @@ class NetconfProtocolTest {
         val device = ScriptedNetconfDevice(responder = { _ -> "<rpc-reply><data>未闭合" })
         withSession(device) { protocol ->
             assertThrows(NetconfProtocolException::class.java) {
-                protocol.rpc(getRpc(), 3_000)
+                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             }
         }
     }
@@ -307,7 +372,7 @@ class NetconfProtocolTest {
     fun `confirmed-commit 发出去的是空 confirmed 元素`() {
         val device = ScriptedNetconfDevice()
         withSession(device) { protocol ->
-            protocol.rpc(commitConfirmedRpc(), 3_000)
+            protocol.rpc(commitConfirmedRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             val sent = device.receivedRpcs.single().xml
             assertTrue(sent.contains("<confirmed/>"), "§4.6 实测：必须空 <confirmed/>：$sent")
             assertFalse(sent.contains("<confirmed>true</confirmed>"),
@@ -320,7 +385,7 @@ class NetconfProtocolTest {
     fun `edit-config 的目标是 candidate 而不是 running`() {
         val device = ScriptedNetconfDevice()
         withSession(device) { protocol ->
-            protocol.rpc(editConfigRpc(), 3_000)
+            protocol.rpc(editConfigRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             val sent = device.receivedRpcs.single().xml
             assertTrue(sent.contains("<target><candidate/></target>"),
                 "§4.6：禁止直接写 running：$sent")
@@ -339,7 +404,7 @@ class NetconfProtocolTest {
             ScriptedNetconfDevice.dataReply(rpc.messageId, data)
         })
         withSession(device) { protocol ->
-            val reply = protocol.rpc(getRpc(), 3_000)
+            val reply = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             assertTrue(reply.xml.contains("端口一"), "多字节内容必须完整：${reply.xml}")
         }
     }
@@ -353,7 +418,8 @@ class NetconfProtocolTest {
         val device = ScriptedNetconfDevice(responder = { _ -> null })
         withSession(device) { protocol ->
             val e = assertThrows(NetconfTimeoutException::class.java) {
-                protocol.rpc(getRpc(), 300)
+                // ⚠️ 这条用例的判据**就是**"超时会发生"，故用短超时（见 TestBudget）。
+                protocol.rpc(getRpc(), TestBudget.TIMEOUT_IS_THE_CRITERION_MS)
             }
             assertTrue(e.message!!.contains("超时"), e.message!!)
         }
@@ -363,11 +429,11 @@ class NetconfProtocolTest {
     fun `设备关闭会话时等待方立刻得到明确异常`() {
         val device = ScriptedNetconfDevice(responder = { _ -> null })
         val protocol = NetconfSessionProtocol(device.clientInput, device.clientOutput)
-        protocol.open(2_000)
+        protocol.open(TestBudget.WALL_CLOCK_TOLERANCE_MS)
         try {
             device.close()
             val e = assertThrows(NetconfTransportException::class.java) {
-                protocol.rpc(getRpc(), 3_000)
+                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             }
             assertTrue(e.message!!.contains("关闭") || e.message!!.contains("失败"), e.message!!)
         } finally {

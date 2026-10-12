@@ -1,0 +1,128 @@
+[gradlew] gradle     = /home/rainy/.gradle/wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv/gradle-9.7.1/bin/gradle
+[gradlew] user home  = /home/rainy/NMLite/.worktrees/flaketime/.gradle-home
+Starting a Gradle Daemon, 11 busy and 1 incompatible and 3 stopped Daemons could not be reused, use --status for details
+> Task :plugin-api:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :southbound-model:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :southbound-model:compileKotlin
+> Task :southbound-model:compileJava NO-SOURCE
+> Task :southbound-model:processResources NO-SOURCE
+> Task :southbound-model:classes UP-TO-DATE
+> Task :southbound-model:jar
+> Task :plugin-api:compileKotlin
+> Task :plugin-api:compileJava NO-SOURCE
+> Task :plugin-api:processResources NO-SOURCE
+> Task :plugin-api:classes UP-TO-DATE
+> Task :plugin-api:jar
+> Task :southbound:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :southbound:compileKotlin
+> Task :southbound:compileJava NO-SOURCE
+> Task :southbound:processResources NO-SOURCE
+> Task :southbound:classes UP-TO-DATE
+> Task :southbound:jar
+> Task :mock-device:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :mock-device:compileKotlin
+> Task :mock-device:compileJava NO-SOURCE
+> Task :mock-device:processResources
+> Task :mock-device:classes
+> Task :mock-device:jar
+> Task :southbound:compileTestKotlin
+w: file:///home/rainy/NMLite/.worktrees/flaketime/southbound/src/test/kotlin/com/oecm/southbound/transport/netconf/HostKeyVerificationTest.kt:120:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///home/rainy/NMLite/.worktrees/flaketime/southbound/src/test/kotlin/com/oecm/southbound/transport/netconf/HostKeyVerificationTest.kt:168:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///home/rainy/NMLite/.worktrees/flaketime/southbound/src/test/kotlin/com/oecm/southbound/transport/netconf/HostKeyVerificationTest.kt:195:9 Name contains character(s) that can cause problems on Windows: "
+w: file:///home/rainy/NMLite/.worktrees/flaketime/southbound/src/test/kotlin/com/oecm/southbound/transport/netconf/HostKeyVerificationTest.kt:269:9 Name contains character(s) that can cause problems on Windows: "
+
+> Task :southbound:compileTestJava NO-SOURCE
+> Task :southbound:processTestResources
+> Task :southbound:testClasses
+
+> Task :southbound:test
+
+NetconfSshTransportTest > 只读 RPC 遇到传输层故障会重连并重试一次() PASSED
+
+NetconfSshTransportTest > 协议标识是 netconf-ssh() PASSED
+
+NetconfSshTransportTest > 写 RPC 遇到传输层故障【不】重放——只抛异常() PASSED
+
+NetconfSshTransportTest > 设备超时后不重发——结果未知，交给上层处置() PASSED
+
+NetconfSshTransportTest > 建连失败可以重试——建连没有副作用() FAILED
+    com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（3000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><edit-config><target><candidate/></target><config><l...）
+        at app//com.oecm.southbound.transport.netconf.NetconfSessionProtocol.awaitMessage(NetconfSessionProtocol.kt:251)
+        at app//com.oecm.southbound.transport.netconf.NetconfSessionProtocol.rpc(NetconfSessionProtocol.kt:176)
+        at app//com.oecm.southbound.transport.netconf.NetconfSshTransport.rpcLocked(NetconfSshTransport.kt:170)
+        at app//com.oecm.southbound.transport.netconf.NetconfSshTransport.access$rpcLocked(NetconfSshTransport.kt:89)
+        at app//com.oecm.southbound.transport.netconf.NetconfSshTransport$rpc$2.invokeSuspend(NetconfSshTransport.kt:150)
+        at _COROUTINE._BOUNDARY._(CoroutineDebugging.kt:42)
+        at com.oecm.southbound.transport.netconf.NetconfSshTransportTest$建连失败可以重试——建连没有副作用$1.invokeSuspend(NetconfSshTransportTest.kt:217)
+
+        Caused by:
+        com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（3000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><edit-config><target><candidate/></target><config><l...）
+            at app//com.oecm.southbound.transport.netconf.NetconfSessionProtocol.awaitMessage(NetconfSessionProtocol.kt:251)
+            at app//com.oecm.southbound.transport.netconf.NetconfSessionProtocol.rpc(NetconfSessionProtocol.kt:176)
+            at app//com.oecm.southbound.transport.netconf.NetconfSshTransport.rpcLocked(NetconfSshTransport.kt:170)
+            at app//com.oecm.southbound.transport.netconf.NetconfSshTransport.access$rpcLocked(NetconfSshTransport.kt:89)
+            at app//com.oecm.southbound.transport.netconf.NetconfSshTransport$rpc$2.invokeSuspend(NetconfSshTransport.kt:150)
+            at app//kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:33)
+            at app//kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:101)
+            at app//kotlinx.coroutines.internal.LimitedDispatcher$Worker.run(LimitedDispatcher.kt:113)
+            at app//kotlinx.coroutines.scheduling.TaskImpl.run(Tasks.kt:89)
+            at app//kotlinx.coroutines.scheduling.CoroutineScheduler.runSafely(CoroutineScheduler.kt:589)
+            at app//kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.executeTask(CoroutineScheduler.kt:823)
+            at app//kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.runWorker(CoroutineScheduler.kt:720)
+            at app//kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run(CoroutineScheduler.kt:707)
+
+NetconfSshTransportTest > close 幂等，关闭后再发 RPC 立即失败() PASSED
+
+NetconfSshTransportTest > 一次 get 走完全链路，且审计需要的字段都可取到() PASSED
+
+NetconfSshTransportTest > 全部建连尝试失败时抛出建连异常() PASSED
+
+NetconfSshTransportTest > 同名传输实例上的并发 RPC 被串行化——不交错() FAILED
+    com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（3000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><get/></rpc>...）
+        at app//com.oecm.southbound.transport.netconf.NetconfSessionProtocol.awaitMessage(NetconfSessionProtocol.kt:251)
+        at app//com.oecm.southbound.transport.netconf.NetconfSessionProtocol.rpc(NetconfSessionProtocol.kt:176)
+        at app//com.oecm.southbound.transport.netconf.NetconfSshTransport.rpcLocked(NetconfSshTransport.kt:170)
+        at app//com.oecm.southbound.transport.netconf.NetconfSshTransport.access$rpcLocked(NetconfSshTransport.kt:89)
+        at app//com.oecm.southbound.transport.netconf.NetconfSshTransport$rpc$2.invokeSuspend(NetconfSshTransport.kt:150)
+        at _COROUTINE._BOUNDARY._(CoroutineDebugging.kt:42)
+        at com.oecm.southbound.transport.netconf.NetconfSshTransportTest$同名传输实例上的并发 RPC 被串行化——不交错$1$results$1$1.invokeSuspend(NetconfSshTransportTest.kt:150)
+
+        Caused by:
+        com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（3000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><get/></rpc>...）
+            at app//com.oecm.southbound.transport.netconf.NetconfSessionProtocol.awaitMessage(NetconfSessionProtocol.kt:251)
+            at app//com.oecm.southbound.transport.netconf.NetconfSessionProtocol.rpc(NetconfSessionProtocol.kt:176)
+            at app//com.oecm.southbound.transport.netconf.NetconfSshTransport.rpcLocked(NetconfSshTransport.kt:170)
+            at app//com.oecm.southbound.transport.netconf.NetconfSshTransport.access$rpcLocked(NetconfSshTransport.kt:89)
+            at app//com.oecm.southbound.transport.netconf.NetconfSshTransport$rpc$2.invokeSuspend(NetconfSshTransport.kt:150)
+            at app//kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:33)
+            at app//kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:101)
+            at app//kotlinx.coroutines.internal.LimitedDispatcher$Worker.run(LimitedDispatcher.kt:113)
+            at app//kotlinx.coroutines.scheduling.TaskImpl.run(Tasks.kt:89)
+            at app//kotlinx.coroutines.scheduling.CoroutineScheduler.runSafely(CoroutineScheduler.kt:589)
+            at app//kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.executeTask(CoroutineScheduler.kt:823)
+            at app//kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.runWorker(CoroutineScheduler.kt:720)
+            at app//kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run(CoroutineScheduler.kt:707)
+
+9 tests completed, 2 failed
+
+> Task :southbound:test FAILED
+
+[Incubating] Problems report is available at: file:///home/rainy/NMLite/.worktrees/flaketime/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':southbound:test'.
+> There were failing tests. See the report at: file:///home/rainy/NMLite/.worktrees/flaketime/southbound/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 2m 30s
+12 actionable tasks: 12 executed

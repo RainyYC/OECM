@@ -16,6 +16,7 @@
 package com.oecm.southbound.transport.netconf
 
 import com.oecm.plugin.Rpc
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -39,13 +40,24 @@ class NetconfSshTransportTest {
         "edit-cross",
     )
 
-    private fun config() = NetconfConnectConfig(
+    /**
+     * 连接配置。
+     *
+     * ⚠️ **两个超时默认都取"环境容忍度"**（见 [TestBudget]）：本文件除少数几条外，
+     *    判据都是串行化 / 重连 / 报文形态，**不是延迟**。原来写死的 2s/3s 在 2 核 CI
+     *    上会随机不够（实测复现：12 核占满 + 压单核 ⇒ 6 次里 3 次失败，签名与 CI 逐字一致）。
+     * ⚠️ 「超时就是要断言的结论」的用例请显式传 [TestBudget.TIMEOUT_IS_THE_CRITERION_MS]。
+     */
+    private fun config(
+        rpcTimeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS,
+        connectTimeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS,
+    ) = NetconfConnectConfig(
         host = "127.0.0.1",
         port = 830,
         username = "u",
         password = "p",
-        connectTimeoutMillis = 2_000,
-        idleTimeoutMillis = 3_000,
+        connectTimeoutMillis = connectTimeoutMillis,
+        idleTimeoutMillis = rpcTimeoutMillis,
     )
 
     // ========================================================================
@@ -147,7 +159,25 @@ class NetconfSshTransportTest {
         val factory = FakeChannelFactory().also { it.addDevice(device) }
         val transport = NetconfSshTransport(config(), factory)
         try {
-            val results = (1..3).map { async { transport.rpc(getRpc()) } }.awaitAll()
+            // ⚠️⚠️ 三个协程必须**真的并发**，否则这条用例名不副实：
+            //    原先用 `async {}`（继承 runBlocking 的**单线程**事件循环）+ 阻塞式等待，
+            //    三次 RPC 其实被"同一个线程"天然串起来了 —— 于是去掉那把锁它也可能照绿，
+            //    验的是调度器而不是产品。这里改用 Dispatchers.Default（多线程）：
+            //    此时**只有那把 mutex** 能保证不交错，用例才真的在验产品。
+            // ⚠️ 包一层是为了**诊断**：并发写若破坏串行化，症状往往是"解不出报文"这类
+            //    底层异常（实测去掉 mutex 后表现为 IndexOutOfBoundsException）。
+            //    直接把裸异常抛出去，读者会以为是解码器的 bug，而不是"串行化被破坏"。
+            //    ⚠️ 这里只**包装信息**，不改变任何判据：任何异常仍然让用例红。
+            val results = try {
+                (1..3).map { async(Dispatchers.Default) { transport.rpc(getRpc()) } }.awaitAll()
+            } catch (t: Throwable) {
+                throw AssertionError(
+                    "同一传输实例上的并发 RPC 未能串行完成：${t::class.simpleName}: ${t.message}。" +
+                        "本用例的判据是【同一实例上的 RPC 必须排队】（§4.6 实测：并发写会触发设备 21001899）。" +
+                        "出现解码/索引类底层异常通常说明三条报文交错写进了同一条通道——即串行化被破坏。",
+                    t,
+                )
+            }
             assertEquals(3, results.size)
             assertEquals(1, transport.connectionCount, "同一实例只应建一条会话")
             assertEquals(listOf(1, 2, 3), device.receivedRpcs.map { it.messageId },
@@ -248,7 +278,9 @@ class NetconfSshTransportTest {
         val slow = ScriptedNetconfDevice(responder = { _ -> null }) // 永不回复
         val factory = FakeChannelFactory().also { it.addDevice(slow) }
         val transport = NetconfSshTransport(
-            config().copy(idleTimeoutMillis = 300),
+            // ⚠️ 这一条"超时"**就是判据**（不得重发的前提是"客户端确实超时了"），
+            //    故显式用短超时；上面的 config() 默认值是环境容忍度，两者不可混用。
+            config(rpcTimeoutMillis = TestBudget.TIMEOUT_IS_THE_CRITERION_MS),
             factory,
         )
         try {
@@ -262,14 +294,16 @@ class NetconfSshTransportTest {
             //      解码，size 会是 0 ⇒ 假失败。
             //      正确做法：先**确定性等待**"设备已收到 1 条"，再断言没有第 2 条。
             assertTrue(
-                slow.awaitRpcCount(1, 2_000),
+                // 等到"设备确实读到了那条 RPC"为止：这是**环境容忍度**（判据是"不得重发"）。
+                slow.awaitRpcCount(1, TestBudget.WALL_CLOCK_TOLERANCE_MS),
                 "设备未在 2s 内收到那一条 RPC —— 超时用例的前提（设备确实读到了）不成立，" +
                     "此时断言'不得重发'没有意义",
             )
             assertEquals(1, slow.receivedRpcs.size, "超时不得重发（重发会让设备收到两次）")
             // ★ 并且给它一个**有界**的观察窗：重发（若有）会在超时后很快到；窗口内出现第 2 条即红。
             assertFalse(
-                slow.awaitRpcCount(2, 400),
+                // 有界观察窗（见 TestBudget）——太短会在被抢的机器上漏报"迟到的重发"。
+                slow.awaitRpcCount(2, TestBudget.NO_SECOND_EVENT_WINDOW_MS),
                 "超时之后仍然出现了第 2 条 RPC —— 结果未知的写不能重发：${slow.receivedRpcs.size} 条",
             )
         } finally {
