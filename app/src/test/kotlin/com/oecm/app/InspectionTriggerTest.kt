@@ -580,6 +580,53 @@ class InspectionTriggerTest {
     }
 
     // ========================================================================
+    // ① 读报告要求 `inspection.read`：**行为不变**（今天的令牌都含它），但要求是真的
+    // ========================================================================
+
+    @Test
+    @DisplayName("★ 读报告要求 inspection.read：被收窄到没有它的令牌 ⇒ 403；普通令牌行为不变")
+    fun readRouteRequiresInspectionRead(@TempDir dir: Path) {
+        // 先自己写一个**4 列**令牌文件：一条只有 inspection.request 的人令牌 + 一条普通令牌。
+        // ⚠️ 这正是"配置只能收窄"的用法：声明比上限少 ⇒ 有效能力就是声明的那几个。
+        // ⚠️ 权限必须 0600：令牌文件权限过宽会被**拒启动**（fail-closed，§9.2）——
+        //    组/其他人可读 ⇒ 那些令牌能冒充"人"，审计的来源与主体都会失真。
+        val authFile = dir.resolve("api-auth.tsv")
+        Files.createFile(
+            authFile,
+            java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+            ),
+        )
+        Files.writeString(
+            authFile,
+            listOf(
+                "# t66 能力收窄示例",
+                "tok-readonly-0123456789 readonly human inspection.request",
+                "tok-operator-0123456789 operator human",
+            ).joinToString("\n") + "\n",
+        )
+        val runtime = assemble(dir)
+        val port = runtime.webApi!!.port
+        try {
+            fun getReport(token: String): HttpResponse<String> = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI("http://127.0.0.1:$port${WebApiRoutes.PATH_INSPECTION_REPORT}"))
+                    .header("Authorization", "Bearer $token").GET().build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            val narrow = getReport("tok-readonly-0123456789")
+            assertEquals(403, narrow.statusCode(), "被收窄的令牌不得读报告：${narrow.statusCode()} ${narrow.body()}")
+            assertTrue(narrow.body().contains("missing_capability"), narrow.body())
+            assertTrue(narrow.body().contains("inspection.read"), "要点明缺哪个能力：${narrow.body()}")
+
+            // ★ 反向对照：今天部署里的普通令牌（3 列 ⇒ 取上限）行为**不变**（不是 403）
+            val normal = getReport("tok-operator-0123456789")
+            assertTrue(normal.statusCode() != 403, "普通令牌必须照旧可读：${normal.statusCode()}")
+        } finally {
+            runtime.close()
+        }
+    }
+
+    // ========================================================================
     // ② 契约 §7.2①：**非 GET 恰好五条**（负命题：没有第六条）
     //
     // ⚠️ 只有等 `t65` 的四条路由（requests / approve / reject / execute）真的落地，
