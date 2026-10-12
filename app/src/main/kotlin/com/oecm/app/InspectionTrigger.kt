@@ -208,7 +208,7 @@ internal class InspectionTrigger(
         // 被拒绝的两种情形：留痕（refused 也要进审计，见 §9.1 与 t53 的纪律）
         if (decision is TriggerResult.Busy) {
             audit(
-                caller, "busy",
+                caller, "busy", approvalRef,
                 "device" to deviceId,
                 "jobId" to decision.jobId,
                 "by" to decision.by,
@@ -218,7 +218,7 @@ internal class InspectionTrigger(
         }
         if (decision is TriggerResult.TooSoon) {
             audit(
-                caller, "too_soon",
+                caller, "too_soon", approvalRef,
                 "device" to deviceId,
                 "retryAfterMillis" to decision.retryAfterMillis.toString(),
                 "minIntervalMillis" to minIntervalMillis.toString(),
@@ -240,7 +240,7 @@ internal class InspectionTrigger(
             statuses[deviceId] = TriggerStatus.Running(deviceId, job.id, by, now)
         }
         audit(
-            caller, "accepted",
+            caller, "accepted", approvalRef,
             "device" to deviceId,
             "jobId" to job.id,
             "reasonLength" to reasonLength.toString(),
@@ -261,7 +261,8 @@ internal class InspectionTrigger(
         reasonLength: Int,
     ) {
         audit(
-            caller, "refused",
+            // ⚠️ approvalRef 显式给 null：这条是**路由侧**的 404 留痕，不属于任何一次批准执行。
+            caller, "refused", null,
             "device" to deviceId,
             "reason" to reason,
             "reasonLength" to reasonLength.toString(),
@@ -317,6 +318,7 @@ internal class InspectionTrigger(
         audit(
             caller,
             if (ok) "success" else "failed",
+            approvalRef,
             "device" to deviceId,
             "jobId" to jobId,
             "message" to message,
@@ -328,27 +330,17 @@ internal class InspectionTrigger(
     private fun firstLine(text: String): String =
         text.lineSequence().firstOrNull { it.isNotBlank() }?.take(200) ?: "(无输出)"
 
-    private fun audit(caller: AuthenticatedCaller, result: String, vararg detail: Pair<String, String>) {
-        runtimeProvider().audit.append(
-            AuditRecord(
-                at = Instant.now(clock),
-                actor = Actor(Subject.User(caller.userId)),
-                action = "inspection.trigger",
-                result = result,
-                detail = buildMap {
-                    put("source", caller.source.wire)
-                    put("subject", caller.subjectId)
-                    detail.forEach { (k, v) -> put(k, v) }
-                },
-            ),
-        )
-    }
-
-    /** 执行条带 `approval_ref` 的审计（契约 §6：执行段要能指回那次批准）。 */
-    private fun auditWithApprovalRef(
+    /**
+     * 写一条 `inspection.trigger` 审计。
+     *
+     * @param approvalRef 审批引用：Agent 获批执行时带那条申请 id（契约 §6 的 `approval_ref`）。
+     *        ⚠️ 有值时**必须**写进去：否则同一台设备上两次「获批执行」的审计长一样，
+     *        事后分不出哪次是哪个批准 —— 那正是审批链要能回答的问题。
+     */
+    private fun audit(
         caller: AuthenticatedCaller,
         result: String,
-        approvalRef: String,
+        approvalRef: String? = null,
         vararg detail: Pair<String, String>,
     ) {
         runtimeProvider().audit.append(
@@ -360,10 +352,11 @@ internal class InspectionTrigger(
                 detail = buildMap {
                     put("source", caller.source.wire)
                     put("subject", caller.subjectId)
-                    put("approval_ref", approvalRef)
+                    if (approvalRef != null) put("approval_ref", approvalRef)
                     detail.forEach { (k, v) -> put(k, v) }
                 },
             ),
         )
     }
+
 }
