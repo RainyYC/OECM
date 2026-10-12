@@ -55,11 +55,37 @@ class InspectionTriggerTest {
      * ⚠️ 关键：**档案里的设备都不在纳管白名单里**，除非测试显式要一台"白名单内"的设备。
      *    这样"白名单外 ⇒ 404"与"白名单内 ⇒ 202"用的是同一条闸（`DeviceRegistry.decide`）。
      */
+    /**
+     * 变体夹具：**装上真检查项插件**并允许发现插件 —— 只有这样才能跑出真正的报告
+     * （否则计划为空 ⇒ `inspect` 以配置错退出，计不到那 4 次取数）。
+     * ⚠️ 复用工程既有的 `CheckFixtures`（jar 由 Gradle 用系统属性下发；缺了会失败而不是跳过）。
+     */
+    private fun assembleForRealRun(dir: Path): AppRuntime {
+        val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }
+        com.oecm.app.CheckFixtures.installAllPlugins(plugins)
+        return assembleWithSessions(
+            dir,
+            extra = listOf("oecm.plugins.dir=${plugins.asPropsValue()}"),
+            discoverPlugins = true,
+        ).first
+    }
+
+    /** 把 `checks-sample.yaml` 落到临时目录（复制，不另写一份）。 */
+    private fun writeChecksYaml(dir: Path): Path {
+        val out = dir.resolve("checks.yaml")
+        val text = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
+            "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
+        }.readText()
+        Files.writeString(out, text)
+        return out
+    }
+
     /** 建会话计数（`AssemblyOverrides.sessionFactory` 每次被调用即 +1）。 */
     private fun assembleWithSessions(
         dir: Path,
         extra: List<String> = emptyList(),
         env: Map<String, String> = emptyMap(),
+        discoverPlugins: Boolean = false,
     ): Pair<AppRuntime, AtomicInteger> {
         val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }
         val cfg = dir.resolve("app.properties")
@@ -85,12 +111,17 @@ class InspectionTriggerTest {
                 "oecm.web.enabled=true",
                 "oecm.web.port=0",
                 "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
+                // §14 判据配置：真跑一次巡检必须有它（否则 inspect 直接以配置错退出）。
+                // ⚠️ 从 app 的示例配置**复制**，不在测试里另写一份（工程既有做法）。
+                "oecm.checks.config=${writeChecksYaml(dir).asPropsValue()}",
             ) + extra).joinToString("\n") + "\n",
         )
         val config = AppConfigLoader.load(configPath = cfg, env = env)
         // ⚠️ 凭据**不落配置文件**（§9.2）：口令经凭据库注入，引用由配置里的 storeKey 指定。
         com.oecm.host.security.CredentialStore.store(
-            com.oecm.host.security.DeviceCredential("managed", "u", com.oecm.host.security.Secret.of("p".toCharArray())),
+            // ⚠️ 用**进程内 mock 设备**的账号（mockuser/mockpass）：本夹具的真跑用例走
+            //    `useMockDevice=true`，SSH 认证要能过；其余用例不建会话，故与它们无关。
+            com.oecm.host.security.DeviceCredential("managed", "mockuser", com.oecm.host.security.Secret.of("mockpass".toCharArray())),
         )
         com.oecm.host.security.CredentialStore.store(
             com.oecm.host.security.DeviceCredential("outsider", "u", com.oecm.host.security.Secret.of("p".toCharArray())),
@@ -100,7 +131,7 @@ class InspectionTriggerTest {
             config,
             AssemblyOverrides(
                 startWatcher = false,
-                discoverPlugins = false,
+                discoverPlugins = discoverPlugins,
                 env = env,
                 // ⚠️ 计数替身：§4.3 的"**被拒 ⇒ 零会话**"靠它做**显式**断言
                 //    （原来写成 `error(...)`，语义等价但逼读者自己去推）。
@@ -256,6 +287,10 @@ class InspectionTriggerTest {
             assertTrue(first.body().contains("\"state\":\"RUNNING\""), first.body())
             assertTrue(first.body().contains("\"requestId\""), first.body())
             assertTrue(auditResults(runtime, "managed").any { it.result == "accepted" }, "受理必须留痕")
+
+            // ⚠️ 必须先等第一次**到终态**：契约里 409（在跑）**优先于** 429；
+            //    加了 checks 配置之后第一次会真的去连设备（连不上 ⇒ failed），故这里等它结束。
+            waitForTerminalAudit(runtime, "managed")
 
             val second = post(port, InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS, human, """{"device":"managed"}""")
             assertEquals(429, second.statusCode(), "间隔内必须 429：${second.statusCode()} ${second.body()}")
@@ -474,12 +509,92 @@ class InspectionTriggerTest {
         )
     }
 
+    // ========================================================================
+    // ③b §4.3 第三条：获批的巡检**恰好** 4 次 RPC（多一次少一次都红）
+    //
+    // 4 次 = components / links / alarms / topologies（`NetconfSnapshotLoader` 的三次全量 get
+    // 里 topologies 分两次）—— 契约 §2/§4.8 的"禁止逐口 RPC"硬约束的证据。
+    // ⚠️ 断言 **恰好** 4（不是 ≥4）：少一次 = 取数不全，多一次 = 有人在闸口之外又发了 RPC。
+    // 手法：走**唯一那条路**（`InspectionRunner.inspect`），但把 transportFactory 换成计数替身；
+    //      设备侧用进程内 mock（`useMockDevice=true`）⇒ 4 次取数能真的成功，不依赖真机。
+    //      ⚠️ 生产路径 `useMockDevice` 恒 false（远程可达的面不得走"不校验信任锚"那条路）；
+    //         这里是**测试**，验证的是"通过闸口时到底发了几次"。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 获批的巡检恰好 4 次 RPC（计数替身：多一次少一次都红）")
+    @Timeout(120)
+    fun acceptedInspectionMakesExactlyFourRpcs(@TempDir dir: Path) {
+        val runtime = assembleForRealRun(dir)
+        val calls = AtomicInteger(0)
+        val reported = java.util.concurrent.atomic.AtomicReference<InspectionOutcome?>()
+        val errText = java.util.concurrent.atomic.AtomicReference("")
+        val done = CountDownLatch(1)
+        val trigger = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 0, Clock.systemUTC()) { id, out, err ->
+            val outcome = InspectionRunner.inspect(
+                config = runtime.config,
+                runtime = runtime,
+                deviceId = id,
+                useMockDevice = true, // 测试夹具的 mock：让 4 次取数真的能成功
+                env = emptyMap(),
+                out = out,
+                err = { line -> errText.set(errText.get() + line + "\n") },
+                clock = Clock.systemUTC(),
+                transportFactory = { profile, credential, policy ->
+                    CountingTransport(
+                        CheckRunCommand.buildTransport(profile, credential, policy),
+                        calls,
+                    )
+                },
+            )
+            reported.set(outcome)
+            done.countDown()
+            outcome
+        }
+        try {
+            val human = AuthenticatedCaller("alice", CallerSource.HUMAN)
+            val result = trigger.trigger("managed", human)
+            assertTrue(result is TriggerResult.Accepted, "夹具前提：首次触发应被受理：$result")
+            assertTrue(done.await(90, TimeUnit.SECONDS), "巡检没有在时限内结束")
+            assertTrue(
+                reported.get() is InspectionOutcome.Reported,
+                "夹具前提：应当产出报告（否则计不到 4 次取数）：${reported.get()}；err=\n${errText.get()}",
+            )
+            assertEquals(4, calls.get(), "巡检取数必须**恰好** 4 次 RPC（§4.8：禁止逐口 RPC）")
+        } finally {
+            runtime.close()
+        }
+    }
+
+    /** 只数 RPC 次数的传输替身（把真实 transport 包一层）。 */
+    private class CountingTransport(
+        private val delegate: com.oecm.southbound.transport.NetconfTransport,
+        private val counter: AtomicInteger,
+    ) : com.oecm.southbound.transport.NetconfTransport {
+        override val protocol: String get() = delegate.protocol
+        override suspend fun rpc(request: com.oecm.plugin.Rpc): com.oecm.plugin.Reply {
+            counter.incrementAndGet()
+            return delegate.rpc(request)
+        }
+        override fun close() = delegate.close()
+    }
+
     private fun repoRoot(): Path {
         var p: Path = Path.of("").toAbsolutePath()
         while (!Files.exists(p.resolve(".git"))) {
             p = p.parent ?: error("找不到仓库根（.git）")
         }
         return p
+    }
+
+    /** 等到该设备出现**任一终态**审计（success/failed），有界。 */
+    private fun waitForTerminalAudit(runtime: AppRuntime, device: String) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90)
+        while (System.nanoTime() < deadline) {
+            if (auditResults(runtime, device).any { it.result == "success" || it.result == "failed" }) return
+            Thread.sleep(20)
+        }
+        error("等不到终态审计（device=$device）：${auditResults(runtime, device)}")
     }
 
     private fun waitForAudit(runtime: AppRuntime, device: String, result: String): AuditRecord {
