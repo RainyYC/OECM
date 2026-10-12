@@ -124,6 +124,21 @@ class PluginLoader(
 
     fun loadedIds(): List<String> = records.values.sortedBy { it.id }.map { it.id }
 
+    /**
+     * 能力声明与实例类型的**诊断**（人可读、纯文本；null = 无可疑之处）。
+     *
+     * ⚠️ 为什么独立成一条通道，而不是塞进 [PluginStatus.reason]：
+     *    状态里的 reason 语义是"它为什么没跑起来"（BLOCKED/DISABLED 时**强制**存在），
+     *    而这里说的是"**它跑起来了，但它声明的某个能力永远不会被兑现**"——
+     *    两种事的处置与紧急度都不同，混进同一个字段会让"reason 非 null"不再可靠。
+     *
+     * ⚠️ 为什么"跑起来了"仍要报：依赖判定（requires）是**按名字**的，
+     *    所以一个谎报 provides 的插件会让消费方"依赖满足、查询拿 null"，
+     *    消费方于是**静默降级**（以为设备不支持，真因是提供方没实现接口）。
+     *    加载器不能替消费方决定降级，但**必须让这件事可见**。
+     */
+    fun capabilityDiagnostics(): String? = registry.describeDiagnostics()
+
     /** 某插件的 jar 路径（诊断用）。 */
     fun jarOf(id: String): Path? = records[id]?.jarPath
 

@@ -35,10 +35,27 @@
  *
  *   同理，本类不保存 Class 对象，只保存实例引用；实例在卸载时被 [release] 清除，
  *   故注册表不会成为钉住插件 ClassLoader 的引用（§6.3：卸载后类必须能被回收）。
+ *
+ * ⚠️⚠️ 【另一处刻意的设计：区分两种"查不到"，但**不改变**返回 null 的契约】
+ *   [lookupByType] 返回 null 时，其实是**两件完全不同的事**被压成了同一个值：
+ *     a) 没有任何插件登记过能力 —— 正常（§6.2：不支持交叉的设备不注册该能力）；
+ *     b) 有插件登记了，但它的实例**不是**被查询的类型 —— **配置/实现错误**。
+ *   而"依赖是否满足"（[DependencyPlanner] / CoreContext.requireCapability）走的是
+ *   **按名字**的视图 ⇒ 谎报 provides 的插件会让消费方"依赖判为满足、查询却拿到 null"，
+ *   于是消费方**静默降级**（以为"这台设备不支持交叉"，真因是"提供方没实现那个接口"）。
+ *
+ *   ⇒ 本类的做法：**返回值契约一字不改**（无提供方 ⇒ null，§6.2 有测试钉着），
+ *     但把 (b) 这类**记成可查询的诊断**（[queryMisses] / [declarationsThatCannotBeHonored]
+ *     / [describeDiagnostics]）。"不静默"要的是能被看见，不是改掉正常路径的语义。
+ *
+ *   ⚠️ 诊断**不引入"类型名 → 注册项"的索引**（理由见上文）：那会重新引入
+ *     "共有父类型撞键、静默覆盖"的失效模式。诊断同样只做**按实例**的 `isInstance` 判定，
+ *     只是把"判定为否"这件事记录下来。
  */
 package com.oecm.plugin.loader
 
 import com.oecm.plugin.Capability
+import com.oecm.plugin.Plugin
 
 /**
  * 注册表里一条"能力已被提供"的记录。
@@ -56,7 +73,47 @@ data class CapabilityRegistration(
     val capability: Capability,
     val pluginId: String,
     val provider: Any,
+    /**
+     * 提供方实例（含其父类）实现的**全部接口名**。
+     *
+     * ⚠️ 只留名字，**不留 Class 对象** —— 理由同类注释：注册表一旦持有 Class/接口对象，
+     *    就成了钉住插件 ClassLoader 的引用，§6.3 的"卸载后类必须能被回收"会被破坏。
+     *    名字足够用于诊断（诊断只要求"看得出它实现了什么"）。
+     */
+    val providerInterfaces: List<String> = emptyList(),
+) {
+    /**
+     * 这条声明**是否根本不可能被兑现**：
+     * 实例除了插件基接口（[Plugin]）与 JDK 接口之外，**没有实现任何接口**
+     * ⇒ 任何 `capabilities(SomeType::class)` 查询都不可能命中它。
+     *
+     * ⚠️ 这是"能提前发现"的那一类：不必等消费方查询，注册时就看得出来。
+     *    ⚠️ 反向的（实现了某个接口但**不是**被声明能力对应的那个）本方法**不**报——
+     *       仅凭名字无法把能力名映射到接口（API 里没有这个映射），故那种情形由
+     *       查询期诊断 [queryMisses] 兜住。
+     */
+    val canNeverBeHonored: Boolean
+        get() = providerInterfaces.none {
+            it != Plugin::class.java.name && !it.startsWith("java.")
+        }
+}
+
+/**
+ * 一次"按类型查询未命中"的记录。
+ *
+ * ⚠️ 只在**已经有人登记过能力**时记录：一个插件都没有的情况下查询返回 null
+ *    是 §6.2 的正常路径，记它只会淹没真正的信号。
+ *
+ * @param requestedType 被查询的类型名（如 `com.oecm.plugin.CrossService`）。
+ * @param candidates 当时已登记、但**都不是**该类型的提供方（按名字视图看"能力已经有了"）。
+ */
+data class CapabilityQueryMiss(
+    val requestedType: String,
+    val candidates: List<CapabilityRegistration>,
 )
+
+/** 诊断里最多保留的查询未命中条数（防止长期运行把内存撑大）。 */
+private const val MAX_QUERY_MISSES = 32
 
 /**
  * 重复提供能力时抛出。
@@ -93,6 +150,9 @@ class CapabilityRegistry {
     /** 能力名 → 注册记录。主键取名字，理由见类注释。 */
     private val byName = LinkedHashMap<String, CapabilityRegistration>()
 
+    /** 查询未命中的诊断记录（有界，只保留最近若干条）。 */
+    private val queryMisses = ArrayDeque<CapabilityQueryMiss>()
+
     private val lock = Any()
 
     /**
@@ -119,7 +179,12 @@ class CapabilityRegistry {
                         "capabilities(Class) 查询不带版本参数，多个提供方会使查询结果不确定。",
                 )
             }
-            byName[capability.name] = CapabilityRegistration(capability, pluginId, provider)
+            byName[capability.name] = CapabilityRegistration(
+                capability = capability,
+                pluginId = pluginId,
+                provider = provider,
+                providerInterfaces = interfaceNamesOf(provider),
+            )
         }
     }
 
@@ -144,7 +209,13 @@ class CapabilityRegistry {
         val matches = synchronized(lock) {
             byName.values.filter { type.isInstance(it.provider) }
         }
-        if (matches.isEmpty()) return null
+        if (matches.isEmpty()) {
+            // ★ 不静默：返回值仍是 null（§6.2 的契约不动），但"有登记却都类型不符"
+            //   这件事**记下来**。它正是"谎报 provides"的现场：
+            //   依赖按名字判为满足，查询拿到 null，消费方于是静默降级。
+            recordQueryMiss(type)
+            return null
+        }
         if (matches.size > 1) {
             throw AmbiguousCapabilityQueryException(
                 "查询 ${type.name} 得到 ${matches.size} 个提供方：" +
@@ -178,4 +249,97 @@ class CapabilityRegistry {
 
     /** 供诊断/测试使用：当前登记条数。 */
     fun size(): Int = synchronized(lock) { byName.size }
+
+    // ========================================================================
+    // 诊断：让"有登记但类型不符"这件事能被看见
+    // ========================================================================
+
+    /**
+     * 记录一次查询未命中。
+     *
+     * ⚠️ 刻意**不抛异常**：`capabilities(Class)` 不抛是 §6.2 的定稿语义
+     *    （调用方靠 null 决定降级方式），`AmbiguousCapabilityQueryException` 那种
+     *    "有歧义"是另一回事（那是"查得到但不知道给谁"）。本方法只**记录**。
+     */
+    private fun recordQueryMiss(type: Class<*>) {
+        synchronized(lock) {
+            if (byName.isEmpty()) return // §6.2 正常路径：一个提供方都没有，不是缺陷
+            if (queryMisses.size >= MAX_QUERY_MISSES) queryMisses.removeFirst()
+            queryMisses.addLast(CapabilityQueryMiss(type.name, byName.values.toList()))
+        }
+    }
+
+    /**
+     * 查询未命中的记录（最近 [MAX_QUERY_MISSES] 条，不可变快照）。
+     *
+     * 用途：启动自检 / 运维排查"消费方说自己降级了"时，能回答
+     * "是真没人提供，还是有人声明了却没实现"。
+     */
+    fun queryMisses(): List<CapabilityQueryMiss> = synchronized(lock) { queryMisses.toList() }
+
+    /**
+     * **不可能被兑现**的能力声明：实例除了插件基接口与 JDK 接口外没实现任何接口
+     * ⇒ 任何按类型的查询都查不到它，而按名字的依赖判定却会认它。
+     *
+     * ⚠️ 这条**不需要**等到有人查询就能发现，故适合放进启动自检。
+     */
+    fun declarationsThatCannotBeHonored(): List<CapabilityRegistration> =
+        synchronized(lock) { byName.values.filter { it.canNeverBeHonored } }
+
+    /**
+     * 人可读的诊断文本（**纯文本**，不含 markdown 记号——面向运维的文本有契约）。
+     *
+     * @return null 表示没有任何可疑之处。
+     */
+    fun describeDiagnostics(): String? {
+        val gaps = declarationsThatCannotBeHonored()
+        val misses = queryMisses()
+        if (gaps.isEmpty() && misses.isEmpty()) return null
+        return buildString {
+            append("能力声明与实例类型的诊断（依赖按名字判定，能力按实例查询，两者可能不一致）：")
+            gaps.forEach { reg ->
+                append("\n  · 插件 ").append(reg.pluginId)
+                append(" 声明提供 ").append(reg.capability)
+                append("，但它的实例（").append(reg.provider.javaClass.name).append("）")
+                append("没有实现任何能力接口 ⇒ ")
+                append("requires 会把它判为已提供，而 capabilities(Class) 永远查不到它；")
+                append("消费方会以为「设备不支持该能力」而降级，真因是提供方没实现对应接口。")
+                append("\n    处置：修正插件的 provides 声明，或让实例实现对应接口")
+                append("（能力改为委托实现时，注册的仍是插件实例本身，故声明也要一起改）。")
+            }
+            misses.forEach { miss ->
+                append("\n  · 查询 ").append(miss.requestedType)
+                append(" 未命中；当时已登记的提供方都不匹配该类型：")
+                append(
+                    miss.candidates.joinToString("、") { reg ->
+                        "${reg.capability}(${reg.pluginId}，实例 ${reg.provider.javaClass.name}" +
+                            (if (reg.canNeverBeHonored) "，未实现任何能力接口" else "") + ")"
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 取一个实例（含其父类、以及接口的父接口）实现的**全部接口名**。
+ *
+ * ⚠️ 只返回名字，不返回 Class —— 见 [CapabilityRegistration.providerInterfaces]。
+ */
+internal fun interfaceNamesOf(instance: Any): List<String> {
+    val names = LinkedHashSet<String>()
+    fun collect(c: Class<*>?) {
+        var cur = c
+        while (cur != null) {
+            cur.interfaces.forEach { collectInterface(it, names) }
+            cur = cur.superclass
+        }
+    }
+    collect(instance.javaClass)
+    return names.toList()
+}
+
+private fun collectInterface(type: Class<*>, into: MutableSet<String>) {
+    if (!into.add(type.name)) return
+    type.interfaces.forEach { collectInterface(it, into) }
 }
