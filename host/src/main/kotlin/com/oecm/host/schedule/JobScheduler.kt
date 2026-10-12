@@ -494,6 +494,55 @@ class JobScheduler(
         }
 
         /**
+         * ★★ **交付一个终态**（t68）：`迁移 → 审计 → 完成`，其中**审计失败不得吞掉交付**。
+         *
+         * 【为什么把它抽出来】原先这三个动作在 [runOne]/[finishAsCancelled] 里**各写了一遍**，
+         * 而 `auditTransition` 夹在"迁移"与"完成"之间 ⇒ 审计出口一抛异常，
+         * `complete()` 就被跳过 ⇒ 任务**状态是终态、结果通道永不完成** ⇒ 调用方 `await`
+         * **永久挂起**（没有异常、没有日志，只有一个不返回的等待方）。
+         * 生产里最现实的触发形态是"跑着跑着审计写不进去了"（磁盘满 / IO 错）。
+         * 这正是 t2/t53 一直在治的同一族（§6.3「回收必须是**可观测**的」）——
+         * t53 查实了三种交错，本笔查实第**四**种：**审计出口在交付途中失败**。
+         *
+         * 【不变量】
+         *   · 幂等：`completion` 已完成 ⇒ 直接返回（**不重复交付**，也不重复迁态）；
+         *   · 可修复：状态已是终态但通道没完成（历史遗留/异常路径）⇒ **补交付**，
+         *     且交付的结果与**已有状态**一致（不会把 SUCCESS 报成 Cancelled）；
+         *   · 审计失败**只降级为日志**（`log.error`，给足现场），绝不改变交付。
+         */
+        private fun deliverFinal(
+            job: Job,
+            label: String,
+            phase: String,
+            next: JobState,
+            error: String? = null,
+            startedAt: Instant? = null,
+        ) {
+            val state = if (job.state.isTerminal) {
+                job.state
+            } else {
+                job.transitionTo(next, error)
+                next
+            }
+            if (job.completion.isCompleted) return
+            // ⚠️ 审计**不许**再夹在迁移与完成之间改变交付：失败只记日志。
+            runCatching { auditTransition(job, label, phase, startedAt, error ?: job.error) }
+                .onFailure {
+                    log.error(
+                        "审计写入失败（任务交付不受影响）：job=${job.id} device=$deviceId phase=$phase",
+                        it,
+                    )
+                }
+            job.complete(
+                when (state) {
+                    JobState.CANCELLED -> JobResult.Cancelled(job.id)
+                    JobState.SUCCESS -> JobResult.Success(job.id)
+                    else -> JobResult.Failed(job.id, (error ?: job.error) ?: "未知错误")
+                },
+            )
+        }
+
+        /**
          * 把一条**尚未执行**的条目收尾为 [JobState.CANCELLED] 并交付结果。
          *
          * ⚠️ 不这样做的话，"关闭"表现为**静默的永久挂起**而不是一个失败：
@@ -501,12 +550,10 @@ class JobScheduler(
          *    而 §6.3 要求"插件卸载时核心强制回收其任务"——回收必须是**可观测**的。
          */
         private fun finishAsCancelled(item: EnqueuedJob) {
-            val job = item.job
-            // 已被 [runOne] 收尾过的（CANCELLED/FAILED/SUCCESS）不在本方法的职责内。
-            if (job.state.isTerminal) return
-            job.transitionTo(JobState.CANCELLED)
-            auditTransition(job, item.label, "cancelled-at-shutdown")
-            job.complete(JobResult.Cancelled(job.id))
+            // ⚠️ 幂等判据是**通道是否已交付**，不是"状态是否终态"（t68）：
+            //    状态终态而通道未完成 = 一个**静默挂起**的任务 ⇒ 这里必须**补交付**，
+            //    早期版本用 `state.isTerminal` 直接 return，恰好把这种任务漏掉了。
+            deliverFinal(item.job, item.label, "cancelled-at-shutdown", JobState.CANCELLED)
         }
 
         fun enqueue(item: EnqueuedJob) {
@@ -534,9 +581,7 @@ class JobScheduler(
 
             // 取消检查点 1：入队后、开始前。排队期间被取消 → 直接终态，不占用并发许可。
             if (job.cancellation.isCompleted) {
-                job.transitionTo(JobState.CANCELLED)
-                auditTransition(job, item.label, "cancelled-before-start")
-                job.complete(JobResult.Cancelled(job.id))
+                deliverFinal(job, item.label, "cancelled-before-start", JobState.CANCELLED)
                 return
             }
 
@@ -558,14 +603,10 @@ class JobScheduler(
                     //     否则运维看到的是"我取消了，它显示成功"，而写路径上
                     //     "已取消的写记为成功"会让 §9.5 的记账产生歧义。
                     if (job.cancellation.isCompleted) {
-                        job.transitionTo(JobState.CANCELLED)
-                        auditTransition(job, item.label, "cancelled-cooperative", startedAt)
                         log.info("任务被取消（任务体在检查点协作退出）device=$deviceId job=${job.id} label=${item.label}")
-                        job.complete(JobResult.Cancelled(job.id))
+                        deliverFinal(job, item.label, "cancelled-cooperative", JobState.CANCELLED, startedAt = startedAt)
                     } else {
-                        job.transitionTo(JobState.SUCCESS)
-                        auditTransition(job, item.label, "success", startedAt)
-                        job.complete(JobResult.Success(job.id))
+                        deliverFinal(job, item.label, "success", JobState.SUCCESS, startedAt = startedAt)
                     }
                 } catch (c: kotlinx.coroutines.CancellationException) {
                     // ⚠️ CancellationException 必须**先于** Throwable 捕获。
@@ -596,9 +637,7 @@ class JobScheduler(
                     }
                     // (1) 真取消：本执行协程（或其父，如 shutdown/父作用域取消）已被取消。
                     //     任务记为 CANCELLED 并**继续传播** —— 不传播会让 shutdown 挂住。
-                    job.transitionTo(JobState.CANCELLED)
-                    auditTransition(job, item.label, "cancelled")
-                    job.complete(JobResult.Cancelled(job.id))
+                    deliverFinal(job, item.label, "cancelled", JobState.CANCELLED)
                     throw c
                 } catch (e: Throwable) {
                     // ★ 故障隔离：任务异常在此终止，**不冒泡**。
@@ -606,11 +645,9 @@ class JobScheduler(
                     //   ——一台设备不可达会导致所有其它设备的任务一起被取消。
                     //   这正是 §9.6"单设备失败降级"要防的形态。
                     val msg = e.message ?: e::class.qualifiedName ?: "未知错误"
-                    job.transitionTo(JobState.FAILED, msg)
-                    auditTransition(job, item.label, "failed", startedAt, msg)
                     // ⚠️ 日志经 Log 门面 → 自动脱敏；异常经 SanitizedThrowable 逐环脱敏
                     log.error("任务失败 device=$deviceId job=${job.id} label=${item.label}", e)
-                    job.complete(JobResult.Failed(job.id, msg))
+                    deliverFinal(job, item.label, "failed", JobState.FAILED, error = msg, startedAt = startedAt)
                 }
             }
         }
