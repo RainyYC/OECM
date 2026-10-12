@@ -380,3 +380,35 @@ oecm serve [--check=<设备id>] [--mock] [--wait-millis=N]
 - **HTTP 触发巡检**：**刻意不做**。`t32` 保证过"任何请求下会话工厂调用数恒为 0"——
   那是"HTTP 面**不替你触发设备访问**"的保证（否则任何持令牌者都能让设备被巡检）。
   要放开它必须先有审批链（用户已裁定"Agent 可写但每次单次审批"）。
+
+## ★ `tools/` 下的 JS 是 `:app:test` 的输入（t59：这里曾经给出假绿）
+
+本模块的测试里有**三张扫描网**读的是"仓库里的非 Kotlin 文件"：
+
+| 网 | 读什么 |
+|---|---|
+| `StatusConsumerNetTest` 的 **N2/N3** | `tools/dsh-spike-plugin/src/client.js`：面板 `STATUS_STYLE` 必须覆盖 `CheckStatus.entries` 每一个；「跳过族」合计不得漏 |
+| `MarkerWhitelistScanTest`、`StatusConsumerNetTest`(N5/N6)、`PropertiesPathLintTest` | 走 `TrackedSources`：`git ls-files` 列出**本仓库跟踪的**文件，再**逐份读内容**判断 |
+
+而 Gradle 默认只把 `.kt` 与 classpath 当输入 ⇒ **只改 JS（不动任何 Kotlin）** 时：
+
+```
+$ ./gradlew :app:test            # 不带 --rerun-tasks
+> Task :app:test UP-TO-DATE      # ← ★ 假绿：网没跑，却报 BUILD SUCCESSFUL
+```
+
+⚠️ **CI 上更隐蔽**：构建缓存会把上一次的 PASS 直接还回来（`FROM-CACHE`），
+而"同一个提交、JS 变了、Kotlin 没变"正是缓存认为可以复用的情形。
+⇒ 结论：那张网在**"只改 JS"这个正是它要防的场景**下，恰恰不会生效。
+
+**修法**（`app/build.gradle.kts`，`:app:test` 专属）：把"测试真读的文件"声明成输入 ——
+`inputs.file(tools/dsh-spike-plugin/src/client.js)` + `inputs.files(git ls-files 的跟踪清单)`
++ 两个通过系统属性喂给测试的**插件 jar**。
+
+⚠️ **为什么是"跟踪清单"而不是几条路径**：那三张网读的是**清单里的每一个文件**，
+"声明少了等于没修"（改别的 JS、或改一个 `.kt` 让 N6 的消费者清单变化时，网照样不会跑）。
+清单是**读什么就声明什么**，且**不复制规则**（规则写两份必然分叉）。
+⚠️ **不要**改成 `inputs.dir("tools")`：目录级输入会把 `node_modules`、构建产物一起卷进来，
+于是"无关改动触发重跑"，增量能力被废掉。
+⚠️ **改动本网读取的 JS 后，必须 `--rerun-tasks`** —— 除非上面的 inputs 声明还在
+（它若被删掉，`:app:test` 会重新变成 UP-TO-DATE，而 `TestInputsNetTest` 会红着提醒你）。

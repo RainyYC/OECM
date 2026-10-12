@@ -34,6 +34,16 @@
  *
  * ⚠️ 纪律：本文件只查"**汇总口径**"，**不碰判据**（t55 的范围）。
  * ⚠️ 面板目录（`tools/`）在 t55 写范围外 ⇒ 这里只**读**它、只报缺口，不改它。
+ *
+ * ★★ 【改本网读的 JS 时：必须 `--rerun-tasks` —— 除非 inputs 已声明】（t59）
+ *   本网（N2/N3）读的是 `tools/dsh-spike-plugin/src/client.js`，而它**不是 Kotlin**：
+ *   Gradle 默认不知道它是 `:app:test` 的输入 ⇒ 只改 JS 时该任务会 **UP-TO-DATE / FROM-CACHE**
+ *   ⇒ **网没跑，却报 BUILD SUCCESSFUL**（实测过：把 `SKIPPED_UNUSED` 这个键改名，
+ *   不带 `--rerun-tasks` 是绿的、带上才红）。CI 上更隐蔽：构建缓存会直接复用上一次的 PASS。
+ *   ⇒ 已把"跟踪清单 + 面板 JS + 插件 jar"声明成输入（见 `app/build.gradle.kts` 同名大段注释），
+ *     于是**只改 JS 会让本任务真的重跑**；`TestInputsNetTest` 钉住这条声明。
+ *   ⚠️ 若那份声明被删掉/写错，本任务会重新静默 UP-TO-DATE —— 那种情况下请手动加 `--rerun-tasks`，
+ *     而 `TestInputsNetTest` 会红着提醒你（它存在的理由就是"网不能只在被记得的时候才有牙"）。
  * ============================================================================
  */
 package com.oecm.app

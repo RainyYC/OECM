@@ -65,6 +65,40 @@ application {
 //    路径字符串在**执行期**解析，跨项目配置顺序不再是问题。
 // ⚠️ 同样地，jar 路径不通过另一个项目的模型拿，而是按约定的相对路径拼：
 //    models 之间的交叉引用越少，构建脚本越不容易在某个顺序下炸。
+// ============================================================================
+// ★★ :app:test 的**真实输入**（t59：Gradle 原本不知道，于是给出过假绿）
+//
+// 【缺陷是什么】本模块的测试里有**三张扫描网**读的是"仓库里的**非 Kotlin**文件"：
+//   · `StatusConsumerNetTest` 的 N2/N3 读 `tools/dsh-spike-plugin/src/client.js`
+//     （断言面板的 `STATUS_STYLE` 覆盖 `CheckStatus.entries` 每一个、跳过族合计不漏）；
+//   · `MarkerWhitelistScanTest` / `StatusConsumerNetTest`(N5/N6) / `PropertiesPathLintTest`
+//     走 `TrackedSources`：`git ls-files` 列出**本仓库跟踪的**文件，再**读它们的内容**判断。
+// ⇒ 而 Gradle 只把这些 `.kt` 与 classpath 当输入 ⇒ **只改 JS（不动 Kotlin）** 时：
+//     `./gradlew :app:test` ⇒ **UP-TO-DATE / FROM-CACHE，BUILD SUCCESSFUL** ⇒ ★ 假绿：
+//     网在"只改 JS"这个**正是它要防**的场景下不会跑。
+//     （实测：把 `SKIPPED_UNUSED` 的 `STATUS_STYLE` 键改名 ⇒ 不带 `--rerun-tasks` 时
+//       `:app:test` UP-TO-DATE 且绿；带 `--rerun-tasks` 才红。CI 上更隐蔽：构建缓存会把
+//       上一次的 PASS 直接还回来 —— "同一个提交、JS 变了而 Kotlin 没变"。）
+//
+// 【为什么声明"跟踪清单"而不是几条路径】
+//   那三张网读的是**跟踪清单里的每一个文件**，所以**正确的输入集就是跟踪清单本身**：
+//   声明少了（只写 client.js）等于没修 —— 改别的 JS / 改一个 `.kt` 让 N6 的消费者清单
+//   变化时，网照样不会跑。而且这份声明**不复制"哪些文件被读"的规则**（规则若写两份必然分叉）。
+//   ⚠️ 不用 `inputs.dir("tools")`：目录级输入会把 `node_modules`、构建产物一起卷进来，
+//      于是"无关改动触发重跑"，增量能力被废掉。
+//   ⚠️ 也不要求 git 之外的依赖：`git ls-files` 与测试用的 `TrackedSources` 是**同一个机制**
+//      （测试在 git 不可用时是**大声失败**，不是静默退化 —— 见 TrackedSources 的文件头）。
+// ============================================================================
+val repoRootDir = rootProject.layout.projectDirectory
+val panelClientJs = repoRootDir.file("tools/dsh-spike-plugin/src/client.js")
+val trackedSources = providers.exec {
+    commandLine("git", "-C", repoRootDir.asFile.absolutePath, "ls-files", "-z")
+}.standardOutput.asText.map { text ->
+    text.split('\u0000').filter { it.isNotEmpty() }.map { repoRootDir.file(it) }
+}
+val checkItemMainJar = repoRootDir.file("plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar")
+val checkItemExtraJars = repoRootDir.dir("plugin-checkitem/build/plugin-jars")
+
 tasks.withType<Test>().configureEach {
     // 八个检查项插件 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#10/#11）。
     // ⚠️ 「每项一个 jar」不是打包偏好，是**加载器的裁决规则**：一个 jar 只能声明一个插件 id
@@ -81,14 +115,28 @@ tasks.withType<Test>().configureEach {
         ":plugin-checkitem:laserBiasPluginJar",
         ":plugin-checkitem:portUsagePluginJar",
     )
-    val jar = rootProject.layout.projectDirectory
-        .file("plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar")
-    val extraJarsDir = rootProject.layout.projectDirectory
-        .dir("plugin-checkitem/build/plugin-jars")
+    val jar = checkItemMainJar
+    val extraJarsDir = checkItemExtraJars
     doFirst {
         systemProperty("oecm.checkitem.jar", jar.asFile.absolutePath)
         systemProperty("oecm.checkitem.pluginJarsDir", extraJarsDir.asFile.absolutePath)
     }
+
+    // ★ 上面两个路径是通过**系统属性**喂给测试的：测试会**读到它们的内容**
+    //    （`CheckFixtures` 拿 jar 装插件、`PluginEvidenceTest` 找 jar），
+    //    但系统属性本身不是 Gradle 输入 ⇒ 插件 jar 变了而 `:app:test` 可能 UP-TO-DATE。
+    //    这是同一族缺陷的第二处（③ 里逐条结论中的一条），故一并声明。
+    inputs.file(jar).withPropertyName("checkItemMainJar")
+    inputs.files(fileTree(extraJarsDir) { include("*.jar") })
+        .withPropertyName("checkItemExtraJars")
+}
+
+// `:app:test` 专属：那三张扫描网读的**非 Kotlin** 文件（见文件头那大段说明）
+tasks.named<Test>("test") {
+    // ① 面板源：N2/N3 直读的那一份（显式列出：即使将来跟踪清单机制出问题，这条仍在）
+    inputs.file(panelClientJs).withPropertyName("panelClientJs")
+    // ② 跟踪清单：三张扫描网的**实际读取集**（`git ls-files` + 逐份读内容）
+    inputs.files(trackedSources).withPropertyName("repoTrackedSources")
 }
 
 // ============================================================================
