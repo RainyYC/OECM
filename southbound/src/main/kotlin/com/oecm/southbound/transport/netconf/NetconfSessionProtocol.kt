@@ -54,6 +54,13 @@ internal class NetconfSessionProtocol(
     private val output: OutputStream,
     private val clientCapabilities: List<String> = CLIENT_CAPABILITIES,
     private val maxChunkBytes: Int = Rfc6242Framing.DEFAULT_CHUNK_BYTES,
+    /**
+     * 解码器工厂。默认就是 [NetconfFraming.newDecoder]（行为不变）。
+     *
+     * 之所以留成参数：测试需要**数一数解码器被 feed 了几次/几字节**来证明
+     * "正常路径下交棒不产生任何多余动作"（见 `NetconfProtocolTest` 的计数解码器）。
+     */
+    private val decoderFactory: (NetconfFraming) -> MessageFramingDecoder = { it.newDecoder() },
 ) {
 
     companion object {
@@ -99,6 +106,16 @@ internal class NetconfSessionProtocol(
     /** 我们所在用的解码器（hello 之后会**换成**协商结果对应的那一个）。 */
     private val decoder = AtomicReference<MessageFramingDecoder>()
 
+    /**
+     * 保护 **decoder 这个对象的内部状态**（缓冲区、扫描位置）。
+     *
+     * ⚠️ 读线程在 `feed/poll`，而 [open] 在协商完成后要**换解码器并交棒**：
+     *    交棒要读旧解码器的残留缓冲区，**不能与读线程的 feed/poll 并发**碰同一块内存
+     *    （`EomFramingDecoder` 内部是 `ByteArrayOutputStream`，并发访问会读到半截/写坏）。
+     *    故两边都进这把锁；锁内**不做阻塞操作**（读的阻塞在 `input.read`，投递在锁外）。
+     */
+    private val decoderLock = Any()
+
     private val inbox = LinkedBlockingQueue<ByteArray>(64)
 
     /** 读线程结束的哨兵。用**引用比较**识别：不能用"空数组"当哨兵——空报文是合法的。 */
@@ -123,7 +140,7 @@ internal class NetconfSessionProtocol(
         check(reader == null) { "会话已开启，不得重复 open" }
         // 先起读线程：设备在 subsystem 建立后可能**立刻**发 hello，此刻我们还没发。
         // （RFC6241 允许任一方先发；不等我们发完再读能避免"设备先发被丢掉"。）
-        startReader(NetconfFraming.EOM.newDecoder())
+        startReader(decoderFactory(NetconfFraming.EOM))
 
         writeEom(clientHello(clientCapabilities))
 
@@ -145,13 +162,52 @@ internal class NetconfSessionProtocol(
         }
 
         // ★ 协商：双方都通告 1.1 → 分块；否则退回 `]]>]]>`。
-        //   hello 之后立刻切换解码器；此刻设备还在等我们的第一个 RPC，不会有字节在路上。
         val negotiated = NetconfFraming.negotiate(
             clientAdvertises11 = NetconfFraming.CAP_BASE_11 in clientCapabilities,
             deviceCapabilities = hello.capabilities,
         )
         framing = negotiated
-        decoder.set(negotiated.newDecoder())
+
+        // ★★ 换解码器时必须**交棒**：把旧（EOM）解码器里"hello 之后剩下"的字节
+        //    交给新（分块）解码器，而不是丢掉。
+        //
+        // 【协议依据 — RFC 6242 §3.3】
+        //   hello 报文**必须用 EOM（`]]>]]>`）收尾**——交换 hello 时双方还不知道对方是否支持分块；
+        //   而**hello 交换完成之后**双方即改用协商出的 framing（本实现：支持 1.1 则分块）。
+        //   ⇒ 对端在 hello **之后**发来的字节**都属于新 framing（分块）**，
+        //     故把 EOM 解码器里"hello 之后剩下的字节"喂给分块解码器，**在协议上是对的**。
+        //
+        // 【为什么不能直接丢（原来的写法：decoder.set(...)）】
+        //   读线程可能**一次 read 就把 hello 与紧随其后的字节一起收下**
+        //   （对端连发、或管道里已有两段）。那些字节此刻存在 EOM 解码器的缓冲区里；
+        //   直接换掉解码器 = **静默丢弃**（本项目一贯拒绝的那一类：宁可明确报错，
+        //   也不要把不该丢的东西丢掉）。丢了的表现还很误导：对端"永远不回"，我们等到超时。
+        //   ⚠️ 同类的坑在测试替身里已经踩过一次并修好（见 docs/P2-验收清单.md §9.5.2）。
+        //
+        // ⚠️ 同类（协商结果仍是 EOM，即对端不支持 1.1）就**不换**：
+        //    换一个功能相同的解码器只会平白丢掉旧解码器缓冲、制造无谓的状态变化。
+        if (negotiated != NetconfFraming.EOM) {
+            // 锁内只做解码器状态操作；投递放到锁外——与读线程同一条纪律，
+            // 免得"队列满时在锁里等"这种将来很难查的问题。
+            val handedOver = ArrayList<ByteArray>(4)
+            synchronized(decoderLock) {
+                val old = decoder.get()
+                val fresh = decoderFactory(negotiated)
+                val leftover = old.drainPending()
+                if (leftover.isNotEmpty()) {
+                    fresh.feed(leftover, 0, leftover.size)
+                }
+                decoder.set(fresh)
+                // ⚠️ 交棒过来的字节里可能**已经**含着一条完整报文（甚至多条），
+                //    必须立刻投递，否则要等到"下一次 read"才被取出来——
+                //    而对端可能正在等我们的 RPC，不再发任何东西 ⇒ 那条报文等于又丢了。
+                while (true) {
+                    val msg = fresh.pollMessageBytes() ?: break
+                    handedOver.add(msg)
+                }
+            }
+            for (msg in handedOver) inbox.put(msg)
+        }
     }
 
     /**
@@ -225,12 +281,19 @@ internal class NetconfSessionProtocol(
                     val n = input.read(buf)
                     if (n < 0) break
                     if (n == 0) continue
-                    val d = decoder.get()
-                    d.feed(buf, 0, n)
-                    while (true) {
-                        val msg = d.pollMessageBytes() ?: break
-                        inbox.put(msg)
+                    // ⚠️ feed + poll 必须在 decoderLock 里：open() 可能正并发地交棒
+                    //    （它要读旧解码器的残留缓冲区）。消息**收集到锁外再投递**：
+                    //    `inbox.put` 在队列满时会阻塞，不能占着锁阻塞。
+                    val messages = ArrayList<ByteArray>(4)
+                    synchronized(decoderLock) {
+                        val d = decoder.get()
+                        d.feed(buf, 0, n)
+                        while (true) {
+                            val msg = d.pollMessageBytes() ?: break
+                            messages.add(msg)
+                        }
                     }
+                    for (msg in messages) inbox.put(msg)
                 }
             } catch (t: Throwable) {
                 if (!closed.get()) readerFailure.compareAndSet(null, t)

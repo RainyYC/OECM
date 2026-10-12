@@ -23,7 +23,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 class NetconfProtocolTest {
 
@@ -113,6 +116,201 @@ class NetconfProtocolTest {
             val reply = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             assertEquals(1, device.receivedRpcs.size, "EOM 路径也必须能真的收发")
             assertTrue(reply.xml.contains("<ok/>"))
+        }
+    }
+
+    // ========================================================================
+    // ★★【产品侧】协商后换解码器必须交棒：不得把"hello 之后剩下的字节"丢掉
+    //
+    // t49 在**测试替身**里查到并修掉的镜像缺陷，这里修的是**产品**那一侧：
+    // `NetconfSessionProtocol` 也在协商后直接 `decoder.set(新解码器)`，
+    // 于是"读线程一次 read 把 hello 与对端随后发的字节一起收下"时，那些字节
+    // 存在旧（EOM）解码器缓冲区里被**静默丢掉**。
+    //
+    // ⚠️ 这三条用例都**不依赖跑多少轮**：字节怎么到达由测试自己控制（自定义流）。
+    // ========================================================================
+
+    /** 按脚本分块吐出字节的输入流；数据吐完后**阻塞**（像真实连接），不返回 0 以免读线程空转。 */
+    private class ChunkedInput(private val chunks: List<ByteArray>) : InputStream() {
+        private var idx = 0
+        private var pos = 0
+        private val finished = CountDownLatch(1)
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (idx >= chunks.size) {
+                finished.await() // 数据发完就等着，直到测试收尾 close()
+                return -1
+            }
+            val c = chunks[idx]
+            val n = minOf(len, c.size - pos)
+            System.arraycopy(c, pos, b, off, n)
+            pos += n
+            if (pos == c.size) { idx++; pos = 0 }
+            return n
+        }
+
+        override fun read(): Int = throw UnsupportedOperationException("批读只用 read(b,off,len)")
+        override fun close() { finished.countDown() }
+    }
+
+    /**
+     * 受控输入流：**由测试决定何时**把字节推给读线程。
+     *
+     * ⚠️ 为什么需要它：`ChunkedInput` 的分块是"一开始就都在"，
+     *    读线程很可能在 `open()` 完成交棒**之前**就把后面的字节读进来 ⇒ 那时它**确实**是残留字节。
+     *    要验"没有残留 ⇒ 交棒是 no-op"，就必须让字节**在交棒之后**才到。
+     */
+    private class GatedInput : InputStream() {
+        private val queue = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+        /** 收尾哨兵：用**元素**唤醒阻塞中的 read，而不是让 read 轮询"是否该结束"。 */
+        private val eof = ByteArray(0)
+        private var cur: ByteArray? = null
+        private var pos = 0
+
+        fun push(bytes: ByteArray) { queue.put(bytes.copyOf()) }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            while (true) {
+                val c = cur
+                if (c != null && pos < c.size) {
+                    val n = minOf(len, c.size - pos)
+                    System.arraycopy(c, pos, b, off, n)
+                    pos += n
+                    return n
+                }
+                val next = queue.take() // 阻塞直到测试推字节（或收尾）
+                if (next === eof) return -1
+                cur = next
+                pos = 0
+            }
+        }
+
+        override fun read(): Int = throw UnsupportedOperationException("批读只用 read(b,off,len)")
+        override fun close() { queue.put(eof) }
+    }
+
+    /** 只收集写出的字节（hello/RPC 我们不看，但要有个真实的输出流）。 */
+    private class SinkOutput : OutputStream() {
+        val written = java.io.ByteArrayOutputStream()
+        override fun write(b: Int) { written.write(b) }
+        override fun write(b: ByteArray, off: Int, len: Int) { written.write(b, off, len) }
+    }
+
+    /** 计数解码器：用来证明"正常路径下交棒不产生任何多余的 feed"。 */
+    private class CountingDecoder(private val delegate: MessageFramingDecoder) : MessageFramingDecoder {
+        val feedCalls = AtomicInteger()
+        val fedBytes = AtomicInteger()
+        override fun feed(bytes: ByteArray, offset: Int, length: Int) {
+            feedCalls.incrementAndGet()
+            fedBytes.addAndGet(length)
+            delegate.feed(bytes, offset, length)
+        }
+        override fun pollMessageBytes(): ByteArray? = delegate.pollMessageBytes()
+        override fun drainPending(): ByteArray = delegate.drainPending()
+    }
+
+    private fun deviceHello11(sessionId: Int = 77): ByteArray = EomFraming.encode(
+        """<hello xmlns="$base"><capabilities>""" +
+            """<capability>${NetconfFraming.CAP_BASE_10}</capability>""" +
+            """<capability>${NetconfFraming.CAP_BASE_11}</capability>""" +
+            """</capabilities><session-id>$sessionId</session-id></hello>""",
+    )
+
+    @Test
+    fun `★★ 产品侧：对端把 hello 与随后的分块字节放在同一次 read 里时不得丢掉它们`() {
+        // 对端回复的<分块>报文，被**切成两段**：
+        //   第一段与 hello 同一次 read 到达（这正是会触发旧缺陷的形态）；
+        //   第二段随后到达。两段合起来才是完整回复。
+        val reply = """<rpc-reply xmlns="$base" message-id="1"><data><components/></data></rpc-reply>"""
+        val framed = Rfc6242Framing.encodeMessage(reply, Rfc6242Framing.DEFAULT_CHUNK_BYTES)
+        val cut = framed.size / 2
+        val input = ChunkedInput(listOf(deviceHello11() + framed.copyOfRange(0, cut), framed.copyOfRange(cut, framed.size)))
+        val protocol = NetconfSessionProtocol(input, SinkOutput())
+        try {
+            protocol.open(2_000)
+            // ⚠️ 修前：与 hello 同一次 read 到达的那半段被静默丢掉 ⇒ 这条 RPC 永远等不到回复 ⇒ 超时。
+            val r = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+            assertTrue(
+                r.xml.contains("<components/>"),
+                "交棒丢了字节：回复只剩后半段。收到的是：${r.xml.take(200)}",
+            )
+        } finally {
+            protocol.close()
+        }
+    }
+
+    @Test
+    fun `★★ 产品侧：残留字节里的完整报文必须在交棒时立刻投递（不能等到下一次 read）`() {
+        // 极端形态：对端在 hello 同一次 read 里就把**一整条**分块报文也发来了。
+        // 交棒只把字节挪到新解码器是不够的——还必须当场把能解出的报文投出去，
+        // 否则要等"下一次 read"，而对端可能正等我们的 RPC、不再发任何东西 ⇒ 等于又丢了。
+        val reply = """<rpc-reply xmlns="$base" message-id="1"><ok/></rpc-reply>"""
+        val framed = Rfc6242Framing.encodeMessage(reply, Rfc6242Framing.DEFAULT_CHUNK_BYTES)
+        val input = ChunkedInput(listOf(deviceHello11() + framed))
+        val protocol = NetconfSessionProtocol(input, SinkOutput())
+        try {
+            protocol.open(2_000)
+            assertTrue(protocol.rpc(getRpc(), 2_000).xml.contains("<ok/>"), "交棒时未投递那条完整报文")
+        } finally {
+            protocol.close()
+        }
+    }
+
+    @Test
+    fun `★ 正常路径无残留字节：交棒不得产生任何多余的 feed（行为不变的钉子）`() {
+        // 正常形态：对端先只发 hello；我们的 RPC 出去之后它才回复。
+        // 交付时必须**一个多余字节都没喂给新解码器**——
+        // 这正是"没有残留时 drainPending 返回空 ⇒ 正常路径行为不变"的钉子。
+        val reply = """<rpc-reply xmlns="$base" message-id="1"><ok/></rpc-reply>"""
+        val framed = Rfc6242Framing.encodeMessage(reply, Rfc6242Framing.DEFAULT_CHUNK_BYTES)
+        val made = java.util.Collections.synchronizedList(mutableListOf<CountingDecoder>())
+        val input = GatedInput()
+        input.push(deviceHello11()) // 先只给 hello：交棒时**没有**任何残留字节
+        val protocol = NetconfSessionProtocol(input, SinkOutput()) { f ->
+            CountingDecoder(f.newDecoder()).also { made.add(it) }
+        }
+        try {
+            protocol.open(2_000)
+            // 交棒刚刚发生（open 返回）：此刻分块解码器**不该**收到任何 feed
+            val chunked = made.last()
+            assertEquals(0, chunked.feedCalls.get(), "正常路径下交棒喂了字节——那不是 no-op")
+            input.push(framed) // 交棒**之后**对端才发回复
+            assertTrue(protocol.rpc(getRpc(), 2_000).xml.contains("<ok/>"))
+            // 之后唯一的一次 feed = 那次回复本身，字节数分毫不差
+            assertEquals(1, chunked.feedCalls.get(), "只应有『回复本身』这一次 feed")
+            assertEquals(framed.size, chunked.fedBytes.get(), "喂进去的字节数必须恰好是回复的字节数")
+        } finally {
+            protocol.close()
+        }
+    }
+
+    @Test
+    fun `★ 对端不支持 1 1（协商仍是 EOM）时不得做无谓的替换`() {
+        // 要求原文："若新解码器与旧同类（EOM→EOM）⇒ 可能根本不需要换，
+        //          不要为了统一而制造无谓的替换"。
+        // 替换会平白丢掉旧解码器的缓冲、并制造一次无意义的状态变化，故钉住"只有一个解码器"。
+        val reply = """<rpc-reply xmlns="$base" message-id="1"><ok/></rpc-reply>"""
+        val made = java.util.Collections.synchronizedList(mutableListOf<CountingDecoder>())
+        val input = GatedInput()
+        // 只通告 1.0 的设备 hello ⇒ 协商结果 EOM
+        input.push(
+            EomFraming.encode(
+                """<hello xmlns="$base"><capabilities>""" +
+                    """<capability>${NetconfFraming.CAP_BASE_10}</capability>""" +
+                    """</capabilities><session-id>78</session-id></hello>""",
+            ),
+        )
+        val protocol = NetconfSessionProtocol(input, SinkOutput()) { f ->
+            CountingDecoder(f.newDecoder()).also { made.add(it) }
+        }
+        try {
+            protocol.open(2_000)
+            assertEquals(NetconfFraming.EOM, protocol.framing)
+            assertEquals(1, made.size, "协商结果仍是 EOM ⇒ 不该换解码器（同类替换是无谓的状态变化）")
+            input.push(EomFraming.encode(reply))
+            assertTrue(protocol.rpc(getRpc(), 2_000).xml.contains("<ok/>"), "EOM 路径必须照样能用")
+        } finally {
+            protocol.close()
         }
     }
 
