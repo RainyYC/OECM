@@ -120,6 +120,96 @@ class NetconfProtocolTest {
     }
 
     // ========================================================================
+    // ★ 报文身份校验：**没有 message-id 的报文不得被当成回复**（RFC 6241 §4.1）
+    //
+    // 修的是"**不该收下的收下了**"这一类：原来 `if (echoed != null && echoed != messageId)`
+    // 意味着"没有 message-id 就**跳过**校验"，于是对端主动推来的通知会被静默收下、
+    // 再经"无 rpc-error 即成功"当成某次 RPC 的回复返回给上层（数据混淆）。
+    //
+    // ⚠️ 三条一组才算证明"改的是那一件事"：
+    //    ① 无 message-id ⇒ 拒绝；② 合法回复 ⇒ 仍然成功；③ id 不匹配 ⇒ 仍然报错（未被放宽/收紧）。
+    // ⚠️ 与"成功 = 没有 rpc-error"（t13 定的，`<get>` 回复没有 `<ok/>`）**不冲突**：
+    //    那条说的是**回复体**，本条说的是**报文身份**。
+    // ========================================================================
+
+    @Test
+    fun `★ 设备回一条没有 message-id 的通知 ⇒ 明确拒绝，不得当成回复`() {
+        // 对端在我方等待 RPC 回复期间，主动推一条通知（无 message-id）。
+        // ⚠️ 严格说：我方 hello **没有通告** notification ⇒ 合规设备不会这么干；
+        //    但**哪怕它是不合规的，我们也不能把它的内容当成自己的回复**。
+        val notification = """<notification xmlns="$base"><eventTime>2026-01-01T00:00:00Z</eventTime>""" +
+            """<event><alarm>PORT-1-1-1 DOWN</alarm></event></notification>"""
+        val device = ScriptedNetconfDevice(responder = { _ -> notification })
+        withSession(device) { protocol ->
+            val e = assertThrows(NetconfProtocolException::class.java) {
+                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+            }
+            val m = e.message!!
+            // ① 说清"缺什么"与"依据是什么"
+            assertTrue(m.contains("没有 message-id"), m)
+            assertTrue(m.contains("RFC 6241 §4.1"), "错误信息要给出协议依据：$m")
+            // ② 说清"收到的是什么"（含原文片段，运维才知道对端发了什么）
+            assertTrue(m.contains("<notification"), "要说清收到的是什么：$m")
+            assertTrue(m.contains("PORT-1-1-1 DOWN"), "要带上原文片段便于定位：$m")
+            // ③ 说清"它不可能是谁的回复"
+            assertTrue(m.contains("RPC(message-id=1)"), "要点名它不可能是哪条请求的回复：$m")
+            // ④ 说清"我们没通告 notification，所以不该收到"
+            assertTrue(m.contains("没有通告"), m)
+            assertTrue(m.contains("notification"), m)
+            // ⑤ 能直接告诉运维怎么办
+            assertTrue(m.contains("处置建议"), "错误信息要能指导处置：$m")
+            assertTrue(m.contains("抓包"), m)
+        }
+    }
+
+    @Test
+    fun `★ 设备回一条缺 message-id 的 rpc-reply ⇒ 同样拒绝（它本身就违规）`() {
+        // ⚠️ 方法名里不能带"."（JVM 不允许）——故 §4.1 只出现在注释与断言消息里。
+        val badReply = """<rpc-reply xmlns="$base"><ok/></rpc-reply>"""
+        val device = ScriptedNetconfDevice(responder = { _ -> badReply })
+        withSession(device) { protocol ->
+            val e = assertThrows(NetconfProtocolException::class.java) {
+                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+            }
+            assertTrue(e.message!!.contains("没有 message-id"), e.message!!)
+            assertTrue(
+                e.message!!.contains("违反 RFC 6241 §4.1"),
+                "要点明『rpc-reply 却缺 id』本身就是违规：${e.message}",
+            )
+        }
+    }
+
+    @Test
+    fun `★ 反向对照：带匹配 message-id 的合法回复仍然成功（没改坏）`() {
+        val device = ScriptedNetconfDevice(responder = { rpc ->
+            ScriptedNetconfDevice.dataReply(rpc.messageId, "<components/>")
+        })
+        withSession(device) { protocol ->
+            val r = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+            assertTrue(r.xml.contains("<components/>"))
+            assertEquals(1, r.messageId)
+        }
+    }
+
+    @Test
+    fun `★ 反向对照：message-id 不匹配仍然报错（既没放宽也没收紧）`() {
+        val device = ScriptedNetconfDevice(responder = { _ ->
+            """<rpc-reply xmlns="$base" message-id="99"><ok/></rpc-reply>"""
+        })
+        withSession(device) { protocol ->
+            val e = assertThrows(NetconfProtocolException::class.java) {
+                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+            }
+            assertTrue(e.message!!.contains("不一致"), e.message!!)
+            assertTrue(e.message!!.contains("99"), e.message!!)
+            assertFalse(
+                e.message!!.contains("没有 message-id"),
+                "id 不匹配与 id 缺失是两种错，信息不得混用：${e.message}",
+            )
+        }
+    }
+
+    // ========================================================================
     // ★★【产品侧】协商后换解码器必须交棒：不得把"hello 之后剩下的字节"丢掉
     //
     // t49 在**测试替身**里查到并修掉的镜像缺陷，这里修的是**产品**那一侧：

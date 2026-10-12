@@ -236,11 +236,38 @@ internal class NetconfSessionProtocol(
         )
         val replyXml = replyBytes.toString(Charsets.UTF_8)
 
-        // ⚠️ message-id 回显校验：对不上说明"这条回复不是我这次请求的"，
-        //    可能是上一个请求的迟到回复，或设备/中间件串了会话。
-        //    把它当成功返回，会让上层把别人的数据当自己的——比报错危险得多。
+        // ⚠️⚠️ message-id 回显校验：这是**报文身份**校验，与"回复体是否成功"是两件事。
+        //
+        // 【协议依据 — RFC 6241 §4.1】
+        //   `<rpc-reply>` **必须**带上与对应 `<rpc>` **相同的 message-id**。
+        //   ⇒ **不带 message-id 的报文，根本不是合法的 `<rpc-reply>`**，
+        //     它不可能属于本次请求。把它当作回复返回给上层 = **数据混淆**
+        //     （上层会拿别人的数据/别人的结论当自己的），比报错危险得多。
+        //
+        // ⚠️ 这里曾经是 `if (echoed != null && echoed != messageId)` —— 即
+        //     "**没有** id 就**跳过**校验"，于是对端主动推来的一条通知会被静默收下、
+        //     再经"无 rpc-error 即成功"当成回复返回。**静默收下不该收的**与
+        //     "静默丢弃不该丢的"是同一族错误（§4.5 / t29 / t50 的立场一致）。
+        //
+        // ⚠️ 我方 hello **没有通告** `notification`/`interleave`（见 CLIENT_CAPABILITIES），
+        //     故合规设备**不应**主动发通知；真收到时，错误信息要把这一点与"怎么查"都写清楚。
         val echoed = NetconfMessages.extractMessageId(replyXml)
-        if (echoed != null && echoed != messageId) {
+        if (echoed == null) {
+            throw NetconfProtocolException(
+                "收到的报文**没有 message-id**，不能当作 RPC(message-id=$messageId) 的回复。" +
+                    "RFC 6241 §4.1 要求 <rpc-reply> **必须**带与请求相同的 message-id；" +
+                    "缺了它，这条报文在协议上就不是本次请求的回复。\n" +
+                    "  它看起来是：${describeUnsolicited(replyXml)}\n" +
+                    "  ⚠️ 我方 hello **没有通告** `notification`/`interleave`，" +
+                    "合规设备不应主动推送此类报文 ⇒ 多半是对端固件/配置的问题（或中间件插话）。\n" +
+                    "  收到的报文前 200 字符：${replyXml.take(200)}\n" +
+                    "  处置建议：① 抓包确认对端是在**我们没有请求**时就发的（记下时间点与载荷）；" +
+                    "② 确认对端型号/固件版本并上报，便于固化为已知问题；" +
+                    "③ 若该设备确需主动推送，则需要先通告 `notification` 并实现交错（interleave）处理" +
+                    "——本层只做请求-应答，不支持交错。",
+            )
+        }
+        if (echoed != messageId) {
             throw NetconfProtocolException(
                 "回复的 message-id=$echoed 与请求的 message-id=$messageId 不一致——" +
                     "这条回复不属于本次请求（迟到回复或会话串扰）。回复前 200 字符：${replyXml.take(200)}",
@@ -328,6 +355,20 @@ internal class NetconfSessionProtocol(
                 throw NetconfTransportException("设备关闭了 NETCONF 会话（等待 $what 时读到流结束）")
             }
         }
+    }
+
+    /**
+     * 把"这条不该出现的报文"描述成人能读的一句话——只为**诊断**，不参与判据。
+     *
+     * 刻意不用 DOM 解析：连解析都失败的报文也要能说清它长什么样，
+     * 而原文片段已经附在异常信息里。
+     */
+    private fun describeUnsolicited(xml: String): String = when {
+        xml.contains("<notification") -> "一条 <notification>（通知/告警报文）"
+        xml.contains("<rpc-reply") ->
+            "一条 <rpc-reply> 却缺 message-id —— 这本身就违反 RFC 6241 §4.1"
+        xml.contains("<hello") -> "另一条 <hello>（对端重复打招呼？）"
+        else -> "不是 <rpc-reply> 的报文（见下方原文）"
     }
 
     private fun writeEom(xml: String) = writeBytes(EomFraming.encode(xml))
