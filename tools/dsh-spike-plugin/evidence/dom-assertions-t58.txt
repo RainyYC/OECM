@@ -137,10 +137,14 @@ $ node scripts/bundle.mjs --check
 ✓ 渲染文本检查：扫描 530 个字符串字面量，没有 markdown 记号
 ```
 
-## ⑥ ★★ 实机量色：**本会话起不了浏览器（如实记录，未完成这一条）**
+## ⑥ 实机量色：**已闭合**（本会话起不了浏览器 ⇒ **由 Lead 在另一环境复测**）
 
-`agent-browser` 在本会话**任何**启动方式都失败，Chrome 一律 `SIGTRAP`（exit 133，
-"追踪或断点陷阱"）。逐字实测：
+⚠️ 为什么是 Lead 跑：我这个沙箱里 Chrome 一律 `SIGTRAP`（exit 133，逐字实测见下），
+而 **Lead 侧同一个 `/usr/bin/google-chrome` 146 直接可用**（`--dump-dom about:blank` 退出码 0）
+⇒ **是那个沙箱的问题，不是全机的**。⇒ 量色与截图两条由 Lead 补跑：
+原始量测 `evidence/lead-measured-t58.txt`，截图 `evidence/lead-t58-expanded.png`（1280×577，展开态一屏）。
+
+**本会话的阻塞（如实保留）**：
 
 ```
 $ agent-browser --session t58 open "http://127.0.0.1:3099/?token=…"
@@ -154,9 +158,41 @@ timeout: 被监视的命令已核心转储        （exit=133 = 128+5 SIGTRAP）
 #         ⇒ 全部同一结果；资源不是原因（可用内存 2.1G、/dev/shm 6.8G、ulimit 无限制）
 ```
 
-⇒ **截图与 computed color 这两条我这轮交不出来**（不是"没做"，是**起不来**）。
+### ★ Lead 的实测（与我的期望值**逐位一致**）
 
-### 待执行：把这段贴进面板页即可拿到全部量色与 legend 证据
+```
+行：PENDING_CONVERGENCE  tone=info     色=rgb(65, 118, 230)
+    DISABLED             tone=neutral  色=rgb(97, 102, 107)
+    PASS（对照）          tone=success  色=rgb(34, 197, 94)
+    ⇒ 三者两两可区分；两个新状态【都不是绿】（纪律① 在渲染层成立）
+
+legend（9 个状态全部渲染，tone→色 一一对应）：
+    PASS success rgb(34,197,94) ｜ FAIL danger rgb(236,19,19) ｜
+    OBSERVED info rgb(65,118,230) ｜ DATA_MISSING warning rgb(245,158,11) ｜
+    SKIPPED_ROLE / SKIPPED_IDLE_CROSS / SKIPPED_UNUSED neutral rgb(97,102,107) ｜
+    PENDING_CONVERGENCE info rgb(65,118,230) ｜ DISABLED neutral rgb(97,102,107)
+    ⇒ legend 由 Object.keys(STATUS_STYLE) 渲染 ⇒ 两个新键**自动进 legend** ✓
+
+兜底：document.body.innerText.includes("未登记的状态") === false
+    ⇒ 补之前它命中的 UNKNOWN_STYLE 现在**不再被命中** ✓
+```
+
+方法（供复现）：`agent-browser` 打开 3099 → 点掉"预览版说明" → 点"**稍后配置**"（未填任何密钥）
+→ 点侧栏 OECM → 展开检查项 9 / 10 → 读 `getComputedStyle`。
+
+⇒ **③ 实机量色 与 ⑤ legend 截图 两条由此闭合**。⚠️ 截图仅留档：Lead 如实说明他**读不了图**，
+**数值证据才是证明颜色那一份**（`evidence/lead-measured-t58.txt`）。
+
+### ★ 顺带发现的一处【失真】（Lead 报的；**不在本笔范围，本笔未改**）
+
+检查项 9 只有 `DISABLED=1`，而它折叠标题写的却是「**全部不适用（跳过 0 条）—— 没有结论可看**」
+⇒ `DISABLED` 既不是"不适用"、也不是"跳过" ⇒ **灰档 aria 对它是失真的**，
+与 t54 修掉的"灰档一律说『全部不适用』——那句对范围跳过是失真的"**同一族**（纪律②）。
+⚠️ 触发它需要一个"只有 `DISABLED` 结果"的检查项，而 §① 已核实这两个状态**当前没有生产路径**
+（该项是我为量色注入的夹具）⇒ 今天还不能被真实报告触发；**本笔按 captain 授权只碰了
+`STATUS_STYLE` 与那几行账本，故没有并进来改**，已作为独立发现回报。
+
+### 复现脚本（Lead 就是用它跑出上面的值的）
 
 ```js
 (() => {
@@ -181,7 +217,7 @@ timeout: 被监视的命令已核心转储        （exit=133 = 128+5 SIGTRAP）
 })()
 ```
 
-**期望（与 t48/t54 用同一个 tone 量过的值对齐）**：
+**期望（与 t48/t54 用同一个 tone 量过的值对齐）—— 下面是**事前**写的期望，**事后**已由 Lead 逐位量到**：
 
 | 状态 | tone | 期望 computed color | 出处（同 tone 已有实测） |
 |---|---|---|---|
@@ -190,8 +226,8 @@ timeout: 被监视的命令已核心转储        （exit=133 = 128+5 SIGTRAP）
 | `PASS`（对照） | `success` | `rgb(34, 197, 94)` | t48/t54 实测 |
 
 ⇒ 三者**两两可区分**；两个新状态都**不是绿**（纪律①）。
-⚠️ 但"**期望**"不等于"**量到**"：t42 的教训正是"tone 写错 ⇒ 静默退回继承色（灰）"，
-   所以这一条**必须真的跑一遍**才算数 —— 这是本笔唯一未闭合的验收项。
+✅ **这一条已闭合**：Lead 的实测值与上表**逐位一致**（见本节前面的实测块），
+  故不再是"期望"，是**量到**（t42 的教训——"tone 写错 ⇒ 静默退回继承色（灰）"——已排除）。
 
 ### 退一步的**静态**佐证（能查到的都查了，但它**不等于**量色）
 

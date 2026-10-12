@@ -513,10 +513,24 @@ t48 的修法是给它们各自的色，不是把某一种提成绿。
 - 去掉一个已覆盖的状态名（临时 `OBSERVED` → `OBSERVED_TYPO`）⇒ 红：「新增状态必须同时补面板 STATUS_STYLE：[OBSERVED]」
 - 往账本塞一条"其实已经覆盖了"的 ⇒ 红：「清单里的 OBSERVED 已经被面板覆盖了 ⇒ 请把它从待办清单删掉」
 
-### ⚠️ 本笔**未闭合**的一条：实机量色与截图
+### 实机验证（量 computed color）—— **已闭合**（成员环境起不了浏览器 ⇒ 由 Lead 在另一环境复测）
 
-起浏览器的会话里 Chrome 一律 `SIGTRAP`（exit 133）⇒ computed color 与截图**没拿到**。
-能给的静态佐证与**待执行脚本 + 期望值**写在 `evidence/dom-assertions-t58.txt`（§6）：
-`info`/`neutral` 在 `Tag.module.css` 里**各有规则、各取不同 token**（不会再现 t42 的"tone 写错 ⇒ 静默退灰"），
-期望 `PENDING_CONVERGENCE`=rgb(65,118,230)、`DISABLED`=rgb(97,102,107)（与 `PASS`=rgb(34,197,94) 可区分）。
-**接手者按 §6 的脚本贴一遍即可闭合这一条。**
+⚠️ 成员会话里 Chrome 一律 `SIGTRAP`（exit 133；`--no-sandbox`/`--headless=old`/`--single-process`/
+`--no-zygote`/系统 chrome 146/隔离 HOME 全试过），而 **Lead 侧同一个 `/usr/bin/google-chrome` 146 可用**
+⇒ 是那个沙箱的问题，不是全机的。**实测值（Lead）与事前期望逐位一致**：
+
+```
+行：PENDING_CONVERGENCE  tone=info     色=rgb(65, 118, 230)  ｜ DISABLED tone=neutral 色=rgb(97, 102, 107)
+    PASS（对照）          tone=success  色=rgb(34, 197, 94)   ⇒ 三者两两可区分；两个新状态都不是绿 ✓
+legend：9 个状态全部渲染、tone→色一一对应（两个新键自动进 legend ✓）
+兜底：document.body.innerText.includes("未登记的状态") === false  ⇒ UNKNOWN_STYLE 不再被命中 ✓
+```
+
+证据：`evidence/lead-measured-t58.txt`（原始量测）、`evidence/lead-t58-expanded.png`（1280×577 展开态一屏，
+**仅留档** —— Lead 如实说明读不了图，数值证据才是证明颜色那份）；成员侧的阻塞实测与静态佐证见
+`evidence/dom-assertions-t58.txt` §6。
+
+⚠️ **顺带发现的一处失真（Lead 报的，本笔未改）**：一个"只有 `DISABLED` 结果"的检查项，
+折叠标题会说「全部不适用（跳过 0 条）—— 没有结论可看」——`DISABLED` 既不是"不适用"也不是"跳过"
+⇒ 与 t54 修掉的"灰档一律说全部不适用"**同一族**（纪律②）。触发它需要这样一个检查项，
+而这两个状态**当前没有生产路径**（见上），故先如实记账、未并进本笔。

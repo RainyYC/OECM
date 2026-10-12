@@ -1,0 +1,38 @@
+t58 实测（Lead 跑的，非成员环境）
+
+【为什么由 Lead 跑】scan-dev 的沙箱里 Chrome 一律 SIGTRAP（exit 133），试过
+--no-sandbox / --headless=old / --single-process / --no-zygote / 系统 chrome 146 /
+隔离 HOME 全部一样。Lead 侧同样的 /usr/bin/google-chrome 146 直接可用
+（`--dump-dom about:blank` 退出码 0）⇒ **是那个沙箱的问题，不是全机的**。
+
+【环境】DSH 封闭实例 3099（scan-dev 自己的 DSH_HOME，站点层 apiBase=3923）+
+        报告 stub 3923（喂含这两个状态的夹具报告）
+【方法】agent-browser 打开 → 点掉"预览版说明" → 点"稍后配置"（**未填任何密钥**）
+        → 点侧栏 OECM → 展开检查项 9 / 10 → 读 getComputedStyle
+
+【行实测：computed color】
+  PENDING_CONVERGENCE  tone=info     色=rgb(65, 118, 230)     ← 期望一致 ✓
+  DISABLED             tone=neutral  色=rgb(97, 102, 107)     ← 期望一致 ✓
+  PASS（对照）          tone=success  色=rgb(34, 197, 94)      ← 期望一致 ✓
+  ⇒ 三者两两可区分；两个新状态都不是绿（纪律① 在【渲染层】成立）
+
+【legend 实测：9 个状态全部渲染，tone → 色 一一对应】
+  PASS               success  rgb(34, 197, 94)
+  FAIL               danger   rgb(236, 19, 19)
+  OBSERVED           info     rgb(65, 118, 230)
+  DATA_MISSING       warning  rgb(245, 158, 11)
+  SKIPPED_ROLE       neutral  rgb(97, 102, 107)
+  SKIPPED_IDLE_CROSS neutral  rgb(97, 102, 107)
+  SKIPPED_UNUSED     neutral  rgb(97, 102, 107)
+  PENDING_CONVERGENCE info    rgb(65, 118, 230)     ← 新增
+  DISABLED           neutral  rgb(97, 102, 107)     ← 新增
+  ⇒ legend 由 Object.keys(STATUS_STYLE) 渲染 ⇒ 两个新键**自动进 legend** ✓
+
+【兜底文案】document.body.innerText.includes("未登记的状态") === **false**
+  ⇒ 补之前它命中的 UNKNOWN_STYLE 现在**不再被命中** ✓
+
+【★ Lead 顺带发现的一处【失真】（不是本笔改出来的，见下条）】
+  检查项 9 只有 DISABLED=1，而它折叠标题写的却是
+    「全部不适用（跳过 0 条）—— 没有结论可看」
+  ⇒ DISABLED 既不是"不适用"、也不是"跳过" ⇒ **灰档 aria 对它是失真的**
+     （与 t54 修掉的"灰档一律说全部不适用 —— 那句对范围跳过是失真的"**同一族**）
