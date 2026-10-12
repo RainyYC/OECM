@@ -264,6 +264,163 @@ class StatusConsumerNetTest {
         }
     }
 
+    /**
+     * ★ 把 `STATUS_STYLE` 解析成 **(名字, tone) 列表**（保留重复项 ⇒ 能查重复键）。
+     *
+     * ⚠️ 与 [panelStatusStyleKeys] 的区别：那个返回 `Set`（重复键会被**静默吞掉**），
+     *    这个保序保重复 —— t61 的第二个坑正是"解冲突时插出了重复键"。
+     */
+    private fun panelStatusStyleEntries(js: String): List<Pair<String, String>> {
+        val block = Regex("""const\s+STATUS_STYLE\s*=\s*\{(.*?)\n\};""", RegexOption.DOT_MATCHES_ALL)
+            .find(js)?.groupValues?.get(1) ?: error("面板里找不到 STATUS_STYLE 映射块")
+        return Regex("""(?m)^\s*([A-Z][A-Z_]+)\s*:\s*\{\s*tone:\s*"([a-z]+)"""")
+            .findAll(block)
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .toList()
+    }
+
+    @Test
+    @DisplayName("★★★ 面板的 tone 纪律：**只有判据结论**才许着绿/着红（依据：CheckStatus.isVerdict）")
+    fun `panel tones never colour a non-verdict as pass or fail`() {
+        val js = panelSource()
+        val tone: Map<String, String> = panelStatusStyleEntries(js).toMap()
+        val verdictTones = setOf("success", "danger")
+
+        // ① ★ 主判据（**由后端语义推出，不照抄注释**）：
+        //    `CheckStatus.isVerdict` 说"只有 PASS / FAIL 是判据结论" ⇒ 绿/红是**结论色**
+        //    ⇒ 任何非结论状态都不许用它们。这一条同时覆盖"跳过族不得着绿"与"不得着红"。
+        CheckStatus.entries.filterNot { it.isVerdict }.forEach { st ->
+            val t = tone[st.name]
+            assertTrue(t != null, "面板没登记 ${st.name}（覆盖由 N2 管，这里先要能拿到 tone）")
+            assertTrue(
+                t !in verdictTones,
+                "★ ${st.name} 不是判据结论（isVerdict=false）⇒ 不得着绿/着红，现在是 tone=$t。" +
+                    "红了绿了就是把「没评估/不是结论」读成了「通过/不通过」（§13.4 + §15 红线 3）",
+            )
+        }
+        // ② 反向：判据结论**必须**用结论色（否则"一眼扫出哪项要看"失效）
+        assertEquals("success", tone["PASS"], "PASS 是判据满足 ⇒ 必须是 success（绿）")
+        assertEquals("danger", tone["FAIL"], "FAIL 是判据未满足 ⇒ 必须是 danger（红）")
+        // ③ "不同的事实要给不同的信号"（t42）：没读到 ≠ 没评估，观测 ≠ 通过
+        assertEquals("warning", tone["DATA_MISSING"], "取数缺叶是「没检查完整」，要能一眼区别于跳过族")
+        assertEquals("info", tone["OBSERVED"], "观测值是「评估了但不判」，既不绿也不灰（实测过蓝：t48/t54/t60）")
+        assertTrue(tone["DATA_MISSING"] != tone["SKIPPED_ROLE"], "缺叶与跳过不得同色（t42 的教训）")
+        assertTrue(tone["OBSERVED"] != tone["PASS"] && tone["OBSERVED"] != tone["FAIL"], "观测值不得与结论同色")
+        // ④ 跳过族 + 配置关闭：都是"没有结论可看" ⇒ 同族中性色
+        CheckStatus.entries
+            .filter { it.name.startsWith("SKIPPED_") || it.name == "DISABLED" }
+            .forEach { assertEquals("neutral", tone[it.name], "${it.name} 属于「没有结论可看」一族 ⇒ neutral") }
+        // ⑤ 设备侧的过渡态与运维的配置选择**不同族** ⇒ 颜色刻意不同（见面板注释）
+        assertEquals("info", tone["PENDING_CONVERGENCE"], "收敛过渡态属「事实·不是结论」那一档")
+        assertTrue(tone["PENDING_CONVERGENCE"] != tone["DISABLED"], "过渡态与配置关闭不得同色")
+    }
+
+    @Test
+    @DisplayName("★★ 面板构建守卫仍在：bundle.mjs 两侧验语法 + STATUS_STYLE 没有重复键")
+    fun `panel build guards stay in place`() {
+        val root = repoRoot()
+        val bundle = Files.readString(root.resolve("tools/dsh-spike-plugin/scripts/bundle.mjs"))
+        // ⚠️ 这条只证明"守卫还在"，**不证明它有效**（有效性由插件自己的 node 用例证明：
+        //    `node --test tools/dsh-spike-plugin/test/bundle-syntax.test.mjs`，4 条）。
+        //    为什么还要它：`--check` 的"逐字复现"**挡不住语法错误**（t61 的洞），
+        //    而 Gradle 的 `:app:test` 是这批守卫里唯一"每次都会跑"的那一道 ——
+        //    它至少要能发现「有人把语法校验删了」。
+        assertTrue(
+            bundle.contains("function syntaxCheck("),
+            "bundle.mjs 里的 JS 语法校验被删了：`--check` 只证明「产物没被手工改过」，不证明「能跑」（t61）",
+        )
+        // ⚠️ 断言**调用点**（不是"文件里出现过 `syntaxCheck(`"）：t61 的第一次版本只数了出现次数，
+        //    把"src 那侧被注释掉"判成了绿（变异 M3 存活）—— 教训：断言要盯**真的会失效的那个东西**。
+        //    这里要求**行首未注释**的调用，且参数里点名了**两侧各自的路径**。
+        listOf(
+            "src/client.js" to Regex("""(?m)^\s*syntaxCheck\([^)]*"src/client\.js""""),
+            "lib/client.js" to Regex("""(?m)^\s*syntaxCheck\([^)]*lib/client\.js"""),
+        ).forEach { (label, call) ->
+            assertTrue(
+                call.containsMatchIn(bundle),
+                "语法校验要**两侧都验**（作者态源码 + 产物），$label 那一侧的行首调用不见了：${call.pattern}",
+            )
+        }
+        assertTrue(bundle.contains("--check"), "bundle.mjs 该有 --check 路径")
+
+        // ★ 第二个坑：解冲突时插出**重复键**（后一个静默覆盖前一个 ⇒ 一个条目的语义凭空消失）
+        val entries = panelStatusStyleEntries(panelSource())
+        val names = entries.map { it.first }
+        val dup = names.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        assertTrue(dup.isEmpty(), "STATUS_STYLE 里有重复键（后一个会静默覆盖前一个）：$dup")
+        assertEquals(names.size, names.toSet().size, "STATUS_STYLE 的键必须唯一：$names")
+    }
+
+    /**
+     * 取出面板源码里**真正的字符串字面量**（跳过注释、跳过模板串的转义）—— `(行号, 内容)`。
+     *
+     * ⚠️ 为什么不能拿正则直接扫全文：注释里**允许**记历史（"那句曾写成 `全部不适用…`"），
+     *    而正则分不清"注释里的引号"与"代码里的引号" ⇒ 会把注释也当成文案判红
+     *    （本笔第一次就是这么红的：条款项是对的，判据太粗）。
+     * ⚠️ 与 `bundle.mjs` 的 `renderedStrings` 同一思路；这里是 Kotlin 侧的够用版。
+     */
+    private fun panelStringLiterals(js: String): List<Pair<Int, String>> {
+        val out = mutableListOf<Pair<Int, String>>()
+        var i = 0
+        var line = 1
+        var mode = "code" // code | line | block | string
+        var quote = ' '
+        var start = 0
+        while (i < js.length) {
+            val c = js[i]
+            val n = if (i + 1 < js.length) js[i + 1] else '\u0000'
+            if (c == '\n') line += 1
+            when (mode) {
+                "code" -> when {
+                    c == '/' && n == '*' -> { mode = "block"; i += 2; continue }
+                    c == '/' && n == '/' -> { mode = "line"; i += 2; continue }
+                    c == '"' || c == '\'' || c == '`' -> { mode = "string"; quote = c; start = i + 1; i += 1; continue }
+                    else -> i += 1
+                }
+                "line" -> when { c == '\n' -> { mode = "code"; i += 1 }; else -> i += 1 }
+                "block" -> when { c == '*' && n == '/' -> { mode = "code"; i += 2 }; else -> i += 1 }
+                else -> when {
+                    c == '\\' -> i += 2
+                    c == quote -> { out.add(line to js.substring(start, i)); mode = "code"; i += 1 }
+                    else -> i += 1
+                }
+            }
+        }
+        return out
+    }
+
+    @Test
+    @DisplayName("★★ 灰档那句不概括成「全部不适用」：按族说（t61 的裁决，防它被合并回去）")
+    fun `gray sentence names each skip family instead of calling everything inapplicable`() {
+        val js = panelSource()
+
+        // ⚠️ 这条只盯**措辞不许被合并回去**（语义的正确性由实机证据与两个族的计数共同保证：
+        //    见 evidence/dom-assertions-t61.txt —— 项 4/7/20 三种形状的 aria 逐字留档）。
+        // 为什么要它：这句"全部不适用"在 t48 → t54 → t60 三笔里**反复**被指为失真
+        // （t60 治了范围跳过与 DISABLED，t61 才治到 `SKIPPED_IDLE_CROSS`）⇒ 值得一道闸门。
+        val literals = panelStringLiterals(js)
+        val inapplicable = literals.filter { it.second.contains("全部不适用") }
+        assertTrue(
+            inapplicable.isEmpty(),
+            "灰档那句话又变回「全部不适用」了（注释里允许记历史，但**文案**里不许）—— " +
+                "后端对 `SKIPPED_IDLE_CROSS` 只说「跳过『无光』判据」，没说「不适用」；" +
+                "t61 的裁决是按族说：`按角色跳过 A 条 · 交叉活跃跳过 B 条`。命中：$inapplicable",
+        )
+        // 两族都要**各自**出现在那句里（合成一句 or 只留一族都不行）
+        listOf("按角色跳过 ", "交叉活跃跳过 ").forEach { family ->
+            assertTrue(
+                literals.any { it.second.contains(family) },
+                "灰档的句子必须逐族点名，缺了：$family",
+            )
+        }
+        // 且两族各自用的是**自己的**计数（不是 role+idle 的合计）——
+        // 合计在"只有跳过族"的场合会把两族混成一个数，正是失真来源。
+        assertTrue(
+            js.contains("String(roleOnlyCount)") && js.contains("String(idleCrossCount)"),
+            "两族必须用各自的计数（不能用 `skippedRoleCount` 那种 role+idle 合计）",
+        )
+    }
+
     // ========================================================================
     // N4 只读 HTTP 面的 JSON
     // ========================================================================

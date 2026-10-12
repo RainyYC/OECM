@@ -343,6 +343,13 @@ function CheckItem(props) {
   // ⚠️ "跳过"族有三个取值（按角色 / 交叉活跃 / **按范围**）：合计要全算，
   //    否则只含 `SKIPPED_UNUSED` 的项会被说成"跳过 0 条"（同时也把两族混为一谈）。
   const skippedRoleCount = (counts.SKIPPED_ROLE ?? 0) + (counts.SKIPPED_IDLE_CROSS ?? 0);
+  // ★ t61（Lead 裁决）：那一句"全部不适用（跳过 N 条）"把 `SKIPPED_IDLE_CROSS` 也包了进去，
+  //   而后端 KDoc 对它只说"**跳过『无光』判据**"、**没说是"不适用"** ⇒ 与 t54/t58/t60 同族的**失真**。
+  //   ⇒ **按族拆开**（裁决原话：「"会改写 t54 的验收证据"不是保留失真的理由」）。
+  //   ⚠️ 只拆这一句：`skippedRoleCount` 与**其余几句**（含 `SKIPPED_UNUSED` 的两句、`OBSERVED+UNUSED` 那句）
+  //      逐字不动 —— 那几句的 t54 验收证据仍然逐字有效。
+  const roleOnlyCount = counts.SKIPPED_ROLE ?? 0;
+  const idleCrossCount = counts.SKIPPED_IDLE_CROSS ?? 0;
   const skippedUnusedCount = counts.SKIPPED_UNUSED ?? 0;
   const skippedCount = skippedRoleCount + skippedUnusedCount;
   // ★★ 灰档（阶梯第 5 档"其余"）的成员**逐个点名**（t60 治的根因：文案不能"按档位写死"）：
@@ -371,6 +378,15 @@ function CheckItem(props) {
     grayExtraParts.push(k + " " + String(counts[k]) + " 条（后端报出的状态名，本面板未登记）");
   });
   const grayExtra = grayExtraParts.length > 0 ? " · " + grayExtraParts.join(" · ") : "";
+  // ★ 灰档里"只有跳过族"时的句子：**按族**说，不把两族概括成一句"全部不适用"
+  const graySkipParts = [];
+  if (roleOnlyCount > 0) {
+    graySkipParts.push("按角色跳过 " + String(roleOnlyCount) + " 条（后端：该角色的对象不适用本判据）");
+  }
+  if (idleCrossCount > 0) {
+    graySkipParts.push("交叉活跃跳过 " + String(idleCrossCount) + " 条（后端：跳过『无光』判据 —— 不是「不适用」）");
+  }
+  const graySkipSentence = graySkipParts.join(" · ") + " —— 没有结论可看";
 
   // 阶梯（顺序就是优先级，别随手调）：FAIL > DATA_MISSING > PASS > OBSERVED > 其余
   const marker =
@@ -423,7 +439,8 @@ function CheckItem(props) {
                 ? "没有结论可看：" + grayExtraParts.join(" · ") +
                   (skippedRoleCount > 0 ? " · 按角色跳过 " + String(skippedRoleCount) + " 条" : "") +
                   " —— 跳过与配置关闭都不是「通过」"
-                : "全部不适用（跳过 " + String(skippedCount) + " 条）—— 没有结论可看";
+                // ★ t61：这里原来是"全部不适用（跳过 N 条）—— 没有结论可看"（把 role 与 idle-cross 概括成一句）
+                : graySkipSentence;
 
   /**
    * info 档的标记：**自绘一个与 `StateDot` 几何完全一致的小圆点**。

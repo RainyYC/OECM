@@ -7,7 +7,8 @@
  *    ② 四类错误必须可区分（混成一句"取数失败"，运维就得挨个猜）
  *    这两条都只能靠断言钉住。
  *
- * 跑法：node --test tools/dsh-spike-plugin/test/
+ * 跑法：node --test tools/dsh-spike-plugin/test/*.test.mjs
+ *      （⚠️ `node --test <目录>` 在 Node 24 上会被当成模块路径 ⇒ MODULE_NOT_FOUND，别用目录形式）
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";

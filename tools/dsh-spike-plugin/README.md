@@ -206,7 +206,10 @@ profile patch 的那一行（`config` 由插件的 `apply(ctx, config)` 收到�
 1. 浏览器只 fetch **本插件的同源路由**（实测网络面板里唯一的请求是
    `GET http://127.0.0.1:3099/oecm/inspection-report`，**没有**对 3921 的直连、**没有** Authorization 头）；
 2. 令牌只在宿主进程里存活，随每次请求从 0600 文件读（**不进**配置、不进日志、不进响应体）；
-   有 19 条 `node --test` 断言盯着"成功/失败两条路径的响应体里逐字不含令牌"；
+   有 23 条 `node --test` 断言盯着"成功/失败两条路径的响应体里逐字不含令牌"
+   （19 条宿主半边 + 4 条 `bundle.mjs` 的**语法校验**用例，见 `test/bundle-syntax.test.mjs`）；
+   ⚠️ 跑法用 `node --test tools/dsh-spike-plugin/test/*.test.mjs`
+   —— `node --test <目录>` 在 Node 24 上会被当成模块路径（MODULE_NOT_FOUND），实测过；
 3. 页面里 grep 不到 `Bearer` / 令牌 / `3921`（DOM 断言）。
 
 **⚠️ 配置纪律**：`token` / `apiToken` / `authorization` / `secret` / `password` / `apiKey` 之类
