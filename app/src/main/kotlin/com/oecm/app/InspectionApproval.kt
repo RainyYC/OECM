@@ -320,6 +320,14 @@ internal class InspectionApproval(
         )
     }
 
+    /**
+     * 单条查询（路由用）。
+     *
+     * ⚠️ 可见性由调用方过 [visibleTo] —— 这里**不**做权限判定，
+     *    因为"能不能看"与"这条是什么"是两件事，混在一起会让后续加规则时忘掉一条分支。
+     */
+    fun find(id: String): InspectionRequest? = store.get(id)
+
     /** 供路由层做能力判定（**不**碰 `ApiCapability` 的既有语义：只读它）。 */
     companion object {
         fun can(caller: AuthenticatedCaller, capability: ApiCapability): Boolean =

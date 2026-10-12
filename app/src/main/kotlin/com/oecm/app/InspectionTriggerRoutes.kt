@@ -30,8 +30,6 @@
  */
 package com.oecm.app
 
-import com.oecm.host.device.ConnectDecision
-import com.oecm.host.device.DeviceRegistry
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebHandler
 import com.oecm.host.web.WebRequest
@@ -120,24 +118,16 @@ object InspectionTriggerRoutes {
         }
 
         // ---- ③ 设备预检（404）----
-        // ⚠️ 这里用的**就是** CLI 那条闸的同一份实现（DeviceRegistry.decide），
-        //    不是复制：档案 → 白名单 → 凭据引用 三关都过才可能得到 Allowed。
-        //    为了立刻给出 404（而不是等到异步任务失败），我们**提前调用一次**它；
-        //    真正的执行仍会在 InspectionRunner 里再走一遍（同一份代码，幂等）。
-        if (config.devices.none { it.id == device }) {
-            // 不区分"不存在"与"没纳管"（契约 §5.4）：拒绝原因只进审计。
-            trigger.auditRefusal(device, caller, "unknown_device:设备不在档案里", reasonLength)
-            return unknownDevice()
-        }
-        when (val decision = DeviceRegistry.of(config.devices, config.admission.toWhitelist())
-            .decide(device) { env[it] }) {
-            is ConnectDecision.Refused -> {
-                // ⚠️ reason 取值受限于 RefusalReason（契约 §4.3 的"取值"那条），
-                //    故审计里记的是**枚举名**，不是自由文本。
-                trigger.auditRefusal(device, caller, "unknown_device:${decision.reason}", reasonLength)
+        // ⚠️ 用的是**就是** CLI 那条闸的同一份实现（`DeviceRegistry.decide`），且与
+        //    审批路由的 `/requests` **共用同一个函数**（[InspectionPreflight]）——
+        //    两条路由各写一份"档案 → 白名单 → 凭据"必然分叉，而分叉的症状是
+        //    "某条入口的 404 与另一条不一样"（最难发现的一类不一致）。
+        when (val pre = InspectionPreflight.check(config, device, env)) {
+            is PreflightResult.Ok -> Unit
+            is PreflightResult.UnknownDevice -> {
+                trigger.auditRefusal(device, caller, pre.reason, reasonLength)
                 return unknownDevice()
             }
-            is ConnectDecision.Allowed -> Unit
         }
 
         // ---- ④ 单飞 / 间隔（409 优先于 429）→ 202 ----
@@ -262,9 +252,9 @@ object InspectionTriggerRoutes {
         return sb.toString()
     }
 
-    private fun jsonObject(vararg pairs: Pair<String, String>): String =
+    internal fun jsonObject(vararg pairs: Pair<String, String>): String =
         pairs.joinToString(prefix = "{", postfix = "}") { (k, v) -> "${WebResponse.quote(k)}:${WebResponse.quote(v)}" }
 
-    private fun jsonBody(code: String, message: String, vararg extra: Pair<String, String>): String =
+    internal fun jsonBody(code: String, message: String, vararg extra: Pair<String, String>): String =
         jsonObject(*arrayOf("error" to code, "message" to message), *extra)
 }
