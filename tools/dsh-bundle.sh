@@ -57,6 +57,11 @@ if [ -z "${DSH_BIN:-}" ]; then
   DSH_BIN="$(ls -d "${HOME}/.local/share/pnpm/global/5/.pnpm/@deepseek-ai+dsh@${DSH_VERSION_EXPECTED}_"*/node_modules/@deepseek-ai/dsh/lib/bin.js 2>/dev/null | head -1 || true)"
 fi
 [ -f "${DSH_BIN:-}" ] || { echo "✗ 找不到 dsh ${DSH_VERSION_EXPECTED}（可设 DSH_BIN）" >&2; exit 2; }
+# ★ 必须 export：下面第 92 行要调 dsh-assemble.sh，而**它自己也会读 DSH_BIN**。
+#   不 export 的话子进程看不到，它会退回"硬编码的 pnpm 全局路径"——
+#   那个路径只在开发机上存在 ⇒ CI / 别的机器上会报"找不到 dsh"（exit 2）。
+export DSH_BIN
+export NODE_BIN
 # DSH 的"依赖闭包"在 pnpm 全局树里（profile 自己什么都不装）—— 从 bin.js 反推它的根
 DSH_GLOBAL_ROOT="$(cd "$(dirname "$DSH_BIN")/../../../../../.." && pwd)"   # …/global/5
 NODE_BIN="${NODE_BIN:-$(command -v node)}"
