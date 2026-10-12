@@ -6,7 +6,8 @@
  *    Lead 解 `t58 × t60` 冲突时把 `STATUS_STYLE` 写成 `DISABLED: {…},};`（+ 重复键），
  *    `--check` **照样 ✓**，直到运行时才炸 ⇒ 那半条安全网被当成了"产物能跑"的证明。
  *
- * 跑法：node --test tools/dsh-spike-plugin/test/
+ * 跑法：node --test tools/dsh-spike-plugin/test/*.test.mjs
+ *      （⚠️ `node --test <目录>` 在 Node 24 上会被当成模块路径 ⇒ MODULE_NOT_FOUND，别用目录形式）
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
