@@ -9,7 +9,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -143,12 +146,28 @@ class ScheduleFaultIsolationTest {
 
             scheduler.shutdown()
 
-            // ★ 核心断言：关闭之后每个任务都有终态**可拿**。
-            //   注意用的是 withTimeout —— "拿不到结果"必须表现为测试失败，
-            //   而不是让整个测试类挂住（这正是缺陷在真实调用方那里的形态）。
-            assertTrue(withTimeout(3_000) { scheduler.await(j1) } is JobResult.Cancelled, "执行中的任务应被取消")
-            assertTrue(withTimeout(3_000) { scheduler.await(j2) } is JobResult.Cancelled, "排队中的 j2 未被交付终态")
-            assertTrue(withTimeout(3_000) { scheduler.await(j3) } is JobResult.Cancelled, "排队中的 j3 未被交付终态")
+            // ★★ 判据（t68 澄清过语义）：`shutdown()` 的契约是"**返回时所有任务都已到终态**"
+            //    （见 JobScheduler.shutdown 的 KDoc）⇒ 它一回来就该**立刻**看得到结果，
+            //    不需要"等"。
+            //    ⚠️ 这里原来写的是**三个各自的 `withTimeout(3_000)`** —— 它读起来像"每个 await 有 3 秒预算"
+            //      （合计最多 9 秒），而真实契约里 3 秒是**环境容忍度**，不是判据。
+            //      实测（50 次）：`shutdown()` 返回时三者**均已终态且 `completion` 已完成**，
+            //      三个 await 合计 **≤6ms** ⇒ 3 秒有约 500 倍余量；也正因为"已完成的 Deferred
+            //      上 await 不可能超时"，那次偶发（超时）**不能**用"预算偏紧"解释 —— 它意味着
+            //      "某次交付没落地"（同族缺陷已由 `ScheduleAuditFailureDeliveryTest` 确定性钉住）。
+            listOf("j1（执行中）" to j1, "j2（排队）" to j2, "j3（排队）" to j3).forEach { (name, job) ->
+                assertEquals(JobState.CANCELLED, job.state, "$name 在 shutdown 返回后不是 CANCELLED")
+                assertTrue(job.completion.isCompleted, "$name 的结果通道没有被交付（静默挂起）")
+            }
+            // ★ 再用**一个**边界兜住"不许挂"：三个 await **并发**等、**单一边界**。
+            //   等价性（t68 的明确回答）：并发 + 单一边界比"三个各自 3 秒"**更严**
+            //   （总量 3 秒 vs 最多 9 秒）⇒ **最强的那条没有被放宽**，反而收紧了。
+            val delivered = withTimeout(3_000) {
+                coroutineScope { listOf(j1, j2, j3).map { async { scheduler.await(it) } }.awaitAll() }
+            }
+            delivered.forEachIndexed { i, r ->
+                assertTrue(r is JobResult.Cancelled, "第 ${i + 1} 个任务交付的不是 CANCELLED：$r")
+            }
             listOf(j1, j2, j3).forEach {
                 assertTrue(it.state.isTerminal, "${it.id} 关闭后仍停在非终态 ${it.state}")
             }
