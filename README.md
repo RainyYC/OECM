@@ -103,8 +103,11 @@ grep -rhoE "^\s*@(Test|ParameterizedTest|RepeatedTest)\b" --include="*.kt" <模�
 
 ```bash
 echo "$TMPDIR"      # /tmp 是 tmpfs，且【每次 bash 调用都重置】
-ls -ld "$HOME"      # 只读
 ```
+
+⚠️ 曾经这里还写着"`$HOME` 只读"——**那是错的，已核实**：`$HOME` 的写权限
+**取决于会话的文件策略**（`workspace-write` 下会被沙箱拒；`danger-full-access` 下可写）。
+⇒ 所以"**放仓内 gitignored 路径**"才是**在任何策略下都成立**的写法，这也是本节结论。
 
 ⇒ 放到**仓库里 gitignored 的路径**（如 `<模块>/build/probe/`）即可，效果一样、还不丢。
 ⚠️ 但**别放到会被 `git checkout --` 波及的地方** —— 那正是本仓丢过四次改动的原因。
