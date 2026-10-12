@@ -148,6 +148,12 @@ data class AppConfig(
     val deviceCapacity: Int,
     /** 同一设备两次巡检触发之间的最短间隔（ms）。0 = 不限。见 [ConfigKeys.INSPECTION_MIN_INTERVAL_MS]。 */
     val inspectionMinIntervalMs: Long = 0,
+
+    /** 待批申请的有效期（ms）。见 [ConfigKeys.APPROVAL_PENDING_TTL_MS]。 */
+    val approvalPendingTtlMs: Long = 300_000,
+
+    /** 已批票的有效期（ms）。见 [ConfigKeys.APPROVAL_TICKET_TTL_MS]。 */
+    val approvalTicketTtlMs: Long = 60_000,
     val sessionRaw: Map<String, String>,
     val pluginRaw: Map<String, String>,
     val admission: AdmissionConfig,
@@ -207,6 +213,22 @@ object ConfigKeys {
      *    防的是"两次真的并发"。两者语义不同，故响应码也不同（409 vs 429）。
      */
     const val INSPECTION_MIN_INTERVAL_MS = "oecm.inspection.minIntervalMs"
+
+    /**
+     * **待批**申请的有效期（毫秒，默认 5 分钟）。
+     *
+     * ⚠️ 不给过期 = 一张**长期通行证**（契约 §3.5）：深夜发起、次日早上被"顺手"批准，
+     *    那是**盲签**——申请表达的是"现在做这件事"，不是"以后随时可做"。
+     */
+    const val APPROVAL_PENDING_TTL_MS = "oecm.approval.pendingTtlMs"
+
+    /**
+     * **已批票**的有效期（毫秒，默认 60 秒）。
+     *
+     * ⚠️ 批准的语义是"**现在**可以做"；窗口越短，"票被别人捡去用"与
+     *    "批准人心里的上下文早已过期"这两件事的概率越低（契约 §3.5）。
+     */
+    const val APPROVAL_TICKET_TTL_MS = "oecm.approval.ticketTtlMs"
     const val ADMISSION_SEGMENTS = "admission.segments"
     const val HOSTKEY_KNOWN_HOSTS = "oecm.device.hostKey.knownHosts"
     const val HOSTKEY_FINGERPRINTS = "oecm.device.hostKey.fingerprints"
@@ -251,6 +273,8 @@ object ConfigKeys {
         AUDIT_PATH to "OECM_AUDIT_PATH",
         MAX_CONCURRENT to "OECM_MAX_CONCURRENT",
         INSPECTION_MIN_INTERVAL_MS to "OECM_INSPECTION_MIN_INTERVAL_MS",
+        APPROVAL_PENDING_TTL_MS to "OECM_APPROVAL_PENDING_TTL_MS",
+        APPROVAL_TICKET_TTL_MS to "OECM_APPROVAL_TICKET_TTL_MS",
         DEVICE_CAPACITY to "OECM_DEVICE_CAPACITY",
         ADMISSION_SEGMENTS to "OECM_ADMISSION_SEGMENTS",
         HOSTKEY_KNOWN_HOSTS to "OECM_HOSTKEY_KNOWN_HOSTS",
@@ -465,6 +489,23 @@ object AppConfigLoader {
                 throw ConfigException("${ConfigKeys.INSPECTION_MIN_INTERVAL_MS} 不得为负（原样收到：$it）")
             }
         }
+        val approvalPendingTtlMs = longOf(
+            raw(ConfigKeys.APPROVAL_PENDING_TTL_MS) ?: "300000",
+            ConfigKeys.APPROVAL_PENDING_TTL_MS,
+        ).also {
+            if (it <= 0) {
+                throw ConfigException("${ConfigKeys.APPROVAL_PENDING_TTL_MS} 必须为正（原样收到：$it）——" +
+                    "过期是审批链的必要组成：不给过期等于发长期通行证")
+            }
+        }
+        val approvalTicketTtlMs = longOf(
+            raw(ConfigKeys.APPROVAL_TICKET_TTL_MS) ?: "60000",
+            ConfigKeys.APPROVAL_TICKET_TTL_MS,
+        ).also {
+            if (it <= 0) {
+                throw ConfigException("${ConfigKeys.APPROVAL_TICKET_TTL_MS} 必须为正（原样收到：$it）")
+            }
+        }
         if (maxConcurrent < 1) {
             throw ConfigException("有界并发上限必须 ≥ 1（${ConfigKeys.MAX_CONCURRENT}=$maxConcurrent）")
         }
@@ -522,6 +563,8 @@ object AppConfigLoader {
             maxConcurrent = maxConcurrent,
             deviceCapacity = deviceCapacity,
             inspectionMinIntervalMs = inspectionMinIntervalMs,
+            approvalPendingTtlMs = approvalPendingTtlMs,
+            approvalTicketTtlMs = approvalTicketTtlMs,
             sessionRaw = sessionRaw,
             pluginRaw = pluginRaw,
             admission = admission,
