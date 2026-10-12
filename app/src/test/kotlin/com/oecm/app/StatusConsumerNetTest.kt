@@ -264,6 +264,87 @@ class StatusConsumerNetTest {
         }
     }
 
+    /**
+     * ★ 把 `STATUS_STYLE` 解析成 **(名字, tone) 列表**（保留重复项 ⇒ 能查重复键）。
+     *
+     * ⚠️ 与 [panelStatusStyleKeys] 的区别：那个返回 `Set`（重复键会被**静默吞掉**），
+     *    这个保序保重复 —— t61 的第二个坑正是"解冲突时插出了重复键"。
+     */
+    private fun panelStatusStyleEntries(js: String): List<Pair<String, String>> {
+        val block = Regex("""const\s+STATUS_STYLE\s*=\s*\{(.*?)\n\};""", RegexOption.DOT_MATCHES_ALL)
+            .find(js)?.groupValues?.get(1) ?: error("面板里找不到 STATUS_STYLE 映射块")
+        return Regex("""(?m)^\s*([A-Z][A-Z_]+)\s*:\s*\{\s*tone:\s*"([a-z]+)"""")
+            .findAll(block)
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .toList()
+    }
+
+    @Test
+    @DisplayName("★★★ 面板的 tone 纪律：**只有判据结论**才许着绿/着红（依据：CheckStatus.isVerdict）")
+    fun `panel tones never colour a non-verdict as pass or fail`() {
+        val js = panelSource()
+        val tone: Map<String, String> = panelStatusStyleEntries(js).toMap()
+        val verdictTones = setOf("success", "danger")
+
+        // ① ★ 主判据（**由后端语义推出，不照抄注释**）：
+        //    `CheckStatus.isVerdict` 说"只有 PASS / FAIL 是判据结论" ⇒ 绿/红是**结论色**
+        //    ⇒ 任何非结论状态都不许用它们。这一条同时覆盖"跳过族不得着绿"与"不得着红"。
+        CheckStatus.entries.filterNot { it.isVerdict }.forEach { st ->
+            val t = tone[st.name]
+            assertTrue(t != null, "面板没登记 ${st.name}（覆盖由 N2 管，这里先要能拿到 tone）")
+            assertTrue(
+                t !in verdictTones,
+                "★ ${st.name} 不是判据结论（isVerdict=false）⇒ 不得着绿/着红，现在是 tone=$t。" +
+                    "红了绿了就是把「没评估/不是结论」读成了「通过/不通过」（§13.4 + §15 红线 3）",
+            )
+        }
+        // ② 反向：判据结论**必须**用结论色（否则"一眼扫出哪项要看"失效）
+        assertEquals("success", tone["PASS"], "PASS 是判据满足 ⇒ 必须是 success（绿）")
+        assertEquals("danger", tone["FAIL"], "FAIL 是判据未满足 ⇒ 必须是 danger（红）")
+        // ③ "不同的事实要给不同的信号"（t42）：没读到 ≠ 没评估，观测 ≠ 通过
+        assertEquals("warning", tone["DATA_MISSING"], "取数缺叶是「没检查完整」，要能一眼区别于跳过族")
+        assertEquals("info", tone["OBSERVED"], "观测值是「评估了但不判」，既不绿也不灰（实测过蓝：t48/t54/t60）")
+        assertTrue(tone["DATA_MISSING"] != tone["SKIPPED_ROLE"], "缺叶与跳过不得同色（t42 的教训）")
+        assertTrue(tone["OBSERVED"] != tone["PASS"] && tone["OBSERVED"] != tone["FAIL"], "观测值不得与结论同色")
+        // ④ 跳过族 + 配置关闭：都是"没有结论可看" ⇒ 同族中性色
+        CheckStatus.entries
+            .filter { it.name.startsWith("SKIPPED_") || it.name == "DISABLED" }
+            .forEach { assertEquals("neutral", tone[it.name], "${it.name} 属于「没有结论可看」一族 ⇒ neutral") }
+        // ⑤ 设备侧的过渡态与运维的配置选择**不同族** ⇒ 颜色刻意不同（见面板注释）
+        assertEquals("info", tone["PENDING_CONVERGENCE"], "收敛过渡态属「事实·不是结论」那一档")
+        assertTrue(tone["PENDING_CONVERGENCE"] != tone["DISABLED"], "过渡态与配置关闭不得同色")
+    }
+
+    @Test
+    @DisplayName("★★ 面板构建守卫仍在：bundle.mjs 两侧验语法 + STATUS_STYLE 没有重复键")
+    fun `panel build guards stay in place`() {
+        val root = repoRoot()
+        val bundle = Files.readString(root.resolve("tools/dsh-spike-plugin/scripts/bundle.mjs"))
+        // ⚠️ 这条只证明"守卫还在"，**不证明它有效**（有效性由插件自己的 node 用例证明：
+        //    `node --test tools/dsh-spike-plugin/test/bundle-syntax.test.mjs`，4 条）。
+        //    为什么还要它：`--check` 的"逐字复现"**挡不住语法错误**（t61 的洞），
+        //    而 Gradle 的 `:app:test` 是这批守卫里唯一"每次都会跑"的那一道 ——
+        //    它至少要能发现「有人把语法校验删了」。
+        assertTrue(
+            bundle.contains("function syntaxCheck("),
+            "bundle.mjs 里的 JS 语法校验被删了：`--check` 只证明「产物没被手工改过」，不证明「能跑」（t61）",
+        )
+        listOf("src/client.js", "lib/client.js").forEach { label ->
+            assertTrue(
+                bundle.contains("syntaxCheck(") && Regex("""syntaxCheck\(\s*[^)]*""").findAll(bundle).count() >= 2,
+                "语法校验要**两侧都验**（作者态源码 + 产物）：$label",
+            )
+        }
+        assertTrue(bundle.contains("--check"), "bundle.mjs 该有 --check 路径")
+
+        // ★ 第二个坑：解冲突时插出**重复键**（后一个静默覆盖前一个 ⇒ 一个条目的语义凭空消失）
+        val entries = panelStatusStyleEntries(panelSource())
+        val names = entries.map { it.first }
+        val dup = names.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        assertTrue(dup.isEmpty(), "STATUS_STYLE 里有重复键（后一个会静默覆盖前一个）：$dup")
+        assertEquals(names.size, names.toSet().size, "STATUS_STYLE 的键必须唯一：$names")
+    }
+
     // ========================================================================
     // N4 只读 HTTP 面的 JSON
     // ========================================================================
