@@ -345,6 +345,76 @@ class StatusConsumerNetTest {
         assertEquals(names.size, names.toSet().size, "STATUS_STYLE 的键必须唯一：$names")
     }
 
+    /**
+     * 取出面板源码里**真正的字符串字面量**（跳过注释、跳过模板串的转义）—— `(行号, 内容)`。
+     *
+     * ⚠️ 为什么不能拿正则直接扫全文：注释里**允许**记历史（"那句曾写成 `全部不适用…`"），
+     *    而正则分不清"注释里的引号"与"代码里的引号" ⇒ 会把注释也当成文案判红
+     *    （本笔第一次就是这么红的：条款项是对的，判据太粗）。
+     * ⚠️ 与 `bundle.mjs` 的 `renderedStrings` 同一思路；这里是 Kotlin 侧的够用版。
+     */
+    private fun panelStringLiterals(js: String): List<Pair<Int, String>> {
+        val out = mutableListOf<Pair<Int, String>>()
+        var i = 0
+        var line = 1
+        var mode = "code" // code | line | block | string
+        var quote = ' '
+        var start = 0
+        while (i < js.length) {
+            val c = js[i]
+            val n = if (i + 1 < js.length) js[i + 1] else '\u0000'
+            if (c == '\n') line += 1
+            when (mode) {
+                "code" -> when {
+                    c == '/' && n == '*' -> { mode = "block"; i += 2; continue }
+                    c == '/' && n == '/' -> { mode = "line"; i += 2; continue }
+                    c == '"' || c == '\'' || c == '`' -> { mode = "string"; quote = c; start = i + 1; i += 1; continue }
+                    else -> i += 1
+                }
+                "line" -> when { c == '\n' -> { mode = "code"; i += 1 }; else -> i += 1 }
+                "block" -> when { c == '*' && n == '/' -> { mode = "code"; i += 2 }; else -> i += 1 }
+                else -> when {
+                    c == '\\' -> i += 2
+                    c == quote -> { out.add(line to js.substring(start, i)); mode = "code"; i += 1 }
+                    else -> i += 1
+                }
+            }
+        }
+        return out
+    }
+
+    @Test
+    @DisplayName("★★ 灰档那句不概括成「全部不适用」：按族说（t61 的裁决，防它被合并回去）")
+    fun `gray sentence names each skip family instead of calling everything inapplicable`() {
+        val js = panelSource()
+
+        // ⚠️ 这条只盯**措辞不许被合并回去**（语义的正确性由实机证据与两个族的计数共同保证：
+        //    见 evidence/dom-assertions-t61.txt —— 项 4/7/20 三种形状的 aria 逐字留档）。
+        // 为什么要它：这句"全部不适用"在 t48 → t54 → t60 三笔里**反复**被指为失真
+        // （t60 治了范围跳过与 DISABLED，t61 才治到 `SKIPPED_IDLE_CROSS`）⇒ 值得一道闸门。
+        val literals = panelStringLiterals(js)
+        val inapplicable = literals.filter { it.second.contains("全部不适用") }
+        assertTrue(
+            inapplicable.isEmpty(),
+            "灰档那句话又变回「全部不适用」了（注释里允许记历史，但**文案**里不许）—— " +
+                "后端对 `SKIPPED_IDLE_CROSS` 只说「跳过『无光』判据」，没说「不适用」；" +
+                "t61 的裁决是按族说：`按角色跳过 A 条 · 交叉活跃跳过 B 条`。命中：$inapplicable",
+        )
+        // 两族都要**各自**出现在那句里（合成一句 or 只留一族都不行）
+        listOf("按角色跳过 ", "交叉活跃跳过 ").forEach { family ->
+            assertTrue(
+                literals.any { it.second.contains(family) },
+                "灰档的句子必须逐族点名，缺了：$family",
+            )
+        }
+        // 且两族各自用的是**自己的**计数（不是 role+idle 的合计）——
+        // 合计在"只有跳过族"的场合会把两族混成一个数，正是失真来源。
+        assertTrue(
+            js.contains("String(roleOnlyCount)") && js.contains("String(idleCrossCount)"),
+            "两族必须用各自的计数（不能用 `skippedRoleCount` 那种 role+idle 合计）",
+        )
+    }
+
     // ========================================================================
     // N4 只读 HTTP 面的 JSON
     // ========================================================================
