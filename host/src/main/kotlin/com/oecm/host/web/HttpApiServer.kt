@@ -146,12 +146,30 @@ class HttpApiServer(
     // ========================================================================
     // 请求处理
     // ========================================================================
+    //
+    // ★★ 次序原则（t67）：**审计先落库、响应后发出**。
+    //
+    // 【为什么不能反过来】respond-then-audit 的窗口是**真实且不可修补**的：响应一发出
+    //   就**无法收回**，而审计记录可能**永远缺失**（崩在两者之间 / 进程被 kill）
+    //   ⇒ 调用方**已经拿到 500**，审计里却查不到这次尝试（§9.1「每一次尝试都留痕」不成立，
+    //     而本仓的纪律是"失败也要留痕"——t53）。
+    //   ⚠️ 这条窗口曾被当成"测试写得稳不稳"的问题（t66 的一条偶发）——
+    //     它是**产品侧**的次序问题，测试侧的有界等待只会让它更难被发现。
+    //
+    // 【代价与边界】
+    //   · 响应被"审计单次追加"延迟（内存单锁，微秒级；审计本就不是热点路径）。
+    //   · `elapsedMs` 仍在**审计之前**算 ⇒ 它的语义不变（服务端处理耗时，不含审计时间）。
+    //   · 审计失败 ⇒ 落到下面的兜底支 ⇒ 记 ERROR + 回 500：**绝不回一个自己记不下来的成功状态**。
+    //   · 兜底支自己也要尽力补记（`recordFailure`），只有在审计本身坏掉时才只剩日志。
+    //
 
     private fun handle(exchange: HttpExchange) {
         val startedAt = System.nanoTime()
         val method = exchange.requestMethod.uppercase()
         val path = exchange.requestURI.path ?: "/"
         var caller: AuthenticatedCaller? = null
+        // ★ 这次尝试**是否已经留痕**（t67）：兜底支据此决定要不要补记，避免同一次调用记两条。
+        var audited = false
         try {
             // ---- 1) 解析 Authorization（三态）----
             val presented = PresentedToken.parse(exchange.requestHeaders.getFirst(HEADER_AUTHORIZATION))
@@ -159,23 +177,22 @@ class HttpApiServer(
             // ---- 2) 鉴权（fail-closed）——**先于**路由查找，见文件头 ----
             if (presented !is PresentedToken.Present) {
                 val reason = if (presented is PresentedToken.Missing) RejectReason.MISSING else RejectReason.MALFORMED
-                respond(
-                    exchange,
-                    WebResponse.error(401, "unauthorized", "缺少或格式错误的 Bearer 令牌")
-                        .copy(headers = mapOf(HEADER_WWW_AUTHENTICATE to "Bearer")),
-                )
+                val response = WebResponse.error(401, "unauthorized", "缺少或格式错误的 Bearer 令牌")
+                    .copy(headers = mapOf(HEADER_WWW_AUTHENTICATE to "Bearer"))
+                // ★★ 先审计、后 respond（见下方"次序"注释）——401 也是"一次尝试"，也必须留痕。
                 audit.recordRejected(method, path, reason, elapsedMs(startedAt))
+                audited = true
+                respond(exchange, response)
                 log.debug("HTTP 401：$method $path（$reason）") // ⚠️ 不记头内容
                 return
             }
             val authenticated = verifier.verify(presented.value)
             if (authenticated == null) {
-                respond(
-                    exchange,
-                    WebResponse.error(401, "unauthorized", "令牌无效")
-                        .copy(headers = mapOf(HEADER_WWW_AUTHENTICATE to "Bearer")),
-                )
+                val response = WebResponse.error(401, "unauthorized", "令牌无效")
+                    .copy(headers = mapOf(HEADER_WWW_AUTHENTICATE to "Bearer"))
                 audit.recordRejected(method, path, RejectReason.UNAUTHORIZED, elapsedMs(startedAt))
+                audited = true
+                respond(exchange, response)
                 log.debug("HTTP 401：$method $path（${RejectReason.UNAUTHORIZED.wire}）")
                 return
             }
@@ -185,34 +202,42 @@ class HttpApiServer(
             val handler = routes[RouteKey(method, path)]
             if (handler == null) {
                 val status = if (routes.keys.any { it.path == path }) 405 else 404
-                respond(
-                    exchange,
-                    WebResponse.error(
-                        status,
-                        if (status == 405) "method_not_allowed" else "not_found",
-                        if (status == 405) "该路径不支持 $method" else "没有这条路径",
-                    ),
+                val response = WebResponse.error(
+                    status,
+                    if (status == 405) "method_not_allowed" else "not_found",
+                    if (status == 405) "该路径不支持 $method" else "没有这条路径",
                 )
                 audit.recordAuthorized(authenticated, method, path, status, elapsedMs(startedAt))
+                audited = true
+                respond(exchange, response)
                 return
             }
 
             // ---- 4) 执行 handler ----
+            // ⚠️ 这里**只算响应**、不回：回响应必须排在审计**之后**（见下方"次序"注释）。
             val response = try {
                 handler.handle(requestOf(exchange, authenticated))
             } catch (e: Throwable) {
                 if (e is InterruptedException) Thread.currentThread().interrupt()
                 // ⚠️ 堆栈只进**服务端日志**（它会脱敏），响应体只给稳定 code。
                 log.error("HTTP handler 抛异常：$method $path（subject=${authenticated.subjectId}）", e)
-                respond(exchange, WebResponse.error(500, "internal_error", "服务端处理失败（细节见服务端日志与审计）"))
-                audit.recordAuthorized(authenticated, method, path, 500, elapsedMs(startedAt))
-                return
+                WebResponse.error(500, "internal_error", "服务端处理失败（细节见服务端日志与审计）")
             }
-            respond(exchange, response)
             audit.recordAuthorized(authenticated, method, path, response.status, elapsedMs(startedAt))
+            audited = true
+            respond(exchange, response)
         } catch (e: Throwable) {
-            // 兜底：连"回响应"都失败（客户端断了）时，不能让服务器线程带着异常退出。
+            // 兜底：连"回响应"都失败（客户端断了）、**或审计本身写不进去**时，
+            // 不能让服务器线程带着异常退出。
             log.warn("HTTP 请求处理失败（$method $path）：${e::class.simpleName}: ${e.message}")
+            if (!audited) {
+                // ★ 兜底支**也**要留痕（t67 补上的一处缺口：这条路径此前**一条都不记**）：
+                //    失败可能发生在"审计点"之前（令牌校验抛异常、路由表查询抛异常、respond 抛异常…）
+                //    ⇒ 应答了 500 却零留痕，正是 §9.1 最不能接受的形态。
+                //    ⚠️ 但审计自己坏掉时这里必然再抛 ⇒ 只能记日志：**不许静默**。
+                runCatching { audit.recordFailure(caller, method, path, 500, elapsedMs(startedAt)) }
+                    .onFailure { log.error("审计写入失败：这次调用只留在日志里（$method $path）", it) }
+            }
             runCatching { respond(exchange, WebResponse.error(500, "internal_error", "服务端处理失败")) }
         } finally {
             exchange.close()
