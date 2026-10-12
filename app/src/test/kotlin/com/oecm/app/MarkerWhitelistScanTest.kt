@@ -23,6 +23,18 @@
  *    比白名单更强——白名单是逐条豁免，规则是普适。负向对照见本文件最后一个用例
  *    与 host 的 `DisplayTextContractTest`（掩码绝不能被判成记号：改掩码是安全事故）。
  *
+ * ★★ 扫描的**范围**（t56 查实的缺陷，不要改回去）
+ *   判"本仓库的源干净"只能看**本仓库 git 跟踪的文件**（`git ls-files`）——
+ *   ⚠️ 曾经用的是 `Files.walk(repoRoot)`：**它不看 gitignore**，于是走进了
+ *      `.worktrees/<别的分支>`（那是**另一个分支的副本**，不是本仓库的源）；
+ *      后果是同一个提交 **CI 绿、本地红**，**结论取决于这台机器上恰好有哪些 worktree**，
+ *      而"拿别的分支的代码判断本分支干净"在定义上就是错的。
+ *   ⚠️ 更要命的是它是**假警报** —— 本仓有明文纪律：检查工具的假警报会训练人忽略警告。
+ *   ⚠️ 也不用"排除目录清单"：那份清单**注定过时**（本仓已经有过 `dist/`、`.probe-run/`
+ *      这类新目录），漏一个就复发，而且**漏了不会有任何提示**。
+ *   ⚠️ git 不可用时**大声失败**（不静默退化回 `Files.walk`、也不 skip）：
+ *      静默退化等于把这个缺陷悄悄放回来。
+ *
  * ⚠️ 任务预期白名单里应有"XML 字面量"一类。实测：本判据对 `<data/>` / `xmlns="…"` 这类
  *    字面量**不命中**（它们不含 `**`/反引号/成对星号），故**没有**这一类条目——
  *    这不是漏了它，而是"这一类在本判据下不存在假阳性"。命中的三处是**XML 属性的正则**。
@@ -35,8 +47,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 
 class MarkerWhitelistScanTest {
 
@@ -100,8 +114,16 @@ class MarkerWhitelistScanTest {
     @DisplayName("★★ 全仓 main 源：带记号的字面量必须全被白名单解释（多一条少一条都红）")
     fun `main sources contain no unexplained markers`() {
         val root = repoRoot()
-        val files = mainSourceFiles(root)
+        val files = trackedSources(root, "/src/main/kotlin/")
         assertTrue(files.size >= 100, "扫到的 main 源文件太少（${files.size}）——扫描逻辑失效会让本测试恒绿")
+        // ★ 牙：白名单里的**每一条路径**都必须真实存在于跟踪清单里。
+        //   否则（git 出错、或扫描源被换成"什么都扫不到"）本测试会**假绿**。
+        val trackedMain = files.map { root.relativize(it).toString().replace('\\', '/') }.toSet()
+        val missingFromTracked = whitelist.map { it.path }.filterNot { it in trackedMain }
+        assertTrue(
+            missingFromTracked.isEmpty(),
+            "白名单里的路径在**本仓库跟踪的** main 源里找不到：$missingFromTracked （扫描源不可信 ⇒ 本测试可能在假绿）",
+        )
 
         val findings = ArrayList<Finding>()
         var literals = 0
@@ -175,12 +197,12 @@ class MarkerWhitelistScanTest {
         val root = repoRoot()
         val canonical = DisplayText.MARKER_PATTERN.pattern
         val copies = ArrayList<String>()
-        Files.walk(root).use { s ->
-            s.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }
-                .filter { it.toString().contains("/src/test/") }
-                // ⚠️ 跳过本文件：它自己含搜索用的字面串（否则会拿"搜索代码"去比对判据）
-                .filter { !it.toString().endsWith("MarkerWhitelistScanTest.kt") }
-                .forEach { f ->
+        // ⚠️ 同一个病：这里原来也是 Files.walk(root)（会把 .worktrees/<别的分支> 的测试源
+        //    当成"本仓库的副本"去比对判据）⇒ 一并改用**跟踪清单**（t56）
+        trackedSources(root, "/src/test/")
+            // ⚠️ 跳过本文件：它自己含搜索用的字面串（否则会拿"搜索代码"去比对判据）
+            .filter { !it.toString().endsWith("MarkerWhitelistScanTest.kt") }
+            .forEach { f ->
                     val text = Files.readString(f)
                     val at = text.indexOf("val MARKER_PATTERN: Regex = Regex(")
                     if (at < 0) return@forEach
@@ -194,12 +216,11 @@ class MarkerWhitelistScanTest {
                         .replace("\\t", "T").replace("\\n", "N")
                         .replace("\t", "T").replace("\n", "N")
                         .filterNot { it.isWhitespace() }
-                    assertEquals(
-                        normalise(canonical), normalise(body),
-                        "$f 的判据副本与 engine 的权威判据不一致——两处会悄悄分叉，必须同步",
-                    )
-                }
-        }
+                assertEquals(
+                    normalise(canonical), normalise(body),
+                    "$f 的判据副本与 engine 的权威判据不一致——两处会悄悄分叉，必须同步",
+                )
+            }
         assertTrue(copies.size >= 4, "应当找到至少 4 份副本（实际 $copies）——找不到就没有比对，测试会假绿")
     }
 
@@ -237,12 +258,56 @@ class MarkerWhitelistScanTest {
         error("从 ${Path.of("").toAbsolutePath()} 上溯找不到仓库根（settings.gradle.kts）")
     }
 
-    private fun mainSourceFiles(root: Path): List<Path> =
-        Files.walk(root).use { s ->
-            s.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }
-                .filter { it.toString().replace('\\', '/').contains("/src/main/kotlin/") }
-                .toList()
+    /**
+     * **本仓库 git 跟踪的**文件（相对仓库根的 POSIX 路径，已排序）。
+     *
+     * ⚠️ 为什么不用 `Files.walk(root)`：见文件头的 ★★ 段（t56：它会把
+     *    `.worktrees/<别的分支>` 一起扫进来 ⇒ CI 绿、本地红 ⇒ 假警报）。
+     *
+     * ⚠️ git 不可用 / 命令失败 / 超时 ⇒ **AssertionError（大声失败）**；
+     *    静默退化回 `Files.walk` 会把已修的缺陷放回来，而"扫不到 ⇒ 恒绿"更糟。
+     */
+    private fun trackedFiles(root: Path): List<String> {
+        val proc = try {
+            ProcessBuilder("git", "-C", root.toString(), "ls-files", "-z")
+                .redirectErrorStream(false)
+                .start()
+        } catch (e: IOException) {
+            throw AssertionError(
+                "本测试要用 git（`git ls-files` 列出**本仓库跟踪的**源）——在 $root 起不来 git：" +
+                    "${e.message}。⚠️ 不要改回 Files.walk：那会把 .worktrees/<别的分支> 一起扫进来（t56）",
+                e,
+            )
         }
+        // ⚠️ 先把两条流都读完再 waitFor：输出一多就会把管道堵死（父子互等）
+        val out = proc.inputStream.readBytes().toString(Charsets.UTF_8)
+        val err = proc.errorStream.readBytes().toString(Charsets.UTF_8)
+        if (!proc.waitFor(120, TimeUnit.SECONDS)) {
+            proc.destroyForcibly()
+            throw AssertionError("git ls-files 120s 内没结束（仓库根 $root）")
+        }
+        if (proc.exitValue() != 0) {
+            throw AssertionError(
+                "git ls-files 失败（exit=${proc.exitValue()}，仓库根 $root）：${err.trim().take(400)}",
+            )
+        }
+        // ⚠️ -z：NUL 分隔，中文/空格/换行路径都不会被拆错
+        return out.split('\u0000').filter { it.isNotEmpty() }.sorted()
+    }
+
+    /** 在**跟踪清单**里挑出路径含 [pathSegment] 的 `.kt` 文件。 */
+    private fun trackedSources(root: Path, pathSegment: String): List<Path> {
+        val tracked = trackedFiles(root)
+        assertTrue(
+            tracked.size >= 100,
+            "git ls-files 只列出 ${tracked.size} 个文件 —— 跟踪清单不可信（本测试会因此假绿）",
+        )
+        return tracked.asSequence()
+            .filter { it.endsWith(".kt") && it.contains(pathSegment) }
+            .map { root.resolve(it) }
+            .filter { Files.isRegularFile(it) }
+            .toList()
+    }
 
     /** 返回 `(行号, 字面量原文)`：只取**真实字符串字面量**，注释与 KDoc 一律跳过。 */
     private fun scanLiterals(source: String): List<Pair<Int, String>> {
