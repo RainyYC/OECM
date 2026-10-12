@@ -34,6 +34,38 @@ data class CheckResult(
  *  - [DATA_MISSING]：字段为 null → 【不得】算 PASS 或 FAIL（§13.1-2）。
  *  - [OBSERVED]：**观测值**，不是结论——见该取值的 KDoc（§13.4 的新增取值）。
  */
+/**
+ * ⚠️⚠️ **新增取值时，必须过一遍"枚举/聚合"消费方** —— 下面是 t55 逐处扫出来的清单
+ *
+ * 为什么写在这里（真实故障，不是假想）：t52 加了 `SKIPPED_UNUSED` 之后，面板的"跳过"合计
+ * 仍然只算 `SKIPPED_ROLE + SKIPPED_IDLE_CROSS` ⇒ **只含范围跳过的项被说成「跳过 0 条」**。
+ * "给枚举加一个值，静默打断了一个消费方"是**发生过**的事。
+ *
+ * 加值前逐个确认（消费者 / 形状 / 谁会红）：
+ *   ① `app/…/CheckRun.kt`
+ *      ⌾ 计数行（`groupingBy { it.status }`，**数据驱动** ⇒ 新值自动跟上，本网不该红；
+ *        它红的时候说明有人把它改回手写列表了）
+ *      ⌾ `explainStatus`（**穷尽 when**、无 `else` ⇒ 加值**编译失败**，最强的一档）
+ *      → 网：`StatusConsumerNetTest` N1（计数**算术自洽** ⇒ 漏一类就和不上）
+ *   ② `app/…/WebApiRoutes.kt`
+ *      ⌾ fail 计数（具名常量比较）；状态名必须**原样**出现在 JSON 里（消费端按名字筛选）
+ *      → 网：N4
+ *   ③ `southbound-model/…/CheckResult.kt`（本文件）
+ *      ⌾ `isVerdict`（按集合判断的辅助）
+ *      → 网：`CheckStatusTest`（按 `entries` 断言 + **名字与顺序钉死** ⇒ 加值**必红**）
+ *   ④ `tools/dsh-spike-plugin/src/client.js`（DSH 面板）
+ *      ⌾ 手写的 `STATUS_STYLE` 映射　⌾ 手写的"跳过族"**合计**（t54 就栽在这里）
+ *      → 网：N2（覆盖，未覆盖的要逐条登记理由）+ N3（合计必须算上**每一个** `SKIPPED_*`）
+ *      ⚠️ 面板不在常见写范围内 ⇒ 发现缺口**报 Lead**，不要自己改
+ *   ⑤ `plugin-checkitem` 目录 —— · **生产者**（按名赋值 / 策略映射），不受新增值影响
+ *   ⑥ `engine/src/main` 目录 —— **不引用本枚举**（只搬运 `CheckResult`，新值自动流过）
+ *      → 网：N5（引擎一旦开始消费，它会红，逼人登记）
+ *   ⑦ 别处新增消费者 ⇒ 网 N6（模块/文件级钉死）会红
+ *
+ * 一句话：**加值 = 一次跨模块走查**。跑
+ * `:app:test --tests '*StatusConsumerNetTest'` 与 `:southbound-model:test`，红了就按本清单
+ * 逐个确认"新值该落哪个分支"。⚠️ 清单会过期：加值时应顺带更新它。
+ */
 enum class CheckStatus {
     PASS,
     FAIL,

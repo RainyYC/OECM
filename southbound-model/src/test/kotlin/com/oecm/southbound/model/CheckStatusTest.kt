@@ -48,6 +48,10 @@ class CheckStatusTest {
     @Test
     @DisplayName("§13.4 的取值集合与顺序：新增 OBSERVED 后既有取值一个不改、不重排")
     fun `enum set keeps existing values`() {
+        // ★ 这条用例是"**新增取值必须惊动所有消费方**"的第一道绊线（t55）：
+        //    加一个值 ⇒ 这里必红 ⇒ 请照着 `CheckStatus` 的 KDoc 清单逐个走查，
+        //    并跑 `:app:test --tests '*StatusConsumerNetTest'`（那条网盯着 CLI 计数行、
+        //    API JSON、面板的 STATUS_STYLE 覆盖与"跳过族"合计、引擎不消费、消费者清单）。
         // ⚠️ 断言**名字与顺序**：`CheckStatus` 是契约层（引擎/前端/报告共用），
         //    重排或改名会让已经落盘/已经渲染的报告对不上（报告里直接印 `status.name`）。
         //    新增取值只能**追加**或在语义相邻处插入，且必须同步所有 `when (status)` 的穷尽分支。
