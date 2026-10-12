@@ -40,6 +40,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -559,11 +560,10 @@ class CheckRunTest {
             assertEquals(4, counter.get(),
                 "check run 全程只允许四次固定取数（§2 + topologies；§4.8：逐口外推 P95 640 秒）：" +
                     "实际=${counter.get()}")
-            // ⚠️ 已知缺口（不在本笔写范围）：这里的 mock 走 `DemoCommand.sampleScript(SampleSet)`，
-            //    而 SampleSet 目前只读三对样本，故 topologies 那次 RPC 落到 mock 的默认回复
-            //    （`<ok/>`）→ 引擎按「设备没有拓扑登记」处理（不报错，但 demo 也拿不到拓扑）。
-            //    真机路径不受影响（它取的是设备）。把第 4 对样本接进 SampleSet/sampleScript
-            //    是一行级后续改动，属 app 主源，另行处置。
+            // ✅ 第 4 对样本**已接进** `SampleSet`/`sampleScript`（t30）：topologies 那次 RPC 拿到的是
+            //    **真样本**，mock 路径与真机同形 —— 不再是"落到 mock 默认回复（`<ok/>`）⇒
+            //    引擎按「设备没有拓扑登记」处理"那个缺口了。缺口期的行为由 `DemoPipelineTest`
+            //    的四对样本断言钉住（少一个键就红）。
         } finally {
             runCatching { runtime.close() }
         }
@@ -584,6 +584,81 @@ class CheckRunTest {
                 "且**不随端口数增长**：实际=${counting.calls}",
         )
         assertTrue(snapshot.crossLinks.isEmpty() || snapshot.crossLinks.isNotEmpty(), "快照应被组装出来")
+    }
+
+    @Test
+    fun `★★★ t30 的陷阱：topologies 取不到不得降级成空表——拒不出报告（退出码 7）`() {
+        // ⚠️ 这条钉的是 t30 最危险的那个失败形态（与 links 那次同源）：
+        //    `topologies` 取不到时若**降级成空表**，检查层会拿到"这个口没有任何布纤登记"这个
+        //    **看起来是事实**的输入 ⇒ 每个口都"不在拓扑中" ⇒ 期望无光 ⇒
+        //    **126 条误报原样重现**，而且更隐蔽（它看起来像"设备没有布纤登记"这个**正常态**）。
+        //    ⇒ 引擎侧已有专用用例（`NetconfSnapshotLoaderTest` 的
+        //      「topologies 取不到 → SnapshotUnavailableException(step=TOPOLOGIES)」）；
+        //      本条从 **app 边界**再钉一层：必须退 7、**不渲染报告**、并把陷阱写进处置提示。
+        //      ⚠️ 两层的断言对象不同：引擎那条钉"抛不抛异常"，本条钉"用户看到的到底是什么"
+        //      —— 只钉引擎时，把异常吞掉再产一份"看起来正常"的报告仍然可以全绿。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+        val config = AppConfigLoader.load(configPath = writeConfig(dir, writeChecksYaml(dir)), env = emptyMap())
+        val runtime = AppRuntime.assemble(config, AssemblyOverrides(env = emptyMap()))
+        val out = ArrayList<String>()
+        val err = ArrayList<String>()
+        try {
+            val code = CheckRunCommand.run(
+                config = config,
+                runtime = runtime,
+                deviceId = "PORT1",
+                useMockDevice = true,
+                env = emptyMap(),
+                out = { out += it },
+                err = { err += it },
+                // 只在 <topologies/> 那一次取数上失败：模拟"第 4 个数据源取不到"
+                transportFactory = { p, c, k -> TopologiesFailingTransport(CheckRunCommand.buildTransport(p, c, k)) },
+            )
+            val text = (out + err).joinToString("\n")
+            assertEquals(
+                CheckRunCommand.EXIT_SNAPSHOT_UNAVAILABLE, code,
+                "取不到拓扑 ⇒ 无法产出结论（退出码 7），不是 6（有业务问题）也不是 0（全绿）：\n$text",
+            )
+            assertFalse(
+                text.contains("=== 巡检报告 ==="),
+                "**不得**渲染出报告：产出了报告就等于拿「空表」当事实继续判了（126 条误报会原样重现）：\n$text",
+            )
+            assertFalse(
+                text.contains("期望=在布纤登记中"),
+                "不得出现按「不在拓扑中」判出来的结论行：\n$text",
+            )
+            assertTrue(text.contains("本次无法产出结论"), "要明确说「没查成」：\n$text")
+            assertTrue(text.contains("<topologies/>"), "处置提示要点名是哪个数据源取不到：\n$text")
+            assertTrue(
+                text.contains("126"),
+                "提示必须点明陷阱（「按无拓扑登记继续判 ⇒ 126 个已布纤的口全量误报」）：\n$text",
+            )
+            assertNull(runtime.reportHub.latest(), "没产出报告就不能往 hub 里放东西（HTTP 面会把它当「最近一次」）")
+        } finally {
+            runCatching { runtime.close() }
+        }
+    }
+
+    /**
+     * 只在 `<topologies/>` 那一次取数上失败（其余走真传输）：
+     * 模拟"RPC 层读不到拓扑子树"，即"**取不到**"而不是"设备没有拓扑登记"。
+     */
+    private class TopologiesFailingTransport(private val delegate: NetconfTransport) : NetconfTransport {
+        override val protocol: String get() = delegate.protocol
+
+        override suspend fun rpc(request: Rpc): Reply {
+            if (request.xml.contains("<topologies")) {
+                // 抛什么都行：引擎的取数步骤会把"这一步失败"统一转成 SnapshotUnavailableException
+                // （step=TOPOLOGIES）—— 这正是本用例要验的**不降级**路径。
+                error("测试构造：拓扑子树读不到（模拟 rpc-error / 私有无模块）")
+            }
+            return delegate.rpc(request)
+        }
+
+        override fun close() = delegate.close()
     }
 
     /** 端到端计数：包住真实传输，数"这个命令一共发了几次 RPC"。 */
@@ -607,19 +682,14 @@ class CheckRunTest {
         override val protocol: String = "counting-fake"
 
         /**
-         * 第 4 个数据源的替身回复（现场形态：远端全零）。
+         * 第 4 个数据源的响应 = **样本里的那一份**（`SampleSet` 现有四对样本，t30 已补齐）。
          *
-         * ⚠️ 刻意放在测试里而不是 SampleSet：SampleSet（app 主源）目前只有三对样本，
-         *    扩它属另一处改动。若这里不给分支，topologies 的请求会落到 `else` →
-         *    **用 components 的回复冒充拓扑**（不报错：解析器只会看到「没有 topologies 容器」
-         *    ⇒ 空表）—— 测试照样绿，但它验证的东西已经不是它自己声称的了。
+         * ⚠️ 这里**不再**自带一份手写的拓扑回复：数据只能有一份 —— 测试里再抄一份的结果是
+         *    "样本改了、替身没改"，而它照样是绿的（验证的东西已经不是它声称的那个）。
+         * ⚠️ 若这里不给分支，topologies 的请求会落到 `else` → **用 components 的回复冒充拓扑**
+         *    （不报错：解析器只会看到「没有 topologies 容器」⇒ 空表）—— 测试照样绿。
          */
-        private val topologiesReply: String =
-            """<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><data>""" +
-                """<topologies xmlns="urn:huawei:params:xml:ns:yang:oxc-topology"><topology>""" +
-                """<switch-port><sn-id/><ne-ip>0:0:0:0:0:0:0:0</ne-ip><pod-id>0</pod-id>""" +
-                """<frame-id>0</frame-id><slot-id>0</slot-id><subcard-id>0</subcard-id><port-id>0</port-id>""" +
-                """</switch-port><oxc-port>PORT-1-1-1</oxc-port></topology></topologies></data></rpc-reply>"""
+        private val topologiesReply: String = samples.getTopologiesReply
 
         override suspend fun rpc(request: Rpc): Reply {
             calls++
