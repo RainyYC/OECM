@@ -40,13 +40,12 @@
  *         那条信号一起跳掉，故它必须留在报告里（见 [UsageFact.UNPATCHED_BUT_CROSSED]）。
  *
  *   ⚠️ **不新增 `CheckStatus` 取值**（模型改动需 Lead 批准）：真·空口落
- *      `SKIPPED_ROLE` —— 它的既有语义是"**按角色/配置跳过**"，本项的跳过正是
- *      **配置口径**（`rule.when_unused` 的缺省值）的结果，逐条 detail 里写明"不是角色"。
- *      若维护侧要求"空口"与"角色跳过"在**状态码**上分开（例如 `SKIPPED_UNUSED`），
- *      那是一处模型增补，已按流程报告 Lead（本笔不动 `CheckStatus`）。
+ *      `SKIPPED_UNUSED`（**范围跳过**，t52 新增的模型取值）——本项的跳过是"**范围**不覆盖它"，
+ *      与"按**角色**跳过"（`SKIPPED_ROLE`）是两件事：混在一个取值里，运维按 `SKIPPED_ROLE`
+ *      筛选时会把空口与真正因角色跳过的口一起捞出来（**筛选失效**）。
  *
  *   ⚠️ 跳过的口**仍然逐条出现在报告里**（不是从候选集里消失）：计数行会显示
- *      `SKIPPED_ROLE=N`，运维据此知道"有多少口没被检查"，而不是"少了一堆口不知道去哪了"。
+ *      `SKIPPED_UNUSED=N`，运维据此知道"有多少口没被检查"，而不是"少了一堆口不知道去哪了"。
  *      ⚠️ 也不要把它读成"不适用"：R15 明说"未使用……也不天然意味着不适用"——
  *      "这个口该不该被使用"是**规划问题**，本项判不了。
  *
@@ -96,7 +95,7 @@ object PortUsageKeys {
      *    · R15 第一次裁决 = "缺省仅报告观测值"（不判故障）⇒ 当时它只接受 `fail`；
      *    · 现在用户裁决了**范围**：「**只检查已在用的口**」⇒ 未使用**不检查**。
      *    ⇒ 键**保留**，语义收窄成"空口的口径"，**缺省值变成 [UnusedPolicy.SKIP]**：
-     *       · `skip`（**新缺省**）：真·空口不检查（逐条 SKIPPED_ROLE，可见、不消失）
+     *       · `skip`（**新缺省**）：真·空口不检查（逐条 SKIPPED_UNUSED，可见、不消失）
      *       · `observe`：空口也报观测值（**旧缺省**，保留给"要看全部口"的站点）
      *       · `fail`：空口判 FAIL（严格模式，保留给"在册光口都应被使用"的站点）
      *    ⚠️ 删键是**破坏性变更**（既有配置会被插件侧校验拒掉），且三个取值都还有真实用例
@@ -128,7 +127,7 @@ object PortUsageKeys {
  *    [OBSERVE] 是**旧缺省**（空口也报观测值），[FAIL] 是严格模式；两者都必须由配置**显式**选择。
  */
 enum class UnusedPolicy(val wire: String) {
-    /** **缺省**：真·空口不在本项范围 ⇒ 逐条 `SKIPPED_ROLE`（可见，不消失）。 */
+    /** **缺省**：真·空口不在本项范围 ⇒ 逐条 `SKIPPED_UNUSED`（可见，不消失）。 */
     SKIP(PortUsageKeys.UNUSED_SKIP),
 
     /** 旧缺省：空口也报观测值（`OBSERVED` + `actual = UNPATCHED`）。 */
@@ -403,12 +402,12 @@ object PortUsageJudge {
                 UnusedPolicy.SKIP -> CheckResult(
                     checkId = CHECK_ID,
                     subject = port,
-                    status = CheckStatus.SKIPPED_ROLE,
-                    detail = "口径跳过（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
+                    status = CheckStatus.SKIPPED_UNUSED,
+                    detail = "范围跳过（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
                         "${UnusedPolicy.SKIP.wire}，缺省）：本项只检查已在用的口" +
-                        "（在 topologies 或 links 中）；该口两者都没有 ⇒ 真·空口（未使用），不在本项范围。" +
-                        "⚠️ 这是范围跳过、不是角色跳过：不要读成「它没问题」（本项没评估它），" +
-                        "也不要读成「不适用」——「这个口该不该被使用」是规划问题，本项判不了。" +
+                        "（在 topologies 或 links 中）；该口两者都没有 ⇒ 真·空口（未使用），本项范围不覆盖它。" +
+                        "⚠️ 跳过是结论（本项没评估它）、不是通过；也不是「不适用」——" +
+                        "「这个口该不该被使用」是规划问题，本项判不了。" +
                         "$detailOf" + PortUsageKeys.POLICY_DECIDED,
                 )
 
@@ -459,7 +458,7 @@ object PortUsageJudge {
                     }) +
                     PortUsageKeys.POLICY_DECIDED +
                     "⚠️ 在范围内的口一律落 OBSERVED（本项不判 PASS/FAIL）；未使用的口已按口径处置" +
-                    "（缺省 ${UnusedPolicy.SKIP.wire} ⇒ 逐条 SKIPPED_ROLE，报告里看得见）。",
+                    "（缺省 ${UnusedPolicy.SKIP.wire} ⇒ 逐条 SKIPPED_UNUSED，报告里看得见）。",
             )
 
             // ---- 显式严格模式：在册光口都应已布纤 ----
@@ -523,7 +522,7 @@ class PortUsageCheckItem : BaseCheckItemPlugin() {
         //    变成透传：`rule.kind` 仍是宿主已知键，§14.4-2 的闭集校验照旧生效。
         "rule.when_unused", // 可选：显式严格模式（fail）。缺省不写 = 仅报告观测值
         "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
-        "not_applicable_ports", // 不走光口的口不参与"是否在用"的判定（落 SKIPPED_ROLE）
+        "not_applicable_ports", // 不走光口的口：配置点名"本项对它不适用"⇒ 落 SKIPPED_ROLE（**不是**范围跳过）
     )
 
     override val spec: CheckItemPluginSpec get() = PortUsageSpec.PLUGIN

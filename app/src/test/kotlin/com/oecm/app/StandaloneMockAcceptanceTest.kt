@@ -186,7 +186,11 @@ class StandaloneMockAcceptanceTest {
         // ★★ 范围口径（用户裁决）：只检查已在用的口。现场 126 口有布纤登记、links=0
         //    ⇒ **126 条观测 + 158 条跳过 = 284 个候选口**（收窄的算术必须成立，否则有口"消失"了）。
         assertTrue(c11.contains("OBSERVED=126"), "#11 只检查已在用的口（现场 126 口有登记）：$c11")
-        assertTrue(c11.contains("SKIPPED_ROLE=158"), "其余 158 个真·空口要**可见地**跳过：$c11")
+        assertTrue(c11.contains("SKIPPED_UNUSED=158"), "其余 158 个真·空口要**可见地**跳过：$c11")
+        assertFalse(
+            c11.contains("SKIPPED_ROLE="),
+            "★ 空口不得再混进 SKIPPED_ROLE（否则运维按角色筛选时会连空口一起捞出来）：$c11",
+        )
         assertFalse(c11.contains("✗ FAIL"), "#11 缺省不判故障：$c11")
         assertTrue(
             c11.contains("· OBSERVED PORT-1-1-1：PATCHED_NOT_CROSSED"),
@@ -251,7 +255,7 @@ class StandaloneMockAcceptanceTest {
         )
         assertTrue(c11.contains("矛盾形态"), "要把它当成异常呈现：$c11")
         // 对照：真·空口（无登记、无交叉）是被跳过的，且**计数可见**（不逐条列，避免刷屏）
-        assertTrue(c11.contains("SKIPPED_ROLE="), "跳过要可见（计数行）：$c11")
+        assertTrue(c11.contains("SKIPPED_UNUSED="), "范围跳过要可见（计数行）：$c11")
     }
 
     /** 找一个当前空闲的端口（重启要复用同一个端口，不能用 0）。 */

@@ -56,9 +56,30 @@ class CheckStatusTest {
                 "PASS", "FAIL", "OBSERVED",
                 "SKIPPED_IDLE_CROSS", "SKIPPED_ROLE",
                 "PENDING_CONVERGENCE", "DATA_MISSING", "DISABLED",
+                // ★ 只**追加**在末尾（t52）：既有取值一个不改、不重排
+                "SKIPPED_UNUSED",
             ),
             CheckStatus.entries.map { it.name },
         )
+    }
+
+    @Test
+    @DisplayName("★★ 范围跳过（SKIPPED_UNUSED）：不是结论、不是「不适用」、也不是角色跳过")
+    fun `scope skip is not a verdict and not inapplicability`() {
+        val s = CheckStatus.SKIPPED_UNUSED
+        assertFalse(s.isVerdict, "跳过不是判据结论（§15 红线 3：跳过是结论，不是通过）")
+        assertFalse(s == CheckStatus.PASS, "不得读成『没问题』——本项**没有评估**它")
+        assertFalse(s == CheckStatus.FAIL, "不得读成故障（R15：未使用不天然意味着 FAIL）")
+        assertFalse(s == CheckStatus.OBSERVED, "不得读成观测值——本项没有对它做观测")
+        assertFalse(
+            s == CheckStatus.SKIPPED_ROLE,
+            "★ 两者必须分开：SKIPPED_ROLE = 按**角色**跳过；SKIPPED_UNUSED = 按**范围**跳过。" +
+                "混在一个取值里，运维按 SKIPPED_ROLE 筛选时会把两者一起捞出来（筛选失效）",
+        )
+        assertFalse(s == CheckStatus.SKIPPED_IDLE_CROSS, "与『交叉活跃时跳过空光判据』不是一回事")
+        // ★ 顺序：新值必须是**最后一个**（只追加、不重排——报告里直接印 status.name）
+        assertEquals(CheckStatus.SKIPPED_UNUSED, CheckStatus.entries.last(), "新取值只能追加在末尾")
+        assertEquals(8, CheckStatus.entries.indexOf(CheckStatus.SKIPPED_UNUSED), "它的序号必须是 8（既有 0..7 不动）")
     }
 
     @Test
