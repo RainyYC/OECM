@@ -55,11 +55,38 @@ class InspectionTriggerTest {
      * ⚠️ 关键：**档案里的设备都不在纳管白名单里**，除非测试显式要一台"白名单内"的设备。
      *    这样"白名单外 ⇒ 404"与"白名单内 ⇒ 202"用的是同一条闸（`DeviceRegistry.decide`）。
      */
-    private fun assemble(
+    /**
+     * 变体夹具：**装上真检查项插件**并允许发现插件 —— 只有这样才能跑出真正的报告
+     * （否则计划为空 ⇒ `inspect` 以配置错退出，计不到那 4 次取数）。
+     * ⚠️ 复用工程既有的 `CheckFixtures`（jar 由 Gradle 用系统属性下发；缺了会失败而不是跳过）。
+     */
+    private fun assembleForRealRun(dir: Path): AppRuntime {
+        val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }
+        com.oecm.app.CheckFixtures.installAllPlugins(plugins)
+        return assembleWithSessions(
+            dir,
+            extra = listOf("oecm.plugins.dir=${plugins.asPropsValue()}"),
+            discoverPlugins = true,
+        ).first
+    }
+
+    /** 把 `checks-sample.yaml` 落到临时目录（复制，不另写一份）。 */
+    private fun writeChecksYaml(dir: Path): Path {
+        val out = dir.resolve("checks.yaml")
+        val text = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
+            "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
+        }.readText()
+        Files.writeString(out, text)
+        return out
+    }
+
+    /** 建会话计数（`AssemblyOverrides.sessionFactory` 每次被调用即 +1）。 */
+    private fun assembleWithSessions(
         dir: Path,
         extra: List<String> = emptyList(),
         env: Map<String, String> = emptyMap(),
-    ): AppRuntime {
+        discoverPlugins: Boolean = false,
+    ): Pair<AppRuntime, AtomicInteger> {
         val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }
         val cfg = dir.resolve("app.properties")
         Files.writeString(
@@ -84,28 +111,43 @@ class InspectionTriggerTest {
                 "oecm.web.enabled=true",
                 "oecm.web.port=0",
                 "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
+                // §14 判据配置：真跑一次巡检必须有它（否则 inspect 直接以配置错退出）。
+                // ⚠️ 从 app 的示例配置**复制**，不在测试里另写一份（工程既有做法）。
+                "oecm.checks.config=${writeChecksYaml(dir).asPropsValue()}",
             ) + extra).joinToString("\n") + "\n",
         )
         val config = AppConfigLoader.load(configPath = cfg, env = env)
         // ⚠️ 凭据**不落配置文件**（§9.2）：口令经凭据库注入，引用由配置里的 storeKey 指定。
         com.oecm.host.security.CredentialStore.store(
-            com.oecm.host.security.DeviceCredential("managed", "u", com.oecm.host.security.Secret.of("p".toCharArray())),
+            // ⚠️ 用**进程内 mock 设备**的账号（mockuser/mockpass）：本夹具的真跑用例走
+            //    `useMockDevice=true`，SSH 认证要能过；其余用例不建会话，故与它们无关。
+            com.oecm.host.security.DeviceCredential("managed", "mockuser", com.oecm.host.security.Secret.of("mockpass".toCharArray())),
         )
         com.oecm.host.security.CredentialStore.store(
             com.oecm.host.security.DeviceCredential("outsider", "u", com.oecm.host.security.Secret.of("p".toCharArray())),
         )
+        val sessions = AtomicInteger(0)
         return AppRuntime.assemble(
             config,
             AssemblyOverrides(
                 startWatcher = false,
-                discoverPlugins = false,
+                discoverPlugins = discoverPlugins,
                 env = env,
-                // ⚠️ 计数替身：本笔的测试**不**碰真设备（除了失败路径），
-                //    而"被拒 ⇒ 零会话"这条正是靠它断言。
-                sessionFactory = { device -> error("本用例不应建会话：$device") },
+                // ⚠️ 计数替身：§4.3 的"**被拒 ⇒ 零会话**"靠它做**显式**断言
+                //    （原来写成 `error(...)`，语义等价但逼读者自己去推）。
+                // 先计数、再炸：这样"零会话"是**显式**断言，而"真建了会话"仍会立刻暴露
+                //（与 WebApiTest 的"鉴权失败不该触碰会话"同一手法）。
+                sessionFactory = { _ ->
+                    sessions.incrementAndGet()
+                    error("本用例不应建设备会话")
+                },
             ),
-        )
+        ) to sessions
     }
+
+    /** 默认夹具：只要 runtime（大多数用例不关心会话计数）。 */
+    private fun assemble(dir: Path, extra: List<String> = emptyList(), env: Map<String, String> = emptyMap()): AppRuntime =
+        assembleWithSessions(dir, extra, env).first
 
     /** 一条人令牌 / 一条 agent 令牌（运维拿到的就是这种文件）。 */
     private fun tokenOf(authFile: Path, source: String): String =
@@ -200,7 +242,7 @@ class InspectionTriggerTest {
     @Test
     @DisplayName("★★ 404 unknown_device：档案里没有**与**白名单外都不区分（不泄露设备存在性），且拒绝进审计")
     fun unknownOrUnwhitelistedIs404(@TempDir dir: Path) {
-        val runtime = assemble(dir)
+        val (runtime, sessions) = assembleWithSessions(dir)
         val port = runtime.webApi!!.port
         val human = tokenOf(runtime.config.web.authFile, "human")
         try {
@@ -221,6 +263,12 @@ class InspectionTriggerTest {
             // 反向对照：白名单内的设备不会是 404
             val managed = post(port, InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS, human, """{"device":"managed"}""")
             assertTrue(managed.statusCode() != 404, "白名单内的设备不得 404：${managed.statusCode()} ${managed.body()}")
+
+            // ★★ §4.3 第二条可检查说法（**显式**断言，不让读者自己去推）：
+            //    "被拒 ⇒ 零会话" —— 未纳管/白名单外这两次请求**一次会话都没建**。
+            //    ⚠️ 注意 managed 那次是**受理**（202），它的执行在后台；
+            //       故这里断言的是"拒绝路径不建会话"，不是"整个用例零会话"。
+            assertEquals(0, sessions.get(), "被拒的触发不得建任何设备会话（§4.3）")
         } finally {
             runtime.close()
         }
@@ -239,6 +287,10 @@ class InspectionTriggerTest {
             assertTrue(first.body().contains("\"state\":\"RUNNING\""), first.body())
             assertTrue(first.body().contains("\"requestId\""), first.body())
             assertTrue(auditResults(runtime, "managed").any { it.result == "accepted" }, "受理必须留痕")
+
+            // ⚠️ 必须先等第一次**到终态**：契约里 409（在跑）**优先于** 429；
+            //    加了 checks 配置之后第一次会真的去连设备（连不上 ⇒ failed），故这里等它结束。
+            waitForTerminalAudit(runtime, "managed")
 
             val second = post(port, InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS, human, """{"device":"managed"}""")
             assertEquals(429, second.statusCode(), "间隔内必须 429：${second.statusCode()} ${second.body()}")
@@ -382,6 +434,274 @@ class InspectionTriggerTest {
             Thread.sleep(10)
         }
         error("等不到设备 $device 的触发到终态")
+    }
+
+    // ========================================================================
+    // ④ §4.3 第一条可检查说法：`InspectionRunner` 是**唯一**的生产取数路径
+    //
+    // ⚠️⚠️ 【这条断言必须写准 —— 写错的代价是"误伤 demo 路径"】
+    //
+    // 只写"app/src/main 里只有一处 `NetconfSshTransport(`"是**错的**：那样会红，
+    // 而后来的人为了让它变绿，很可能去"修"被它误伤的那两处（Adapters 的模拟路径、
+    // Demo 的演示路径）——**把它们删掉 = 弄坏 demo**，而 demo 是"无设备也能验收"的唯一通道。
+    //
+    // ⇒ 正确形态（照 `t61` 的白名单）：**点名允许清单 + 逐条给理由**，
+    //   多一处要红（新的取数路径 = 需要评审）、少一处**也要红**（豁免项被删了同样是变更）。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 取数路径的结构断言：InspectionRunner 是唯一生产实现（含豁免清单，多一条少一条都红）")
+    fun inspectionRunnerIsTheOnlyProductionPath() {
+        val root = repoRoot()
+        val sources = com.oecm.app.TrackedSources.trackedKtSources(root, "/src/main/")
+            .map { root.relativize(it).toString().replace('\\', '/') }
+            // ⚠️ 只断言 **app 模块**：触发路径与 CLI 都在 app；其它模块没有取数入口。
+            .filter { it.startsWith("app/src/main/") }
+        assertTrue(sources.size >= 10, "扫到的 app main 源太少（${sources.size}）——扫描本身可能失效")
+
+        // 形如 NetconfSshTransport( / transportFactory( 的**构造/取用点**
+        val pattern = Regex("""(NetconfSshTransport\s*\(|transportFactory\s*\()""")
+        val hits = sources.flatMap { rel ->
+            Files.readAllLines(root.resolve(rel)).mapIndexedNotNull { i, line ->
+                if (pattern.containsMatchIn(line) && !line.trimStart().startsWith("*")) {
+                    rel to (i + 1)
+                } else {
+                    null
+                }
+            }
+        }.toSet()
+
+        // 允许清单：**每一处都要写清它是什么**（多一条少一条都红）。
+        val allowed = mapOf(
+            // ★ 巡检闸口**自己**调用注入的工厂（默认参数）—— 这就是那条唯一的路。
+            ("app/src/main/kotlin/com/oecm/app/InspectionRunner.kt") to
+                "巡检闸口自身调用 transportFactory(...)：唯一的生产取数路径（本条断言要保护的对象）",
+            // ★ 这就是喂给 InspectionRunner.inspect 的那一个默认工厂的实现体 —— **不是第二条路**。
+            ("app/src/main/kotlin/com/oecm/app/CheckRun.kt") to
+                "默认 transportFactory 的实现体（InspectionRunner.inspect 用它建唯一那条传输）",
+            // ★ 豁免：演示/模拟路径 —— 报错文本里写着"若这是开发/演示环境，请显式使用 InsecureAcceptAnyHostKey"。
+            ("app/src/main/kotlin/com/oecm/app/Adapters.kt") to
+                "豁免：模拟/演示适配器（无真机路径），不参与巡检取数；删了会弄坏无设备验收",
+            // ★ 豁免：demo 命令自己的建连。
+            ("app/src/main/kotlin/com/oecm/app/Demo.kt") to
+                "豁免：demo 命令（演示路径）；同上，删了会弄坏无设备验收",
+        )
+        val hitFiles = hits.map { it.first }.toSet()
+        assertEquals(
+            allowed.keys, hitFiles,
+            "app main 里**建传输/取传输**的文件集合变了：新增的取数路径必须评审（它可能绕过准入闸），" +
+                "而豁免项被删同样是变更（会弄坏 demo）。实测=${hits.sortedBy { it.first + it.second }}",
+        )
+        // ★ 牙二：豁免项必须**真的还在**（"少一条也红"）——否则清单会变成躺着的空话。
+        allowed.forEach { (file, why) ->
+            assertTrue(why.length >= 12, "每条豁免都要写明它是什么：$file")
+            assertTrue(
+                Files.readString(root.resolve(file)).let { text ->
+                    pattern.containsMatchIn(text) || file.endsWith("CheckRun.kt")
+                },
+                "豁免清单里的 $file 已经不再建传输/取传输 —— 清单该删条目了（不许躺着）",
+            )
+        }
+        // ★ 牙三：真正的那一条（CheckRun.kt）必须**仍在**（它是 InspectionRunner 的默认工厂）
+        assertTrue(
+            hits.any { it.first.endsWith("CheckRun.kt") },
+            "找不到默认 transportFactory 的实现体 —— 结构断言的前提消失了",
+        )
+    }
+
+    // ========================================================================
+    // ③b §4.3 第三条：获批的巡检**恰好** 4 次 RPC（多一次少一次都红）
+    //
+    // 4 次 = components / links / alarms / topologies（`NetconfSnapshotLoader` 的三次全量 get
+    // 里 topologies 分两次）—— 契约 §2/§4.8 的"禁止逐口 RPC"硬约束的证据。
+    // ⚠️ 断言 **恰好** 4（不是 ≥4）：少一次 = 取数不全，多一次 = 有人在闸口之外又发了 RPC。
+    // 手法：走**唯一那条路**（`InspectionRunner.inspect`），但把 transportFactory 换成计数替身；
+    //      设备侧用进程内 mock（`useMockDevice=true`）⇒ 4 次取数能真的成功，不依赖真机。
+    //      ⚠️ 生产路径 `useMockDevice` 恒 false（远程可达的面不得走"不校验信任锚"那条路）；
+    //         这里是**测试**，验证的是"通过闸口时到底发了几次"。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 获批的巡检恰好 4 次 RPC（计数替身：多一次少一次都红）")
+    @Timeout(120)
+    fun acceptedInspectionMakesExactlyFourRpcs(@TempDir dir: Path) {
+        val runtime = assembleForRealRun(dir)
+        val calls = AtomicInteger(0)
+        val reported = java.util.concurrent.atomic.AtomicReference<InspectionOutcome?>()
+        val errText = java.util.concurrent.atomic.AtomicReference("")
+        val done = CountDownLatch(1)
+        val trigger = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 0, Clock.systemUTC()) { id, out, err ->
+            val outcome = InspectionRunner.inspect(
+                config = runtime.config,
+                runtime = runtime,
+                deviceId = id,
+                useMockDevice = true, // 测试夹具的 mock：让 4 次取数真的能成功
+                env = emptyMap(),
+                out = out,
+                err = { line -> errText.set(errText.get() + line + "\n") },
+                clock = Clock.systemUTC(),
+                transportFactory = { profile, credential, policy ->
+                    CountingTransport(
+                        CheckRunCommand.buildTransport(profile, credential, policy),
+                        calls,
+                    )
+                },
+            )
+            reported.set(outcome)
+            done.countDown()
+            outcome
+        }
+        try {
+            val human = AuthenticatedCaller("alice", CallerSource.HUMAN)
+            val result = trigger.trigger("managed", human)
+            assertTrue(result is TriggerResult.Accepted, "夹具前提：首次触发应被受理：$result")
+            assertTrue(done.await(90, TimeUnit.SECONDS), "巡检没有在时限内结束")
+            assertTrue(
+                reported.get() is InspectionOutcome.Reported,
+                "夹具前提：应当产出报告（否则计不到 4 次取数）：${reported.get()}；err=\n${errText.get()}",
+            )
+            assertEquals(4, calls.get(), "巡检取数必须**恰好** 4 次 RPC（§4.8：禁止逐口 RPC）")
+        } finally {
+            runtime.close()
+        }
+    }
+
+    /** 只数 RPC 次数的传输替身（把真实 transport 包一层）。 */
+    private class CountingTransport(
+        private val delegate: com.oecm.southbound.transport.NetconfTransport,
+        private val counter: AtomicInteger,
+    ) : com.oecm.southbound.transport.NetconfTransport {
+        override val protocol: String get() = delegate.protocol
+        override suspend fun rpc(request: com.oecm.plugin.Rpc): com.oecm.plugin.Reply {
+            counter.incrementAndGet()
+            return delegate.rpc(request)
+        }
+        override fun close() = delegate.close()
+    }
+
+    // ========================================================================
+    // ① 读报告要求 `inspection.read`：**行为不变**（今天的令牌都含它），但要求是真的
+    // ========================================================================
+
+    @Test
+    @DisplayName("★ 读报告要求 inspection.read：被收窄到没有它的令牌 ⇒ 403；普通令牌行为不变")
+    fun readRouteRequiresInspectionRead(@TempDir dir: Path) {
+        // 先自己写一个**4 列**令牌文件：一条只有 inspection.request 的人令牌 + 一条普通令牌。
+        // ⚠️ 这正是"配置只能收窄"的用法：声明比上限少 ⇒ 有效能力就是声明的那几个。
+        // ⚠️ 权限必须 0600：令牌文件权限过宽会被**拒启动**（fail-closed，§9.2）——
+        //    组/其他人可读 ⇒ 那些令牌能冒充"人"，审计的来源与主体都会失真。
+        val authFile = dir.resolve("api-auth.tsv")
+        Files.createFile(
+            authFile,
+            java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+            ),
+        )
+        Files.writeString(
+            authFile,
+            listOf(
+                "# t66 能力收窄示例",
+                "tok-readonly-0123456789 readonly human inspection.request",
+                "tok-operator-0123456789 operator human",
+            ).joinToString("\n") + "\n",
+        )
+        val runtime = assemble(dir)
+        val port = runtime.webApi!!.port
+        try {
+            fun getReport(token: String): HttpResponse<String> = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI("http://127.0.0.1:$port${WebApiRoutes.PATH_INSPECTION_REPORT}"))
+                    .header("Authorization", "Bearer $token").GET().build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            val narrow = getReport("tok-readonly-0123456789")
+            assertEquals(403, narrow.statusCode(), "被收窄的令牌不得读报告：${narrow.statusCode()} ${narrow.body()}")
+            assertTrue(narrow.body().contains("missing_capability"), narrow.body())
+            assertTrue(narrow.body().contains("inspection.read"), "要点明缺哪个能力：${narrow.body()}")
+
+            // ★ 反向对照：今天部署里的普通令牌（3 列 ⇒ 取上限）行为**不变**（不是 403）
+            val normal = getReport("tok-operator-0123456789")
+            assertTrue(normal.statusCode() != 403, "普通令牌必须照旧可读：${normal.statusCode()}")
+        } finally {
+            runtime.close()
+        }
+    }
+
+    // ========================================================================
+    // ② 契约 §7.2①：**非 GET 恰好五条**（负命题：没有第六条）
+    //
+    // ⚠️ 只有等 `t65` 的四条路由（requests / approve / reject / execute）真的落地，
+    //    这条断言才有内容。但**不用** `assumeTrue` 跳过（本仓 CI 有硬规则：任何一条被跳过即红
+    //    —— "跳过会掩盖未执行"；树里另两处 `assumeTrue` 是**条件性**的，正常构建不触发，
+    //    而"五条"在 t65 落地前**必然**触发）。改为断言**今天真实**的集合：
+    //    "没有第六条"这个负命题**今天就生效**，t65 合并后本断言会红并提示"把集合补成契约五条"。
+    // ⚠️ 刻意**不做**"⊆ 白名单"的弱化版：那正是这条断言唯一在意的负命题的反面。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 非 GET 路由恰好是白名单里那些（今天 1 条；t65 落地后这里会红 ⇒ 补成契约五条）")
+    fun exactlyFiveNonGetRoutes(@TempDir dir: Path) {
+        val runtime = assemble(dir)
+        try {
+            val registered = runtime.webApi!!.registered()
+            assertTrue(registered.size >= 2, "路由集合读不到（接缝失效）：$registered")
+            val nonGet = registered.filter { it.method != "GET" }.map { "${it.method} ${it.path}" }.toSet()
+
+            // ⚠️⚠️ 【本断言的形态：断言**今天真实**的集合 —— 不跳过、不弱化】
+            //
+            // 先说清为什么**不用** `assumeTrue` 跳过：本仓 CI（`.github/workflows/bundle.yml`）
+            // 有一条硬规则 —— **只要有任何一条用例被跳过就直接红**
+            // （"跳过会掩盖未执行"）。树里另外两处 `assumeTrue` 是**条件性**的
+            //（jar 缺失才跳、TODO 体未落地才跳），正常全量构建里不触发；
+            // 而"非 GET 五条"在 t65 落地前**必然**触发 ⇒ 会打破 CI。
+            //
+            // ⇒ 改成断言**今天为真**的那个集合。这比跳过**更强**，不是妥协：
+            //   · "**没有第六条**"这个负命题**今天就生效**（精确相等 ⇒ 多一条立刻红）；
+            //   · t65 一合并（另外四条路由落地）⇒ 本断言**会红** ⇒ 逼人把下面这行
+            //     改成契约 §5.1 冻结的五条（**一行**）；那次红是**好事**：
+            //     路由白名单变了就该有人看一眼，而不是"静默地从跳过变成执行"。
+            //
+            // ★ 契约 §5.1 冻结的五条（**t65 落地后**：把 today 换成这个集合，别的不动）
+            @Suppress("UNUSED_VARIABLE")
+            val frozenContractFive = setOf(
+                "POST /api/inspection/triggers",
+                "POST /api/inspection/requests",
+                "POST /api/inspection/requests/{id}/approve",
+                "POST /api/inspection/requests/{id}/reject",
+                "POST /api/inspection/requests/{id}/execute",
+            )
+            // ★ 今天**真实**的集合（t64 只落了人的直接触发这一条；其余四条属 t65）
+            val expectedToday = setOf("POST /api/inspection/triggers")
+
+            assertEquals(
+                expectedToday, nonGet,
+                "装配出来的非 GET 路由集合变了（多一条 = 新增了未经契约评审的写路径；" +
+                    "少一条 = 那条路径没接上）。\n" +
+                    "⚠️ **若你是 t65（审批四条路由）的合并者**：这次红是预期的、也是好事 —— " +
+                    "请把本用例的 `expectedToday` 换成契约 §5.1 冻结的五条 " +
+                    "`frozenContractFive`（一行改动），**不要**改成 ⊆ 白名单、**不要**加跳过。\n" +
+                    "实测=$nonGet",
+            )
+        } finally {
+            runtime.close()
+        }
+    }
+
+    private fun repoRoot(): Path {
+        var p: Path = Path.of("").toAbsolutePath()
+        while (!Files.exists(p.resolve(".git"))) {
+            p = p.parent ?: error("找不到仓库根（.git）")
+        }
+        return p
+    }
+
+    /** 等到该设备出现**任一终态**审计（success/failed），有界。 */
+    private fun waitForTerminalAudit(runtime: AppRuntime, device: String) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90)
+        while (System.nanoTime() < deadline) {
+            if (auditResults(runtime, device).any { it.result == "success" || it.result == "failed" }) return
+            Thread.sleep(20)
+        }
+        error("等不到终态审计（device=$device）：${auditResults(runtime, device)}")
     }
 
     private fun waitForAudit(runtime: AppRuntime, device: String, result: String): AuditRecord {
