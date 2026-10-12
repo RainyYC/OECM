@@ -117,3 +117,60 @@
 - ⚠️ 这份临时配置**没有进仓库**（放 `.probe-run/cfg/`，gitignore）；仓库里的判据配置一字未动。
 - ⚠️ 被否掉的构造法（记下来免得别人再试）：把 `missing_data_policy` 从 `report` 改成
   `pass`/`fail` —— 那会**把"没读到"直接写成 PASS/FAIL**，等于伪造结论，不能用来验收。
+
+---
+
+# 附：Lead 裁决后的改版复验（**换实现 ⇒ 证据必须重跑，不能沿用**）
+
+裁决：info 档**不要用 14px 图标**，改成**自绘 10px 圆点**（理由：这一列是竖着扫的，
+混进一个大图标"那一列就不成列了"；颜色一致性由**同一个 token** 结构保证，与形状无关）。
+要求四条：①自绘 10px 圆点、颜色仍走同一个 token、**不许 hex**；②**重新量**"点色 == 标签色"；
+③**形状也要断言**；④不动其它四档。
+
+## ① 实现
+外层 10px 定位槽（`position:relative;display:inline-block;flex:none`）+ 内层
+`inset:20%` 的圆（`border-radius:50%`、`background:currentColor`），
+颜色仍来自外层 `color: var(--dsw-alias-state-business-primary)` —— **无 hex**。
+其余四档仍是 `StateDot`（**没动**）。
+
+## ② 逐档实测（槽位 / 画出来的圆 / 圆角 / 颜色）
+| 项 | 档 | 实现 | 槽位 | 画出尺寸 | 圆角 | 颜色 |
+|---|---|---|---|---|---|---|
+| 1 | `error` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(236, 19, 19)` |
+| 2 | `done` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(34, 197, 94)` |
+| 3 | `done` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(34, 197, 94)` |
+| 4 | `done` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(34, 197, 94)` |
+| 5 | `warning` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(245, 158, 11)` |
+| 6 | `idle` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(212, 212, 212)` |
+| 10 | `done` | StateDot | 10x10 | 6px x 6px | 50% | `rgb(34, 197, 94)` |
+| **11** | **`info`** | **自绘圆点** | **10x10** | **6px x 6px** | **50%** | **`rgb(65, 118, 230)`** |
+
+（StateDot 的圆是 `::after` 伪元素 ⇒ 用 `getComputedStyle(el, "::after")` 读它的
+`width/height/border-radius/background`；自绘的那档直接读内层元素的 computed style ✓）
+
+## ③ ★ 形状断言（聚合成一句话）
+```json
+{"标记个数":8, "形状指纹去重":1, "形状指纹":["10/10/6/6/50"],
+ "颜色去重":5,
+ "每档颜色":{"error":"rgb(236, 19, 19)","done":"rgb(34, 197, 94)",
+   "warning":"rgb(245, 158, 11)","idle":"rgb(212, 212, 212)","info":"rgb(65, 118, 230)"}}
+```
+⇒ **五档形状指纹只有 1 种**（槽 10×10、画出 6×6、圆角 50%）、**颜色 5 种** ——
+"看起来就是一列"这件事**有断言**。
+⚠️ 第一版这个断言读出来是"形状去重 2"，看着像不一致，其实是**我探针的字符串格式差异**
+（伪元素 `width` 已带单位 `"6px"`，我自绘那档又拼了个 `"px"` ⇒ `6pxx6px` vs `6x6`）。
+把数值归一后 = 1 种 ✓。**教训：断言看着红时，先分清是"被测对象不一致"还是"量法不一致"。**
+
+## ④ ★ 等式重验（换实现后重跑，不沿用上一版结论）
+```json
+{"点":"rgb(65, 118, 230)", "OBSERVED标签":"rgb(65, 118, 230)", "相等":true,
+ "DATA_MISSING标签":"rgb(245, 158, 11)"}
+```
+⇒ `点的颜色 == OBSERVED 标签的颜色` **仍然成立** ✓（同一个 token ⇒ 结构保证）。
+
+## ⑤ 其余四档：未动
+只有 `marker.kind === "info"` 那一支改了实现；`error/warning/done/idle` 仍走 `StateDot`
+（上表逐项可见"实现"列）。
+
+`bundle.mjs --check`：`✓ 逐字复现（32058 字节）` + `✓ 扫描 515 个字面量无 markdown 记号`。
+截图：`evidence/ladder-five-colors.png`（已换成这一版：8 个**同样大小**的圆点，五色分明）。

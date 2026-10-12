@@ -340,12 +340,33 @@ function CheckItem(props) {
               " · 跳过 " + String(skippedCount) + " 条）"
             : "全部不适用（跳过 " + String(skippedCount) + " 条）—— 没有结论可看";
 
+  /**
+   * info 档的标记：**自绘一个与 `StateDot` 几何完全一致的小圆点**。
+   *
+   * ⚠️ 为什么不用图标（`IconInfoOutlineRegular`）：这一列是**竖着扫**的，
+   *    混进一个 14px 图标"那一列就不成列了"——而本功能的用途正是"一眼扫出哪项要看"
+   *    （Lead 裁决：**形状统一**，不要为了"用原语"破坏可扫性）。
+   *    原语确实没有 info 档，所以这一档的"原语"就是**那个 theme token**（语义色源不变）。
+   * ⚠️ 几何照抄 `StateDot`：外层 10px 的定位槽（`position:relative;display:inline-block;flex:none`）
+   *    + 内层 `inset:20%` 的圆（= 视觉上 6px 的实心圆，`border-radius:50%`），
+   *    用 `currentColor` 取色 —— 所以颜色仍来自外层那个 `--dsw-alias-state-business-primary`，
+   *    **没有硬写任何 hex**。
+   */
+  const infoDot = jsx("span", {
+    key: "d",
+    "aria-hidden": "true",
+    style: { position: "relative", display: "inline-block", width: "10px", height: "10px", flex: "none" },
+    children: jsx("span", {
+      style: { position: "absolute", inset: "20%", borderRadius: "50%", background: "currentColor" },
+    }),
+  });
+
   // ⚠️ 子节点必须写在 `props.children` 里：`jsx(type, props, key)` 的**第三个参数是 key**，
   //    不是 children。t42 第一版就是把它当 children 传了 ⇒ 外层 span 渲染出来了、
   //    属性与 aria 都在，**但点本身根本没画出来**（而且 DOM 断言只看属性时会"通过"）。
   const markerChild =
     marker.kind === "info"
-      ? jsx(primitives.IconInfoOutlineRegular, { key: "i", "aria-hidden": "true" })
+      ? infoDot
       : jsx(primitives.StateDot, { key: "d", state: marker.state, "aria-hidden": "true" });
 
   const icon = jsxs("span", {
