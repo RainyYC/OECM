@@ -395,6 +395,13 @@ class JobScheduler(
         private val dispatching = AtomicReference<EnqueuedJob?>(null)
 
         /**
+         * 唤醒**提示**（不是队列）：真值永远以 [channel] 为准，所以**不存在丢唤醒**。
+         *
+         * ⚠️ 为什么需要它、以及为什么不能用 `for (item in channel)` —— 见 [dispatcher] 的说明。
+         */
+        private val wakeup = AtomicReference(CompletableDeferred<Unit>())
+
+        /**
          * 本设备的执行作用域 —— 容量 > 1 时会有多个执行协程同时存在，
          * 用一次 `cancel()` 就能把它们全部带走（结构化并发里"父子"关系天然如此），
          * 而不必自己维护一堆句柄、也不必让它们散落在全局 [scope] 上
@@ -420,7 +427,36 @@ class JobScheduler(
          */
         private val dispatcher: CoroutineJob = queueScope.launch {
             try {
-                for (item in channel) {
+                /**
+                 * ⚠️⚠️ 这里**刻意不用** `for (item in channel)`（t53 查实的第三种回收交错）。
+                 *
+                 * `for` 走的是 `ChannelIterator`：它在等下一个元素时，`trySend` 会把元素
+                 * **直接交给迭代器的内部槽**（那一刻它**已经不在 channel 里**了）。
+                 * 若在此之前队列被取消，这个续体被取消 ⇒ **元素既不在 channel、
+                 * 也不在 [dispatching]** ⇒ 下面 `finally` 的两条兜底路径**都看不到它**：
+                 *   · `dispatching` 里是 null（还没轮到 set）
+                 *   · `channel.tryReceive()` 也拿不到（已被迭代器取走）
+                 * ⇒ 该任务永远停在 PENDING、调用方 `await` **永不返回** ——
+                 *   正是 §6.3「回收必须是可观测的」要防的静默挂起。
+                 *
+                 * 改成"**非阻塞取货 + 就地认领**"后，不变量变成可证的：
+                 *   **元素只有在"无挂起点区间"里才会离开 channel** ——
+                 *   `tryReceive()` 不挂起，取到之后 `pending--` 与 `dispatching.set(item)`
+                 *   也都不挂起，故取消只可能落在 `gate.acquire()`（此时 `dispatching` 已就位，
+                 *   `finally` 看得见）或落在下面的提示挂起上（此时元素**仍在 channel 里**，
+                 *   `finally` 的排空循环看得见）。**两头都有人负责，没有第三态。**
+                 */
+                while (true) {
+                    // ★ 先取提示、再读 channel：顺序不能反 ——
+                    //   反了会丢唤醒（发送方在我们读 channel 之后才 complete 提示）。
+                    val hint = wakeup.get()
+                    val taken = channel.tryReceive()
+                    val item = taken.getOrNull()
+                    if (item == null) {
+                        if (taken.isClosed) break // 已关闭且已排空 ⇒ 收工
+                        hint.await() // 空但未关闭：挂起等提示（可取消；元素仍在 channel 里）
+                        continue
+                    }
                     pending.decrementAndGet()
                     // ★ 先记账、再等许可：从出队那一刻起就必须有人对它负责（见 dispatching 说明）
                     dispatching.set(item)
@@ -482,6 +518,8 @@ class JobScheduler(
             //    那才是"防止开出过多连接"的正确位置。
             val r = channel.trySend(item)
             check(r.isSuccess) { "任务入队失败（设备队列已关闭）：$deviceId" }
+            // ⚠️ 发完再唤醒（顺序与派发器"先取提示"配对）；提示只是提示，重复唤醒无副作用。
+            wakeup.getAndSet(CompletableDeferred())?.complete(Unit)
         }
 
         /**
@@ -592,6 +630,9 @@ class JobScheduler(
          */
         suspend fun close() {
             channel.close()
+            // 让停在提示上的派发器先醒一次，走"已关闭且已排空 ⇒ 收工"的正常出口；
+            // ⚠️ 即便它是在提示上被 cancel 打断的，下面 finally 的排空循环同样兜得住。
+            wakeup.getAndSet(CompletableDeferred())?.complete(Unit)
             queueJob.cancel()
             queueJob.join()
         }
