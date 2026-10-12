@@ -1,0 +1,9 @@
+### round 1: exit=0 BUILD SUCCESSFUL in 1m 33s 
+### round 2 开始 12:36:38
+### round 2: exit=1 9 tests completed, 2 failed BUILD FAILED in 2m 32s 
+    NetconfSshTransportTest > 只读 RPC 遇到传输层故障会重连并重试一次() FAILED
+        com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（30000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><get/></rpc>...）
+            com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（30000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><get/></rpc>...）
+### round 3 开始 12:39:16
+### round 3: exit=0 BUILD SUCCESSFUL in 1m 33s 
+=== probe 结束 12:41:02 ===
