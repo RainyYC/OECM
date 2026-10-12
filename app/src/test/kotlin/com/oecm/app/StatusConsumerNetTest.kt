@@ -219,12 +219,10 @@ class StatusConsumerNetTest {
         val missing = names.filterNot { it in covered }.toSet()
 
         // ⚠️ 未覆盖 = 面板会显示"未登记的状态"（它**不猜好坏** ⇒ 不是"算错"，是"漏算"）。
-        //    这两条已报 Lead（tools/ 不在 t55 写范围）——一旦补上，本用例会红，届时把它删掉即可
-        //    （"条目不许躺着"：这份清单是待办，不是免检牌）。
-        val excused = mapOf(
-            "PENDING_CONVERGENCE" to "面板未登记（会显示「未登记的状态」，不猜好坏）；已报 Lead 待补",
-            "DISABLED" to "面板未登记；该状态出现在结果里的情况本不该有（检查项被 disable 时不产出结果）",
-        )
+        //    ★ t60 已把 `PENDING_CONVERGENCE` / `DISABLED` 补进 `STATUS_STYLE`（灰档逐个点名），
+        //      故这份待办清单**清空**（t58 的先例：删条目可以，删"躺着的条目会红"那条**不行**
+        //      —— 下面那段逐条校验与条目数钉死**照旧保留**，将来谁再挂免检牌都得走同一个闸门）。
+        val excused = emptyMap<String, String>()
         val unexpectedlyMissing = missing.filterNot { it in excused.keys }.toSet()
         assertTrue(
             unexpectedlyMissing.isEmpty(),
@@ -247,7 +245,7 @@ class StatusConsumerNetTest {
         assertTrue("SKIPPED_UNUSED" in detected, "自检必须覆盖到 t52 新加的那个值：$detected")
 
         // 钉死条目数 + 逐条必须"真的还没覆盖"（躺着的条目会红，逼人把待办做掉）
-        assertEquals(2, excused.size, "未覆盖清单的条目数是钉死的（加/删都要有理由）")
+        assertEquals(0, excused.size, "未覆盖清单的条目数是钉死的（加/删都要有理由）")
         excused.forEach { (name, why) ->
             assertTrue(name in names, "清单里的 $name 已经不在枚举里了：$why")
             assertTrue(name in missing, "清单里的 $name 已经被面板覆盖了 ⇒ 请把它从待办清单删掉：$why")
