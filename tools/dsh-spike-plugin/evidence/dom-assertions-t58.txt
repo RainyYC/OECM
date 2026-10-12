@@ -246,27 +246,26 @@ DSH 原语的色板（`@deepseek-ai/dsh-client-ui-primitives@0.2.0-rc.2` 的 `li
 token 的具体数值沿用 t48/t54 的**实测**（`state-business-primary`=rgb(65,118,230)、
 `label-secondary`=rgb(97,102,107)、`state-success-primary`=rgb(34,197,94)）。
 
-⚠️ 但静态只能证到"tone 存在且取值不同"，**证不到"这一行真的渲染成那个颜色"**——
-后者必须 computed style。故本条**仍记为未闭合**。
+⚠️ 但静态只能证到"tone 存在且取值不同"；**"这一行真的渲染成那个颜色"已由 Lead 用 computed style 量到**
+（见本节前面的实测块）⇒ 本条**已闭合**，静态佐证只是把"为什么会是这个色"记清楚。
 
-### 端口仍在、实例仍活（接手者可直接接着跑）
+### 验证完成后已收尾：实例已停、端口已释放（重起命令如下）
 
-```
-$ ss -ltnp | grep -E ":3099|:3923"
-LISTEN 127.0.0.1:3099   ← 封闭 DSH（我自己的 DSH_HOME：.probe-t58/dsh-home）
-LISTEN 127.0.0.1:3923   ← 报告 stub（喂的就是上面那份夹具报告）
-$ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:3099/oecm/inspection-report
-200
-```
-
-⚠️ DSH 的页面 URL 带**一次性启动 token**（`dsh web: http://127.0.0.1:3099/?token=…`），
-**不写进仓库**（令牌纪律）；它在启动输出里，重启用：
+Lead 量完色之后即收尾（`t33`/`t48` 同例）：**3099 与 3923 两个进程已停**，端口已释放；
+`.probe-t58/`（夹具报告、stub 脚本、DSH_HOME、令牌文件）**留在工作区但被 gitignore**（`.probe-*`），
+要重跑就地照下面三条命令即可：
 
 ```bash
+# ① 报告 stub（喂的就是夹具报告 .probe-t58/report-injected.json）
+node .probe-t58/stub-report-server.mjs $PWD/.probe-t58/report-injected.json 3923 &
+# ② 封闭 DSH（页面 URL 带**一次性启动 token** ⇒ 按令牌纪律不进仓库，在启动输出里）
 DSH_HOME=$PWD/.probe-t58/dsh-home nohup node <0.2.0-rc.2>/lib/bin.js --profile oecm --port 3099 --no-open
+# ③（可选）真报告源：OECM sample+mock
+OECM_DEVICE_MOCK1_USERNAME=mockuser OECM_DEVICE_MOCK1_PASSWORD=mockpass \
+  ./gradlew --offline :app:run --args="--config=$PWD/.probe-t58/app.properties serve --check=MOCK1 --mock --wait-millis=600000"
 ```
 
-链路端到端自检（**浏览器 fetch 的那条路由里确实有这两个状态**，逐字）：
+当时（收尾前）的现场自检（**浏览器 fetch 的那条路由里确实有这两个状态**，逐字）：
 
 ```
 $ curl -s http://127.0.0.1:3099/oecm/inspection-report | python3 -c "…"
