@@ -467,3 +467,70 @@ t48 的修法是给它们各自的色，不是把某一种提成绿。
 `rgb(97,102,107)`（非绿 ✓），与 `SKIPPED_ROLE` 的**名字与原因文案**并排可见；
 `UNKNOWN_STYLE` 的"未登记的状态"文案**不再出现**。
 证据 `evidence/dom-assertions-t54.txt` 与两张截图。
+
+## §18 面板补 `PENDING_CONVERGENCE` / `DISABLED`（t58）
+
+`t55` 报回一个 🟠：`STATUS_STYLE` 是**手写表**，漏了后端枚举里的两个状态
+（它们落 `UNKNOWN_STYLE`：`outline` + "未登记的状态…不猜好坏" ⇒
+**不猜好坏、也不会着绿** ⇒ 是**外观问题**，不是正确性问题）。补上后：
+
+| 状态 | 面板文案（逐字） | tone | 出处（只转述，不自造） |
+|---|---|---|---|
+| `PENDING_CONVERGENCE` | `交叉作业后的收敛过渡期（OXC_EXIST），后端明说非异常（§4.7）；不是判据结论` | `info`（蓝） | `CheckStatus` KDoc「交叉作业后哨兵态处于收敛过渡期（OXC_EXIST），**非异常**（§4.7）」+ `CheckRun.explainStatus` 的同句 |
+| `DISABLED` | `该检查项被配置关闭（§14 的 checks 8/9 默认关闭）；后端口径：本状态出现在结果里的情况应当没有` | `neutral`（灰） | `CheckStatus` KDoc「该检查项被配置为 disabled（如 §14 的 checks 8/9 默认关闭）」+ `CheckRun.explainStatus` 的同句 |
+
+**三条纪律逐条**（`t48`/`t54` 立的）：
+
+| 纪律 | `PENDING_CONVERGENCE` | `DISABLED` |
+|---|---|---|
+| **不得着绿** | `info`（蓝）—— 它不是判据结论（模型里只有 PASS/FAIL 是，见 `isVerdict`） | `neutral`（灰）—— 同样不是结论；它只是**配置**状态 |
+| **不得暗示后端没说的判断** | 只写后端说过的"**非异常**"；不写"故障"、不写"跳过"、不写"不适用" | 不写"故障"（字面像坏掉了，但后端只说**配置关闭**）；也不写"跳过"/"不适用" |
+| **必须显示本名** | Tag 里印 `PENDING_CONVERGENCE`（后端原名） | Tag 里印 `DISABLED` |
+
+★ **两者颜色刻意不同**：它们**不是同族**（一个是设备侧的过渡态、一个是运维的配置选择）——
+与 `t52` 那一对（`SKIPPED_ROLE` / `SKIPPED_UNUSED` 同族 ⇒ **同色**、靠原因文案区分）正好相反。
+
+### ⚠️ 这两个状态**没有任何生产路径产出**（本笔核实）
+
+全仓 grep：它们只出现在 `CheckRun.explainStatus`（**读法**）与 KDoc 里，没有产出点；
+`DISABLED` 的 KDoc 自己写着"本状态出现在结果里的情况应当没有"。
+⇒ 面板这一行在当前后端能力下**不会被真实报告触发**；"漏登记"此前只表现为兜底文案。
+⇒ 也正因为如此，下面这条验收要用**夹具报告**（面板只是渲染器，渲染后端给的状态名）。
+
+### N2 的三段（它自己"让你补"→"让你删待办"）
+
+```
+① 补之前          : PASSED（两条待办在账本里豁免）
+② 只补了 JS        : FAILED —— 「清单里的 PENDING_CONVERGENCE 已经被面板覆盖了 ⇒ 请把它从待办清单删掉」
+③ 账本归零之后     : 6 例全 PASSED / BUILD SUCCESSFUL in 48s
+```
+
+⚠️ 跑 N2 必须 `--rerun-tasks`：`tools/` 下的 JS **不是 Gradle 的输入**，
+只改 JS 后 `:app:test` 会 `UP-TO-DATE` 并给出**过期**的 PASS（实测 899ms 的假绿）。
+
+### ★ 牙齿：清单归零**不等于**网变弱（两条反向对照）
+
+- 去掉一个已覆盖的状态名（临时 `OBSERVED` → `OBSERVED_TYPO`）⇒ 红：「新增状态必须同时补面板 STATUS_STYLE：[OBSERVED]」
+- 往账本塞一条"其实已经覆盖了"的 ⇒ 红：「清单里的 OBSERVED 已经被面板覆盖了 ⇒ 请把它从待办清单删掉」
+
+### 实机验证（量 computed color）—— **已闭合**（成员环境起不了浏览器 ⇒ 由 Lead 在另一环境复测）
+
+⚠️ 成员会话里 Chrome 一律 `SIGTRAP`（exit 133；`--no-sandbox`/`--headless=old`/`--single-process`/
+`--no-zygote`/系统 chrome 146/隔离 HOME 全试过），而 **Lead 侧同一个 `/usr/bin/google-chrome` 146 可用**
+⇒ 是那个沙箱的问题，不是全机的。**实测值（Lead）与事前期望逐位一致**：
+
+```
+行：PENDING_CONVERGENCE  tone=info     色=rgb(65, 118, 230)  ｜ DISABLED tone=neutral 色=rgb(97, 102, 107)
+    PASS（对照）          tone=success  色=rgb(34, 197, 94)   ⇒ 三者两两可区分；两个新状态都不是绿 ✓
+legend：9 个状态全部渲染、tone→色一一对应（两个新键自动进 legend ✓）
+兜底：document.body.innerText.includes("未登记的状态") === false  ⇒ UNKNOWN_STYLE 不再被命中 ✓
+```
+
+证据：`evidence/lead-measured-t58.txt`（原始量测）、`evidence/lead-t58-expanded.png`（1280×577 展开态一屏，
+**仅留档** —— Lead 如实说明读不了图，数值证据才是证明颜色那份）；成员侧的阻塞实测与静态佐证见
+`evidence/dom-assertions-t58.txt` §6。
+
+⚠️ **顺带发现的一处失真（Lead 报的，本笔未改）**：一个"只有 `DISABLED` 结果"的检查项，
+折叠标题会说「全部不适用（跳过 0 条）—— 没有结论可看」——`DISABLED` 既不是"不适用"也不是"跳过"
+⇒ 与 t54 修掉的"灰档一律说全部不适用"**同一族**（纪律②）。触发它需要这样一个检查项，
+而这两个状态**当前没有生产路径**（见上），故先如实记账、未并进本笔。
