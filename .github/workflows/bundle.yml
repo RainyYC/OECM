@@ -132,13 +132,24 @@ jobs:
           echo "pnpm 全局根 = $ROOT"
 
           # ⚠️ 坑二：`node_modules/@deepseek-ai/dsh` 是**符号链接**指向 `.pnpm/…`，
-          #    而 `find` 默认**不跟随符号链接** ⇒ 直接 find 会找不到。
-          #    更糟的是：就算用 `find -L` 找到了，拿到的是**符号链接路径**，
-          #    出包脚本对它的"反推 6 层"会落到错误的位置（实测落在 $PNPM_HOME，
-          #    那里没有 .pnpm）⇒ 会打出一个**少东西的包，而 tar 照样成功**。
-          #    ⇒ 必须拿到 **realpath**：直接去 `.pnpm` 里找。
-          DSH_BIN="$(find "$ROOT/.pnpm" -path '*@deepseek-ai+dsh@*/node_modules/@deepseek-ai/dsh/lib/bin.js' -print -quit)"
-          [ -n "$DSH_BIN" ] || { echo "::error::装完却在 .pnpm 里找不到 dsh 的 bin.js"; exit 1; }
+          #    而 `find` 默认**不跟随符号链接** ⇒ 直接 find 会找不到。故用 `find -L`。
+          #
+          # ⚠️ 坑三（更凶）：`find -L` 拿到的是**符号链接路径**，而出包脚本对它的
+          #    "反推 6 层"会落到**错误的位置**。实测：
+          #      输入（符号链接）…/global/5/node_modules/@deepseek-ai/dsh/lib/bin.js
+          #        ⇒ 反推 = $PNPM_HOME           ← 那里没有 .pnpm
+          #      输入（真实路径）…/global/5/.pnpm/@deepseek-ai+dsh@…/node_modules/…
+          #        ⇒ 反推 = $PNPM_HOME/global/5  ← 有 .pnpm（532 项 / 476M）
+          #
+          # ⚠️ 坑四：**不能**用 `find "$ROOT/.pnpm"` —— `pnpm root -g` 给的是
+          #    `.../global/5/node_modules`，而真正的 `.pnpm` 在它**旁边**（`.../global/5/.pnpm`）；
+          #    `node_modules/.pnpm` 是个**空壳**（实测只有 1 项）。
+          #
+          # ⇒ 唯一稳妥的做法：`find -L` 找到符号链接路径，再 `realpath` 解析成真实路径。
+          #   症状若是没修，会是"**打出一个少东西的包，而 tar 照样成功、校验和照样算得出来**"
+          #   —— 本项目反复出现的那类最难查的形态。
+          DSH_BIN="$(realpath "$(find -L "$ROOT" -path '*@deepseek-ai/dsh/lib/bin.js' -print -quit)")"
+          [ -n "$DSH_BIN" ] && [ -f "$DSH_BIN" ] || { echo "::error::装完却找不到 dsh 的 bin.js"; exit 1; }
           echo "DSH_BIN=$DSH_BIN" >> "$GITHUB_ENV"
           echo "已装：$("$DSH_BIN" --version)"
 
