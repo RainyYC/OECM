@@ -20,6 +20,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -254,7 +255,23 @@ class NetconfSshTransportTest {
             assertThrows(NetconfTimeoutException::class.java) {
                 runBlocking { transport.rpc(getRpc()) }
             }
+            // ⚠️⚠️ 这里曾经直接 `assertEquals(1, slow.receivedRpcs.size)` —— 与 CI 上那条
+            //      `expected CHUNKED but was null` 是**同一个病**：`receivedRpcs` 由**设备线程**写，
+            //      而"客户端超时"这件事**不能**证明设备已经读到并解码了那条 RPC
+            //      （超时恰恰意味着我们没等到设备的任何回应）。CI 慢的时候设备线程还没来得及
+            //      解码，size 会是 0 ⇒ 假失败。
+            //      正确做法：先**确定性等待**"设备已收到 1 条"，再断言没有第 2 条。
+            assertTrue(
+                slow.awaitRpcCount(1, 2_000),
+                "设备未在 2s 内收到那一条 RPC —— 超时用例的前提（设备确实读到了）不成立，" +
+                    "此时断言'不得重发'没有意义",
+            )
             assertEquals(1, slow.receivedRpcs.size, "超时不得重发（重发会让设备收到两次）")
+            // ★ 并且给它一个**有界**的观察窗：重发（若有）会在超时后很快到；窗口内出现第 2 条即红。
+            assertFalse(
+                slow.awaitRpcCount(2, 400),
+                "超时之后仍然出现了第 2 条 RPC —— 结果未知的写不能重发：${slow.receivedRpcs.size} 条",
+            )
         } finally {
             transport.close()
         }

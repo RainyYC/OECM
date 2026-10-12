@@ -19,9 +19,11 @@ package com.oecm.southbound.transport.netconf
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
 
 class NetconfProtocolTest {
 
@@ -58,7 +60,9 @@ class NetconfProtocolTest {
         val device = ScriptedNetconfDevice(sessionId = 9876)
         withSession(device) { protocol ->
             assertEquals(9876, protocol.deviceHello?.sessionId)
-            val sentHello = device.receivedHellos.single()
+            // ⚠️ receivedHellos 由**设备线程**写。`open()` 返回只说明"客户端处理完了设备的 hello"，
+            //    **不保证**设备处理完了客户端的 hello ⇒ 裸读 `single()` 会偶发 NoSuchElementException。
+            val sentHello = device.awaitHellos(1).single()
             // ★ 关键断言：不通告 1.1，对端就永远不切分块 → 分块路径一行都不执行。
             assertTrue(sentHello.contains(NetconfFraming.CAP_BASE_11),
                 "客户端 hello 必须通告 base:1.1，否则分块 framing 永远不会被执行：$sentHello")
@@ -66,7 +70,7 @@ class NetconfProtocolTest {
                 "同时通告 1.0 以兼容只支持 1.0 的设备")
             // hello 阶段的形态：设备**用 EOM 解码器**解出了我们的 hello（它在切分块之前），
             // 故 `receivedHellos` 非空本身就证明 hello 是用 `]]>]]>` 发的。
-            assertEquals(1, device.receivedHellos.size,
+            assertEquals(1, device.awaitHellos(1).size,
                 "hello 必须以 EOM（]]>]]>）收尾，而不是分块——RFC6242 §3.3")
         }
     }
@@ -81,7 +85,10 @@ class NetconfProtocolTest {
             // ★ "分块路径确实被走到过"的证据：设备侧也切到了分块解码器，
             //   并且它**解出了**我们的 RPC。若客户端仍用 EOM 编码，
             //   分块解码器会解不出任何东西 → receivedRpcs 为空。
-            assertEquals(NetconfFraming.CHUNKED, device.negotiatedFraming)
+            // ⚠️⚠️ 这里曾经是裸读 `device.negotiatedFraming` —— **CI 上就是它挂的**
+            //      （`expected: <CHUNKED> but was: <null>`）：设备线程还没处理我们的 hello。
+            //      改成确定性等待：等到"设备已确定 framing"这个事件，或明确超时失败。
+            assertEquals(NetconfFraming.CHUNKED, device.awaitHelloNegotiated())
             val reply = protocol.rpc(getRpc(), 3_000)
             assertEquals(1, device.receivedRpcs.size,
                 "设备用分块解码器收到了 RPC —— 证明客户端真的用了分块编码")
@@ -102,10 +109,84 @@ class NetconfProtocolTest {
         )
         withSession(device) { protocol ->
             assertEquals(NetconfFraming.EOM, protocol.framing, "对端不支持 1.1 → 必须退回 ]]>]]>")
-            assertEquals(NetconfFraming.EOM, device.negotiatedFraming)
+            assertEquals(NetconfFraming.EOM, device.awaitHelloNegotiated())
             val reply = protocol.rpc(getRpc(), 3_000)
             assertEquals(1, device.receivedRpcs.size, "EOM 路径也必须能真的收发")
             assertTrue(reply.xml.contains("<ok/>"))
+        }
+    }
+
+    // ========================================================================
+    // ★ 竞态回归：'触发动作返回了' ≠ '它已经发生了'
+    //
+    // CI 上真实失败（用户上报）：
+    //     NetconfProtocolTest > …协商为分块 framing… FAILED
+    //     expected: <CHUNKED> but was: <null>
+    // 根因：:84 断言的是**设备线程**写的字段，而客户端 `open()` 返回只说明
+    //        "客户端处理完了设备的 hello"，**不保证**设备处理完了客户端的 hello。
+    //
+    // ⚠️ 这条用例的目的**不是**"再跑一遍看它绿不绿"，而是把那个偶发竞态
+    //    变成**可复现**的对照：在注入的延迟（门）下，
+    //    ① 旧写法（裸读）**必然**红 —— 并且用例显式断言它红；
+    //    ② 新写法（确定性等待）**必然**绿。
+    //    没有这个对照，"修好了"就只能靠"这次跑绿了"来背书，那是不可信的。
+    // ========================================================================
+
+    @Test
+    fun `★ 设备延迟处理 hello 时：裸读必红、确定性等待必绿`() {
+        // 门 = 测试专用的故障注入：设备线程会被挡在"处理客户端 hello"之前。
+        val gate = CountDownLatch(1)
+        val device = ScriptedNetconfDevice(supportsChunked = true, helloHandlingGate = gate)
+
+        withSession(device) { protocol ->
+            // 客户端侧的推论已经完成（它处理完了设备的 hello）——这一条与竞态无关：
+            assertEquals(NetconfFraming.CHUNKED, protocol.framing, "客户端侧协商结果是确定的")
+
+            // ---------- ① 旧写法：裸读设备线程的状态 ----------
+            // 设备线程此刻**确定**还没处理我们的 hello（门是关着的）⇒ 必然是 null。
+            // 这不是"碰巧"，而是由门保证的：这就是 CI 上那个 null 的来源。
+            assertNull(
+                device.negotiatedFraming,
+                "设备被挡在 hello 之前，裸读必须是 null —— 否则本用例的前提不成立",
+            )
+            // 于是旧写法（无同步直接断言）在这段窗口里**必然**失败，且失败形态与 CI 一致：
+            val oldWay = assertThrows(AssertionError::class.java) {
+                assertEquals(NetconfFraming.CHUNKED, device.negotiatedFraming) // ← 修前的那一行
+            }
+            assertTrue(
+                oldWay.message!!.contains("null"),
+                "旧写法的失败信息必须就是 CI 上那条（expected CHUNKED but was null）：${oldWay.message}",
+            )
+
+            // ---------- ② 新写法：确定性等待 ----------
+            gate.countDown() // 放行设备线程（等价于"设备终于处理完了"）
+            assertEquals(
+                NetconfFraming.CHUNKED,
+                device.awaitHelloNegotiated(5_000),
+                "确定性等待必须等到设备真正协商完成（而不是赌它已经完成）",
+            )
+            // 等待之后，同一个字段的读取才有依据；依赖它的其它断言也才有依据：
+            assertEquals(1, device.awaitHellos(1).size, "等到之后 receivedHellos 必然已就位")
+        }
+    }
+
+    @Test
+    fun `★ 等待超时时明确失败而不是静默返回（否则又会退化成赌时序）`() {
+        // 门一直关着 ⇒ 设备永远不会处理 hello ⇒ await 必须**明确失败**。
+        // ⚠️ 这条钉的是"等待本身不能静默"：若 await 在超时时返回 null，
+        //    调用方就会回到"拿一个 null 去断言"的老路上。
+        val gate = CountDownLatch(1)
+        val device = ScriptedNetconfDevice(supportsChunked = true, helloHandlingGate = gate)
+        withSession(device) { _ ->
+            val e = assertThrows(AssertionError::class.java) {
+                device.awaitHelloNegotiated(200)
+            }
+            assertTrue(e.message!!.contains("未在 200ms 内"), "要有明确的超时说明：${e.message}")
+            assertTrue(
+                e.message!!.contains("不要") && e.message!!.contains("轮询"),
+                "超时信息要劝阻'改成 sleep/轮询'这种掩盖做法：${e.message}",
+            )
+            gate.countDown() // 收尾：别让设备线程一直挂着
         }
     }
 
