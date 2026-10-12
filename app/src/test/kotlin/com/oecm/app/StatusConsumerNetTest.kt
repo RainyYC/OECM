@@ -473,6 +473,10 @@ class StatusConsumerNetTest {
             "app" to mapOf(
                 "app/src/main/kotlin/com/oecm/app/CheckRun.kt" to "⌾ 计数行（数据驱动）+ 穷尽 when 的口径解释",
                 "app/src/main/kotlin/com/oecm/app/WebApiRoutes.kt" to "⌾ fail 计数（具名常量比较）",
+                // t64 新增：巡检闸口从 CheckRun.kt 搬到独立文件（行为一字未变），登记随之更新。
+                "app/src/main/kotlin/com/oecm/app/InspectionRunner.kt" to "⌾ 计数行（数据驱动）+ 穷尽 when（由 CheckRun.kt 原样搬来）",
+                // t64 新增：触发服务只对报告做**聚合计数**（FAIL 条数），不分支状态语义。
+                "app/src/main/kotlin/com/oecm/app/InspectionTrigger.kt" to "⌾ FAIL 计数聚合（具名常量比较，不分支状态语义）",
             ),
             "southbound-model" to mapOf(
                 "southbound-model/src/main/kotlin/com/oecm/southbound/model/CheckResult.kt" to "⌾ isVerdict",
