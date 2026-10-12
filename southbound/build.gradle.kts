@@ -48,5 +48,5 @@ tasks.withType<Test>().configureEach {
     inputs.file(specDoc)
         .withPropertyName("specDoc")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    systemProperty("nmlite.specDoc", specDoc.absolutePath)
+    systemProperty("oecm.specDoc", specDoc.absolutePath)
 }

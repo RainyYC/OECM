@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================================
-rem NMLite gradlew.bat — Windows 构建入口
+rem OECM gradlew.bat — Windows 构建入口
 rem ----------------------------------------------------------------------------
 rem 与同目录的 gradlew（bash 版）配套。两者的差别是【刻意的】：
 rem
@@ -21,7 +21,7 @@ rem   gradlew.bat :plugin-loader:loaderTest
 rem ============================================================================
 setlocal
 
-if "%NMLITE_GRADLE_VERSION%"=="" set "NMLITE_GRADLE_VERSION=9.7.1"
+if "%OECM_GRADLE_VERSION%"=="" set "OECM_GRADLE_VERSION=9.7.1"
 
 if "%GRADLE_USER_HOME%"=="" (
   set "GUH=%USERPROFILE%\.gradle"
@@ -32,8 +32,8 @@ if "%GRADLE_USER_HOME%"=="" (
 set "GRADLE_BIN="
 
 rem --- 1. 已解压的 Gradle 发行版（Gradle 官方 wrapper 的缓存布局）---
-call :probe "%GUH%\wrapper\dists\gradle-%NMLITE_GRADLE_VERSION%-bin"
-if not defined GRADLE_BIN call :probe "%USERPROFILE%\.gradle\wrapper\dists\gradle-%NMLITE_GRADLE_VERSION%-bin"
+call :probe "%GUH%\wrapper\dists\gradle-%OECM_GRADLE_VERSION%-bin"
+if not defined GRADLE_BIN call :probe "%USERPROFILE%\.gradle\wrapper\dists\gradle-%OECM_GRADLE_VERSION%-bin"
 
 rem --- 2. PATH 上的 gradle ---
 if not defined GRADLE_BIN (
@@ -43,19 +43,19 @@ if not defined GRADLE_BIN (
 )
 
 if not defined GRADLE_BIN (
-  echo [gradlew] 找不到 Gradle %NMLITE_GRADLE_VERSION% 发行版。 1>&2
+  echo [gradlew] 找不到 Gradle %OECM_GRADLE_VERSION% 发行版。 1>&2
   echo. 1>&2
   echo 已查找位置： 1>&2
-  echo   %GUH%\wrapper\dists\gradle-%NMLITE_GRADLE_VERSION%-bin 1>&2
-  echo   %USERPROFILE%\.gradle\wrapper\dists\gradle-%NMLITE_GRADLE_VERSION%-bin 1>&2
+  echo   %GUH%\wrapper\dists\gradle-%OECM_GRADLE_VERSION%-bin 1>&2
+  echo   %USERPROFILE%\.gradle\wrapper\dists\gradle-%OECM_GRADLE_VERSION%-bin 1>&2
   echo   PATH 上的 gradle 1>&2
   echo. 1>&2
   echo 处理方式（任选其一）： 1>&2
   echo   1. 已装 Gradle：把它的 bin 目录加进 PATH 1>&2
   echo   2. 换一个已缓存的版本： 1>&2
-  echo        set NMLITE_GRADLE_VERSION=9.5.1   然后重跑本脚本 1>&2
+  echo        set OECM_GRADLE_VERSION=9.5.1   然后重跑本脚本 1>&2
   echo   3. 下载分发包（需联网）： 1>&2
-  echo        https://services.gradle.org/distributions/gradle-%NMLITE_GRADLE_VERSION%-bin.zip 1>&2
+  echo        https://services.gradle.org/distributions/gradle-%OECM_GRADLE_VERSION%-bin.zip 1>&2
   exit /b 1
 )
 

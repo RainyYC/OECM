@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="Version 解析" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-10-10T13:35:18.131Z" hostname="rainy-aosc" time="0.011">
+  <properties/>
+  <testcase name="parses major minor patch()" classname="com.oecm.plugin.CapabilityTest$VersionParsing" time="0.006"/>
+  <testcase name="拒绝非三段式 —— 避免 '1.2' / 'v1.2.3' 这类半合法写法混入" classname="com.oecm.plugin.CapabilityTest$VersionParsing" time="0.002"/>
+  <testcase name="compares by major then minor then patch()" classname="com.oecm.plugin.CapabilityTest$VersionParsing" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+# ============================================================================
+# OECM — DSH 交付包**制作**（我们这边跑；**允许联网**）
+#
+# 【它和 dsh-deploy.sh 的分工】
+#   dsh-bundle.sh（本脚本）：装配 → 去 link → 打 tar → 校验和 → 锁版本
+#   dsh-deploy.sh           ：校验和 → 解包 → 改站点层 → 起进程（**离线、不碰包管理器**）
+#
+# ⚠️ 为什么必须分成两个：
+#   "装配"要用包管理器（`dsh plugin add` / profile 创建都会走 pnpm），
+#   现场**不能**假定有网络、有 registry、有 pnpm —— 所以现场只解包。
+#   本脚本内部复用 `tools/dsh-assemble.sh`（它才是装配知识的唯一出处）。
+#
+# 【用法】
+#   tools/dsh-bundle.sh [输出目录] [选项]
+#     输出目录缺省 <仓库>/.bundle-out（已 gitignore；tar 有几百 MB，**不进仓库**）
+#   选项：
+#     --profile <名字>            缺省 oecm
+#     --keep-office-wasm          不剔除 146M 的 libreoffice wasm（缺省剔除，见下）
+#     --no-tar                    只装配、不打 tar（调试用）
+#
+# 【关于那 146M（`@deepseek-ai+libreoffice-kit-wasm`）】
+#   核实结论（与最初线索不同，见 README）：它的**真正消费者是 `office-to-pdf`**
+#   （把 Office 文档转 PDF），不是 documentpreview。
+#   两条事实合起来决定做法：
+#     · pnpm 装的是**包声明的依赖** ⇒ 在 profile 里关 row **不等于**不下载；
+#       `@deepseek-ai/dsh` 把 office-to-pdf 声明为依赖 ⇒ 正常安装路径下省不掉。
+#     · 但它在我们这套里**没有任何消费者**：`office-to-pdf` 与 `documentpreview`
+#       都已在封闭层里关掉，`dsh-skill-office` 也不在组合里。
+#   ⇒ 做法：**从我们自己的交付包里剔除那个包目录**（不是改 DSH 的依赖声明 —— 那才是 fork），
+#     并且**实测**密封组合仍能启动、面板仍能渲染真报告。
+#   ⇒ 代价（如实写）：将来若要用 Office 转换/文档预览，**必须重新出包**。
+#     所以要保留它就用 `--keep-office-wasm`。
+# ============================================================================
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+
+OUT_DIR="$ROOT/.bundle-out"
+PROFILE="oecm"
+KEEP_OFFICE_WASM=0
+MAKE_TAR=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --profile) PROFILE="$2"; shift 2 ;;
+    --keep-office-wasm) KEEP_OFFICE_WASM=1; shift ;;
+    --no-tar) MAKE_TAR=0; shift ;;
+    -*) echo "✗ 不认识的选项：$1" >&2; exit 2 ;;
+    *) OUT_DIR="$1"; shift ;;
+  esac
+done
+
+DSH_VERSION_EXPECTED="${DSH_VERSION_EXPECTED:-0.2.0-rc.2}"
+BUNDLE_VERSION="${BUNDLE_VERSION:-0.1.0}"
+if [ -z "${DSH_BIN:-}" ]; then
+  DSH_BIN="$(ls -d "${HOME}/.local/share/pnpm/global/5/.pnpm/@deepseek-ai+dsh@${DSH_VERSION_EXPECTED}_"*/node_modules/@deepseek-ai/dsh/lib/bin.js 2>/dev/null | head -1 || true)"
+fi
+[ -f "${DSH_BIN:-}" ] || { echo "✗ 找不到 dsh ${DSH_VERSION_EXPECTED}（可设 DSH_BIN）" >&2; exit 2; }
+# ★ 必须 export：下面第 92 行要调 dsh-assemble.sh，而**它自己也会读 DSH_BIN**。
+#   不 export 的话子进程看不到，它会退回"硬编码的 pnpm 全局路径"——
+#   那个路径只在开发机上存在 ⇒ CI / 别的机器上会报"找不到 dsh"（exit 2）。
+# DSH 的"依赖闭包"在 pnpm 全局树里（profile 自己什么都不装）—— 从 bin.js 反推它的根
+DSH_GLOBAL_ROOT="$(cd "$(dirname "$DSH_BIN")/../../../../../.." && pwd)"   # …/global/5
+NODE_BIN="${NODE_BIN:-$(command -v node)}"
+export DSH_BIN NODE_BIN   # ★ 赋值之后导出（放在赋值前虽然也能工作，但极易误读）
+
+echo "▸ 仓库      = $ROOT"
+echo "▸ 输出目录  = $OUT_DIR"
+echo "▸ profile   = $PROFILE"
+echo "▸ dsh       = $DSH_BIN（$(node "$DSH_BIN" --version)）"
+echo "▸ dsh 树    = $DSH_GLOBAL_ROOT（$(du -sh "$DSH_GLOBAL_ROOT" | cut -f1)）"
+echo "▸ node      = $NODE_BIN（$("$NODE_BIN" --version)，$(du -sh "$NODE_BIN" | cut -f1)）"
+
+# ---- ⓪ 前置：OECM 侧的产物必须先构建（否则打出来的包少东西，而 tar 照样成功）----
+APP_DIST="$ROOT/app/build/install/app"
+PLUGIN_JARS="$ROOT/plugin-checkitem/build/plugin-jars"
+if [ ! -x "$APP_DIST/bin/app" ]; then
+  echo "✗ 缺少 $APP_DIST —— 先构建：" >&2
+  echo "    GRADLE_USER_HOME=\$PWD/.gradle-home ./gradlew --offline :app:installDist :plugin-checkitem:pluginJars :mock-device:jar" >&2
+  exit 2
+fi
+[ -d "$PLUGIN_JARS" ] || { echo "✗ 缺少 $PLUGIN_JARS（同样先跑上面的 gradle）" >&2; exit 2; }
+
+STAGE="$OUT_DIR/staging"
+BUNDLE_NAME="oecm-dsh-bundle-$BUNDLE_VERSION"
+BUNDLE_ROOT="$STAGE/$BUNDLE_NAME"
+rm -rf "$STAGE"
+mkdir -p "$BUNDLE_ROOT"
+
+# ---- ① 装配（复用 assemble：它是装配知识的唯一出处）---------------------------
+# ⚠️ store/cache 指到 staging 内部：装配期允许联网，但**不要在开发机的全局 store 里留东西**。
+export npm_config_store_dir="$STAGE/.build-store"
+export npm_config_cache="$STAGE/.build-cache"
+STAGE_HOME="$BUNDLE_ROOT/dsh-home"
+"$HERE/dsh-assemble.sh" "$STAGE_HOME" 2>&1 | sed 's/^/    /'
+
+# ---- ② ★ 把 link: 换成【实体拷贝】-------------------------------------------
+# profile 的 node_modules/<pkg> 必须是真目录（不是 symlink），package.json 里不许有 link:。
+PLUGIN_DIR="$ROOT/tools/dsh-spike-plugin"
+NM="$STAGE_HOME/profiles/$PROFILE/node_modules"
+PKG_JSON="$STAGE_HOME/profiles/$PROFILE/package.json"
+PLUGIN_NAME="$(python3 -c "import json;print(json.load(open('$PLUGIN_DIR/package.json'))['name'])")"
+if [ -L "$NM/$PLUGIN_NAME" ]; then
+  rm "$NM/$PLUGIN_NAME"
+  echo "▸ 已删除符号链接 $PLUGIN_NAME -> $(readlink "$PKG_JSON" 2>/dev/null || true)"
+fi
+rm -rf "$NM/$PLUGIN_NAME"
+cp -a "$PLUGIN_DIR" "$NM/$PLUGIN_NAME"
+# 干掉拷贝进来的 node_modules / 构建垃圾（插件是零依赖的，不需要）
+rm -rf "$NM/$PLUGIN_NAME/node_modules"
+python3 - "$PKG_JSON" "$PLUGIN_NAME" <<'PY'
+import json, sys
+path, name = sys.argv[1], sys.argv[2]
+doc = json.load(open(path, encoding="utf-8"))
+deps = doc.get("dependencies") or {}
+removed = [k for k, v in deps.items() if isinstance(v, str) and v.startswith("link:")]
+for k in removed:
+    deps.pop(k)
+if removed:
+    doc["dependencies"] = deps
+    json.dump(doc, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    print(f"    已从 package.json 移除 link: 依赖 {removed}")
+assert not any(isinstance(v, str) and v.startswith("link:") for v in (doc.get("dependencies") or {}).values())
+PY
+# ③ 顺手清掉装配期的 pnpm 台账：现场不跑 pnpm，而 lock 里还记着那条**路径依赖**，
+#    留着会让人以为"这包还是靠路径装起来的"（也让 deploy 的自检徒增噪音）。
+rm -f "$STAGE_HOME/profiles/$PROFILE/pnpm-lock.yaml"
+echo "▸ 插件已是实体拷贝，pnpm 台账已清 —— $NM/$PLUGIN_NAME"
+
+# ---- ③ DSH 运行树（含依赖闭包）+ Node 运行时 --------------------------------
+mkdir -p "$BUNDLE_ROOT/dsh" "$BUNDLE_ROOT/node/bin"
+# `cp -a` 保留相对符号链接（pnpm 树内部用的是相对链接 ⇒ 整棵树可搬迁）
+cp -a "$DSH_GLOBAL_ROOT/." "$BUNDLE_ROOT/dsh/"
+cp -a "$NODE_BIN" "$BUNDLE_ROOT/node/bin/node"
+chmod +x "$BUNDLE_ROOT/node/bin/node"
+
+# ---- ④ 那 146M：从**我们的包**里剔除（不是改 DSH 的依赖声明）-----------------
+if [ "$KEEP_OFFICE_WASM" -eq 0 ]; then
+  PRUNED=0
+  for d in "$BUNDLE_ROOT"/dsh/.pnpm/@deepseek-ai+libreoffice-kit-wasm@*; do
+    [ -e "$d" ] || continue
+    echo "▸ 剔除 $(du -sh "$d" | cut -f1)  $(basename "$d")（office-to-pdf 已在封闭层关闭）"
+    rm -rf "$d"
+    PRUNED=1
+  done
+  [ "$PRUNED" -eq 0 ] && echo "▸ （没找到 libreoffice-kit-wasm —— 上游可能改了依赖形态）"
+fi
+
+# ---- ⑤ OECM 侧（应用 + 插件 jar）--------------------------------------------
+mkdir -p "$BUNDLE_ROOT/oecm"
+cp -a "$ROOT/app/build/install/app/." "$BUNDLE_ROOT/oecm/app/"
+mkdir -p "$BUNDLE_ROOT/oecm/plugins"
+cp -a "$ROOT/plugin-checkitem/build/libs/." "$BUNDLE_ROOT/oecm/plugins/" 2>/dev/null || true
+cp -a "$ROOT/plugin-checkitem/build/plugin-jars/." "$BUNDLE_ROOT/oecm/plugins/" 2>/dev/null || true
+# 判据 YAML 也必须随包：现场没有仓库，而"没有判据文件就跑不了巡检"（§15 红线 4）
+cp -a "$ROOT/app/src/main/resources/checks-sample.yaml" "$BUNDLE_ROOT/oecm/checks-sample.yaml"
+# 现场要改的都是**一处**：DSH 的站点层 + OECM 的 properties（模板随包，deploy 脚本按参数生成）
+cat > "$BUNDLE_ROOT/oecm/app.properties.template" <<'EOF'
+# 现场部署模板 —— tools/dsh-deploy.sh 会按参数生成真正的 app.properties。
+# ⚠️ 只读 HTTP 面必须开着（DSH 面板就是从这里取报告的）。
+# ⚠️ 键名前缀是 **oecm.**（项目改过一次名：nmlite.* → oecm.*）。
+#    写错前缀不会报错，只会"配置全是空的"（插件目录空、HTTP 面没开）—— 实际踩过一次。
+oecm.plugins.dir=__BUNDLE__/oecm/plugins
+oecm.checks.config=__BUNDLE__/oecm/checks-sample.yaml
+oecm.web.enabled=true
+oecm.web.port=__WEB_PORT__
+oecm.web.authFile=__DSH_HOME__/oecm-api-auth.tsv
+# 设备档案（现场按真机填）：
+# admission.segments=…
+# devices.<id>.host=…
+EOF
+
+# ---- ⑥ 启动器（用包里的 node + 相对路径 ⇒ 搬到哪都行）------------------------
+mkdir -p "$BUNDLE_ROOT/bin"
+cat > "$BUNDLE_ROOT/bin/dsh" <<'EOF'
+#!/usr/bin/env bash
+# 启动 DSH（用**包里**的 node 与 dsh，不依赖现场的 PATH/npm）
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export DSH_HOME="${DSH_HOME:-$HERE/dsh-home}"
+exec "$HERE/node/bin/node" "$HERE/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"
+EOF
+cat > "$BUNDLE_ROOT/bin/oecm" <<'EOF'
+#!/usr/bin/env bash
+# 启动 OECM 应用。
+# ⚠️ OECM 是 **JVM** 应用（不是 Node 应用）：这里用现场/系统里的 `java`。
+#    ⇒ 现场前置里有 **JRE** 这一条（交付包不含 JRE，见运维手册 §1）。
+# ⚠️ 交付包**不含 mock-device**（生产分包刻意排除它）⇒ 现场只能用真机、不能用 `--mock`。
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_HOME="${OECM_HOME:-$HERE/oecm/app}"
+# ⚠️ 不要在这里硬编码主类名：项目改名过一次（com.nmlite → com.oecm），
+#    硬编码的后果是"启动器指向一个不存在的类"（而这**只在真的起进程时**才暴露）。
+#    ⇒ 直接用 installDist 自带的启动脚本（classpath 与主类都由构建期生成，天然跟得上改名）。
+if [ -x "$APP_HOME/bin/app" ]; then
+  exec "$APP_HOME/bin/app" "$@"
+fi
+# 退路：万一安装包形态变了（没有 bin/app），再退到显式主类（用 JAVA 指 JRE）
+JAVA_BIN="${JAVA:-java}"
+command -v "$JAVA_BIN" >/dev/null 2>&1 || {
+  echo "✗ 找不到 java（OECM 是 JVM 应用）。请安装 JRE 17+，或用 JAVA=/path/to/java 指定。" >&2
+  exit 2
+}
+exec "$JAVA_BIN" -cp "$APP_HOME/lib/*" com.oecm.app.MainKt "$@"
+EOF
+chmod +x "$BUNDLE_ROOT/bin/dsh" "$BUNDLE_ROOT/bin/oecm"
+
+# ---- ⑦ 锁版本 + 校验和 ------------------------------------------------------
+NODE_VERSION="$("$NODE_BIN" --version)"
+BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+GIT_REV="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+# ⚠️ bash 的 true/false 不是 Python 字面量：这里转一次（上一版直接把 `true` 插进 Python 源码 ⇒ NameError）
+if [ "$KEEP_OFFICE_WASM" -eq 0 ]; then OFFICE_PRUNED_PY=True; else OFFICE_PRUNED_PY=False; fi
+python3 - "$BUNDLE_ROOT/manifest.json" <<PY
+import json
+json.dump({
+  "bundle": {"name": "$BUNDLE_NAME", "version": "$BUNDLE_VERSION", "builtAt": "$BUILT_AT", "gitRev": "$GIT_REV"},
+  "dsh": {"version": "$DSH_VERSION_EXPECTED", "launcher": "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"},
+  "node": {"version": "$NODE_VERSION", "binary": "node/bin/node"},
+  "profile": "$PROFILE",
+  "officeWasmPruned": $OFFICE_PRUNED_PY,
+  "why": "DSH 是预览版且产物协议没有版本兼容契约（t31 核实）⇒ 升级是受控变更；tools/dsh-spike-plugin 就是为此留的回归探针。",
+}, open("$BUNDLE_ROOT/manifest.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+PY
+# 校验和：只覆盖"会变"的部分（node 的 117M 也算 —— 现场要能验完整性）
+( cd "$BUNDLE_ROOT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
+cp "$ROOT/docs/现场部署-运维手册.md" "$BUNDLE_ROOT/" 2>/dev/null || true
+
+echo "▸ 体积拆分："
+printf "    OECM（app+插件） %s\n" "$(du -sh "$BUNDLE_ROOT/oecm" | cut -f1)"
+printf "    DSH 依赖树        %s\n" "$(du -sh "$BUNDLE_ROOT/dsh" | cut -f1)"
+printf "    Node 运行时       %s\n" "$(du -sh "$BUNDLE_ROOT/node" | cut -f1)"
+printf "    DSH_HOME（profile）%s\n" "$(du -sh "$BUNDLE_ROOT/dsh-home" | cut -f1)"
+
+if [ "$MAKE_TAR" -eq 1 ]; then
+  TAR="$OUT_DIR/$BUNDLE_NAME.tar.gz"
+  echo "▸ 打包 $TAR（几百 MB，请耐心）…"
+  tar czf "$TAR" -C "$STAGE" "$BUNDLE_NAME"
+  ( cd "$OUT_DIR" && sha256sum "$BUNDLE_NAME.tar.gz" > "$BUNDLE_NAME.tar.gz.sha256" )
+  echo "▸ tar = $(du -h "$TAR" | cut -f1)   $(cat "$OUT_DIR/$BUNDLE_NAME.tar.gz.sha256")"
+fi
+echo "✓ 出包完成：$BUNDLE_ROOT"

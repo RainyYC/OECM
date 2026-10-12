@@ -1,0 +1,7 @@
+# 与 DSH 随包模板一致：profile 自己就是一个 pnpm workspace 根。
+# nodeLinker: hoisted 是 DSH 装配的前提（它按 node_modules 顶层解析插件名）。
+packages:
+  - .
+
+nodeLinker: hoisted
+autoInstallPeers: false

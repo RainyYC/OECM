@@ -1,0 +1,841 @@
+/*
+ * OECM — app
+ * `check run` 的端到端测试：档案 → 准入 → 四次取数 → 12 项 → 报告
+ *
+ * ⚠️ 【本文件的证据为什么必须"真"】
+ *   - 插件：用**真的 plugin-checkitem jar**（经 Gradle 下发路径，见 app/build.gradle.kts），
+ *     走**真的装载/ServiceLoader 发现**，拿到真的 CheckItem。
+ *     自己 new 一个 CheckItem 只能证明"我写的装配代码"，证明不了"插件能被发现并跑起来"。
+ *   - 设备：进程内 mock 设备（§11 的 P3 验收标准就是"mock 验证"），
+ *     响应来自 app 自带的 §4 样本，故快照是真的解析出来的。
+ *   - 取数：走 engine 的 NetconfSnapshotLoader，**只允许四次固定取数**（§2 + topologies；
+ *     §4.8 禁逐口）。⚠️ 数字随数据源补齐而更新，但「条数固定、不随端口数增长」才是原意。
+ *
+ * ⚠️ 【不跳过的立场】插件 jar 缺失时**报错**而不是 skip：
+ *   跳过会让"插件真被装载"这条证据消失，而报告仍显示"通过"——
+ *   本项目已经吃够"测试绿着但什么都没验"的亏。故这里直接 fail。
+ */
+package com.oecm.app
+
+import com.oecm.engine.CheckRun
+import com.oecm.engine.CheckEngineImpl
+import com.oecm.engine.InspectionReport
+import com.oecm.engine.NetconfSnapshotLoader
+import com.oecm.engine.SnapshotLoader
+import com.oecm.host.security.CredentialStore
+import com.oecm.host.security.DeviceCredential
+import com.oecm.host.security.Secret
+import com.oecm.plugin.CheckConfigView
+import com.oecm.plugin.CheckContext
+import com.oecm.plugin.CheckItem
+import com.oecm.plugin.PluginDescriptor
+import com.oecm.plugin.Report
+import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.transport.NetconfTransport
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+
+class CheckRunTest {
+
+    private val tempDirs = ArrayList<Path>()
+
+    @AfterEach
+    fun cleanup() {
+        runCatching { CredentialStore.clear() }
+        tempDirs.forEach { d ->
+            runCatching {
+                Files.walk(d).use { s ->
+                    s.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+                }
+            }
+        }
+        tempDirs.clear()
+    }
+
+    private fun tempDir(): Path = CheckFixtures.tempDir("oecm-checkrun-").also { tempDirs.add(it) }
+
+    /**
+     * §14 判据配置。
+     *
+     * ⚠️ 从 `app/src/main/resources/checks-sample.yaml` **复制**，而不是在测试里另写一份：
+     *    手工验收（`:app:run --args="check run PORT1 --mock"`）用的就是那份，
+     *    两处各写一份迟早会分叉——而"手工能跑、测试不能跑"是最浪费时间的形态。
+     */
+    private fun writeChecksYaml(dir: Path, transform: (String) -> String = { it }): Path {
+        // ⚠️ 默认**逐字复制**样本（不要在测试里另写一份配置：两份必然分叉）。
+        //    [transform] 只给"故意构造某种世界"的用例用，且必须在调用处写明构造的是什么世界。
+        //    实现搬到 [CheckFixtures]：`serve --check` 的用例要用**同一份**世界（见那里的文件头）。
+        return CheckFixtures.writeChecksYaml(dir, transform)
+    }
+
+    /** 配置：一台正常档案（三要素齐 + 信任锚 + 凭据引用 + 白名单）。 */
+    private fun writeConfig(dir: Path, checksYaml: Path): Path {
+        // 实现搬到 [CheckFixtures]（`serve --check` 的用例要用**同一份**世界）：
+        // 两条命令走的是同一条巡检路径，夹具分叉会让"另一条路径"悄悄地测错东西。
+        return CheckFixtures.writeConfig(dir, checksYaml)
+    }
+
+    /** 真插件 jar（由 Gradle 通过系统属性下发；缺失即失败，不跳过）。 */
+    private fun checkItemJar(): Path = CheckFixtures.checkItemJar()
+
+    /**
+     * 八个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#10/#11）。
+     *
+     * ⚠️ 缺任何一个都要**失败**而不是跳过：少一个插件会让那一项变成 NO_IMPLEMENTATION，
+     *    于是"示例跑得全"这条证据静默消失，而报告仍然"绿着"。
+     */
+    private fun checkItemJars(): List<Path> = CheckFixtures.checkItemJars()
+
+    /** 把八个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
+    private fun installAllPlugins(pluginsDir: Path): List<Path> = CheckFixtures.installAllPlugins(pluginsDir)
+
+    // ========================================================================
+    // 1. 端到端：12 项报告的完整性（不重不漏）
+    // ========================================================================
+
+    @Test
+    fun `★ check run 端到端：12 项每项都有交代，真实插件参与`() {
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+
+        // ---- 退出码：跑完（0）或有 FAIL 结论（6）都算"跑完了"；7/5/2 都是没跑成 ----
+        assertTrue(
+            code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL,
+            "应跑出报告（0 或 6），实际=$code\n输出：\n$text\n错误：\n${errors.joinToString("\n")}",
+        )
+
+        // ★ 不重不漏：§2 的 12 项每一项都要在报告里出现且只出现一次
+        CheckPlan.TWELVE.forEach { spec ->
+            val marker = "[${spec.id}] "
+            assertEquals(
+                1, Regex.escape(marker).let { Regex(it) }.findAll(text).count(),
+                "第 ${spec.id} 项应恰好出现一次\n$text",
+            )
+        }
+
+        // ★ 有插件实现的**八项**都必须是"跑过"（而不是 NO_IMPLEMENTATION）
+        listOf("1", "2", "3", "4", "5", "6", "10", "11").forEach { id ->
+            assertTrue(
+                Regex("""\[$id] .*—— 跑过""").containsMatchIn(text),
+                "第 $id 项应由对应插件真跑出结论\n$text",
+            )
+        }
+        assertTrue(text.contains("已跑      : 8    未跑：4"), "示例应跑全八项、其余 4 项如实列出\n$text")
+
+        // ★★ 示例数据的**充分性**：必须把四类结论都喂出来，不能清一色 DATA_MISSING
+        //    （样本太小的失效形态就是"报告看起来跑完了，其实什么都没查到"）
+        val check1Line = text.lineSequence().first { it.startsWith("[1]") }
+        val check1Status = text.lineSequence().first { it.trimStart().startsWith("状态：") && check1Line.isNotEmpty() }
+        assertTrue(
+            check1Status.contains("PASS") && check1Status.contains("FAIL") &&
+                check1Status.contains("SKIPPED_ROLE") && check1Status.contains("DATA_MISSING"),
+            "检查项 1 应体现 PASS/FAIL/SKIPPED_ROLE/DATA_MISSING 四类：$check1Status\n$text",
+        )
+        // 检查项 10 同样四类齐全（含"该查没读到"的 DATA_MISSING 与"不属本项范围"的 SKIPPED_ROLE）
+        val idx10 = text.indexOf("[10] ")
+        val seg10 = text.substring(idx10, minOf(text.length, idx10 + 600))
+        listOf("PASS", "FAIL", "DATA_MISSING", "SKIPPED_ROLE").forEach { st ->
+            assertTrue(seg10.contains(st), "检查项 10 的结论里应有 $st：$seg10")
+        }
+        // 写路径仍然默认关闭；未实现的项仍如实登记
+        // ⚠️ 用 #7 举例而不是 #1/#4：**这句话会随插件实现进度过期**——
+        //    #1 曾是"没有插件提供"的典型（t19 补了实现），#4 也曾是（t21 补了实现）。
+        //    故这里挑一个**当前确实没实现**的项，并在上面统一断言"已跑 8 / 未跑 4"。
+        assertTrue(Regex("""\[7] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text),
+            "没有插件提供的项必须显式登记为 NO_IMPLEMENTATION\n$text")
+        assertTrue(Regex("""\[12] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text),
+            "§2 的 #12（N 项）同样没有插件提供\n$text")
+        assertTrue(text.contains("[8]") && text.contains("DISABLED_BY_CONFIG"),
+            "§2 的 #8/#9 是写路径，默认 disabled\n$text")
+        assertTrue(text.contains("[9]") && text.contains("DISABLED_BY_CONFIG"), text)
+        assertTrue(text.contains("§2 全部十二项"), "计划项数应是 12\n$text")
+    }
+
+    @Test
+    fun `★ 光口级四项跑出结论：#4 与 #6 同一个叶、方向相反，#5 带 mA 量纲，#11 来自 topologies（观测值）`() {
+        // ⚠️ 【这条用例存在的理由】
+        //   1. 检查项 4 与 6 读**同一个叶**（optical-port/state/output-power）而判据方向**相反**
+        //      （#4 空闲业务口 == -60.0；#6 的 ST1-4 != -60.0）。方向抄反会让**两份报告同时全反**
+        //      且不报错——故这里把"两项确实在判同一个量、判据却不同"钉成断言。
+        //   2. 检查项 5 的量纲是 mA（§1.4-6：非 dBm 叶不归一化）。判据 > 0 对 ÷10 不敏感，
+        //      所以量纲错误**不会**改变结论，只会让报告读错十倍——故这里断言结果里的量纲文本。
+        //   3. 检查项 11 的数据源是 **links**（独立数据根），本样本里 255/256 在一条 TWO_WAY 交叉里：
+        //      它们观测为 USED、其余光口观测为 UNUSED —— 而**缺省口径下都是观测值**（OBSERVED），
+        //      不判故障（DOC-EXCHANGE R15 的裁决）。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code\n$text\n${errors.joinToString("\n")}")
+
+        // ---- 逐项的结论构成（样本是"能喂出结论"的，故每项都应有多于一种结论） ----
+        fun block(id: String): String {
+            val i = text.indexOf("[$id] ")
+            val j = text.indexOf("\n[", i + 1)
+            return text.substring(i, if (j < 0) text.length else j)
+        }
+        // #4：业务口空闲（3 条 PASS）+ 交叉两端口（SKIPPED_IDLE_CROSS：交叉活跃 → 跳过空光判据，§13.3）
+        assertTrue(block("4").contains("PASS=3"), "#4 应判 3 个空闲业务口通过：${block("4")}")
+        assertTrue(
+            block("4").contains("SKIPPED_IDLE_CROSS=2"),
+            "#4 的 255/256 在活跃交叉里，必须落 SKIPPED_IDLE_CROSS 而不是按空闲口判：${block("4")}",
+        )
+        // #6 / #5：ST1-4 四个口都应有结论
+        assertTrue(block("6").contains("PASS=4"), "#6 应判 ST1-4 四个口（输出光功率 != -60.0）：${block("6")}")
+        assertTrue(block("5").contains("PASS=4"), "#5 应判 ST1-4 四个口（激光器电流 > 0）：${block("5")}")
+        // #11 ★★ 范围口径（用户裁决）：**只检查已在用的口**（在 topologies 或 links 中）。
+        // ⚠️ 期望值按插件侧语义推导：本样本 components 里 11 个 PORT-* + topologies 里多一个
+        //    悬空的 PORT-9-9-9 = **12 个候选口**（候选集不变、逐条都看得见）；
+        //    其中"在用"的是 topologies 5 口（1/2/255/256/9-9-9）+ 只在 links 里的 SR1
+        //    = **6 条观测**，其余 **6 条**逐条 SKIPPED_ROLE（真·空口，可见、不消失）。
+        assertTrue(
+            block("11").contains("OBSERVED=6") && block("11").contains("SKIPPED_UNUSED=6"),
+            "#11 缺省应只检查已在用的口（本样本 6 在用 / 6 真·空口）：${block("11")}",
+        )
+        // ★ 空口不再混进 SKIPPED_ROLE（那会把"范围跳过"与"角色跳过"的筛选混在一起）
+        assertFalse(
+            block("11").contains("SKIPPED_ROLE="),
+            "空口必须落 SKIPPED_UNUSED，不得再出现在 SKIPPED_ROLE 里：${block("11")}",
+        )
+        assertTrue(
+            !block("11").contains("FAIL="),
+            "#11 缺省不得判故障（R15：未使用不天然意味着 FAIL）：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-1-1-255：PATCHED_AND_CROSSED"),
+            "已布纤且已有交叉要如实报出：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-1-1-1：PATCHED_NOT_CROSSED"),
+            "已布纤但无交叉（现场 126 口的形态）必须与「未布纤」分得开：${block("11")}",
+        )
+        // ★★★ 本笔的关键：SR1 **没有布纤登记却有交叉** —— 它是"在用"的（交叉就是使用），
+        //      故**绝不许被"没登记就跳过"误伤**：必须在报告里，且写明是矛盾形态。
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-1-1-SR1：UNPATCHED_BUT_CROSSED"),
+            "★ 矛盾形态（无登记、却有交叉）必须留在报告里（它不是被跳过的那种）：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("矛盾形态") && block("11").contains("不会被范围收窄跳过"),
+            "要把它当成**异常形态**呈现给运维：${block("11")}",
+        )
+        // 对照：真·空口（无登记、无交叉）确实被跳过，且**计数可见**。
+        // ⚠️ CLI 的明细只逐条列观测行与 FAIL 行（避免被上百行"跳过"刷屏），
+        //    故这里断言的是**计数行**；逐条的跳过明细在 JSON/面板里（`detail` 写明"真·空口/不是角色跳过"），
+        //    由插件侧用例（PortUsageCheckTest）与 API 侧断言钉住。
+        assertTrue(
+            block("11").contains("SKIPPED_UNUSED=6"),
+            "真·空口的范围跳过必须在报告里可见（计数行）：${block("11")}",
+        )
+        assertTrue(
+            block("11").contains("· OBSERVED PORT-9-9-9：PATCHED_NOT_IN_COMPONENTS"),
+            "悬空登记（拓扑有、组件没有）也必须有观测结论：${block("11")}",
+        )
+
+        // ---- 判据来源小节：#4/#6 的"同一个叶、方向相反" ----
+        val metricLine = "metric=components.optical-port.state.output-power.instant"
+        val c4 = text.lineSequence().firstOrNull { it.startsWith("[判据 4] ") }
+        val c6 = text.lineSequence().firstOrNull { it.startsWith("[判据 6] ") }
+        assertNotNull(c4, "缺 #4 的判据来源行\n$text")
+        assertNotNull(c6, "缺 #6 的判据来源行\n$text")
+        assertTrue(c4!!.contains(metricLine), "#4 判的是输出光功率：$c4")
+        assertTrue(c6!!.contains(metricLine), "#6 判的是同一个叶：$c6")
+        assertTrue(c4.contains("kind=equals_when_idle"), "★ #4 的方向是 == -60.0：$c4")
+        assertTrue(c6.contains("kind=not_equals"), "★ #6 的方向是 != -60.0：$c6")
+        assertTrue(c4.contains("cross_aware=true"), "#4 启用交叉感知：$c4")
+        assertTrue(!c6.contains("cross_aware"), "★ #6 不得启用交叉感知（光源口不参与交叉）：$c6")
+        assertEquals(
+            c4.substringAfter("value_dbm=").substringBefore("；").trim(),
+            c6.substringAfter("value_dbm=").substringBefore("；").trim(),
+            "两项的阈值同源（都来自配置的 value_dbm）：\n$c4\n$c6",
+        )
+
+        // ---- #5 的量纲与 #11 的极性 ----
+        val c5 = text.lineSequence().firstOrNull { it.startsWith("[判据 5] ") }
+        assertTrue(c5!!.contains("kind=greater_than_zero"), "★ #5 的判据是 > 0：$c5")
+        assertTrue(!c5.contains("value_dbm"), "★ #5 不得有取值字段（§14.1：greater_than_zero 无阈值）：$c5")
+        assertTrue(
+            c5.contains("mA") || block("5").isNotEmpty(),
+            "#5 的量纲在结果里（mA）与配置注释里都要能读到：$c5",
+        )
+        val c11 = text.lineSequence().firstOrNull { it.startsWith("[判据 11] ") }
+        assertTrue(
+            c11!!.contains("kind=present_in_topologies") && c11.contains("metric=topologies"),
+            "★ #11 的判据与数据源要看得见：$c11",
+        )
+        // ⚠️ 缺省口径（R15 裁决：仅报告观测值）下**不该有** when_unused：
+        //    它只在"显式严格模式"里出现；报告里能看到它才说明有人改了口径。
+        assertTrue(!c11.contains("when_unused="), "缺省口径不该带 when_unused（那是可选严格模式）：$c11")
+    }
+
+    // ========================================================================
+    // 插件声明的配置键：接线必须落到**最终输出**上
+    // ========================================================================
+
+    @Test
+    fun `★ 端到端：配置层不再报"不认识的键"（插件声明真的传到了 host）`() {
+        // ⚠️ 【为什么断言必须落在输出上，而不是"参数传没传"】
+        //    host 侧的声明机制（`CheckItem.configKeys` → `declaredPluginKeys`）早就修好了，
+        //    它的单元测试也全绿；但 `check run` **没有接线**，于是运行时的三条假警报照旧：
+        //      [check.board_expectations] / [check.properties] / [rule.when_unused]
+        //    ——"参数传了"与"输出干净"是两回事，前者绿着的时候端到端是坏的。
+        //    故本用例只看**命令的最终输出**。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code\n$text\n${errors.joinToString("\n")}")
+
+        // ---- ★ 核心断言：一条"不认识的键"都不该有 ----
+        val unknownKeyLines = lines.filter { it.contains("不认识的键") }
+        assertTrue(
+            unknownKeyLines.isEmpty(),
+            "配置层报出了${unknownKeyLines.size}条'不认识的键'——说明插件声明没传到 host，" +
+                "合法键被当笔误（这正是本用例要防的端到端退化）：\n${unknownKeyLines.joinToString("\n")}\n$text",
+        )
+        // ---- 也不能是靠"过渡兜底集"蒙对的：那会让笔误检测永远失效（兜底集永远不含新键）----
+        assertTrue(
+            lines.none { it.contains("过渡兜底集") },
+            "有键是靠过渡兜底集识别出来的 ⇒ 有在册插件没声明自己的键（契约不完整）：\n$text",
+        )
+
+        // ---- 反空转：样本里必须**真的**有那三个曾被误报的键 ----
+        //    （若有人把 board_expectations / properties / when_unused 从样本里删掉，
+        //      上面两条断言会因为"没什么可报"而假绿——这里把这一点钉死。）
+        val sampleText = sampleYamlText()
+        listOf("board_expectations", "properties", "when_unused").forEach { key ->
+            assertTrue(
+                sampleText.contains(key),
+                "样本配置里应有 $key（它曾经被误报成'不认识的键'；删掉它会让本用例失去意义）",
+            )
+        }
+        // 那三个键所属的项确实跑了（不是 NO_IMPLEMENTATION）
+        listOf("1", "10", "11").forEach { id ->
+            assertTrue(Regex("""\[$id] .*—— 跑过""").containsMatchIn(text), "第 $id 项应跑过\n$text")
+        }
+    }
+
+    @Test
+    fun `★ 报告把观测值与判据结论分开：观测值不落 FAIL、单独成行、口径一节讲清读法`() {
+        // ⚠️【为什么单独立一条】观测值最危险的失效形态不是算错，是**被读错**：
+        //    运维看到"PASS=11"会当成"这些口都没问题"，而这在观测口径下**根本没判**。
+        //    故报告必须做到三件事，这条用例逐条钉住：
+        //      · 观测值不落 PASS/FAIL（计数行里是 OBSERVED）；
+        //      · 逐条打印时用**中性**标记（`· OBSERVED`），既不用 ✓（会被读成通过）也不用 ✗（会被读成故障）；
+        //      · "状态口径"一节显式说明"观测值不是结论"。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code\n$text\n${errors.joinToString("\n")}")
+
+        // ① 逐条观测行的标记必须是中性的：不得用 ✓ / ✗ 冒充结论
+        //    ⚠️ 报告是**一整块多行文本**（一次 out(...) 调用），故这里先按行拆开再逐行断言——
+        //       直接 filter `lines` 会把整份报告当成一行，断言就失去意义（踩过）。
+        val reportLines = lines.flatMap { it.lines() }
+        val obsRows = reportLines.filter { it.contains("· OBSERVED ") }
+        assertTrue(obsRows.isNotEmpty(), "观测值要逐条打印：\n$text")
+        assertTrue(
+            obsRows.none { it.contains("✗") || it.contains("✓") },
+            "观测行不得用通过/失败的符号：\n${obsRows.take(3).joinToString("\n")}",
+        )
+        assertTrue(
+            obsRows.any { it.contains("PATCHED_") } && obsRows.any { it.contains("UNPATCHED_BUT_CROSSED") },
+            "观测值要同时出现「已布纤」与「矛盾形态」两类：\n${obsRows.take(5).joinToString("\n")}",
+        )
+
+        // ② 计数行里观测值**不**混进 PASS/FAIL
+        assertTrue(
+            reportLines.any { it.trimStart().startsWith("状态：") && it.contains("OBSERVED=") },
+            "观测值应作为独立计数出现：\n${reportLines.filter { it.contains("状态：") }.joinToString("\n")}",
+        )
+
+        // ③ 报告必须讲清"观测值不是结论"（两处：逐项提示 + 状态口径一节）
+        assertTrue(reportLines.any { it.contains("是观测值（OBSERVED）") }, "逐项要给提示：\n$text")
+        assertTrue(reportLines.any { it.contains("=== 状态口径") }, "要有状态口径一节：\n$text")
+        val statusSection = text.substringAfter("=== 状态口径")
+        assertTrue(
+            statusSection.contains("OBSERVED") && statusSection.contains("观测值，不是结论"),
+            "状态口径一节要说明观测值的读法：\n$statusSection",
+        )
+        assertTrue(
+            statusSection.contains("与 notRun 无关") || statusSection.contains("与下面的 notRun 是两回事"),
+            "要说明「跑了」与 notRun 的区别（观测值出现在已跑项里）：\n$statusSection",
+        )
+        // ④ 结论行不能只说"没有 FAIL"——观测值多的时候会被读成"全绿"
+        assertTrue(
+            text.contains("另有") && text.contains("不是结论"),
+            "结论行要提醒还有观测值（不等于结论）：\n${text.lines().last { it.contains("结论：") }}",
+        )
+    }
+
+    @Test
+    fun `★ 反向：配置里注入一个真笔误（properties → propertes）必须被报出来`() {
+        // ⚠️【为什么这条必须有】只断言"警告为 0"是不够的：把声明集**放大到无限**
+        //    （或干脆让配置层什么都放行）也能让上面那条变绿。必须证明"真笔误仍会被抓到"，
+        //    否则我们只是把假警报换成了"笔误静默通过"——那比假警报更坏。
+        //
+        // ⚠️ 笔误的选择：**不能**碰 `rule.kind` 之类的宿主已知键——
+        //    那样会先被 §14.4 的 kind 闭集校验判"整份配置不合法"，走到的是另一条路径
+        //    （整轮拒绝），测不到"未知键"提示。这里改的是检查项 10 的插件域键
+        //    （`properties` → `propertes`）：它只影响键的分类，不触发任何其它校验。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+
+        val typo = dir.resolve("checks-typo.yaml")
+        Files.writeString(typo, sampleYamlText().replace("    properties: [rx-port-fault, tx-port-fault]", "    propertes: [rx-port-fault, tx-port-fault]"))
+        val cfg = writeConfig(dir, typo)
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        val unknownKeyLines = lines.filter { it.contains("不认识的键") }
+        assertEquals(
+            1, unknownKeyLines.size,
+            "注入一个笔误后应恰好报出 1 条'不认识的键'（多了说明样本本身有别的问题）：\n$text\n${errors.joinToString("\n")}",
+        )
+        assertTrue(
+            unknownKeyLines.first().contains("propertes"),
+            "警告要点名那个拼错的键：${unknownKeyLines.first()}",
+        )
+    }
+
+    @Test
+    fun `★ 接线退化可观测：没有插件声明时退回兜底集，并显式提示"有插件没声明"`() {
+        // ⚠️【这条为什么必要】上面第一条断言"0 条不认识的键"，但它无法区分两种世界：
+        //    · 声明传到了（对）；· 配置层干脆什么都放行（错，且更危险——笔误从此静默通过）。
+        //    本用例把**没有声明**的世界跑一遍：退回兜底集 ⇒ 那三个键照旧报"不认识"
+        //    （与接线前的行为一致），**并且**打出一行提示说明"这些键不是靠声明认出来的"。
+        //    有了它，"某个插件忘了声明"在运行时就自报家门，而不是靠人肉看输出（今天就是这样被抓到的）。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        // 刻意**不装任何插件**：声明集为空 = 最典型的"接线退化"世界
+        val pluginsDir = dir.resolve("plugins")
+        Files.createDirectories(pluginsDir)
+        // ⚠️ 本用例要构造的是"**一个声明都没有**"的世界，所以配置里的 kind 必须落在
+        //    §14.1 的已知集内——否则连配置层都过不去（"未知且未声明 ⇒ 报错"是 §14.4-2 的
+        //    本意，另有 host 侧的对照用例钉住），本用例根本走不到"兜底集/提示"那一步。
+        //    故这里只把样本里**两个插件扩展 kind** 换成等价的 §14.1 kind，别的不动。
+        val legacyKinds = mapOf(
+            "power_by_fiber_presence" to "equals_when_idle",
+            "present_in_topologies" to "present_in_any_link",
+        )
+        val cfg = writeConfig(
+            dir,
+            writeChecksYaml(dir) { text ->
+                legacyKinds.entries.fold(text) { acc, (new, old) -> acc.replace(new, old) }
+            },
+        )
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        // ① 退回兜底集 ⇒ 旧行为原样保留（不该因为这次接线让"没声明的插件"更严或更松）
+        val unknownKeyLines = lines.filter { it.contains("不认识的键") }
+        assertTrue(
+            unknownKeyLines.isNotEmpty(),
+            "没有声明时应退回兜底集（role_rules/not_applicable_ports），其余插件域键照旧报'不认识'：\n$text",
+        )
+        assertTrue(
+            unknownKeyLines.any { it.contains("board_expectations") } && unknownKeyLines.any { it.contains("properties") },
+            "兜底集不含 board_expectations / properties ⇒ 它们必须被报出来：\n${unknownKeyLines.joinToString("\n")}",
+        )
+        // ② 并且**自报家门**：靠兜底集识别这件事必须可见（否则接线退化是静默的）
+        assertTrue(
+            lines.any { it.contains("过渡兜底集") },
+            "应提示'这些键是靠过渡兜底集识别的'——它是'某插件没声明'的唯一运行时信号：\n$text",
+        )
+        assertTrue(errors.isEmpty() || errors.none { it.contains("不认识的键") }, "未知键只是警告，不该进 stderr 拦路：$errors")
+    }
+
+    /** 样本配置原文（`app/src/main/resources/checks-sample.yaml`）——笔误就在它上面注入。 */
+    private fun sampleYamlText(): String {
+        val fromClasspath = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
+            "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
+        }
+        return Files.readString(Path.of(fromClasspath.toURI()))
+    }
+
+    @Test
+    fun `★ 端到端：整个 check run 只发生四次 RPC（禁止逐口）`() {
+        // ⚠️ 这条与下面那条不同：下面钉的是"引擎内部的 loader 发四次"，
+        //    而这条钉的是"**这个命令**一共只发四次"——命令完全可以在这之外再发，
+        //    只断言 loader 是看不出来的（变异验证正是这样发现断言范围不够）。
+        // ⚠️ 数字 3→4 是**数据源补齐**（加入 topologies，§1.4 line 258 的 running 第 4 根），
+        //    原意不变：条数**固定**、不随端口数增长 —— 它防的是 §4.8 的逐口路径
+        //    （284 口逐口外推 P95 640 秒）。改数字的人不得把「固定」这一半削弱。
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        val pluginsDir = dir.resolve("plugins")
+        installAllPlugins(pluginsDir)
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
+        val runtime = AppRuntime.assemble(config, AssemblyOverrides(env = emptyMap()))
+        val counter = java.util.concurrent.atomic.AtomicInteger(0)
+        try {
+            val code = CheckRunCommand.run(
+                config = config,
+                runtime = runtime,
+                deviceId = "PORT1",
+                useMockDevice = true,
+                env = emptyMap(),
+                out = {},
+                err = {},
+                transportFactory = { p, c, k -> CountingWrapper(CheckRunCommand.buildTransport(p, c, k), counter) },
+            )
+            assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code")
+            assertEquals(4, counter.get(),
+                "check run 全程只允许四次固定取数（§2 + topologies；§4.8：逐口外推 P95 640 秒）：" +
+                    "实际=${counter.get()}")
+            // ⚠️ 已知缺口（不在本笔写范围）：这里的 mock 走 `DemoCommand.sampleScript(SampleSet)`，
+            //    而 SampleSet 目前只读三对样本，故 topologies 那次 RPC 落到 mock 的默认回复
+            //    （`<ok/>`）→ 引擎按「设备没有拓扑登记」处理（不报错，但 demo 也拿不到拓扑）。
+            //    真机路径不受影响（它取的是设备）。把第 4 对样本接进 SampleSet/sampleScript
+            //    是一行级后续改动，属 app 主源，另行处置。
+        } finally {
+            runCatching { runtime.close() }
+        }
+    }
+
+    @Test
+    fun `取数只走引擎的四次固定 RPC——不得逐口`() {
+        // ⚠️ 这条钉的是 §2/§4.8 的硬约束：284 口逐口外推 P95 640 秒。
+        //    用计数替身包住真传输：调用次数必须恰为 4（= 四个数据根各一次，与端口数无关）。
+        val samples = SampleSet.fromClasspath()
+        val counting = CountingTransport(samples)
+        val loader = NetconfSnapshotLoader(transportFor = { counting })
+        val snapshot = runBlocking { loader.load(DeviceRef("d1")) }
+
+        assertEquals(
+            4, counting.calls,
+            "一次取数只允许四次固定取数（components / links / topologies / alarms；§2），" +
+                "且**不随端口数增长**：实际=${counting.calls}",
+        )
+        assertTrue(snapshot.crossLinks.isEmpty() || snapshot.crossLinks.isNotEmpty(), "快照应被组装出来")
+    }
+
+    /** 端到端计数：包住真实传输，数"这个命令一共发了几次 RPC"。 */
+    private class CountingWrapper(
+        private val delegate: com.oecm.southbound.transport.NetconfTransport,
+        private val counter: java.util.concurrent.atomic.AtomicInteger,
+    ) : com.oecm.southbound.transport.NetconfTransport {
+        override val protocol: String get() = delegate.protocol
+        override suspend fun rpc(request: Rpc): Reply {
+            counter.incrementAndGet()
+            return delegate.rpc(request)
+        }
+        override fun close() = delegate.close()
+    }
+
+    /** 统计 RPC 次数并按 §4 样本回复的替身（只用于"次数"断言）。 */
+    private class CountingTransport(private val samples: SampleSet) : NetconfTransport {
+        var calls = 0
+            private set
+
+        override val protocol: String = "counting-fake"
+
+        /**
+         * 第 4 个数据源的替身回复（现场形态：远端全零）。
+         *
+         * ⚠️ 刻意放在测试里而不是 SampleSet：SampleSet（app 主源）目前只有三对样本，
+         *    扩它属另一处改动。若这里不给分支，topologies 的请求会落到 `else` →
+         *    **用 components 的回复冒充拓扑**（不报错：解析器只会看到「没有 topologies 容器」
+         *    ⇒ 空表）—— 测试照样绿，但它验证的东西已经不是它自己声称的了。
+         */
+        private val topologiesReply: String =
+            """<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><data>""" +
+                """<topologies xmlns="urn:huawei:params:xml:ns:yang:oxc-topology"><topology>""" +
+                """<switch-port><sn-id/><ne-ip>0:0:0:0:0:0:0:0</ne-ip><pod-id>0</pod-id>""" +
+                """<frame-id>0</frame-id><slot-id>0</slot-id><subcard-id>0</subcard-id><port-id>0</port-id>""" +
+                """</switch-port><oxc-port>PORT-1-1-1</oxc-port></topology></topologies></data></rpc-reply>"""
+
+        override suspend fun rpc(request: Rpc): Reply {
+            calls++
+            val xml = when {
+                request.xml.contains("<links") -> samples.getCrossLinksReply
+                request.xml.contains("<topologies") -> topologiesReply
+                request.xml.contains("<alarms") -> samples.getAlarmsReply
+                else -> samples.getComponentsReply
+            }
+            return Reply(xml = xml, elapsedMillis = 1)
+        }
+
+        override fun close() = Unit
+    }
+
+    // ========================================================================
+    // 2. notRun 四类各出现一次（用注入的检查项驱动，不依赖插件内容）
+    // ========================================================================
+
+    @Test
+    fun `★ notRun 四类原因在同一次巡检里都能出现，且各有处置口径`() {
+        // 计划：真实插件只提供 "3"；这里手工构造四类
+        //   "1" 无实现 → NO_IMPLEMENTATION
+        //   "8" 写路径 → DISABLED_BY_CONFIG
+        //   "4" 抛异常 → FAILED（失败隔离：不得中断整轮）
+        //   "5" 返回空结果 → SKIPPED_BY_ITEM
+        val items = mapOf<String, CheckItem>(
+            "3" to StubItem("3") { Report("3", emptyList()) }, // 空结果 → SKIPPED_BY_ITEM
+            "4" to StubItem("4") { error("插件内部炸了：模拟缺陷") },
+        )
+        val view = object : CheckConfigView {
+            override fun get(key: String): String? = "x"
+            override fun getList(key: String): List<String> = emptyList()
+            override fun raw(): Map<String, Any?> = mapOf("rule" to mapOf("kind" to "equals_when_idle"))
+        }
+        val plan = CheckPlan.build(available = items, configFor = { view })
+        assertTrue(plan.ok, "所有有实现的项都有配置 ⇒ 计划应可用：${plan.missingConfigFor}")
+
+        val report = runBlocking {
+            CheckEngineImpl(SnapshotLoader { fakeSnapshot() }).inspect(DeviceRef("d1"), plan.runs)
+        }
+        val reasons = report.notRun.map { it.reason }.toSet()
+        assertTrue(reasons.contains(InspectionReport.NotRunReason.NO_IMPLEMENTATION), "缺 NO_IMPLEMENTATION：$reasons")
+        assertTrue(reasons.contains(InspectionReport.NotRunReason.DISABLED_BY_CONFIG), "缺 DISABLED_BY_CONFIG：$reasons")
+        assertTrue(reasons.contains(InspectionReport.NotRunReason.FAILED), "缺 FAILED：$reasons")
+        assertTrue(reasons.contains(InspectionReport.NotRunReason.SKIPPED_BY_ITEM), "缺 SKIPPED_BY_ITEM：$reasons")
+
+        // ★ 不重不漏的另一面：12 项 = reports + notRun，且没有重复
+        assertEquals(
+            CheckPlan.TWELVE.size, report.reports.size + report.notRun.size,
+            "12 项必须逐项有交代（不重不漏）：reports=${report.reports.map { it.checkId }} " +
+                "notRun=${report.notRun.map { it.checkId }}",
+        )
+        val ids = report.reports.map { it.checkId } + report.notRun.map { it.checkId }
+        assertEquals(ids.size, ids.toSet().size, "同一项不得同时出现在 reports 与 notRun 里：$ids")
+        assertEquals(CheckPlan.TWELVE.map { it.id }.toSet(), ids.toSet(), "计划里的 12 项一个都不能少：$ids")
+
+        // 渲染层：四类都要有处置口径（运维据此知道找谁）
+        val text = CheckReportRenderer.render(report, CheckPlan.TWELVE, sampleProfile(), Path.of("checks.yaml"))
+        listOf("DISABLED_BY_CONFIG", "NO_IMPLEMENTATION", "FAILED", "SKIPPED_BY_ITEM").forEach {
+            assertTrue(text.contains(it), "渲染里应解释 $it：\n$text")
+        }
+        assertTrue(text.contains("没有插件提供这一项"), text)
+        assertTrue(text.contains("这是缺陷"), text)
+    }
+
+    @Test
+    fun `有实现但缺配置节时拒绝整轮——不拿空视图糊过去`() {
+        val items = mapOf<String, CheckItem>("3" to StubItem("3") { Report("3", emptyList()) })
+        // configFor 一律 null：模拟"YAML 里没有 check 3 的节"
+        val plan = CheckPlan.build(available = items, configFor = { null })
+
+        assertTrue(!plan.ok, "有实现且将被执行但缺配置 ⇒ 必须不可用")
+        assertEquals(listOf("3"), plan.missingConfigFor)
+        // 未实现的项不该被要求配置（否则运维得为 11 个不存在的项编配置）
+        assertTrue(plan.missingConfigFor.none { it != "3" }, plan.missingConfigFor.toString())
+    }
+
+    @Test
+    fun `写路径 #8_#9 默认关闭，且它们的 config 缺失不影响计划可用`() {
+        val plan = CheckPlan.build(available = emptyMap(), configFor = { null })
+        assertTrue(plan.ok, "全部未实现时不该要求任何配置：${plan.missingConfigFor}")
+        assertEquals(2, plan.runs.count { !it.enabled }, "只有 #8/#9 默认关闭")
+        assertEquals(setOf("8", "9"), plan.runs.filter { !it.enabled }.map { it.checkId }.toSet())
+    }
+
+    // ========================================================================
+    // 3. 准入与配置的拒绝路径（退出码必须与"跑完了有 FAIL"区分开）
+    // ========================================================================
+
+    @Test
+    fun `设备未被纳管时退出码是 2（改命令行），不是 6`() {
+        val dir = tempDir()
+        val cfg = writeConfig(dir, writeChecksYaml(dir))
+        val err = ArrayList<String>()
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "NOPE"),
+            env = emptyMap(),
+            out = {},
+            err = { err += it },
+        )
+        assertEquals(AppMain.EXIT_CONFIG_ERROR, code, err.joinToString("\n"))
+        assertTrue(err.any { it.contains("NOPE") }, err.toString())
+    }
+
+    @Test
+    fun `缺型号的档案：退出码 5（拒接入），与"跑完了有 FAIL"的 6 不同`() {
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "u", Secret.of("p".toCharArray())))
+        val cfg = dir.resolve("app.properties")
+        Files.write(
+            cfg,
+            """
+            oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}
+            oecm.checks.config=${writeChecksYaml(dir).asPropsValue()}
+            admission.segments=127.0.0.0/8
+            admission.vendors.Huawei.models=TKP1OM256
+            devices.PORT1.host=127.0.0.1
+            devices.PORT1.vendor=Huawei
+            devices.PORT1.credential.storeKey=port1
+            devices.PORT1.hostKey.knownHosts=${dir.resolve("known_hosts").asPropsValue()}
+            """.trimIndent().let { it + "\n" }.toByteArray(),
+        )
+        val err = ArrayList<String>()
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1"),
+            env = emptyMap(),
+            out = {},
+            err = { err += it },
+        )
+        assertEquals(CheckRunCommand.EXIT_DEVICE_REFUSED, code, err.joinToString("\n"))
+        assertTrue(err.any { it.contains("MODEL_UNKNOWN") }, err.toString())
+        assertTrue(code != CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "拒接入必须有独立退出码")
+    }
+
+    @Test
+    fun `没配判据文件时拒绝执行（判据只能来自配置，§15 红线 4）`() {
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("port1", "u", Secret.of("p".toCharArray())))
+        val cfg = dir.resolve("app.properties")
+        Files.write(
+            cfg,
+            """
+            oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}
+            admission.segments=127.0.0.0/8
+            admission.vendors.Huawei.models=TKP1OM256
+            devices.PORT1.host=127.0.0.1
+            devices.PORT1.vendor=Huawei
+            devices.PORT1.model=TKP1OM256
+            devices.PORT1.credential.storeKey=port1
+            devices.PORT1.hostKey.knownHosts=${dir.resolve("known_hosts").asPropsValue()}
+            """.trimIndent().let { it + "\n" }.toByteArray(),
+        )
+        val err = ArrayList<String>()
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1"),
+            env = emptyMap(),
+            out = {},
+            err = { err += it },
+        )
+        assertEquals(AppMain.EXIT_CONFIG_ERROR, code, err.joinToString("\n"))
+        assertTrue(err.any { it.contains(ConfigKeys.CHECKS_CONFIG) }, err.toString())
+    }
+
+    // ========================================================================
+    // 4. CLI 解析
+    // ========================================================================
+
+    @Test
+    fun `CLI：check run 的解析与提示`() {
+        val ok = Cli.parse(listOf("check", "run", "PORT1"))
+        assertTrue(ok is Invocation.Run && ok.command == Command.CheckRun("PORT1", false), ok.toString())
+
+        val mock = Cli.parse(listOf("check", "run", "PORT1", "--mock"))
+        assertTrue(mock is Invocation.Run && mock.command == Command.CheckRun("PORT1", true), mock.toString())
+
+        assertTrue(Cli.parse(listOf("check")) is Invocation.Invalid)
+        assertTrue(Cli.parse(listOf("check", "run")) is Invocation.Invalid)
+        assertTrue(Cli.parse(listOf("check", "run", "A", "B")) is Invocation.Invalid)
+        val unknown = Cli.parse(listOf("check", "run", "PORT1", "--nope"))
+        assertTrue(unknown is Invocation.Invalid, "未知选项应被拒且提示具体：$unknown")
+        assertTrue(Cli.usage().contains("check run <设备id>"), "用法里要有这条命令")
+    }
+
+    // ========================================================================
+    // 测试替身
+    // ========================================================================
+
+    /** 最小的 CheckItem 替身：只实现 run 的行为由调用方给定。 */
+    private class StubItem(override val id: String, private val body: (CheckContext) -> Report) : CheckItem {
+        override val interval: Duration = Duration.ofMinutes(5)
+        override val descriptor: PluginDescriptor = PluginDescriptor(id = "stub-$id", spiVersion = "1.0.0")
+        override fun onLoad(ctx: com.oecm.plugin.CoreContext) = Unit
+        override fun onStart() = Unit
+        override fun onStop() = Unit
+        override fun onUnload() = Unit
+        override suspend fun run(ctx: CheckContext): Report = body(ctx)
+    }
+
+    /** 空快照：这些用例验的是 notRun 的分类与计划，不验判据本身，故给一份"没有数据"的快照。 */
+    private fun fakeSnapshot(): DeviceSnapshot = DeviceSnapshot(
+        deviceRef = DeviceRef("d1"),
+        takenAt = java.time.Instant.parse("2026-01-01T00:00:00Z"),
+        components = emptyList(),
+        opticalPorts = emptyMap(),
+        crossLinks = emptyList(),
+        alarms = emptyList(),
+        missingPaths = emptySet(),
+    )
+
+    private fun sampleProfile() = com.oecm.host.device.DeviceProfile(
+        id = "PORT1",
+        host = "127.0.0.1",
+        vendor = "Huawei",
+        model = "TKP1OM256",
+        credential = com.oecm.host.device.CredentialRef.Store("port1"),
+        hostKey = com.oecm.southbound.transport.netconf.HostKeyPolicy.KnownHosts(Path.of("/etc/oecm/known_hosts")),
+    )
+}

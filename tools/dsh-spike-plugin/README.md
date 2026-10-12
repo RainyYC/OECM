@@ -1,0 +1,536 @@
+# DSH 客户端插件 spike（OECM P6 最高风险项）
+
+> **一句话结论：能复刻，而且不需要那个未随包发布的 tsdown preset。**
+> 产物协议的全部要点只有"外层包一层 `__ModuleLoader__.load({id, factory})`"，
+> 而这个信封可以**手写 6 行**。代价与风险清单见 §4/§5 —— **不是零成本**。
+
+本目录是 P6 的**可行性证据**，不是要交付的产品功能。它回答一个问题：
+
+> P6 的架构决定（管理面 = DSH 原生界面）成立与否，卡在"**monorepo 之外能否低成本复刻
+> DSH 客户端插件的产物协议**"这一步。先把它证实或证伪。
+
+**答案：证实。** 四条验收目标逐条有证据（§1），协议反推记录见 §2/§3，
+"看起来能用但会在别处炸"的地方见 §5。
+
+---
+
+## §1 四条目标与逐条证据
+
+| # | 目标 | 证据 |
+|---|---|---|
+| 1 | **能被 DSH 装载**（启动不报错） | 启动日志只有 `dsh web: http://127.0.0.1:3099/?token=…` 一行；页面 `errors` 与 `console` 均为空；服务端渲染的 HTML 里客户端清单含 `oecm-dsh-spike/client.js`（`plugins/??…,oecm-dsh-spike/client.js,…&rev=…` 的 preload 列表） |
+| 2 | **在 `main` 槽位注册面板** | `document.querySelectorAll('[data-oecm-spike="panel-root"]').length === 1`（点击侧栏后） |
+| 3 | **侧栏 `sidebar.panellist` 出现入口** | `document.querySelectorAll('button[aria-label="OECM"]').length === 1`；`evidence/sidebar-entry.png` 截图里侧栏第二行就是它（带自绘 SVG 图标） |
+| 4 | **点击后渲染出可辨认内容** | 合成点击后 `aria-current="page"`、面板数 `1`、标题 `"OECM spike OK"`、`now = 2026-10-10T12:25:22.579Z`（每秒刷新）、按钮 `点击计数：0` → 点击后 `点击计数：1`（**React 状态真的在工作**）；`evidence/panel-rendered.png` |
+
+⚠️ 关于"点击"的一个**诚实说明**：我用 agent-browser 的**真实鼠标点击**
+（`agent-browser click 'button[aria-label="OECM"]'`）报了 `✓ Done`，但 `aria-current`
+仍是 `null`、面板没渲染；改用页面内 `.click()` 后一切正常（同样的选择器、同一个页面）。
+⇒ 判定为**测试工具侧的命中问题**（首启弹窗/提示层遮挡了坐标命中），**不是插件问题**：
+同一次会话里用同样的 `.click()` 点内置的「插件」入口也能正常切面板。
+若 P6 需要"真实鼠标点击"级别的证据，应当用带 `scroll-into-view` + 关掉所有弹窗后的
+真实点击再跑一遍——我把它列进 §5 的"未覆盖"。
+
+复现命令（`$D` 见 §6）：
+```bash
+# ① 启动（隔离 DSH_HOME + 非默认端口）
+DSH_HOME=$PWD/.probe-dsh node $D/lib/bin.js --profile spike --port 3099 --no-open
+# ② 浏览器验证（agent-browser 需要可写的 HOME/TMPDIR，见 §6 的坑）
+HOME=$PWD/.probe-dsh XDG_RUNTIME_DIR=$PWD/.probe-dsh/run TMPDIR=$PWD/.probe-dsh/tmp \
+  agent-browser open "http://127.0.0.1:3099/?token=<token>"
+```
+（token 在启动日志里；`DSH_HOME` 与端口都非默认，验证完进程已停、目录已删。）
+
+---
+
+## §2 产物协议是怎么反推出来的（读了哪些东西）
+
+全部在**已安装的产物**里读，没有仓库源码：
+
+1. **前端运行时**：`@deepseek-ai/dsh-web-frontend/dist/assets/index-*.js`
+   - 找到 `window.__ModuleLoader__` 是**引导门面**：`o.create({boot, staticModules: rM(), loadBundle})`
+   - 找到种子表 `rM()`，**逐项与任务给的 9 个共享模块一致**：
+     `react` / `react/jsx-runtime` / `react-dom` / `react-dom/client` /
+     `@deepseek-ai/cordis` / `@deepseek-ai/dsh-client-store` /
+     `@deepseek-ai/dsh-client-ui-slots` / `@deepseek-ai/dsh-client-ui-primitives` /
+     `@deepseek-ai/dsh-client-ui-dockkit`
+   - 找到 `prefetchImmediateTier()`：`manifest.plugins.filter(p => p.immediately)`
+     ⇒ **`dsh.client.immediately` 真的被读**（不是装饰）
+2. **产物样板**：`@deepseek-ai/dsh-client-ui-plugin-manager/lib/client.js`（3785 行，完整页面）
+   - 头部信封（`load({id, factory})` + `var module/exports` + `Symbol.toStringTag` + `return module.exports`）
+   - 尾部注册段：`ctx.slots.inject("main", function*(){ yield ctx.slots.register({name:"main", key:PANEL_ID}, Page) })`
+     与 `ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({name:"sidebar.panellist", id:PANEL_ID, order:0, label:()=>t("panel")}, Icon))`
+3. **纯 UI 插件的最小形状**（关键的一条，写在该包注释里）：
+   `@deepseek-ai/dsh-client-ui-plan/lib/index.js` ——
+   > "Pure UI plugin: **the empty apply exists so the plugin appears in the host cordis.yml / Loader**;
+   >  the browser half ships via `exports["./client"]`, discovered through the package.json `dsh.client` declaration."
+
+   ⇒ 两个推论，都被实测证实：
+   (a) 宿主半边可以**空实现**，但**不能没有**；
+   (b) **只有先挂进宿主插件表，浏览器清单才会收录它**（我漏挂时 HTML 里就没有我的 id）。
+4. **槽位契约**：`@deepseek-ai/dsh-client-ui-slots/lib/types/index.d.ts`
+   - `SlotComponent<P> = (props: P) => ReactNode` ⇒ 必须 React 函数组件
+   - `main` 的派发键：layout 里 `renderSlot("main", {}, { entryKey: activePanelId })`
+     ⇒ 面板注册的 `key` 必须等于侧栏条目的 `id`（同一常量）
+   - 侧栏点击：`onClick: () => selectPanel(id)` ⇒ 点侧栏就是切 `activePanelId`
+5. **清单来源**：不是猜的——我直接抓了服务端渲染的 HTML，
+   preload 列表里出现 `oecm-dsh-spike/client.js` 就是"被收录"的硬证据。
+
+## §3 我手写的包装与产物差在哪（逐项对照）
+
+`scripts/bundle.mjs` 做的事 = **源码加信封**。逐项说明：
+
+| 产物里的东西 | 我的处理 | 必须照抄吗 |
+|---|---|---|
+| `window.__ModuleLoader__.load({ id, factory })` | 照抄 | **必须**。`id` 必须等于**包名**（清单用它做键） |
+| `factory: (require) => {…}` | 照抄 | **必须**（`require` 由运行时注入，解析种子表） |
+| `var module = { exports: {} }; var exports = module.exports;` | 照抄 | **必须**（源码按 CJS 写） |
+| `Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" })` | 照抄 | 建议照抄（让 `exports` 看起来像 ESM 命名空间，核心可能据此判断） |
+| `return module.exports` | 照抄 | **必须** |
+| 把 `require("react")` 的结果提前解构到 `let react = …` | **没做**（我在函数体内按需 `require`） | 不需要。那只是一种打包器的输出风格 |
+| 多个源文件打成一份 + tree-shaking | **没做**（单文件、无第三方依赖） | 本 spike 不需要 |
+| `//# sourceMappingURL=client.js.map` | 没做 | 可选（调试用） |
+| chunk 协议（一个插件拆多个 js） | **完全没碰** | 本 spike 不需要：只有 bundle 超过体积阈值/有动态 import 时才会拆 |
+| `dsh.client.external` | 写空数组 | 本 spike 不需要（只用种子表里的模块） |
+
+**源码侧的两个关键选择**（都是为了"零构建"）：
+1. **不写 JSX**，直接调 `require("react/jsx-runtime").jsx/jsxs` ⇒ 不需要 Babel/esbuild 转译；
+2. **不用 CSS Modules / `dsh-client-ui-primitives`**，样式走内联 `style` ⇒ 不需要 CSS 管线。
+
+### ⚠️ 哪些是"猜的"（老实说）
+
+| 项 | 状态 |
+|---|---|
+| 信封三行 + `return module.exports` | **照抄**（逐字来自已发布产物） |
+| `dsh.client` 的 `platform`/`inject`/`immediately` 字段语义 | **半猜**：`immediately` 的消费点在运行时里读到了（`prefetchImmediateTier`）；`inject` 的作用是"先把这些客户端包加载好"（按名字推断，没读到实现）；`platform: "web"` 只是照抄 |
+| `external` 的语义与格式 | **猜的**：知道有 3 个已发布包声明了 `external`，但没读它的消费代码，本 spike 也没用到 |
+| `inject = ["slots"]`（cordis 服务最小集） | **半猜**：由"我用了 `ctx.slots`"推出；实测够用（控制台无错） |
+| `ctx.slots.inject(name, function*(){ yield register(...) })` 的生成器写法 | **照抄**（样板就这么写）；用普通函数返回 handle 应当也可以，没试 |
+| `register` 的必填字段（`key`/`id`/`order`/`label`） | **半猜**：从样板里"取最小集"，实测 `{name, key}` 与 `{name, id, order, label}` 够用 |
+| 是否需要 `locale`/`store`/`inject` 这些可选字段 | **不需要**（实测：不写照样渲染；写了会多依赖一个 `locale` 服务） |
+
+## §4 成本结论：能，但代价是 X
+
+**能。不需要那个未发布的共享 tsdown preset** —— 它的作用只是"打包 + 加信封"，
+而信封是 6 行、打包在本场景下可以完全避免（只用种子表模块 + 不用 JSX）。
+`scripts/bundle.mjs` 只有 ~70 行（含注释），`npm run verify` 能证明产物可由源码**逐字复现**。
+
+代价（X）：
+
+1. **只能依赖种子表里的 9 个模块**。要用别的 DSH 客户端包（`@deepseek-ai/dsh-client-*`、
+   api-remotes 等），必须走 `dsh.client.external` 声明，**而它的语义我只确认到"存在"**
+   （3 个已发布包在用）——这是第一个需要真机试错的地方。
+2. **不能用 JSX / TS / CSS Modules / 任何构建期生态**（除非自己补一个 esbuild 步骤）。
+   手写 `jsx(...)` 嵌套是可读性问题；样式只能内联或运行时注入 `<style>`。
+   对"薄插件 + iframe 嵌自托管 Vue3"这条备选方案而言，这个代价其实**不是问题**；
+   对"要在 DSH 原生界面里做完整三屏"而言，它是**实打实的开发效率损失**。
+3. **每次都要手动解释"为什么有这个空 apply"**：宿主半边空实现是**必需的**（§2.3），
+   后人删掉它 = 插件静默消失（浏览器清单不收录）。已写进 `lib/index.js` 注释。
+4. **本地安装路径要绕一下**：`dsh plugin add <本地目录>` 默认往**真实 pnpm store** 写，
+   在只读环境里直接 `EROFS` 失败；我用 `--store-dir`/`--cache-dir` 指到临时目录才成功。
+   生产部署（真装进用户 profile）需要可写的 store 或一个私有 registry —— **这条与 P6 方案无关，
+   但会影响"怎么把它交付给运维"**。
+
+## §5 看起来能用、但会在别处炸的地方（已知风险）
+
+1. **不挂宿主半边就什么都不发生**（且不报错）：插件目录里放好包、`dsh.client` 也声明了，
+   但 profile 里没有它的行 ⇒ 浏览器清单里永远没有它，**控制台也不会有错误**（最难查的形态）。
+   这次的踩坑记录：我第一次只做了 `dsh plugin add`（当时输出的是
+   "declares no dsh.bundle — installed as a plain dependency, not a profile layer"），
+   HTML 里就没有我的 id；补了 `cordis.patch.yml` 的 `- insert:` 之后才出现。
+2. **改 `cordis.patch.yml` 不能直接"加一行插件"**：那份文件是**按 id 打补丁**的
+   （`entry "oecm-dsh-spike" not found`），新增要写成 `- insert: [...]`。
+3. **单独取 `plugins/<pkg>/client.js` 是 404**：客户端 bundle 是**合并**请求
+   （`plugins/??a/client.js,b/client.js&rev=…`），不是每包一个 URL。
+   任何"按包名去 fetch 产物"的部署假设都是错的。
+4. **`immediately` 不是免费的**：它为 `true` 时进"启动即预取"档 —— 大插件会拖慢首屏。
+   本 spike 只有 3.5KB，故选 `true` 以求"最不容易失败"；真插件应当评估。
+5. **没有版本兼容契约**：我照抄的是 0.2.0-rc.2 的产物形制。它**没有发布**任何
+   "客户端插件产物协议"的规范（这正是本任务的前提），故 DSH 升级后信封里任何一项变了，
+   我们**不会有编译期报错**，只有运行期静默失效。⇒ **建议 P6 把这个 spike 当回归探针**：
+   每次 DSH 升级跑一次 §1 的四条断言。
+6. **未覆盖**（明确声明）：真实鼠标点击（见 §1 的说明）、多文件/有第三方依赖的 bundle、
+   `external`、chunk 拆分、HMR、打包后的 CSP/完整性校验路径。
+
+## §6 环境、安全与清理
+
+- **用的是哪一个 dsh（绝对路径，0.2.0-rc.2）**：
+  `/home/rainy/.local/share/pnpm/global/5/.pnpm/@deepseek-ai+dsh@0.2.0-rc.2_1fba91b8fed091b0055a23ea531d7f52/node_modules/@deepseek-ai/dsh/lib/bin.js`
+  （`node <该路径> --version` → `0.2.0-rc.2`）
+  ⚠️ **PATH 上的 `dsh` 是 0.1.2-rc.1**（`/home/rainy/.nvm/.../lib/node_modules/@deepseek-ai/dsh/lib/bin.js`），
+  它没有 `--from-default-profile`，**本 spike 一次都没用它**。
+- **隔离**：全程 `DSH_HOME=/home/rainy/OECM/.probe-dsh`（profile 名 `spike`），
+  端口 `3099`（非默认），`--no-open`，`--store-dir`/`--cache-dir` 都指向 `.probe-dsh`。
+- **"没碰过真 DSH"的证据**（会话窗口内）：
+  - DSH 安装目录：`find <dsh 安装目录> <dsh-web-app 目录> <nvm 全局 @deepseek-ai> -mmin -180` → **空**
+  - 真实 pnpm store：`find ~/.local/share/pnpm/store -mmin -180` → **空**
+  - 真实 `~/.dsh`：`profiles/`（`2026-09-23` 与 `17:19`）与 `settings.yaml.imported` **未变**；
+    窗口内被写的只有 `sessions/`、`storages/cost-meter`（**本 harness 会话自己的记录**）
+    与 `attachments/`（图片缓存）——**不是**我启动的那个 DSH 实例所为（它只写 `.probe-dsh`）。
+- **收尾**：GUI 进程已停（端口释放），`.probe-dsh/` 已删除。本目录保留两张截图作为证据。
+
+### 一个环境坑（值得记）
+
+`agent-browser` 默认要在 `$HOME` 下建 socket 目录，在**只读 `$HOME`** 的环境里直接
+`Failed to create socket directory: Read-only file system`。解法是把 `HOME`/`XDG_RUNTIME_DIR`/`TMPDIR`
+都指向工作区内的目录（本 spike 用 `.probe-dsh/`）——**不要**为此提权，改环境变量即可。
+
+---
+
+# t33 收口：渲染**真实的**巡检报告（宿主半边代理）
+
+> 把 t31 的插件与 t32 的只读 HTTP 面接起来。**令牌不进浏览器**，面板渲染的是真报告。
+
+## §7 链路与配置
+
+```
+浏览器（DSH 里的 React 面板）
+   ↓ fetch `/oecm/inspection-report`（同源、**无令牌**）
+DSH 宿主进程（本插件的 lib/index.js：读 0600 令牌文件 → 带 Bearer 调 OECM）
+   ↓
+OECM host 的只读 HTTP 面（127.0.0.1:3921，Bearer 鉴权）
+```
+
+profile patch 的那一行（`config` 由插件的 `apply(ctx, config)` 收到）：
+
+```yaml
+- insert:
+    - id: oecm-dsh-spike
+      name: oecm-dsh-spike
+      config:
+        apiBase: 'http://127.0.0.1:3921'          # 只允许回环（要跨机须显式 allowNonLoopback）
+        tokenFile: /abs/path/api-auth.tsv          # ★ 只放**路径**，不放令牌
+```
+
+**★ 令牌不进浏览器**的三条落点：
+1. 浏览器只 fetch **本插件的同源路由**（实测网络面板里唯一的请求是
+   `GET http://127.0.0.1:3099/oecm/inspection-report`，**没有**对 3921 的直连、**没有** Authorization 头）；
+2. 令牌只在宿主进程里存活，随每次请求从 0600 文件读（**不进**配置、不进日志、不进响应体）；
+   有 19 条 `node --test` 断言盯着"成功/失败两条路径的响应体里逐字不含令牌"；
+3. 页面里 grep 不到 `Bearer` / 令牌 / `3921`（DOM 断言）。
+
+**⚠️ 配置纪律**：`token` / `apiToken` / `authorization` / `secret` / `password` / `apiKey` 之类
+的键**一律拒绝启动**（不是忽略），`tokenFile` 填成令牌本体（不是路径）同样拒绝。
+实测（见 `evidence/dom-assertions-t33.txt` §3）：把 `token:` 写进 config ⇒
+`1 entry did not activate` + 一条指明"只接受令牌文件路径"的错误。
+
+## §8 ⚠️ 本插件自建路由的**前提**（不读这段会误判它的保护等级）
+
+DSH 的 webserver **只做路由分发，不代劳鉴权**。所以：
+
+> `/oecm/inspection-report` 的**可达性完全等于"谁能打开这个 DSH 页面"**
+> —— 在"DSH 只监听回环 + operator 的浏览器会话"这个前提下可接受；
+> 它**不是**"自带保护"的路由，保护等级**低于** OECM 自己那条要 Bearer 令牌的回环 API。
+
+能读到的只有**只读报告**（本插件没有任何写路径、没有触发巡检的能力），
+但任何要把它暴露到更大范围的部署，**必须先补上鉴权**。
+
+## §9 面板怎么落三条硬性纪律
+
+| 纪律 | 落法 | 证据 |
+|---|---|---|
+| **① 不另发明状态名** | 只渲染后端给的字符串：`STATUS_STYLE` 的键就是 `PASS/FAIL/OBSERVED/DATA_MISSING/SKIPPED_ROLE/SKIPPED_IDLE_CROSS`；未登记的状态落到 `?` + **原名** + "本面板未登记，不猜好坏" | DOM 断言里状态名清单恰好是后端那 6 个 |
+| **② 观测值不得着绿、且一眼可分** | **三重信号**：颜色（`OBSERVED` 蓝 `rgb(29,78,216)` vs `PASS` 绿 `rgb(21,128,61)`）、字形（`●` vs `✓`）、文字（`OBSERVED` 后附"观测值 · 不是结论"）；`notRun` 另成一块**虚线灰底**区域，标题就是"⊘ 未跑 N 项：这些项**没有结论**"，绝不是绿色/已完成态 | DOM 断言逐状态抓了 `color` 与 `glyph`；截图对比 |
+| **③ 不替后端判定** | 面板**只呈现**：不做健康度汇总、不按 FAIL 数给结论、不推导严重级别、不改名。页面上每个数字都是 API 字段或它的一次计数（`results=95` 与 8 项之和相等、`fail=5` 与各项 FAIL 之和相等——**没有前端重算**） | 计数与 API JSON 逐项相等；页脚写明"只呈现后端结论，不做判定" |
+
+## §10 三条边界的实测表现
+
+| 边界 | 面板显示 | 判据 |
+|---|---|---|
+| OECM 起了但**没跑过巡检** | `NO_REPORT` + "本次 OECM 启动以来还没跑过 `check run`…HTTP 面不会替你触发巡检" | 面板里**没有**空表（`[data-oecm-spike="check"]` 数量 0） |
+| OECM **不可达** | `API_UNREACHABLE` + "检查 OECM 是否在跑、端口与 apiBase 是否一致" | 与鉴权问题**不同 code** |
+| **令牌错** | `AUTH_REJECTED` + "令牌取自 …api-auth.tsv 的 human 那一行…" | 与网络不通**不同 code**；页面上不出现那个错令牌 |
+
+截图：`evidence/boundary-no-report.png` / `boundary-unreachable.png` / `boundary-auth-rejected.png`。
+
+## §11 ⚠️ 缺口（已上报 lead，**没有**自行改 Kotlin）
+
+1. **报告与只读面无法并存（本笔最大的缺口）**：
+   `ReportHub` 是**进程内内存**对象，写入点只有一处
+   （`app/src/main/kotlin/com/oecm/app/CheckRun.kt:239 runtime.reportHub.put(report)`），
+   而 `check run` 打印完报告就**退出**；`serve` 起不到报告。
+   ⇒ 生产上**没有任何办法**让"带 HTTP 面的常驻进程"持有最近一次报告，
+   运维看到的面板永远是 `NO_REPORT`（除非用本笔那个"把 stdout 停住"的验收夹具——
+   那显然不是运维手段）。
+   **建议的最小修法**（任一）：`check run --serve`（跑完不退出，继续供只读面）、
+   或 `serve --check-once <device>`（启动后跑一次再常驻）、或让报告落盘并让 hub 从盘恢复。
+   ⚠️ 这条不改，`t32` 的 HTTP 面在真实运维里**取不到数据**。
+2. **报告 JSON 里没有检查项名称**：任务是"每项的 checkId / **名称** / 计数"，
+   而 `renderReportJson` 只给 `checkId`。我**没有**在插件里自建名称表（那会与 §14.3 漂移，
+   也违反"不替后端造事实"）：面板显示 `检查项 <id>`。建议 API 增加 `name` 字段。
+3. **`notRun` 的口径文本目前写在插件里**（"什么意思 + 该谁处理"）：
+   它是后端 KDoc 的**转述**，存在漂移风险。理想做法是 API 把 `meaning`/`owner` 一起给出来；
+   现在的兜底是"未登记的原因如实显示原名 + 提示本面板未登记"。
+4. 一个观察：**插件没挂载时面板根本不出现**（侧栏入口也来自插件），
+   故代码里那条 `PLUGIN_ROUTE_UNAVAILABLE` 实际是**防御性**分支——
+   用户看到的不是白屏，而是"侧栏里没有 OECM"。
+
+---
+
+# t39 面板 UI：修了什么、以及**别再退回**的约定
+
+> 用户在真机浏览器里看了面板，给了五条意见。这一节记的是**改动与踩过的坑**，
+> 以及**布局/排版上必须遵守的约定**（下次改面板前先读这一节）。
+> 完整证据（改前/改后 DOM 断言 + 截图）在 `evidence/dom-assertions-t39.txt`。
+
+## §12 ⚠️ 布局约定：**根撑满 + 内部滚动体自己滚**
+
+DSH 的主槽位把面板放进一个**固定高度 + `overflow: hidden`** 的 flex 列
+（实测 `.centerCol`：`height=633px`、`overflow-y: hidden`；文档本身也不滚）。
+上一版把根 div 写成 `display:block; min-height:auto` ⇒ 它按内容长到 12180px、
+超出部分被裁掉，而**没有任何元素是可滚的** —— 用户看到的就是"页面滚不动、下部看不到"。
+
+**必须照 DSH 自己的页面（会话页实测 idiom）写**：
+
+```
+根     : height:100%; min-height:0; display:flex; flex-direction:column; overflow:hidden
+滚动体 : flex:1 1 0%; min-height:0; overflow-y:auto        ← 内容全放这里
+```
+⚠️ `min-height: 0` 是关键（flex 子项默认 `auto`，不写它内容仍会把滚动体顶大）。
+⚠️ 验收标准不是"加了 overflow"，而是**滚到底时最后一行 + 页脚都在视口内**（本笔实测：底边 566 / 613 ≤ 633）。
+
+## §13 ⚠️ 渲染文本里**不许有 markdown 记号**
+
+这个面板**没有 markdown 渲染器**：字符串里写 `**` 只会把记号原样显示给用户。
+`scripts/bundle.mjs` 现在会**扫描字符串字面量**并在发现记号时**让构建失败**（两个入口都拦）：
+
+```
+$ node scripts/bundle.mjs --check
+✓ 渲染文本检查：扫描 414 个字符串字面量，没有 markdown 记号
+```
+- 我自己的强调：用真正的 `<strong>`（不要记号）；
+- **后端文本**（`detail` 等）里的记号：`withEmphasis()` 只解析 `**` 并输出 `<strong>`
+  （**不碰 innerHTML**；记号本身用 `"*"+""` 拼出来，避免被上面那道检查误拦）。
+  ⚠️ 这一条是**必须**的：实测一次报告里后端 detail 自带 **78 处** `**` ——
+  只修自己的字符串，用户还会在别处看到同样的毛病。
+- ⚠️ 别用 `MarkdownText` 原语来渲染这些**表格单元格里的一行事实**：它面向整篇文档
+  （段落/代码块/KaTeX/块级间距），会带进不该有的排版。
+
+## §14 时间戳、按钮、排版：照 DSH 抄，别自创
+
+- **时间**：本地时区到秒（`2026-10-11 19:54:16`），**原始 ISO 放 `title`**（排障要精确值）；
+  三处时间（巡检开始 / OECM 收到 / 本页取数）**各带标签**；取数时间额外给相对时间
+  （原语 `relativeTime` 的分档）。⚠️ 不要直接渲染 ISO + 纳秒。
+- **按钮**：用原语 `Button`（`variant="outline" size="md"` ⇒ 36px/12px 圆角，
+  与侧栏"新会话"38px/12px 同族）。⚠️ **不要**用原生 `<button>` 自画。
+- **状态标签**：用原语 `Tag` 的既有语义色板——`PASS=success`（绿）、`FAIL=danger`（红）、
+  **`OBSERVED=info`（蓝！）**、`DATA_MISSING=warning`、`SKIPPED_*=neutral`。
+  ⚠️ 纪律②（观测值不得着绿、且与 PASS 一眼可分）就是靠这条**落在色板选择上**的。
+- **排版**：字号 16/14/12、字重 500/400、间距 4/8/12/16/20；
+  颜色**一律**走 `--dsw-alias-*` token（`label-primary/secondary/tertiary`、`border-l2/l3`、
+  `bg-base/bg-layer-1`、`state-warn-label`、`state-error-primary`），不要写死 hex。
+- ⚠️ 原语里**没有**版式容器（`Card`/`Section`）与 `Text`/`Heading`/`Typography`：
+  层级只能靠"字号/字重/间距 + token"手写（已上报；不要再自创一套配色或圆角）。
+
+---
+
+# t41 折叠：语义与实现约定（改折叠前先读这一节）
+
+> 用户："每个检查项应能独立折叠，否则一百多个端口全排出来难以滚动。"
+> 在 `real-field`（1727 条结论）下实测：默认折叠 **1012px** vs 全部展开 **170028px**。
+
+## §15 折叠语义（**这是本节的正式定义**，与代码里的注释同源）
+
+1. **默认全部折叠**：一进面板先看到 8 个标题行的全貌，不展开任何结论。
+   标题行在折叠与展开两种状态下**都**显示
+   `结论 N 条 · 各状态计数`、含 FAIL 时的红色 `FAIL n` 标签与红点。
+2. **单项独立**：每项一个受控 `DisclosureRow`，点标题行（或聚焦后按 Enter/Space）切换**它自己**。
+3. **全局按钮是「覆盖式」**：文案按"是否**所有**项都已展开"决定显示 `全部折叠` / `全部展开`
+   （0 项时不算展开，避免文案反着来）。
+   按一次 ⇒ 把**所有**项设成同一个目标状态，因此**会覆盖**之前单项的手工选择；
+   之后单项仍可自由开关 —— 也就是说"全局是批量赋值，不是模式开关"。
+4. **★ 折叠状态抗「重新取一次」**：状态按 `checkId` 记在面板里，取数 effect **从不碰它** ⇒
+   点 `重新取一次` 只刷新数据，**展开集合逐项保留**（实测：展开 3/11 → 重取 → 仍是 3/11，
+   而"本页取数"时间已更新，证明真的重取过）。
+5. **唯一的重置时机：换设备**（`report.device` 与上一次不同）。
+   理由：换了设备就是换了一个报告上下文，沿用上一台的展开集合没有意义；
+   **同一台设备重跑巡检不重置** —— 那正是用户不想被折叠回去的场景。
+6. **可访问性**：由原语提供 —— `role="button"` + `tabIndex=0` + `aria-expanded` +
+   **Enter/Space** 切换（实测用浏览器真实按键验证，并实测 Tab 焦点序列里能落到折叠行）。
+   ⚠️ `DisclosureRow` **不透传 `aria-controls`**（props 白名单，没有 `...rest`），
+   故它只在**全局按钮**上（`Button` 会透传）：`aria-controls="oecm-checks"`。
+7. **纪律不变**：折叠只是呈现方式 —— 状态名、计数、结论一个字都没动；
+   折叠时**不渲染**结论行（`open && children`），所以省下的不只是高度。
+   ★ **状态点按后端报的计数取色**（`t42` 修正，规则见 §16；这里原来那条写错了）：
+   `FAIL>0` ⇒ 红（优先），无 FAIL 且 `PASS>0` ⇒ 绿，无 FAIL 且 `PASS==0` ⇒ 中性灰。
+   ⚠️ 曾经写成"没有 FAIL 就一律灰"，结果 `PASS=276` 的项与 `OBSERVED=284` 的项长得一样 ——
+   那不是"不替后端下结论"，而是**把后端报出来的 PASS 抹掉了**。
+
+## §16 状态点取色规则：**优先级阶梯**（t48 定稿；t42 那一版已被用户实测否决）
+
+标题行标记按**后端报的实际计数**走一条**优先级阶梯** —— 判据是"后端到底报了什么"，
+且**不同的事实必须给不同的信号**：
+
+| 优先级 | 条件 | 标记 | 含义（也是 `aria-label` 的文案） |
+|---|---|---|---|
+| 1 | `FAIL > 0` | 🔴 `error`（红） | `存在 FAIL 结论（N 条）` |
+| 2 | `DATA_MISSING > 0` | 🟠 `warning`（橙） | `有 N 个叶子没读到 —— 这一项没被完整检查` |
+| 3 | `PASS > 0` | 🟢 `done`（绿） | `有 PASS 结论（N 条）` |
+| 4 | `OBSERVED > 0` | 🔵 **info 图标**（蓝） | `只有观测值、没有结论（OBSERVED=n · 跳过 m 条）` |
+| 5 | 其余（只有 `SKIPPED_*`） | ⚪ `idle`（灰） | `全部不适用（跳过 N 条）—— 没有结论可看` |
+
+★ **① `DATA_MISSING` 必须排在 `PASS` 之上**：`"9 条通过 + 1 条没读到"` 与 `"10 条都通过"`
+是**不同的事实**，前者**不可当全绿**。"有叶子没读到"恰恰是**有话说**，
+而灰应当留给"没什么可说"（只有不适用）。
+
+★ **② 绝不在没有 PASS 时给绿**（纪律③：UI 不替后端判定）——
+守门用例是 real-field 的**检查项 11**（`OBSERVED=126 SKIPPED_ROLE=158`、无 PASS）：
+它**不许变绿**。t42 的错不是"给了灰"，而是**把三种不同事实混成同一个灰**；
+t48 的修法是给它们各自的色，不是把某一种提成绿。
+
+### 这个规则被写错过两次，都是"推宽了"（留痕，免得再来第三次）
+- **t41**："没有 FAIL 就一律灰" ⇒ `PASS=276` 的项与 `OBSERVED=284` 的项长得一模一样
+  —— 把后端报出来的 PASS **抹掉了**。
+- **t42**："有 PASS 给绿、其余灰" ⇒ 又把 `DATA_MISSING`（**没检查完整**）与
+  `SKIPPED`（**按设计不适用**）混成同一个信号，"一眼扫出哪项要看"的作用被抹掉（用户实测反馈）。
+- **t48**（本版）：五种情形五种信号；判据始终是"后端报了什么"，且**阶梯顺序有理由**。
+
+### ⚠️ `StateDot` 没有 info/蓝 这一档（已回报 Lead）
+`StateDot` 的词表是 `done | warning | ongoing | error | idle`，实测：
+- 写 `success`（**那是 `Tag` 的 tone 词表**）⇒ CSS 里没有对应规则 ⇒ 点**静默退回继承色（灰）**，
+  而 `data-state` 属性看上去还是对的 ⇒ **必须量实际 computed 颜色**（t42 教训）。
+- `ongoing` **不是可区分的蓝**：它渲染成一个**旋转的转圈 SVG**，颜色解析为
+  `--dsw-alias-label-tertiary` = `rgb(129,133,140)`（灰），而且语义是"进行中"——
+  用来表示"观测值"是错的。
+⇒ 第 4 档：**自绘一个几何与 `StateDot` 完全一致的小圆点**（Lead 裁决，见下），
+  颜色用主题语义 token `--dsw-alias-state-business-primary`（实测 `rgb(65,118,230)`）——
+  ⚠️ 这正是原语 `Tag[data-tone='info']` **自己用的那个 token**，
+  所以"标记"与结论行上的 `OBSERVED` 标签**同源同色**（实测两者都是 `rgb(65,118,230)`），
+  **没有硬写任何 hex**。
+
+**为什么最终是自绘圆点，而不是 info 图标**（Lead 裁决，记下来免得以后又被"用原语"带偏）：
+- 这一列是**竖着扫**的，混进一个 14px 图标 ⇒ **那一列就不成列了**，
+  而本功能的用途正是"一眼扫出哪项要看"——**为了"用原语"破坏可扫性，是手段压过了目的**。
+- `StateDot` 确实没有 info 档 ⇒ **这一档的"原语"就是那个 theme token**（语义色源没变）。
+- 颜色一致性是**结构保证**的（同一个 token），与标记形状无关 ⇒ 换形状不损失任何东西。
+- 几何照抄 `StateDot`：外层 **10px 定位槽**（`position:relative;display:inline-block;flex:none`）
+  + 内层 **`inset:20%` 的圆**（视觉 6px 实心圆，`border-radius:50%`），取色走 `currentColor`。
+- ★ **实测五档形状指纹去重 = 1**（`10/10/6/6/50` = 槽 10×10、画出 6×6、圆角 50%），
+  颜色去重 = 5 ⇒ "**看起来就是一列**"这件事**有断言**，不是靠感觉。
+
+### 其它
+- ⚠️ **SKIPPED 保持中性**：语义是"不适用"，用户抱怨的是"与 PASS 分不开"，不是"它该有颜色"。
+- ⚠️ 点与标签**必须同一套语义色**：`STATUS_STYLE` 里 `PASS=success` / `FAIL=danger` /
+  `DATA_MISSING=warning` / `OBSERVED=info` / `SKIPPED_*=neutral`，
+  实测标记色与标签色逐一对上（橙 `rgb(245,158,11)`、蓝 `rgb(65,118,230)`…）。
+- ★ **色彩不是唯一载体**（色盲可达性）：标记外面包了一层 `span[role="img"]`，
+  带 `aria-label` + `title`，**五种情形各说各的**（上一版三种事实共用一句话，那本身就是失真）。
+  另加 `data-oecm-spike="check-dot"` 与 `data-dot-state`（取值 `error|warning|done|info|idle`）两个勾子。
+  （⚠️ `StateDot` 的 props 是白名单、**不透传** `title`/`aria-label`，所以只能包一层。）
+
+### 验收怎么做的（量颜色，不看属性）
+`real-field` + 一份**临时判据配置**（把检查项 6 的 4 个 ST 口写进它本来就有权声明的
+`not_applicable_ports` ⇒ 该项 284 条结论**全是** `SKIPPED_ROLE`）⇒ **一屏同时出现五种颜色**。
+实测（computed color）：红 `rgb(236,19,19)` / 橙 `rgb(245,158,11)` / 绿 `rgb(34,197,94)` /
+蓝 `rgb(65,118,230)` / 灰 `rgb(212,212,212)`，**去重后 5 种**。
+证据：`evidence/dom-assertions-t48.txt`、`evidence/ladder-five-colors.png`。
+
+## §17 状态词汇表要跟住后端：`SKIPPED_UNUSED`（t54）
+
+`t52` 给 `CheckStatus` **追加了序号 8 的 `SKIPPED_UNUSED`**（"**范围跳过**"：本项的【范围】
+不覆盖这个对象，由配置口径判定，故本项不评估它）。面板随即**不认识**它了 ——
+好在它当时落的是 `UNKNOWN_STYLE`（`outline` + "未登记的状态…不猜好坏"）⇒
+**既没着绿、也没猜好坏**，所以那是**外观问题**，不是正确性问题。
+
+补上这一行时，有三条纪律**不能破**（改措辞可以，破纪律不行）：
+
+| 纪律 | 为什么 | 本笔怎么满足 |
+|---|---|---|
+| **不得着绿** | 它是"**没评估**"，不是"通过"（纪律③，见 §16） | `tone: "neutral"` —— 实测 `rgb(97,102,107)` 中性灰，而绿是 `rgb(34,197,94)` |
+| **不得暗示"不适用"** | 维护侧 R15 的原话："未使用并不天然意味着 FAIL，**也不天然意味着不适用**"——"该不该被使用"是**规划问题**，本项判不了 | 文案里明写"**不是「不适用」**"，措辞与 `t52` 的 KDoc 一致 |
+| **必须显示本名** | 面板不得自造别名；报告里印的就是 `status.name` | Tag 里印后端给的 `SKIPPED_UNUSED`，文案只做**转述** |
+
+★ **与 `SKIPPED_ROLE` 的区别（必须一眼可分）**：两者同属"跳过"族，但**原因**不同 ——
+
+| 状态 | 跳过原因 | 面板文案 |
+|---|---|---|
+| `SKIPPED_ROLE` | 按**角色**跳过（这个对象本项**永远不管**） | `不适用（按角色跳过：本项不评估该角色的对象）` |
+| `SKIPPED_UNUSED` | 按**范围**跳过（本项只管范围内的对象，范围由**配置口径**给出） | `范围跳过（本项的范围不覆盖这个对象，故不评估它；不是「不适用」——该不该被使用是规划问题，本项判不了）` |
+
+⚠️ **两者的色一样（都是中性灰）是【有意】的**：`t52` 的 KDoc 明确写了
+"与 `SKIPPED_ROLE` 同族（中性 / **不得着绿**，也不得用失败的红叉）"。
+⇒ 区分靠**名字 + 原因**，不靠色。混在一起的后果是 `t52` 那笔的意义
+（按角色筛选不再捞到空口）在界面上又糊回去。
+
+### 顺带修的一处口径漏算（同族状态在"合并计数"里必须算全）
+折叠标记（§16 的阶梯）原来把"跳过"合计写成 `SKIPPED_ROLE + SKIPPED_IDLE_CROSS`，
+**漏了 `SKIPPED_UNUSED`** ⇒ 只含范围跳过的项会被说成"跳过 0 条"，而且灰档的 aria
+原来一律说"**全部不适用**"——那句话对范围跳过是**失真**的（纪律②）。
+现在：
+- 合计 = 三族之和；
+- **纯 `SKIPPED_ROLE`** 的项**一字未改**（"全部不适用（跳过 N 条）……"）⇒ `t48` 的验收证据仍然逐字有效；
+- 含范围跳过时改成"按角色跳过 A 条 · 范围跳过 B 条"或"本项的范围不覆盖这些对象：范围跳过 N 条 —— 没有结论可看"；
+- 观测档（第 4 档）在有范围跳过时补一句"其中范围跳过 N 条"。
+
+### 实机验证（量 computed color）
+`sample` 场景的检查项 11 = `OBSERVED=6 SKIPPED_UNUSED=6`；实测该状态的 Tag 色
+`rgb(97,102,107)`（非绿 ✓），与 `SKIPPED_ROLE` 的**名字与原因文案**并排可见；
+`UNKNOWN_STYLE` 的"未登记的状态"文案**不再出现**。
+证据 `evidence/dom-assertions-t54.txt` 与两张截图。
+
+## §18 面板补 `PENDING_CONVERGENCE` / `DISABLED`（t58）
+
+`t55` 报回一个 🟠：`STATUS_STYLE` 是**手写表**，漏了后端枚举里的两个状态
+（它们落 `UNKNOWN_STYLE`：`outline` + "未登记的状态…不猜好坏" ⇒
+**不猜好坏、也不会着绿** ⇒ 是**外观问题**，不是正确性问题）。补上后：
+
+| 状态 | 面板文案（逐字） | tone | 出处（只转述，不自造） |
+|---|---|---|---|
+| `PENDING_CONVERGENCE` | `交叉作业后的收敛过渡期（OXC_EXIST），后端明说非异常（§4.7）；不是判据结论` | `info`（蓝） | `CheckStatus` KDoc「交叉作业后哨兵态处于收敛过渡期（OXC_EXIST），**非异常**（§4.7）」+ `CheckRun.explainStatus` 的同句 |
+| `DISABLED` | `该检查项被配置关闭（§14 的 checks 8/9 默认关闭）；后端口径：本状态出现在结果里的情况应当没有` | `neutral`（灰） | `CheckStatus` KDoc「该检查项被配置为 disabled（如 §14 的 checks 8/9 默认关闭）」+ `CheckRun.explainStatus` 的同句 |
+
+**三条纪律逐条**（`t48`/`t54` 立的）：
+
+| 纪律 | `PENDING_CONVERGENCE` | `DISABLED` |
+|---|---|---|
+| **不得着绿** | `info`（蓝）—— 它不是判据结论（模型里只有 PASS/FAIL 是，见 `isVerdict`） | `neutral`（灰）—— 同样不是结论；它只是**配置**状态 |
+| **不得暗示后端没说的判断** | 只写后端说过的"**非异常**"；不写"故障"、不写"跳过"、不写"不适用" | 不写"故障"（字面像坏掉了，但后端只说**配置关闭**）；也不写"跳过"/"不适用" |
+| **必须显示本名** | Tag 里印 `PENDING_CONVERGENCE`（后端原名） | Tag 里印 `DISABLED` |
+
+★ **两者颜色刻意不同**：它们**不是同族**（一个是设备侧的过渡态、一个是运维的配置选择）——
+与 `t52` 那一对（`SKIPPED_ROLE` / `SKIPPED_UNUSED` 同族 ⇒ **同色**、靠原因文案区分）正好相反。
+
+### ⚠️ 这两个状态**没有任何生产路径产出**（本笔核实）
+
+全仓 grep：它们只出现在 `CheckRun.explainStatus`（**读法**）与 KDoc 里，没有产出点；
+`DISABLED` 的 KDoc 自己写着"本状态出现在结果里的情况应当没有"。
+⇒ 面板这一行在当前后端能力下**不会被真实报告触发**；"漏登记"此前只表现为兜底文案。
+⇒ 也正因为如此，下面这条验收要用**夹具报告**（面板只是渲染器，渲染后端给的状态名）。
+
+### N2 的三段（它自己"让你补"→"让你删待办"）
+
+```
+① 补之前          : PASSED（两条待办在账本里豁免）
+② 只补了 JS        : FAILED —— 「清单里的 PENDING_CONVERGENCE 已经被面板覆盖了 ⇒ 请把它从待办清单删掉」
+③ 账本归零之后     : 6 例全 PASSED / BUILD SUCCESSFUL in 48s
+```
+
+⚠️ 跑 N2 必须 `--rerun-tasks`：`tools/` 下的 JS **不是 Gradle 的输入**，
+只改 JS 后 `:app:test` 会 `UP-TO-DATE` 并给出**过期**的 PASS（实测 899ms 的假绿）。
+
+### ★ 牙齿：清单归零**不等于**网变弱（两条反向对照）
+
+- 去掉一个已覆盖的状态名（临时 `OBSERVED` → `OBSERVED_TYPO`）⇒ 红：「新增状态必须同时补面板 STATUS_STYLE：[OBSERVED]」
+- 往账本塞一条"其实已经覆盖了"的 ⇒ 红：「清单里的 OBSERVED 已经被面板覆盖了 ⇒ 请把它从待办清单删掉」
+
+### 实机验证（量 computed color）—— **已闭合**（成员环境起不了浏览器 ⇒ 由 Lead 在另一环境复测）
+
+⚠️ 成员会话里 Chrome 一律 `SIGTRAP`（exit 133；`--no-sandbox`/`--headless=old`/`--single-process`/
+`--no-zygote`/系统 chrome 146/隔离 HOME 全试过），而 **Lead 侧同一个 `/usr/bin/google-chrome` 146 可用**
+⇒ 是那个沙箱的问题，不是全机的。**实测值（Lead）与事前期望逐位一致**：
+
+```
+行：PENDING_CONVERGENCE  tone=info     色=rgb(65, 118, 230)  ｜ DISABLED tone=neutral 色=rgb(97, 102, 107)
+    PASS（对照）          tone=success  色=rgb(34, 197, 94)   ⇒ 三者两两可区分；两个新状态都不是绿 ✓
+legend：9 个状态全部渲染、tone→色一一对应（两个新键自动进 legend ✓）
+兜底：document.body.innerText.includes("未登记的状态") === false  ⇒ UNKNOWN_STYLE 不再被命中 ✓
+```
+
+证据：`evidence/lead-measured-t58.txt`（原始量测）、`evidence/lead-t58-expanded.png`（1280×577 展开态一屏，
+**仅留档** —— Lead 如实说明读不了图，数值证据才是证明颜色那份）；成员侧的阻塞实测与静态佐证见
+`evidence/dom-assertions-t58.txt` §6。
+
+⚠️ **顺带发现的一处失真（Lead 报的，本笔未改）**：一个"只有 `DISABLED` 结果"的检查项，
+折叠标题会说「全部不适用（跳过 0 条）—— 没有结论可看」——`DISABLED` 既不是"不适用"也不是"跳过"
+⇒ 与 t54 修掉的"灰档一律说全部不适用"**同一族**（纪律②）。触发它需要这样一个检查项，
+而这两个状态**当前没有生产路径**（见上），故先如实记账、未并进本笔。

@@ -1,0 +1,36 @@
+{
+  "name": "oecm-dsh-spike",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "OECM P6 spike: 最小 DSH 客户端插件（验证产物协议能否在 monorepo 之外复刻）",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js"
+  ],
+  "scripts": {
+    "build": "node scripts/bundle.mjs",
+    "verify": "node scripts/bundle.mjs --check"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ],
+      "external": []
+    }
+  }
+}

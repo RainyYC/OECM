@@ -2,9 +2,10 @@
 
 装配核心五项并启动，**不含业务逻辑**（任何判据/设备域语义都属于插件与检查引擎）。
 
-- 入口：`com.nmlite.app.MainKt`
+- 入口：`com.oecm.app.MainKt`
 - 依赖：plugin-api / plugin-loader / host / session / southbound / southbound-model / mock-device
-- 示例数据：`src/main/resources/samples/`（无设备演示用）
+- 示例数据：**`mock-device` 的 `src/main/resources/scenarios/sample/`**（无设备演示用；
+  app 侧只是按 classpath 路径读它，见 `SampleSet`）
 
 详见 goal-V2.2.md §6.1 / §5.2。
 
@@ -19,32 +20,32 @@ cd <worktree>/app        # 或仓库根，加 :app 前缀
 ./gradlew --offline :app:run
 
 # 2) 有限等待（演练/冒烟；到点即优雅关闭）
-NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=memory \
+OECM_PLUGINS_DIR=$PWD/.run/plugins OECM_AUDIT_PATH=memory \
   ./gradlew --offline :app:run --args="serve --wait-millis=500"
 
 # 3) 看插件与能力（插件没起来时，这是定位依赖问题的第一现场）
-NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=memory \
+OECM_PLUGINS_DIR=$PWD/.run/plugins OECM_AUDIT_PATH=memory \
   ./gradlew --offline :app:run --args="plugins list"
 
 # 3b) 插件运维三条命令（**Windows 上换版本的正解**：先卸再装，不必去覆盖被占用的文件）
-JAR=../plugin-checkitem/build/libs/nmlite-plugin-checkitem-0.1.0-P1.jar
-NMLITE_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="plugins install $JAR"
-NMLITE_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="plugins unload plugin-checkitem"
-NMLITE_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="plugins reload plugin-checkitem $JAR"
+JAR=../plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar
+OECM_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="plugins install $JAR"
+OECM_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="plugins unload plugin-checkitem"
+OECM_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="plugins reload plugin-checkitem $JAR"
 #    重载不给 jar ⇒ 重读原路径：plugins reload plugin-checkitem
 
 # 4) 看生效配置（含"待设备侧确认"的会话项；凭据永不打印）
-NMLITE_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="config show"
+OECM_PLUGINS_DIR=$PWD/.run/plugins ./gradlew --offline :app:run --args="config show"
 
 # 5) demo：§1 插件热插拔证据（不需要设备/引擎）+ §2 无设备链路
 #    5a) 先把插件 jar 放进插件目录（装配时自动装载）——这是 P2 的演示主路径
-mkdir -p .run/plugins && cp ../checkitem/plugin-checkitem/build/libs/nmlite-plugin-checkitem-*.jar .run/plugins/
-NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=$PWD/.run/audit.jsonl \
+mkdir -p .run/plugins && cp ../checkitem/plugin-checkitem/build/libs/oecm-plugin-checkitem-*.jar .run/plugins/
+OECM_PLUGINS_DIR=$PWD/.run/plugins OECM_AUDIT_PATH=$PWD/.run/audit.jsonl \
   ./gradlew --offline :app:run --args="plugins list"     # 期望：STARTED + 能力 check-item.input-power@1.0.0
 
 #    5b) 或者不拷文件，用配置指一个 jar 路径让 demo 装载
-NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=$PWD/.run/audit.jsonl \
-  NMLITE_DEMO_PLUGIN_JAR=$PWD/../checkitem/plugin-checkitem/build/libs/nmlite-plugin-checkitem-0.1.0-P1.jar \
+OECM_PLUGINS_DIR=$PWD/.run/plugins OECM_AUDIT_PATH=$PWD/.run/audit.jsonl \
+  OECM_DEMO_PLUGIN_JAR=$PWD/../checkitem/plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar \
   ./gradlew --offline :app:run --args="demo"
 
 # 6) 测试
@@ -77,7 +78,7 @@ NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=$PWD/.run/audit.jsonl \
 
 | 目标 | 做法 |
 |---|---|
-| 让**运行中的服务**生效 | 把 jar 放进 `nmlite.plugins.dir`（服务的目录监听会装载它）。这也是 Windows 上换版本唯一可行的做法：**新的用一个新文件名放进去**，不必覆盖那个被占用的旧文件；卸载同理——等"加载副本"改造落地后原文件可删，删了即卸载 |
+| 让**运行中的服务**生效 | 把 jar 放进 `oecm.plugins.dir`（服务的目录监听会装载它）。这也是 Windows 上换版本唯一可行的做法：**新的用一个新文件名放进去**，不必覆盖那个被占用的旧文件；卸载同理——等"加载副本"改造落地后原文件可删，删了即卸载 |
 | **本进程内**生效（控制台 / CI 诊断 / 未来接进程内命令通道） | 直接敲这三条命令 |
 
 已上报 lead：要让命令对运行中的服务生效，需要一个设计决策（进程内命令通道，
@@ -96,23 +97,23 @@ NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=$PWD/.run/audit.jsonl \
 
 ## 配置
 
-形态：`.properties` 扁平键值 + `NMLITE_*` 环境变量覆盖（环境变量优先）。
-默认读工作目录下的 `app.properties`（存在才读），或用 `--config=<文件>` / `NMLITE_CONFIG` 指定。
+形态：`.properties` 扁平键值 + `OECM_*` 环境变量覆盖（环境变量优先）。
+默认读工作目录下的 `app.properties`（存在才读），或用 `--config=<文件>` / `OECM_CONFIG` 指定。
 
 | 键 | 环境变量 | 默认 | 说明 |
 |---|---|---|---|
-| `nmlite.plugins.dir` | `NMLITE_PLUGINS_DIR` | `plugins` | 插件目录（会被监听，自动装/卸/重载） |
-| `nmlite.audit.path` | `NMLITE_AUDIT_PATH` | 内存 | 审计落盘路径；`memory`/`none` = 显式不落盘 |
-| `nmlite.scheduler.maxConcurrent` | `NMLITE_MAX_CONCURRENT` | 4 | **跨设备**并发上限（§9.6） |
-| `nmlite.scheduler.deviceCapacity` | `NMLITE_DEVICE_CAPACITY` | 1 | **每设备**容量（§6.4）。1 = 严格串行 |
-| `nmlite.device.hostKey.knownHosts` | `NMLITE_HOSTKEY_KNOWN_HOSTS` | **必配** | 真机路径的对端主机密钥信任锚（t12，fail-closed）。与 OpenSSH 一致，推荐 |
-| `nmlite.device.hostKey.fingerprints` | `NMLITE_HOSTKEY_FINGERPRINTS` | — | 改用指纹白名单（`SHA256:…`，逗号分隔）。与上一个互斥 |
-| `nmlite.device.hostKey.tofu` | `NMLITE_HOSTKEY_TOFU` | — | 首次信任并**落盘**（适合首次纳管）。与上面两个互斥 |
-| `admission.segments` | `NMLITE_ADMISSION_SEGMENTS` | 空 | 允许纳管的 IP 段（CSV，如 `10.1.0.0/16`） |
+| `oecm.plugins.dir` | `OECM_PLUGINS_DIR` | `plugins` | 插件目录（会被监听，自动装/卸/重载） |
+| `oecm.audit.path` | `OECM_AUDIT_PATH` | 内存 | 审计落盘路径；`memory`/`none` = 显式不落盘 |
+| `oecm.scheduler.maxConcurrent` | `OECM_MAX_CONCURRENT` | 4 | **跨设备**并发上限（§9.6） |
+| `oecm.scheduler.deviceCapacity` | `OECM_DEVICE_CAPACITY` | 1 | **每设备**容量（§6.4）。1 = 严格串行 |
+| `oecm.device.hostKey.knownHosts` | `OECM_HOSTKEY_KNOWN_HOSTS` | **必配** | 真机路径的对端主机密钥信任锚（t12，fail-closed）。与 OpenSSH 一致，推荐 |
+| `oecm.device.hostKey.fingerprints` | `OECM_HOSTKEY_FINGERPRINTS` | — | 改用指纹白名单（`SHA256:…`，逗号分隔）。与上一个互斥 |
+| `oecm.device.hostKey.tofu` | `OECM_HOSTKEY_TOFU` | — | 首次信任并**落盘**（适合首次纳管）。与上面两个互斥 |
+| `admission.segments` | `OECM_ADMISSION_SEGMENTS` | 空 | 允许纳管的 IP 段（CSV，如 `10.1.0.0/16`） |
 | `admission.vendors.<厂商>.models` | — | 空 | 该厂商允许的型号（CSV） |
 | `session.*` | — | session 模块默认 | 交给 `SessionConfigLoader` 解析（如 `session.idleTimeout=30m`） |
 | `plugin.<插件 id>.<键>` | — | 空 | 插件配置（命名空间由 loader 的读侧隔离） |
-| `nmlite.demo.port` / `nmlite.demo.username` / `nmlite.demo.samplesDir` | `NMLITE_DEMO_*` | 0 / mockuser / 内置样本 | 仅 demo 用 |
+| `oecm.demo.port` / `oecm.demo.username` / `oecm.demo.samplesDir` | `OECM_DEMO_*` | 0 / mockuser / 内置样本 | 仅 demo 用 |
 
 ⚠️ **对端身份校验（t12）**：真机路径**必须**配上面三个信任锚之一，否则 app **拒绝建连**并说明原因
 （不会悄悄退回"不校验"）。§9.2 的最小权限账号与 §9.7 的纳管白名单都拦不住中间人——把口令交给谁，只能靠这项校验回答。
@@ -127,7 +128,7 @@ NMLITE_PLUGINS_DIR=$PWD/.run/plugins NMLITE_AUDIT_PATH=$PWD/.run/audit.jsonl \
 
 ⚠️ **凭据不进配置文件、不进命令行**（§9.2）。任何看起来像凭据的键（`password`/`secret`/`token`/
 `credential`/`private-key`…）都会让**启动失败**并指路正确做法。设备口令经
-`NMLITE_DEVICE_<HOST>_USERNAME` / `_PASSWORD` 注入（HOST 中的 `. : -` 换成 `_` 并大写，
+`OECM_DEVICE_<HOST>_USERNAME` / `_PASSWORD` 注入（HOST 中的 `. : -` 换成 `_` 并大写，
 见 `CredentialStore.fromEnvironment`；该命名约定本身是 host 模块的**待确认项**）。
 
 ## 手工验收：`check run <设备> --mock`（八个已实现项跑全）
@@ -140,8 +141,8 @@ cp ../plugin-checkitem/build/libs/*.jar ../plugin-checkitem/build/plugin-jars/*.
 
 # 2) app.properties（示例；判据用 app 自带的 checks-sample.yaml）
 cat > $RUN/app.properties <<EOF
-nmlite.plugins.dir=$RUN/plugins
-nmlite.checks.config=$PWD/app/src/main/resources/checks-sample.yaml
+oecm.plugins.dir=$RUN/plugins
+oecm.checks.config=$PWD/app/src/main/resources/checks-sample.yaml
 admission.segments=127.0.0.0/8
 admission.vendors.Huawei.models=TKP1OM256
 devices.PORT1.host=127.0.0.1
@@ -152,13 +153,13 @@ devices.PORT1.hostKey.tofu=$RUN/known-hosts
 EOF
 
 # 3) 凭据只从环境变量注入（§9.2；`credential.env=PORT1` ⇒ 键名用 PORT1）
-NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
+OECM_DEVICE_PORT1_USERNAME=mockuser OECM_DEVICE_PORT1_PASSWORD=mockpass \
   ./gradlew --offline :app:run --args="--config=$RUN/app.properties check run PORT1 --mock"
 ```
 
 ⚠️ **环境变量键名由 `credential.env=<X>` 决定**（不是由 `devices.PORT1.host` 决定）：
-键名 = `NMLITE_DEVICE_` + `<X>` 大写且 `. : -` 换 `_`。上面写 `credential.env=PORT1`
-就要用 `NMLITE_DEVICE_PORT1_*`；写 `credential.env=127.0.0.1` 才用 `NMLITE_DEVICE_127_0_0_1_*`。
+键名 = `OECM_DEVICE_` + `<X>` 大写且 `. : -` 换 `_`。上面写 `credential.env=PORT1`
+就要用 `OECM_DEVICE_PORT1_*`；写 `credential.env=127.0.0.1` 才用 `OECM_DEVICE_127_0_0_1_*`。
 ⚠️ 不要用 `credential.storeKey=<k>`：那条路走**进程内凭据库**（测试用它），命令行里库是空的
 ——会以退出码 5（`CREDENTIAL_UNAVAILABLE`）被拒接入。
 
@@ -182,6 +183,18 @@ NMLITE_DEVICE_PORT1_USERNAME=mockuser NMLITE_DEVICE_PORT1_PASSWORD=mockpass \
 
 这一段**只呈现不解释**（语义在各检查项 README 与 §2 原文里，复述一遍必然分叉），
 也**不重复实现配置校验**（那是插件的事，§14.4）。未跑的项不列：它们永远不会读配置。
+
+### 报告文本是**纯文本**（含 CLI 与 `GET /api/inspection-report`）
+
+`check run` 的终端输出与只读 HTTP 面的响应体里，那些说明文字（`detail` / 处置口径 /
+notRun 的 `meaning`·`owner`）都是**纯文本**，不含 markdown 记号。契约在 engine 的
+`DisplayText`（含"要强调怎么办"：靠**状态**与**字段**，不靠 `**`）。
+
+守卫：`DisplayTextContractTest` 按**用户实际拿到的产物**断言——`check run`（进程内 mock）、
+`check run`（独立假设备的 `real-field` 场景，284 个光口）、以及
+`/api/inspection-report` 的**整个响应体**；引擎与插件侧各有自己的单元守卫。
+⚠️ 本仓**别的模块**也把记号写进过运维可见的文本（已上报，不在本笔写范围内）——
+故守卫只覆盖 engine / plugin-checkitem / app 三个产出方。
 
 ### 插件声明接进 `check run`：配置键 + 判据 kind（一条通路，两个声明）
 
@@ -229,11 +242,13 @@ ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = declaredKeys, declar
 的正确语义是**布纤登记成员**；以 links 判会让极性选择的爆炸半径失真 126 倍。
 观测值里同时给出"布纤登记 × 交叉"两个独立事实（如 `PATCHED_NOT_CROSSED` = 已布纤但无交叉）。
 ⚠️ 检查项 11 的口径（曾作为 **DOC-EXCHANGE R15** 上报）**已裁决**：
-§2-11 只说"在任一 link 的 src 或 dst 中即视为已使用"，未说"不在任何 link 中"判什么；
-裁决结果是维护侧建议、用户确认的口径 —— **缺省仅报告 USED / UNUSED 的观测值，不据此判故障**。
-故示例配置里**不写**任何附加键（`rule: { kind: present_in_any_link }`），
-每个口产出一条 `OBSERVED`（`actual = USED | UNUSED`）。要试"在册光口都应被交叉使用"的
-严格口径，加一行 `when_unused: fail` 即可（未使用 ⇒ FAIL）；旧的 `skip` 取值已删除。
+§2-11 只说"在任一 link 的 src 或 dst 中即视为已使用"，未说"不在任何 link 中"判什么。
+用户裁决 = **只检查已在用的口**（在 `topologies` **或** `links` 中）；真·空口逐条
+**`SKIPPED_UNUSED`**（范围跳过；**可见**：计数行会显示有多少口没被检查）。
+★ 它与 `SKIPPED_ROLE`（按**角色**跳过）分开，是为了让运维的**筛选**有意义（t52）。在范围内的口**缺省仅报告观测值**（不据此判故障）。
+故示例配置里**不写** `when_unused`（缺省 `skip`）；另有 `observe`（空口也报观测，旧缺省）与
+`fail`（空口 ⇒ FAIL，严格口径）两个显式取值——**三个取值都保留**：删键会让既有配置在启动期被拒。
+★ 交叉**就是使用**：`UNPATCHED_BUT_CROSSED`（无登记、却有交叉）**在范围内**，不许被"没登记就跳过"误伤。
 
 ### 本轮变异验证（改坏 → 完整 `:app:test` 必须变红 → `git checkout` 还原）
 
@@ -243,7 +258,7 @@ ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = declaredKeys, declar
 | M2 | #6 的 kind 抄成 #4 的 `equals_when_idle` | 2 条 ★方向防线 |
 | M3 | #6 打开 `cross_aware` | 2 条 ★方向防线 |
 | M4 | #5 给 `greater_than_zero` 加 `value_dbm` | 3 条 |
-| M5 | #11 缺 `when_unused` | 2 条 ★极性必填 |
+| M5 | #11 缺 `when_unused` | 2 条 ★（当时该键必填；现已降级为可选，缺省 `skip`） |
 | M6 | #11 极性由 `skip` 改成 `fail` | 1 条（报告里 `when_unused` 可见） |
 | M7 | 判据来源不打印 `metric` | 1 条（#4/#6"同一个叶"的对照消失） |
 | M8 | 样本删掉 255/256 | 1 条（#11 变成"没有任何口在使用"） |
@@ -252,7 +267,8 @@ ChecksConfigYaml.parseFile(checksPath, declaredPluginKeys = declaredKeys, declar
 
 ⚠️ 上表是**当时那一轮**的记录：那时检查项 11 的口径还是"`when_unused` 必填
 （缺了就拒绝运行）"。该口径已被裁决取代（见上文"观测值在报告里怎么读"与 DOC-EXCHANGE R15）：
-**缺省仅报告观测值**，`when_unused` 降级为可选的严格模式。保留这张表是因为
+**缺省仅报告观测值**，`when_unused` 降级为可选；再往后（t44）用户裁决了**范围**：
+**只检查已在用的口**（缺省 `when_unused: skip`）。保留这张表是因为
 "旧口径下这些变异确实被抓住了"这件事仍是证据；但不要照着它去写配置。
 
 结论：10 个变异全部被捕获，没有一个逃逸。驱动器是临时脚本（跑完即删），
@@ -281,11 +297,11 @@ host 层早已修好、host 的测试全绿，而命令的输出全错）。
 也是"兜底集何时可以删"的判据（`passedThroughByFallback` 为空即可删）。
 
 键分三类（宿主解释的 / 插件声明的 / 未知的），与 §14.4 的校验口径见
-`host/src/main/kotlin/com/nmlite/host/config/ChecksConfigYaml.kt` 的文件头。
+`host/src/main/kotlin/com/oecm/host/config/ChecksConfigYaml.kt` 的文件头。
 
 ## 插件怎么放
 
-把带 `META-INF/services/com.nmlite.plugin.Plugin` 的插件 jar 放进 `nmlite.plugins.dir`，
+把带 `META-INF/services/com.oecm.plugin.Plugin` 的插件 jar 放进 `oecm.plugins.dir`，
 启动时自动装载，运行中放入会被目录监听自动装载（`plugin-checkitem` 子项目产出的 jar 即是）。
 
 `plugins list` 的每一行是 `STATE  ID  REASON`：
@@ -296,7 +312,7 @@ host 层早已修好、host 的测试全绿，而命令的输出全错）。
 ### §1 插件热插拔证据（P2 的演示目标；不需要设备、不需要引擎）
 
 ```
-插件 jar（plugins/ 目录，或 nmlite.demo.pluginJar 指定）
+插件 jar（plugins/ 目录，或 oecm.demo.pluginJar 指定）
    ↓ PluginLoader.install → reconcile（加载 → 依赖校验 → onLoad → onStart）
 状态走到 STARTED  +  能力注册表出现 check-item.input-power@1.0.0  +  审计落 check-item.start
    ↓ 关闭时：onStop → onStop 审计 check-item.stop → 回收受管资源（必须归零）
@@ -334,3 +350,33 @@ DeviceSnapshot（§13.2 / §15）→ 可读报告（组件/光口/交叉/告警/
 4. **接缝缺口写在代码注释里**（`Adapters.kt`）：三条（`NetconfSession` 无实现、
    `SessionProvider` 不带 pluginId、`WriteSubject.Plugin.jobId` 可空 vs `Subject.Plugin` 必填）；
    补上之后这些适配器应当退化成一行转发。
+
+## `serve --check=<设备id>`：常驻进程怎么拿到报告
+
+`t32` 的只读 HTTP 面（`GET /api/inspection-report`）读的是**进程内内存**里的最近一次报告
+（`ReportHub`）。而 `check run` 打印完就退出、`serve` 从不跑巡检 —— 于是**运维面板永远是
+`NO_REPORT`**（`t33` 定位的缺口；它当时是用"把 stdout 用管道停住"的验收夹具才留住那份报告的，
+那不是运维手段）。
+
+修法是最小的一个：给常驻那条命令加一个可选的启动时跑一次。
+
+```
+oecm serve [--check=<设备id>] [--mock] [--wait-millis=N]
+```
+
+- 给了 `--check` ⇒ 启动后先跑一次该设备的巡检，报告进 `ReportHub`，**再进入常驻**；
+- 不给 ⇒ 行为与从前**完全一致**（不跑巡检、不碰设备）；
+- **没能产出报告**（档案缺 / 准入被拒 / 配置错 / 取不到快照）⇒ 退出码**沿用 `check run` 的既有约定**
+  （2 / 5 / 7），并明确说"不会带着空面板常驻"；
+- ⚠️ **报告有 FAIL ⇒ 不退出**：FAIL 是**业务结论**（面板照样显示），而"服务该不该跑"是另一件事。
+  `check run` 那边 6 是**终态**；同一条退出码在常驻命令里语义不同是刻意的 ——
+  把业务结论当启动失败，等于设备一有问题服务就挂，而那正是最需要看面板的时候。
+
+### 留待后续（**别把 `serve --check` 当成调度**）
+
+- **周期巡检**（§15 的 `interval` + 既有 `JobScheduler`）**尚未实现**：
+  `--check` 只跑**一次**，常驻期间报告**不会自动刷新**。需要周期巡检时重启进程。
+  真要做调度，要单独设计（间隔来源、与 `interval` 的关系、失败重试、与设备队列容量的配合）。
+- **HTTP 触发巡检**：**刻意不做**。`t32` 保证过"任何请求下会话工厂调用数恒为 0"——
+  那是"HTTP 面**不替你触发设备访问**"的保证（否则任何持令牌者都能让设备被巡检）。
+  要放开它必须先有审批链（用户已裁定"Agent 可写但每次单次审批"）。

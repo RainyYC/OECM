@@ -1,0 +1,30 @@
+=== CPU 全占满，nproc=12 ===
+ 11:55:39 up 4 days,  1:21,  1 user,  load average: 2.79, 2.69, 3.07
+第 1 轮: exit=1  9 tests completed, 2 failed BUILD FAILED in 2m 30s 
+  ★ 复现！失败详情：
+    NetconfSshTransportTest > 建连失败可以重试——建连没有副作用() FAILED
+        com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（3000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><edit-config><target><candidate/></target><config><l...）
+            com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（3000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><edit-config><target><candidate/></target><config><l...）
+    NetconfSshTransportTest > 同名传输实例上的并发 RPC 被串行化——不交错() FAILED
+        com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（3000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><get/></rpc>...）
+            com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（3000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><get/></rpc>...）
+    > Task :southbound:test FAILED
+    BUILD FAILED in 2m 30s
+第 2 轮: exit=0  BUILD SUCCESSFUL in 2m 3s 
+第 3 轮: exit=1  9 tests completed, 1 failed BUILD FAILED in 1m 58s 
+  ★ 复现！失败详情：
+    NetconfSshTransportTest > 只读 RPC 遇到传输层故障会重连并重试一次() FAILED
+        com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（3000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><get/></rpc>...）
+            com.oecm.southbound.transport.netconf.NetconfTimeoutException: 等待 RPC 回复超时（3000ms，message-id=1，<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><get/></rpc>...）
+    > Task :southbound:test FAILED
+    BUILD FAILED in 1m 58s
+第 4 轮: exit=0  BUILD SUCCESSFUL in 1m 53s 
+第 5 轮: exit=0  BUILD SUCCESSFUL in 1m 57s 
+第 6 轮: exit=1  BUILD FAILED in 1m 47s 
+  ★ 复现！失败详情：
+    > Task :southbound:test FAILED
+    Gradle Test Executor 6 FAILED
+    > Test process encountered an unexpected problem.
+    BUILD FAILED in 1m 47s
+=== 负载已清理 ===
+ 12:07:51 up 4 days,  1:33,  1 user,  load average: 18.58, 17.73, 12.03

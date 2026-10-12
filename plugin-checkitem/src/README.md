@@ -7,9 +7,9 @@ TKP1OMC 光口使用（数据源是 `links`）。
 构建产物是**每项一个 jar**（可投放进 `plugins/` 目录、由 plugin-loader 在运行时装载）——
 它是"插件化架构是否真的成立"的验收载体，也是"12 项检查引擎"的主体。
 
-- SPI 声明：`src/main/resources/META-INF/services/com.nmlite.plugin.Plugin`
-- 插件清单：`src/main/resources/META-INF/nmlite-plugin.properties`（加载器**不解类**即可读）
-- 产物：`plugin-checkitem/build/libs/nmlite-plugin-checkitem-<version>.jar`
+- SPI 声明：`src/main/resources/META-INF/services/com.oecm.plugin.Plugin`
+- 插件清单：`src/main/resources/META-INF/oecm-plugin.properties`（加载器**不解类**即可读）
+- 产物：`plugin-checkitem/build/libs/oecm-plugin-checkitem-<version>.jar`
 - 只依赖 `plugin-api`（§6.2；`southbound-model` 的类型经 plugin-api 的 `api` 依赖传递而来）
 - 不申请任何受管资源、不发任何 NETCONF 请求（§15 红线 1）
 
@@ -21,14 +21,14 @@ TKP1OMC 光口使用（数据源是 `links`）。
 
 | jar | 插件 id | 能力 | §2 检查项 |
 |---|---|---|---|
-| `nmlite-plugin-checkitem-<v>.jar` | `plugin-checkitem` | `check-item.input-power` | 3 |
-| `nmlite-plugin-checkitem-board-config-<v>.jar` | `plugin-checkitem-board-config` | `check-item.board-config` | 1 |
-| `nmlite-plugin-checkitem-board-status-<v>.jar` | `plugin-checkitem-board-status` | `check-item.board-status` | 2 |
-| `nmlite-plugin-checkitem-port-fault-led-<v>.jar` | `plugin-checkitem-port-fault-led` | `check-item.port-fault-led` | 10 |
-| `nmlite-plugin-checkitem-output-power-<v>.jar` | `plugin-checkitem-output-power` | `check-item.output-power` | 4 |
-| `nmlite-plugin-checkitem-source-output-power-<v>.jar` | `plugin-checkitem-source-output-power` | `check-item.source-output-power` | 6 |
-| `nmlite-plugin-checkitem-laser-bias-current-<v>.jar` | `plugin-checkitem-laser-bias-current` | `check-item.laser-bias-current` | 5 |
-| `nmlite-plugin-checkitem-port-usage-<v>.jar` | `plugin-checkitem-port-usage` | `check-item.port-usage` | 11 |
+| `oecm-plugin-checkitem-<v>.jar` | `plugin-checkitem` | `check-item.input-power` | 3 |
+| `oecm-plugin-checkitem-board-config-<v>.jar` | `plugin-checkitem-board-config` | `check-item.board-config` | 1 |
+| `oecm-plugin-checkitem-board-status-<v>.jar` | `plugin-checkitem-board-status` | `check-item.board-status` | 2 |
+| `oecm-plugin-checkitem-port-fault-led-<v>.jar` | `plugin-checkitem-port-fault-led` | `check-item.port-fault-led` | 10 |
+| `oecm-plugin-checkitem-output-power-<v>.jar` | `plugin-checkitem-output-power` | `check-item.output-power` | 4 |
+| `oecm-plugin-checkitem-source-output-power-<v>.jar` | `plugin-checkitem-source-output-power` | `check-item.source-output-power` | 6 |
+| `oecm-plugin-checkitem-laser-bias-current-<v>.jar` | `plugin-checkitem-laser-bias-current` | `check-item.laser-bias-current` | 5 |
+| `oecm-plugin-checkitem-port-usage-<v>.jar` | `plugin-checkitem-port-usage` | `check-item.port-usage` | 11 |
 
 - 主 jar 落在 `build/libs/`（app 侧集成测试按名字找它，**保持不变**）；
 - 另外七个落在 `build/plugin-jars/`（刻意不与主 jar 混放：混放会让"取 build/libs 里第一个 jar"
@@ -64,7 +64,7 @@ check-item.source-output-power  1.0.0    plugin-checkitem-source-output-power
 2. 能力注册表里出现 `check-item.input-power@1.0.0`（`provides` 声明的能力）；
 3. 插件 `onStart` 落一条审计（action = `check-item.start`，detail 含 checkId 与生效间隔）。
 
-⚠️ 若"装了但没反应"，先查 `META-INF/services/com.nmlite.plugin.Plugin` 里的类名是否
+⚠️ 若"装了但没反应"，先查 `META-INF/services/com.oecm.plugin.Plugin` 里的类名是否
 与实现类逐字一致 —— 这是唯一一个写错后**没有任何报错**的接线点
 （`PluginWiringTest` 用 `ServiceLoader` 直接钉住了它）。
 
@@ -78,7 +78,7 @@ KOTLIN_STDLIB=$(find <GRADLE_USER_HOME> -name 'kotlin-stdlib-2.1.0.jar' | head -
 # 探针源码见本仓提交信息/测试记录；核心三行：
 #   URLClassLoader cl = new URLClassLoader(new URL[]{jar, pluginApi, southboundModel, kotlinStdlib},
 #                                          ClassLoader.getPlatformClassLoader());
-#   Class<?> spi = cl.loadClass("com.nmlite.plugin.Plugin");
+#   Class<?> spi = cl.loadClass("com.oecm.plugin.Plugin");
 #   ServiceLoader.load(spi, cl) ...
 ```
 
@@ -86,7 +86,7 @@ KOTLIN_STDLIB=$(find <GRADLE_USER_HOME> -name 'kotlin-stdlib-2.1.0.jar' | head -
 
 ```
 插件类由谁加载  : java.net.URLClassLoader@...
-ServiceLoader 发现: com.nmlite.checkitem.InputPowerCheckItem
+ServiceLoader 发现: com.oecm.checkitem.InputPowerCheckItem
   id         = plugin-checkitem
   spiVersion = 1.0.0
   provides   = [check-item.input-power@1.0.0]
@@ -107,7 +107,7 @@ ServiceLoader 发现: com.nmlite.checkitem.InputPowerCheckItem
 | `where.port_role` | 本项覆盖的角色（§15 闭集）。缺省 = 不限定 |
 | `role_overrides[]` | `{port_role: [...], rule: {...}}`，角色级阈值替换 |
 | `cross_aware` | 是否启用交叉感知三分类（§2 / §13.3）。⚠️ **只有 #4 用它**：它是"空闲 = 不在交叉里"那条推导的配套开关，而该推导已被真机证据证伪（现场 `links`=0 而 `topologies`=126），#3 的 profile 会**拒绝**它 |
-| `rule.when_unused` | **#11 专用**、可选：不写 = 缺省仅报告观测值；写 `fail` = 严格模式（"在册光口都应已布纤"）。旧值 `skip` 已删除（写了会被拒） |
+| `rule.when_unused` | **#11 专用**：真·空口的处置。不写 = **缺省 `skip`**（只检查已在用的口）；`observe` = 空口也报观测值（旧缺省）；`fail` = 严格模式（在册光口都应已布纤）。⚠️ 三个取值都合法，**删键是破坏性变更**故保留 |
 | `defaults.power_no_light_dbm` | `rule.value_dbm` 缺省时的阈值来源 |
 | `defaults.missing_data_policy` | `report` / `pass` / `fail`（缺省 `report`） |
 
@@ -153,6 +153,28 @@ checks:
   （诊断上也说得通，但 §2 明确要求它们落 `SKIPPED_ROLE`）。
 - `where` 里出现 `board_model` / `component_type` 等本项不认识的筛选键 → 拒绝：
   静默忽略筛选键会让检查范围超出运维的意图，而报告里看不出来。
+
+## 展示文本是**纯文本**（detail / expected / actual 不得含 markdown 记号）
+
+八个检查项写的 `detail` 就是运维在 CLI、面板与第三方 JSON 里读到的那句话。
+契约（engine 的 `DisplayText` 文件头写了完整理由）：**它是纯文本，不得含 `**` / 反引号 /
+`[文字](链接)` 这类 markdown 记号**。
+
+为什么不定成"detail 是 markdown"：同一份文本有三个消费端（CLI / JSON / GUI），
+要求每一个都自带渲染器是**把成本推给三个地方**；而终端里记号不是强调、是噪音
+（本项目实际出现过面字面的 `**`）。
+
+**要强调怎么办 —— 靠结构，不靠记号**：
+   · 结论强度 ⇒ **状态**（PASS / FAIL / OBSERVED / SKIPPED_* / DATA_MISSING）；
+   · "该谁处理" ⇒ `notRun.reason.owner` 字段；
+   · "缺什么数据" ⇒ `expected` / `actual` 字段；
+   · 段首 `⚠️` 与中文引号「」是纯字符，可以继续用。
+
+**守卫**：`PlainText.assertPlain(...)` 挂在每个用例的公共出口上（`runItem` / `Fx.runCheck` /
+`runPortUsage` 的收尾）⇒ 200+ 个既有用例同时守着这条契约；另有
+`DisplayTextContractTest` 专门扫**配置校验消息**（它们不走"结果"那条路，但同样打在终端上）。
+守卫**刻意不误报**领域记号：`SKIPPED_*` / `PORT-*` / `#8` / 列表项 `- ` / 标识符里的 `_`
+都不是记号（误报会让人去改不是记号的东西）。
 
 ## 插件声明（`configKeys` / `ruleKinds`）—— 核心不得硬编码只属于插件域的名字表
 
@@ -204,7 +226,7 @@ checks:
 | 5 | TKP1OMC 激光器开关 | `components[].laserBiasCurrentMa`（= **`transceiver`**/state/laser-bias-current，与 `optical-port` **兄弟**） | `rule.kind: greater_than_zero`（**mA，不归一化**；§14.1 无取值字段） | `where.port_role` + `role_rules` |
 | 6 | TKP1OMC **输出**光功率 | `opticalPorts[].outputPower`（同上，**仅 ST1-4**） | `rule.kind: not_equals` + `rule.value_dbm`（**与 #4 方向相反**） | `where.port_role` + `role_rules` |
 | 10 | 哨兵/MON 灭灯 | `components[].properties`（`properties/property[name]/state/value`） | `rule.kind: all_false` + **`properties[]`**（精确 YANG property 名，§2：`rx-port-fault`/`tx-port-fault`） | `where.port_role` + `role_rules` |
-| 11 | TKP1OMC 光口使用 | **`topologies[].oxcPort`（布纤登记）** —— 不再是 `links`；`links` 只作观测维度 | `rule.kind: present_in_topologies`；可选 `rule.when_unused: fail`（严格模式）。**缺省 = 仅报告观测值**（R15 裁决） | 缺省**全部** `PORT-*`（§14.2：284）∪ 布纤登记中的口；可选 `where.port_role` + `role_rules` |
+| 11 | TKP1OMC 光口使用 | **`topologies[].oxcPort`（布纤登记）** —— 不再是 `links`；`links` 只作观测维度（并参与**范围**判定） | `rule.kind: present_in_topologies`；`rule.when_unused`（`skip` 缺省 / `observe` / `fail`）。**缺省 = 只检查已在用的口**（R15 裁决） | **候选集**=全部 `PORT-*`（§14.2：284）∪ 布纤登记中的口；**被检查的**=在 `topologies` **或** `links` 中的口；可选 `where.port_role` + `role_rules` |
 
 八个检查项共享的键：`defaults.missing_data_policy`（缺省 `report`）、
 `role_rules` / `not_applicable_ports`（端口类）、`where.*`、`rule.kind`。
@@ -221,7 +243,7 @@ checks:
 | `[待验] §11.2-B2` | 检查项 2 的 kind/取值/每条结果 detail | 设备侧 `oper-status` 全集未知，仅见 `ACTIVE`：判 `== ACTIVE` 还是 `∈ 白名单` 未裁决 | 由配置选择形态（两种都实现）；真机事实到手后把选定的形态回填进 §14.1/§14.3，并删除本标注 |
 | 契约缺口（无编号） | 检查项 1 的 `require_config_name` | §2 的「+config/name 存在」子判据在 §13.2 的 `Component` 上**没有可读字段**，missingPaths 也没有该路径 → 本项只实现 `description == 板型码` | 模型侧补 `configName` 字段或缺失路径常量后，再实现该子判据 |
 | `[待验]`（模型侧） | 检查项 2 的白名单取值校验 | 配置里写模型 `OperStatus` 未收录的取值会被拒绝；真机若确有该合法值，需先补进 §13.2 的模型 | 补模型枚举 → 配置即可写 |
-| **`[待验] §2-11 极性`** | 检查项 11 的文件头、校验消息、每条结果 detail | §2 只说"在任一 link 的 src/dst 中即视为已使用"，**未定义"未使用"该判什么** | 已裁决（DOC-EXCHANGE R15）：**缺省仅报告观测值**（`OBSERVED`），不判故障；`rule.when_unused: fail` 保留为可选严格模式（旧值 `skip` 已删除） |
+| **`[待验] §2-11 极性`** | 检查项 11 的文件头、校验消息、每条结果 detail | §2 只说"在任一 link 的 src/dst 中即视为已使用"，**未定义"未使用"该判什么** | 已裁决（DOC-EXCHANGE R15）：**只检查已在用的口**（在 `topologies` **或** `links` 中）；真·空口逐条 **`SKIPPED_UNUSED`（范围跳过）**（缺省 `skip`），`observe`/`fail` 为旧口径可选值 |
 | **`[待验] topologies 的"容器缺席"`**（转内网确认） | 检查项 3 的空表提示、检查项 11 的空表观测 | 「RPC 成功但响应里没有 `topologies` 容器」按 §4.5 为 `links` 确立的语义算"设备没有该数据"（**不是**取不到）。**设备是否真的存在"有布纤登记、但响应里没有该容器"的形态？** | 若存在，则"容器缺席 = 无登记"对 topologies **不成立**，需回改**取数层**（本插件已把两种读法写进结论，见下）；若不存在，把结论写进文档并删除本标注 |
 | **`[待验] links 的引用完整性`**（只报告） | 检查项 11 的观测维度 | `links` 引用的端口**不在** `components` 里是否算异常——**未实现判定**（样本自身即为反例） | 先要文档结论；现有观测口径（`UNPATCHED_BUT_CROSSED` / `PATCHED_NOT_IN_COMPONENTS`）可无风险上线 |
 | `[待验] §13.2 单位` | 检查项 5 的文件头、结果 detail | `laser-bias-current` 的单位（**mA**）在 §13.2 标注为"属【待验】：真机仅见 5.3/2.7/7.3/8.1 量级" | `> 0` 判据不受影响；真机核对后若单位不同，改报告量纲即可 |
@@ -318,7 +340,13 @@ MONT/MONR 与业务口落 `SKIPPED_ROLE`。**不做交叉感知**：ST1-4 是光
 （现场 `links`=0 而 `topologies`=126：126 个"已布纤未开通"的口会被判成"未使用"）。
 旧 kind `present_in_any_link` 在本项被**明确拒绝**（它判的是 links，名字与实现必须一致）。
 
-**缺省口径 = 仅报告观测值**（`CheckStatus.OBSERVED`，DOC-EXCHANGE R15 裁决），**不判故障**。
+★ **范围（用户裁决 R15）：只检查"已在用的口"** —— `在 topologies 里（有布纤登记）` **或**
+`在 links 里（有交叉）` ⇒ 检查；两者都没有 ⇒ **跳过**（真·空口，逐条 `SKIPPED_ROLE`，计数可见）。
+理由：用户现场"端口不太可能是插满的"，"所有光口都应当被使用"这条前提不成立，判 FAIL 只会刷噪声。
+⚠️ **交叉就是使用**：`UNPATCHED_BUT_CROSSED`（无登记、却有交叉）因此**在范围内**——
+一刀切成"没登记就跳过"，会把**最像真故障**的那条信号一起跳掉。
+
+**在范围内（在用）的口缺省 = 仅报告观测值**（`CheckStatus.OBSERVED`，R15 裁决），**不判故障**。
 观测值同时给出**两个独立事实**的组合（它们互相推不出来）：
 
 | `actual` | 含义 |
@@ -329,18 +357,28 @@ MONT/MONR 与业务口落 `SKIPPED_ROLE`。**不做交叉感知**：ST1-4 是光
 | `UNPATCHED` | 未布纤、无交叉 |
 | `PATCHED_NOT_IN_COMPONENTS` | 拓扑登记了、本次 `components` 里没有（悬空登记，同样只记录） |
 
-五个取值**一律是观测值**：不是通过（`PASS`）、不是故障（`FAIL`）、也不是跳过
+前四个取值里**在范围内的**一律是观测值：不是通过（`PASS`）、不是故障（`FAIL`）、也不是跳过
 （`SKIPPED_*` 的语义是"没评估"，而本项评估了）。
+⚠️ `UNPATCHED`（无登记、无交叉）**不在范围内** ⇒ 缺省下逐条 **`SKIPPED_UNUSED`**（范围跳过；
+detail 写明"本项范围不覆盖它、不是不适用"）；`observe` 口径下它照旧报 `OBSERVED`。
+★ 为什么用 `SKIPPED_UNUSED` 而不是 `SKIPPED_ROLE`（t52）：状态码的用途是**聚合与筛选**——
+把空口（real-field 158 条）与真正因角色跳过的（8 条）混在一个取值里，按 `SKIPPED_ROLE`
+筛出来的结果就没有意义了。
 
-`rule.when_unused: fail` 是**可选严格模式**（语义 = "在册光口都应**已布纤**"）：不写该键就是
-缺省观测口径。`topologies` 为空表是"设备没有布纤登记"这个**正常态**：缺省下每个口观测为
-`UNPATCHED`（detail 写明"topologies 0 条"），严格模式下全部 `FAIL`（结论明确，且是配置选择的后果）。
+`rule.when_unused` 的三个取值（**都不删，既有配置文件行为不变**）：
+  · 不写 / `skip`（**缺省**）：真·空口**不检查**（逐条 `SKIPPED_UNUSED`）；
+  · `observe`（旧缺省）：空口也报观测值（`OBSERVED` + `UNPATCHED`）；
+  · `fail`（严格模式）：空口 ⇒ `FAIL`（语义 = "在册光口都应已布纤"）。
+`topologies` 为空表是"设备没有布纤登记"这个**正常态**：缺省下每个口都是真·空口 ⇒ 逐条跳过
+（detail 写明"topologies 0 条"），`observe` 下全部观测为 `UNPATCHED`，`fail` 下全部 `FAIL`。
 
 **候选集** = `PORT-*` 组件 ∪ `role_rules` 里的精确名单 ∪ **布纤登记中的口**：
 最后一项是刻意的——悬空登记（登记了但组件里没有）也必须有观测结论，
 否则"设备与台账不一致"会从报告里整条消失（§15 红线 3）。
 范围之外的口（监控/哨兵/光源/网管口）落 `SKIPPED_ROLE` 而不是 `DATA_MISSING`——
 范围判定先于"组件在不在快照里"。
+⚠️ 与本项新增的 `SKIPPED_UNUSED` 的分工：`SKIPPED_ROLE` = 按**角色**（`where.port_role` /
+`not_applicable_ports`）跳过；`SKIPPED_UNUSED` = 按**范围口径**跳过（真·空口，`when_unused: skip`）。
 
 ## 插件私有配置
 

@@ -42,7 +42,7 @@ dependencies {
 }
 
 application {
-    mainClass.set("com.nmlite.app.MainKt")
+    mainClass.set("com.oecm.app.MainKt")
 }
 
 // ============================================================================
@@ -82,12 +82,12 @@ tasks.withType<Test>().configureEach {
         ":plugin-checkitem:portUsagePluginJar",
     )
     val jar = rootProject.layout.projectDirectory
-        .file("plugin-checkitem/build/libs/nmlite-plugin-checkitem-0.1.0-P1.jar")
+        .file("plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar")
     val extraJarsDir = rootProject.layout.projectDirectory
         .dir("plugin-checkitem/build/plugin-jars")
     doFirst {
-        systemProperty("nmlite.checkitem.jar", jar.asFile.absolutePath)
-        systemProperty("nmlite.checkitem.pluginJarsDir", extraJarsDir.asFile.absolutePath)
+        systemProperty("oecm.checkitem.jar", jar.asFile.absolutePath)
+        systemProperty("oecm.checkitem.pluginJarsDir", extraJarsDir.asFile.absolutePath)
     }
 }
 

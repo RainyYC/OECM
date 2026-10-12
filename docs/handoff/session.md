@@ -55,10 +55,10 @@ git stash list          # 空
 
 | 状态 | 文件 | 行数 | 说明 |
 |---|---|---|---|
-| `M` | `session/src/main/kotlin/com/nmlite/session/ManagedResources.kt` | 277 | **修了一个真 bug**：`ManagedExecutorImpl` 原先不把自己登记进记账表，导致 `reclaimAll` 收不到它 → 插件卸载后线程池仍在跑（§6.3 说的正是"真正泄漏的是线程"）。现于 `init` 中自登记，登记失败（插件已回收）则立即自行 `shutdownNow` |
-| `M` | `session/src/test/kotlin/com/nmlite/session/SessionArbiterTest.kt` | 613 | 串行/变异用例**加热身调用**，理由见第 6 节"坑 1" |
-| `??` | `session/src/test/kotlin/com/nmlite/session/ManagedResourcesTest.kt` | 283 | 新增 11 例：归属隔离、回收真的让任务停跑、幂等、已回收插件不得再拿存活资源、坏资源不中断整批、租约回收不误关底层会话 |
-| `??` | `session/src/test/kotlin/com/nmlite/session/WriteChannelTest.kt` | 665 | 新增 21 例：空 `<confirmed/>` 形态、pending 禁 delete、超时回滚、失败回滚、审计 who 三要素、`ManagedSession` 拒写、写路径同样受串行约束 |
+| `M` | `session/src/main/kotlin/com/oecm/session/ManagedResources.kt` | 277 | **修了一个真 bug**：`ManagedExecutorImpl` 原先不把自己登记进记账表，导致 `reclaimAll` 收不到它 → 插件卸载后线程池仍在跑（§6.3 说的正是"真正泄漏的是线程"）。现于 `init` 中自登记，登记失败（插件已回收）则立即自行 `shutdownNow` |
+| `M` | `session/src/test/kotlin/com/oecm/session/SessionArbiterTest.kt` | 613 | 串行/变异用例**加热身调用**，理由见第 6 节"坑 1" |
+| `??` | `session/src/test/kotlin/com/oecm/session/ManagedResourcesTest.kt` | 283 | 新增 11 例：归属隔离、回收真的让任务停跑、幂等、已回收插件不得再拿存活资源、坏资源不中断整批、租约回收不误关底层会话 |
+| `??` | `session/src/test/kotlin/com/oecm/session/WriteChannelTest.kt` | 665 | 新增 21 例：空 `<confirmed/>` 形态、pending 禁 delete、超时回滚、失败回滚、审计 who 三要素、`ManagedSession` 拒写、写路径同样受串行约束 |
 
 **未提交的原因**：Lead 下令停止功能开发时，这批测试刚跑绿；`ManagedResources.kt` 的修复
 是被 `ManagedResourcesTest` 逼出来的（见第 6 节"坑 4"），属同一逻辑单元，尚未 `git commit`。

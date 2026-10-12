@@ -1,0 +1,295 @@
+name: bundle
+
+# ============================================================================
+# OECM 交付包（DSH 全量包）—— 在 GitHub 上出包
+#
+# 【为什么要在 CI 出包】
+#   出包需要联网拉 DSH 的 npm 依赖闭包（289 个 @deepseek-ai 包 + 第三方，约 500M）。
+#   内网 npm 未必通得过 ⇒ **由 CI 出包、把产物传进去**，现场只解包。
+#
+# 【为什么不用 --offline 构建】
+#   CI runner 的 Gradle 缓存是空的 ⇒ 必须联网拉 Maven 依赖。`--offline` 只适合
+#   "已经有缓存"的开发机。
+#
+# 【与仓库里脚本的关系】
+#   本 workflow **不重复实现打包逻辑**，只负责铺环境 + 调用：
+#     tools/dsh-bundle.sh   —— 装配 / 去 link / 打 tar / 校验和 / 锁版本（唯一出处）
+#     tools/dsh-deploy.sh   —— 现场解包（本 workflow 用它做一次自检）
+# ============================================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_version:
+        description: "交付包版本号（进文件名与 manifest）"
+        required: false
+        default: "0.1.0"
+      keep_office_wasm:
+        description: "保留 146M 的 libreoffice wasm（默认剔除；将来要用 Office 转换/预览才需要）"
+        type: boolean
+        required: false
+        default: false
+      dsh_version:
+        description: "DSH 版本（必须与仓库里验证过的一致；改它 = 受控变更）"
+        required: false
+        default: "0.2.0-rc.2"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write        # 打 tag 时要创建 Release
+
+concurrency:
+  group: bundle-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DSH_VERSION: ${{ inputs.dsh_version || '0.2.0-rc.2' }}
+  BUNDLE_VERSION: ${{ inputs.bundle_version || '0.1.0' }}
+  NODE_VERSION: "24.14.0"      # ⚠️ 必须与 manifest 里锁的一致（包里会带这个 Node）
+  JAVA_VERSION: "21"
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: 签出
+        uses: actions/checkout@v4
+
+      - name: 装 JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: 装 Node ${{ env.NODE_VERSION }}（会被打进交付包）
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      # ⚠️ 必须显式钉 Gradle 版本 —— 否则 CI 用的根本不是我们钉的那个。
+      #    原因在仓库自带的 `gradlew`（它是**自定义** wrapper，不是标准 wrapper）：
+      #      1) 先找【已缓存】的 $GRADLE_USER_HOME/wrapper/dists/gradle-<ver>-bin
+      #      2) 找不到就【静默回退】到 PATH 上的 `gradle`
+      #    而 GitHub runner **预装了 Gradle**（实测那次是 9.8.0），
+      #    于是 CI 在 9.8.0 上构建+测试，而我们钉的是 9.7.1
+      #    ⇒ **CI 测的不是我们发出去的东西**（而且没有任何提示）。
+      #    `gradle/actions/setup-gradle` 会把指定版本放进 PATH，正好被 2b 采纳。
+      - name: 钉住 Gradle 9.7.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.7.1"
+
+      - name: ★ 确认用的就是钉住的 Gradle 版本
+        run: |
+          set -euo pipefail
+          WANT="9.7.1"
+          GOT="$(gradle --version 2>/dev/null | sed -n 's/^Gradle \([0-9.]*\)$/\1/p' | head -1)"
+          echo "PATH 上的 gradle = ${GOT:-读不到}"
+          [ "$GOT" = "$WANT" ] || { echo "::error::PATH 上的 gradle 是 ${GOT:-空}，期望 $WANT —— gradlew 会静默回退到它"; exit 1; }
+
+      # ----------------------------------------------------------------------
+      # 1) 构建 + 全量测试
+      # ----------------------------------------------------------------------
+      - name: 构建 + 全量测试
+        run: ./gradlew build --console=plain
+
+      # ⚠️ 这里**故意不加** `--rerun-tasks`（本地开发时那条必须加，见 README）。
+      #
+      #    · 本地为什么必须加：`--rerun-tasks` 防的是"读到**上一次不同代码**留下的测试 XML
+      #      ⇒ 得出「声明数 == 执行数」或「全绿」的**假结论**"。
+      #    · CI 上为什么可以不加：checkout 是**全新**的，且 Gradle 的**输入跟踪**可靠 ——
+      #      **输入相同 ⇒ FROM-CACHE 的结果就是合法结果**（Gradle 会把输出，含测试 XML，
+      #      一并恢复，所以下面那条「声明数 == 执行数」照样数得准）。
+      #
+      #    ★ 实测（本地 8 核，比例可外推）：全量 `--rerun-tasks` **166s**，
+      #      其中**编译占 51%**、测试执行占 48%。
+      #      `--rerun-tasks` 会**每轮强制重新编译**，把 `gradle/actions/setup-gradle`
+      #      的缓存在**编译这一层**完全废掉 —— 那是比"跳过测试"更划算的杠杆。
+      #
+      #    ⚠️ 首次运行（缓存空）该跑多久还是多久，**不损失任何覆盖**。
+
+      - name: ★ 核对「声明数 == 执行数」
+        run: |
+          python3 - <<'PY'
+          import re, glob, sys, xml.etree.ElementTree as ET
+          # ⚠️ 必须写 @Test\b —— `@` 是非单词字符，\b@Test\b 会数出 0 条
+          pat = re.compile(r'^\s*@(Test|ParameterizedTest|RepeatedTest)\b', re.M)
+          mods = ['southbound','southbound-model','plugin-api','plugin-loader','host',
+                  'session','mock-device','plugin-checkitem','app','engine']
+          decl = exe = skip = 0
+          bad = []
+          for m in mods:
+              d = sum(len(pat.findall(open(p, encoding='utf-8').read()))
+                      for src in (f'{m}/src/test', f'{m}/src/loaderTest')
+                      for p in glob.glob(src + '/**/*.kt', recursive=True))
+              e = s = 0
+              for p in glob.glob(f'{m}/build/test-results/*/*.xml'):
+                  r = ET.parse(p).getroot()
+                  e += int(r.get('tests', 0)); s += int(r.get('skipped', 0))
+              decl += d; exe += e; skip += s
+              mark = 'OK ' if d == e else '⚠️ '
+              print(f'{mark}{m:<18} 声明 {d} / 执行 {e}')
+              if d != e: bad.append(m)
+          print(f'{"--":<20} 合计 声明 {decl} / 执行 {exe}，跳过 {skip}')
+          if bad:
+              print(f'::error::这些模块「声明数 ≠ 执行数」：{bad}')
+              sys.exit(1)
+          if skip:
+              print(f'::error::有 {skip} 条被跳过 —— 跳过会掩盖未执行')
+              sys.exit(1)
+          PY
+
+      # ----------------------------------------------------------------------
+      # 2) 铺 DSH：pnpm 全局装（出包脚本从 bin.js 反推依赖树，所以要用 pnpm 的布局）
+      # ----------------------------------------------------------------------
+      - name: 全局安装 DSH ${{ env.DSH_VERSION }}
+        run: |
+          set -euo pipefail
+          # ⚠️ 坑一：`pnpm add -g` 会拒绝执行，除非「全局 bin 目录」在 PATH 里
+          #    （报 "The configured global bin directory ... is not in PATH"）。
+          #    pnpm 的全局 bin 就是 PNPM_HOME 本身 ⇒ 必须在装之前把它加进 PATH。
+          export PNPM_HOME="${PNPM_HOME:-$HOME/.local/share/pnpm}"
+          mkdir -p "$PNPM_HOME"
+          echo "$PNPM_HOME" >> "$GITHUB_PATH"
+          export PATH="$PNPM_HOME:$PATH"
+
+          pnpm add -g "@deepseek-ai/dsh@${DSH_VERSION}"
+
+          ROOT="$(pnpm root -g)"
+          echo "pnpm 全局根 = $ROOT"
+
+          # ⚠️ 坑二：`node_modules/@deepseek-ai/dsh` 是**符号链接**指向 `.pnpm/…`，
+          #    而 `find` 默认**不跟随符号链接** ⇒ 直接 find 会找不到。故用 `find -L`。
+          #
+          # ⚠️ 坑三（更凶）：`find -L` 拿到的是**符号链接路径**，而出包脚本对它的
+          #    "反推 6 层"会落到**错误的位置**。实测：
+          #      输入（符号链接）…/global/5/node_modules/@deepseek-ai/dsh/lib/bin.js
+          #        ⇒ 反推 = $PNPM_HOME           ← 那里没有 .pnpm
+          #      输入（真实路径）…/global/5/.pnpm/@deepseek-ai+dsh@…/node_modules/…
+          #        ⇒ 反推 = $PNPM_HOME/global/5  ← 有 .pnpm（532 项 / 476M）
+          #
+          # ⚠️ 坑四：**不能**用 `find "$ROOT/.pnpm"` —— `pnpm root -g` 给的是
+          #    `.../global/5/node_modules`，而真正的 `.pnpm` 在它**旁边**（`.../global/5/.pnpm`）；
+          #    `node_modules/.pnpm` 是个**空壳**（实测只有 1 项）。
+          #
+          # ⇒ 唯一稳妥的做法：`find -L` 找到符号链接路径，再 `realpath` 解析成真实路径。
+          #   症状若是没修，会是"**打出一个少东西的包，而 tar 照样成功、校验和照样算得出来**"
+          #   —— 本项目反复出现的那类最难查的形态。
+          DSH_BIN="$(realpath "$(find -L "$ROOT" -path '*@deepseek-ai/dsh/lib/bin.js' -print -quit)")"
+          [ -n "$DSH_BIN" ] && [ -f "$DSH_BIN" ] || { echo "::error::装完却找不到 dsh 的 bin.js"; exit 1; }
+          echo "DSH_BIN=$DSH_BIN" >> "$GITHUB_ENV"
+          echo "已装：$("$DSH_BIN" --version)"
+
+      - name: ★ 校验出包脚本的路径假设（它从 bin.js 反推 6 层找依赖树）
+        run: |
+          set -euo pipefail
+          TREE="$(cd "$(dirname "$DSH_BIN")/../../../../../.." && pwd)"
+          echo "反推出的依赖树 = $TREE"
+          # 出包脚本会整棵拷走，所以这里必须确认反推对了 ——
+          # 反推错会打出一个"少东西"的包，**而 tar 照样成功、校验和照样算得出来**（最难查的形态）。
+          # 本步骤在本地模拟 CI 时抓到过一次真错（符号链接路径会让它落到 $PNPM_HOME）。
+          [ -d "$TREE/.pnpm" ] || { echo "::error::$TREE 里没有 .pnpm —— DSH_BIN 必须指向 .pnpm 里的【真实路径】，不是 node_modules 里的符号链接"; exit 1; }
+          echo "依赖树里有 .pnpm ✓（$(du -sh "$TREE" | cut -f1)）"
+
+      # ----------------------------------------------------------------------
+      # 3) 出包
+      # ----------------------------------------------------------------------
+      - name: 出交付包
+        run: |
+          set -euo pipefail
+          ./gradlew :app:installDist :plugin-checkitem:pluginJars :mock-device:installDist --console=plain
+          # 缺省**剔除**那 146M（两个消费者都已在封闭层关掉）；要保留才加 --keep-office-wasm
+          ARGS=(--profile oecm)
+          if [ "${{ inputs.keep_office_wasm }}" = "true" ]; then ARGS+=(--keep-office-wasm); fi
+          BUNDLE_VERSION="$BUNDLE_VERSION" DSH_VERSION_EXPECTED="$DSH_VERSION" \
+            bash tools/dsh-bundle.sh "${ARGS[@]}"
+
+      # ----------------------------------------------------------------------
+      # 4) 自检：包必须自足（这几条正是"搬到别处就坏"的常见形态）
+      # ----------------------------------------------------------------------
+      - name: ★ 交付包自检
+        run: |
+          set -euo pipefail
+          TAR="$(ls -1 .bundle-out/oecm-dsh-bundle-*.tar.gz | head -1)"
+          echo "包 = $TAR  ($(du -h "$TAR" | cut -f1))"
+          ( cd .bundle-out && sha256sum -c "$(basename "$TAR").sha256" )
+
+          echo "--- 不许有 link: 依赖 ---"
+          if tar xzOf "$TAR" --wildcards '*/profiles/*/package.json' | grep -q 'link:'; then
+            echo "::error::profile 的 package.json 里还有 link: —— 部署机上没有仓库，会断链"; exit 1
+          fi
+
+          echo "--- 不许有指向 runner home 的符号链接 ---"
+          if tar tzvf "$TAR" | awk '$1 ~ /^l/ {print $NF}' | grep -qE "$HOME|/home/runner|/Users/"; then
+            echo "::error::包里有指向构建机绝对路径的符号链接"; exit 1
+          fi
+
+          echo "--- manifest 必须锁住 DSH 与 Node 版本 ---"
+          tar xzOf "$TAR" --wildcards '*/manifest.json' | tee /tmp/manifest.json
+          grep -q "\"$DSH_VERSION\"" /tmp/manifest.json || { echo "::error::manifest 里的 DSH 版本不是 $DSH_VERSION"; exit 1; }
+
+      # ⚠️ 必须先把产物挪出【点开头的隐藏目录】再上传。
+      #    出包脚本的默认输出目录是 `.bundle-out`（点开头 = 隐藏），
+      #    而 `actions/upload-artifact@v4` **默认 `include-hidden-files: false`**
+      #    ⇒ 报 `No files were found with the provided path: .bundle-out/...`
+      #    （包其实生成了，自检也过了 —— 这是**第一次 CI 真跑**才暴露的）。
+      #    这里统一挪到非隐藏的 `dist/`：对 upload-artifact 与 gh-release 都稳。
+      - name: 收集交付物（挪出隐藏目录）
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp .bundle-out/oecm-dsh-bundle-*.tar.gz        dist/
+          cp .bundle-out/oecm-dsh-bundle-*.tar.gz.sha256 dist/
+          ls -la dist | sed 's/^/  /'
+
+      - name: 交付包大小与拆分
+        run: |
+          TAR="$(ls -1 dist/oecm-dsh-bundle-*.tar.gz | head -1)"
+          echo "### 交付包" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "文件   : $(basename "$TAR")" >> "$GITHUB_STEP_SUMMARY"
+          echo "大小   : $(du -h "$TAR" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+          echo "sha256 : $(cut -d' ' -f1 < "$TAR.sha256")" >> "$GITHUB_STEP_SUMMARY"
+          echo "DSH    : $DSH_VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "Node   : $NODE_VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      # ----------------------------------------------------------------------
+      # 5) 交付
+      # ----------------------------------------------------------------------
+      - name: 上传为构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: oecm-dsh-bundle-${{ env.BUNDLE_VERSION }}
+          path: |
+            dist/oecm-dsh-bundle-*.tar.gz
+            dist/oecm-dsh-bundle-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0        # 已经是 gzip，别再压一遍
+
+      - name: 打 tag 时附到 Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/oecm-dsh-bundle-*.tar.gz
+            dist/oecm-dsh-bundle-*.tar.gz.sha256
+          body: |
+            OECM 交付包。
+
+            - DSH `${{ env.DSH_VERSION }}` · Node `${{ env.NODE_VERSION }}` · JDK `${{ env.JAVA_VERSION }}`
+            - **现场不需要 npm / pnpm / 网络**：解包 → 改一处配置 → 起进程
+            - ⚠️ **JRE 由现场提供**（OECM 是 JVM 应用，包里不含 JRE）
+            - 部署步骤见 `docs/现场部署-运维手册.md`
+            - 校验：`sha256sum -c *.tar.gz.sha256`

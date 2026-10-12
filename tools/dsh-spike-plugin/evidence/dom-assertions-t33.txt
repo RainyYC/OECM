@@ -1,0 +1,150 @@
+# t33 端到端证据（原始输出，逐字抄自 agent-browser / 启动日志 / curl）
+
+环境（与 t31 同一套隔离手法）：
+
+- NMLite：`java -cp "app/build/install/app/lib/*:mock-device/build/libs/mock-device-0.1.0-P1.jar" com.nmlite.app.MainKt --config=.probe-run/app.properties …`
+  ⚠️ 必须这样起：`installDist` **刻意不含 mock-device**（生产包排除它），而 `check run --mock` 要它。
+- DSH：`DSH_HOME=<worktree>/.probe-dsh node <0.2.0-rc.2 绝对路径>/lib/bin.js --profile spike --port 3099 --no-open`
+- 浏览器：`agent-browser`（`HOME`/`XDG_RUNTIME_DIR`/`TMPDIR` 指向 `.probe-dsh`）
+
+## 0. 真实报告是怎么"留住"的（验收夹具）
+
+`check run` 把报告放进内存 hub 后**就退出**，而 `serve` 起不到报告（见 README 的"缺口"）。
+故夹具 `.probe-run/park.py` 把 `check run` 的 **stdout 用一页（4096B）管道停住**：
+报告先 `reportHub.put(report)`、再打印 17KB 报告 ⇒ 打印阻塞、进程存活、只读 HTTP 面继续供着那份**真报告**。
+
+```
+HTTP=200 bytes=36927 pid=…
+device: PORT1 | counts: {'checksWithResults': 8, 'results': 95, 'fail': 5, 'notRun': 4}
+reports: [('1', 12), ('2', 11), ('3', 11), ('4', 11), ('5', 11), ('6', 11), ('10', 16), ('11', 12)]
+notRun: [('7', 'NO_IMPLEMENTATION'), ('8', 'DISABLED_BY_CONFIG'), ('9', 'DISABLED_BY_CONFIG'), ('12', 'NO_IMPLEMENTATION')]
+状态计数: {'PASS': 37, 'FAIL': 5, 'SKIPPED_ROLE': 37, 'DATA_MISSING': 2, 'SKIPPED_IDLE_CROSS': 2, 'OBSERVED': 12}
+```
+
+## 1. 目标：面板上看到**这份真报告**（DOM 断言原文）
+
+```
+--- ① 面板与元信息 ---
+{
+  "counts": "后端给的计数：checksWithResults=8 · results=95 · fail=5 · notRun=4",
+  "meta": "设备 PORT1 · 巡检开始 2026-10-10T12:43:23.428678617Z · NMLite 收到 2026-10-10T12:43:24.674302260Z · 本页取数于 2026-10-10T12:47:35.679Z",
+  "title": "NMLite 巡检报告"
+}
+
+--- ② 逐项（checkId → 结论条数）与计数行 ---
+[ {id:"1", n:12, counts:"结论 12 条 · DATA_MISSING=1 · FAIL=1 · PASS=9 · SKIPPED_ROLE=1"},
+  {id:"2", n:11, counts:"结论 11 条 · PASS=11"},
+  {id:"3", n:11, counts:"结论 11 条 · FAIL=3 · PASS=3 · SKIPPED_ROLE=5"},
+  {id:"4", n:11, counts:"结论 11 条 · PASS=3 · SKIPPED_IDLE_CROSS=2 · SKIPPED_ROLE=6"},
+  {id:"5", n:11, counts:"结论 11 条 · PASS=4 · SKIPPED_ROLE=7"},
+  {id:"6", n:11, counts:"结论 11 条 · PASS=4 · SKIPPED_ROLE=7"},
+  {id:"10", n:16, counts:"结论 16 条 · DATA_MISSING=1 · FAIL=1 · PASS=3 · SKIPPED_ROLE=11"},
+  {id:"11", n:12, counts:"结论 12 条 · OBSERVED=12"} ]
+
+--- ③ 状态词汇表（恰好是后端那 6 个；PASS 与 OBSERVED 用颜色+字形双重区分）---
+{ "PASS":              {color:"rgb(21, 128, 61)",  glyph:"✓ "},
+  "FAIL":              {color:"rgb(185, 28, 28)",  glyph:"✗ "},
+  "OBSERVED":          {color:"rgb(29, 78, 216)",  glyph:"● "},
+  "DATA_MISSING":      {color:"rgb(180, 83, 9)",   glyph:"○ "},
+  "SKIPPED_ROLE":      {color:"rgb(75, 85, 99)",   glyph:"⊖ "},
+  "SKIPPED_IDLE_CROSS":{color:"rgb(75, 85, 99)",   glyph:"⊖ "} }
+
+--- ④ notRun 与那句警告 ---
+{ "n": 4,
+  "reasons": ["NO_IMPLEMENTATION", "DISABLED_BY_CONFIG", "DISABLED_BY_CONFIG", "NO_IMPLEMENTATION"],
+  "owners":  ["该谁处理：开发（补插件）", "该谁处理：运维（要跑就改配置）", "该谁处理：运维（要跑就改配置）", "该谁处理：开发（补插件）"],
+  "warning": "未跑 4 项没有结论，这不等于设备健康。请按下面四类口径逐类处理。" }
+
+--- ⑤ 令牌不得出现在页面里 ---
+{ "html_has_bearer": false, "html_has_token": false, "has_3921": false }
+
+--- ⑥ 浏览器实际发出的请求（只有同源那一条；**没有**对 3921 的直连）---
+[111.109] GET http://127.0.0.1:3099/nmlite/inspection-report (Fetch) 404      ← 边界 A 那一次
+（绿态那次同样是同源 `…3099/nmlite/inspection-report`，无 Authorization 头）
+```
+
+最终绿态（计数与 API 的 JSON **逐项对上**）：
+
+```
+{ "checks": 8, "counts": "后端给的计数：checksWithResults=8 · results=95 · fail=5 · notRun=4",
+  "passRows": 37, "failRows": 5, "observedRows": 12, "notRun": 4 }
+状态名清单: ["DATA_MISSING","FAIL","OBSERVED","PASS","SKIPPED_IDLE_CROSS","SKIPPED_ROLE"]
+```
+
+⚠️ 这里数字对得上不是巧合：37/5/12/2/37/2 与上面第 0 节 API 返回的
+`{'PASS': 37, 'FAIL': 5, 'SKIPPED_ROLE': 37, 'DATA_MISSING': 2, 'SKIPPED_IDLE_CROSS': 2, 'OBSERVED': 12}`
+**逐个相等**，95 = 8 项 results 之和，notRun=4 的四条原因也与 API 一致 ⇒ 面板渲染的是**真报告**。
+截图：`panel-real-report.png`（**第二次复跑**截的干净图：第一次那张被 DSH 自己的首启弹窗挡了一部分。
+两次的数字逐项相同 ⇒ 这条链路是可重复的，不是一次性现象）。
+
+## 2. 三条边界（同一个面板、同一个 DSH，只改 NMLite 的状态，然后点"重新取一次"）
+
+### 边界 A：NMLite 起了但**没跑过巡检**（404）
+
+```
+{ "code": "NO_REPORT",
+  "msg": "NMLite 那边还没有巡检报告",
+  "detail": "本次 NMLite 启动以来还没跑过 `check run`（报告只在内存里，重启后要重跑一次）。NMLite 的 HTTP 面**不会**替你触发巡检。",
+  "hasPanelTable": 0 }
+```
+截图：`boundary-no-report.png`。**不是空表**（`hasPanelTable: 0`），也不是白屏。
+
+### 边界 B：NMLite **不可达**（进程停掉）
+
+```
+{ "code": "API_UNREACHABLE",
+  "msg": "连不上 NMLite 的只读 HTTP 面（http://127.0.0.1:3921/api/inspection-report）",
+  "detail": "TypeError: fetch failed。检查 NMLite 是否在跑、端口与 apiBase 是否一致。" }
+```
+截图：`boundary-unreachable.png`。
+
+### 边界 C：**令牌错**（把令牌文件的 human 行换成错令牌；NMLite 直接 curl 也确认为 401）
+
+```
+$ curl -o /dev/null -w "%{http_code}" …/api/inspection-report -H "Authorization: Bearer nmlite_definitely_wrong_token"
+401
+{ "code": "AUTH_REJECTED",
+  "msg": "NMLite 拒绝了这次调用（令牌无效或来源不对）",
+  "detail": "HTTP 401。令牌取自 …/.probe-run/api-auth.tsv 的 human 那一行；若 NMLite 重新生成过令牌文件，这里读到的可能是旧文件。",
+  "pageHasWrongToken": false }
+```
+截图：`boundary-auth-rejected.png`。
+★ 三类边界给的是**三个不同的 code**（NO_REPORT / API_UNREACHABLE / AUTH_REJECTED），
+且提示文本分别指向"去跑巡检 / 去查网络 / 去查令牌"——这正是要区分的三件事。
+
+## 3. 配置守卫：把令牌写进配置 ⇒ **启动即拒绝**（不是静默接受）
+
+把 profile patch 那一行改成：
+
+```yaml
+config:
+  apiBase: 'http://127.0.0.1:3921'
+  token: 'nmlite_this_token_must_not_be_in_config'    # ← 反例
+  tokenFile: …/api-auth.tsv
+```
+
+启动输出（逐字）：
+
+```
+dsh: warning: 1 entry did not activate
+nmlite-dsh-spike (nmlite-dsh-spike): Error: 插件配置里出现疑似凭据的键：token。本插件**只接受令牌文件路径**（tokenFile），不接受令牌本身——令牌留在 NMLite 生成的 0600 文件里，由宿主进程读取（§9.2）。请删掉 token，改成 tokenFile: <那个 0600 文件的绝对路径>。
+    at readConfig (file:///…/tools/dsh-spike-plugin/lib/index.js:80:11)
+```
+
+## 4. 宿主半边的单元测试（零依赖：`node --test`）
+
+```
+$ node --test test/host-half.test.mjs
+ℹ tests 19  ℹ pass 19  ℹ fail 0
+```
+
+覆盖：令牌本体/疑似凭据键一律拒绝、`tokenFile` 填成令牌也拒绝、缺项拒绝、非回环 apiBase 拒绝；
+只取 human 行；404/401/网络异常/令牌文件读不到 四类映射；**成功与失败路径的响应体里都不含令牌**；
+注册的路由把信封写回且**令牌只出现在宿主→NMLite 那一次请求头里**；非 GET/HEAD ⇒ 405。
+
+## 5. 过程记录（哪些是我为验收做的、生产上没有）
+
+- `.probe-run/park.py`（把 `check run` 的 stdout 停住以留住 HTTP 面）：**验收夹具**，
+  生产上运维没有这个手段 —— 见 README 的"缺口：报告与只读面无法并存"。
+- 三条边界是通过"换 NMLite 的状态 + 点面板的『重新取一次』"跑出来的，
+  没有重启 DSH —— 说明错误路径是可重复观察的，不是一次性的偶发现象。

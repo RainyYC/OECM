@@ -1,0 +1,40 @@
+[gradlew] gradle     = /home/rainy/.gradle/wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv/gradle-9.7.1/bin/gradle
+[gradlew] user home  = /home/rainy/OECM/.worktrees/mutate/.gradle-home
+Starting a Gradle Daemon, 5 busy and 1 incompatible and 14 stopped Daemons could not be reused, use --status for details
+> Task :plugin-api:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :southbound-model:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :southbound-model:processResources NO-SOURCE
+> Task :plugin-api:processResources NO-SOURCE
+> Task :plugin-api:processTestResources NO-SOURCE
+> Task :southbound-model:compileKotlin
+> Task :southbound-model:compileJava NO-SOURCE
+> Task :southbound-model:classes UP-TO-DATE
+> Task :southbound-model:jar
+> Task :plugin-api:compileKotlin
+> Task :plugin-api:compileJava NO-SOURCE
+> Task :plugin-api:classes UP-TO-DATE
+> Task :plugin-api:jar
+> Task :plugin-api:compileTestKotlin
+> Task :plugin-api:compileTestJava NO-SOURCE
+> Task :plugin-api:testClasses UP-TO-DATE
+> Task :plugin-api:test FAILED
+
+[Incubating] Problems report is available at: file:///home/rainy/OECM/.worktrees/mutate/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':plugin-api:test'.
+> No tests found for given includes: [com.oecm.plugin.DefinitelyNoSuchTest](--tests filter)
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 16s
+6 actionable tasks: 6 executed

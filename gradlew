@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# NMLite gradlew — 包装脚本
+# OECM gradlew — 包装脚本
 # ----------------------------------------------------------------------------
 # 为什么需要这个脚本（而不是 Gradle 官方 gradlew）：
 #
@@ -31,7 +31,7 @@ fi
 mkdir -p "$GRADLE_USER_HOME"
 
 # --- 2. 定位 Gradle 发行版 ---
-GRADLE_VERSION="${NMLITE_GRADLE_VERSION:-9.7.1}"
+GRADLE_VERSION="${OECM_GRADLE_VERSION:-9.7.1}"
 
 GRADLE_BIN=""
 # 2a. 优先：Gradle 用户目录里已下载/已解压的发行版（--no-daemon 冷启动也走这条）
@@ -57,7 +57,7 @@ if [ -z "$GRADLE_BIN" ]; then
   PATH 上的 gradle
 
 处理方式（任选其一）：
-  1. 用别的已缓存版本：  NMLITE_GRADLE_VERSION=9.5.1 ./gradlew build
+  1. 用别的已缓存版本：  OECM_GRADLE_VERSION=9.5.1 ./gradlew build
   2. 下载分发包（需联网）：
        curl -L -o /tmp/gradle-${GRADLE_VERSION}-bin.zip \\
          https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip
