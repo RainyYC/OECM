@@ -222,9 +222,23 @@ jobs:
           tar xzOf "$TAR" --wildcards '*/manifest.json' | tee /tmp/manifest.json
           grep -q "\"$DSH_VERSION\"" /tmp/manifest.json || { echo "::error::manifest 里的 DSH 版本不是 $DSH_VERSION"; exit 1; }
 
+      # ⚠️ 必须先把产物挪出【点开头的隐藏目录】再上传。
+      #    出包脚本的默认输出目录是 `.bundle-out`（点开头 = 隐藏），
+      #    而 `actions/upload-artifact@v4` **默认 `include-hidden-files: false`**
+      #    ⇒ 报 `No files were found with the provided path: .bundle-out/...`
+      #    （包其实生成了，自检也过了 —— 这是**第一次 CI 真跑**才暴露的）。
+      #    这里统一挪到非隐藏的 `dist/`：对 upload-artifact 与 gh-release 都稳。
+      - name: 收集交付物（挪出隐藏目录）
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp .bundle-out/oecm-dsh-bundle-*.tar.gz        dist/
+          cp .bundle-out/oecm-dsh-bundle-*.tar.gz.sha256 dist/
+          ls -la dist | sed 's/^/  /'
+
       - name: 交付包大小与拆分
         run: |
-          TAR="$(ls -1 .bundle-out/oecm-dsh-bundle-*.tar.gz | head -1)"
+          TAR="$(ls -1 dist/oecm-dsh-bundle-*.tar.gz | head -1)"
           echo "### 交付包" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
@@ -243,8 +257,8 @@ jobs:
         with:
           name: oecm-dsh-bundle-${{ env.BUNDLE_VERSION }}
           path: |
-            .bundle-out/oecm-dsh-bundle-*.tar.gz
-            .bundle-out/oecm-dsh-bundle-*.tar.gz.sha256
+            dist/oecm-dsh-bundle-*.tar.gz
+            dist/oecm-dsh-bundle-*.tar.gz.sha256
           if-no-files-found: error
           retention-days: 90
           compression-level: 0        # 已经是 gzip，别再压一遍
@@ -254,8 +268,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            .bundle-out/oecm-dsh-bundle-*.tar.gz
-            .bundle-out/oecm-dsh-bundle-*.tar.gz.sha256
+            dist/oecm-dsh-bundle-*.tar.gz
+            dist/oecm-dsh-bundle-*.tar.gz.sha256
           body: |
             OECM 交付包。
 

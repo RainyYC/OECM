@@ -76,3 +76,6 @@ build-logs-*.log
 # t46 现场仿真目录（交付包解到这里；它不是仓库的一部分）—— 注意用通配，
 # 因为验证时会开好几份（.deploy-sim、.deploy-sim2…），只写一个名字漏掉其余
 .deploy-sim*/
+
+# CI 收集交付物用的中转目录（从 .bundle-out 挪出来，避开 upload-artifact 的隐藏目录默认）
+dist/
