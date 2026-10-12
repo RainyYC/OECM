@@ -159,6 +159,60 @@ class ScheduleFaultIsolationTest {
         }
     }
 
+    /**
+     * 【t53 确定性回归用例】——针对**第三种**回收交错（t2 修了两种，没人证明只有两种）。
+     *
+     * ⚠️ 它治的是什么（t53 实测抓到的原话）：
+     *    `for (item in channel)` 的**迭代器**在等待下一个元素时，`trySend` 会把元素**直接交给
+     *    迭代器的内部槽**（此时它已不在 channel 里）；若在此之前队列被取消，
+     *    该续体被取消 ⇒ **那个元素既不在 channel、也不在 `dispatching`** ⇒
+     *    派发器 `finally` 的两条兜底路径**都看不到它** ⇒ 任务永远停在 PENDING、
+     *    调用方的 `await` **永不返回**（§6.3 要防的正是这种静默挂起）。
+     *
+     * ⚠️ 为什么它是确定性的（不靠多跑几轮、不轮询、不 sleep）：
+     *    这里把调度器跑在 **runBlocking 的单线程事件循环**上 —— 于是
+     *    "提交一个任务" 之后**不交棒**直接 `shutdown()`，那个交错是**必然发生**的：
+     *    派发器的续体还没机会运行就被取消了。多核机器上要靠抢占才撞得出来的事，
+     *    在单线程下是**顺序确定**的。
+     */
+    @Test
+    @DisplayName("§6.3 回收：已发出但尚未被派发器认领的任务，shutdown 也必须交付 CANCELLED")
+    fun `shutdown 必须交付尚未被认领的任务`() = runBlocking {
+        // ★ 单线程：用 runBlocking 自己的事件循环（不是 Dispatchers.Default）。
+        //   ⚠️ 但要挂一个**子** Job：直接 `CoroutineScope(coroutineContext)` 的话，
+        //      收尾的 `scope.cancel()` 会把 runBlocking 自己取消掉（实测踩过）。
+        // ⚠️ 必须写全 `kotlinx.coroutines.Job`：本包自己的 `Job` 会把它遮蔽掉（编译器实测报错）
+        val queueJobParent = SupervisorJob(coroutineContext[kotlinx.coroutines.Job])
+        val scope = CoroutineScope(coroutineContext + queueJobParent)
+        val scheduler = JobScheduler(scope, maxConcurrent = 4)
+        try {
+            val device = DeviceRef("oxc-unclaimed")
+            val entered = CompletableDeferred<Unit>()
+            val hold = CompletableDeferred<Unit>()
+
+            val j1 = scheduler.submit(device, actor, "holding") { entered.complete(Unit); hold.await() }
+            entered.await() // 任务体真的开始跑了（单线程 ⇒ 此刻 j1 必为 RUNNING）
+            assertEquals(JobState.RUNNING, j1.state, "前置条件：j1 应已占用设备窗口")
+
+            // ★★ 关键一步：提交之后**不交棒**。此刻派发器正挂在"取下一个元素"上，
+            //    而这一条已经被交到它手里（旧实现：落在迭代器内部槽里）。
+            val j2 = scheduler.submit(device, actor, "sent-but-unclaimed") { }
+
+            scheduler.shutdown()
+
+            // 不变量：**任何被提交过的任务都必须有终态**（这才是 §6.3 的判据）。
+            assertTrue(
+                j2.state.isTerminal,
+                "shutdown 返回后 j2 仍停在 ${j2.state}：说明它既没被派发器认领、也没被兜底收尾",
+            )
+            val r2 = withTimeoutOrNull(2_000) { scheduler.await(j2) }
+            assertTrue(r2 is JobResult.Cancelled, "j2 未被交付终态：$r2（state=${j2.state}）")
+            println("UNCLAIMED-EVIDENCE j1=${j1.state} j2=${j2.state} r2=$r2")
+        } finally {
+            queueJobParent.cancel()
+        }
+    }
+
     @Test
     @DisplayName("排队中取消：任务不得执行，也不得占用设备的串行窗口")
     fun `排队中取消的任务不得被执行`() = runBlocking {
