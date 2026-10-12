@@ -146,6 +146,8 @@ data class AppConfig(
     val auditPath: Path?,
     val maxConcurrent: Int,
     val deviceCapacity: Int,
+    /** 同一设备两次巡检触发之间的最短间隔（ms）。0 = 不限。见 [ConfigKeys.INSPECTION_MIN_INTERVAL_MS]。 */
+    val inspectionMinIntervalMs: Long = 0,
     val sessionRaw: Map<String, String>,
     val pluginRaw: Map<String, String>,
     val admission: AdmissionConfig,
@@ -196,6 +198,15 @@ object ConfigKeys {
     const val AUDIT_PATH = "oecm.audit.path"
     const val MAX_CONCURRENT = "oecm.scheduler.maxConcurrent"
     const val DEVICE_CAPACITY = "oecm.scheduler.deviceCapacity"
+
+    /**
+     * 同一设备**两次巡检触发**之间的最短间隔（毫秒）。0 = 不限（默认）。
+     *
+     * ⚠️ 与 [MAX_CONCURRENT] / [DEVICE_CAPACITY] 同一族：都是"别把设备打爆"的闸。
+     *    区别在于它防的是**人为连点**（面板按两下），而单飞（同设备同时只跑一次）
+     *    防的是"两次真的并发"。两者语义不同，故响应码也不同（409 vs 429）。
+     */
+    const val INSPECTION_MIN_INTERVAL_MS = "oecm.inspection.minIntervalMs"
     const val ADMISSION_SEGMENTS = "admission.segments"
     const val HOSTKEY_KNOWN_HOSTS = "oecm.device.hostKey.knownHosts"
     const val HOSTKEY_FINGERPRINTS = "oecm.device.hostKey.fingerprints"
@@ -239,6 +250,7 @@ object ConfigKeys {
         PLUGINS_DIR to "OECM_PLUGINS_DIR",
         AUDIT_PATH to "OECM_AUDIT_PATH",
         MAX_CONCURRENT to "OECM_MAX_CONCURRENT",
+        INSPECTION_MIN_INTERVAL_MS to "OECM_INSPECTION_MIN_INTERVAL_MS",
         DEVICE_CAPACITY to "OECM_DEVICE_CAPACITY",
         ADMISSION_SEGMENTS to "OECM_ADMISSION_SEGMENTS",
         HOSTKEY_KNOWN_HOSTS to "OECM_HOSTKEY_KNOWN_HOSTS",
@@ -445,6 +457,14 @@ object AppConfigLoader {
         }
         val maxConcurrent = intOf(raw(ConfigKeys.MAX_CONCURRENT) ?: "4", ConfigKeys.MAX_CONCURRENT)
         val deviceCapacity = intOf(raw(ConfigKeys.DEVICE_CAPACITY) ?: "1", ConfigKeys.DEVICE_CAPACITY)
+        val inspectionMinIntervalMs = longOf(
+            raw(ConfigKeys.INSPECTION_MIN_INTERVAL_MS) ?: "0",
+            ConfigKeys.INSPECTION_MIN_INTERVAL_MS,
+        ).also {
+            if (it < 0) {
+                throw ConfigException("${ConfigKeys.INSPECTION_MIN_INTERVAL_MS} 不得为负（原样收到：$it）")
+            }
+        }
         if (maxConcurrent < 1) {
             throw ConfigException("有界并发上限必须 ≥ 1（${ConfigKeys.MAX_CONCURRENT}=$maxConcurrent）")
         }
@@ -501,6 +521,7 @@ object AppConfigLoader {
             auditPath = auditPath,
             maxConcurrent = maxConcurrent,
             deviceCapacity = deviceCapacity,
+            inspectionMinIntervalMs = inspectionMinIntervalMs,
             sessionRaw = sessionRaw,
             pluginRaw = pluginRaw,
             admission = admission,
@@ -552,6 +573,9 @@ object AppConfigLoader {
 
     private fun intOf(text: String, key: String): Int =
         text.trim().toIntOrNull() ?: throw ConfigException("$key 需要一个整数（原样收到：$text）")
+
+    private fun longOf(text: String, key: String): Long =
+        text.trim().toLongOrNull() ?: throw ConfigException("$key 需要一个整数（原样收到：$text）")
 
     private fun csvOf(text: String?): List<String> =
         text?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()

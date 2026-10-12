@@ -1,0 +1,226 @@
+/*
+ * OECM — app
+ * 巡检触发路径的**唯一闸口**：一次巡检怎么被跑起来
+ *
+ * ============================================================================
+ * 【为什么要有这个文件：CLI 与 HTTP 触发必须走同一份代码】
+ *
+ *   巡检要过四道闸：设备档案 → 纳管白名单（§9.7）→ 凭据（§9.2）→ 准入判定。
+ *   这些闸口的实现**只有一份**，就在本文件的 [inspect] 里：
+ *     · CLI `check run <设备>`（[CheckRunCommand.run]）调用它；
+ *     · HTTP `POST` 触发（见 `InspectionTrigger`）也调用它。
+ *
+ *   ⚠️⚠️ 【为什么"不可能绕过"】（由结构决定，不是措辞）：
+ *     · 传输层实例只在 [inspect] 内部由 `transportFactory(...)` 建出来；
+ *       `AppRuntime` / `ReportHub` 都不持有 transport，HTTP handler 拿不到；
+ *     · [com.oecm.southbound.transport.netconf.NetconfSshTransport] 的构造需要
+ *       `(DeviceProfile, DeviceCredential, HostKeyPolicy)`，而 `DeviceCredential`
+ *       只能从 [com.oecm.host.security.CredentialStore] 取；能取到的**前置**是
+ *       [com.oecm.host.device.DeviceRegistry.decide] 返回 Allowed
+ *       （= 白名单 §9.7 + 信任锚 + 凭据 三关都过）。
+ *     ⇒ HTTP 侧若要"自己连一次"，就得自己复制一遍档案+白名单+凭据解析——
+ *       那正是本笔要防的分叉。本笔把"跑一次巡检"做成只有这一条路。
+ * ============================================================================
+ */
+package com.oecm.app
+
+import com.oecm.engine.CheckEngine
+import com.oecm.engine.CheckEngineImpl
+import com.oecm.engine.InspectionReport
+import com.oecm.engine.NetconfSnapshotLoader
+import com.oecm.engine.SnapshotUnavailableException
+import com.oecm.host.device.ConnectDecision
+import com.oecm.host.device.DeviceProfile
+import com.oecm.host.device.DeviceRegistry
+import com.oecm.host.config.ChecksConfigYaml
+import com.oecm.host.security.CredentialStore
+import com.oecm.host.security.DeviceCredential
+import com.oecm.mockdevice.MockDeviceConfig
+import com.oecm.mockdevice.MockDeviceHandle
+import com.oecm.mockdevice.startMockDevice
+import com.oecm.plugin.CheckItem
+import com.oecm.southbound.model.CheckStatus
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.transport.NetconfTransport
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
+import com.oecm.southbound.transport.netconf.NetconfConnectConfig
+import com.oecm.southbound.transport.netconf.NetconfSshTransport
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Path
+import java.time.Clock
+
+/** 巡检闸口：档案 → 白名单 → 凭据 → 准入 → 取快照 → 跑检查项 → 报告。 */
+internal object InspectionRunner {
+
+    fun inspect(
+        config: AppConfig,
+        runtime: AppRuntime,
+        deviceId: String,
+        useMockDevice: Boolean,
+        env: Map<String, String>,
+        out: (String) -> Unit,
+        err: (String) -> Unit,
+        clock: Clock = Clock.systemUTC(),
+        /**
+         * 传输工厂。默认就是真实 SSH 传输（[buildTransport]）。
+         *
+         * ⚠️ 存在的理由：§2/§4.8 的"**禁止逐口 RPC**"是硬约束（284 口逐口外推 P95 640 秒），
+         *    而"这个命令到底发了几次 RPC"**只有把传输交出来才数得到**。
+         *    只断言引擎内部的 loader 会发三次是不够的——命令完全可以在这之外再发。
+         */
+        transportFactory: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
+            { profile, credential, policy -> CheckRunCommand.buildTransport(profile, credential, policy) },
+    ): InspectionOutcome {
+        // ---- ① 档案 ----
+        val registered = config.devices.firstOrNull { it.id == deviceId }
+        if (registered == null) {
+            err(
+                "设备档案里没有 '$deviceId'。当前在册设备：${
+                    config.devices.map { it.id }.ifEmpty { listOf("（无：请在配置里用 devices.<id>.host=… 登记）") }
+                        .joinToString("、")
+                }",
+            )
+            return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
+        }
+
+        // ---- ② 准入判定（§9.7 三维 + 信任锚 + 凭据）----
+        val registry = DeviceRegistry.of(config.devices, config.admission.toWhitelist())
+        var decision = registry.decide(deviceId) { env[it] }
+        if (decision is ConnectDecision.Refused) {
+            err("设备 '$deviceId' 被拒接入（${decision.reason}）：${decision.detail}")
+            err("处置：${decision.fixHint}")
+            return InspectionOutcome.Unavailable(CheckRunCommand.EXIT_DEVICE_REFUSED)
+        }
+        var allowed = decision as ConnectDecision.Allowed
+
+        // ---- ③ 在册检查项（**必须先于配置解析**）----
+        // ⚠️⚠️ 顺序是这个命令里最容易被搞错的一处，理由不是风格：
+        //     §14 配置层要靠**插件自己的声明**（[CheckItem.configKeys]）才能把三类键分开——
+        //       · 宿主解释的键（id/name/where/rule/…）：正常校验；
+        //       · 插件声明的键（board_expectations / properties / rule.when_unused …）：透传，**不报警**；
+        //       · 其余：原样透传 + 警告（这是**发现笔误**的唯一防线）。
+        //     若先解析配置、后解析插件，声明就传不进去，配置层只能退回"过渡兜底集"
+        //     （只有 role_rules / not_applicable_ports），于是**合法键会被报成笔误**、
+        //     而拼错的键照样检测不到。实测：三条假警报 [check.board_expectations] /
+        //     [check.properties] / [rule.when_unused] 正是这么来的（host 层早已修好，
+        //     端到端却没接线 —— host 的测试全绿，命令的输出全错）。
+        //
+        // ⚠️ 插件**未启动/未提供**时的行为必须与接线前**完全一致**：那时声明集为空，
+        //     配置层退回兜底集，报出的警告与退出码都不变（见 [ChecksConfigYaml.FALLBACK_CHECK_KEYS]）。
+        val available: Map<String, CheckItem> = runtime.loader.registry.snapshot()
+            .mapNotNull { it.provider as? CheckItem }
+            .associateBy { it.id }
+        // ⚠️ 声明有**两份**（配置键 / 判据 kind），但走**同一条通路**、同一批在册检查项：
+        //    分开取会分叉，而分叉的症状是"某一份声明没生效，配置被误拒/误放"。
+        val declaredKeys = ChecksConfigYaml.declaredKeysOf(available.values)
+        // 判据 kind 的声明：宿主 §14.4-2 的放行集 = §14.1 已知集 ∪ 这里声明的集。
+        // 没有它，插件带来的新 kind 会在**启动期被拒**（"装插件要先改核心源码"，与热插拔冲突）。
+        val declaredKinds = ChecksConfigYaml.declaredKindsOf(available.values)
+
+        // ---- ④ §14 判据配置 ----
+        val checksPath = config.checksConfigPath
+        if (checksPath == null) {
+            err(
+                "没有配置判据文件（§14）。请在配置里给出 ${ConfigKeys.CHECKS_CONFIG}=<checks.yaml> " +
+                    "（或环境变量 OECM_CHECKS_CONFIG）。" +
+                    "⚠️ 判据与阈值只能来自配置（§15 红线 4），不存在'用内置默认值先跑一遍'的路径。",
+            )
+            return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
+        }
+        val parsed = ChecksConfigYaml.parseFile(
+            checksPath,
+            declaredPluginKeys = declaredKeys,
+            declaredPluginKinds = declaredKinds,
+        )
+        if (!parsed.ok) {
+            err("判据配置不合法：$checksPath")
+            parsed.errors.forEach { err("  - $it") }
+            return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
+        }
+        parsed.warnings.forEach { out("[判据配置] 警告：$it") }
+        // ⚠️ 把"靠过渡兜底集认出来的键"显式打出来（不拦路）：它是"某个在册插件**忘了声明**
+        //    自己的键"的唯一可见信号。没有这一行，接线退化的形态是**静默**的——
+        //    合法键被报成笔误（假警报，本次就是这样被 Lead 抓到的），或者更糟：
+        //    一个插件不声明，它的键就被兜底集放行，而兜底集**永远不含新键**，
+        //    于是"拼错的键检测不到"这条防线悄悄失效，报告全绿却没查。
+        if (parsed.passedThroughByFallback.isNotEmpty()) {
+            out(
+                "[判据配置] 提示：${parsed.passedThroughByFallback.sorted()} 是靠过渡兜底集识别的" +
+                    "（不是插件声明）——说明有在册插件没有声明自己的配置键（或该项没有插件提供）。" +
+                    "宿主侧的「读到的 ⊆ 声明的」契约因此不完整：这些键不会参与笔误检测。",
+            )
+        }
+        val document = parsed.document!!
+
+        // ---- ⑤ 建计划（§2 十二项）----
+        val plan = CheckPlan.build(
+            available = available,
+            configFor = { document.viewFor(it) },
+        )
+        if (!plan.ok) {
+            err(
+                "判据配置缺少将被执行的检查项的配置节：${plan.missingConfigFor.joinToString("、")}。",
+            )
+            err(
+                "处置：在 $checksPath 的 checks: 下为这些 id 补配置节（§14.3）。" +
+                    "⚠️ 这里刻意不用「空配置」继续跑：那会让插件读不到阈值却仍可能产出全绿结果——" +
+                    "没有任何可信度的报告比没有报告更危险。未实现/已关闭的项不要求配置（它们不会被执行）。",
+            )
+            return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
+        }
+        out("检查计划：${plan.runs.size} 项（§2 全部十二项），插件提供 ${available.keys.sorted()}")
+        // ⚠️ 把插件状态一并打出来：报告里"没有插件提供"时，运维的第一问是"插件装上了吗、
+        //    为什么没起来"。没有这一行就只能去翻日志——而这正是最容易被忽略的一步。
+        val started = runtime.loader.statuses().filter { it.state == com.oecm.plugin.PluginState.STARTED }
+        val notStarted = runtime.loader.statuses().filter { it.state != com.oecm.plugin.PluginState.STARTED }
+        out("插件状态：已启动=${started.map { it.id }}；未启动=${notStarted.map { "${it.id}(${it.state}${it.reason?.let { r -> ": " + r } ?: ""})" }}")
+
+        // ---- ⑥ 演示路径：起进程内 mock 设备 ----
+        var mock: MockDeviceHandle? = null
+        if (useMockDevice) {
+            mock = startMockDevice(
+                MockDeviceConfig(
+                    port = 0,
+                    responses = DemoCommand.sampleScript(SampleSet.fromClasspath()),
+                ),
+            )
+            out(CheckRunCommand.renderMockBanner(mock))
+            // 把档案指到 mock：地址换成回环 + 实端口；信任锚换成显式逃生口
+            //（mock 每次启动都生成新主机密钥，没有可预期的指纹）。
+            allowed = allowed.copy(
+                profile = allowed.profile.copy(host = mock.host, port = mock.port),
+                hostKey = HostKeyPolicy.InsecureAcceptAnyHostKey,
+            )
+        }
+
+        // ---- ⑦ 取快照 + 跑检查项 ----
+        val deviceRef = DeviceRef(allowed.profile.id)
+        val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
+        try {
+            val engine: CheckEngine = CheckEngineImpl(
+                NetconfSnapshotLoader(transportFor = { transport }, clock = clock),
+                clock,
+            )
+            val report = try {
+                runBlocking { engine.inspect(deviceRef, plan.runs) }
+            } catch (e: SnapshotUnavailableException) {
+                err("本次无法产出结论：${e.message}")
+                err("处置：${CheckRunCommand.snapshotFixHint(e.step)}")
+                return InspectionOutcome.Unavailable(CheckRunCommand.EXIT_SNAPSHOT_UNAVAILABLE)
+            }
+            // 报告入内存，供只读 HTTP 面取用。
+            // ⚠️ 这里**只存不触发**：谁在什么时候巡检仍由显式的 `check run` / `serve --check` 决定
+            //    （见 ReportHub 的文件头：HTTP 面能触发巡检 = 任何持令牌者都能让设备被巡检）。
+            runtime.reportHub.put(report)
+            return InspectionOutcome.Reported(
+                report = report,
+                profile = allowed.profile,
+                checksPath = checksPath,
+                runs = plan.runs,
+            )
+        } finally {
+            runCatching { transport.close() }
+            mock?.let { runCatching { it.close() } }
+        }
+    }
+}
