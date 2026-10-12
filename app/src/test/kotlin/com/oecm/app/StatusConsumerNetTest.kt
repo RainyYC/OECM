@@ -229,9 +229,10 @@ class StatusConsumerNetTest {
         val missing = names.filterNot { it in covered }.toSet()
 
         // ⚠️ 未覆盖 = 面板会显示"未登记的状态"（它**不猜好坏** ⇒ 不是"算错"，是"漏算"）。
-        //    ⚠️ **t58 已补齐** `PENDING_CONVERGENCE` / `DISABLED` ⇒ 本待办清单**归零**：
-        //    以后面板再漏登记，会在上面那条 `unexpectedlyMissing` 直接报出名字。
-        //    （"条目不许躺着"：这份清单是待办，不是免检牌——已覆盖的条目留在里面，下面照样会红。）
+        //    ⚠️ **t58 已补齐** `PENDING_CONVERGENCE` / `DISABLED`；**t60 又治了灰档的根因**
+        //    （文案改成"按实际出现的状态组句"，连面板不认识的状态名也会现形）
+        //    ⇒ 这份待办清单**归零**。
+        //    （"条目不许躺着"：这是待办，不是免检牌——已覆盖的条目留在里面，下面照样会红。）
         val excused: Map<String, String> = emptyMap()
         val unexpectedlyMissing = missing.filterNot { it in excused.keys }.toSet()
         assertTrue(
