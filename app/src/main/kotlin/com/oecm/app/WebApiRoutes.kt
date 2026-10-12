@@ -37,6 +37,7 @@
  */
 package com.oecm.app
 
+import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebResponse
 import com.oecm.host.web.WebServer
 import com.oecm.southbound.model.CheckStatus
@@ -55,8 +56,26 @@ object WebApiRoutes {
      *
      * ⚠️ 注册**只发生一次**（server 在 start 之前只允许注册一次，重复注册会抛）。
      */
-    fun register(server: WebServer, hub: ReportHub): WebServer {
+    fun register(
+        server: WebServer,
+        hub: ReportHub,
+        /**
+         * 读报告所需的能力（契约 §5.1）。默认 [ApiCapability.INSPECTION_READ]。
+         *
+         * ⚠️ 今天**所有**令牌都含它（`ceiling(human)` 与 `ceiling(agent)` 都含），
+         *    故行为不变；但把要求**写下来**之后，"只读面需要什么能力"就不再靠口头约定——
+         *    将来若有人给某个令牌收窄能力，这条会在 403 里明确说出来。
+         */
+        capability: ApiCapability = ApiCapability.INSPECTION_READ,
+    ): WebServer {
         server.register("GET", PATH_INSPECTION_REPORT) { request ->
+            if (capability !in request.caller.capabilities) {
+                // 与触发路由同一形状的 403（能力不足是**对外可见**的代价，不回显令牌）。
+                return@register WebResponse(
+                    403,
+                    """{"error":"missing_capability","message":"该令牌没有 ${capability.wire} 能力","required":${WebResponse.quote(capability.wire)},"source":${WebResponse.quote(request.caller.source.wire)}}""",
+                )
+            }
             val requestedDevice = request.query[QUERY_DEVICE]?.trim()?.takeIf { it.isNotEmpty() }
             if (requestedDevice != null) {
                 val stored = hub.byDevice(requestedDevice)

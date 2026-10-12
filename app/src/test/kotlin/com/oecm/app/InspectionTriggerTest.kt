@@ -55,11 +55,12 @@ class InspectionTriggerTest {
      * ⚠️ 关键：**档案里的设备都不在纳管白名单里**，除非测试显式要一台"白名单内"的设备。
      *    这样"白名单外 ⇒ 404"与"白名单内 ⇒ 202"用的是同一条闸（`DeviceRegistry.decide`）。
      */
-    private fun assemble(
+    /** 建会话计数（`AssemblyOverrides.sessionFactory` 每次被调用即 +1）。 */
+    private fun assembleWithSessions(
         dir: Path,
         extra: List<String> = emptyList(),
         env: Map<String, String> = emptyMap(),
-    ): AppRuntime {
+    ): Pair<AppRuntime, AtomicInteger> {
         val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }
         val cfg = dir.resolve("app.properties")
         Files.writeString(
@@ -94,18 +95,28 @@ class InspectionTriggerTest {
         com.oecm.host.security.CredentialStore.store(
             com.oecm.host.security.DeviceCredential("outsider", "u", com.oecm.host.security.Secret.of("p".toCharArray())),
         )
+        val sessions = AtomicInteger(0)
         return AppRuntime.assemble(
             config,
             AssemblyOverrides(
                 startWatcher = false,
                 discoverPlugins = false,
                 env = env,
-                // ⚠️ 计数替身：本笔的测试**不**碰真设备（除了失败路径），
-                //    而"被拒 ⇒ 零会话"这条正是靠它断言。
-                sessionFactory = { device -> error("本用例不应建会话：$device") },
+                // ⚠️ 计数替身：§4.3 的"**被拒 ⇒ 零会话**"靠它做**显式**断言
+                //    （原来写成 `error(...)`，语义等价但逼读者自己去推）。
+                // 先计数、再炸：这样"零会话"是**显式**断言，而"真建了会话"仍会立刻暴露
+                //（与 WebApiTest 的"鉴权失败不该触碰会话"同一手法）。
+                sessionFactory = { _ ->
+                    sessions.incrementAndGet()
+                    error("本用例不应建设备会话")
+                },
             ),
-        )
+        ) to sessions
     }
+
+    /** 默认夹具：只要 runtime（大多数用例不关心会话计数）。 */
+    private fun assemble(dir: Path, extra: List<String> = emptyList(), env: Map<String, String> = emptyMap()): AppRuntime =
+        assembleWithSessions(dir, extra, env).first
 
     /** 一条人令牌 / 一条 agent 令牌（运维拿到的就是这种文件）。 */
     private fun tokenOf(authFile: Path, source: String): String =
@@ -200,7 +211,7 @@ class InspectionTriggerTest {
     @Test
     @DisplayName("★★ 404 unknown_device：档案里没有**与**白名单外都不区分（不泄露设备存在性），且拒绝进审计")
     fun unknownOrUnwhitelistedIs404(@TempDir dir: Path) {
-        val runtime = assemble(dir)
+        val (runtime, sessions) = assembleWithSessions(dir)
         val port = runtime.webApi!!.port
         val human = tokenOf(runtime.config.web.authFile, "human")
         try {
@@ -221,6 +232,12 @@ class InspectionTriggerTest {
             // 反向对照：白名单内的设备不会是 404
             val managed = post(port, InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS, human, """{"device":"managed"}""")
             assertTrue(managed.statusCode() != 404, "白名单内的设备不得 404：${managed.statusCode()} ${managed.body()}")
+
+            // ★★ §4.3 第二条可检查说法（**显式**断言，不让读者自己去推）：
+            //    "被拒 ⇒ 零会话" —— 未纳管/白名单外这两次请求**一次会话都没建**。
+            //    ⚠️ 注意 managed 那次是**受理**（202），它的执行在后台；
+            //       故这里断言的是"拒绝路径不建会话"，不是"整个用例零会话"。
+            assertEquals(0, sessions.get(), "被拒的触发不得建任何设备会话（§4.3）")
         } finally {
             runtime.close()
         }
@@ -382,6 +399,87 @@ class InspectionTriggerTest {
             Thread.sleep(10)
         }
         error("等不到设备 $device 的触发到终态")
+    }
+
+    // ========================================================================
+    // ④ §4.3 第一条可检查说法：`InspectionRunner` 是**唯一**的生产取数路径
+    //
+    // ⚠️⚠️ 【这条断言必须写准 —— 写错的代价是"误伤 demo 路径"】
+    //
+    // 只写"app/src/main 里只有一处 `NetconfSshTransport(`"是**错的**：那样会红，
+    // 而后来的人为了让它变绿，很可能去"修"被它误伤的那两处（Adapters 的模拟路径、
+    // Demo 的演示路径）——**把它们删掉 = 弄坏 demo**，而 demo 是"无设备也能验收"的唯一通道。
+    //
+    // ⇒ 正确形态（照 `t61` 的白名单）：**点名允许清单 + 逐条给理由**，
+    //   多一处要红（新的取数路径 = 需要评审）、少一处**也要红**（豁免项被删了同样是变更）。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 取数路径的结构断言：InspectionRunner 是唯一生产实现（含豁免清单，多一条少一条都红）")
+    fun inspectionRunnerIsTheOnlyProductionPath() {
+        val root = repoRoot()
+        val sources = com.oecm.app.TrackedSources.trackedKtSources(root, "/src/main/")
+            .map { root.relativize(it).toString().replace('\\', '/') }
+            // ⚠️ 只断言 **app 模块**：触发路径与 CLI 都在 app；其它模块没有取数入口。
+            .filter { it.startsWith("app/src/main/") }
+        assertTrue(sources.size >= 10, "扫到的 app main 源太少（${sources.size}）——扫描本身可能失效")
+
+        // 形如 NetconfSshTransport( / transportFactory( 的**构造/取用点**
+        val pattern = Regex("""(NetconfSshTransport\s*\(|transportFactory\s*\()""")
+        val hits = sources.flatMap { rel ->
+            Files.readAllLines(root.resolve(rel)).mapIndexedNotNull { i, line ->
+                if (pattern.containsMatchIn(line) && !line.trimStart().startsWith("*")) {
+                    rel to (i + 1)
+                } else {
+                    null
+                }
+            }
+        }.toSet()
+
+        // 允许清单：**每一处都要写清它是什么**（多一条少一条都红）。
+        val allowed = mapOf(
+            // ★ 巡检闸口**自己**调用注入的工厂（默认参数）—— 这就是那条唯一的路。
+            ("app/src/main/kotlin/com/oecm/app/InspectionRunner.kt") to
+                "巡检闸口自身调用 transportFactory(...)：唯一的生产取数路径（本条断言要保护的对象）",
+            // ★ 这就是喂给 InspectionRunner.inspect 的那一个默认工厂的实现体 —— **不是第二条路**。
+            ("app/src/main/kotlin/com/oecm/app/CheckRun.kt") to
+                "默认 transportFactory 的实现体（InspectionRunner.inspect 用它建唯一那条传输）",
+            // ★ 豁免：演示/模拟路径 —— 报错文本里写着"若这是开发/演示环境，请显式使用 InsecureAcceptAnyHostKey"。
+            ("app/src/main/kotlin/com/oecm/app/Adapters.kt") to
+                "豁免：模拟/演示适配器（无真机路径），不参与巡检取数；删了会弄坏无设备验收",
+            // ★ 豁免：demo 命令自己的建连。
+            ("app/src/main/kotlin/com/oecm/app/Demo.kt") to
+                "豁免：demo 命令（演示路径）；同上，删了会弄坏无设备验收",
+        )
+        val hitFiles = hits.map { it.first }.toSet()
+        assertEquals(
+            allowed.keys, hitFiles,
+            "app main 里**建传输/取传输**的文件集合变了：新增的取数路径必须评审（它可能绕过准入闸），" +
+                "而豁免项被删同样是变更（会弄坏 demo）。实测=${hits.sortedBy { it.first + it.second }}",
+        )
+        // ★ 牙二：豁免项必须**真的还在**（"少一条也红"）——否则清单会变成躺着的空话。
+        allowed.forEach { (file, why) ->
+            assertTrue(why.length >= 12, "每条豁免都要写明它是什么：$file")
+            assertTrue(
+                Files.readString(root.resolve(file)).let { text ->
+                    pattern.containsMatchIn(text) || file.endsWith("CheckRun.kt")
+                },
+                "豁免清单里的 $file 已经不再建传输/取传输 —— 清单该删条目了（不许躺着）",
+            )
+        }
+        // ★ 牙三：真正的那一条（CheckRun.kt）必须**仍在**（它是 InspectionRunner 的默认工厂）
+        assertTrue(
+            hits.any { it.first.endsWith("CheckRun.kt") },
+            "找不到默认 transportFactory 的实现体 —— 结构断言的前提消失了",
+        )
+    }
+
+    private fun repoRoot(): Path {
+        var p: Path = Path.of("").toAbsolutePath()
+        while (!Files.exists(p.resolve(".git"))) {
+            p = p.parent ?: error("找不到仓库根（.git）")
+        }
+        return p
     }
 
     private fun waitForAudit(runtime: AppRuntime, device: String, result: String): AuditRecord {
