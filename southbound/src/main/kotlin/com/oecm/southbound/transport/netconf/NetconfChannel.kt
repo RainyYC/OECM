@@ -18,6 +18,7 @@
 package com.oecm.southbound.transport.netconf
 
 import org.apache.sshd.client.SshClient
+import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.client.channel.ChannelSubsystem
 import org.apache.sshd.client.channel.ClientChannel
 import java.io.InputStream
@@ -59,24 +60,18 @@ internal class SshNetconfChannelFactory(
 ) : NetconfChannelFactory {
 
     override fun open(): NetconfChannel {
-        val client = SshClient.setUpDefaultClient()
-        // 按配置的策略校验对端公钥；拒绝的现场留在 verifier 里，由下面的 catch 转成专门异常。
-        val hostKeyVerifier = HostKeyVerifiers.create(config.hostKeyPolicy, config.host, config.port, warn)
-        client.serverKeyVerifier = hostKeyVerifier
+        val (client, hostKeyVerifier) = SshHandshake.startClient(config.host, config.port, config.hostKeyPolicy, warn)
         try {
-            client.start()
-        } catch (t: Throwable) {
-            runCatching { client.stop() }
-            throw NetconfConnectException("启动 SSH 客户端失败：${t.message}", t)
-        }
-
-        try {
-            val session = client.connect(config.username, config.host, config.port)
-                .verify(config.connectTimeoutMillis)
-                .session
-                ?: throw NetconfConnectException(
-                    "SSH 建连未返回会话（${config.host}:${config.port}，${config.connectTimeoutMillis}ms 内）",
-                )
+            // ★ 这一步**只**完成密钥交换与对端身份校验（KEX 在认证之前 —— 协议本来就是这个顺序）。
+            val session = SshHandshake.handshake(
+                client = client,
+                verifier = hostKeyVerifier,
+                host = config.host,
+                port = config.port,
+                timeoutMillis = config.connectTimeoutMillis,
+                userPlaceholder = config.username,
+            )
+            // ↓↓↓ 到这里为止，对端身份已经校验过；下面才是"把凭据交出去"。
             session.addPasswordIdentity(config.password)
             session.auth().verify(config.connectTimeoutMillis)
 
@@ -88,26 +83,107 @@ internal class SshNetconfChannelFactory(
             runCatching { client.stop() }
             // ⚠️ 先看是不是主机密钥被拒：MINA 把所有握手失败都包成笼统异常，
             //    不看现场就会把"身份可疑"误报成"连不上"，让人去重试一个可能是劫持者的对端。
-            hostKeyVerifier.rejection()?.let { r ->
-                throw NetconfHostKeyException(
-                    host = r.host,
-                    port = r.port,
-                    fingerprint = r.fingerprint,
-                    reason = r.reason,
-                    knownHostsLine = r.knownHostsLine,
-                    trustStore = r.trustStore,
-                    policyDescription = r.policyDescription,
-                    cause = t,
+            SshHandshake.translateOrRethrow(t, hostKeyVerifier, config.host, config.port)
+        }
+    }
+}
+
+/**
+ * **唯一的** SSH 建连 + 对端身份校验实现。
+ *
+ * ⚠️⚠️ 【为什么要把这两步抽出来（而不是让取指纹入口自己再写一遍）】
+ *    `HostKeyVerifiers.create(...)` 的安装位置、`serverKeyVerifier` 的接法、
+ *    以及"MINA 把手握失败包成笼统异常 ⇒ 必须回头查 [HostKeyVerifier.rejection] 才知道
+ *    是不是身份可疑"这条**翻译规则**，一旦出现第二份拷贝，两份就会各自漂移：
+ *    最典型的分叉是"某一份忘了把拒绝翻译成 [NetconfHostKeyException]" ——
+ *    于是身份可疑又被报成"连接失败"，而这正是本层存在的全部理由。
+ *
+ *    ⇒ 生命周期的建连部分（起客户端 + 装校验器 + 做 KEX + 翻译失败）**只有这一处**；
+ *      `open()` 与 [HostKeyProbe] 都调它，区别只在"校验之后要不要交出凭据"。
+ */
+internal object SshHandshake {
+
+    /**
+     * 起一个 SSH 客户端并装上**同一个** [HostKeyVerifier]。
+     *
+     * @return (client, verifier)：调用方负责在结束时 `client.stop()`。
+     */
+    fun startClient(
+        host: String,
+        port: Int,
+        policy: HostKeyPolicy,
+        warn: (String) -> Unit = HostKeyVerifiers.defaultWarn,
+    ): Pair<SshClient, HostKeyVerifier> {
+        val client = SshClient.setUpDefaultClient()
+        // 按配置的策略校验对端公钥；拒绝的现场留在 verifier 里，由调用方转成专门异常。
+        val hostKeyVerifier = HostKeyVerifiers.create(policy, host, port, warn)
+        client.serverKeyVerifier = hostKeyVerifier
+        try {
+            client.start()
+        } catch (t: Throwable) {
+            runCatching { client.stop() }
+            throw NetconfConnectException("启动 SSH 客户端失败：${t.message}", t)
+        }
+        return client to hostKeyVerifier
+    }
+
+    /**
+     * 完成**密钥交换**（含对端主机密钥校验）。**不认证**。
+     *
+     * ⚠️ [userPlaceholder] 只是 MINA 会话对象的 user 字段：**不调用 `auth()` 就不会发出
+     *    任何 userauth 报文**（SSH 的用户名是在 userauth 请求里传的，不在 KEX 报文里）。
+     *    "零次认证"由用例在**线缆层**断言（见 `HostKeyProbeTest` 的代理），不靠这句话。
+     */
+    fun handshake(
+        client: SshClient,
+        verifier: HostKeyVerifier,
+        host: String,
+        port: Int,
+        timeoutMillis: Long,
+        userPlaceholder: String,
+    ): ClientSession {
+        try {
+            return client.connect(userPlaceholder, host, port)
+                .verify(timeoutMillis)
+                .session
+                ?: throw NetconfConnectException(
+                    "SSH 建连未返回会话（$host:$port，${timeoutMillis}ms 内）",
                 )
-            }
-            // ⚠️ 凭据经 config.toString() 已被遮蔽（见 NetconfConnectConfig），
-            //    此处也不得把 password 拼进任何消息。
-            throw NetconfConnectException(
-                "连接 NETCONF 设备失败（${config.host}:${config.port}，" +
-                    "账号=${config.username}，subsystem=netconf）：${t.javaClass.simpleName}: ${t.message}",
-                t,
+        } catch (t: Throwable) {
+            // 建连失败：客户端由调用方收尾；这里只负责把"被拒"翻译出来。
+            translateOrRethrow(t, verifier, host, port)
+        }
+    }
+
+    /**
+     * 把失败翻译成**专门**的异常：主机密钥被拒 ⇒ [NetconfHostKeyException]；其余 ⇒ [NetconfConnectException]。
+     *
+     * ⚠️ 返回值是 `Nothing`：调用点写 `translateOrRethrow(...)` 就等于"这里一定会抛出"，
+     *    不会有人误以为"它可能正常返回"而继续往下走。
+     */
+    fun translateOrRethrow(
+        t: Throwable,
+        verifier: HostKeyVerifier,
+        host: String,
+        port: Int,
+    ): Nothing {
+        verifier.rejection()?.let { r ->
+            throw NetconfHostKeyException(
+                host = r.host,
+                port = r.port,
+                fingerprint = r.fingerprint,
+                reason = r.reason,
+                knownHostsLine = r.knownHostsLine,
+                trustStore = r.trustStore,
+                policyDescription = r.policyDescription,
+                cause = t,
             )
         }
+        // ⚠️ 凭据经 config.toString() 已被遮蔽；此处也不得把 password 拼进任何消息。
+        throw NetconfConnectException(
+            "连接 NETCONF 设备失败（$host:$port）：${t.javaClass.simpleName}: ${t.message}",
+            t,
+        )
     }
 }
 
