@@ -167,7 +167,18 @@ internal object CheckRunCommand {
         transportFactory: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
             { profile, credential, policy -> buildTransport(profile, credential, policy) },
     ): InspectionOutcome = InspectionRunner.inspect(
-        config, runtime, deviceId, useMockDevice, env, out, err, clock, transportFactory,
+        config = config,
+        runtime = runtime,
+        deviceId = deviceId,
+        useMockDevice = useMockDevice,
+        env = env,
+        out = out,
+        err = err,
+        clock = clock,
+        transportFactory = transportFactory,
+        // ★★ CLI 也要看**活的设备表**：`t80` 之后配置设备恒为空，
+        //    少了这一行，`check run <id>` 与 HTTP 触发会一起坏（同一个 bug 的两面）。
+        catalog = runtime.deviceCatalog,
     )
 
     /** 建真实传输。凭据的 CharArray 用完即擦（§9.2；String 本身的不可擦除性见 Adapters 的说明）。 */
