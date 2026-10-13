@@ -71,6 +71,22 @@ export const ROUTES = {
   APPROVE: "/oecm/inspection/approve",
   /** 拒绝：上游 `POST /api/inspection/requests/reject`。 */
   REJECT: "/oecm/inspection/reject",
+  // ★ t75 设备管理面（设计文 §5.4/§6.2 的**唯一事实来源**那张表；本地路径与上游同形）
+  /** 设备列表（读）/ 加设备（写）。 */
+  DEVICES: "/oecm/devices",
+  /** 只握手取指纹（**不发凭据**；t73 的 HostKeyProbe）。 */
+  DEVICE_PROBE: "/oecm/devices/trust/probe",
+  /** 确认指纹（必须回传界面展示过的那一个）。 */
+  DEVICE_CONFIRM: "/oecm/devices/trust/confirm",
+  /** 撤销信任（`?id=`；不删设备、不删凭据）。 */
+  DEVICE_UNTRUST: "/oecm/devices/trust",
+  /** 写/覆盖凭据（**口令只在这一条路由上被接受**）。 */
+  DEVICE_CREDENTIALS: "/oecm/devices/credentials",
+  /** Agent 发起设备变更申请（读列表 / 发起）。 */
+  DEVICE_REQUESTS: "/oecm/device-requests",
+  /** 批准 / 拒绝设备变更申请（只有人能）。 */
+  DEVICE_APPROVE: "/oecm/device-requests/approve",
+  DEVICE_REJECT: "/oecm/device-requests/reject",
 };
 
 /**
@@ -83,6 +99,11 @@ export const CAPABILITY = {
   REQUEST: "inspection.request",
   TRIGGER: "inspection.trigger",
   DECIDE: "approval.decide",
+  // ★ t75：设备管理面（设计文 §5.1 的四条，wire 名逐字照抄）
+  DEVICE_READ: "device.read",
+  DEVICE_MANAGE: "device.manage",
+  DEVICE_CREDENTIAL_WRITE: "device.credential.write",
+  DEVICE_REQUEST: "device.request",
 };
 
 /**
@@ -99,12 +120,32 @@ export const CAPABILITY = {
  *    ③ 已在 README 记为契约缺口：**建议上游加一个只读的 capabilities 端点**。
  */
 const CEILING = {
-  human: [CAPABILITY.READ, CAPABILITY.REQUEST, CAPABILITY.TRIGGER, CAPABILITY.DECIDE],
-  agent: [CAPABILITY.READ, CAPABILITY.REQUEST],
+  human: [
+    CAPABILITY.READ,
+    CAPABILITY.REQUEST,
+    CAPABILITY.TRIGGER,
+    CAPABILITY.DECIDE,
+    CAPABILITY.DEVICE_READ,
+    CAPABILITY.DEVICE_MANAGE,
+    CAPABILITY.DEVICE_CREDENTIAL_WRITE,
+    CAPABILITY.DEVICE_REQUEST,
+  ],
+  // ★ agent 拿不到 device.manage / device.credential.write（设计文 §5.1）：
+  //   "Agent 改设备表每次要单次审批"不是流程约定，而是**能力上不可达**。
+  agent: [CAPABILITY.READ, CAPABILITY.REQUEST, CAPABILITY.DEVICE_READ, CAPABILITY.DEVICE_REQUEST],
 };
 
 /** 全部已知能力名（用于把令牌文件里**拼错的**能力如实报出来，而不是静默丢掉）。 */
-export const KNOWN_CAPABILITIES = [CAPABILITY.READ, CAPABILITY.REQUEST, CAPABILITY.TRIGGER, CAPABILITY.DECIDE];
+export const KNOWN_CAPABILITIES = [
+  CAPABILITY.READ,
+  CAPABILITY.REQUEST,
+  CAPABILITY.TRIGGER,
+  CAPABILITY.DECIDE,
+  CAPABILITY.DEVICE_READ,
+  CAPABILITY.DEVICE_MANAGE,
+  CAPABILITY.DEVICE_CREDENTIAL_WRITE,
+  CAPABILITY.DEVICE_REQUEST,
+];
 
 /**
  * 算一个令牌的**有效能力**：`effective = declared(令牌第 4 列) ∩ ceiling(source)`。
@@ -440,6 +481,15 @@ const UPSTREAM = {
   REQUESTS: "/api/inspection/requests",
   APPROVE: "/api/inspection/requests/approve",
   REJECT: "/api/inspection/requests/reject",
+  // ★ t75（设计文 §6.2 端点总表逐条对照）
+  DEVICES: "/api/devices",
+  DEVICE_PROBE: "/api/devices/trust/probe",
+  DEVICE_CONFIRM: "/api/devices/trust/confirm",
+  DEVICE_UNTRUST: "/api/devices/trust",
+  DEVICE_CREDENTIALS: "/api/devices/credentials",
+  DEVICE_REQUESTS: "/api/device-requests",
+  DEVICE_APPROVE: "/api/device-requests/approve",
+  DEVICE_REJECT: "/api/device-requests/reject",
 };
 
 /**
@@ -563,6 +613,93 @@ export function apply(ctx, config) {
     if (body.badJson) return { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体不是 JSON" } } };
     return callUpstream(cfg, { method: "POST", path: UPSTREAM.REJECT, body: body.value });
   });
+
+  // ==========================================================================
+  // ★★ t75：设备管理面（设计文 §5.4 路由→能力表 / §6.2 端点总表，逐条对照）
+  //
+  // ⚠️ 这些路由**都**走宿主半边代理：浏览器不带令牌，也**不带口令** ——
+  //    口令只在 `POST /oecm/devices/credentials`（或设备变更申请）那一条里作为**请求体**
+  //    经过本进程；本进程**不回显、不进日志、不写进任何响应体**（上游按契约也只回长度）。
+  // ==========================================================================
+
+  /** 读 `?id=`（读/删类都走查询串；`{id}` 路径参数做不到，见设计文 §6.1）。 */
+  const idQueryOf = (req) => {
+    const raw = String(req.url ?? "");
+    const q = raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "";
+    const id = new URLSearchParams(q).get("id");
+    return id ? "id=" + encodeURIComponent(id) : undefined;
+  };
+
+  /** 读 JSON 体并统一处理两种坏形状（三个写类路由共用）。 */
+  const bodyOrError = async (req) => {
+    const body = await readJsonBody(req);
+    if (body.tooLarge) return { error: { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体过大" } } } };
+    if (body.badJson) return { error: { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体不是 JSON" } } } };
+    return { value: body.value };
+  };
+
+  // ⑧ 设备表：GET=列表 / POST=加设备 / DELETE=删设备（`?id=`）
+  //    ⚠️ **一条路径只能注册一次**（DSH 的路由是精确匹配、按路径分发）⇒ 三种方法写在同一个
+  //       handler 里按 `req.method` 分派；分成两次 `register` 会在启动时撞车。
+  registerJson(ROUTES.DEVICES, "oecm-dsh-spike: devices proxy", ["GET", "HEAD", "POST", "DELETE"], async (req) => {
+    if (req.method === "GET" || req.method === "HEAD") {
+      return callUpstream(cfg, { method: "GET", path: UPSTREAM.DEVICES });
+    }
+    if (req.method === "DELETE") {
+      // 删设备：连带凭据；配置设备 ⇒ 上游 409 device_from_config（面板原样显示原因）
+      return callUpstream(cfg, { method: "DELETE", path: UPSTREAM.DEVICES, query: idQueryOf(req) });
+    }
+    const b = await bodyOrError(req);
+    if (b.error) return b.error;
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICES, body: b.value });
+  });
+
+  // ⑩ 取指纹（**只握手、不发凭据**；t73 的 HostKeyProbe）
+  registerJson(ROUTES.DEVICE_PROBE, "oecm-dsh-spike: host-key probe proxy", ["POST"], async (req) => {
+    const b = await bodyOrError(req);
+    if (b.error) return b.error;
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_PROBE, body: b.value });
+  });
+
+  // ⑪ 确认指纹（必须回传界面展示过的那一个 —— 与 t65 的 digest 同一条防盲签理由）
+  registerJson(ROUTES.DEVICE_CONFIRM, "oecm-dsh-spike: trust confirm proxy", ["POST"], async (req) => {
+    const b = await bodyOrError(req);
+    if (b.error) return b.error;
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_CONFIRM, body: b.value });
+  });
+
+  // ⑫ 撤销信任（回到 PENDING_TRUST；不删设备、不删凭据）
+  registerJson(ROUTES.DEVICE_UNTRUST, "oecm-dsh-spike: trust revoke proxy", ["DELETE"], (req) =>
+    callUpstream(cfg, { method: "DELETE", path: UPSTREAM.DEVICE_UNTRUST, query: idQueryOf(req) }));
+
+  // ⑬ 写/覆盖凭据（★ 口令只经过这里；本进程不回显、不打日志）
+  registerJson(ROUTES.DEVICE_CREDENTIALS, "oecm-dsh-spike: credentials proxy", ["POST"], async (req) => {
+    const b = await bodyOrError(req);
+    if (b.error) return b.error;
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_CREDENTIALS, body: b.value });
+  });
+
+  // ⑭ 设备变更申请：列表 / 单条（人）/ 发起（Agent 或人）
+  registerJson(ROUTES.DEVICE_REQUESTS, "oecm-dsh-spike: device-requests proxy", ["GET", "HEAD", "POST"], async (req) => {
+    if (req.method === "GET" || req.method === "HEAD") {
+      return callUpstream(cfg, { method: "GET", path: UPSTREAM.DEVICE_REQUESTS, query: idQueryOf(req) });
+    }
+    const b = await bodyOrError(req);
+    if (b.error) return b.error;
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_REQUESTS, body: b.value });
+  });
+
+  // ⑮ 批准 / 拒绝设备变更申请（只有人能；覆盖凭据还要回挑战 `confirm=<deviceId>`）
+  for (const spec of [
+    [ROUTES.DEVICE_APPROVE, UPSTREAM.DEVICE_APPROVE, "device-approve proxy"],
+    [ROUTES.DEVICE_REJECT, UPSTREAM.DEVICE_REJECT, "device-reject proxy"],
+  ]) {
+    registerJson(spec[0], "oecm-dsh-spike: " + spec[2], ["POST"], async (req) => {
+      const b = await bodyOrError(req);
+      if (b.error) return b.error;
+      return callUpstream(cfg, { method: "POST", path: spec[1], body: b.value });
+    });
+  }
 
   // ⚠️ 只打印**路径**，绝不打印令牌或令牌文件内容（§9.2）
   ctx.logger?.info?.(
