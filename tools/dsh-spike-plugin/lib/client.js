@@ -1407,8 +1407,8 @@ window.__ModuleLoader__.load({
 		                : null,
 		              facts.phase === "ok" && facts.row !== null
 		                ? jsxs("div", { key: "r", children: [
-		                  jsx("div", { key: "1", children: "id=" + textOf(facts.row.id) + " · source=" + textOf(facts.row.source) + " · trust=" + textOf(facts.row.trust) + " · credential=" + textOf(facts.row.credential) }),
-		                  jsx("div", { key: "2", children: "连接：" + textOf(facts.row.host) + (textOf(facts.row.port) === "" ? "" : ":" + textOf(facts.row.port)) + " · " + textOf(facts.row.vendor) + " " + textOf(facts.row.model) }),
+		                  jsx("div", { key: "1", children: "id=" + textOf(facts.row.id) + " · trust=" + textOf(facts.row.trust) + " · credential=" + textOf(facts.row.credential) }),
+		                  jsx("div", { key: "2", children: "连接：" + textOf(facts.row.host) + (textOf(facts.row.port) === "" ? "" : ":" + textOf(facts.row.port)) }),
 		                  textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "3", children: "指纹：" + textOf(facts.row.fingerprint) + (textOf(facts.row.confirmedAt) === "" ? "" : "（确认于 " + textOf(facts.row.confirmedAt) + "）") }),
 		                  // ⚠️ 拿不到就如实说"未知"（§9.1 的纪律：不替后端推断型号）
 		                  jsx("div", { key: "4", style: { color: "var(--dsw-alias-label-tertiary)" }, children:
@@ -1571,7 +1571,7 @@ window.__ModuleLoader__.load({
 		}
 
 		/** 设备行里**逐字显示**的字段（其余字段原样列在"其他字段"里，不猜含义）。 */
-		const DEVICE_KNOWN_FIELDS = ["id", "source", "trust", "credential", "host", "port", "vendor", "model", "fingerprint", "confirmedAt"];
+		const DEVICE_KNOWN_FIELDS = ["id", "trust", "credential", "host", "port", "fingerprint", "createdBy", "createdAt"];
 
 		/** 一行设备。⚠️ 整行可点 ⇒ 进专属视图（§9.1）。 */
 		function DeviceRow(props) {
@@ -1598,12 +1598,13 @@ window.__ModuleLoader__.load({
 		    children: [
 		      jsxs("span", { key: "l", style: { display: "inline-flex", gap: "8px", flexWrap: "wrap", alignItems: "baseline" }, children: [
 		        jsx("code", { key: "id", style: { fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: textOf(d.id) }),
-		        jsx("span", { key: "s", "data-oecm-spike": "device-source", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: textOf(d.source) }),
 		        // ★ 状态名**原样**（不翻译成中文状态名）
 		        jsx("span", { key: "t", "data-oecm-spike": "device-trust", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)" }, children: textOf(d.trust) }),
 		      ] }),
 		      jsxs("span", { key: "r", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)", minWidth: 0 }, children: [
-		        textOf(d.host) + (textOf(d.port) === "" ? "" : ":" + textOf(d.port)) + " · " + textOf(d.vendor) + " " + textOf(d.model) +
+		        // ⚠️ 这里**不再有** vendor / model（后端设备项已经没有这两个字段；
+		        //    "删掉字段"绝不能做成"显示空字符串" —— 那一栏干脆不出现）
+		        textOf(d.host) + (textOf(d.port) === "" ? "" : ":" + textOf(d.port)) +
 		          (textOf(d.credential) === "" ? "" : " · 凭据=" + textOf(d.credential)),
 		        extra.length > 0
 		          ? jsx("div", { key: "x", style: { color: "var(--dsw-alias-label-tertiary)" }, children:
@@ -1663,7 +1664,8 @@ window.__ModuleLoader__.load({
 		  const Button = require(PRIMITIVES).Button;
 
 		  const [step, setStep] = React.useState(1);
-		  const [form, setForm] = React.useState({ id: "", host: "", port: "830", vendor: "", model: "" });
+		  // ⚠️ 表单里**没有** vendor / model（后端设备项已无这两个字段；POST 的 payload 也不再带它们）
+		  const [form, setForm] = React.useState({ id: "", host: "", port: "830" });
 		  const [probe, setProbe] = React.useState(null);
 		  const [checked, setChecked] = React.useState(false);
 		  const [manualMode, setManualMode] = React.useState(false);
@@ -1688,7 +1690,7 @@ window.__ModuleLoader__.load({
 
 		  const stepOne = function () {
 		    setNote({ tone: "muted", text: "正在登记设备…" });
-		    callJson(ROUTES.DEVICES, { method: "POST", body: { id: form.id, host: form.host, port: form.port, vendor: form.vendor, model: form.model } }).then(function (r) {
+		    callJson(ROUTES.DEVICES, { method: "POST", body: { id: form.id, host: form.host, port: form.port } }).then(function (r) {
 		      const d = describeCall(r);
 		      if (!r.ok) { setNote(d); return; }
 		      setNote({ tone: "ok", text: "设备已登记（state=" + textOf((r.body.response ?? {}).state) + "）。下一步：取指纹（只握手，不发凭据）。" });
@@ -1735,8 +1737,6 @@ window.__ModuleLoader__.load({
 		      field("id", "设备 id（必填；它同时是文件名，形状由后端校验）"),
 		      field("host", "主机（IP 或域名）"),
 		      field("port", "端口（NETCONF over SSH，缺省 830）"),
-		      field("vendor", "厂商"),
-		      field("model", "型号"),
 		      jsx(Button, { key: "n", "data-oecm-spike": "wizard-next-1", variant: "outline", size: "sm", onClick: stepOne, children: "下一步：取指纹" }),
 		    ] });
 		  } else if (step === 2) {
@@ -2055,7 +2055,7 @@ window.__ModuleLoader__.load({
 		  const [kind, setKind] = React.useState(KINDS[0]);
 		  const [device, setDevice] = React.useState(String(props.deviceId ?? ""));
 		  const [reason, setReason] = React.useState("");
-		  const [payload, setPayload] = React.useState({ host: "", port: "", vendor: "", model: "", fingerprint: "" });
+		  const [payload, setPayload] = React.useState({ host: "", port: "", fingerprint: "" });
 		  const [created, setCreated] = React.useState(null);
 		  const [note, setNote] = React.useState(null);
 		  const [execOpen, setExecOpen] = React.useState(false);
@@ -2079,7 +2079,8 @@ window.__ModuleLoader__.load({
 		    const body = { kind: kind, device: device };
 		    if (reason.trim() !== "") body.reason = reason.trim();
 		    if (kind === "device.add") {
-		      for (const k of ["host", "port", "vendor", "model", "fingerprint"]) if (payload[k].trim() !== "") body[k] = payload[k].trim();
+		      // ⚠️ 不再带 vendor / model（后端设备项与创建接口都已没有这两个字段）
+		      for (const k of ["host", "port", "fingerprint"]) if (payload[k].trim() !== "") body[k] = payload[k].trim();
 		    } else if (kind === "device.trust.confirm") {
 		      if (payload.fingerprint.trim() !== "") body.fingerprint = payload.fingerprint.trim();
 		    }
@@ -2156,8 +2157,6 @@ window.__ModuleLoader__.load({
 		        ? jsxs("div", { key: "add", children: [
 		          jsx("label", { key: "h", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "host" }), input("host", payload.host, function (v) { setPayload(function (p) { return Object.assign({}, p, { host: v }); }); })] }),
 		          jsx("label", { key: "p", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "port" }), input("port", payload.port, function (v) { setPayload(function (p) { return Object.assign({}, p, { port: v }); }); })] }),
-		          jsx("label", { key: "v", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "vendor" }), input("vendor", payload.vendor, function (v) { setPayload(function (p) { return Object.assign({}, p, { vendor: v }); }); })] }),
-		          jsx("label", { key: "m", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "model" }), input("model", payload.model, function (v) { setPayload(function (p) { return Object.assign({}, p, { model: v }); }); })] }),
 		        ] })
 		        : null,
 		      kind === "device.trust.confirm"
