@@ -985,3 +985,43 @@ Lead 的理解（**待用户确认**）：
 ⚠️ **当前真实暴露面**（与 §15.3 一致）：设备表的增删与**信任确认**现在都能经 HTTP 做（都要 `device.manage`），
 但 **Agent 的逐次审批尚未落** ⇒ agent 令牌没有那两个写类能力、且"申请"这条链还没实现
 ⇒ **agent 目前完全改不了设备表、也确认不了信任**（安全的默认）。
+
+---
+
+## §17 落地进度（t74 attempt 5）：**收口**——12 条端点齐、③④⑤⑥ 全落
+
+> 进度记录，不是契约改写。§16 的逐片表按本节更新。
+
+| 切片 | 状态 | 端点/事件 |
+|---|---|---|
+| ① 设备表 | ✅ | `GET/POST/DELETE /api/devices` |
+| ② 凭据库 | ✅ | `POST /api/devices/credentials` |
+| ③ 信任流 | ✅ | `POST /api/devices/trust/probe`、`…/confirm`、`DELETE /api/devices/trust` |
+| ④ 审批 | ✅ | `POST/GET /api/device-requests`、`…/approve`、`…/reject`、`…/execute`（**六条**，含 `GET ?id=` 单条） |
+| ⑤ 端点 | ✅ | **12 条**齐（上表合计 3+1+3+5=12 行，其中 approve/reject 两条） |
+| ⑥ 审计 | ✅ | **14 个事件**：`device.add`/`device.delete`/`device.credential.delete`/`device.credential.write`/`device.trust.probe`/`device.trust.confirm`/`device.trust.revoke`/`device.request`/`device.request.approve`/`device.request.reject`/`device.request.execute`（外加巡检那族的 4 个沿用） |
+| ⑦ 删 §9.7 + P3 + R25 | ✅ | 见 §14 |
+| ⑧ README 索引 | ✅ | 见 §13 |
+
+### 17.1 ★★ 两条"必须说出口"的话（本笔都落到了代码里，且有用例钉住）
+
+1. **审批人看不到口令**。`device.credential.write` 的申请 **payload 是空的**：申请路由出现口令形状的字段
+   ⇒ 400（口令只在**执行时**提交）。待批列表每条都带 `approverNote`，口令类那条写着：
+   > 审批人看不到口令：你批准的是「让 Agent 为该设备换凭据」，不是批准某个具体口令。
+   > 口令在执行时才由申请人提交，且经挑战（confirm）确认换的是这台设备。
+
+   ★ 同一句话进**审计**（`approver_note`）。不说出口的代价是**错误的安心感**。
+2. **票不归还 ≠ 惩罚手滑**。覆盖凭据的挑战（`confirm=<设备 id>`）校验放在 **claim 之前**：
+   挑战错/缺字段是**客户端错误**（设备一次都没被碰过），烧票只会让"改对了再试一次"变成 409
+   —— 与 t65"设备忙不烧票"同一个道理；而"执行失败不归还"针对的是**已经跑起来之后**的失败
+   （分不清设备有没有被碰到）。⭐ 这一条是**本笔的用例抓出来的**：最初的实现把校验放在 claim 之后，
+   用例的"挑战错 ⇒ 拒；改对了 ⇒ 应当成功"直接红。
+
+### 17.2 ⭐ 一处"复用"的代价与收益
+
+批准链**复用**了 t65 的 `ApprovalStore`（`kind` 泛化 + `payload` 进摘要）与**同一个** `ApproverIdentity`：
+· 收益：**"谁能批准"只有一份定义**（不新开"设备批准人"，否则迟早出现把巡检的批准人用到设备变更上）；
+  摘要防盲签、单次消费、两个过期这些性质**自动继承**，不必各写一遍。
+· 代价：`InspectionRequest` 这个**名字**现在装着设备变更申请 —— 名字比内容窄了。
+  本笔选择**不改名**（改名会波及 t65 的四处调用与文档），而是在 `kind` 字段上写清；
+  若后续要改名，`DeviceChangeRequest` 是更好的名字（记在这里，免得下次有人以为它是漏改）。

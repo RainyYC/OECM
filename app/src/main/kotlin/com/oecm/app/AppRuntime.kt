@@ -407,6 +407,18 @@ class AppRuntime internal constructor(
                 catalog = { runtimeProvider().deviceCatalog },
                 trust = deviceTrust,
             )
+            // 设备变更申请（t74 切片④）：Agent 只能申请，人批准后才动设备表/凭据/信任锚。
+            // ⚠️ 与巡检**同一个** ApproverIdentity 类型、同一个 ApprovalStore 类（只是窗口不同，P6）。
+            val deviceRequests = DeviceChangeRequests(
+                runtimeProvider = runtimeProvider,
+                store = deviceStore,
+                credentials = credentialFile,
+                trust = deviceTrust,
+                clock = clock,
+                pendingTtlMs = config.deviceApprovalPendingTtlMs,
+                ticketTtlMs = config.deviceApprovalTicketTtlMs,
+            )
+            DeviceChangeRequestRoutes.register(server, deviceRequests, config)
             // 审批链的路由（契约 §5.1 剩下的几条）：申请 / 列待批 / 单条 / 批准 / 拒绝 / 执行。
             InspectionApprovalRoutes.register(
                 server = server,

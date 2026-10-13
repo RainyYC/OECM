@@ -154,6 +154,17 @@ data class AppConfig(
 
     /** 已批票的有效期（ms）。见 [ConfigKeys.APPROVAL_TICKET_TTL_MS]。 */
     val approvalTicketTtlMs: Long = 60_000,
+
+    /**
+     * **设备变更**申请的待批有效期（ms，默认 **30 分钟**；P6）。
+     *
+     * ⚠️ 与巡检那一档**刻意不同**：确认信任锚常要人走到机柜前核对指纹，
+     *    把 5 分钟的窗口套上去，只会训练出"先把窗口调大"或"干脆手填指纹绕过"两种坏习惯。
+     */
+    val deviceApprovalPendingTtlMs: Long = 1_800_000,
+
+    /** **设备变更**已批票的有效期（ms，默认 **10 分钟**；P6）。 */
+    val deviceApprovalTicketTtlMs: Long = 600_000,
     val sessionRaw: Map<String, String>,
     val pluginRaw: Map<String, String>,
     val demo: DemoConfig,
@@ -267,6 +278,12 @@ object ConfigKeys {
      *    "批准人心里的上下文早已过期"这两件事的概率越低（契约 §3.5）。
      */
     const val APPROVAL_TICKET_TTL_MS = "oecm.approval.ticketTtlMs"
+
+    /** 设备变更申请的待批有效期（t74，P6：默认 30 分钟）。 */
+    const val DEVICE_APPROVAL_PENDING_TTL_MS = "oecm.deviceApproval.pendingTtlMs"
+
+    /** 设备变更已批票的有效期（t74，P6：默认 10 分钟）。 */
+    const val DEVICE_APPROVAL_TICKET_TTL_MS = "oecm.deviceApproval.ticketTtlMs"
     const val HOSTKEY_KNOWN_HOSTS = "oecm.device.hostKey.knownHosts"
     const val HOSTKEY_FINGERPRINTS = "oecm.device.hostKey.fingerprints"
     const val HOSTKEY_TOFU = "oecm.device.hostKey.tofu"
@@ -315,6 +332,8 @@ object ConfigKeys {
         CREDENTIALS_FILE to "OECM_CREDENTIALS_FILE",
         APPROVAL_PENDING_TTL_MS to "OECM_APPROVAL_PENDING_TTL_MS",
         APPROVAL_TICKET_TTL_MS to "OECM_APPROVAL_TICKET_TTL_MS",
+        DEVICE_APPROVAL_PENDING_TTL_MS to "OECM_DEVICE_APPROVAL_PENDING_TTL_MS",
+        DEVICE_APPROVAL_TICKET_TTL_MS to "OECM_DEVICE_APPROVAL_TICKET_TTL_MS",
         DEVICE_CAPACITY to "OECM_DEVICE_CAPACITY",
         HOSTKEY_KNOWN_HOSTS to "OECM_HOSTKEY_KNOWN_HOSTS",
         HOSTKEY_FINGERPRINTS to "OECM_HOSTKEY_FINGERPRINTS",
@@ -617,6 +636,14 @@ object AppConfigLoader {
                 throw ConfigException("${ConfigKeys.INSPECTION_MIN_INTERVAL_MS} 不得为负（原样收到：$it）")
             }
         }
+        val deviceApprovalPendingTtlMs = longOf(
+            raw(ConfigKeys.DEVICE_APPROVAL_PENDING_TTL_MS) ?: "1800000",
+            ConfigKeys.DEVICE_APPROVAL_PENDING_TTL_MS,
+        )
+        val deviceApprovalTicketTtlMs = longOf(
+            raw(ConfigKeys.DEVICE_APPROVAL_TICKET_TTL_MS) ?: "600000",
+            ConfigKeys.DEVICE_APPROVAL_TICKET_TTL_MS,
+        )
         val approvalPendingTtlMs = longOf(
             raw(ConfigKeys.APPROVAL_PENDING_TTL_MS) ?: "300000",
             ConfigKeys.APPROVAL_PENDING_TTL_MS,
@@ -738,6 +765,8 @@ object AppConfigLoader {
             inspectionMinIntervalMs = inspectionMinIntervalMs,
             approvalPendingTtlMs = approvalPendingTtlMs,
             approvalTicketTtlMs = approvalTicketTtlMs,
+            deviceApprovalPendingTtlMs = deviceApprovalPendingTtlMs,
+            deviceApprovalTicketTtlMs = deviceApprovalTicketTtlMs,
             sessionRaw = sessionRaw,
             pluginRaw = pluginRaw,
             demo = demo,
