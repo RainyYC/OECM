@@ -882,3 +882,47 @@ Lead 的理解（**待用户确认**）：
 §9.2 的凭据库与设备表都在 `.dsh-home/` 下（0600/0700、`.gitignore` 已覆盖）：
 **0600 防的是同机其它用户，防不住 root 与镜像/备份快照** ⇒ 运维手册已加一条：
 **把 `.dsh-home/` 排除出备份与镜像**（否则"凭据不落文档/不进 git"这条纪律会被一次快照带走）。
+
+---
+
+## §15 落地进度（t74 attempt 3）：设备/凭据的第一条**竖线**已通
+
+> 进度记录，不是契约改写。§13 的逐片表按本节更新。
+
+| 切片 | 状态 | 说明 |
+|---|---|---|
+| ① 设备表 | ✅ | 载体（DeviceStore）**+ 尾巴已接线**：配置设备与动态设备合并成一份 `devices`；两侧同 id ⇒ **启动失败**；`configDeviceIds` 回答"是不是配置来的" |
+| ② 凭据库 | ✅ | `CredentialFile`（0600 TSV，key=deviceId，原子重写，删即删）**+ 已接到 HTTP 面** |
+| ③ 信任流 | ⏳ | probe/confirm/revoke 三条**未做**（本片只到"手填指纹"这一步：`POST /api/devices` 可带 `fingerprint`） |
+| ④ 能力与审批 | ◐ | **能力已落**（4 个新名 + agent ceiling 不含写类两个）；**审批（kind 泛化 + 覆盖凭据的挑战）未做** |
+| ⑤ 端点 | ◐ | 已落 4 条（`GET/POST/DELETE /api/devices`、`POST /api/devices/credentials`）；剩 `trust/*` 三条与 `device-requests` 五条 |
+| ⑥ 审计 | ◐ | 已落 4 个事件（add/delete/credential.delete/credential.write，含失败留痕与只记长度）；剩 probe/confirm/revoke 与申请/批准/执行三段 |
+| ⑦ 删 §9.7 | ✅ | 见 §14 |
+| ⑧ README 索引 | ✅ | 见 §13 |
+
+### 15.1 ★ 本片被用例抓到的两个**真 bug**（都已修，且第二个**不止在本片**）
+
+1. **数组被转义成字符串**：`jsonObject("devices" to joinToString("[", "]"))` 会把整串转义 ⇒
+   客户端拿到 `"devices":"[{…}]"`（**字符串，不是数组**）⇒ 面板一解析就炸。
+   ⇒ 新增 `jsonRaw`（值**按原样**嵌入）；★ **同一个 bug 在 t65 的待批列表里也躺着**
+   （当时那条用例只测了 403 分支，没测列表体）⇒ 两处一并修，并补"必须是数组"的断言。
+2. **凭据存在性判错**：按 `CredentialStore.get(id)` 查 ⇒ 配置设备（key 是 `storeKey`）**永远显示 MISSING**。
+   ⇒ 改成**按它的引用**判（`Store(key)` / `Env(host)` 两条通路）—— 面板与后端说法不一致会让人怀疑整条链路。
+
+### 15.2 一处"守卫红得正是时候"
+
+`InspectionTriggerTest` 里那条"**非 GET 路由恰好是名单里那些**"在本片变红 —— 而它的报错**自己说了**：
+"这次红是预期的、也是好事 —— 写路径变了，就该有人看一眼"。⇒ 按它的指引把名单从 5 条改成 8 条
+（**不改成子集、不加跳过**）。★ 这正是 t63 设计文 §7.2① 想要的那种守卫：**新增一条能改世界的路由，
+必须留下一次人工痕迹**。
+
+### 15.3 仍未做（下一笔的开工点）
+
+③ 信任流（probe/confirm/revoke，`HostKeyProbe` 已就位；★ `trusted=false` **不是失败**）；
+④ 审批（复用 `ApprovalStore` 泛化 kind、覆盖凭据的**挑战** `confirm=<deviceId>`）；
+⑤ 剩 8 条端点（`device-requests` 五条 + `trust/*` 三条）；
+⑥ 剩 6 个事件（probe/confirm/revoke + 申请/批准/执行）。
+⚠️ **当前真实暴露面**（与 §14.3 第 4 条一致）：设备表的**增删**已经可经 HTTP 做，
+但**Agent 的逐次审批（④）还没落** ⇒ 目前"能改设备表"的只有持 `device.manage` / `device.credential.write`
+的令牌（agent 令牌**没有**这两个能力，故它仍然只能申请——而"申请"这条链**尚未实现**，
+所以 agent 现在**完全改不了设备表**，这是安全的默认）。
