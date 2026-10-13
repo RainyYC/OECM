@@ -164,6 +164,8 @@ ls plugin-checkitem/build/plugin-jars/ | grep '^nmlite-'   # 有输出 = 旧产�
 | [`docs/Agent集成设计.md`](docs/Agent集成设计.md) | **DSH 作为 Agent 面**的集成设计（对规格的三条补充约束，待维护侧确认） |
 | [`docs/P2-验收清单.md`](docs/P2-验收清单.md) | P2 验收标准、集成约束、基线数字、检查工具自身的坑 |
 | [`docs/P1-一致性核对.md`](docs/P1-一致性核对.md) | P1 的 21 条一致性问题 |
+| [`docs/HostKeyProbe-取指纹入口.md`](docs/HostKeyProbe-取指纹入口.md) | **「只做 KEX、不认证」的取指纹入口**（加设备时「先看指纹、再输密码」的接口与语义） |
+| [`docs/Agent动态管理OXC-设计.md`](docs/Agent动态管理OXC-设计.md) | **前端动态管理 OXC 的契约设计**（设备表 / 凭据库 / 信任流 / 12 路由 / 删 §9.7 的替代说明） |
 | [`docs/handoff/`](docs/handoff/) | 各模块的交接记录 |
 | `DOC-EXCHANGE.md` | 与文档维护侧的双向通道（**gitignore，不进仓库**） |
 | `goal-V2.2.md` | **交付规格（唯一权威）**——由维护侧同步，勿直接改 |
