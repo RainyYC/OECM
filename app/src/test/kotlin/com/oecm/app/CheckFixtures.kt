@@ -67,8 +67,6 @@ internal object CheckFixtures {
         val lines = listOf(
             "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
             "oecm.checks.config=" + checksYaml.asPropsValue(),
-            "admission.segments=127.0.0.0/8",
-            "admission.vendors.Huawei.models=TKP1OM256",
             "devices.PORT1.host=127.0.0.1",
             "devices.PORT1.vendor=Huawei",
             "devices.PORT1.model=TKP1OM256",

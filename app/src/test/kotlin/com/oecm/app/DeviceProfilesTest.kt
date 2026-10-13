@@ -20,7 +20,6 @@ import com.oecm.host.device.DeviceRegistry
 import com.oecm.host.security.CredentialStore
 import com.oecm.host.security.DeviceCredential
 import com.oecm.host.security.Secret
-import com.oecm.host.whitelist.DeviceWhitelist
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -60,9 +59,6 @@ class DeviceProfilesTest {
     private val globalKnownHosts: HostKeyConfig
         get() = HostKeyConfig(knownHostsPath = tempPath("global_known_hosts").toAbsolutePath().toString())
 
-    private val permissiveWhitelist: DeviceWhitelist
-        get() = DeviceWhitelist.of(listOf("127.0.0.0/8", "10.0.0.0/8"), mapOf("Huawei" to listOf("TKP1OM256")))
-
     // ========================================================================
     // 1. 解析：正常档案
     // ========================================================================
@@ -93,7 +89,7 @@ class DeviceProfilesTest {
         assertEquals(perDevice, (p.hostKey as HostKeyPolicy.KnownHosts).path.toString())
 
         // 准入：三要素齐 + 信任锚有 + 凭据可取 ⇒ 允许
-        val decision = DeviceRegistry.of(profiles, permissiveWhitelist).decide("PORT1")
+        val decision = DeviceRegistry.of(profiles).decide("PORT1")
         assertTrue(decision is ConnectDecision.Allowed, "正常档案应允许建连，实际=$decision")
     }
 
@@ -186,12 +182,15 @@ class DeviceProfilesTest {
         )
         assertNull(profiles.single().model, "缺省型号必须解析成'未知'，而不是空串凑合")
 
-        val decision = DeviceRegistry.of(profiles, permissiveWhitelist).decide("PORT1")
-        assertTrue(decision is ConnectDecision.Refused, "缺型号必须拒绝接入，实际=$decision")
-        val refused = decision as ConnectDecision.Refused
-        assertEquals(com.oecm.host.device.RefusalReason.MODEL_UNKNOWN, refused.reason)
-        assertTrue(refused.detail.contains("B4"), "原因要指向 §11.2-B4：${refused.detail}")
-        assertTrue(refused.fixHint.contains("整机型号"), refused.fixHint)
+        // ★ §9.7 已删除（t74）：型号**不再参与准入** ⇒ 缺型号**不再**拒连。
+        //   ⚠️ 这是**行为变化**，不是"放宽校验"：过去 MODEL_UNKNOWN 是一条绊线
+        //   （"先去量设备"），它随白名单一起被删除；替代是"设备视图如实显示型号未知 + probe 必做"。
+        val decision = DeviceRegistry.of(profiles).decide("PORT1")
+        assertTrue(decision is ConnectDecision.Allowed, "型号未知不再拒连（设计文 §8.3 的放弃清单第 2 条）：$decision")
+        // 反向对照：**同样缺型号**，但把信任锚摘掉 ⇒ 仍然拒（fail-closed 没被这次删除带走）
+        val noAnchor = profiles.single().copy(hostKey = null)
+        val refused = DeviceRegistry.of(listOf(noAnchor)).decide("PORT1") as ConnectDecision.Refused
+        assertEquals(com.oecm.host.device.RefusalReason.HOST_KEY_UNCONFIGURED, refused.reason)
     }
 
     // ========================================================================
@@ -212,7 +211,7 @@ class DeviceProfilesTest {
         )
         assertNull(profiles.single().hostKey, "两者都没有 ⇒ 档案里 hostKey 必须为 null")
 
-        val decision = DeviceRegistry.of(profiles, permissiveWhitelist).decide("PORT1")
+        val decision = DeviceRegistry.of(profiles).decide("PORT1")
         assertTrue(decision is ConnectDecision.Refused, "缺信任锚必须拒绝接入，实际=$decision")
         val refused = decision as ConnectDecision.Refused
         assertEquals(com.oecm.host.device.RefusalReason.HOST_KEY_UNCONFIGURED, refused.reason)

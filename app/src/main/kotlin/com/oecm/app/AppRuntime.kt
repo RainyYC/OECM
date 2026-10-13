@@ -38,7 +38,6 @@ import com.oecm.host.audit.Subject
 import com.oecm.host.schedule.JobScheduler
 import com.oecm.host.security.Log
 import com.oecm.host.security.Logs
-import com.oecm.host.whitelist.DeviceWhitelist
 import com.oecm.plugin.loader.CoreServices
 import com.oecm.plugin.loader.PluginConfigSource
 import com.oecm.plugin.loader.PluginLoader
@@ -91,7 +90,6 @@ class AppRuntime internal constructor(
     val audit: AuditLog,
     val coreAudit: CoreAuditSink,
     val scheduler: JobScheduler,
-    val whitelist: DeviceWhitelist,
     val sessionConfig: SessionConfig,
     val arbiter: SessionArbiter,
     val sessionResources: ManagedResourceRegistry,
@@ -196,16 +194,15 @@ class AppRuntime internal constructor(
             )
 
             // ── 2. host：白名单（§9.7）───────────────────────────────────────
-            val whitelist: DeviceWhitelist = config.admission.toWhitelist()
-            if (config.admission.isEmpty) {
+            // ★ §9.7 纳管白名单已删除（t74）：原本这里有"空白名单 ⇒ 拒绝一切"与
+            //   "非法条目告警"两段。它们的**替代**是设备表本身：
+            //   · 表为空 ⇒ 没有任何在册设备 ⇒ 一切 id 都撞 `UNKNOWN_DEVICE`（同样是 fail-closed）；
+            //   · 表项**解析失败会拒绝启动**（`DeviceStore.open` 抛错），而不是"忽略这一条"。
+            if (config.devices.isEmpty()) {
                 log.warn(
-                    "纳管白名单为空 → fail-closed：拒绝一切设备接入（§9.7）。" +
-                        "这是安全默认值：误配必须表现为连不上，而不是全放行。",
+                    "设备表为空 → 没有在册设备：任何 id 都会被拒（UNKNOWN_DEVICE）。" +
+                        "这与删除前的空 §9.7 白名单同为 fail-closed，但入口是「加设备」而不是「改配置段」。",
                 )
-            }
-            if (whitelist.invalidEntries.isNotEmpty()) {
-                // 非法条目必须被报出来（静默丢弃会让运维以为"配了就生效"）。
-                log.warn("白名单里有无法解析的条目（已忽略，但请修正）：${whitelist.invalidEntries}")
             }
 
             // ── 3. host：调度（§6.4 / §9.6）─────────────────────────────────
@@ -316,7 +313,6 @@ class AppRuntime internal constructor(
                 audit = audit,
                 coreAudit = coreAudit,
                 scheduler = scheduler,
-                whitelist = whitelist,
                 sessionConfig = sessionConfig,
                 arbiter = arbiter,
                 sessionResources = sessionResources,

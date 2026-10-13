@@ -82,8 +82,6 @@ class StandaloneMockAcceptanceTest {
         val lines = listOf(
             "oecm.plugins.dir=" + plugins.asPropsValue(),
             "oecm.checks.config=" + checksYaml.asPropsValue(),
-            "admission.segments=127.0.0.0/8",
-            "admission.vendors.Huawei.models=TKP1OM256",
             "devices.MOCK1.host=127.0.0.1",
             "devices.MOCK1.port=$port",
             "devices.MOCK1.vendor=Huawei",

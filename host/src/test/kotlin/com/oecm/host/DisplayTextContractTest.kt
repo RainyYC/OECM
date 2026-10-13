@@ -42,7 +42,6 @@ import com.oecm.host.security.Redactor
 import com.oecm.host.web.ApiTokenFile
 import com.oecm.host.web.ApiTokenFileException
 import com.oecm.host.web.TokenFilePermissions
-import com.oecm.host.whitelist.DeviceWhitelist
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -56,11 +55,6 @@ import java.nio.file.attribute.PosixFilePermission
 import java.time.Instant
 
 class DisplayTextContractTest {
-
-    private val whitelist = DeviceWhitelist.of(
-        allowedSegments = listOf("10.1.0.0/24"),
-        vendors = mapOf("huawei" to listOf("TKP1OM256")),
-    )
 
     private fun profile(
         id: String = "ocs-1",
@@ -88,22 +82,17 @@ class DisplayTextContractTest {
         val hasCredential: (String) -> String? = { if (it.endsWith("_USERNAME")) "ops" else "secret" }
 
         fun decide(id: String, profiles: List<DeviceProfile>, env: (String) -> String? = hasCredential) {
-            val decision = DeviceRegistry.of(profiles, whitelist).decide(id, env)
+            val decision = DeviceRegistry.of(profiles).decide(id, env)
             assertTrue(decision is ConnectDecision.Refused, "$id 应当被拒：$decision")
             val r = decision as ConnectDecision.Refused
             seen[r.reason] = r.detail to r.fixHint
         }
 
         decide("nope", listOf(profile()))                                   // UNKNOWN_DEVICE
-        decide("ocs-1", listOf(profile(host = "192.168.5.5")))              // IP_NOT_ALLOWED
         decide("ocs-1", listOf(profile(hostKey = null)))                    // HOST_KEY_UNCONFIGURED
         decide("ocs-1", listOf(profile(credential = CredentialRef.Env("missing"))), env = { null }) // CREDENTIAL_UNAVAILABLE
-        decide("ocs-1", listOf(profile(vendor = null)))                     // VENDOR_NOT_ALLOWED（未知）
-        decide("ocs-1", listOf(profile(model = null)))                      // MODEL_UNKNOWN
-        decide("ocs-1", listOf(profile(model = "OTHER-MODEL")))             // MODEL_NOT_ALLOWED
-        decide("ocs-1", listOf(profile(vendor = "ciena")))                  // VENDOR_NOT_ALLOWED（不在白名单）
 
-        // ★ 跑到的原因集合必须等于枚举全集：新增一类拒绝时，上面的夹具必须补上
+        // ★ 跑到的原因集合必须等于枚举全集（§9.7 删除后只剩三条）：新增一类拒绝时，上面的夹具必须补上
         assertEquals(
             RefusalReason.entries.toSet(), seen.keys,
             "每种拒绝原因都要被这套夹具覆盖（新增原因时守卫要一起长）：缺 ${RefusalReason.entries - seen.keys}",
@@ -117,7 +106,7 @@ class DisplayTextContractTest {
     @Test
     @DisplayName("★ 凭据缺失那条的原文要「可照做」（不含记号，且指向环境变量/凭据库）")
     fun `credential unavailable hint stays actionable`() {
-        val decision = DeviceRegistry.of(listOf(profile(credential = CredentialRef.Env("missing"))), whitelist)
+        val decision = DeviceRegistry.of(listOf(profile(credential = CredentialRef.Env("missing"))))
             .decide("ocs-1", { null })
         val refused = decision as ConnectDecision.Refused
         assertEquals(RefusalReason.CREDENTIAL_UNAVAILABLE, refused.reason)

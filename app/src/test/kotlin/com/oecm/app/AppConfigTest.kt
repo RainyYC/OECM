@@ -1,7 +1,5 @@
 package com.oecm.app
 
-import com.oecm.host.whitelist.AdmissionDecision
-import com.oecm.host.whitelist.AdmissionRequest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
@@ -27,23 +25,19 @@ class AppConfigTest {
         AppConfigLoader.load(env = env, propertiesText = text)
 
     @Test
-    @DisplayName("默认值都在安全一侧：白名单 fail-closed、容量 1（§6.4）、审计进内存（不会偷偷落盘）")
+    @DisplayName("默认值都在安全一侧：设备表为空（fail-closed）、容量 1（§6.4）、审计进内存（不会偷偷落盘）")
     fun `默认值`() {
         val c = load("")
         assertEquals(Path.of("plugins"), c.pluginsDir)
         assertNull(c.auditPath, "未配置审计路径时应当走内存（demo/测试），而不是悄悄写文件")
         assertEquals(1, c.deviceCapacity, "§6.4：默认容量必须是 1（严格串行）")
         assertEquals(4, c.maxConcurrent)
-        assertTrue(c.admission.isEmpty)
-        // ★ 空白名单 = denyAll = **拒绝一切**（误配必须表现为连不上，而不是全放行）
+        // ★ §9.7 删除后，fail-closed 的载体换成**设备表**：空表 ⇒ 没有在册设备
+        assertTrue(c.devices.isEmpty(), "默认没有任何在册设备")
         assertInstanceOf(
-            AdmissionDecision.IpNotAllowed::class.java,
-            c.admission.toWhitelist().preCheck("10.1.0.1"),
-        )
-        assertInstanceOf(
-            AdmissionDecision.IpNotAllowed::class.java,
-            c.admission.toWhitelist().admit(AdmissionRequest("10.1.0.1", "huawei", "TKP1OM256")),
-            "空白名单时即使厂商/型号都对也必须拒绝",
+            com.oecm.host.device.ConnectDecision.Refused::class.java,
+            com.oecm.host.device.DeviceRegistry.of(c.devices).decide("anything", { null }),
+            "空设备表必须拒绝一切目标（与删除前「空白名单拒绝一切」同一条语义）",
         )
         assertEquals(Duration.ofMinutes(10), c.sessionConfig().idleTimeout, "会话默认值来自 session 模块")
         c.sessionPendingVerification() // 不抛即可（待确认项要能被列出来）
@@ -58,8 +52,6 @@ class AppConfigTest {
             oecm.audit.path=/var/log/oecm/audit.jsonl
             oecm.scheduler.maxConcurrent=8
             oecm.scheduler.deviceCapacity=1
-            admission.segments=10.1.0.0/16, 10.2.3.0/24
-            admission.vendors.HUAWEI.models=TKP1OM256,TKP1OMC
             session.idleTimeout=30m
             plugin.demo.checkitem.threshold=13.4
             """.trimIndent(),
@@ -67,21 +59,37 @@ class AppConfigTest {
         assertEquals(Path.of("/opt/oecm/plugins"), c.pluginsDir)
         assertEquals(Path.of("/var/log/oecm/audit.jsonl"), c.auditPath)
         assertEquals(8, c.maxConcurrent)
-        assertEquals(listOf("10.1.0.0/16", "10.2.3.0/24"), c.admission.segments)
-        assertEquals(mapOf("huawei" to listOf("TKP1OM256", "TKP1OMC")), c.admission.vendors, "厂商键应归一化为小写")
         assertEquals(mapOf("plugin.demo.checkitem.threshold" to "13.4"), c.pluginRaw)
         assertEquals(Duration.ofMinutes(30), c.sessionConfig().idleTimeout)
         assertEquals(mapOf("session.idleTimeout" to "30m"), c.sessionRaw)
+    }
 
-        // 白名单真的生效：段内放行、段外拒绝
-        val wl = c.admission.toWhitelist()
-        assertEquals(AdmissionDecision.IpAllowed, wl.preCheck("10.1.5.5"))
-        assertInstanceOf(AdmissionDecision.IpNotAllowed::class.java, wl.preCheck("10.3.0.1"))
-        assertEquals(
-            AdmissionDecision.Admitted,
-            wl.admit(AdmissionRequest("10.1.5.5", "HUAWEI", "TKP1OM256")),
-            "厂商大小写归一 + 型号精确匹配（与 DeviceWhitelist 的口径一致）",
-        )
+    @Test
+    @DisplayName("★★ 遗留 `admission.*` 键 ⇒ **启动失败**，且报错说清「该机制已删除」（不是静默忽略）")
+    fun `admission 遗留键拒绝启动`() {
+        val e = assertThrows(ConfigException::class.java) {
+            load(
+                """
+                admission.segments=10.1.0.0/16
+                admission.vendors.HUAWEI.models=TKP1OM256
+                """.trimIndent(),
+            )
+        }
+        val msg = e.message.orEmpty()
+        assertTrue(msg.contains("已删除"), "要说清机制被删了：$msg")
+        assertTrue(msg.contains("§9.7"), "要点名是哪一节：$msg")
+        assertTrue(msg.contains("admission.segments"), "要列出**具体键**（运维照删即可）：$msg")
+        assertTrue(msg.contains("设备表"), "要给出替代（准入面现在是设备表）：$msg")
+        // ★ 反向对照：同样内容、**删掉那两个键**之后必须能正常加载
+        val ok = load("""oecm.plugins.dir=/opt/oecm/plugins""")
+        assertEquals(Path.of("/opt/oecm/plugins"), ok.pluginsDir)
+    }
+
+    @Test
+    @DisplayName("★ 反向对照：`admission` 只是**前缀**才拒 —— 形近但不同的键（如 oecm.admissionMode）不受影响")
+    fun `不是无条件拒绝含 admission 字样的键`() {
+        val c = load("""plugin.demo.admissionMode=strict""")
+        assertEquals(mapOf("plugin.demo.admissionMode" to "strict"), c.pluginRaw)
     }
 
     @Test

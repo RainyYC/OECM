@@ -1,7 +1,6 @@
 package com.oecm.app
 
 import com.oecm.host.audit.TamperReport
-import com.oecm.host.whitelist.AdmissionDecision
 import com.oecm.session.TransportNetconfSession
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -87,7 +86,11 @@ class AppRuntimeTest {
             assertNull(runtime.watcher, "测试里关掉了目录监听")
 
             // 白名单来自配置（本例为空 ⇒ denyAll）
-            assertInstanceOf(AdmissionDecision.IpNotAllowed::class.java, runtime.whitelist.preCheck("10.1.0.1"))
+            // ★ §9.7 白名单已删除：本例设备表为空 ⇒ 任何目标都被拒（fail-closed 的载体换成了设备表）
+            assertInstanceOf(
+                com.oecm.host.device.ConnectDecision.Refused::class.java,
+                com.oecm.host.device.DeviceRegistry.of(runtime.config.devices).decide("10.1.0.1", { null }),
+            )
 
             // 装配本身落了审计（app.start），且链是自洽的
             assertTrue(runtime.audit.size >= 1)
@@ -151,7 +154,10 @@ class AppRuntimeTest {
         )
         try {
             assertEquals(0, opened, "装配期不建链（懒建连：第一次 RPC 才开）")
-            assertInstanceOf(AdmissionDecision.IpNotAllowed::class.java, runtime.whitelist.preCheck("10.0.0.1"))
+            assertInstanceOf(
+                com.oecm.host.device.ConnectDecision.Refused::class.java,
+                com.oecm.host.device.DeviceRegistry.of(runtime.config.devices).decide("10.0.0.1", { null }),
+            )
         } finally {
             runtime.close()
         }

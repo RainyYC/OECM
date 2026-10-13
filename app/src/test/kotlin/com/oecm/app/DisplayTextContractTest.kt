@@ -125,8 +125,6 @@ class DisplayTextContractTest {
                 listOf(
                     "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
                     "oecm.checks.config=" + checksYaml.asPropsValue(),
-                    "admission.segments=127.0.0.0/8",
-                    "admission.vendors.Huawei.models=TKP1OM256",
                     "devices.MOCK1.host=127.0.0.1",
                     "devices.MOCK1.port=${device.port}",
                     "devices.MOCK1.vendor=Huawei",
@@ -250,8 +248,6 @@ class DisplayTextContractTest {
                 listOf(
                     "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
                     "oecm.checks.config=" + checksYaml.asPropsValue(),
-                    "admission.segments=127.0.0.0/8",
-                    "admission.vendors.Huawei.models=TKP1OM256",
                     "devices.MOCK1.host=127.0.0.1",
                     "devices.MOCK1.port=${device.port}",
                     "devices.MOCK1.vendor=Huawei",

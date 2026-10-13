@@ -66,7 +66,6 @@ class WebApiTest {
                 //    Windows 上文件会落到错误位置且**不报错**（有专门的扫描测试盯这条，
                 //    见 PropertiesPathLintTest）。
                 "oecm.plugins.dir=${plugins.asPropsValue()}",
-                "admission.segments=10.0.0.0/8",
             ) + webLines).joinToString("\n") + "\n",
         )
         return cfg

@@ -43,7 +43,7 @@ internal object InspectionPreflight {
             // 不区分"不存在"与"没纳管"（契约 §5.4）：拒绝原因只进审计。
             return PreflightResult.UnknownDevice("unknown_device:设备不在档案里")
         }
-        return when (val decision = DeviceRegistry.of(config.devices, config.admission.toWhitelist())
+        return when (val decision = DeviceRegistry.of(config.devices)
             .decide(deviceId) { env[it] }) {
             is ConnectDecision.Refused ->
                 PreflightResult.UnknownDevice("unknown_device:${decision.reason}")

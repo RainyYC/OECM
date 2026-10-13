@@ -805,12 +805,11 @@ class CheckRunTest {
             """
             oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}
             oecm.checks.config=${writeChecksYaml(dir).asPropsValue()}
-            admission.segments=127.0.0.0/8
-            admission.vendors.Huawei.models=TKP1OM256
             devices.PORT1.host=127.0.0.1
             devices.PORT1.vendor=Huawei
             devices.PORT1.credential.storeKey=port1
-            devices.PORT1.hostKey.knownHosts=${dir.resolve("known_hosts").asPropsValue()}
+            # ★ 刻意**不给信任锚**：§9.7 删除后型号不再是准入维度，拒接入必须靠"缺锚"这条 fail-closed
+            #   （原来这里靠"缺型号 ⇒ MODEL_UNKNOWN"，那条已随白名单删除）
             """.trimIndent().let { it + "\n" }.toByteArray(),
         )
         val err = ArrayList<String>()
@@ -821,7 +820,10 @@ class CheckRunTest {
             err = { err += it },
         )
         assertEquals(CheckRunCommand.EXIT_DEVICE_REFUSED, code, err.joinToString("\n"))
-        assertTrue(err.any { it.contains("MODEL_UNKNOWN") }, err.toString())
+        assertTrue(
+            err.any { it.contains("HOST_KEY_UNCONFIGURED") } || err.any { it.contains("主机密钥") },
+            "拒接入的原因现在是「缺信任锚」（§9.7 已删除，型号不再是准入维度）：$err",
+        )
         assertTrue(code != CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "拒接入必须有独立退出码")
     }
 
@@ -834,8 +836,6 @@ class CheckRunTest {
             cfg,
             """
             oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}
-            admission.segments=127.0.0.0/8
-            admission.vendors.Huawei.models=TKP1OM256
             devices.PORT1.host=127.0.0.1
             devices.PORT1.vendor=Huawei
             devices.PORT1.model=TKP1OM256

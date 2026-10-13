@@ -25,7 +25,6 @@
 package com.oecm.app
 
 import com.oecm.host.device.DeviceProfile
-import com.oecm.host.whitelist.DeviceWhitelist
 import com.oecm.session.SessionConfig
 import com.oecm.session.SessionConfigLoader
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
@@ -36,18 +35,16 @@ import java.util.Properties
 /** 配置错误：启动期即失败（不进入"带着错配置跑起来"的状态）。 */
 class ConfigException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
-/** 纳管白名单配置（§9.7）。 */
-data class AdmissionConfig(
-    val segments: List<String> = emptyList(),
-    val vendors: Map<String, List<String>> = emptyMap(),
-) {
-    /** 什么都没配 = 拒绝一切（fail-closed，见 [DeviceWhitelist.preCheck] 的说明）。 */
-    val isEmpty: Boolean get() = segments.isEmpty() && vendors.isEmpty()
-
-    fun toWhitelist(): DeviceWhitelist =
-        if (isEmpty) DeviceWhitelist.denyAll() else DeviceWhitelist.of(segments, vendors)
-}
-
+/**
+ * ★ **§9.7 的纳管白名单已删除**（t74，用户裁定 P1 读法 A：**准入面就是设备表**）。
+ *
+ * ⚠️ 遗留的 `admission.*` 键**不再是配置**，而是**启动失败**（见 [AppConfigLoader] 的
+ *    [ConfigException]）—— 静默忽略会让运维**以为还有一道闸**，而"配置里写着、实际不生效"
+ *    是这类删除最危险的失效形态。要恢复启动，就**删掉那些键**（那正是这次要求的"知情"）。
+ *
+ * 删掉之后谁在约束"能打哪些设备"、以及**放弃了什么**，逐条见
+ * `docs/Agent动态管理OXC-设计.md` §8（"A 挡 X 挡不住 Y，Y 由 B 挡"）与 §8.3（放弃清单）。
+ */
 /**
  * 真机路径的对端主机密钥信任锚（t12 的 fail-closed 修复在装配层的接法）。
  *
@@ -57,7 +54,7 @@ data class AdmissionConfig(
  *   - `oecm.device.hostKey.tofu=<path>` → [HostKeyPolicy.TrustOnFirstUse]（首次信任并落盘）
  *
  * ⚠️ 三选一都**没有** = 不连任何设备（拒连并说明原因）。这不是保守过头：
- *    §9.2（最小权限账号）限制的是"认证后能干什么"，§9.7（白名单）限制的是"连哪些地址"，
+ *    §9.2（最小权限账号）限制的是"认证后能干什么"（§9.7 白名单已删除），
  *    两者**都拦不住中间人**——管理面把口令交给谁，只能靠对端身份校验来回答。
  */
 data class HostKeyConfig(
@@ -156,7 +153,6 @@ data class AppConfig(
     val approvalTicketTtlMs: Long = 60_000,
     val sessionRaw: Map<String, String>,
     val pluginRaw: Map<String, String>,
-    val admission: AdmissionConfig,
     val demo: DemoConfig,
     /** 真机路径的对端主机密钥信任锚（null = **未配置**，见 [hostKeyPolicyOrNull]）。 */
     val hostKey: HostKeyConfig,
@@ -229,7 +225,6 @@ object ConfigKeys {
      *    "批准人心里的上下文早已过期"这两件事的概率越低（契约 §3.5）。
      */
     const val APPROVAL_TICKET_TTL_MS = "oecm.approval.ticketTtlMs"
-    const val ADMISSION_SEGMENTS = "admission.segments"
     const val HOSTKEY_KNOWN_HOSTS = "oecm.device.hostKey.knownHosts"
     const val HOSTKEY_FINGERPRINTS = "oecm.device.hostKey.fingerprints"
     const val HOSTKEY_TOFU = "oecm.device.hostKey.tofu"
@@ -262,10 +257,11 @@ object ConfigKeys {
     /** 会话配置前缀（键集合由 session 模块的 SessionConfigKeys 定义）。 */
     const val SESSION_PREFIX = "session."
 
-    /** 白名单厂商型号的键前缀：`admission.vendors.<vendor>.models`。 */
-    const val VENDOR_MODELS_PREFIX = "admission.vendors."
-
-    const val VENDOR_MODELS_SUFFIX = ".models"
+    /**
+     *
+     * ⚠️ 它**不是**配置项，而是**拒绝启动的判据**：出现即报"该机制已删除"。
+     */
+    const val REMOVED_ADMISSION_PREFIX = "admission."
 
     /** 环境变量覆盖的映射（容器部署用；环境变量优先于文件）。 */
     val ENV: Map<String, String> = mapOf(
@@ -276,7 +272,6 @@ object ConfigKeys {
         APPROVAL_PENDING_TTL_MS to "OECM_APPROVAL_PENDING_TTL_MS",
         APPROVAL_TICKET_TTL_MS to "OECM_APPROVAL_TICKET_TTL_MS",
         DEVICE_CAPACITY to "OECM_DEVICE_CAPACITY",
-        ADMISSION_SEGMENTS to "OECM_ADMISSION_SEGMENTS",
         HOSTKEY_KNOWN_HOSTS to "OECM_HOSTKEY_KNOWN_HOSTS",
         HOSTKEY_FINGERPRINTS to "OECM_HOSTKEY_FINGERPRINTS",
         HOSTKEY_TOFU to "OECM_HOSTKEY_TOFU",
@@ -545,10 +540,19 @@ object AppConfigLoader {
         // 故在这里摊平成 Map：`Properties` 的默认值层也已合并进来（stringPropertyNames 的语义）。
         val allProps: Map<String, String> = props.stringPropertyNames().associateWith { props.getProperty(it) }
 
-        val admission = AdmissionConfig(
-            segments = csvOf(raw(ConfigKeys.ADMISSION_SEGMENTS)),
-            vendors = vendorsOf(props),
-        )
+        // ★★ §9.7 白名单已删除（t74）：遗留键**拒绝启动**，而不是静默忽略。
+        val removedAdmissionKeys = props.stringPropertyNames()
+            .filter { it.startsWith(ConfigKeys.REMOVED_ADMISSION_PREFIX) }
+            .sorted()
+        if (removedAdmissionKeys.isNotEmpty()) {
+            throw ConfigException(
+                "配置里有 ${removedAdmissionKeys.size} 个已删除机制的键（§9.7 纳管白名单，t74 已删除）：" +
+                    "${removedAdmissionKeys.joinToString("、")}。" +
+                    "⚠️ 准入面现在是「设备表」（配置里的 devices.* + 动态设备表）：把设备加进表就纳管。" +
+                    "这两组键不再生效，故这里选择响亮失败而不是忽略——" +
+                    "留着它们会让人以为还有一道闸。要启动，请删掉这些键（这正是一次知情的确认）。",
+            )
+        }
 
         val demo = DemoConfig(
             port = intOf(raw(ConfigKeys.DEMO_PORT) ?: "0", ConfigKeys.DEMO_PORT),
@@ -567,7 +571,6 @@ object AppConfigLoader {
             approvalTicketTtlMs = approvalTicketTtlMs,
             sessionRaw = sessionRaw,
             pluginRaw = pluginRaw,
-            admission = admission,
             demo = demo,
             hostKey = hostKey,
             // 设备档案（R13 的 devices.* 布局）。逐台信任锚优先于全局 hostKey；
@@ -623,26 +626,4 @@ object AppConfigLoader {
     private fun csvOf(text: String?): List<String> =
         text?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
 
-    /**
-     * `admission.vendors.<vendor>.models=a,b,c` → `{vendor: [a,b,c]}`。
-     *
-     * ⚠️ 厂商键统一小写：与 [DeviceWhitelist] 的归一化一致（设备回复的大小写不可控）。
-     */
-    private fun vendorsOf(props: Properties): Map<String, List<String>> {
-        val out = LinkedHashMap<String, List<String>>()
-        for (name in props.stringPropertyNames().sorted()) {
-            if (!name.startsWith(ConfigKeys.VENDOR_MODELS_PREFIX) ||
-                !name.endsWith(ConfigKeys.VENDOR_MODELS_SUFFIX)
-            ) {
-                continue
-            }
-            val vendor = name
-                .removePrefix(ConfigKeys.VENDOR_MODELS_PREFIX)
-                .removeSuffix(ConfigKeys.VENDOR_MODELS_SUFFIX)
-                .lowercase()
-            if (vendor.isBlank()) continue
-            out[vendor] = csvOf(props.getProperty(name))
-        }
-        return out
-    }
 }
