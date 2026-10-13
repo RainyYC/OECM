@@ -24,7 +24,10 @@
  */
 package com.oecm.app
 
+import com.oecm.host.device.CredentialRef
 import com.oecm.host.device.DeviceProfile
+import com.oecm.host.device.DeviceStore
+import com.oecm.host.security.CredentialFile
 import com.oecm.session.SessionConfig
 import com.oecm.session.SessionConfigLoader
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
@@ -161,6 +164,20 @@ data class AppConfig(
      * ⚠️ 凭据只有**引用**，口令本体不在这里（§9.2）。
      */
     val devices: List<DeviceProfile> = emptyList(),
+    /**
+     * 动态设备表目录（`oecm-devices/<id>.properties`，0600；t74 切片①/②）。
+     *
+     * ★ [devices] 已经把**配置里的设备与动态表里的设备合在一起**（后者由 loader 读入），
+     *   而 [configDeviceIds] 用来回答"这台是从配置来的吗"（⇒ 不可被 API 删除、凭据走 env/Vault）。
+     */
+    val devicesDir: Path = Path.of(DeviceStore.DIR_DEFAULT),
+
+    /** 文件凭据库路径（0600 TSV，key=deviceId；t74 切片②）。 */
+    val credentialsFile: Path = Path.of(CredentialFile.DEFAULT_FILE),
+
+    /** 来自 `oecm.properties` 的设备 id（**不可被 API 删/改凭据**：它们重启后会自己回来）。 */
+    val configDeviceIds: Set<String> = emptySet(),
+
     /** §14 判据配置路径（null = 未配置 ⇒ `check run` 拒绝执行）。 */
     val checksConfigPath: Path? = null,
     /** 只读 HTTP 面（默认关闭；见 [WebApiConfig]）。 */
@@ -209,6 +226,12 @@ object ConfigKeys {
      *    防的是"两次真的并发"。两者语义不同，故响应码也不同（409 vs 429）。
      */
     const val INSPECTION_MIN_INTERVAL_MS = "oecm.inspection.minIntervalMs"
+
+    /** 动态设备表目录（t74）。默认相对工作目录，与 `plugins/`、`api-auth.tsv` 同一约定。 */
+    const val DEVICES_DIR = "oecm.devices.dir"
+
+    /** 文件凭据库路径（t74，0600）。 */
+    const val CREDENTIALS_FILE = "oecm.credentials.file"
 
     /**
      * **待批**申请的有效期（毫秒，默认 5 分钟）。
@@ -269,6 +292,8 @@ object ConfigKeys {
         AUDIT_PATH to "OECM_AUDIT_PATH",
         MAX_CONCURRENT to "OECM_MAX_CONCURRENT",
         INSPECTION_MIN_INTERVAL_MS to "OECM_INSPECTION_MIN_INTERVAL_MS",
+        DEVICES_DIR to "OECM_DEVICES_DIR",
+        CREDENTIALS_FILE to "OECM_CREDENTIALS_FILE",
         APPROVAL_PENDING_TTL_MS to "OECM_APPROVAL_PENDING_TTL_MS",
         APPROVAL_TICKET_TTL_MS to "OECM_APPROVAL_TICKET_TTL_MS",
         DEVICE_CAPACITY to "OECM_DEVICE_CAPACITY",
@@ -309,6 +334,22 @@ object AppConfigLoader {
      *    （凭据库的键名 / 环境变量的 host 段），不是口令。
      *    `devices.X.credential.password=...` 这类写法仍然被拒（正则照旧命中）。
      */
+    /**
+     * ★ 豁免（t74）：**凭据库的路径**。
+     *
+     * `oecm.credentials.file` 是"去哪取凭据"，不是凭据本身 —— 与 R13 的
+     * `devices.<id>.credential.storeKey|env` 同一性质（引用而非内容）。
+     * ⚠️ 豁免只开这一个键，且**值必须长得像路径**（见 [CREDENTIAL_PATH_VALUE]）：
+     *    否则"往这个键里写口令"会成为绕过 §9.2 的新路径，而防线看起来还在。
+     */
+    private val CREDENTIAL_PATH_KEY = Regex("^oecm\\.credentials\\.file$")
+
+    /**
+     * 路径形状：允许字母数字与 `. _ - / \\ :`，**不允许空格与 `@ ! # $ % ^ & * ( ) + = ; ' "`**。
+     * 口令天然会带后者中的某几个，故这条形状检查足以堵住"把口令当路径写进来"。
+     */
+    private val CREDENTIAL_PATH_VALUE = Regex("^[A-Za-z0-9_./\\\\:-]{1,255}$")
+
     private val CREDENTIAL_REFERENCE_KEY = Regex(
         "^devices\\.[^.\\s]+\\.credential\\.(storeKey|env)$",
     )
@@ -418,7 +459,11 @@ object AppConfigLoader {
 
         // ---- §9.2：凭据不得出现在配置文件里 ----
         val offenders = props.keys.map { it.toString() }
-            .filter { CREDENTIAL_KEY.containsMatchIn(it) && !CREDENTIAL_REFERENCE_KEY.matches(it) }
+            .filter {
+                CREDENTIAL_KEY.containsMatchIn(it) &&
+                    !CREDENTIAL_REFERENCE_KEY.matches(it) &&
+                    !CREDENTIAL_PATH_KEY.matches(it)
+            }
         if (offenders.isNotEmpty()) {
             throw ConfigException(
                 "配置文件里出现凭据类键：$offenders —— §9.2 要求「凭据不落文档、不落配置文件」。" +
@@ -431,6 +476,19 @@ object AppConfigLoader {
         // ---- §9.2 的第二道：豁免键的**值**必须是引用，不能是口令 ----
         // ⚠️ 上面那道防线只判键名，豁免只说了"这些键名可以"——两者合起来仍留一个洞：
         //    把口令写进 credential.storeKey 的值里。故这里对豁免键的值再判一次形状。
+        // 路径键的值也要过形状检查（同上：只判键名会留一个"往路径里写口令"的洞）。
+        val badPaths = props.keys.map { it.toString() }
+            .filter { CREDENTIAL_PATH_KEY.matches(it) }
+            .filterNot { CREDENTIAL_PATH_VALUE.matches(props.getProperty(it).orEmpty().trim()) }
+        if (badPaths.isNotEmpty()) {
+            // ⚠️ 同样只报键名、不回显值。
+            throw ConfigException(
+                "凭据库路径键的值不像路径：${badPaths.sorted()}。" +
+                    "这里要写的是「去哪取凭据」（0600 的文件路径），不是口令本身。" +
+                    "⚠️ 报错刻意不回显值——它可能就是口令。",
+            )
+        }
+
         val badReferences = props.keys.map { it.toString() }
             .filter { CREDENTIAL_REFERENCE_KEY.matches(it) }
             .filterNot { key ->
@@ -554,6 +612,40 @@ object AppConfigLoader {
             )
         }
 
+        // ---- 动态设备表 + 文件凭据库（t74 切片①②）----
+        val devicesDir = raw(ConfigKeys.DEVICES_DIR)?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { Path.of(it) } ?: Path.of(DeviceStore.DIR_DEFAULT)
+        val credentialsFile = raw(ConfigKeys.CREDENTIALS_FILE)?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { Path.of(it) } ?: Path.of(CredentialFile.DEFAULT_FILE)
+        val configDevices = DeviceProfiles.parse(allProps, hostKey)
+        // ★ 动态设备：一台一个文件（0600）。它的凭据引用是 `Store(<id>)`（key=deviceId），
+        //   信任锚是"已确认的指纹"（**没有 TOFU 这一档**，P9）。
+        val dynamic = DeviceStore.readOnly(devicesDir).list().map { d ->
+            DeviceProfile(
+                id = d.id,
+                host = d.host,
+                port = d.port,
+                vendor = d.vendor,
+                model = d.model,
+                credential = com.oecm.host.device.CredentialRef.Store(d.id),
+                hostKey = d.fingerprint?.takeIf { it.isNotBlank() }
+                    ?.let { com.oecm.southbound.transport.netconf.HostKeyPolicy.Fingerprints(setOf(it)) },
+            )
+        }
+        // ★ 两侧同 id ⇒ **启动失败**（不是"后写的赢"）：两台不同的机器共用一个名字，
+        //   会让审计里的 device=PORT1 指向两个不同的物理事实，且事后无法分辨。
+        val clash = configDevices.map { it.id }.intersect(dynamic.map { it.id }.toSet())
+        if (clash.isNotEmpty()) {
+            throw ConfigException(
+                "设备 id 同时出现在 oecm.properties 与动态设备表里：${clash.sorted()}。" +
+                    "一个 id 只能有一个事实来源（否则'连的是哪台'取决于加载顺序）。" +
+                    "请改名，或把配置里那份删掉。",
+            )
+        }
+        // ★ 凭据库（0600）：加载进 CredentialStore，让 `CredentialRef.Store(id)` 取得到。
+        //   ⚠️ 这是**启动期装配**的一部分（与令牌文件的加载同一性质），失败即启动失败。
+        runCatching { CredentialFile.open(credentialsFile) }.getOrElse { throw ConfigException(it.message ?: "凭据库加载失败") }
+
         val demo = DemoConfig(
             port = intOf(raw(ConfigKeys.DEMO_PORT) ?: "0", ConfigKeys.DEMO_PORT),
             username = raw(ConfigKeys.DEMO_USERNAME) ?: DemoConfig.DEFAULT_USERNAME,
@@ -575,7 +667,10 @@ object AppConfigLoader {
             hostKey = hostKey,
             // 设备档案（R13 的 devices.* 布局）。逐台信任锚优先于全局 hostKey；
             // 两者都没有时档案里 hostKey=null ⇒ 建连被拒（fail-closed，见 DeviceProfiles）。
-            devices = DeviceProfiles.parse(allProps, hostKey),
+            devices = configDevices + dynamic,
+            devicesDir = devicesDir,
+            credentialsFile = credentialsFile,
+            configDeviceIds = configDevices.map { it.id }.toSet(),
             checksConfigPath = raw(ConfigKeys.CHECKS_CONFIG)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { Path.of(it) },
             web = webOf(

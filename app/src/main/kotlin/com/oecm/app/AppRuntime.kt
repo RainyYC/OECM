@@ -368,6 +368,18 @@ class AppRuntime internal constructor(
                 config = config,
                 env = env,
             )
+            // 设备与凭据的管理端点（t74 切片①/②的第一条竖线）：
+            // 列设备 / 加设备 / 删设备（连带删凭据）/ 写凭据。
+            // ⚠️ 用**同一个** DeviceStore/CredentialFile 实例：内存视图与文件必须是一份
+            //    （两个实例会各自缓存自己的表 ⇒ "刚加的设备看不见"）。
+            DeviceAdminRoutes.register(
+                server = server,
+                config = config,
+                store = com.oecm.host.device.DeviceStore.open(config.devicesDir),
+                credentials = com.oecm.host.security.CredentialFile.open(config.credentialsFile),
+                runtimeProvider = runtimeProvider,
+                clock = clock,
+            )
             // 审批链的路由（契约 §5.1 剩下的几条）：申请 / 列待批 / 单条 / 批准 / 拒绝 / 执行。
             InspectionApprovalRoutes.register(
                 server = server,

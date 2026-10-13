@@ -155,6 +155,20 @@ object CredentialStore {
      * ⚠️ 调用时机：进程关闭前。擦除密码的 char[] 是"缩短暴露窗口"的一部分
      *    （见 Secret.kt 的说明），不是安全边界。
      */
+    /**
+     * 忘掉一条（**删设备即删凭据**时用，t74）。
+     *
+     * ⚠️ 与 [clear] 的区别：那条是"整库复位"（测试/停机用），本方法是**单条**，
+     *    且必须由 [CredentialFile.remove] 成对调用 —— 否则会出现
+     *    "文件里删了、内存里还在"（下一次扫描仍然用旧口令，而运维以为已经删了）。
+     *
+     * @return 是否本来就有
+     */
+    fun forget(host: String): Boolean = synchronized(lock) {
+        val existed = byHost.remove(host) != null
+        existed
+    }
+
     fun clear() = synchronized(lock) {
         byHost.values.forEach { it.password.zeroize() }
         byHost.clear()

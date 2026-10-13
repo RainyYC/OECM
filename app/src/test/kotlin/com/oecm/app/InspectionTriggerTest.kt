@@ -670,21 +670,27 @@ class InspectionTriggerTest {
             //      为路径好看而给 `WebServer` 加通配匹配 = **为一个语义上无收益的东西新增一层攻击面**）。
             //    ⚠️ 若要换回 `{id}` 形态：先允许动 `WebServer`（接缝 `registered()` 已就位），
             //      再改这张表 —— **两处必须一起改**，否则这条断言会红（这正是它该有的行为）。
-            val frozenContractFive = setOf(
+            // ⚠️ 名单随写路径一起长（t74 加了设备/凭据的四条）：
+            //    多一条/少一条都要**有人看一眼**，这正是本用例的目的。
+            val frozenWriteRoutes = setOf(
                 "POST /api/inspection/triggers",
                 "POST /api/inspection/requests",
                 "POST /api/inspection/requests/approve",
                 "POST /api/inspection/requests/reject",
                 "POST /api/inspection/requests/execute",
+                // t74：设备管理（切片①/②/⑤ 的第一条竖线）
+                "POST /api/devices",
+                "DELETE /api/devices",
+                "POST /api/devices/credentials",
             )
-            val expectedToday = frozenContractFive
+            val expectedToday = frozenWriteRoutes
 
             assertEquals(
                 expectedToday, nonGet,
                 "装配出来的非 GET 路由集合变了（多一条 = 新增了未经契约评审的写路径；" +
                     "少一条 = 那条路径没接上）。\n" +
                     "⚠️ **若你新增或删除了一条非 GET 路由**：这次红是预期的、也是好事 —— " +
-                    "写路径变了，就该有人看一眼。请对照契约 §5.1 冻结的五条 `frozenContractFive` " +
+                    "写路径变了，就该有人看一眼。请对照契约 §5.1 与设计文 §5.4 的清单 `frozenWriteRoutes` " +
                     "改它（一行改动），**不要**改成 ⊆ 白名单、**不要**加跳过。\n" +
                     "实测=$nonGet",
             )

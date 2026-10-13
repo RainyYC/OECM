@@ -31,6 +31,29 @@ enum class ApiCapability(val wire: String) {
 
     /** 批准/拒绝/列待批：`approval.decide`。 */
     APPROVAL_DECIDE("approval.decide"),
+
+    /** 列设备/看单台：`device.read`（纯读）。 */
+    DEVICE_READ("device.read"),
+
+    /**
+     * 改设备表：加设备 / 删设备 / 确认或撤销信任锚：`device.manage`。
+     *
+     * ⚠️ 与 [DEVICE_CREDENTIAL_WRITE] **分开**（用户裁定 P5）：见那里的理由。
+     */
+    DEVICE_MANAGE("device.manage"),
+
+    /**
+     * 写/覆盖凭据：`device.credential.write`（**它比 device.manage 更强**）。
+     *
+     * ★ 风险不对称：改设备表最坏只是"我们的表里多/少一条"；而**覆盖一台已有设备的凭据**
+     *   ⇒ 之后**所有**对该设备的连接都走别人的账号（要么把设备让出去、要么让它不可达），
+     *   **而我们自己的表一个字节都没变、防线看起来完好**。
+     *   ⇒ 拆成独立能力：可以让"能加设备的人"与"能换凭据的人"不是同一批。
+     */
+    DEVICE_CREDENTIAL_WRITE("device.credential.write"),
+
+    /** Agent 发起一次设备变更的申请（不落任何变更）：`device.request`。 */
+    DEVICE_REQUEST("device.request"),
     ;
 
     companion object {
@@ -43,7 +66,14 @@ enum class ApiCapability(val wire: String) {
          */
         fun ceilingOf(source: CallerSource): Set<ApiCapability> = when (source) {
             CallerSource.HUMAN -> entries.toSet()
-            CallerSource.AGENT -> setOf(INSPECTION_READ, INSPECTION_REQUEST)
+            // ★ Agent 只能"申请"：写类（manage / credential.write）与批准（approval.decide）
+            //   一律不在它的上限里 —— "每次要单次审批"因此是**能力上不可达**，不是流程约定。
+            CallerSource.AGENT -> setOf(
+                INSPECTION_READ,
+                INSPECTION_REQUEST,
+                DEVICE_READ,
+                DEVICE_REQUEST,
+            )
         }
 
         /**
