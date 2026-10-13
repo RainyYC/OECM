@@ -727,3 +727,34 @@ DOM 位置：`data-oecm-spike="device-request-approver-note"`（每条行内）�
 
 ⚠️ 待执行量测（含"409 时界面显示什么"与"口令框提交后被清空"）见
 `evidence/dom-assertions-t78.txt` §③ —— Lead 跑。
+
+## §23 待批行的摘要：**显示的那一串 = 回传的那一串**（t79）
+
+**故障**（Lead 实机）：待批的**设备变更**行**没有显示摘要**，而批准**必须**回传它 ⇒
+回传成 `undefined` ⇒ 后端 `409 digest_mismatch` ⇒ **界面上根本批不了**。
+
+**根因**：两类申请的**行形状字段名不同**，我把它们记混了（**不是共用状态变量**）：
+
+| 申请类型 | 摘要字段 | 出处 |
+|---|---|---|
+| 巡检申请（t65） | `digest` | `InspectionApprovalRoutes.renderOne` |
+| 设备变更申请 | **`paramsDigest`** | `DeviceChangeRequestRoutes.render` |
+
+⇒ 一个字段名错，两个症状：行内空空的（无法核对）＋ body 里没有 `digest`（后端判不符）。
+
+**修法（结构上的）**：`@oecm-approve-digest` 一段里收成**一个**取值路径 ——
+`DIGEST_FIELD = { inspection: "digest", deviceChange: "paramsDigest" }` ·
+`approveDigestOf(shape, row)`（原串，不截断/不缓存/不前端计算）·
+`buildApprovePayload(shape, row, challenge)`（**缺摘要 ⇒ `NO_DIGEST_ON_ROW`，不发批准**）。
+★ **显示与回传都用 `approveDigestOf`** ⇒「你看到的那串」＝「回传的那串」**结构上**成立。
+★ 顺带修掉同族第二处：挑战回传**批准人手打的值**，不再把 `row.device` 自动填回去。
+
+**那一行的文案（与 t65 同形）**：`摘要（批准时原样回传这一串，防盲签）：sha256:…`
+
+**用例**（`test/approve-digest.test.mjs`，7 例，抽取的是随包发出的实现）：
+★ **同一页两条待批并存 ⇒ 各自回传自己那条的摘要**；诱饵（同时带两种字段名的设备行）仍走 `paramsDigest`；
+缺摘要/空白/形状名打错 ⇒ 一律不发；摘要原串；挑战是手打值；★ 静态断言：显示必须走 `approveDigestOf`、
+批准体不许再出现裸的 `row.digest`、摘要不许缓存。变异性验证见提交信息（**捕获**）。
+
+⚠️ 实机量测（确认行内有 `sha256:…`、填挑战后能批成、行消失）见 `evidence/dom-assertions-t79.txt` §④；
+后端侧我已用 curl 自证（含巡检那条仍能批成、且**没碰 Lead 的 fixture**）见 §⑤。

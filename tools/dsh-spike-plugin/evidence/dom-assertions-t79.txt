@@ -1,0 +1,212 @@
+# t79 待批设备变更行的**摘要**：根因、修法、用例、实机自证
+
+> 成员：`scan-dev`　分支：`p6-digestui`　写范围：只 `tools/dsh-spike-plugin/**`
+> ★ 后端**未改一字**（已闭合）；★ 探针实例（3922/3099）**未重启**，Lead 那条待批（`req-uPD_zKGFBpTF90AZekKWLw`）**仍是 PENDING**（见 §⑤ 末）。
+
+---
+
+## ① 根因：**字段名张冠李戴**（不是共用状态变量）
+
+### 1.1 两条链的行形状不一样（照抄后端 `render` 的键名）
+
+| 申请类型 | 谁产生 | 摘要字段 | 出处（我读的文件） |
+|---|---|---|---|
+| **巡检申请**（t65） | `InspectionApprovalRoutes.renderOne` | **`digest`** | `app/src/main/kotlin/com/oecm/app/InspectionApprovalRoutes.kt` |
+| **设备变更申请** | `DeviceChangeRequestRoutes.render` | **`paramsDigest`** | `app/src/main/kotlin/com/oecm/app/DeviceChangeRequestRoutes.kt` |
+
+### 1.2 实机取到的两行（**原始响应**，我的探针读的）
+
+```
+设备变更那条（Lead 的那条，我只读）：
+  {"id":"req-uPD_zKGFBpTF90AZekKWLw","kind":"device.credential.write","device":"MOCK2",
+   "state":"PENDING", … ,"paramsDigest":"sha256:4608d7b0b40652e0", …}
+  → paramsDigest = sha256:4608d7b0b40652e0      ← 有
+  → digest       = None（不存在这个字段）        ← 没有 ⇒ 面板取 row.digest 得到 undefined
+
+巡检那条（我临时造的，用完即过期）：
+  {"id":"req-KJ86ViGy5fIHPKUr-FGW_g","state":"PENDING","device":"MOCK1",
+   "digest":"sha256:aebcc80753de9030","expiresAt":…}
+  → digest       = sha256:aebcc80753de9030      ← 有（这条链就是叫 digest）
+```
+
+### 1.3 我在 t78 写的那两行（**错在哪**）
+
+```js
+// 待批行显示（t78）：
+"摘要（批准时原样回传这一串）：" + textOf(r.digest)        // ⇒ textOf(undefined) = "" ⇒ 行内空空的
+// 批准体（t78）：
+payload.digest = row.digest;                              // ⇒ undefined ⇒ JSON.stringify 丢掉这个键
+```
+
+⇒ **一个字段名错，两个症状**：行内看不到摘要（无法核对）＋ 回传的 body 里根本没有 `digest`
+⇒ 后端收到"没有摘要"⇒ `409 digest_mismatch`（Lead 实测的那一幕）。
+
+### 1.4 ★ 关于"是否共用状态变量"的结论：**不是**
+
+* `PendingApprovals`（巡检）与 `DeviceRequestsBlock`（设备变更）是**两个组件**，
+  各有**自己的** `useState`：`list` / `note` / `challenge` / `pendingNonce` **互不相通**；
+* 唯一的"共用"是父组件传下去的 `nonce`（一个刷新计数），它**只触发重新取数**，不携带任何摘要；
+* ⇒ 不存在"两条之间串了"的通道；**串的不是状态，是字段名**。
+* ⚠️ 但**同类风险是存在的**：两个组件渲染**两种不同形状**的后端行，而它们长得极像
+  （都有 `id`/`device`/`state`/`reason`）⇒ 复制粘贴时极易取错字段 —— 这正是本缺陷的土壤，
+  §② 的修法就是针对**这个**（把"取摘要"收成**一个**函数，两种形状各写清字段名）。
+
+---
+
+## ② 修法（结构上的，不是靠纪律）
+
+```js
+/** @oecm-approve-digest:begin */
+const DIGEST_FIELD = { inspection: "digest", deviceChange: "paramsDigest" };  // 照抄后端键名
+function approveDigestOf(shape, row) { … }        // 取这一行的原串（不截断、不缓存、不前端计算）
+function buildApprovePayload(shape, row, challenge) {
+  const digest = approveDigestOf(shape, row);
+  if (digest === "") return { error: "NO_DIGEST_ON_ROW" };   // ★ 缺摘要 ⇒ **不造 body**
+  …
+}
+/** @oecm-approve-digest:end */
+```
+
+* ★ **显示与回传都走 `approveDigestOf`** ⇒「你看到的那一串」与「回传的那一串」**不可能**是两个值
+  （不是"记得两处都改"，而是**只有一条取值路径**）；
+* ★ **缺摘要时不发批准**（fail-closed）：宁可不批，也不回传一个错的 —— 错的那次会消耗一次人工动作，
+  还留一条 `failed:digest_mismatch` 审计（正是 Lead 遇到的那一幕）；
+* ★ 顺带修掉同一族的第二处：覆盖凭据的**挑战**此前回传的是 `row.device`（自动填回去），
+  现在回传**批准人手打的那个值**（打错就照原样回传，让后端 409 裁决 —— 不替他纠正）。
+
+### 那一行的新文案（逐字，与 t65 那条同形）
+
+```
+摘要（批准时原样回传这一串，防盲签）：sha256:4608d7b0b40652e0
+```
+（原串，**不截断**；`approveDigestOf` 只 `.trim()` 掉首尾空白，中间一个字符都不动。）
+
+---
+
+## ③ 用例（本笔真正的价值）：**两条待批并存时不串**
+
+文件：`tools/dsh-spike-plugin/test/approve-digest.test.mjs`（7 例）。
+⚠️ 抽取的是**真正随包发出去的那份实现**（按 `@oecm-approve-digest:begin/end` 从 `src/client.js` 抽出来 eval）。
+
+```js
+test("★★ 同一页两条待批并存 ⇒ 各自回传自己那条的摘要（本笔真正的价值）", () => {
+  const page = [INSPECTION_ROW, DEVICE_ROW];            // 一条巡检 + 一条设备变更
+  const built = page.map((row, i) =>
+    g.buildApprovePayload(i === 0 ? "inspection" : "deviceChange", row, i === 0 ? "" : "MOCK2"));
+  assert.deepEqual(built[0].payload, { id: "req-insp-1", digest: "sha256:AAAAAAAAAAAAAAAA" });
+  assert.deepEqual(built[1].payload, {
+    id: "req-uPD_zKGFBpTF90AZekKWLw", digest: "sha256:4608d7b0b40652e0", confirm: "MOCK2" });
+  assert.notEqual(built[0].payload.digest, built[1].payload.digest);   // ★ 不串
+  assert.equal(built[0].payload.digest, INSPECTION_ROW.digest);
+  assert.equal(built[1].payload.digest, DEVICE_ROW.paramsDigest);
+});
+```
+
+**原始输出（本机实跑）**：
+
+```
+✔ ★ 两种行形状各取各的字段（照抄后端键名，不许统一成一个名字） (0.91306ms)
+✔ ★★ 同一页两条待批并存 ⇒ 各自回传自己那条的摘要（本笔真正的价值） (4.624962ms)
+✔ ★ 诱饵：设备变更行同时带 digest 时，必须仍用 paramsDigest（不许哪个有值用哪个） (0.252712ms)
+✔ ★★ 缺摘要 ⇒ 不发批准（fail-closed：宁可不批，也不回传一个错的） (0.23338ms)
+✔ ★ 摘要原串回传：不截断、不去空格（t65 的只截显示、不截比较） (0.197432ms)
+✔ ★ 挑战回传的是批准人手打的那个值，不是把 row.device 自动填回去 (0.176894ms)
+✔ ★★ 显示与回传同源：两处显示都走 approveDigestOf，源码里不再有裸取摘要字段 (0.508728ms)
+ℹ tests 7   ℹ pass 7   ℹ fail 0
+```
+
+★ **它有牙（变异实测）**：把 t78 的写法原样放回（`digest: row.digest`）⇒ **被捕获**：
+
+```
+=== 变异 M-t79 批准体退回 row.digest（t78 的原始 bug） ===
+结果      : ★ 变异被捕获（红）：输出里没有可解析的条数（记 None，不编一个 0）
+  |   AssertionError [ERR_ASSERTION]: 批准体里又出现裸的 digest 直取 —— 必须走 buildApprovePayload：["digest: row.digest"]
+还原      : ✓ 工作区已干净
+日志判决: captured
+```
+
+### ⚠️ 做不到的那种"最强版本"的说明
+
+**浏览器里的两条真并存**我构造不出来（我在这个沙箱里起不了浏览器 —— 与 t58/t69/t71/t78 同一条限制）。
+⇒ 我构造的最强版本是：
+1. **同一份实现 + 两条真实形状的行同时过一遍**（上面那条用例，含"两条摘要互不相同"的断言）；
+2. **诱饵用例**：设备变更行**同时**带 `digest` 也仍必须用 `paramsDigest`（防"哪个有值用哪个"）；
+3. **静态断言**：批准体里**不许**再出现裸的 `row.digest` / `r.digest`，显示行**必须**走 `approveDigestOf`，
+   且**不许缓存**摘要（`lastDigest` 之类一律红）；
+4. **浏览器里的真并存**由 Lead 的量测脚本确认（§④ 的 `两条待批同时存在` 那一段）。
+
+---
+
+## ④ ★ 待 Lead 执行的量测（浏览器；判据全是 DOM 事实）
+
+**前置**：3922 上**已经有一条**待批的设备变更申请（`req-uPD_zKGFBpTF90AZekKWLw`，`device.credential.write`，`MOCK2`）；
+若它已过期，用 §⑤ 的命令再造一条即可（`kind=device.delete` 需要设备存在；`device.add` 用不存在的 id 最安全）。
+
+```js
+(() => {
+  const all = (n) => Array.from(document.querySelectorAll('[data-oecm-spike="' + n + '"]'));
+  const txt = (n) => { const e = document.querySelector('[data-oecm-spike="' + n + '"]'); return e === null ? null : e.textContent.trim(); };
+  const rows = all("device-request-row");
+  return JSON.stringify({
+    能力行: txt("capabilities"),
+    待批行数: rows.length,
+    // ★★ ① 每一行里**必须**有 sha256:…（t79 之前这里是空串）
+    每行的摘要: rows.map((r) => (r.textContent.match(/sha256:[0-9a-f]+/) || [null])[0]),
+    摘要那一行: rows.map((r) => (r.textContent.match(/摘要（批准时原样回传这一串，防盲签）：[^ ]*/) || [null])[0]),
+    每行的approverNote: all("device-request-approver-note").map((e) => e.textContent),
+    挑战框: (() => { const e = document.querySelector('[data-oecm-spike="credential-challenge"]'); return e === null ? null : { tag: e.tagName, type: e.type }; })(),
+    挑战未打对时批准按钮disabled: (() => { const b = document.querySelector('[data-oecm-spike="device-approve"]'); return b === null ? null : b.disabled; })(),
+    巡检待批行数: all("pending-row").length,        // t65 那条（若同时有）
+    巡检行摘要: all("pending-row").map((r) => (r.textContent.match(/sha256:[0-9a-f]+/) || [null])[0]),
+    备注: txt("device-requests-note"),
+  }, null, 1);
+})()
+```
+
+### 期望
+
+| 步骤 | 期望（DOM 事实） |
+|---|---|
+| 打开设备专属视图（`approval.decide` 令牌） | `待批行数 ≥ 1`；★ **`每行的摘要` 每一项都是 `sha256:…`（不是 `null`、不是空串）**；`摘要那一行` 含完整的「摘要（批准时原样回传这一串，防盲签）：sha256:…」 |
+| 把挑战框**留空** | `挑战未打对时批准按钮disabled === true` |
+| 在挑战框里手打 `MOCK2` | `disabled === false` |
+| 点「批准」 | ★★ `备注` 出现**成功**的响应（不再是 `digest_mismatch`）；**该行消失**（`待批行数` 减 1）；后端状态变 `APPROVED` |
+| ★ 若同时有巡检待批 | `巡检行摘要` 每一项也是 `sha256:…`，且**与设备变更行的摘要不同**（两条不串） |
+| 反向（可选，证明它真的会拒） | 在挑战框里打 `MOCK9` 再点「批准」⇒ 备注出现 `error=challenge_mismatch` + 「后端期望：MOCK2」；**不自动重试** |
+
+---
+
+## ⑤ 我这边已经用 curl 自证的（后端没问题；面板发的就是这里的正确那一发）
+
+```
+① 设备变更：我自己造一条（不动 Lead 那条）
+   POST /api/device-requests  {"kind":"device.add","device":"T79PROBE","host":"127.0.0.1","port":"8399",…}
+   ⇒ 202 {"id":"req-ouhhs0-GhijJBlnh-IQfyw","state":"PENDING",…,"paramsDigest":"sha256:f2efcccefe7a2329",…}
+
+   a) 用**错**摘要（= t78 面板当时发的）：
+      {"error":"digest_mismatch","message":"回传的摘要与这条申请不符（先取待批列表，回传面板上显示的那一串）",
+       "expectedDigest":"sha256:f2efcccefe7a2329","state":"PENDING"}   HTTP 409
+   b) 用**这一条的 paramsDigest**（= 修好后发的）：
+      {"id":"req-ouhhs0-GhijJBlnh-IQfyw","kind":"device.add","device":"T79PROBE","state":"APPROVED",…} HTTP 200
+
+② 覆盖凭据的**挑战**（我自己的那条，MOCK2）：
+   a) confirm 打错 ⇒ {"error":"challenge_mismatch",…,"expected":"MOCK2","note":"审批人看不到口令…"} HTTP 409
+   b) confirm 打对 ⇒ {"state":"APPROVED",…} HTTP 200
+
+③ ★ 巡检那条（t65）**现在仍然批得成**：
+   POST /api/inspection/requests {"device":"MOCK1"} ⇒ 202 {"id":"req-KJ86ViGy5fIHPKUr-FGW_g",…,
+        "digest":"sha256:aebcc80753de9030",…}          ← ★ 这条链的字段就叫 digest（不是 paramsDigest）
+   批准（回传它自己的 digest）⇒ 200 {"state":"APPROVED","decidedBy":"operator","digest":"sha256:aebcc80753de9030"}
+```
+
+★ **没有碰 Lead 的 fixture**：`req-uPD_zKGFBpTF90AZekKWLw` 全程 **仍是 PENDING**（`待批条数 = 1`，就是它）。
+⚠️ 我造的三条（两条设备变更/一条巡检）**都已经 APPROVED**，且**没有执行**（执行要申请人本人 + 票期内；
+它们会在 30 分钟内自然过期）—— 也就是说设备表/凭据**一个字节都没被改动**。
+
+---
+
+## ⑥ 我的探针观察（顺带一条事实）
+
+`GET /api/device-requests` 的 `requests` 是**真数组**（`jsonRaw(joinToString(",", "[", "]"))` ⇒ 原样嵌进 JSON），
+而 `GET /api/inspection/requests` 那条链的 `requests` 是**字符串里嵌 JSON**（t69 已记 F1）。
+⇒ 面板的 `parseRequestList` **两种都认**（t69 就是这么写的），这里不再重复处置。

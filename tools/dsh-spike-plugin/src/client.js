@@ -846,6 +846,69 @@ function ErrorView(props) {
 }
 
 /**
+// ============================================================================
+// ★★ 待批行的摘要：**显示的那一串 = 回传的那一串**（t79）
+//
+// 【为什么要专门写这一段】t78 的待批**设备变更**行**没有显示摘要**，而批准**必须**回传它 ——
+// 根因是我把两类申请的**行形状**记混了（**不是共用状态变量**）：
+//   · 巡检申请行（t65，`InspectionApprovalRoutes.renderOne`）的字段是 `digest`；
+//   · 设备变更申请行（`DeviceChangeRequestRoutes.render`）的字段是 **`paramsDigest`**。
+// ⇒ 显示成了空串（`textOf(undefined)`），回传成了 `undefined`（`JSON.stringify` 会**丢掉**
+//   undefined 的键）⇒ 后端收到"没有摘要" ⇒ `409 digest_mismatch` ⇒ **界面上根本批不了**。
+//
+// ★ 结构上的修法（不是靠纪律）：**摘要只从一个函数取**（`approveDigestOf`），
+//   显示与回传**都用它** ⇒ "你看到的那一串"与"回传的那一串"**不可能**是两个值。
+// ★ 缺摘要时**不发批准**（fail-closed）：宁可不批，也不回传一个错的 ——
+//   错的那次会消耗掉一次人工动作，还留下一条 failed 审计。
+// ============================================================================
+/** @oecm-approve-digest:begin */
+/**
+ * 两类申请的**行形状**及其摘要字段名 —— **照抄后端 render 的键名，不许"统一"**。
+ *
+ * ⚠️ 想"统一成一个名字"的念头正是本缺陷的来源：这两条链是两份独立的实现，
+ *    面板**没有**权力改它们的字段名（改了就只能自己算或缓存，那更糟）。
+ */
+const DIGEST_FIELD = {
+  /** t65：`InspectionApprovalRoutes.renderOne` → `digest`。 */
+  inspection: "digest",
+  /** `DeviceChangeRequestRoutes.render` → `paramsDigest`。 */
+  deviceChange: "paramsDigest",
+};
+
+/**
+ * 取**这一行**的摘要（原串，**不截断、不缓存、不由前端计算**）。
+ *
+ * @param shape `DIGEST_FIELD` 的键之一
+ * @param row 后端给的那一整行（原样，未经加工）
+ * @returns 摘要原串；缺字段/空 ⇒ **空串**（调用方据此拒绝发送）
+ */
+function approveDigestOf(shape, row) {
+  const field = DIGEST_FIELD[shape];
+  if (!field || row === null || row === undefined) return "";
+  return textOf(row[field]).trim();
+}
+
+/**
+ * 造批准体 —— **显示与回传的唯一来源**。
+ *
+ * @param shape `DIGEST_FIELD` 的键之一
+ * @param row 后端给的那一行
+ * @param challenge 批准人**手打**的挑战值（只有设备变更的"覆盖凭据"那一类用得上）
+ * @returns `{ payload }` 或 `{ error: "NO_DIGEST_ON_ROW" }`（**缺摘要时不造 body**）
+ */
+function buildApprovePayload(shape, row, challenge) {
+  const digest = approveDigestOf(shape, row);
+  if (digest === "") return { error: "NO_DIGEST_ON_ROW" };
+  const payload = { id: textOf(row.id), digest: digest };
+  // ⚠️ 覆盖凭据那一类要回**批准人手打的**挑战值（不是把 row.device 自动填回去 ——
+  //    那样"强迫他打出来"这条设计意图就白费了）
+  if (shape === "deviceChange" && textOf(row.kind) === "device.credential.write") {
+    payload.confirm = textOf(challenge).trim();
+  }
+  return { payload: payload };
+}
+/** @oecm-approve-digest:end */
+
 /**
  * 待批区块：**只对能批准的人显示**（`approval.decide`）。
  *
@@ -884,7 +947,16 @@ function PendingApprovals(props) {
 
   /** 批准 / 拒绝：body 里的字段名与上游逐一对应（`id` / `digest` / `note`）。 */
   const decide = React.useCallback(function (row, approve) {
-    const payload = approve ? { id: row.id, digest: row.digest } : { id: row.id };
+    // ★ t79：**只**从 approveDigestOf 取摘要（与下面显示的那一串同源）
+    let payload = { id: row.id };
+    if (approve) {
+      const built = buildApprovePayload("inspection", row, "");
+      if (built.error) {
+        setNote({ tone: "danger", text: "这一行没有摘要（后端没给 digest）⇒ 不发批准：回传一个错的只会浪费一次人工动作。" });
+        return;
+      }
+      payload = built.payload;
+    }
     setNote({ tone: "muted", text: (approve ? "正在批准 " : "正在拒绝 ") + String(row.id) + " …" });
     callJson(approve ? ROUTES.APPROVE : ROUTES.REJECT, { method: "POST", body: payload }).then(function (r) {
       const d = describeCall(r);
@@ -920,7 +992,8 @@ function PendingApprovals(props) {
             r.reason ? jsx("div", { key: "3", style: { fontSize: "12px" }, children: "理由：" + withEmphasis(String(r.reason)) }) : null,
             // ★★ 摘要**原样显示**；批准时回传的就是这一串（同一个字段，不截断、不重算）
             jsx("div", { key: "4", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", wordBreak: "break-all" }, children:
-              "摘要（批准时原样回传这一串，防盲签）：" + String(r.digest) }),
+              // ★ t79：显示与回传**同源**（都走 approveDigestOf）
+              "摘要（批准时原样回传这一串，防盲签）：" + approveDigestOf("inspection", r) }),
           ] }),
           jsxs("span", { key: "a", style: { display: "inline-flex", gap: "8px", flexWrap: "wrap" }, children: [
             jsx(Button, { key: "y", "data-oecm-spike": "approve", variant: "outline", size: "sm", onClick: function () { decide(r, true); }, children: "批准" }),
@@ -1839,10 +1912,15 @@ function DeviceRequestsBlock(props) {
   React.useEffect(function () { reload(); }, [reload, props.nonce]);
 
   const decide = function (row, approve) {
-    const payload = { id: row.id };
+    let payload = { id: row.id };
     if (approve) {
-      payload.digest = row.digest;
-      if (textOf(row.kind) === "device.credential.write") payload.confirm = textOf(row.device);
+      // ★ t79 的修法：字段是 `paramsDigest`（**不是** `digest`）；挑战用**手打的那个值**
+      const built = buildApprovePayload("deviceChange", row, challenge[textOf(row.id)] ?? "");
+      if (built.error) {
+        setNote({ tone: "danger", text: "这一行没有摘要（后端没给 paramsDigest）⇒ 不发批准：回传一个错的只会浪费一次人工动作。" });
+        return;
+      }
+      payload = built.payload;
     }
     setNote({ tone: "muted", text: (approve ? "正在批准 " : "正在拒绝 ") + textOf(row.id) + " …" });
     callJson(approve ? ROUTES.DEVICE_APPROVE : ROUTES.DEVICE_REJECT, { method: "POST", body: payload }).then(function (r) {
@@ -1881,7 +1959,8 @@ function DeviceRequestsBlock(props) {
               "发起者 " + textOf(r.requestedBy) + "（来源 " + textOf(r.requestedSource) + "） · 到期 " + formatLocal(r.expiresAt) }),
             textOf(r.reason) === "" ? null : jsx("div", { key: "3", style: { fontSize: "12px" }, children: "理由：" + withEmphasis(textOf(r.reason)) }),
             jsx("div", { key: "4", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", wordBreak: "break-all" }, children:
-              "摘要（批准时原样回传这一串）：" + textOf(r.digest) }),
+              // ★ t79：这一行**必须**显示摘要（批准要回传它）—— 与回传**同源**
+              "摘要（批准时原样回传这一串，防盲签）：" + approveDigestOf("deviceChange", r) }),
             // ★★ approverNote（t78 硬要求）：**后端给的那一句，逐字显示、不改写、不缩短**。
             //    它是"审批人看不到口令"的唯一出口（`DeviceChangeRequests.APPROVER_NOTE_CREDENTIAL`
             //    → `render()` 的 `approverNote` 字段）；不显示它，批准人就会以为自己对那个口令把过关。
