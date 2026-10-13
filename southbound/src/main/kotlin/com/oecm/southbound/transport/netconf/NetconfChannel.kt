@@ -149,20 +149,22 @@ internal object SshHandshake {
                 ?: throw NetconfConnectException(
                     "SSH 建连未返回会话（$host:$port，${timeoutMillis}ms 内）",
                 )
-            // ⚠️ 必须显式等"传输层握手完成"：MINA 的 `connect(...).verify()` 只保证**会话对象**
-            //    建立，主机密钥校验回调可能在其**之后**才被调用 —— 踩过一次：
+            // ⚠️ 必须显式等"密钥交换这一步有了结论"：MINA 的 `connect(...).verify()` 只保证
+            //    **会话对象**建立，主机密钥校验回调可能在其**之后**才被调用 —— 踩过一次：
             //    取指纹入口在这一步就返回，于是"KEX 已完成"却拿不到指纹。
-            //    `WAIT_AUTH` 正是"KEX 完成、等待认证"这个状态。
-            val reached = session.waitFor(
-                setOf(ClientSession.ClientSessionEvent.WAIT_AUTH),
-                timeoutMillis,
-            )
-            if (reached.isEmpty()) {
+            //
+            // ★★ 但**不能**等 `WAIT_AUTH`（t77 修的就是这里）：主机密钥被拒时 MINA **不会**
+            //    把会话推进到 `WAIT_AUTH`（KEX 就中止了）⇒ 等待会一直吃满自己的超时。
+            //    实测：拒绝路径的等待 = 恰好 30000ms，而"校验已判定"在 ~1ms 就落定了。
+            //    ⇒ 等**校验器里那个门闩**（构造式唤醒），不是等状态机。
+            //    ⚠️ [timeoutMillis] 一个数字都没改：它仍是环境容忍度，改的是"等什么"。
+            val decided = verifier.awaitDecision(timeoutMillis)
+            if (!decided) {
                 throw NetconfConnectException(
                     // ⚠️ 不要在这里用 Markdown 记号（`**` 之类）：main 源里的记号有专门的
                     //    跨模块扫描（app 的 MarkerWhitelistScanTest），且它的白名单只认
                     //    "判据定义 / 正则" 两类可再推导的用途 —— 诊断文本不是其中之一。
-                    "SSH 传输握手未在 ${timeoutMillis}ms 内完成（$host:$port）——" +
+                    "SSH 密钥交换未在 ${timeoutMillis}ms 内完成（$host:$port）——" +
                         "此时「对端身份未知」，故不继续（可能是超时，也可能是握手中断）",
                 )
             }

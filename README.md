@@ -78,12 +78,19 @@ gradlew.bat build                  # Windows（务必用 .bat，见 .gitattribut
 ## 测试
 
 ```bash
+tools/verify.sh app host           # ★ 快路径：只跑受影响模块（实测 14s，428 用例）
+tools/verify.sh --all              # 全量（合并前用）
 ./gradlew --offline test           # 全部（约 1000 例）
 ./gradlew --offline :app:test      # 单模块
 ```
 
-⚠️ **一条纪律**：数"用例有没有静默消失"时，必须**先 `--rerun-tasks`**，
-否则读到的是上一次的测试 XML：
+★ **快路径的来历与实测数字**见 [`docs/测试快路径.md`](docs/测试快路径.md)：
+`--rerun-tasks` 会把**编译**一起废掉重跑（`app host` 83s），而"删掉该模块的
+`build/test-results` 再跑不带 `--rerun-tasks` 的定向任务"是它的**等价物**且只要 14s
+（`tools/verify.sh` 自带"没有读到陈旧结果"的自检）。
+
+⚠️ **一条纪律**：数"用例有没有静默消失"时，必须**先删旧结果或 `--rerun-tasks`**，
+否则读到的是上一次的测试 XML（`tools/verify.sh` 已经把这件事做进脚本）：
 
 ```bash
 # 声明数 == 执行数（含跳过）

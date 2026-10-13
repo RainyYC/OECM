@@ -159,6 +159,30 @@ python3 -m unittest discover -s tools/tests -v      # 29 例，秒级（文件�
 
 ---
 
+# `verify.sh` —— 快路径验证（只跑受影响模块，且不会读到陈旧结果）
+
+```bash
+tools/verify.sh app host      # 只跑受影响的模块（默认用法）
+tools/verify.sh southbound
+tools/verify.sh --all         # 全量（合并前用）
+tools/verify.sh --list
+```
+
+它做三件事，顺序不能反：
+
+1. **先删**待跑模块的 `build/test-results/test` ⇒ 保证"不读陈旧结果"这条性质
+   （Gradle 的 UP-TO-DATE **不看**那个目录，本仓被它坑过）；
+2. 再跑 `:模块:test`（**不带** `--rerun-tasks`）⇒ 编译缓存照常复用；
+3. **自检**：每个待跑模块的结果 XML 里至少有一个 mtime 晚于本次启动
+   ⇒ 否则非零退出（"一个都没跑却绿"是最危险的形态）。
+
+实测（详见 `docs/测试快路径.md`）：`app host` 由 **83s → 14s**（428 用例），
+`southbound` 由 **44s → 6s**（225 用例）；
+而"不删也不 rerun"是 **6s 但一个用例都没跑**（`:host:test UP-TO-DATE`）——那不是快，是空。
+
+⚠️ 它**不动** `org.gradle.parallel=false`（见 `build.gradle.kts` 里的注释：
+单一 `GRADLE_USER_HOME` ⇒ 写代码可并行，跑 gradle 必须排队）。
+
 # DSH 交付：`dsh-bundle.sh`（出包）与 `dsh-deploy.sh`（现场）
 
 用户的问题是"**实际环境部署时要做哪些操作？DSH 需要现场从 npm 安装吗？**"
