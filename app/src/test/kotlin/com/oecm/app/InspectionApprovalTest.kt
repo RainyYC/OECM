@@ -35,6 +35,7 @@ import com.oecm.mockdevice.startMockDevice
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -140,7 +141,13 @@ class InspectionApprovalTest {
         val req = s.create(agent(), "MOCK1", "值班交接复查")
 
         assertEquals(RequestState.PENDING, req.state, "申请只排队：**不执行**")
-        assertEquals("sha256:MOCK1", req.paramsDigest, "摘要形状（契约 §3.7）")
+        // ⚠️ 这里原来钉的是 `assertEquals("sha256:MOCK1", …)` —— 那条断言**把缺陷写成了期望**：
+        //    "摘要就是 sha256: 拼设备 id" 正好让两条不同申请撞成同一个值。
+        //    现在断言**形状**（真 hex）与**绑定内容**（见下面四条 t70 用例）。
+        assertTrue(
+            Regex("sha256:[0-9a-f]{16}").matches(req.paramsDigest),
+            "摘要形状必须是 sha256:<真 hex>（面板要逐字核对）：${req.paramsDigest}",
+        )
 
         val by = ApproverIdentity.of(human())!!
         val approved = s.decide(req.id, by, approve = true, digest = req.paramsDigest, note = null)
@@ -282,6 +289,98 @@ class InspectionApprovalTest {
         assertNull(failed.detail["requestedBy"], "不得在 detail 里透露发起者（那等于承认这条存在）")
     }
 
+    // ========================================================================
+    // 二之二、防盲签的**性质**（t70）：摘要必须绑定"批准人看到的那一条"
+    //
+    // ⚠️ 旧实现是 `"sha256:" + 设备 id`：机制在、比较在，但**比较的那个值不携带内容**
+    //    ⇒ 两条同在 MOCK1 的申请（理由完全不同）摘要逐字相同 ⇒ 拿 A 的摘要批 B 照样通过。
+    //    下面四条就是那次实测的回归用例。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 两条**理由不同**的申请 ⇒ 摘要必须不同（旧实现会撞车）")
+    fun `differing reasons yield differing digests`() {
+        val clock = FakeClock(Instant.parse("2026-10-12T10:00:00Z"))
+        val s = store(clock)
+        val a = s.create(agent(), "MOCK1", "演示待批")
+        val b = s.create(agent(), "MOCK1", "完全不同的另一条理由-ABCXYZ")
+        assertNotEquals(a.paramsDigest, b.paramsDigest, "理由不同的两条申请不得撞成同一摘要")
+    }
+
+    @Test
+    @DisplayName("★★ 两条**完全相同**的申请（同设备同理由）⇒ 摘要仍应不同（id/时刻不同）")
+    fun `identical requests still yield differing digests`() {
+        val clock = FakeClock(Instant.parse("2026-10-12T10:00:00Z"))
+        val s = store(clock)
+        val a = s.create(agent(), "MOCK1", "同一句话")
+        val b = s.create(agent(), "MOCK1", "同一句话")
+        assertNotEquals(
+            a.paramsDigest, b.paramsDigest,
+            "两条看起来一模一样的申请也必须分得开 —— 摘要要绑定**这一条**（id/时刻），" +
+                "否则「你看到的那份」在最需要它的场景（清一色同理由的排队申请）里失效",
+        )
+    }
+
+    @Test
+    @DisplayName("★★ 反向对照：**同一条**申请读两次 ⇒ 摘要必须稳定（面板要显示它并原样回传）")
+    fun `one request has a stable digest`() {
+        val clock = FakeClock(Instant.parse("2026-10-12T10:00:00Z"))
+        val s = store(clock)
+        val req = s.create(agent(), "MOCK1", "值班交接复查")
+        val first = s.get(req.id)!!.paramsDigest
+        val second = s.get(req.id)!!.paramsDigest
+        assertEquals(first, second, "同一条申请的摘要必须稳定（它要在面板上显示、在批准时回传）")
+        assertEquals(req.paramsDigest, first, "创建时算出的那一份与本条的一致")
+        // 时钟往前走也不得变（摘要绑定的是**创建时刻**，不是"现在"）
+        clock.advance(java.time.Duration.ofMinutes(3))
+        assertEquals(first, s.get(req.id)!!.paramsDigest, "时间流逝不得改变已存在申请的摘要")
+    }
+
+    @Test
+    @DisplayName("★★ 摘要绑定的是内容：设备不同 / 理由不同 / 时刻不同 ⇒ 三者都必须换摘要")
+    fun `digest binds every field the approver sees`() {
+        val clock = FakeClock(Instant.parse("2026-10-12T10:00:00Z"))
+        val s = store(clock)
+        val base = s.create(agent(), "MOCK1", "理由")
+        val otherDevice = s.create(agent(), "MOCK2", "理由")
+        val noReason = s.create(agent(), "MOCK1", null)
+        val trimmedReason = s.create(agent(), "MOCK1", "理由 ")
+        val all = listOf(base.paramsDigest, otherDevice.paramsDigest, noReason.paramsDigest, trimmedReason.paramsDigest)
+        assertEquals(all.size, all.toSet().size, "设备 / 理由（含 null 与尾随空格）不同都必须换摘要：$all")
+    }
+
+    @Test
+    @DisplayName("★★ 端到端：拿 **A 的摘要**去批 **B** ⇒ 409 digest_mismatch（旧的 sha256:<设备> 会放行）")
+    fun `digest of another request cannot approve mine`() {
+        val dir = tempDir()
+        val runtime = assemble(dir)
+        val port = runtime.webApi!!.port
+        try {
+            val human = tokenOf(runtime.config.web.authFile, "human")
+            val a = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed","reason":"第一条"}""")
+            val b = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed","reason":"第二条"}""")
+            assertEquals(202, a.statusCode(), a.body())
+            assertEquals(202, b.statusCode(), b.body())
+            val idB = Regex("\"id\":\"([^\"]+)\"").find(b.body())!!.groupValues[1]
+            val digestA = Regex("\"digest\":\"([^\"]+)\"").find(a.body())!!.groupValues[1]
+            val digestB = Regex("\"digest\":\"([^\"]+)\"").find(b.body())!!.groupValues[1]
+            assertNotEquals(digestA, digestB, "前提：两条理由不同的申请必须给出不同摘要")
+
+            // ★ 拿 A 的摘要去批 B（旧实现下两条摘要都等于 sha256:managed ⇒ 会**通过**）
+            val cross = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$idB","digest":"$digestA"}""")
+            assertEquals(409, cross.statusCode(), "拿另一条申请的摘要批这条必须 409：${cross.body()}")
+            assertTrue(cross.body().contains("digest_mismatch"), cross.body())
+            assertTrue(cross.body().contains(digestB), "409 要带 expectedDigest（让人知道该回传哪一份）：${cross.body()}")
+
+            // ★ 反向对照：用 B **自己**的摘要 ⇒ 200（说明上面那次 409 是摘要不对，不是状态/能力问题）
+            val ok = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$idB","digest":"$digestB"}""")
+            assertEquals(200, ok.statusCode(), "用对摘要必须能批：${ok.body()}")
+            assertTrue(ok.body().contains("\"state\":\"APPROVED\""), ok.body())
+        } finally {
+            runtime.close()
+        }
+    }
+
     @Test
     @DisplayName("★ 摘要不符 ⇒ digest_mismatch，且**不**消费票、不改状态")
     fun `digest mismatch does not approve`() {
@@ -421,7 +520,12 @@ class InspectionApprovalTest {
             val res = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed","reason":"值班交接"}""")
             assertEquals(202, res.statusCode(), "申请是触发类 ⇒ 202：${res.body()}")
             assertTrue(res.body().contains("\"state\":\"PENDING\""), res.body())
-            assertTrue(res.body().contains("\"digest\":\"sha256:managed\""), "要回摘要（批准时要回传）：${res.body()}")
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(res.body())?.groupValues?.get(1)
+            assertNotNull(digest, "要回摘要（批准时要回传）：${res.body()}")
+            assertTrue(
+                Regex("sha256:[0-9a-f]{16}").matches(digest!!),
+                "摘要形状（面板要显示并原样回传）：$digest",
+            )
             assertFalse(res.body().contains("reason"), "202 不回显自由文本（避免它被当成日志到处传）：${res.body()}")
 
             // ★ 反向对照：申请**不**执行 ⇒ 报告仍然没有（如果它偷偷跑了，计数替身会炸）
@@ -444,15 +548,18 @@ class InspectionApprovalTest {
             val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, agentToken, """{"device":"managed"}""")
             assertEquals(202, created.statusCode(), created.body())
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
+            // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
+            //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
 
-            val res = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, agentToken, """{"id":"$id","digest":"sha256:managed"}""")
+            val res = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, agentToken, """{"id":"$id","digest":"$digest"}""")
             assertEquals(403, res.statusCode(), "agent 令牌必须 403：${res.body()}")
             assertTrue(res.body().contains("missing_capability"), res.body())
             assertTrue(res.body().contains("approval.decide"), "要点明缺哪个能力：${res.body()}")
             assertTrue(res.body().contains("\"source\":\"agent\""), "契约 §5.4：403 要带 required 与 source（不回显令牌）：${res.body()}")
 
             // 反向对照：人用同一个路由 + 同一个 body ⇒ 不是 403（能力是收窄，不是禁用）
-            val byHuman = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"sha256:managed"}""")
+            val byHuman = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"$digest"}""")
             assertEquals(200, byHuman.statusCode(), "人必须能批：${byHuman.body()}")
             assertTrue(byHuman.body().contains("\"state\":\"APPROVED\""), byHuman.body())
         } finally {
@@ -471,8 +578,11 @@ class InspectionApprovalTest {
             val agentToken = tokenOf(runtime.config.web.authFile, "agent")
             val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, agentToken, """{"device":"managed"}""")
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
+            // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
+            //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
 
-            val approved = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"sha256:managed"}""")
+            val approved = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"$digest"}""")
             assertEquals(200, approved.statusCode(), approved.body())
 
             // ★ 批准 ≠ 执行：如果批准顺手跑了，这里会有报告（计数替身会先炸）
@@ -493,6 +603,9 @@ class InspectionApprovalTest {
             val human = tokenOf(runtime.config.web.authFile, "human")
             val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed"}""")
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
+            // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
+            //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
             val res = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"sha256:OTHER"}""")
             assertEquals(409, res.statusCode(), "摘要不符必须 409：${res.body()}")
             assertTrue(res.body().contains("digest_mismatch"), res.body())
@@ -512,7 +625,7 @@ class InspectionApprovalTest {
             val nested = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":{"a":"b"}}""")
             assertEquals(400, nested.statusCode(), nested.body())
             assertTrue(nested.body().contains("bad_request"), nested.body())
-            val noId = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"digest":"sha256:managed"}""")
+            val noId = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"digest":"sha256:whatever"}""")
             assertEquals(400, noId.statusCode(), noId.body())
             val noDigest = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"req-x"}""")
             assertEquals(400, noDigest.statusCode(), "批准必须回传摘要（防盲签）：${noDigest.body()}")
@@ -550,6 +663,9 @@ class InspectionApprovalTest {
             val agentToken = tokenOf(runtime.config.web.authFile, "agent")
             val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, agentToken, """{"device":"managed","reason":"复检"}""")
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
+            // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
+            //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
 
             val list = call(port, "GET", InspectionApprovalRoutes.PATH_REQUESTS, agentToken)
             assertEquals(403, list.statusCode(), "⚠️ 待批列表不给 Agent（少一个诱导面）：${list.body()}")
@@ -582,7 +698,10 @@ class InspectionApprovalTest {
             val agentToken = tokenOf(runtime.config.web.authFile, "agent")
             val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, agentToken, """{"device":"managed"}""")
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
-            assertEquals(200, call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"sha256:managed"}""").statusCode())
+            // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
+            //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
+            assertEquals(200, call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"$digest"}""").statusCode())
 
             // 第一次：受理（零会话替身会让执行体立刻失败，但**票已被消费**——这正是"不归还"）
             val first = call(port, "POST", InspectionApprovalRoutes.PATH_EXECUTE, agentToken, """{"id":"$id"}""")
@@ -606,7 +725,10 @@ class InspectionApprovalTest {
             val agentToken = tokenOf(runtime.config.web.authFile, "agent")
             val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, agentToken, """{"device":"managed"}""")
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
-            assertEquals(200, call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"sha256:managed"}""").statusCode())
+            // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
+            //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
+            assertEquals(200, call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"$digest"}""").statusCode())
 
             Thread.sleep(5) // ⚠️ 只为了让"1ms 的票期"确实已经过去（1ms 的判据本身是确定性的）
             val res = call(port, "POST", InspectionApprovalRoutes.PATH_EXECUTE, agentToken, """{"id":"$id"}""")
@@ -627,8 +749,11 @@ class InspectionApprovalTest {
             val human = tokenOf(runtime.config.web.authFile, "human")
             val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed"}""")
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
+            // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
+            //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
             Thread.sleep(5)
-            val res = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"sha256:managed"}""")
+            val res = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"$digest"}""")
             assertEquals(409, res.statusCode(), "过期后批准必须 409：${res.body()}")
             assertTrue(res.body().contains("expired"), res.body())
             assertFalse(res.body().contains("digest_mismatch"), "原因必须是过期，不是摘要：${res.body()}")
@@ -652,7 +777,10 @@ class InspectionApprovalTest {
                 """{"device":"managed","reason":"$secretLookingText"}""",
             )
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
-            call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"sha256:managed"}""")
+            // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
+            //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
+            call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"$digest"}""")
             call(port, "POST", InspectionApprovalRoutes.PATH_EXECUTE, agentToken, """{"id":"$id"}""")
 
             val request = audits(runtime, "inspection.request").single()
@@ -697,6 +825,9 @@ class InspectionApprovalTest {
             val human = tokenOf(runtime.config.web.authFile, "human")
             val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed"}""")
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
+            // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
+            //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
 
             // 摘要不符 ⇒ 审批失败也要留痕
             call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"sha256:OTHER"}""")
@@ -765,10 +896,13 @@ class InspectionApprovalTest {
                 val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, agentToken, """{"device":"MOCK1","reason":"交接复查"}""")
                 assertEquals(202, created.statusCode(), created.body())
                 val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
+            // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
+            //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
+            val digest = Regex("\"digest\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
                 assertEquals(404, call(port, "GET", WebApiRoutes.PATH_INSPECTION_REPORT, agentToken).statusCode(), "申请不执行")
 
                 // ② 人批准（必须回传摘要）
-                val approved = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"sha256:MOCK1"}""")
+                val approved = call(port, "POST", InspectionApprovalRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"$digest"}""")
                 assertEquals(200, approved.statusCode(), approved.body())
                 assertTrue(approved.body().contains("\"state\":\"APPROVED\""), approved.body())
                 assertEquals(404, call(port, "GET", WebApiRoutes.PATH_INSPECTION_REPORT, agentToken).statusCode(), "批准不自动执行")
