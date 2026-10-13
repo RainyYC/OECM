@@ -1399,6 +1399,10 @@ window.__ModuleLoader__.load({
 		          canDecide
 		            ? jsx(PendingApprovals, { key: "p", nonce: pendingNonce, onDecided: function () { setNonce(function (n) { return n + 1; }); } })
 		            : null,
+		          // ★ t75：第二类待批（设备变更申请）——同一个工作台，条目按 kind 区分
+		          canDecide
+		            ? jsx(DeviceRequestsBlock, { key: "dr", nonce: pendingNonce })
+		            : null,
 		          body,
 		        ] }),
 		      }),
@@ -1743,6 +1747,135 @@ window.__ModuleLoader__.load({
 		      body,
 		      note
 		        ? jsx("div", { key: "n", "data-oecm-spike": "wizard-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text })
+		        : null,
+		    ],
+		  });
+		}
+
+		/**
+		 * ★★ 设备变更申请（t75）：待批工作台的**第二类**条目（设计文 §9.4）。
+		 *
+		 * ★★ 这一块里最重要的一句（⑥，必须进 UI，否则会给人错误的安心感）：
+		 *    **审批人看不到口令**（后端只回长度、不回显）⇒ 他批准的是
+		 *    "**让这个发起者为该设备换凭据**"，**不是**"批准这个具体口令"。
+		 *
+		 * ⚠️ 覆盖已有凭据的申请：批准人必须**手打设备 id**（挑战，§5.2/§9.4）——
+		 *    光点"批准"不算：它强迫批准人意识到"我在动哪台设备"。
+		 * ⚠️ `kind` / `state` 一律**照抄后端**（`device.add` / `device.delete` / `device.trust.confirm` /
+		 *    `device.credential.write`），不自造。
+		 */
+		function DeviceRequestsBlock(props) {
+		  const React = require("react");
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  const Button = require(PRIMITIVES).Button;
+
+		  const [list, setList] = React.useState({ phase: "loading" });
+		  const [note, setNote] = React.useState(null);
+		  // 挑战：按行记"批准人打出来的设备 id"
+		  const [challenge, setChallenge] = React.useState({});
+
+		  const reload = React.useCallback(function () {
+		    setList({ phase: "loading" });
+		    callJson(ROUTES.DEVICE_REQUESTS).then(function (r) {
+		      if (r.body.error !== undefined) {
+		        // ⚠️ 路由/能力还没就绪时必须**如实说明**（不是静默空列表，也不是假装没这类申请）
+		        setList({ phase: "unavailable", text: String(r.body.error.message) + "（" + String(r.body.error.code) + "）" });
+		        return;
+		      }
+		      const up = r.body.response ?? {};
+		      setList({ phase: "ok", rows: parseRequestList(up.requests), count: up.count });
+		    });
+		  }, []);
+		  React.useEffect(function () { reload(); }, [reload, props.nonce]);
+
+		  const decide = function (row, approve) {
+		    const payload = { id: row.id };
+		    if (approve) {
+		      payload.digest = row.digest;
+		      if (textOf(row.kind) === "device.credential.write") payload.confirm = textOf(row.device);
+		    }
+		    setNote({ tone: "muted", text: (approve ? "正在批准 " : "正在拒绝 ") + textOf(row.id) + " …" });
+		    callJson(approve ? ROUTES.DEVICE_APPROVE : ROUTES.DEVICE_REJECT, { method: "POST", body: payload }).then(function (r) {
+		      setNote(describeCall(r));
+		      reload();
+		    });
+		  };
+
+		  let body;
+		  if (list.phase === "loading") {
+		    body = jsx("div", { "data-oecm-spike": "device-requests-loading", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "正在取设备变更申请…" });
+		  } else if (list.phase === "unavailable") {
+		    body = jsx("div", { "data-oecm-spike": "device-requests-unavailable", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "取不到设备变更申请（后端这条路由还没就绪或本令牌没有权限）：" + String(list.text) });
+		  } else if (list.rows.length === 0) {
+		    body = jsx("div", { "data-oecm-spike": "device-requests-empty", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "没有待批的设备变更申请。" });
+		  } else {
+		    body = jsx("div", { "data-oecm-spike": "device-requests-list", children: list.rows.map(function (r, i) {
+		      const kind = textOf(r.kind);
+		      const isCred = kind === "device.credential.write";
+		      const typed = challenge[textOf(r.id)] ?? "";
+		      const canApprove = !isCred || typed === textOf(r.device);
+		      return jsxs("div", {
+		        key: textOf(r.id) + "#" + String(i),
+		        "data-oecm-spike": "device-request-row",
+		        "data-request-kind": kind,
+		        style: { borderTop: "1px solid var(--dsw-alias-border-l2)", padding: "8px 0", display: "grid", gridTemplateColumns: "1fr auto", gap: "12px" },
+		        children: [
+		          jsxs("span", { key: "f", style: { minWidth: 0 }, children: [
+		            jsxs("div", { key: "1", style: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "baseline" }, children: [
+		              // ★ kind 原样显示（device.add / device.delete / device.trust.confirm / device.credential.write）
+		              jsx("code", { key: "k", "data-oecm-spike": "device-request-kind", style: { fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: kind }),
+		              jsx("code", { key: "d", style: { fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: textOf(r.device) }),
+		              jsx("span", { key: "s", "data-oecm-spike": "device-request-state", children: textOf(r.state) }),
+		            ] }),
+		            jsx("div", { key: "2", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)" }, children:
+		              "发起者 " + textOf(r.requestedBy) + "（来源 " + textOf(r.requestedSource) + "） · 到期 " + formatLocal(r.expiresAt) }),
+		            textOf(r.reason) === "" ? null : jsx("div", { key: "3", style: { fontSize: "12px" }, children: "理由：" + withEmphasis(textOf(r.reason)) }),
+		            jsx("div", { key: "4", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", wordBreak: "break-all" }, children:
+		              "摘要（批准时原样回传这一串）：" + textOf(r.digest) }),
+		            // ★★ 诚实提示（⑥）：只在"覆盖凭据"这类申请上显示
+		            isCred
+		              ? jsxs("div", { key: "5", style: { fontSize: "12px", marginTop: "4px" }, children: [
+		                jsx("div", { key: "a", "data-oecm-spike": "credential-approval-honesty", style: { color: "var(--dsw-alias-label-primary)" }, children:
+		                  "审批人看不到口令（后端不回显、这里也不知道）：你批准的是「让这个发起者为该设备换凭据」，不是「批准这个具体口令」。" }),
+		                jsxs("div", { key: "b", style: { marginTop: "4px" }, children: [
+		                  jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "挑战：手打该设备 id 才能批准（" + textOf(r.device) + "）" }),
+		                  jsx("input", {
+		                    key: "i",
+		                    "data-oecm-spike": "credential-challenge",
+		                    type: "text",
+		                    value: typed,
+		                    onChange: function (e) { const v = e.target.value; const k = textOf(r.id); setChallenge(function (c) { const n = Object.assign({}, c); n[k] = v; return n; }); },
+		                    style: { display: "block", width: "240px", boxSizing: "border-box", padding: "4px 6px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		                  }),
+		                ] }),
+		              ] })
+		              : null,
+		          ] }),
+		          jsxs("span", { key: "a", style: { display: "inline-flex", gap: "8px", flexWrap: "wrap", alignItems: "start" }, children: [
+		            jsx(Button, {
+		              key: "y", "data-oecm-spike": "device-approve", variant: "outline", size: "sm",
+		              disabled: !canApprove,
+		              onClick: function () { decide(r, true); },
+		              children: "批准",
+		            }),
+		            jsx(Button, { key: "n", "data-oecm-spike": "device-reject", variant: "outline", size: "sm", onClick: function () { decide(r, false); }, children: "拒绝" }),
+		          ] }),
+		        ],
+		      });
+		    }) });
+		  }
+
+		  return jsxs("section", {
+		    "data-oecm-spike": "device-requests",
+		    style: { marginBottom: "20px", padding: "12px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px" },
+		    children: [
+		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "待批的设备变更申请" }),
+		      jsx("div", { key: "n", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
+		        "kind 与 state 都是后端原值（device.add / device.delete / device.trust.confirm / device.credential.write）。批准要回传这一行的摘要；覆盖凭据的那一类还要手打设备 id。" }),
+		      body,
+		      note
+		        ? jsx("div", { key: "s", "data-oecm-spike": "device-requests-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text })
 		        : null,
 		    ],
 		  });
