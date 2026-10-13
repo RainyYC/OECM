@@ -46,7 +46,7 @@ class AppMainTest {
     }
 
     @Test
-    @DisplayName("config show：打印生效配置（含 §6.4 容量与白名单 fail-closed 提示），且不含任何凭据")
+    @DisplayName("config show：打印生效配置（含 §6.4 容量与设备表 fail-closed 提示），且不含任何凭据")
     fun `config show`() {
         val out = ArrayList<String>()
         val err = ArrayList<String>()
@@ -55,7 +55,8 @@ class AppMainTest {
         val text = out.joinToString("\n")
         assertTrue(text.contains("每设备容量"), text)
         assertTrue(text.contains("§6.4"), text)
-        assertTrue(text.contains("拒绝一切设备接入"), "空白名单必须把 fail-closed 说明打出来：$text")
+        assertTrue(text.contains("设备表为空"), "空设备表必须把 fail-closed 说明打出来（§9.7 删除后它是 fail-closed 的载体）：$text")
+        assertTrue(text.contains("登记即准入"), "要写明准入面已是设备表：$text")
         assertTrue(text.contains("§9.2"), text)
         assertTrue(text.contains("凭据"), text)
         // 反向断言：输出里不得出现任何口令形态的东西

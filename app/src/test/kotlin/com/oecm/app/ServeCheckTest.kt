@@ -234,17 +234,18 @@ class ServeCheckTest {
     }
 
     @Test
-    @DisplayName("★ 设备被拒接入（白名单外）⇒ 退出码 5（沿用 check run），且**不建会话**")
+    @DisplayName("★ 设备被拒接入（凭据取不到）⇒ 退出码 5（沿用 check run），且**不建会话**")
     fun refusedDeviceExitsWithFive() {
         val dir = tempDir()
-        // 档案地址故意在白名单之外（admission.segments=127.0.0.0/8，这里给 10.x）
+        // ★ §9.7 删除（t74）后，白名单不再是拒绝来源 ⇒ 这里改用"凭据取不到"这条 fail-closed
+        //   （它仍在，而且是"能打哪些机器"在删除后的主要约束之一）。
         CheckFixtures.storeMockCredential()
         CheckFixtures.installAllPlugins(dir.resolve("plugins"))
         val checks = CheckFixtures.writeChecksYaml(dir)
         val cfg = CheckFixtures.writeConfig(
             dir, checks,
             listOf("devices.PORT2.host=10.9.9.9", "devices.PORT2.vendor=Huawei",
-                "devices.PORT2.model=TKP1OM256", "devices.PORT2.credential.storeKey=port1",
+                "devices.PORT2.model=TKP1OM256", "devices.PORT2.credential.storeKey=absent-key",
                 "devices.PORT2.hostKey.knownHosts=" + dir.resolve("known_hosts").asPropsValue()),
         )
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())

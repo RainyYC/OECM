@@ -52,8 +52,9 @@ class InspectionTriggerTest {
     /**
      * 装配一个真 runtime（HTTP 面开启、端口 0）。
      *
-     * ⚠️ 关键：**档案里的设备都不在纳管白名单里**，除非测试显式要一台"白名单内"的设备。
-     *    这样"白名单外 ⇒ 404"与"白名单内 ⇒ 202"用的是同一条闸（`DeviceRegistry.decide`）。
+     * ⚠️ 关键（§9.7 删除后）：只声明**一台**真正可用的设备（`managed`），
+     *    其余名字都**不在设备表里** ⇒ 一律 404。这样"未登记 ⇒ 404"与"在册 ⇒ 202"
+     *    用的是同一条闸（`DeviceRegistry.decide` 的 UNKNOWN_DEVICE 那一关）。
      */
     /**
      * 变体夹具：**装上真检查项插件**并允许发现插件 —— 只有这样才能跑出真正的报告
@@ -93,21 +94,22 @@ class InspectionTriggerTest {
             cfg,
             (listOf(
                 "oecm.plugins.dir=${plugins.asPropsValue()}",
-                "admission.segments=10.0.0.0/8",
                 // ⚠️ 信任锚（§9.7 三关之一）：这里用 TOFU，因为夹具不生成 known_hosts。
                 "oecm.device.hostKey.tofu=true",
-                "admission.vendors.acme.models=OXC-1",
                 "devices.managed.host=10.1.2.3",
                 "devices.managed.port=830",
                 "devices.managed.vendor=acme",
                 "devices.managed.model=OXC-1",
                 "devices.managed.credential.storeKey=managed",
-                // 白名单外的设备：档案里有（否则"不在档案"与"不在白名单"就分不开了）
+                // ★ 第二台设备：**在表里但不可达**（凭据库里没有它的凭据）。
+                //    §9.7 删除后，"在表里却打不通"这一档仍然存在 —— 它与"不在表里"
+                //    **对外给出同一个 404**，真原因只进审计（不泄露存在性）。
                 "devices.outsider.host=192.168.1.9",
                 "devices.outsider.port=830",
                 "devices.outsider.vendor=acme",
                 "devices.outsider.model=OXC-1",
-                "devices.outsider.credential.storeKey=outsider",
+                "devices.outsider.credential.storeKey=outsider-key-not-in-store",
+                // 第二个未登记目标的"名字"（§9.7 删除后，拒绝只剩"不在表里"这一档）
                 "oecm.web.enabled=true",
                 "oecm.web.port=0",
                 "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
@@ -122,9 +124,6 @@ class InspectionTriggerTest {
             // ⚠️ 用**进程内 mock 设备**的账号（mockuser/mockpass）：本夹具的真跑用例走
             //    `useMockDevice=true`，SSH 认证要能过；其余用例不建会话，故与它们无关。
             com.oecm.host.security.DeviceCredential("managed", "mockuser", com.oecm.host.security.Secret.of("mockpass".toCharArray())),
-        )
-        com.oecm.host.security.CredentialStore.store(
-            com.oecm.host.security.DeviceCredential("outsider", "u", com.oecm.host.security.Secret.of("p".toCharArray())),
         )
         val sessions = AtomicInteger(0)
         return AppRuntime.assemble(
@@ -240,35 +239,35 @@ class InspectionTriggerTest {
     }
 
     @Test
-    @DisplayName("★★ 404 unknown_device：档案里没有**与**白名单外都不区分（不泄露设备存在性），且拒绝进审计")
-    fun unknownOrUnwhitelistedIs404(@TempDir dir: Path) {
+    @DisplayName("★★ 404 unknown_device：**不在设备表里**一律同一个 404（不泄露存在性），且拒绝进审计")
+    fun unknownDeviceIs404AndAudited(@TempDir dir: Path) {
         val (runtime, sessions) = assembleWithSessions(dir)
         val port = runtime.webApi!!.port
         val human = tokenOf(runtime.config.web.authFile, "human")
         try {
+            // ⚠️ §9.7 删除（t74）后，"在档案里但不在白名单"这一档**不存在了**：
+            //    准入面就是设备表 ⇒ 拒绝只剩"不在表里"这一种。故这里用两个**都未登记**的 id
+            //    钉住那条真正的不变量：**对外不可区分**（同一 code、同一句话）。
             val absent = post(port, InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS, human, """{"device":"never-registered"}""")
             assertEquals(404, absent.statusCode(), absent.body())
-            val outsider = post(port, InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS, human, """{"device":"outsider"}""")
-            assertEquals(404, outsider.statusCode(), outsider.body())
-            // ★ 两者**对外不可区分**（同一 code、同一句话）：否则可枚举出"这台设备存在"
-            assertEquals(absent.body(), outsider.body(), "未纳管与白名单外必须给出同一个响应体")
-            // ★ 但真原因必须留在审计里（运维查得到，客户端看不到）
-            val outsiderRefusals = auditResults(runtime, "outsider").filter { it.result == "refused" }
-            assertEquals(1, outsiderRefusals.size, "白名单外的拒绝必须留痕：${auditResults(runtime)}")
-            assertTrue(
-                outsiderRefusals.single().detail["reason"]!!.startsWith("unknown_device:"),
-                "拒绝原因取值必须是枚举形态：${outsiderRefusals.single().detail}",
+            val alsoAbsent = post(port, InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS, human, """{"device":"outsider"}""")
+            assertEquals(404, alsoAbsent.statusCode(), alsoAbsent.body())
+            assertEquals(
+                absent.body(), alsoAbsent.body(),
+                "「不在表里」与「在表里但不可达」必须给出同一个响应体（不泄露存在性）",
             )
-            assertNotNull(outsiderRefusals.single().detail["reasonLength"])
-            // 反向对照：白名单内的设备不会是 404
+            // ★ 真原因必须留在审计里（运维查得到，客户端看不到）
+            val refusals = auditResults(runtime, "outsider").filter { it.result == "refused" }
+            assertEquals(1, refusals.size, "未登记目标的拒绝必须留痕：${auditResults(runtime)}")
+            assertTrue(
+                refusals.single().detail["reason"]!!.startsWith("unknown_device:"),
+                "拒绝原因取值必须是枚举/固定短语形态：${refusals.single().detail}",
+            )
+            assertNotNull(refusals.single().detail["reasonLength"])
+            // 反向对照：**在表里**的设备不会是 404
             val managed = post(port, InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS, human, """{"device":"managed"}""")
-            assertTrue(managed.statusCode() != 404, "白名单内的设备不得 404：${managed.statusCode()} ${managed.body()}")
-
-            // ★★ §4.3 第二条可检查说法（**显式**断言，不让读者自己去推）：
-            //    "被拒 ⇒ 零会话" —— 未纳管/白名单外这两次请求**一次会话都没建**。
-            //    ⚠️ 注意 managed 那次是**受理**（202），它的执行在后台；
-            //       故这里断言的是"拒绝路径不建会话"，不是"整个用例零会话"。
-            assertEquals(0, sessions.get(), "被拒的触发不得建任何设备会话（§4.3）")
+            assertTrue(managed.statusCode() != 404, "在册设备不得 404：${managed.statusCode()}")
+            assertEquals(0, sessions.get(), "404 路径不得建会话")
         } finally {
             runtime.close()
         }

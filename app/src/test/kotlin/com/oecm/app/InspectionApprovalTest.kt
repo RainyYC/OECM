@@ -458,9 +458,7 @@ class InspectionApprovalTest {
             cfg,
             (listOf(
                 "oecm.plugins.dir=${plugins.asPropsValue()}",
-                "admission.segments=10.0.0.0/8",
                 "oecm.device.hostKey.tofu=true",
-                "admission.vendors.acme.models=OXC-1",
                 "devices.managed.host=10.1.2.3",
                 "devices.managed.port=830",
                 "devices.managed.vendor=acme",
@@ -871,8 +869,6 @@ class InspectionApprovalTest {
                 listOf(
                     "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
                     "oecm.checks.config=" + CheckFixtures.writeChecksYaml(dir).asPropsValue(),
-                    "admission.segments=127.0.0.0/8",
-                    "admission.vendors.Huawei.models=TKP1OM256",
                     "devices.MOCK1.host=127.0.0.1",
                     "devices.MOCK1.port=${device.port}",
                     "devices.MOCK1.vendor=Huawei",

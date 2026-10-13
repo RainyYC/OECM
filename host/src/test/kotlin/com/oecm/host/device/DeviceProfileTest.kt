@@ -2,8 +2,6 @@ package com.oecm.host.device
 
 import com.oecm.host.security.CredentialStore
 import com.oecm.host.security.resetForTest
-import com.oecm.host.whitelist.DeviceWhitelist
-import com.oecm.host.whitelist.AdmissionDecision
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -26,11 +24,6 @@ import java.nio.file.Path
  *    任何一条被"顺手放松"，本组都会红。
  */
 class DeviceProfileTest {
-
-    private val whitelist = DeviceWhitelist.of(
-        allowedSegments = listOf("10.1.0.0/16"),
-        vendors = mapOf("huawei" to listOf("TKP1OM256", "TKP1OMC")),
-    )
 
     private val env = mapOf(
         "OECM_DEVICE_10_1_0_7_USERNAME" to "netops",
@@ -63,7 +56,7 @@ class DeviceProfileTest {
     @Test
     @DisplayName("★ 五要素齐全 ⇒ 允许建连，并带上**凭据与信任锚**（调用方据此建链）")
     fun `完整档案允许建连`() {
-        val registry = DeviceRegistry.of(listOf(profile()), whitelist)
+        val registry = DeviceRegistry.of(listOf(profile()))
 
         val decision = registry.decide("ocs-1", env::get)
 
@@ -79,7 +72,7 @@ class DeviceProfileTest {
     @DisplayName("档案表：重复 id 直接拒绝构造（一个 id 只能有一份档案 = 单一事实来源）")
     fun `重复 id 拒绝构造`() {
         val e = assertThrows<IllegalArgumentException> {
-            DeviceRegistry.of(listOf(profile(), profile(host = "10.1.0.8")), whitelist)
+            DeviceRegistry.of(listOf(profile(), profile(host = "10.1.0.8")))
         }
         assertTrue(e.message!!.contains("重复"), e.message)
     }
@@ -100,7 +93,7 @@ class DeviceProfileTest {
     @Test
     @DisplayName("★ 未配置主机密钥策略 ⇒ 拒连（HOST_KEY_UNCONFIGURED）——**其余四项全满足也照样拒**")
     fun `缺信任锚拒连`() {
-        val registry = DeviceRegistry.of(listOf(profile(hostKey = null)), whitelist)
+        val registry = DeviceRegistry.of(listOf(profile(hostKey = null)))
 
         val refused = assertInstanceOf(
             ConnectDecision.Refused::class.java,
@@ -118,77 +111,9 @@ class DeviceProfileTest {
     // ======================================================================
 
     @Test
-    @DisplayName("★ 空白名单 ⇒ 拒连（IP_NOT_ALLOWED）：误配必须表现为『连不上』，不是『全放行』")
-    fun `空白名单拒连`() {
-        val empty = DeviceWhitelist.of(emptyList(), emptyMap())
-        val registry = DeviceRegistry.of(listOf(profile()), empty)
-
-        val refused = assertInstanceOf(
-            ConnectDecision.Refused::class.java,
-            registry.decide("ocs-1", env::get),
-        ) as ConnectDecision.Refused
-        assertEquals(RefusalReason.IP_NOT_ALLOWED, refused.reason)
-        assertTrue(refused.detail.contains("空白名单"), refused.detail)
-    }
-
-    @Test
-    @DisplayName("IP 段不在白名单 ⇒ 拒连（建连前就拦下，不先连接再拒绝）")
-    fun `段外地址拒连`() {
-        val registry = DeviceRegistry.of(listOf(profile(host = "10.9.9.9")), whitelist)
-        val refused = assertInstanceOf(
-            ConnectDecision.Refused::class.java,
-            registry.decide("ocs-1", env::get),
-        ) as ConnectDecision.Refused
-        assertEquals(RefusalReason.IP_NOT_ALLOWED, refused.reason)
-    }
-
-    @Test
-    @DisplayName("★ §11.2-B4：型号未知 ⇒ MODEL_UNKNOWN（**不是** MODEL_NOT_ALLOWED），修法是『去量设备并登记』")
-    fun `型号未知是独立原因`() {
-        val registry = DeviceRegistry.of(listOf(profile(model = null)), whitelist)
-
-        val refused = assertInstanceOf(
-            ConnectDecision.Refused::class.java,
-            registry.decide("ocs-1", env::get),
-        ) as ConnectDecision.Refused
-        assertEquals(RefusalReason.MODEL_UNKNOWN, refused.reason)
-        assertTrue(refused.detail.contains("11.2-B4"), refused.detail)
-        // ★ 不得建议"放宽白名单"来绕过：那是取消 §9.7 的第三维
-        assertTrue(refused.fixHint.contains("整机型号"), refused.fixHint)
-        assertTrue(refused.fixHint.contains("不要"), "必须明确否掉『放宽白名单』这条歧路：${refused.fixHint}")
-        assertFalse(refused.fixHint.contains("任意型号，直接放行"), refused.fixHint)
-    }
-
-    @Test
-    @DisplayName("已登记但白名单里没有的型号 ⇒ MODEL_NOT_ALLOWED（与『未知』分开：这台不该纳管）")
-    fun `型号不允许与未知分开`() {
-        val registry = DeviceRegistry.of(listOf(profile(model = "P1OMC")), whitelist)
-        val refused = assertInstanceOf(
-            ConnectDecision.Refused::class.java,
-            registry.decide("ocs-1", env::get),
-        ) as ConnectDecision.Refused
-        assertEquals(RefusalReason.MODEL_NOT_ALLOWED, refused.reason)
-        assertTrue(refused.detail.contains("TKP1OM256"), "要列出该厂商允许的型号：${refused.detail}")
-    }
-
-    @Test
-    @DisplayName("厂商未知 / 厂商不在白名单 ⇒ VENDOR_NOT_ALLOWED（未知维度永远无法满足合取）")
-    fun `厂商未知或不允许`() {
-        val cases = listOf("（未知）" to profile(vendor = null), "cisco" to profile(vendor = "cisco"))
-        for ((label, p) in cases) {
-            val registry = DeviceRegistry.of(listOf(p), whitelist)
-            val refused = assertInstanceOf(
-                ConnectDecision.Refused::class.java,
-                registry.decide("ocs-1", env::get),
-            ) as ConnectDecision.Refused
-            assertEquals(RefusalReason.VENDOR_NOT_ALLOWED, refused.reason, "厂商=$label")
-        }
-    }
-
-    @Test
     @DisplayName("档案 id 不存在 ⇒ UNKNOWN_DEVICE，并列出在册 id 便于对照")
     fun `未知设备`() {
-        val registry = DeviceRegistry.of(listOf(profile()), whitelist)
+        val registry = DeviceRegistry.of(listOf(profile()))
         val refused = assertInstanceOf(
             ConnectDecision.Refused::class.java,
             registry.decide("nope", env::get),
@@ -204,7 +129,7 @@ class DeviceProfileTest {
     @Test
     @DisplayName("★ 凭据取不到 ⇒ CREDENTIAL_UNAVAILABLE，且修法指向**注入进程**而不是写进配置文件（§9.2）")
     fun `凭据不可用`() {
-        val registry = DeviceRegistry.of(listOf(profile()), whitelist)
+        val registry = DeviceRegistry.of(listOf(profile()))
         val refused = assertInstanceOf(
             ConnectDecision.Refused::class.java,
             registry.decide("ocs-1", { null }),
@@ -232,50 +157,125 @@ class DeviceProfileTest {
     @DisplayName("凭据引用两条既有通路都经过 CredentialStore：Store 与 Env")
     fun `凭据引用两条通路`() {
         CredentialStore.fromEnvironment("10.1.0.7", env::get)
-        val viaStore = DeviceRegistry.of(listOf(profile(credential = CredentialRef.Store("10.1.0.7"))), whitelist)
+        val viaStore = DeviceRegistry.of(listOf(profile(credential = CredentialRef.Store("10.1.0.7"))))
         val d1 = assertInstanceOf(ConnectDecision.Allowed::class.java, viaStore.decide("ocs-1", { null }))
         assertEquals("netops", d1.credential.username)
 
-        val viaEnv = DeviceRegistry.of(listOf(profile(credential = CredentialRef.Env("10.1.0.7"))), whitelist)
+        val viaEnv = DeviceRegistry.of(listOf(profile(credential = CredentialRef.Env("10.1.0.7"))))
         val d2 = assertInstanceOf(ConnectDecision.Allowed::class.java, viaEnv.decide("ocs-1", env::get))
         assertEquals("netops", d2.credential.username)
     }
 
     // ======================================================================
-    // 终检（设备自报身份）
+    // ======================================================================
+    // ★ §9.7 已删除（t74）：这些用例钉住"删掉了什么"与"什么没被带走"
     // ======================================================================
 
     @Test
-    @DisplayName("★ 终检用**设备自报**的厂商/型号：与档案不一致 ⇒ 不入册（白名单按自报值判）")
-    fun `终检用设备自报值`() {
-        val registry = DeviceRegistry.of(listOf(profile()), whitelist)
-
+    @DisplayName("★★ 机读拒绝原因**恰好剩三条**（白名单那四个不再存在）：删干净了，没留影子")
+    fun `拒绝原因只剩三条`() {
         assertEquals(
-            AdmissionDecision.Admitted,
-            registry.confirmAfterConnect("10.1.0.7", "huawei", "TKP1OM256"),
+            setOf(
+                RefusalReason.UNKNOWN_DEVICE,
+                RefusalReason.HOST_KEY_UNCONFIGURED,
+                RefusalReason.CREDENTIAL_UNAVAILABLE,
+            ),
+            RefusalReason.entries.toSet(),
+            "§9.7 的 IP_NOT_ALLOWED/VENDOR_NOT_ALLOWED/MODEL_NOT_ALLOWED/MODEL_UNKNOWN 必须已删除",
         )
-        // 设备自报一个白名单外的型号 ⇒ 拒绝（不是"以档案为准"）
-        assertInstanceOf(
-            AdmissionDecision.ModelNotAllowed::class.java,
-            registry.confirmAfterConnect("10.1.0.7", "huawei", "OTHER-MODEL"),
-        )
-        // 设备自报型号为空 ⇒ 拒绝（未知不得放行）
-        assertInstanceOf(
-            AdmissionDecision.ModelNotAllowed::class.java,
-            registry.confirmAfterConnect("10.1.0.7", "huawei", null),
-        )
-        assertNotNull(registry.profile("ocs-1"))
     }
 
     @Test
-    @DisplayName("admissionRequest 原样交出三要素（**不做任何补全**：null 就是 null）")
-    fun `准入申请原样传递`() {
-        val p = profile(vendor = null, model = null)
-        val req = p.admissionRequest()
-        assertEquals(null, req.vendor)
-        assertEquals(null, req.model)
-        assertEquals("10.1.0.7", req.host)
-        assertFalse(p.isFullyEnumerated)
+    @DisplayName("★ 型号未知**不再**拒连（§9.7 的 MODEL_UNKNOWN 绊线随之移除）——反向对照：缺信任锚仍然拒")
+    fun `型号未知不再拒连`() {
+        val registry = DeviceRegistry.of(listOf(profile(model = null, vendor = null)))
+        val decision = registry.decide("ocs-1", env::get)
+        assertTrue(
+            decision is ConnectDecision.Allowed,
+            "删除 §9.7 后，型号未知只是一个**如实呈现**的事实，不再参与准入：$decision",
+        )
+        // 反向对照：把信任锚摘掉 ⇒ 立刻回到拒绝（fail-closed 没被这次删除带走）
+        val noAnchor = DeviceRegistry.of(listOf(profile(model = null, hostKey = null)))
+        assertEquals(
+            RefusalReason.HOST_KEY_UNCONFIGURED,
+            (noAnchor.decide("ocs-1", env::get) as ConnectDecision.Refused).reason,
+        )
+    }
+
+    @Test
+    @DisplayName("★ 厂商/型号**完全不参与准入**：白名单外的取值照样允许（这是本次删除的语义变化）")
+    fun `厂商型号不再参与准入`() {
+        val registry = DeviceRegistry.of(listOf(profile(vendor = "ciena", model = "OTHER-MODEL")))
+        assertTrue(
+            registry.decide("ocs-1", env::get) is ConnectDecision.Allowed,
+            "厂商/型号已不是准入维度（设计文 §8.3 的「放弃清单」第 2 条）",
+        )
+    }
+
+    @Test
+    @DisplayName("★ 空档案表 ⇒ 任何 id 都 UNKNOWN_DEVICE（fail-closed 仍在，只是入口换成「加设备」）")
+    fun `空表拒绝一切`() {
+        val empty = DeviceRegistry.of(emptyList())
+        val refused = empty.decide("ocs-1", env::get) as ConnectDecision.Refused
+        assertEquals(
+            RefusalReason.UNKNOWN_DEVICE, refused.reason,
+            "删掉白名单不等于全放行：没有任何在册设备时，一切目标都必须连不上",
+        )
+    }
+
+    @Test
+    @DisplayName("★★ 源码级：main 里不再有白名单那一层的任何**代码**痕迹（删干净，不是「放着不用」）")
+    fun `白名单层已删净`() {
+        val root = generateSequence(java.nio.file.Path.of("").toAbsolutePath()) { it.parent }
+            .first { java.nio.file.Files.isRegularFile(it.resolve("settings.gradle.kts")) }
+        val banned = listOf(
+            "DeviceWhitelist", "AdmissionDecision", "AdmissionRequest",
+            "IP_NOT_ALLOWED", "VENDOR_NOT_ALLOWED", "MODEL_NOT_ALLOWED", "MODEL_UNKNOWN",
+        )
+        val hits = java.nio.file.Files.walk(root.resolve("host/src/main")).use { stream ->
+            stream.filter { it.toString().endsWith(".kt") }
+                .flatMap { f ->
+                    // ⚠️ 只看**代码行**（注释里点名「已删除的原因」是有意为之的说明，不算痕迹）
+                    java.nio.file.Files.readAllLines(f).withIndex()
+                        .filter { (_, line) ->
+                            val t = line.trim()
+                            !t.startsWith("//") && !t.startsWith("*") && !t.startsWith("/*")
+                        }
+                        .filter { (_, line) -> banned.any { b -> line.contains(b) } }
+                        .map { (i, line) -> "${root.relativize(f)}:${i + 1}  ${line.trim()}" }
+                        .stream()
+                }
+                .toList()
+        }
+        assertTrue(hits.isEmpty(), "白名单那一层必须删干净（代码里不得再有它的名字）：$hits")
+    }
+
+    @Test
+    @DisplayName("★ 删除白名单后 host 名可以是域名（过去白名单要求字面 IPv4）——反向对照：未登记仍是 UNKNOWN_DEVICE")
+    fun `域名亦可纳管`() {
+        // ⚠️ 凭据走 `Env` 通路时，环境变量名由 host 派生 ⇒ 这里把域名对应的名字一起给上
+        //    （否则会先撞 CREDENTIAL_UNAVAILABLE，测不到"域名不再被准入挡下"这件事）。
+        val domain = "oxc-1.example.internal"
+        val domainEnv = mapOf(
+            "OECM_DEVICE_OXC_1_EXAMPLE_INTERNAL_USERNAME" to "netops",
+            "OECM_DEVICE_OXC_1_EXAMPLE_INTERNAL_PASSWORD" to "s3cret",
+        )
+        val registry = DeviceRegistry.of(listOf(profile(host = domain)))
+        assertTrue(
+            registry.decide("ocs-1", domainEnv::get) is ConnectDecision.Allowed,
+            "准入不再吃 IP 段 ⇒ 字面 IPv4 这条隐含要求随之消失（证书/审计仍建议写 IP）",
+        )
+        // 反向对照：表里没有的 id 仍然是 UNKNOWN_DEVICE
+        assertEquals(
+            RefusalReason.UNKNOWN_DEVICE,
+            (registry.decide("nope", env::get) as ConnectDecision.Refused).reason,
+        )
+    }
+
+    @Test
+    @DisplayName("★ 三要素齐全不再影响准入（isFullyEnumerated 只是事实，不是条件）")
+    fun `isFullyEnumerated 不再是条件`() {
+        assertFalse(profile(vendor = null, model = null).isFullyEnumerated)
         assertTrue(profile().isFullyEnumerated)
     }
 }

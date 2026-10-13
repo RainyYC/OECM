@@ -84,7 +84,7 @@ internal object InspectionRunner {
         }
 
         // ---- ② 准入判定（§9.7 三维 + 信任锚 + 凭据）----
-        val registry = DeviceRegistry.of(config.devices, config.admission.toWhitelist())
+        val registry = DeviceRegistry.of(config.devices)
         var decision = registry.decide(deviceId) { env[it] }
         if (decision is ConnectDecision.Refused) {
             err("设备 '$deviceId' 被拒接入（${decision.reason}）：${decision.detail}")

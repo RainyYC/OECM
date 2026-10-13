@@ -244,9 +244,11 @@ object AppMain {
         appendLine("审计出口        : ${config.auditPath?.toString() ?: "内存（重启即失；仅 demo/测试）"}")
         appendLine("跨设备并发上限  : ${config.maxConcurrent}（§9.6）")
         appendLine("每设备容量      : ${config.deviceCapacity}（§6.4；1 = 严格串行）")
-        appendLine("纳管白名单      : 段=${config.admission.segments} 厂商=${config.admission.vendors.keys}")
-        if (config.admission.isEmpty) {
-            appendLine("                ⚠️ 空白名单 = 拒绝一切设备接入（fail-closed，§9.7）")
+        // ★ 文案债（t74）：这里原来印的是"纳管白名单：段=… 厂商=…"（§9.7，已删除）。
+        //   留着印一个已不生效的机制，比不印更坏 —— 运维会去找它。
+        appendLine("准入面          : 设备表（在册 ${config.devices.size} 台）—— §9.7 白名单已删除，登记即准入")
+        if (config.devices.isEmpty()) {
+            appendLine("                ⚠️ 设备表为空 = 没有在册设备：任何目标都会被拒（fail-closed）")
         }
         appendLine("插件配置键      : ${config.pluginRaw.keys.sorted()}")
         appendLine("会话配置        : ${config.sessionRaw.toSortedMap()}")
