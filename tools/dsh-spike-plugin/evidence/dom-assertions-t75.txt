@@ -1,0 +1,241 @@
+# t75 面板（设备列表 / 专属视图 / 4 步向导 / 删除）—— 契约来源、DOM 事实、**待 Lead 执行的量测**
+
+> 成员：`scan-dev`　分支：`p6-oxcpanel`　写范围：只 `tools/dsh-spike-plugin/**`
+> ⚠️ **后端（`t74`）并行落地中，这些路由还没有** ⇒ 面板按**契约**实现，
+>    真正的联通由本文件 §④ 的量测检验。**面板在路由缺失/能力不足时的表现本身也是可测的**（见 §④ 末）。
+
+---
+
+## ① 契约来源（**我读到的原文**，不是猜的）
+
+★ 权威文件：**`docs/Agent动态管理OXC-设计.md`** ——
+⚠️ **该文件当前在 `p6-oxcmgmt` 分支上**（`.worktrees/oxcmgmt/docs/…`），**master 里还没有**；
+我这一笔从 master 起分支，**没有**把 t74 的 WIP 分支并进来（面板不该背别人的半成品）。
+
+### 1.1 §5.4 路由 → 能力（逐字）
+
+| 路由 | 能力 | 说明 |
+|---|---|---|
+| `GET /api/devices` | `device.read` | 列表 + 状态 |
+| `POST /api/devices` | `device.manage` | 加设备 |
+| `DELETE /api/devices` | `device.manage` | 删设备 |
+| `POST /api/devices/trust/probe` | `device.manage` | 探指纹（**一次握手**） |
+| `POST /api/devices/trust/confirm` | `device.manage` | 确认指纹 |
+| `DELETE /api/devices/trust` | `device.manage` | 撤销信任 |
+| `POST /api/devices/credentials` | **`device.credential.write`** | 写/覆盖凭据 |
+| `POST /api/device-requests` | `device.request` | Agent 发起申请 |
+| `GET /api/device-requests` | `approval.decide` | 列待批（**Agent 看不到**） |
+| `GET /api/device-requests?id=` | **本人或 `approval.decide`** | 轮询自己那条 |
+| `POST /api/device-requests/approve` \| `reject` | `approval.decide` | 批准/拒绝（**只有人能**） |
+| `POST /api/device-requests/execute` | `device.request` + **必须是申请人** | 领票执行 |
+
+### 1.2 §6.2 端点总表（形态与状态码，逐字）
+
+| 方法 | 路径 | 能力 | 成功 | 语义 |
+|---|---|---|---|---|
+| GET | `/api/devices` | `device.read` | **200** `{devices:[…],count}` | 列表（含 `source`/`trust`/`credential`/型号等**只读事实**） |
+| POST | `/api/devices` | `device.manage` | **200** `{id,state:"PENDING_TRUST",…}` | 加设备（**同步落文件** ⇒ 200，不是 202） |
+| DELETE | `/api/devices?id=<id>` | `device.manage` | **200** `{id,deleted:true,credentialRemaining:false}` | 删设备（连带凭据） |
+| POST | `/api/devices/trust/probe` | `device.manage` | **200** `{id,algorithm,fingerprint,short,seenAt}` | 只握手取指纹（**不改纳管状态**） |
+| POST | `/api/devices/trust/confirm` | `device.manage` | **200** `{id,trust:"CONFIRMED",fingerprint,confirmedAt}` | 写信任锚（必须回传看到的指纹） |
+| DELETE | `/api/devices/trust?id=<id>` | `device.manage` | **200** `{id,trust:"PENDING_TRUST"}` | 撤销信任（不删设备/凭据） |
+| POST | `/api/devices/credentials` | **`device.credential.write`** | **200** `{id,key,username_len,password_len,stored:true}` | 写/覆盖凭据（**不回显**） |
+| POST | `/api/device-requests` | `device.request` | **202** `{requestId,kind,state:"PENDING",expiresAt,digest}` | Agent 发起设备变更申请 |
+| GET | `/api/device-requests` | `approval.decide` | **200** `{requests:[…],count}` | 列待批（Agent ⇒ 403） |
+| POST | `/api/device-requests/approve`\|`reject` | `approval.decide` | **200** `{requestId,state:…}` | 批准/拒绝 |
+| POST | `/api/device-requests/execute` | `device.request` + 申请人本人 | **202** `{requestId,state:"RUNNING"}` | 领票执行 |
+
+★ §6.1：`WebServer.register` 是**精确匹配**、没有 `{id}` ⇒ **id 走查询串（读/删）与 body（写）**。
+★ §6.3 请求体：扁平 `{字符串:字符串}`、**口令只在** `POST /api/devices/credentials` 与
+`POST /api/device-requests`（`kind=device.credential.write`）两处被接受。
+
+### 1.3 §5.1 四条新能力（wire 名逐字）
+
+| wire 名 | ceiling(human) | ceiling(agent) |
+|---|---|---|
+| `device.read` | ✓ | ✓ |
+| `device.manage` | ✓ | ✗ |
+| `device.credential.write` | ✓ | ✗ |
+| `device.request` | ✓ | ✓ |
+
+⇒ `ceiling(agent) = {inspection.read, inspection.request, device.read, device.request}` ——
+**"Agent 改设备表每次要单次审批"是能力上不可达**，不是流程约定。宿主半边的 `CEILING` 已照此改。
+
+### 1.4 probe 的字段来自 `docs/HostKeyProbe-取指纹入口.md`（t73，**在 master 上**）
+
+```
+HostKeyProbeRequest  { host, port }                      ← **刻意不含任何凭据字段**
+HostKeyPresentation  { fingerprint, trusted: Boolean,
+                       reason（trusted=false 时的人可读原因）,
+                       knownHostsLine（可直接粘进 known_hosts 的一行；策略接受时为 null）,
+                       carrier（信任载体，供界面指路） }
+```
+
+---
+
+## ② 面板做了什么（与契约逐条对应）
+
+| 屏 / 块 | 调的路由（浏览器侧＝同源、无令牌） | 显示什么 |
+|---|---|---|
+| **设备列表** | `GET /oecm/devices` | 每行：`id` · `source` · `trust`（**原样**）· `host:port` · `vendor model` · `credential`；未登记字段**原样列出**；「＋ 添加设备」**只在有 `device.manage` 时出现** |
+| **专属视图** | `GET /oecm/inspection-report`（**t64 一字未改**）/ `POST /oecm/inspection/trigger` / `GET /oecm/devices` | 「← 设备列表」+「设备 <id> 的巡检报告」+ `已选设备（只读事实）` 块 + **t64 的两个按钮与三个时间戳** |
+| **4 步向导** | `POST /oecm/devices` → `POST /oecm/devices/trust/probe` → `POST /oecm/devices/trust/confirm` → `POST /oecm/devices/credentials` | 见 §③ 的逐项 DOM 事实 |
+| **删除确认** | `DELETE /oecm/devices?id=<id>` | 逐条列连带影响；配置设备 ⇒ 上游 `409 device_from_config` 的**原话** |
+| **设备变更待批** | `GET /oecm/device-requests` / `POST …/approve`\|`reject` | `kind`/`device`/`state`/发起者/到期/理由/`digest` + ★**口令诚实提示** + 覆盖凭据的**挑战输入框** |
+
+★ 宿主半边新增八条同源代理（浏览器不带令牌，**口令也不进浏览器**）：
+`/oecm/devices`（GET/POST/DELETE 一条路径三种方法）· `/oecm/devices/trust/probe` ·
+`/oecm/devices/trust/confirm` · `/oecm/devices/trust` · `/oecm/devices/credentials` ·
+`/oecm/device-requests`（GET/POST）· `/oecm/device-requests/{approve,reject}`。
+
+---
+
+## ③ ★★ 待执行的量测脚本（Lead 来跑；判据全是 DOM 事实）
+
+```js
+(() => {
+  const el = (n) => document.querySelector('[data-oecm-spike="' + n + '"]');
+  const all = (n) => Array.from(document.querySelectorAll('[data-oecm-spike="' + n + '"]'));
+  const txt = (n) => { const e = el(n); return e === null ? null : e.textContent.trim(); };
+  const btn = (n) => { const b = el(n); return b === null ? null : { text: b.textContent.trim(), disabled: b.disabled === true }; };
+  const rows = all("device-row");
+  const root = el("panel-root");
+  const bodyText = root === null ? "" : root.textContent;
+  return JSON.stringify({
+    // ⓪ t71 的网：任何一屏都不许有这四个记号
+    静默写错横幅: txt("silent-wrong"),
+    静默写错命中: ["[object Object]", "[object Promise]", "undefined", "NaN"].filter((t) => bodyText.indexOf(t) >= 0),
+    // ① 设备列表
+    屏: el("wizard") !== null ? "wizard" : (el("device-facts") !== null ? "device" : "devices"),
+    标题: txt("title"),
+    能力行: txt("capabilities"),
+    加设备按钮: btn("add-device"),              // 只有 device.manage 才该有（Agent ⇒ null）
+    后端计数行: txt("devices-count"),
+    设备行数: rows.length,
+    设备行: rows.map((r) => ({
+      id: r.getAttribute("data-device-id"),
+      trust: r.getAttribute("data-device-trust"),
+      整行文本: r.textContent.trim(),
+    })),
+    列表为空提示: txt("devices-empty"),
+    列表取数失败: txt("devices-error"),
+    // ② 专属视图
+    返回按钮: btn("back"),
+    刷新按钮: btn("refresh"),
+    重新巡检按钮: btn("trigger"),
+    设备事实块: txt("device-facts"),
+    删除这台设备按钮: btn("delete-device"),
+    三个时间戳: ["started-at", "received-at", "fetched-at"].map((s) => {
+      const e = el(s); return e === null ? s + ":缺失" : e.textContent.trim();
+    }),
+    // ③ 4 步向导
+    向导步: el("wizard") === null ? null : el("wizard").getAttribute("data-wizard-step"),
+    向导步1输入框: ["wizard-id", "wizard-host", "wizard-port", "wizard-vendor", "wizard-model"].map(txt),
+    向导下一步1: btn("wizard-next-1"),
+    向导取指纹按钮: btn("wizard-probe"),
+    向导指纹结果: txt("wizard-probe-result"),
+    向导指纹结果_trusted: el("wizard-probe-result") === null ? null : el("wizard-probe-result").getAttribute("data-trusted"),
+    向导trusted那行: txt("wizard-trusted"),
+    向导known_hosts行: txt("wizard-known-hosts-line"),
+    向导下一步2: btn("wizard-next-2"),
+    向导勾选框: el("wizard-ack") === null ? null : { checked: el("wizard-ack").checked, type: el("wizard-ack").type },
+    向导手填模式: el("wizard-manual-mode") === null ? null : { checked: el("wizard-manual-mode").checked, type: el("wizard-manual-mode").type },
+    向导手填弱提示: txt("wizard-manual-weaker"),
+    向导确认按钮: btn("wizard-confirm"),
+    向导用户名框: el("wizard-username") === null ? null : { type: el("wizard-username").type, autocomplete: el("wizard-username").getAttribute("autocomplete") },
+    向导口令框: el("wizard-password") === null ? null : { type: el("wizard-password").type, autocomplete: el("wizard-password").getAttribute("autocomplete") },
+    向导完成按钮: btn("wizard-finish"),
+    向导完成提示: txt("wizard-done"),
+    向导备注: txt("wizard-note"),
+    // ④ 删除确认（点了「删除这台设备」之后）
+    删除确认块: txt("delete-confirm"),
+    删除确认按钮: btn("delete-confirm-ok"),
+    删除取消按钮: btn("delete-cancel"),
+    删除备注: txt("delete-note"),
+    // ⑤ 设备变更待批
+    设备变更块: txt("device-requests"),
+    设备变更行数: all("device-request-row").length,
+    设备变更行: all("device-request-row").map((r) => ({ kind: r.getAttribute("data-request-kind"), 文本: r.textContent.trim() })),
+    口令诚实提示: txt("credential-approval-honesty"),
+    挑战输入框: el("credential-challenge") === null ? null : el("credential-challenge").type,
+    挑战未打时批准按钮: btn("device-approve"),
+    设备变更块不可用提示: txt("device-requests-unavailable"),
+    // ⑥ 令牌 / 口令都不在页面里
+    页面里有Bearer字样: document.body.innerText.includes("Bearer"),
+  }, null, 1);
+})()
+```
+
+### 期望（逐屏）
+
+**A. 设备列表（`GET /oecm/devices` 通了）**
+
+* `屏`：`"devices"`；`标题`：`"OECM 设备"`；
+* `加设备按钮`：**人**（有 `device.manage`）⇒ `{text:"＋ 添加设备", disabled:false}`；
+  **Agent 令牌** ⇒ **`null`**（按钮不骗人）；
+* `后端计数行`：`"后端给的计数：count=<后端原值>"`（后端给的是字符串就照抄字符串）；
+* `设备行数` ≥ 1；每行的 `data-device-id` 有值、`data-device-trust` 是后端的**原值**
+  （`CONFIRMED` / `PENDING_TRUST` …），整行文本里能看到 `host:port` 与 `vendor model`；
+* `静默写错横幅: null`、`静默写错命中: []`。
+
+**B. 设备专属视图（点某一行之后）**
+
+* `屏`：`"device"`；`标题`：`"设备 <id> 的巡检报告"`；
+* `返回按钮`、`刷新按钮`（`刷新(只读)`）、`重新巡检按钮`（`重新巡检`）**都在**；
+* `设备事实块` 非空，含 `id=` / `source=` / `trust=` / `credential=` / 连接 /（有指纹就显示）；
+* `三个时间戳`：三项都**不是 "缺失"**（★ 真实属性是 `started-at` / `received-at` / `fetched-at`，
+  **没有** `data-oecm-spike="time"`）；
+* `删除这台设备按钮`：人有 `device.manage` ⇒ 在；Agent ⇒ `null`；
+* 点「删除这台设备」后：`删除确认块` 含**六条**语句（移出纳管 / 凭据一并删除 / 之后 404 /
+  已在跑的不中断 / 历史审计保留 / 配置设备删不掉），`删除确认按钮` 与 `删除取消按钮` 都在。
+
+**C. 4 步向导（点「＋ 添加设备」）** —— `向导步` 依次 `"1"` → `"2"` → `"3"` → `"4"` → `"5"`(完成)
+
+| 步 | 期望的 DOM 事实 |
+|---|---|
+| ① | `向导步1输入框` = 5 个框（id/host/port/vendor/model，`port` 预填 `830`）；`向导下一步1` = `{text:"下一步：取指纹"}` |
+| ② | `向导取指纹按钮` = `{text:"取指纹（只握手一次）"}`；按下后 `向导指纹结果` 非空，含 `指纹（完整）：` · `短指纹` · `算法` · **`trusted=false` 时那一行是"不是错误"的措辞**（`向导指纹结果_trusted` = `"false"`，`向导trusted那行` 含"这不是错误"），并且 `向导known_hosts行` 是**可粘贴的一行** |
+| ③ | `向导勾选框` = `{type:"checkbox", checked:false}`；**未勾选时** `向导确认按钮.disabled === true`；勾选后变 `false`；`向导手填模式` 勾上后出现 `向导手填弱提示`（含"比 probe 弱"）与手填输入框 |
+| ④ | `向导口令框` = `{type:"password", autocomplete:"new-password"}`；用户名/口令都非空时 `向导完成按钮.disabled === false`；提交后 `向导完成提示` 出现，且**口令框的值被清空**（再量一次 `el("wizard-password")` 的 `value` 应为 `""`） |
+
+**D. 设备变更待批（需要人令牌 = 有 `approval.decide`）**
+
+* `设备变更块` 非空；有申请时 `设备变更行数` ≥ 1，每行的 `data-request-kind` 是后端原值；
+* 若那一行是 `device.credential.write`：`口令诚实提示` 含
+  「你批准的是『让这个发起者为该设备换凭据』，不是『批准这个具体口令』」；
+  `挑战输入框` = `"text"`；**挑战没打对时** `挑战未打时批准按钮.disabled === true`；
+* ⚠️ 若后端这条路由**还没就绪**（t74 未落地）：`设备变更块不可用提示` 会**如实说明**原因
+  （含后端的 code），**不是**空列表 —— 这本身就是**期望行为**，别当成面板坏了。
+
+**E. 后端还没落地时（现在就能测）**
+
+* `列表取数失败` 非空（形如 `取设备列表失败：<后端或代理的原话>（<code>）`）；
+* `device-row` 数为 `0`；`加设备按钮` 仍在（能力是本插件从令牌算的）；
+* `静默写错横幅: null` —— **错误路径也不许出现那四个记号**。
+
+---
+
+## ④ ★ 与文档/任务对不上的两处（我停下来报，没自行改契约/文档）
+
+1. **向导顺序**：设计文 §9.2/§4.1 写的是「② 凭据 → ③ 取指纹」（并说明"先指纹后凭据"需要
+   southbound 暴露**只做 KEX 不认证**的入口、当时不许改代码故停在那里报 Lead，§11 P2）。
+   而 **t73 已交付** `HostKeyProbe`（`docs/HostKeyProbe-取指纹入口.md`，**在 master 上**）
+   ⇒ Lead 裁决为 **probe 在前、凭据在后**。**我按 Lead 的裁决实现**（①连接 → ②probe → ③确认 → ④凭据），
+   ⚠️ **设计文 §9.2/§4.1 待更新**（那不是我的写范围，我没动它）。
+2. **没有"按设备取报告"的路由**：契约里 `GET /api/inspection-report` 仍是"最近一次"，
+   没有 `?id=<device>` 之类的按设备取报告 ⇒ 设备专属视图显示的**可能是别台的报告**。
+   面板的处理：**照旧显示**，并把"报告属于哪台设备"作为**事实**显示（不替后端判定、不隐藏）。
+   ⇒ 若产品要"每台设备各自的最近一次报告"，那需要**上游新增路由**（报 Lead 裁决）。
+
+---
+
+## ⑤ 我做不完 / 没做的（如实列）
+
+* **Agent 侧的申请入口**：契约里有 `POST /api/device-requests`（`kind=device.add|delete|trust.confirm|
+  credential.write`，`device.request` 能力），面板的向导只实现了**人**的路径（`device.manage`）。
+  Agent 形态（只有 `device.request`）**还没有"发起申请"的按钮** —— 待批那一侧（人批准）已实现。
+* **`/execute`（领票执行）**：沿用 t69 的边界，面板**不代理、不提供**（它是申请人的动作）。
+* **撤销信任**的 UI（`DELETE /api/devices/trust?id=`）：宿主半边**已代理**，但界面上还没有入口
+  （只在向导文案里说了"要换锚必须走 撤销信任 → 重新 probe → 重新确认"）。
+* **实机联通**：这些路由此刻**不存在**（t74 并行落地中）⇒ 我**没有**跑过端到端；
+  §③ 的量测脚本是**待执行**的（Lead 跑），其中 E 段（后端未落地时）现在就能跑。
