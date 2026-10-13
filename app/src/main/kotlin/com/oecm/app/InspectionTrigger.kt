@@ -33,10 +33,16 @@
  */
 package com.oecm.app
 
+import com.oecm.engine.SnapshotStep
 import com.oecm.host.audit.Actor
+import com.oecm.host.device.DeviceProfile
+import com.oecm.host.security.DeviceCredential
+import com.oecm.southbound.transport.NetconfTransport
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import com.oecm.host.audit.AuditRecord
 import com.oecm.host.audit.Subject
 import com.oecm.host.schedule.Job
+import com.oecm.host.schedule.JobState
 import com.oecm.host.web.AuthenticatedCaller
 import com.oecm.southbound.model.DeviceRef
 import java.time.Clock
@@ -111,15 +117,43 @@ internal class InspectionTrigger(
      *    429（间隔）要求"第一次立刻结束"——两者都不能靠 sleep 去碰运气。
      *    生产路径永远用默认值 ⇒ 闸口不会被替换掉。
      */
+    /**
+     * 取数传输的构造覆盖（测试用；null = 用生产默认）。
+     *
+     * ⚠️ 留成参数只为**可确定性测试**：要证明"进度真的跟着那 4 步走"，
+     *    测试需要一个**可以在两步之间被卡住**的取数替身（不靠 sleep 撑节奏）。
+     *    生产路径永远用默认值 ⇒ 闸口不会被替换掉。
+     */
+    transportFactoryOverride: ((DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport)? = null,
+    /**
+     * 整个"跑一次巡检"的替身（测试用；null = 用生产默认）。
+     *
+     * ⚠️ 生产路径永远用默认值：默认值 = [InspectionRunner.inspect]（唯一生产实现），
+     *    并挂上**真进度**上报。
+     */
+    pipelineOverride: ((String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome)? = null,
+) {
+
+    /** 每台设备最近一次巡检的**真进度**（读进度路由从这里读）。 */
+    val progress = InspectionProgressStore()
+
+    /** 生产默认 = 真实 SSH 传输（**唯一**生产实现）。 */
+    private val transportFactory: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
+        transportFactoryOverride
+            ?: { profile, credential, policy -> CheckRunCommand.buildTransport(profile, credential, policy) }
+
+    /** 生产默认 = 走唯一那条闸口，并挂**真进度**上报。 */
     private val pipeline: (String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome =
-        { id, out, err ->
+        pipelineOverride ?: { id, out, err ->
             InspectionRunner.inspect(
                 config, runtimeProvider(), id, false, env, out, err, clock,
                 // ★ 运行期目录：否则「刚加的设备」在这条真执行路径上看不见
                 catalog = runtimeProvider().deviceCatalog,
+                // ★★ 真进度：每一步取数的开始/完成/失败都落在进度库上
+                onStep = { step, phase -> progress.step(id, step, phase, Instant.now(clock)) },
+                transportFactory = transportFactory,
             )
-        },
-) {
+        }
 
     /** 最短间隔：默认取配置；构造时显式给了就以它为准（测试用来把 429 变成确定性的）。 */
     private val minIntervalMillis: Long = minIntervalOverride ?: config.inspectionMinIntervalMs
@@ -232,6 +266,7 @@ internal class InspectionTrigger(
         }
 
         val accepted = decision as TriggerResult.Accepted
+        progress.begin(deviceId, now)
         val job: Job = runtimeProvider().scheduler.submit(
             device = DeviceRef(deviceId),
             actor = actor,
@@ -297,6 +332,7 @@ internal class InspectionTrigger(
         val err = StringBuilder()
         var ok = false
         var message = ""
+        var failedStep: SnapshotStep? = null
         try {
             // ⚠️ useMockDevice 恒 false：远程可达的面绝不能走"不校验信任锚"那条路。
             val outcome = pipeline(deviceId, { out.appendLine(it) }, { err.appendLine(it) })
@@ -308,6 +344,9 @@ internal class InspectionTrigger(
                 }
                 is InspectionOutcome.Unavailable -> {
                     message = "巡检未产出结论（退出码约定 ${outcome.exitCode}）：${firstLine(err.toString())}"
+                    // ★ 失败停在哪一步：异常里带着步名（`SnapshotUnavailableException.step`），
+                    //   进度据此把分子停在它上面，而不是给一个"99% 卡住"。
+                    failedStep = progress.get(deviceId)?.failedStep
                 }
             }
         } catch (t: Throwable) {
@@ -317,6 +356,14 @@ internal class InspectionTrigger(
         }
         val finishedAt = Instant.now(clock)
         val jobId = synchronized(lock) { inFlight[deviceId]?.jobId } ?: "(unknown)"
+        // ★ 终态收敛：成功 = 4/4；失败 = 停在失败那一步并说清是哪一步。
+        progress.finish(
+            deviceId = deviceId,
+            state = if (ok) JobState.SUCCESS else JobState.FAILED,
+            at = finishedAt,
+            failedStep = failedStep,
+            message = message,
+        )
         statuses[deviceId] = TriggerStatus.Finished(deviceId, jobId, caller.subjectId + "(" + caller.source.wire + ")", startedAt, finishedAt, ok, message)
         synchronized(lock) {
             // ⚠️ 只清**自己那次**：否则"两次触发先后完成"会互相清掉对方的账。
