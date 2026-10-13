@@ -82,21 +82,33 @@ internal object InspectionRunner {
          */
         onStep: ((SnapshotStep, StepPhase) -> Unit)? = null,
     ): InspectionOutcome {
-        // ---- ① 档案 ----
-        val registered = config.devices.firstOrNull { it.id == deviceId }
+        // ---- ① 档案（★ 与第 ② 步**同一个来源**）----
+        //
+        // ⚠️⚠️ 这里曾经读的是 `config.devices`，而第 ② 步读的是 `catalog`。
+        //    在"配置里还有设备"的年代看不出差别；`t80` 把配置设备删干净之后，
+        //    `config.devices` 只剩下**启动那一刻的快照**（恒为空或过期）
+        //    ⇒ 这道闸会把**所有**设备都拦下（用户实测：表里 3 台，逐台"档案里没有"）。
+        //    ★ 判据：**"这台设备在不在册"只能看活的设备表**（catalog）。
+        //    故两处共用**同一个局部量** —— 靠"两处写法一致"是靠不住的（这次就是例证）。
+        val known: List<DeviceProfile> = catalog?.profiles() ?: config.devices
+        val registered = known.firstOrNull { it.id == deviceId }
         if (registered == null) {
             err(
-                "设备档案里没有 '$deviceId'。当前在册设备：${
-                    config.devices.map { it.id }.ifEmpty { listOf("（无：请在配置里用 devices.<id>.host=… 登记）") }
-                        .joinToString("、")
+                "设备表里没有 '$deviceId'。当前在册设备：${
+                    known.map { it.id }.ifEmpty {
+                        listOf(
+                            "（无：加设备只有一条路 —— POST /api/devices（面板的「加设备」走同一条）。" +
+                                "⚠️ 配置键 devices.<id>.… 已删除，写了会启动失败）",
+                        )
+                    }.joinToString("、")
                 }",
             )
             return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
         }
 
         // ---- ② 准入判定（§9.7 三维 + 信任锚 + 凭据）----
-        // ★ 运行期目录（含动态设备）：null ⇒ 只按配置里的设备
-        val registry = DeviceRegistry.of(catalog?.profiles() ?: config.devices)
+        // ★ 用同一个 `known`：**一处来源，两处使用**
+        val registry = DeviceRegistry.of(known)
         var decision = registry.decide(deviceId) { env[it] }
         if (decision is ConnectDecision.Refused) {
             err("设备 '$deviceId' 被拒接入（${decision.reason}）：${decision.detail}")
