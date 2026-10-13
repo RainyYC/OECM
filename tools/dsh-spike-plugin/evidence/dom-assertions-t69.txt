@@ -1,0 +1,244 @@
+# t69 面板（触发 / 审批）证据：我读到的契约、我的实例、**待 Lead 跑的量测脚本与期望值**
+
+> 成员：`scan-dev`　分支：`p6-panel2`
+> 环境（**全是我自己的端口**；Lead 的 3000/3001/3921/8300 没动）：
+> 假设备（独立进程，sample 场景）**8301** ｜ OECM 只读面 **3922** ｜ 封闭 DSH **3099**
+
+---
+
+## ① 权威路由：**以代码为准**（我读到的原文，不是转述任务书）
+
+`app/src/main/kotlin/com/oecm/app/InspectionApprovalRoutes.kt`：
+
+```kotlin
+    /** `POST` 发起申请 / `GET` 列出待批（或 `?id=` 单条）。 */
+    const val PATH_REQUESTS: String = "/api/inspection/requests"
+    /** `POST` 批准。 */
+    const val PATH_APPROVE: String = "/api/inspection/requests/approve"
+    /** `POST` 拒绝。 */
+    const val PATH_REJECT: String = "/api/inspection/requests/reject"
+    /** `POST` 申请人执行已批准的申请。 */
+    const val PATH_EXECUTE: String = "/api/inspection/requests/execute"
+    /** 查询参数：单条查询用。 */
+    const val QUERY_ID: String = "id"
+
+    val ROUTES: List<Pair<String, String>> = listOf(
+        "POST" to PATH_REQUESTS,
+        "GET" to PATH_REQUESTS,
+        "POST" to PATH_APPROVE,
+        "POST" to PATH_REJECT,
+        "POST" to PATH_EXECUTE,
+    )
+```
+
+`app/src/main/kotlin/com/oecm/app/InspectionTriggerRoutes.kt`：
+
+```kotlin
+    const val PATH_INSPECTION_TRIGGERS: String = "/api/inspection/triggers"
+```
+
+`host/src/main/kotlin/com/oecm/host/web/ApiCapability.kt`（能力 wire 名与来源上限）：
+
+```kotlin
+enum class ApiCapability(val wire: String) {
+    INSPECTION_READ("inspection.read"),
+    INSPECTION_REQUEST("inspection.request"),
+    INSPECTION_TRIGGER("inspection.trigger"),
+    APPROVAL_DECIDE("approval.decide"),
+    ;
+    companion object {
+        fun ceilingOf(source: CallerSource): Set<ApiCapability> = when (source) {
+            CallerSource.HUMAN -> entries.toSet()
+            CallerSource.AGENT -> setOf(INSPECTION_READ, INSPECTION_REQUEST)
+        }
+```
+
+⇒ 与设计文 §11.1 的**偏差**在这一层同样成立：`WebServer.register` 是**精确匹配**、没有 `{id}`，
+故 id 走 **body**（approve/reject/execute）与**查询串**（`?id=`）。**是形状差异，不是行为差异。**
+
+`GET /api/inspection-report` 仍是 `WebApiRoutes.PATH_INSPECTION_REPORT`（本面板原有那条）。
+
+## ② 令牌为什么不进浏览器（宿主半边新增的六条同源路由）
+
+浏览器 →（同源、**无令牌**）→ 本插件宿主半边 →（现读令牌文件、现拼 `Bearer`）→ OECM。
+
+| 浏览器打的（同源、无令牌） | 宿主半边转成 | 说明 |
+|---|---|---|
+| `GET /oecm/inspection-report` | `GET /api/inspection-report` | 既有，行为一字未变 |
+| `GET /oecm/capabilities` | **不上游** | 面板问"这个令牌能做什么"（从令牌文件算，见 ③） |
+| `POST /oecm/inspection/trigger` | `POST /api/inspection/triggers` | 打设备 |
+| `POST /oecm/inspection/request` | `POST /api/inspection/requests` | 申请 |
+| `GET /oecm/inspection/requests[?id=]` | `GET /api/inspection/requests[?id=]` | 待批 / 单条（只透传 `id`） |
+| `POST /oecm/inspection/approve` | `POST /api/inspection/requests/approve` | body 带 `id` + **`digest`** |
+| `POST /oecm/inspection/reject` | `POST /api/inspection/requests/reject` | body 带 `id` |
+
+两条断言盯着"令牌不外泄"（`node --test test/host-half.test.mjs`）：
+
+```
+✔ ★ 代理自己带上 Bearer（浏览器不带），且成功路径原样带回上游 JSON（含 digest）
+✔ ★ 上游 403 ⇒ 把上游的**原话**带回（required 能力名必须看得见，面板只转述）
+```
+
+⛔ **本笔不代理 `/execute`**（故意）：它是**申请人**的动作，而本面板是**人**的界面
+（`readToken` 只认 `human` 行，`t33` 的裁决）；人的路径是「重新巡检」。见 ⑧ 的 F4。
+
+## ③ 能力从哪来（★ 这是本笔最需要 Lead 知道的一处）
+
+OECM **没有** capabilities 端点（注册的路由只有上面那几条）——"我能不能触发"只有在**真正发起动作**
+之后才由 403 回答，而拿它当探测手段会**真的打设备**。⇒ 面板只能从**同一个令牌文件**推：
+
+```
+effective = declared(令牌第 4 列) ∩ ceiling(source)
+```
+
+令牌文件格式（`host/.../ApiTokens.kt`，一行一条）：`<令牌> <用户 id> <来源 human|agent> [<能力,能力>]`
+
+⇒ 这份规则在**插件里是第二份实现**（host 的 `ceilingOf` 才是权威）。三条约束写在 `lib/index.js`：
+① wire 名与交集规则有断言钉住；② 它**只决定显示哪个按钮**，不做授权判断（真正的 403 由 OECM 给）；
+③ 已在 README 记为契约缺口（⑧ 的 F3）。
+
+**实测**（我的实例，`curl http://127.0.0.1:3099/oecm/capabilities`，响应体里无令牌）：
+
+```json
+{"ok":true,"source":"human","userId":"operator",
+ "capabilities":["inspection.read","inspection.request","inspection.trigger","approval.decide"],
+ "declared":["inspection.read","inspection.request","inspection.trigger","approval.decide"],
+ "unknownCapabilities":[],"ceiling":["inspection.read","inspection.request","inspection.trigger","approval.decide"],
+ "note":"能力取自令牌文件（服务器与插件读同一份）…"}
+```
+
+## ④ ★★ 三个能力场景：**期望值**（Lead 的量测据此判）
+
+面板**不在前端猜"我是人还是 Agent"**，一律看后端返回的能力。三种令牌文件我**已经造好**：
+
+| 场景 | 令牌文件（`.probe-t69/`） | 第 4 列 | 「刷新(只读)」 | 「重新巡检」 | 「申请巡检」 | 「等待人工批准」 | 申请理由输入框 | 待批区块 |
+|---|---|---|---|---|---|---|---|---|
+| **A 全量人** | `token-all.tsv` | （无） | **出现** | **出现** | 不出现 | 不出现 | 不出现 | **出现** |
+| **B 只能申请** | `token-request.tsv` | `inspection.read,inspection.request` | **出现** | **不出现** | **出现** | **出现** | **出现** | **不出现** |
+| **C 只读** | `token-read.tsv` | `inspection.read` | **出现** | **不出现** | **不出现** | **不出现** | 不出现 | **不出现** |
+
+★ 关键的三条"不出现"是**真的不出现**（不是禁用、不是灰掉、不是隐藏但可在 DOM 里找到）——
+量测脚本查的就是 `document.querySelector` 返回 null。
+
+⚠️ 三个文件里的令牌是**同一个真令牌**（OECM 认），差别只在第 4 列 ⇒ 场景 A 里触发/批准**真能成**；
+B/C 里按钮不显示（若用 curl 硬打，上游仍会按**它自己那份**令牌文件判定）。
+
+## ⑤ ★ 待 Lead 执行的量测脚本（贴进面板页；computed 状态与截图请一并留档）
+
+```js
+(() => {
+  const q = (sel) => document.querySelector(sel);
+  const el = (name) => q('[data-oecm-spike="' + name + '"]');
+  const btn = (name) => { const b = el(name); return b === null ? null : { text: b.textContent.trim(), tag: b.tagName, disabled: b.disabled === true }; };
+  const rows = document.querySelectorAll('[data-oecm-spike="pending-row"]');
+  return JSON.stringify({
+    // ① 两个动作
+    刷新按钮: btn("refresh"),
+    重新巡检按钮: btn("trigger"),
+    申请巡检按钮: btn("request"),
+    等待人工批准标签: el("waiting-approval") === null ? null : el("waiting-approval").textContent.trim(),
+    申请理由输入框: el("request-reason") === null ? null : el("request-reason").tagName,
+    // ② 能力那一行（如实显示）
+    能力行: el("capabilities") === null ? null : el("capabilities").textContent.trim(),
+    // ③ 待批区块
+    待批区块存在: el("pending") !== null,
+    后端计数行: el("pending-count") === null ? null : el("pending-count").textContent.trim(),
+    待批行数: rows.length,
+    第一行全文: rows.length > 0 ? rows[0].textContent.trim() : null,
+    第一行的摘要: rows.length > 0 ? (rows[0].textContent.match(/sha256:[^ ]+/) || [null])[0] : null,
+    批准按钮: rows.length > 0 ? rows[0].querySelector('[data-oecm-spike="approve"]') !== null : null,
+    拒绝按钮: rows.length > 0 ? rows[0].querySelector('[data-oecm-spike="reject"]') !== null : null,
+    // ④ 三个时间戳**必须还是三个**（不能合并成一个）
+    时间戳: Array.from(document.querySelectorAll('[data-oecm-spike="time"]')).map((e) => e.textContent.trim()),
+    动作结果行: el("action-note") === null ? null : el("action-note").textContent.trim(),
+    // ⑤ 令牌绝不出现在页面里
+    页面里有Bearer字样: document.body.innerText.includes("Bearer"),
+  }, null, 1);
+})()
+```
+
+**期望（逐场景对照 ④ 的表）**：
+
+* 场景 **A**：`刷新按钮{text:"刷新(只读)"}`、`重新巡检按钮{text:"重新巡检", disabled:false}`、
+  `申请巡检按钮:null`、`等待人工批准标签:null`、`待批区块存在:true`、`待批行数:1`（造过申请后）、
+  `第一行全文` 含 `MOCK1`、`operator`、`human`、`PENDING`、`sha256:`、`批准按钮:true`、`拒绝按钮:true`。
+* 场景 **B**：`重新巡检按钮:null`、`申请巡检按钮{text:"申请巡检"}`、
+  `等待人工批准标签:"等待人工批准（申请不执行任何动作）"`、`待批区块存在:false`。
+* 场景 **C**：`重新巡检按钮:null`、`申请巡检按钮:null`、`等待人工批准标签:null`、`待批区块存在:false`；
+  只有 `刷新按钮` 在。
+* **三个场景共同**：`时间戳` 长度 = **3**（巡检开始 / OECM 收到 / 本页取数）、`页面里有Bearer字样:false`。
+
+## ⑥ 操作步骤（切换场景 / 造待批 / 看两个动作的差别）
+
+```bash
+cd /home/rainy/NMLite/.worktrees/panel2
+
+# 0) 实例已在跑（若停了，按顺序重起）
+./gradlew --offline :mock-device:run --args="--port 8301 --scenario sample" &          # 假设备
+OECM_DEVICE_MOCK1_USERNAME=mockuser OECM_DEVICE_MOCK1_PASSWORD=mockpass \
+  ./gradlew --offline :app:run --args="--config=$PWD/.probe-t69/app.properties serve --check=MOCK1 --wait-millis=3600000" &
+DSH_HOME=$PWD/.probe-t69/dsh-home node <0.2.0-rc.2>/lib/bin.js --profile oecm --port 3099 --no-open   # 打印带 token 的 URL
+
+# 1) 切换场景 = 改插件的 tokenFile（能力是**每次请求现读**的，改完刷新页面即可）
+#    A: .probe-t69/token-all.tsv   B: .probe-t69/token-request.tsv   C: .probe-t69/token-read.tsv
+sed -i "s#tokenFile: .*#tokenFile: '$PWD/.probe-t69/token-request.tsv'#" $PWD/.probe-t69/dsh-home/cordis.patch.yml
+#    ⚠️ 改站点层需要重启 DSH 才生效（插件配置在启动时读）；tokenFile 内容本身不必重启。
+
+# 2) 造一条待批申请（场景 A 或 B 下点「申请巡检」，或直接 curl）
+curl -s -X POST -H 'content-type: application/json' -d '{"device":"MOCK1","reason":"演示待批"}' \
+  http://127.0.0.1:3099/oecm/inspection/request
+
+# 3) 看两个动作的差别（★ ③ 的验证）
+#    点「刷新(只读)」 ⇒ 只有「本页取数」变，另两个**一字不变**
+#    点「重新巡检」   ⇒ 过几秒再点「刷新」，「巡检开始」**必须变**（新报告）
+```
+
+## ⑦ 我这边已实测（curl，非浏览器；原始输出）
+
+```
+$ curl -s -X POST -H 'content-type: application/json' -d '{"device":"MOCK1"}' http://127.0.0.1:3099/oecm/inspection/trigger
+{"ok":true,"upstreamStatus":202,"from":"http://127.0.0.1:3922/api/inspection/triggers",
+ "response":{"requestId":"job-1","state":"RUNNING","device":"MOCK1","startedAt":"2026-10-13T01:44:32.303481302Z"}}
+
+$ curl -s -X POST -H 'content-type: application/json' -d '{"device":"MOCK1","reason":"t69 面板联调"}' http://127.0.0.1:3099/oecm/inspection/request
+{"ok":true,"upstreamStatus":202,"from":"http://127.0.0.1:3922/api/inspection/requests",
+ "response":{"id":"req-44yhOS8a5stXGjJziSEExA","state":"PENDING","device":"MOCK1","digest":"sha256:MOCK1","expiresAt":"…"}}
+
+# 批准：**错摘要** ⇒ 409（防盲签是服务端强制的；面板只负责原样回传）
+$ curl -s -X POST -d '{"id":"req-…","digest":"sha256:WRONG"}' http://127.0.0.1:3099/oecm/inspection/approve
+{"ok":false,"upstreamStatus":409,"response":{"error":"digest_mismatch",
+ "message":"回传的摘要与申请里的不一致 —— 你看到的那份与要批的那份不是同一件事",
+ "expectedDigest":"sha256:MOCK1","state":"PENDING"}}
+
+# 批准：**原样回传该行摘要** ⇒ 200
+$ curl -s -X POST -d '{"id":"req-…","digest":"sha256:MOCK1"}' http://127.0.0.1:3099/oecm/inspection/approve
+{"ok":true,"upstreamStatus":200,"response":{"id":"req-…","state":"APPROVED","device":"MOCK1",
+ "decidedBy":"operator","approvedUntil":"…","digest":"sha256:MOCK1"}}
+```
+
+待批列表的**真实形状**（客户端解析逻辑已按它验证，见 ⑧ F1/F2）：
+
+```
+requests 字段的 JS 类型 : string
+count  字段的 JS 类型 : string = "1"
+解析出的行数           : 1
+第一行的字段           : id, state, device, requestedBy, requestedSource, requestedAt, reason,
+                        digest, expiresAt, decidedBy, decidedAt, approvedUntil, consumedAt, jobId
+   谁要的 : operator （来源 human）
+   哪台设备: MOCK1
+   什么时候: 2026-10-13T01:46:16.582259831Z
+   摘要   : sha256:MOCK1
+```
+
+## ⑧ ★ 发现：契约 / 后端与面板**对不上**的地方（未自行改契约，只在这里报）
+
+| # | 现象 | 影响 | 我的处理 |
+|---|---|---|---|
+| **F1** | `GET /api/inspection/requests` 的 `requests` 是**字符串里嵌 JSON**（`joinToString(",", "[", "]")`），不是数组 | 任何按数组用的消费方都拿不到行（长度当行数、`.map` 崩） | 面板**两种形状都认**（`parseRequestList`），并加注释指向后端那一段；**未改后端** |
+| **F2** | 同一条的 `count` 是**字符串** `"1"`（`pending.size.toString()`） | 想拿它做算术/比较的人会踩 | 面板**原样显示**（`count=1`），**不换算、不与行数对齐**（那是替后端判定） |
+| **F3** | **没有** capabilities 端点 | 面板只能从令牌文件推能力 ⇒ 规则在插件里是**第二份实现**（漂移风险：改了 host 的 ceiling/wire 名，面板会显示错的按钮） | 已在 `lib/index.js` 标明 + 断言钉住 wire 名与交集规则；**建议上游加一个只读的 capabilities 端点**（返回 effective 集合），面板改用它 |
+| **F4** | 面板的令牌行**只认 `human`**（`readToken`/`readCredential` 沿用 t33 的裁决） | **真正的 Agent 令牌**下，插件会**起不来**（"没有 human 那一行"）⇒ 任务书说的"Agent 只显示申请"只能靠"把 human 第 4 列收窄"来构造（场景 B） | 本笔**没有**改这条裁决（它关系到审计里"人看的"vs"Agent 读的"）⇒ 请 Lead 裁决：面板要不要支持 agent 令牌部署 |
+
+⚠️ 另：本笔**不代理** `/api/inspection/requests/execute` —— 它是**申请人**的动作，
+而本面板是人（`human` 令牌）的界面；人的路径是「重新巡检」。若要让 Agent 触发的巡检跑起来，
+那是 agent 自己的客户端（或另立一笔）。
