@@ -49,6 +49,7 @@ package com.oecm.host.approval
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.AuthenticatedCaller
 import com.oecm.host.web.CallerSource
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
 import java.time.Duration
@@ -182,6 +183,15 @@ class ApprovalStore(
 
         /** 参数摘要的前缀（面板回传时逐字比对）。 */
         const val DIGEST_PREFIX: String = "sha256:"
+
+        /**
+         * 摘要截取的字节数（8 字节 = 64 bit = 16 位 hex）。
+         *
+         * ⚠️ 不是"越短越省事"：长度是**给人核对**与**防拿错**这两件事的交点。
+         *    面板那一列要放得下，而"两条不同申请撞车"的概率（2⁻⁶⁴）远低于
+         *    "人抄错一位"的概率 —— 后者才是这道闸真正防的东西。
+         */
+        const val DIGEST_BYTES: Int = 8
     }
 
     private val lock = Any()
@@ -195,25 +205,56 @@ class ApprovalStore(
     }
 
     /**
-     * 参数摘要：把"这次要跑什么"规范化成一个短摘要。
+     * 参数摘要：把"**批准人看到的那一条**"绑定成一个短摘要（契约 §3.7 防盲签）。
      *
-     * ⚠️ 它**不是**哈希（不引散列库，也不该把它当密码学摘要）：它就是"规范化后的参数串"，
-     *    唯一用途是**让批准人回传看到的那一份**（契约 §3.7 防盲签）。
-     *    用 `sha256:` 前缀是**契约里约定的形状**（面板与测试都按这个形状比对）。
+     * ⚠️⚠️ 旧实现是 `"sha256:" + 设备 id` —— 它**根本不携带内容**：
+     *    两条同在 MOCK1 的申请（理由完全不同）摘要**逐字相同**
+     *    ⇒ 拿 A 的摘要去批 B **照样通过** ⇒ "防盲签"是**空的**。
+     *    这正是本项目一路在治的同一族：**机制存在、调用存在、比较存在 ——
+     *    但它比较的那个值不携带它要保护的信息。**
+     *
+     * 现在 = `sha256:` + 前 64 bit（16 位 hex），输入是**规范化编码**的四个字段：
+     *   ① 申请 id ② 设备 id ③ 理由 ④ 创建时刻
+     *   ⇒ 两条在"批准者能看到的任何东西"上不同的申请，摘要必然不同；
+     *     而 id 与创建时刻让"两条看起来一模一样的申请"也分得开。
+     *
+     * · **长度前缀编码**（`<len>:<值>`）：`("ab","c")` 与 `("a","bc")` 必须不同，
+     *   拼接歧义会让两条不同申请撞成同一摘要。
+     * · **截到 64 bit 是刻意的**：这道闸防的是**拿错一条 / 抄错一位**，
+     *   不是抗碰撞攻击（不可猜性由申请 id 的 128bit 承担）；
+     *   同时保证摘要**放得进面板一列**、人能逐字核对（不是为了好看，是因为它要给人看）。
+     * · 四个字段在创建后**都不可变** ⇒ 同一条申请的摘要**稳定**（面板显示它、批准时原样回传）。
+     *   若将来允许改理由，摘要**必须**跟着变 —— 那正是"你看到的那份"的字面意思。
      */
-    fun digestOf(deviceId: String): String = "$DIGEST_PREFIX${deviceId.trim()}"
+    fun digestOf(deviceId: String, id: String, requestedAt: Instant, reason: String?): String {
+        val canonical = buildString {
+            append("oecm-approval-v1")
+            append('|').append(lengthPrefixed(id))
+            append('|').append(lengthPrefixed(deviceId.trim()))
+            append('|').append(lengthPrefixed(reason ?: ""))
+            append('|').append(lengthPrefixed("${requestedAt.epochSecond}.${requestedAt.nano}"))
+        }
+        val hash = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+        return DIGEST_PREFIX + hash.take(DIGEST_BYTES).joinToString("") { "%02x".format(it) }
+    }
+
+    /** 长度前缀：消除拼接歧义（见 [digestOf]）。 */
+    private fun lengthPrefixed(value: String): String = "${value.length}:$value"
 
     /** 申请人发起一条申请（**不执行**）。 */
     fun create(by: AuthenticatedCaller, deviceId: String, reason: String?): InspectionRequest {
         val now = Instant.now(clock)
+        // ⚠️ id 与 now 必须先落成局部量：摘要绑定的是**这一条**的 (id, 设备, 理由, 时刻)，
+        //    若先建对象再算摘要，就只能回头去读对象（形态上容易被误改成"只按设备算"）。
+        val id = newId()
         val request = InspectionRequest(
-            id = newId(),
+            id = id,
             deviceId = deviceId,
             requestedBy = by.userId,
             requestedSource = by.source,
             requestedAt = now,
             reason = reason,
-            paramsDigest = digestOf(deviceId),
+            paramsDigest = digestOf(deviceId = deviceId, id = id, requestedAt = now, reason = reason),
             state = RequestState.PENDING,
             expiresAt = now.plus(pendingTtl),
         )
