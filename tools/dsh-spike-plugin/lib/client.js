@@ -168,6 +168,86 @@ window.__ModuleLoader__.load({
 		  return [];
 		}
 
+		// ============================================================================
+		// ★★ 「静默写错」网（t71）——渲染文本里**不许**出现这四个记号
+		//
+		// 它们全都是**同一族**：JS **不报错**，只是把一句鬼话静静写给用户，日志干干净净。
+		//   · `[object Object]`  —— 把对象/结构体拼进字符串（**本笔修的就是它**：待批行把
+		//                            `formatLocal(...)` 的返回值直接拼了进去）
+		//   · `[object Promise]` —— 忘了 await
+		//   · `undefined`        —— 字段取错/少传
+		//   · `NaN`              —— 算术或时间解析失败
+		//
+		// ★ 为什么是"对整棵渲染树"的断言，而不是"防住某一个调用点"：
+		//   面板**每次渲染完**都拿 panel-root 的可见文本查一遍 ⇒ 任何位置、任何条件分支、
+		//   将来新增的代码与新增的字段**都被覆盖**；而"某一行写法正确"只能防住那一行。
+		// ★ 为什么必须**大声**：本类缺陷的全部危害就是"静默"。故：顶部横幅 + `console.error`。
+		//   ⚠️ 横幅里出现的记号要**打码**（见 maskToken）——否则横幅自己会把记号写进 DOM，
+		//      下一次扫描又命中它（自我触发）。
+		// ★ 豁免：确实要显示这四个词的文案必须**逐条登记**（`SILENT_WRONG_EXEMPT`）：
+		//   条目数**钉死**、每条必须写明理由、**躺着会红**（照 t61 白名单的形态：多一条少一条都红）。
+		// ============================================================================
+		/** @oecm-text-guard:begin */
+		/** 四个记号的**权威清单**（顺序即报告顺序）。 */
+		const SILENT_WRONG_TOKENS = ["[object Object]", "[object Promise]", "undefined", "NaN"];
+
+		/**
+		 * 允许出现的例外：`{ token, where, why }`。
+		 * ⚠️ 目前**为空**（面板自己的文案里四个词一个都不该出现）；空表也是**钉死**的：见 PINNED_SIZE。
+		 */
+		const SILENT_WRONG_EXEMPT = [];
+
+		/** 豁免条目数**钉死**：加/删条目都必须改这个常量（reviewer 一定会看到）。 */
+		const SILENT_WRONG_EXEMPT_PINNED_SIZE = 0;
+
+		/**
+		 * 把记号**打码**后放进人看的文本（避免横幅自我触发；原样只进 console）。
+		 *
+		 * ⚠️ 手法是在**第一个字符后插一个零宽空格**：人看着还是 `[object Object]` / `undefined`
+		 *   （诊断信息一点没丢），但 `textContent` 里**不再是**那个字面量 ⇒ 横幅不会把网自己弄红。
+		 * ⚠️ 不改成别的词（如"对象"）：那会让人查不到到底是哪个记号 —— 这是给排障用的。
+		 */
+		function maskToken(token) {
+		  const s = String(token === null || token === undefined ? "" : token);
+		  return s.length <= 1 ? s : s.slice(0, 1) + "\u200B" + s.slice(1);
+		}
+
+		/**
+		 * 在**文本**里找"静默写错"的记号（这就是那条断言的本体）。
+		 *
+		 * @param text 任意可见文本（运行时传 `panel-root.textContent`）
+		 * @param exempt 豁免表（默认 [SILENT_WRONG_EXEMPT]；测试会传别的）
+		 * @returns `[{ token, at, sample }]`，按 SILENT_WRONG_TOKENS 的顺序、每个记号只报第一次出现
+		 */
+		function findSilentWrongText(text, exempt) {
+		  const list = Array.isArray(exempt) ? exempt : SILENT_WRONG_EXEMPT;
+		  const s = String(text === null || text === undefined ? "" : text);
+		  const out = [];
+		  for (const token of SILENT_WRONG_TOKENS) {
+		    if (list.some((e) => e && e.token === token)) continue;
+		    const at = s.indexOf(token);
+		    if (at >= 0) {
+		      out.push({ token, at, sample: s.slice(Math.max(0, at - 30), Math.min(s.length, at + token.length + 30)) });
+		    }
+		  }
+		  return out;
+		}
+
+		/** 豁免表自身要过一遍（条目数钉死 + 每条要有位置与理由 + 记号必须是清单里的四个）。 */
+		function checkExemptions(list) {
+		  const problems = [];
+		  if (list.length !== SILENT_WRONG_EXEMPT_PINNED_SIZE) {
+		    problems.push("豁免条目数=" + String(list.length) + "，钉死的是 " + String(SILENT_WRONG_EXEMPT_PINNED_SIZE) + "（加/删都要改常量并写理由）");
+		  }
+		  list.forEach((e, i) => {
+		    if (!e || SILENT_WRONG_TOKENS.indexOf(e.token) < 0) problems.push("第 " + String(i + 1) + " 条的 token 不在四个记号里：" + JSON.stringify(e && e.token));
+		    if (!e || typeof e.where !== "string" || e.where.trim() === "") problems.push("第 " + String(i + 1) + " 条没写「哪段文案」（where）");
+		    if (!e || typeof e.why !== "string" || e.why.trim().length < 20) problems.push("第 " + String(i + 1) + " 条的理由太短（要能核对，至少 20 字）");
+		  });
+		  return problems;
+		}
+		/** @oecm-text-guard:end */
+
 		/** DSH 原语（种子模块；`require` 由宿主运行时解析）。 */
 		const PRIMITIVES = "@deepseek-ai/dsh-client-ui-primitives";
 
@@ -251,20 +331,41 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * ISO 时间 → **给人看的本地时间**（到秒）。
+		 * ISO 时间 → **给人看的本地时间**（到秒）；**返回字符串**。
 		 *
-		 * ⚠️ 原始值不丢：调用方把它放进 `title`（排障时要那一串精确到纳秒的 UTC）。
+		 * ⚠️ 这里曾经返回 `{ text, raw }` 结构体（为了把原始值留给 `title`）——那正是 t71 那个
+		 *    `[object Object]` 的**根因**：结构体一旦被拼进字符串，JS **不报错**、只是静静写成
+		 *    `[object Object]`，而用户看到的就是那句鬼话。现在**结构上不可能**：
+		 *    这个函数只返回字符串，原始值要另问 [formatLocalRaw]。
 		 * ⚠️ 后端给的是 UTC；这里按**浏览器本地时区**渲染 —— "常规格式"就是这个意思。
 		 */
 		function formatLocal(iso) {
 		  const raw = String(iso ?? "");
 		  const date = new Date(raw);
-		  if (Number.isNaN(date.getTime())) return { text: raw, raw };
+		  if (Number.isNaN(date.getTime())) return raw;
 		  const pad = (n) => String(n).padStart(2, "0");
-		  return {
-		    text: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`,
-		    raw,
-		  };
+		  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+		    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+		}
+
+		/** 时间的**原始值**（排障要那一串精确到纳秒的 UTC）——给 `title` 用，**不进正文**。 */
+		function formatLocalRaw(iso) {
+		  return String(iso ?? "");
+		}
+
+		/** 一个带标签的时间项：标签 + 本地时间（`title` = 原始值）。 */
+		function TimeItem(props) {
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  return jsxs("span", {
+		    "data-oecm-spike": props.slot,
+		    style: { display: "inline-flex", alignItems: "baseline", gap: "6px" },
+		    children: [
+		      jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: props.label }),
+		      jsx("span", { key: "v", title: formatLocalRaw(props.iso), style: { color: "var(--dsw-alias-label-secondary)" }, children: formatLocal(props.iso) }),
+		      props.hint ? jsx("span", { key: "h", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "（" + props.hint + "）" }) : null,
+		    ],
+		  });
 		}
 
 		/** 相对时间（"3 分钟前"）：分档函数用 DSH 原语，避免各处口径不一致。 */
@@ -307,22 +408,6 @@ window.__ModuleLoader__.load({
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const parts = text.split(EMPHASIS_MARK);
 		  return parts.map((seg, i) => (i % 2 === 1 ? jsx("strong", { key: String(i) }, seg) : seg));
-		}
-
-		/** 一个带标签的时间项：标签 + 本地时间（`title` = 原始值）。 */
-		function TimeItem(props) {
-		  const jsxs = require("react/jsx-runtime").jsxs;
-		  const jsx = require("react/jsx-runtime").jsx;
-		  const t = formatLocal(props.iso);
-		  return jsxs("span", {
-		    "data-oecm-spike": props.slot,
-		    style: { display: "inline-flex", alignItems: "baseline", gap: "6px" },
-		    children: [
-		      jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: props.label }),
-		      jsx("span", { key: "v", title: t.raw, style: { color: "var(--dsw-alias-label-secondary)" }, children: t.text }),
-		      props.hint ? jsx("span", { key: "h", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "（" + props.hint + "）" }) : null,
-		    ],
-		  });
 		}
 
 		/** 侧栏入口图标（自绘 SVG，不依赖任何图标包）。 */
@@ -912,6 +997,32 @@ window.__ModuleLoader__.load({
 		  const canRequest = caps.capabilities.includes(CAP.REQUEST);
 		  const canDecide = caps.capabilities.includes(CAP.DECIDE);
 
+		  /**
+		   * ★★ 「静默写错」网在**运行期**的挂点（t71）：每次渲染完之后，把整棵面板的可见文本
+		   * 扫一遍。命中 ⇒ 顶部横幅（大声）+ console.error（详情）。
+		   *
+		   * ⚠️ 用"签名"比对来 setState：没有这一层，命中时会每次渲染都 setState ⇒ 无限循环。
+		   * ⚠️ 这一条**只在浏览器里跑**（CI 没有 DOM）⇒ 它是"运行期的网"，
+		   *    对应的**静态绊线**在 `test/text-guard.test.mjs`（防 `formatLocal` 退回结构体那个根因）。
+		   */
+		  const panelRootRef = React.useRef(null);
+		  const [silentWrong, setSilentWrong] = React.useState(null);
+		  React.useEffect(function () {
+		    const root = panelRootRef.current;
+		    if (!root) return;
+		    const hits = findSilentWrongText(root.textContent);
+		    const sig = hits.map(function (h) { return h.token + "@" + String(h.at); }).join("|");
+		    if (hits.length > 0) {
+		      // 详情进控制台（原样）；DOM 里只放**打码**后的记号，避免横幅自我触发
+		      console.error("[oecm-spike] 渲染文本里出现静默写错的记号：", hits);
+		    }
+		    setSilentWrong(function (prev) {
+		      if (hits.length === 0) return prev === null ? prev : null;
+		      if (prev !== null && prev.sig === sig) return prev;
+		      return { sig: sig, hits: hits };
+		    });
+		  });
+
 		  /** 「重新巡检」：POST 触发（**会打设备**），成功后顺手刷新一次报告。 */
 		  const doTrigger = React.useCallback(function () {
 		    const device = deviceRef.current;
@@ -1077,6 +1188,8 @@ window.__ModuleLoader__.load({
 
 		  return jsxs("div", {
 		    "data-oecm-spike": "panel-root",
+		    // ⚠️ 「静默写错」网扫的**就是这棵树**的可见文本（见上面那个 effect）
+		    ref: panelRootRef,
 		    style: {
 		      // ⚠️ 撑满槽位给的固定高度区域，把滚动交给下面的滚动体（见文件头 ①）
 		      height: "100%",
@@ -1151,6 +1264,28 @@ window.__ModuleLoader__.load({
 		        "data-oecm-spike": "scroll",
 		        style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "0 20px 20px" },
 		        children: jsxs("div", { children: [
+		          // ★★ 「静默写错」横幅（t71）：**只在真的命中时出现**。
+		          //    ⚠️ 记号在这里是**打码**的（否则横幅自己会把记号写进 DOM ⇒ 自我触发）；
+		          //       原样（含位置与上下文片段）进 console.error。
+		          silentWrong
+		            ? jsx("div", {
+		                key: "sw",
+		                "data-oecm-spike": "silent-wrong",
+		                "data-silent-wrong-count": String(silentWrong.hits.length),
+		                style: {
+		                  marginBottom: "12px",
+		                  padding: "8px 10px",
+		                  borderRadius: "6px",
+		                  border: "1px solid var(--dsw-alias-state-error-primary)",
+		                  color: "var(--dsw-alias-state-error-primary)",
+		                  fontSize: "12px",
+		                },
+		                children:
+		                  "⚠️ 面板渲染文本里出现了静默写错的记号（" + String(silentWrong.hits.length) + " 处）：" +
+		                  silentWrong.hits.map(function (h) { return maskToken(h.token); }).join("、") +
+		                  " —— 详情与上下文片段见浏览器控制台（console.error）。这不是后端的数据问题，是本面板的渲染缺陷。",
+		              })
+		            : null,
 		          // ⚠️ 能力信息**如实显示**（含"取不到"这一种）：按钮为什么多/少，用户能自己看见原因
 		          jsx("div", {
 		            key: "cap",
