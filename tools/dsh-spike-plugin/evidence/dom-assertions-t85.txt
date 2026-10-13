@@ -1,0 +1,187 @@
+# t85 面板里的 stale 文案 + 「错误码必须真实存在」的网
+
+> 成员：`scan-dev`　分支：`p6-stalecopy`　写范围：只 `tools/dsh-spike-plugin/**`
+> ★ 后端**未改一字**（本笔只读后端源码作为**判据**）；★ 没起实例（内存紧 + 你已有探针那套）。
+
+---
+
+## ① 那一句怎么处理的（**整条删掉**，不是改写）
+
+被删的原文（删设备确认框第 6 条，用户在**按下删除之前**读到的）：
+
+```
+· 若它是配置设备（source=config）则删不掉：后端会回 409 device_from_config（这里会原样显示原因）
+```
+
+**为什么是"删掉"而不是"改成别的"**（判据都在后端代码里，我逐条读过）：
+
+1. **那条路径整个消失了**。权威是 `app/src/main/kotlin/com/oecm/app/AppConfig.kt` 里那段注释：
+   > ★★ 设备只有一个来源（t80）：`[devices]` 就是动态设备表里的全部设备。配置里的
+   > `devices.<id>.*`（含 `.credential.*` / `.hostKey.*`）已删除：遗留键 ⇒ 启动失败。
+   > ⇒ 于是"两个真相来源"带来的一整族东西（合并规则 / 同 id 冲突检查 / `source` 字段 /
+   > `device_from_config` / "删了重启又回来"）**一起消失了**。
+2. **删设备现在只有一条失败路径**：`DeviceAdminRoutes.delete` 只做
+   `if (store.get(id) == null) ⇒ no_device(404)`，**没有任何"这类设备删不掉"的限制**
+   （随后 `store.delete(id)` + `credentials.remove(id)`）。
+3. ⇒ 那句话**在告诉用户一个不存在的能力限制**，而那正是用户明确要求去掉的那一类。
+4. **没有为了凑数补一条**：剩下唯一的失败是"点击与提交之间 id 没了"的竞态（`no_device`）——
+   那不是"删除这台设备的连带影响"，写进确认框只会换个方式误导。
+   ⚠️ 而且面板对任何失败**本来就会原样显示后端的话**（错误处理是通用的）⇒ 这一条能力不需要额外文案。
+   ⇒ 确认框从 **6 条降到 5 条**，五条都是真的。
+
+★ **顺手扫出第二处同族 stale**（我自己的新网抓到的）：
+「删除这台设备」按钮的 tooltip 原文是「删设备（要确认；**配置设备后端会拒绝**）」——
+鼠标悬停就能读到同一句错话 ⇒ 改成「删设备（要确认；确认框里会逐条列出连带影响）」。
+
+---
+
+## ② ★★ 新网：面板提到的后端错误码，必须真的存在于**后端代码**里
+
+文件：`tools/dsh-spike-plugin/test/error-code-exists.test.mjs`（4 例全绿）。
+
+```js
+test("★★ 面板渲染文案里提到的每个 snake_case 记号，都必须在后端代码里真实存在", () => {
+  const backend = backendCodeTokens();              // git ls-files + 剥注释
+  const panel = [...panelTokens()].filter((t) => !allowed.has(t)).sort();
+  const missing = panel.filter((t) => !backend.has(t));
+  assert.deepEqual(missing, [], "面板文案提到了后端代码里不存在的记号…" + JSON.stringify(missing));
+});
+
+function backendFiles() {                            // ★ 走 git ls-files，不做目录遍历
+  const out = execFileSync("git", ["ls-files", "app/src/main", "host/src/main"], { cwd: root, encoding: "utf8" });
+  return out.split("\n").filter((f) => f.endsWith(".kt")).map((f) => join(root, f));
+}
+function stripKotlinComments(src) { … }              // ★★ 先剥注释（保留字符串字面量）
+const ALLOWED_NON_CODES = [];                        // 例外表：条目数钉死 = 0
+const ALLOWED_NON_CODES_PINNED_SIZE = 0;
+```
+
+★ 为什么**必须剥注释**：`device_from_config` 现在**只剩一行注释**在解释它为什么消失 ⇒
+"字面出现过吗"这种查法会**放过它**，网就没牙了。面板只能引用**代码真的会发**的码。
+（自检用例把这条钉住：只剩注释的码必须查不到；同时真在发的那几个码必须查得到 —— 防"剥得太狠"误报。）
+
+★ 为什么**必须 `git ls-files`**：目录遍历会走进 `.worktrees/<别的分支>` ⇒ 网"本地红、CI 绿"（t56 的教训）。
+自检用例：清单里每个文件都必须在**本次 root 之下**（注意：本测试自己就跑在 `.worktrees/` 里，
+所以判据不能写成"路径里不许出现 .worktrees"——我第一版就是这么写的，当场红了）。
+
+★ 例外表**自己也有牙**：条目数钉死；每条要写理由；且**每条必须真的不在代码里**（死条目 ⇒ 红）。
+—— 我第一版给它加了一条 `known_hosts`（以为是"文件名不是错误码"），
+被这条自检**当场判为死条目**（`HostKeyPolicy.kt:181` 里就有）⇒ 删掉，例外表回到空。
+
+### ★★ 它有牙（变异原始输出）
+
+```
+=== 变异 M-t85 把已删除的 device_from_config 塞回渲染文案 ===
+  [补丁脚本] 变异：把 device_from_config 塞回删设备确认框
+结果      : ★ 变异被捕获（红）：输出里没有可解析的条数（记 None，不编一个 0）
+  |   AssertionError [ERR_ASSERTION]: 面板文案提到了后端代码里**不存在**的记号
+      （后端已经变了，而文案还在描述它）：["device_from_config"]
+还原      : ✓ 工作区已干净
+```
+
+---
+
+## ③ ★ 同族扫描：面板里还有没有别的"在描述已变的后端行为"
+
+**逐条给结论**（每条都写清用什么确认的；命令都是对**本工作树**的 `app/src/main` + `host/src/main`）：
+
+| # | 面板文案（位置） | 它声称的后端行为 | 我怎么确认的 | 结论 |
+|---|---|---|---|---|
+| 1 | 删设备确认第 6 条 → **已删** | 配置设备 ⇒ `409 device_from_config` | `grep -rn device_from_config app/src/main host/src/main` ⇒ **只有 `AppConfig.kt:187` 一行注释**；`DeviceAdminRoutes.delete` 只有 `no_device` | ★ **STALE ⇒ 整条删掉** |
+| 2 | 「删除这台设备」tooltip → **已改** | 配置设备后端会拒绝 | 同上 | ★ **STALE ⇒ 改准** |
+| 3 | 专属视图事实块 | 未确认信任锚时触发 ⇒ `409 trust_not_confirmed` | `grep -rn trust_not_confirmed` ⇒ 5 个文件仍在发（`DeviceTrust.kt:13`、`InspectionApproval.kt:197/199` …） | ✅ 仍成立 |
+| 4 | 事实块 + 删除确认 | 凭据会一并删除（`key=<id>`） | `DeviceAdminRoutes.delete`：`credentials.remove(id)` + 审计 `"key" to id` | ✅ 仍成立 |
+| 5 | 向导第 2 步 | probe 回 `fingerprint/trusted/reason/knownHostsLine/carrier` | `southbound/.../HostKeyVerifiers.kt:45/188/331`、`HostKeyPolicy.kt:181` | ✅ 仍成立 |
+| 6 | 向导第 2/3 步 + 撤销信任 + 待批 | 「要改锚必须走 **撤销 → 重新取指纹 → 重新确认**，没有一键接受」 | 后端**三处**仍这么说：`DeviceTrust.kt:10`、`DeviceChangeRequestRoutes.kt:256`、`DeviceAdminRoutes.kt:434` | ✅ **口径没变** |
+| 7 | 撤销信任确认 | 回到 `PENDING_TRUST`；设备与凭据都不删 | `DeviceAdminRoutes.revoke` ⇒ `{id, trust:"PENDING_TRUST"}`，不碰 store/credentials | ✅ 仍成立 |
+| 8 | 进度区（t83） | `404 no_progress` 不是 0% | `InspectionProgressRoutes`（t83 抄过逐字） | ✅ 仍成立 |
+| 9 | 能力行 | 8 个 wire 名 | `ApiCapability` 恰好是那 8 个（`grep` wire 名） | ✅ 仍成立 |
+| 10 | 设备行 + 事实块 | 无 `vendor/model/source` | `DeviceAdminRoutes.list` 只发八键（t83 已改，`device-shape.test.mjs` 钉住） | ✅ 已改 |
+| 11 | 待批/申请/执行 | `digest` vs `paramsDigest`、覆盖凭据的挑战、`approverNote` | t78/t79 的 curl 实证（含 409 的两种码） | ✅ 仍成立 |
+| 12 | 全部错误路径 | 【不声称具体码】面板只**原样显示**后端给的 `message` / `error=` / `expected` | `describeCall` 的实现（t79 起两种错误形状都认） | ✅ 这是"不会 stale"的写法：不写死码，只转述 |
+
+★ 结论：**两处**（#1/#2，同一句话的两个出口）已改；其余**十处**逐条确认仍与后端一致，
+其中 #6（撤销→重探→重确认）是**最容易随 t80 漂移**的一条，后端三处仍这么说 ⇒ **不改**。
+★ 面板真正"描述后端行为"的写法只有两类：**契约表的字段名**（`paramsDigest`/`approverNote`…，有单测钉住）
+与**能力名**（有 §② 的网钉住），其余都是**转述后端原话**（转述不会 stale）。
+
+---
+
+## ④ `device-shape.test.mjs` 里那条断言怎么改的
+
+**改之前**（t83 写的，自我声明"保留 409 语境"）：
+
+```js
+// ⚠️ 但审计/删除确认里的 source=config 说法要保留（那是后端错误码的语境，不是设备项的栏位）
+assert.ok(literals.some((l) => l.includes("source=config")), "删除确认里那句 source=config 应当保留…");
+```
+
+⇒ 它**钉住的正是那句错话**：只要文案还提 `source=config` 它才绿 ⇒ **网会拦着改**。
+
+**改之后**（断言**反转**）：
+
+```js
+for (const stale of ["source=config", "device_from_config", "配置设备"]) {
+  assert.equal(literals.some((l) => l.includes(stale)), false,
+    "面板文案里还在提已经不存在的东西（t80 删掉了那条路径）：" + stale);
+}
+```
+
+⇒ 现在它是一条**"不许再提已删概念"的钉子**；文案改准之后才可能绿。
+★ 它立刻抓到了第 2 处 stale（按钮 tooltip 里的「配置设备后端会拒绝」）。
+
+---
+
+## ⑤ ★ 待 Lead 执行的量测（判据全是 DOM 事实）
+
+（本笔动了**用户可见文案**：删设备确认框少一条、按钮 tooltip 改了一句话。）
+
+```js
+(() => {
+  const el = (n) => document.querySelector('[data-oecm-spike="' + n + '"]');
+  const txt = (n) => { const e = el(n); return e === null ? null : e.textContent.trim(); };
+  const root = el("panel-root");
+  const bodyText = root === null ? "" : root.textContent;
+  const del = el("delete-device");
+  return JSON.stringify({
+    // 通用
+    静默写错横幅: txt("silent-wrong"),
+    静默写错命中: ["[object Object]", "[object Promise]", "undefined", "NaN"].filter((t) => bodyText.indexOf(t) >= 0),
+    // ① 删除确认框：点「删除这台设备」之后
+    删除确认块: txt("delete-confirm"),
+    子弹数: (txt("delete-confirm") || "").split("·").length - 1,          // ★ 期望 5
+    确认框里有已删概念: ["配置设备", "device_from_config", "source=config"].filter((w) => (txt("delete-confirm") || "").indexOf(w) >= 0),  // ★ 期望 []
+    // ② 按钮 tooltip（鼠标悬停可读；也让脚本读得到）
+    删除按钮title: del === null ? null : del.getAttribute("title"),
+    // ③ 整页都不许出现那三样
+    页面里有已删概念: ["配置设备", "device_from_config", "source=config"].filter((w) => bodyText.indexOf(w) >= 0),  // ★ 期望 []
+  }, null, 1);
+})()
+```
+
+**期望**：
+
+| 项 | 期望 |
+|---|---|
+| `子弹数` | **5**（原来 6；被删掉的那条是「若它是配置设备…」） |
+| `确认框里有已删概念` | **`[]`** |
+| `删除按钮title` | `「删设备（要确认；确认框里会逐条列出连带影响）」`（不再有「配置设备后端会拒绝」） |
+| `页面里有已删概念` | **`[]`**（整页都不许出现这三样） |
+| `静默写错横幅 / 命中` | `null` / `[]` |
+
+---
+
+## ⑥ 我这边跑过的
+
+| 项 | 结果 |
+|---|---|
+| `bundle.mjs --check` | ✓ 逐字复现 **126348** 字节 · ✓ **两侧 JS 语法** · ✓ 2158 字面量无 markdown 记号 |
+| `node --test`（六份显式文件名） | **67/67** |
+| 变异（把 `device_from_config` 塞回渲染文案） | ★ **捕获（红）**（原始输出见 §②） |
+| 端到端 | 不必（本笔只改文案）⇒ ⑤ 是"改文案后确认没改坏"的廉价复核，由 Lead 顺手跑 |
+
+## ⑦ 没做完 / 边界
+
+* 面板里**没有**"按设备取报告"之类的新 claim 需要扫（t79 已把 F2 澄清）；
+* §② 的网只看 **`app/src/main` + `host/src/main`**（与任务给的范围一致）——
+  若某天错误码来自 `southbound`/`session`，这张网**不会**替它兜底（那是范围外的决定，记在这里）。

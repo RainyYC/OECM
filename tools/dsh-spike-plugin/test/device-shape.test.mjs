@@ -37,8 +37,16 @@ test("★ `source` 也一并去掉：没有 device-source 那一格、事实块�
   const literals = source.match(/"[^"]*"/g) ?? [];
   const bad = literals.filter((l) => l.includes("source=") && l.includes("trust="));
   assert.deepEqual(bad, [], "事实块里还在显示 source：" + JSON.stringify(bad));
-  // ⚠️ 但**审计/删除确认里的 source=config 说法要保留**（那是后端错误码的语境，不是设备项的栏位）
-  assert.ok(literals.some((l) => l.includes("source=config")), "删除确认里那句 source=config 应当保留（409 device_from_config 的语境）");
+  // ★★ t85 更正：`source=config` 与 `device_from_config` **都已经被后端删掉**（t80）⇒
+  //    面板文案里**一个字都不许再提**（t83 当时「保留」它的判断是错的：那个 409 不在了，
+  //    而这句话正好写在用户按下删除**之前** ⇒ 界面在描述一个不存在的能力限制）。
+  for (const stale of ["source=config", "device_from_config", "配置设备"]) {
+    assert.equal(
+      literals.some((l) => l.includes(stale)),
+      false,
+      "面板文案里还在提已经不存在的东西（t80 删掉了那条路径）：" + stale,
+    );
+  }
 });
 
 test("★ 已知字段表跟着后端走：没有 vendor/model/source，且有 createdBy/createdAt", () => {
