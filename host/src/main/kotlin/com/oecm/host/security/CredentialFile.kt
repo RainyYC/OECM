@@ -171,7 +171,7 @@ class CredentialFile private constructor(
         val tmp = path.resolveSibling("." + path.fileName.toString() + ".tmp")
         val content = buildString {
             appendLine(HEADER_LINE)
-            appendLine("# 每行：<设备 id>\\t<用户名>\\t<口令>（**只允许属主读写**；不得进 git / 备份 / 镜像）")
+            appendLine("# 每行：<设备 id>\\t<用户名>\\t<口令>（只允许属主读写；不得进 git / 备份 / 镜像）")
             memory.values.sortedBy { it.id }.forEach { e ->
                 append(e.id).append(SEPARATOR).append(e.username).append(SEPARATOR)
                     .append(e.secret.revealForSessionUse()).append('\n')

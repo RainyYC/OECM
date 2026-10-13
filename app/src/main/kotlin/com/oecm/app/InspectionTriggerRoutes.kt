@@ -255,6 +255,16 @@ object InspectionTriggerRoutes {
     internal fun jsonObject(vararg pairs: Pair<String, String>): String =
         pairs.joinToString(prefix = "{", postfix = "}") { (k, v) -> "${WebResponse.quote(k)}:${WebResponse.quote(v)}" }
 
+    /**
+     * 拼一个 JSON 对象，但**值按原样嵌入**（调用方保证它已经是合法 JSON）。
+     *
+     * ★ 为什么必须有这个：数组/嵌套对象不能走 [jsonObject] —— 那条会把整串**转义成字符串**
+     *   （`"devices":"[{…}]"` 而不是 `"devices":[{…}]`）。这个 bug 由 t74 的用例抓到过：
+     *   响应"看起来有内容"，但客户端拿到的是一个**字符串**，解析必炸。
+     */
+    internal fun jsonRaw(vararg pairs: Pair<String, String>): String =
+        pairs.joinToString(prefix = "{", postfix = "}") { (k, v) -> "${WebResponse.quote(k)}:$v" }
+
     internal fun jsonBody(code: String, message: String, vararg extra: Pair<String, String>): String =
         jsonObject(*arrayOf("error" to code, "message" to message), *extra)
 }

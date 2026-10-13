@@ -107,6 +107,9 @@ class DeviceStore private constructor(
 
         const val FILE_SUFFIX: String = ".properties"
 
+        /** 默认目录名（**相对工作目录**，与 `plugins/`、`api-auth.tsv` 同一约定）。 */
+        const val DIR_DEFAULT: String = "oecm-devices"
+
         /** 打开（必要时创建，目录 0700）并加载现有表项。 */
         fun open(dir: Path, clock: Clock = Clock.systemUTC(), log: Log = Logs.logger("device.store")): DeviceStore {
             if (!Files.exists(dir)) {
