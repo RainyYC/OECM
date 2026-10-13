@@ -1,0 +1,181 @@
+# t87 进度区：从本页触发后**必须**重取（进度自己的 token，不再挂在报告 nonce 上）
+
+> 成员：`scan-dev`　分支：`p6-progwire`　写范围：只 `tools/dsh-spike-plugin/**`
+> ★ 后端未改一字；★ 探针那套（3099/3922/8304）我没起也没停。
+
+---
+
+## ① 接线怎么改的（以及为什么**不该**靠 `nonce`）
+
+**故障**（Lead 浏览器实测）：点「重新巡检」⇒ 后端确实跑了（`job-7`，1.9 秒），
+`action-note` 也显示「已受理：state=RUNNING · requestId=job-7…」，
+但进度区仍停在**上一次**的 `state=SUCCESS · 完成于 22:36:26`，且 `data-progress-ticks` = **null**（根本没轮询）。
+
+**根因**（读代码确认）：进度重取挂在**报告**的 `nonce` 上 ——
+`React.useEffect(function () { load(); }, [load])`，而 `load` 只依赖 `deviceId`；
+「重新巡检」bump 的是报告的 `nonce` 与待批的 `pendingNonce`，**没有任何东西通知进度区**
+⇒ 视图停在旧 `SUCCESS` ⇒ `shouldPoll` 为假 ⇒ `setInterval` 从不启动。
+★ 坏的路**只有"在本页触发"这一条**（进页面时正在跑那条是好的）—— 而它恰恰是用户要的那件事。
+
+**改法**（三处）：
+
+```js
+// 1) 报告屏：进度**自己的**重取计数（与报告的 nonce 分开）
+const [progressToken, setProgressToken] = React.useState(0);
+
+// 2) 触发成功后（**同一次交互里**）bump 它；失败不 bump
+if (progressRefetchFor(progressEventForTrigger(r.ok))) {
+  setProgressToken(function (n) { return n + 1; });
+}
+
+// 3) 进度块：把 token 接进取数 effect 的依赖 + 传下去
+jsx(ProgressBlock, { deviceId: props.deviceId, refetchToken: progressToken })
+React.useEffect(function () { load(); }, [load, props.refetchToken]);
+```
+
+**为什么用"进度自己的 token"而不是报告 `nonce`**：报告与进度是**两件事** ——
+`nonce` 变（刷新报告、批准之后）**不该**动进度（③）；"本页触发成功"**必须**动进度。
+用分开的计数器把这条接线写死，比"记得在每处也顺手 bump 一下"可靠。
+
+★ 另加一个**有界宽限**（`PROGRESS_GRACE_TICKS = 10`）：202 回来时那一轮的进度记录可能还没落到
+读侧（竞态）⇒ 触发成功后开宽限，**看到终态或满 10 次就关**（仍然"不会留一个永远转的定时器"）。
+★ `shouldPoll` 的语义**没动**（任务里说了它本来是对的）。
+
+---
+
+## ② ★★ 新网：`test/progress-wire.test.mjs`（7 例）
+
+判据取 **(a) + (b)**（任务允许二选一；两个成本都低，就都取）：
+
+**(a) 接线表**（`@oecm-progress` 块里、随包发出的实现）：
+
+```js
+test("★★ (a) 接线表：触发成功才让进度重取；失败不重取；★「刷新(只读)」不动进度", () => {
+  assert.equal(g.progressEventForTrigger(true), "trigger-ok");
+  assert.equal(g.progressRefetchFor("trigger-ok"), true, "★ 触发成功必须让进度重取");
+  assert.equal(g.progressEventForTrigger(false), "trigger-failed");
+  assert.equal(g.progressRefetchFor("trigger-failed"), false, "触发失败不该重取");
+  assert.equal(g.progressRefetchFor("report-refresh"), false, "「刷新(只读)」不该动进度");   // ← ③ 的结论
+  assert.equal(g.progressRefetchFor("mount"), true);
+  assert.equal(g.progressRefetchFor("device"), true);
+});
+```
+
+**(b) 闸门输入**（`shouldPoll` 拿到的必须是**重取后**的视图）：
+
+```js
+test("★★ (b) 闸门输入：重取后的视图（RUNNING）⇒ 轮询开；旧终态视图 ⇒ 不开", () => {
+  const afterTrigger = g.progressView(ok({ state: "RUNNING", doneSteps: 0, totalSteps: 4 }));
+  assert.equal(g.progressShouldPoll(afterTrigger, false), true, "★ 重取拿到 RUNNING ⇒ 必须开轮询");
+  const stale = g.progressView(ok({ state: "SUCCESS", doneSteps: 4, totalSteps: 4 }));
+  assert.equal(g.progressShouldPoll(stale, false), false, "旧终态视图不该开轮询（与修好前的行为一致）");
+});
+```
+
+★ 还钉住：**有界宽限**（宽限期内即使读到旧终态也继续问，且 `PROGRESS_GRACE_TICKS` 是有界常数 ≤30）、
+**t83 的 `shouldPoll` 语义没被动过**、★ 两条**静态接线**（本 bug 的形态就是"**少了一次调用**"）：
+
+```js
+test("★★ 静态接线：`doTrigger` 里必须真的有让进度重取的那一步（删掉它 ⇒ 本用例红）", () => {
+  const body = source.slice(i, source.indexOf("}, []);", i));      // doTrigger 的函数体
+  assert.ok(body.includes("setProgressToken("), "★ doTrigger 里没有让进度重取的那一步 —— 这正是 t87 的 bug");
+  assert.ok(/progressRefetchFor\(progressEventForTrigger\(r\.ok\)\)/.test(body), "重取必须由接线表决定");
+});
+
+test("★ 静态接线：ProgressBlock 把 `refetchToken` 接进了取数 effect（否则 bump 也白搭）", () => { … });
+```
+
+⚠️ **故意不写**"跑一次真巡检看它动不动"——那是端到端，做不到确定性（任务也这么要求）。
+
+### ★ 它有牙（变异原始输出）
+
+变异：把 `doTrigger` 里"触发成功 ⇒ 重取进度"那一段**整段删掉**（正是本 bug 的形态）：
+
+```
+✖ ★★ 静态接线：`doTrigger` 里必须**真的有**让进度重取的那一步（删掉它 ⇒ 本用例红） (0.483248ms)
+ℹ tests 7
+ℹ pass 6
+ℹ fail 1
+✖ failing tests:
+✖ ★★ 静态接线：`doTrigger` 里必须真的有让进度重取的那一步（删掉它 ⇒ 本用例红）
+  AssertionError [ERR_ASSERTION]: ★ doTrigger 里没有让进度重取的那一步 —— 这正是 t87 的 bug（点触发后进度区不动）。
+    const doTrigger = React.useCallback(function () {
+
+（`tools/mutate.py` 判决：**captured（红）**；随后自动还原，工作区干净）
+```
+
+---
+
+## ③ 「刷新(只读)」在跑的时候会不会掐断轮询？—— **不会**
+
+* 它 bump 的是**报告**的 `nonce`；进度的取数 effect 依赖 `[load, props.refetchToken]`
+  ⇒ 刷新只让报告重取，**进度那条 effect 不重跑、定时器不动** ✅
+* ★ 这条结论**已经钉在接线表里**：`progressRefetchFor("report-refresh") === false`。
+* ⚠️ 注意"不会掐断"的**反面**也成立：刷新**也不会**让进度多问一次 —— 这正是要的分工。
+
+---
+
+## ④ 措辞
+
+改了一处（只这一处）：
+
+| 位置 | 之前 | 现在 |
+|---|---|---|
+| 进度区标题 | `这台设备的巡检进度（后端快照，纯读）` | `这台设备的巡检进度（每次现读后端，不缓存）` |
+
+**理由**：路由确实是纯读，但**"快照"会让人以为它不会动**（而它每 1 秒都在被现读一遍）。
+⚠️ 「每 1 秒刷新（轮询；界面上的数字最坏晚 1 秒）」是 t81 定死的口径，**原样保留**；
+有用例钉住两件事：**不许再出现"快照"**、**必须有"每 1 秒刷新"**。
+
+---
+
+## ⑤ ★ 待 Lead 执行的量测（判据全是 DOM 事实）
+
+```js
+(() => {
+  const el = (n) => document.querySelector('[data-oecm-spike="' + n + '"]');
+  const txt = (n) => { const e = el(n); return e === null ? null : e.textContent.trim(); };
+  const pg = el("progress");
+  const root = el("panel-root");
+  const bodyText = root === null ? "" : root.textContent;
+  return JSON.stringify({
+    进度种类: pg === null ? null : pg.getAttribute("data-progress-kind"),
+    // ★ 轮询次数的快照（点触发前后各量一次，比大小）
+    轮询次数: pg === null ? null : pg.getAttribute("data-progress-ticks"),
+    进度文本: txt("progress-running") || txt("progress-success") || txt("progress-failed") || txt("progress-none"),
+    // ★ 完成时间（用来判断"是不是新跑的那一次"）
+    完成于: (bodyText.match(/完成于 [0-9: -]+/) || [null])[0],
+    标题: (bodyText.match(/这台设备的巡检进度[^）]*）/) || [null])[0],
+    动作结果: txt("action-note"),
+    静默写错横幅: txt("silent-wrong"),
+    静默写错命中: ["[object Object]", "[object Promise]", "undefined", "NaN"].filter((t) => bodyText.indexOf(t) >= 0),
+    页面里有快照二字: bodyText.indexOf("快照") >= 0,
+  }, null, 1);
+})()
+```
+
+### 步骤与期望（★ 这台设备上一轮跑完只用了约 1.9 秒）
+
+1. **进专属视图**，先量一次 ⇒ 记下 `轮询次数`（很可能是 `0` 或 `null`）与 `完成于`（旧的那次，例如 `22:36:26`）；
+2. **点「重新巡检」**，立刻（约 0.5 秒内）再量一次 ⇒
+   * `动作结果` 含「已受理：state=RUNNING · requestId=…」（这一点 t78 就已经是对的）；
+   * ★★ **`轮询次数` 必须开始增长**（从第 1 次数起；隔 2 秒再量，它应更大）—— **这就是本笔修的东西**；
+   * `进度种类` 可能是 `running`，也可能已经是 `success`（1.9 秒就跑完了 ⇒ **不要**把"没看到 running"当成失败）；
+3. **再等 2 秒量一次** ⇒ ★ **`完成于` 必须变成新的时间**（与步骤 1 记下的旧值不同）⇒ 证明进度区真的跟着动了；
+4. **跑完之后**再量两次（隔 3 秒）⇒ `轮询次数` **不再增长**（t83 的"跑完就停"仍然成立）；
+5. **③ 的复核**：在一轮**正在跑**的时候点「**刷新(只读)**」⇒ `轮询次数` **继续增长**（没被掐断）；
+6. **④ 的复核**：`标题` = `这台设备的巡检进度（每次现读后端，不缓存）`、`页面里有快照二字 === false`；
+7. 全程 `静默写错横幅 === null`、`静默写错命中 === []`。
+
+★ 若 `轮询次数` 一条都不动 ⇒ 说明修好前的行为又回来了（那就是回归，直接报我）。
+
+---
+
+## ⑥ 我这边跑过的
+
+| 项 | 结果 |
+|---|---|
+| `bundle.mjs --check` | ✓ 逐字复现 **129277** 字节 · ✓ **两侧 JS 语法** · ✓ 2166 字面量无 markdown 记号 |
+| `node --test`（七份显式文件名） | **74/74** |
+| 变异（删掉 `doTrigger` 里那次重取） | ★ **捕获（红）**（原始输出见 §②） |
+| 端到端 | 不必也不能（无浏览器）⇒ ⑤ 由 Lead 点一次真触发 |
