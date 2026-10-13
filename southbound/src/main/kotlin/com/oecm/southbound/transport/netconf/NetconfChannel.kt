@@ -143,12 +143,27 @@ internal object SshHandshake {
         userPlaceholder: String,
     ): ClientSession {
         try {
-            return client.connect(userPlaceholder, host, port)
+            val session = client.connect(userPlaceholder, host, port)
                 .verify(timeoutMillis)
                 .session
                 ?: throw NetconfConnectException(
                     "SSH 建连未返回会话（$host:$port，${timeoutMillis}ms 内）",
                 )
+            // ⚠️ 必须显式等"传输层握手完成"：MINA 的 `connect(...).verify()` 只保证**会话对象**
+            //    建立，主机密钥校验回调可能在其**之后**才被调用 —— 踩过一次：
+            //    取指纹入口在这一步就返回，于是"KEX 已完成"却拿不到指纹。
+            //    `WAIT_AUTH` 正是"KEX 完成、等待认证"这个状态。
+            val reached = session.waitFor(
+                setOf(ClientSession.ClientSessionEvent.WAIT_AUTH),
+                timeoutMillis,
+            )
+            if (reached.isEmpty()) {
+                throw NetconfConnectException(
+                    "SSH 传输握手未在 ${timeoutMillis}ms 内完成（$host:$port）——" +
+                        "此时**不知道**对端身份，故不继续",
+                )
+            }
+            return session
         } catch (t: Throwable) {
             // 建连失败：客户端由调用方收尾；这里只负责把"被拒"翻译出来。
             translateOrRethrow(t, verifier, host, port)
