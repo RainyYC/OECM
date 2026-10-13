@@ -76,7 +76,7 @@ object DeviceChangeRequestRoutes {
         CredentialFieldLint.firstOffendingBodyField(fields.keys)?.let {
             return WebResponse.error(
                 400, "bad_request",
-                "申请不接受凭据字段：口令与用户名在**执行时**才提交" +
+                "申请不接受凭据字段：口令与用户名在执行时才提交" +
                     "（审批人看不到口令，见待批列表里的 approverNote）",
             )
         }

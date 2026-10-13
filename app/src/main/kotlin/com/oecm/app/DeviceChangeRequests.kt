@@ -91,7 +91,7 @@ internal class DeviceChangeRequests(
         /** ★ 审批人**看不到**口令的那句说明（待批列表与审计都用它，不许各写一份）。 */
         const val APPROVER_NOTE_CREDENTIAL: String =
             "审批人看不到口令：你批准的是「让 Agent 为该设备换凭据」，不是批准某个具体口令。" +
-                "口令在**执行时**才由申请人提交，且经挑战（confirm）确认换的是这台设备。"
+                "口令在执行时才由申请人提交，且经挑战（confirm）确认换的是这台设备。"
 
         /** 挑战字段名（P8）：值必须是设备 id 本身。 */
         const val FIELD_CONFIRM: String = "confirm"
