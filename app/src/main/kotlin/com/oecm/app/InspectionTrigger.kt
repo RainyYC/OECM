@@ -113,7 +113,11 @@ internal class InspectionTrigger(
      */
     private val pipeline: (String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome =
         { id, out, err ->
-            InspectionRunner.inspect(config, runtimeProvider(), id, false, env, out, err, clock)
+            InspectionRunner.inspect(
+                config, runtimeProvider(), id, false, env, out, err, clock,
+                // ★ 运行期目录：否则「刚加的设备」在这条真执行路径上看不见
+                catalog = runtimeProvider().deviceCatalog,
+            )
         },
 ) {
 
@@ -268,6 +272,9 @@ internal class InspectionTrigger(
             "reasonLength" to reasonLength.toString(),
         )
     }
+
+    /** 当前设备目录（路由做预检时用同一个视图，避免「预检看得见、执行看不见」）。 */
+    fun catalog(): DeviceCatalog = runtimeProvider().deviceCatalog
 
     /** 最近一次触发的状态（没触发过 ⇒ null）。 */
     fun status(deviceId: String): TriggerStatus? = statuses[deviceId]

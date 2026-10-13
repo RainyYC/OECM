@@ -682,6 +682,10 @@ class InspectionTriggerTest {
                 "POST /api/devices",
                 "DELETE /api/devices",
                 "POST /api/devices/credentials",
+                // t74 切片③：信任流三条（probe / confirm / revoke）
+                "POST /api/devices/trust/probe",
+                "POST /api/devices/trust/confirm",
+                "DELETE /api/devices/trust",
             )
             val expectedToday = frozenWriteRoutes
 

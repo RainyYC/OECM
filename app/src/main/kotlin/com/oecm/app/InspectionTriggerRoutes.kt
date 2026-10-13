@@ -122,11 +122,24 @@ object InspectionTriggerRoutes {
         //    审批路由的 `/requests` **共用同一个函数**（[InspectionPreflight]）——
         //    两条路由各写一份"档案 → 白名单 → 凭据"必然分叉，而分叉的症状是
         //    "某条入口的 404 与另一条不一样"（最难发现的一类不一致）。
-        when (val pre = InspectionPreflight.check(config, device, env)) {
+        when (val pre = InspectionPreflight.check(config, device, env, trigger.catalog())) {
             is PreflightResult.Ok -> Unit
             is PreflightResult.UnknownDevice -> {
                 trigger.auditRefusal(device, caller, pre.reason, reasonLength)
                 return unknownDevice()
+            }
+            is PreflightResult.NotTrusted -> {
+                // ★ P7：在表里但锚未确认 ⇒ 409（不是 404 —— 持有人看得到它，404 只会让人以为"没保存"）
+                trigger.auditRefusal(device, caller, "trust_not_confirmed", reasonLength)
+                return WebResponse(
+                    409,
+                    InspectionTriggerRoutes.jsonBody(
+                        "trust_not_confirmed",
+                        "该设备的信任锚还没确认：先探测指纹并与设备控制台核对，再确认信任（PENDING_TRUST）。",
+                        "device" to device,
+                        "required" to "trust.confirm",
+                    ),
+                )
             }
         }
 

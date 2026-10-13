@@ -34,19 +34,39 @@ internal sealed interface PreflightResult {
      *               或固定短语，**不是**自由文本（契约 §4.3：审计里不出现客户端可控的字符串）。
      */
     data class UnknownDevice(val reason: String) : PreflightResult
+
+    /**
+     * 设备**在表里**、但**信任锚还没确认**（`PENDING_TRUST`）⇒ 触发/执行要回 **409**（P7），
+     * 而不是 404：
+     *  · 404 的用途是"不泄露存在性"，而 `device.read` 的持有者本来就在设备列表里看得到它；
+     *  · 此时回 404 会让运维以为"设备没保存"，而正确动作是**去确认指纹**。
+     */
+    data class NotTrusted(val deviceId: String) : PreflightResult
 }
 
 internal object InspectionPreflight {
 
-    fun check(config: AppConfig, deviceId: String, env: Map<String, String>): PreflightResult {
-        if (config.devices.none { it.id == deviceId }) {
+    fun check(
+        config: AppConfig,
+        deviceId: String,
+        env: Map<String, String>,
+        /** ★ 运行期目录（含动态设备）。null ⇒ 只按配置里的设备（旧调用点/测试的默认）。 */
+        catalog: DeviceCatalog? = null,
+    ): PreflightResult {
+        val profiles = catalog?.profiles() ?: config.devices
+        if (profiles.none { it.id == deviceId }) {
             // 不区分"不存在"与"没纳管"（契约 §5.4）：拒绝原因只进审计。
             return PreflightResult.UnknownDevice("unknown_device:设备不在档案里")
         }
-        return when (val decision = DeviceRegistry.of(config.devices)
+        return when (val decision = DeviceRegistry.of(profiles)
             .decide(deviceId) { env[it] }) {
             is ConnectDecision.Refused ->
-                PreflightResult.UnknownDevice("unknown_device:${decision.reason}")
+                // ★ P7：缺信任锚是"还没确认"，不是"不可达/不存在" ⇒ 交给上层回 409。
+                if (decision.reason == com.oecm.host.device.RefusalReason.HOST_KEY_UNCONFIGURED) {
+                    PreflightResult.NotTrusted(deviceId)
+                } else {
+                    PreflightResult.UnknownDevice("unknown_device:${decision.reason}")
+                }
             is ConnectDecision.Allowed -> PreflightResult.Ok
         }
     }

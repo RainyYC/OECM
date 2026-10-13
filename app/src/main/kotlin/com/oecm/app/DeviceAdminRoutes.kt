@@ -56,6 +56,15 @@ object DeviceAdminRoutes {
     /** `POST` 写/覆盖凭据。 */
     const val PATH_CREDENTIALS: String = "/api/devices/credentials"
 
+    /** `POST` 探指纹（**只握手，不认证、不改纳管状态**）。 */
+    const val PATH_TRUST_PROBE: String = "/api/devices/trust/probe"
+
+    /** `POST` 确认信任锚（**必须回传界面看到的那个指纹**）。 */
+    const val PATH_TRUST_CONFIRM: String = "/api/devices/trust/confirm"
+
+    /** `DELETE` 撤销信任（回到 PENDING_TRUST）。 */
+    const val PATH_TRUST: String = "/api/devices/trust"
+
     /** 查询参数：删除时指定设备（`{id}` 形态做不到，见 t65 §11.6）。 */
     const val QUERY_ID: String = "id"
 
@@ -65,6 +74,9 @@ object DeviceAdminRoutes {
         "POST" to PATH_DEVICES,
         "DELETE" to PATH_DEVICES,
         "POST" to PATH_CREDENTIALS,
+        "POST" to PATH_TRUST_PROBE,
+        "POST" to PATH_TRUST_CONFIRM,
+        "DELETE" to PATH_TRUST,
     )
 
     internal fun register(
@@ -74,11 +86,16 @@ object DeviceAdminRoutes {
         credentials: CredentialFile,
         runtimeProvider: () -> AppRuntime,
         clock: Clock,
+        catalog: () -> DeviceCatalog,
+        trust: DeviceTrust = DeviceTrust(clock),
     ): WebServer {
-        server.register("GET", PATH_DEVICES) { r -> list(r, config, store, credentials) }
+        server.register("GET", PATH_DEVICES) { r -> list(r, config, catalog(), credentials) }
         server.register("POST", PATH_DEVICES) { r -> add(r, config, store, runtimeProvider, clock) }
         server.register("DELETE", PATH_DEVICES) { r -> delete(r, config, store, credentials, runtimeProvider, clock) }
         server.register("POST", PATH_CREDENTIALS) { r -> putCredential(r, config, store, credentials, runtimeProvider, clock) }
+        server.register("POST", PATH_TRUST_PROBE) { r -> probe(r, config, store, trust, runtimeProvider, clock) }
+        server.register("POST", PATH_TRUST_CONFIRM) { r -> confirm(r, config, store, trust, runtimeProvider, clock) }
+        server.register("DELETE", PATH_TRUST) { r -> revoke(r, config, store, trust, runtimeProvider, clock) }
         return server
     }
 
@@ -89,12 +106,13 @@ object DeviceAdminRoutes {
     private fun list(
         request: WebRequest,
         config: AppConfig,
-        store: DeviceStore,
+        catalog: DeviceCatalog,
         credentials: CredentialFile,
     ): WebResponse {
         capability(request.caller, ApiCapability.DEVICE_READ)?.let { return it }
-        val items = config.devices.sortedBy { it.id }.map { p ->
-            val dynamic = store.get(p.id)
+        // ★ 用**运行期目录**（配置 + 动态表）：只看 config.devices 会让刚加的设备不出现在列表里。
+        val items = catalog.profiles().sortedBy { it.id }.map { p ->
+            val dynamic = catalog.dynamicOf(p.id)
             InspectionTriggerRoutes.jsonObject(
                 "id" to p.id,
                 "source" to if (p.id in config.configDeviceIds) "config" else "dynamic",
@@ -327,6 +345,182 @@ object DeviceAdminRoutes {
             badField(e.message ?: "字段非法")
         }
     }
+
+    // ========================================================================
+    // 信任流：probe / confirm / revoke（切片③）
+    // ========================================================================
+
+    private fun probe(
+        request: WebRequest,
+        config: AppConfig,
+        store: DeviceStore,
+        trust: DeviceTrust,
+        runtimeProvider: () -> AppRuntime,
+        clock: Clock,
+    ): WebResponse {
+        capability(request.caller, ApiCapability.DEVICE_MANAGE)?.let { return it }
+        val fields = parseBody(request) ?: return badBody()
+        val id = fields["id"]?.trim().orEmpty()
+        if (id.isEmpty()) return badField("缺少 id")
+        if (id in config.configDeviceIds) {
+            audit(runtimeProvider(), clock, request.caller, "device.trust.probe", "failed:device_from_config", "device" to id)
+            return conflict("device_from_config", "该设备由 oecm.properties 声明，其信任锚也在配置里")
+        }
+        return when (val outcome = trust.probe(store, id)) {
+            is ProbeOutcome.NotFound -> {
+                audit(runtimeProvider(), clock, request.caller, "device.trust.probe", "failed:no_device", "device" to id)
+                noDevice()
+            }
+            is ProbeOutcome.FromConfig -> conflict("device_from_config", "配置设备的信任锚在配置文件里")
+            is ProbeOutcome.Unreachable -> {
+                // ⚠️ **设备侧的问题**（连不上/KEX 失败）⇒ 502，不是 500（不是我们的 bug），且留痕。
+                audit(
+                    runtimeProvider(), clock, request.caller, "device.trust.probe", "failed:unreachable",
+                    "device" to id, "reason" to outcome.reason,
+                )
+                // ⚠️ 客户端只给一句人话：异常链里有库名/类名（不该抛给对端）。
+                //    完整原因进审计（运维查得到）。
+                WebResponse(
+                    502,
+                    InspectionTriggerRoutes.jsonBody(
+                        "probe_failed",
+                        "取指纹失败：对端连不上或握手失败（细节见服务端日志与审计）",
+                        "device" to id,
+                    ),
+                )
+            }
+            is ProbeOutcome.Ok -> {
+                val p = outcome.presentation
+                // ★ `trusted=false` **不是失败** —— 它正是"给人判断"的输入（P2 的裁决）。
+                audit(
+                    runtimeProvider(), clock, request.caller, "device.trust.probe",
+                    if (p.trusted) "ok" else "ok:untrusted",
+                    "device" to id,
+                    // ★ 指纹是**公钥散列**（不是秘密）⇒ 可以进审计；不符时下面还要记两个。
+                    "fingerprint" to p.fingerprint,
+                    "trusted" to p.trusted.toString(),
+                    "reason" to (p.reason ?: ""),
+                )
+                WebResponse(
+                    200,
+                    body = InspectionTriggerRoutes.jsonObject(
+                        "id" to id,
+                        "algorithm" to "SHA256",
+                        "fingerprint" to p.fingerprint,
+                        "short" to shortOf(p.fingerprint),
+                        // ★ 把"策略接受了吗"如实交出去：false 是给人核对用的，不是错误。
+                        "trusted" to p.trusted.toString(),
+                        "reason" to (p.reason ?: ""),
+                        "knownHostsLine" to (p.knownHostsLine ?: ""),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun confirm(
+        request: WebRequest,
+        config: AppConfig,
+        store: DeviceStore,
+        trust: DeviceTrust,
+        runtimeProvider: () -> AppRuntime,
+        clock: Clock,
+    ): WebResponse {
+        capability(request.caller, ApiCapability.DEVICE_MANAGE)?.let { return it }
+        val fields = parseBody(request) ?: return badBody()
+        val id = fields["id"]?.trim().orEmpty()
+        val fingerprint = fields["fingerprint"]?.trim().orEmpty()
+        // ★ 手填指纹（P11）是**显式**声明：它能用，但审计里会标 source=manual（比 probe 弱）。
+        val manual = fields["manual"]?.trim()?.lowercase() == "true"
+        if (id.isEmpty() || fingerprint.isEmpty()) return badField("缺少 id 或 fingerprint")
+        if (id in config.configDeviceIds) {
+            audit(runtimeProvider(), clock, request.caller, "device.trust.confirm", "failed:device_from_config", "device" to id)
+            return conflict("device_from_config", "该设备由 oecm.properties 声明，改锚请改配置")
+        }
+        return when (val outcome = trust.confirm(store, id, fingerprint, manual)) {
+            is ConfirmOutcome.NotFound -> {
+                audit(runtimeProvider(), clock, request.caller, "device.trust.confirm", "failed:no_device", "device" to id)
+                noDevice()
+            }
+            is ConfirmOutcome.FromConfig -> conflict("device_from_config", "配置设备的信任锚在配置文件里")
+            is ConfirmOutcome.FingerprintMismatch -> {
+                audit(
+                    runtimeProvider(), clock, request.caller, "device.trust.confirm", "failed:fingerprint_mismatch",
+                    "device" to id, "seen" to outcome.probed, "echoed" to outcome.echoed,
+                )
+                conflict(
+                    "fingerprint_mismatch",
+                    "回传的指纹与刚探到的那个不一致（先 probe 再确认，回传界面展示的那一个）",
+                    "seen" to outcome.probed, "echoed" to outcome.echoed,
+                )
+            }
+            is ConfirmOutcome.HostKeyMismatch -> {
+                // ★★ 与已确认的锚不同 ⇒ **不写**，且文案照抄 NetconfHostKeyException 的口径。
+                audit(
+                    runtimeProvider(), clock, request.caller, "device.trust.confirm", "failed:host_key_mismatch",
+                    // ★ 不符时**两个都记**（排查中间人的第一手材料）
+                    "device" to id, "seen" to outcome.echoed, "anchored" to outcome.anchored,
+                )
+                conflict(
+                    "host_key_mismatch",
+                    "对端指纹与已确认的锚不符。" +
+                        "处置：①先按已知的专线/跳板排除中间人 ②在设备控制台核对指纹 " +
+                        "③若确属正当变更（换板卡/重装系统）：撤销信任→重新探指纹→重新确认。" +
+                        "⚠️ 指纹不符时不要把它写进信任库",
+                    "seen" to outcome.echoed, "anchored" to outcome.anchored,
+                )
+            }
+            is ConfirmOutcome.Ok -> {
+                audit(
+                    runtimeProvider(), clock, request.caller, "device.trust.confirm", "ok",
+                    "device" to id, "fingerprint" to outcome.fingerprint, "source" to outcome.source,
+                )
+                WebResponse(
+                    200,
+                    body = InspectionTriggerRoutes.jsonObject(
+                        "id" to id,
+                        "trust" to "CONFIRMED",
+                        "fingerprint" to outcome.fingerprint,
+                        "source" to outcome.source,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun revoke(
+        request: WebRequest,
+        config: AppConfig,
+        store: DeviceStore,
+        trust: DeviceTrust,
+        runtimeProvider: () -> AppRuntime,
+        clock: Clock,
+    ): WebResponse {
+        capability(request.caller, ApiCapability.DEVICE_MANAGE)?.let { return it }
+        val id = request.query[QUERY_ID]?.trim().orEmpty()
+        if (id.isEmpty()) return badField("缺少查询参数 $QUERY_ID")
+        if (id in config.configDeviceIds) {
+            audit(runtimeProvider(), clock, request.caller, "device.trust.revoke", "failed:device_from_config", "device" to id)
+            return conflict("device_from_config", "该设备由 oecm.properties 声明，撤锚请改配置")
+        }
+        if (store.get(id) == null) {
+            audit(runtimeProvider(), clock, request.caller, "device.trust.revoke", "failed:no_device", "device" to id)
+            return noDevice()
+        }
+        val previous = trust.revoke(store, id)
+        audit(
+            runtimeProvider(), clock, request.caller, "device.trust.revoke", "ok",
+            "device" to id, "previous_fingerprint" to (previous ?: "(无)"),
+        )
+        return WebResponse(
+            200,
+            body = InspectionTriggerRoutes.jsonObject("id" to id, "trust" to "PENDING_TRUST"),
+        )
+    }
+
+    /** 便于口头核对的短指纹（与 `ssh-keygen -lf` 同一串的前 16 个字符 + 省略号）。 */
+    private fun shortOf(fingerprint: String): String =
+        if (fingerprint.length <= 24) fingerprint else fingerprint.take(24) + "…"
 
     // ========================================================================
     // 共用

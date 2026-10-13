@@ -113,11 +113,26 @@ object InspectionApprovalRoutes {
         }
 
         // 设备预检（404）：与触发路由**共用同一个函数**（见 InspectionPreflight 的文件头）。
-        when (val pre = InspectionPreflight.check(config, device, env)) {
+        when (val pre = InspectionPreflight.check(config, device, env, approval.catalog())) {
             is PreflightResult.Ok -> Unit
             is PreflightResult.UnknownDevice -> {
                 approval.auditRefusal(caller, device, pre.reason, reason?.length ?: 0)
                 return unknownDevice()
+            }
+            is PreflightResult.NotTrusted -> {
+                // ★ P7 的一致性：**申请阶段也拒**（同一个 409）。
+                //   否则会出现"申请成功 → 人批准 → 执行时才 409"—— 浪费一次人工审批，
+                //   而申请人在最早的时刻就该知道"这台还没确认信任"。
+                approval.auditRefusal(caller, device, "trust_not_confirmed", reason?.length ?: 0)
+                return WebResponse(
+                    409,
+                    InspectionTriggerRoutes.jsonBody(
+                        "trust_not_confirmed",
+                        "该设备的信任锚还没确认（PENDING_TRUST）：先探测指纹并确认，再申请/触发巡检。",
+                        "device" to device,
+                        "required" to "trust.confirm",
+                    ),
+                )
             }
         }
 

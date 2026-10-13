@@ -87,6 +87,8 @@ data class AssemblyOverrides(
  */
 class AppRuntime internal constructor(
     val config: AppConfig,
+    /** ★ 当前在册设备（配置 + 动态表）——触发/执行/审批都从它取（见 DeviceCatalog 的文件头）。 */
+    internal val deviceCatalog: DeviceCatalog,
     val audit: AuditLog,
     val coreAudit: CoreAuditSink,
     val scheduler: JobScheduler,
@@ -270,13 +272,30 @@ class AppRuntime internal constructor(
             //    AppRuntime（它要用 loader/registry/审计…）。两者构成循环，故用一个
             //    **延迟取用**的持有者：装配期注册路由，运行期才真正取 runtime。
             val runtimeRef = java.util.concurrent.atomic.AtomicReference<AppRuntime?>(null)
+            // ★ 设备目录：装配期在下面建好（与路由共用同一个 DeviceStore），运行期由 AppRuntime 持有。
+            var deviceCatalog: DeviceCatalog? = null
 
             // ---- 只读 HTTP 面（默认关闭）----
             // ⚠️ 放在 app.start 审计**之前**：端口实际是多少要能进那条审计（§9.1），
             //    否则"HTTP 面到底起在哪个端口"只能靠 stdout 猜。
             val reportHub = ReportHub(clock)
             val webApi: com.oecm.host.web.WebServer? = try {
-                startWebApi(config, audit, reportHub, clock, overrides.env) { runtimeRef.get() ?: error("Web 触发路由被调用时 AppRuntime 仍未装配完成") }
+                // ★ 设备表/凭据库/信任流**各一个实例**：目录与路由必须共用同一份，
+                //   否则会出现「加了设备但目录看不见」（本笔的信任流用例正是这么撞上的）。
+                val deviceStore = com.oecm.host.device.DeviceStore.open(config.devicesDir)
+                val credentialFile = com.oecm.host.security.CredentialFile.open(config.credentialsFile)
+                val deviceTrust = DeviceTrust(clock)
+                deviceCatalog = DeviceCatalog(
+                    configProfiles = config.devices.filter { it.id in config.configDeviceIds },
+                    store = deviceStore,
+                    fromConfig = config.configDeviceIds,
+                )
+                startWebApi(
+                    config, audit, reportHub, clock, overrides.env,
+                    deviceStore = deviceStore,
+                    credentialFile = credentialFile,
+                    deviceTrust = deviceTrust,
+                ) { runtimeRef.get() ?: error("Web 触发路由被调用时 AppRuntime 仍未装配完成") }
             } catch (e: Throwable) {
                 // ⚠️ 装配后半段失败 ⇒ 把已经起来的**重资源**收回去，然后把失败抛出去。
                 //    不降级（例如"换个端口"）：那会让运维按配置去连一个没人监听的端口。
@@ -308,8 +327,10 @@ class AppRuntime internal constructor(
             //    AppRuntime（它要用 loader/registry/审计…）。两者构成循环，故用一个
             //    **延迟取用**的持有者：装配期注册路由，运行期才真正取 runtime。
             //    取不到 = 装配失败（不可能发生：注册与赋值之间没有可被外部调用的窗口）。
+
             val runtime = AppRuntime(
                 config = config,
+                deviceCatalog = deviceCatalog ?: error("设备目录未初始化"),
                 audit = audit,
                 coreAudit = coreAudit,
                 scheduler = scheduler,
@@ -342,6 +363,10 @@ class AppRuntime internal constructor(
             reportHub: ReportHub,
             clock: Clock,
             env: Map<String, String>,
+            /** 设备表 / 凭据库 / 信任流：与目录**同一实例**（由调用方建好传进来）。 */
+            deviceStore: com.oecm.host.device.DeviceStore,
+            credentialFile: com.oecm.host.security.CredentialFile,
+            deviceTrust: DeviceTrust,
             runtimeProvider: () -> AppRuntime,
         ): com.oecm.host.web.WebServer? {
             // ⚠️ companion 里没有实例的 log，故这里取同一名字的 logger（装配期的日志归 app.assemble）。
@@ -375,10 +400,12 @@ class AppRuntime internal constructor(
             DeviceAdminRoutes.register(
                 server = server,
                 config = config,
-                store = com.oecm.host.device.DeviceStore.open(config.devicesDir),
-                credentials = com.oecm.host.security.CredentialFile.open(config.credentialsFile),
+                store = deviceStore,
+                credentials = credentialFile,
                 runtimeProvider = runtimeProvider,
                 clock = clock,
+                catalog = { runtimeProvider().deviceCatalog },
+                trust = deviceTrust,
             )
             // 审批链的路由（契约 §5.1 剩下的几条）：申请 / 列待批 / 单条 / 批准 / 拒绝 / 执行。
             InspectionApprovalRoutes.register(
