@@ -341,6 +341,72 @@ class InspectionProgressTest {
     }
 
     // ========================================================================
+    // 二之二、路由（纯读、立刻返回）
+    // ========================================================================
+
+    @Test
+    @Timeout(120)
+    @DisplayName("★ 路由：没在跑 ⇒ 404 no_progress（**不是**停在 0% 的假进度条）；有进度 ⇒ 200 + 逐字形状")
+    fun `progress route is pure read and explicit about nothing running`(@TempDir dir: Path) {
+        val runtime = assemble(dir)
+        val port = runtime.webApi!!.port
+        val human = tokenOf(runtime.config.web.authFile, "human")
+        try {
+            // ① 没触发过 ⇒ 404 no_progress
+            val none = get(port, "${InspectionProgressRoutes.PATH_INSPECTION_PROGRESS}?device=managed", human)
+            assertEquals(404, none.statusCode(), "没在跑必须明确说「没有在跑」：${none.body()}")
+            assertTrue(none.body().contains("no_progress"), none.body())
+            assertTrue(none.body().contains("0%"), "错误信息要写明「这不是 0% 进度」：${none.body()}")
+
+            // ② 缺少 device ⇒ 400
+            val noDevice = get(port, InspectionProgressRoutes.PATH_INSPECTION_PROGRESS, human)
+            assertEquals(400, noDevice.statusCode(), noDevice.body())
+            assertTrue(noDevice.body().contains("bad_request"), noDevice.body())
+
+            // ③ 有进度 ⇒ 200 + 逐字形状（这里直接写库，避免再跑一遍真设备）
+            val trigger = InspectionTrigger(runtime.config, { runtime }, emptyMap())
+            trigger.progress.begin("managed", java.time.Instant.parse("2026-10-12T10:00:00Z"))
+            trigger.progress.step("managed", SnapshotStep.COMPONENTS, StepPhase.STARTED, java.time.Instant.now())
+            trigger.progress.step("managed", SnapshotStep.COMPONENTS, StepPhase.FINISHED, java.time.Instant.now())
+            // ⚠️ 路由只能在 `start()` **之前**注册 ⇒ 这里另起一个服务端来验形状
+            //    （runtime 那个面已经启动，不能再往上挂路由 —— 那正是 register 的 fail-closed 纪律）
+            val server = com.oecm.host.web.HttpApiServer(
+                requestedPort = 0,
+                verifier = com.oecm.host.web.ApiTokenFile.loadOrCreate(runtime.config.web.authFile).verifier(),
+                audit = com.oecm.host.web.ApiAccessAudit(runtime.audit, Clock.systemUTC()),
+            )
+            InspectionProgressRoutes.register(server, trigger)
+            val port2 = server.start()
+            try {
+                val res = get(port2, "${InspectionProgressRoutes.PATH_INSPECTION_PROGRESS}?device=managed", human)
+                assertEquals(200, res.statusCode(), res.body())
+                assertTrue(res.body().contains("\"state\":\"RUNNING\""), res.body())
+                assertTrue(res.body().contains("\"doneSteps\":1"), res.body())
+                assertTrue(res.body().contains("\"totalSteps\":4"), res.body())
+                assertTrue(res.body().contains("\"startedAt\":\""), res.body())
+                assertTrue(res.body().contains("\"finishedAt\":null"), res.body())
+                assertTrue(res.body().contains("\"failedStep\":null"), res.body())
+            } finally {
+                server.close()
+            }
+        } finally {
+            runtime.close()
+        }
+    }
+
+    private fun tokenOf(authFile: Path, source: String): String =
+        java.nio.file.Files.readAllLines(authFile)
+            .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith(source) }
+            .trim().split(Regex("\\s+"))[0]
+
+    private fun get(port: Int, path: String, token: String): java.net.http.HttpResponse<String> =
+        java.net.http.HttpClient.newHttpClient().send(
+            java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:$port$path"))
+                .header("Authorization", "Bearer $token").GET().build(),
+            java.net.http.HttpResponse.BodyHandlers.ofString(),
+        )
+
+    // ========================================================================
     // 三、单调性（存储保证，不是调用方自觉）
     // ========================================================================
 

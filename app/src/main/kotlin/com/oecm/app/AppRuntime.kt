@@ -393,6 +393,9 @@ class AppRuntime internal constructor(
                 config = config,
                 env = env,
             )
+            // 进度面（t81）：**纯读**、立刻返回 —— 轮询间隔由前端定，后端不 sleep、不 hold 连接。
+            // 读进度用 `inspection.read`（"能看"与"能发起"是两件事）。
+            InspectionProgressRoutes.register(server, trigger)
             // 设备与凭据的管理端点（t74 切片①/②的第一条竖线）：
             // 列设备 / 加设备 / 删设备（连带删凭据）/ 写凭据。
             // ⚠️ 用**同一个** DeviceStore/CredentialFile 实例：内存视图与文件必须是一份
