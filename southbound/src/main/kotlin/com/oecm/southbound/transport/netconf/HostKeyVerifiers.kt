@@ -59,6 +59,16 @@ internal class HostKeyVerifier(
     private val delegate = PolicyServerKeyVerifier(policy, host, port, warn) { r -> recordRejection(r) }
     private val rejectionRef = AtomicReference<HostKeyRejection?>(null)
 
+    /**
+     * 对端**实际出示**的指纹（第一次为准）。
+     *
+     * ⚠️ 与 [rejection] 的区别：拒绝现场只在"拒了"的时候有，而**取指纹**入口要的是
+     *    "对端出示了什么"——**哪怕策略接受了它**（甚至哪怕它没被接受）。
+     *    没有这一个字段，"只做 KEX 不认证"那条路就只能靠解析异常反推指纹，
+     *    而那正是把"取指纹"绑死在"必须失败"上的写法。
+     */
+    private val presentedRef = AtomicReference<String?>(null)
+
     val policy: HostKeyPolicy = policy
 
     /** 本次连接是否因主机密钥被拒绝；null = 没被拒绝过。 */
@@ -68,11 +78,20 @@ internal class HostKeyVerifier(
         rejectionRef.compareAndSet(null, r) // 保留第一次（那次才是根因）
     }
 
+    /** 对端出示的指纹；null = 还没走到密钥交换。 */
+    fun presentedFingerprint(): String? = presentedRef.get()
+
     override fun verifyServerKey(
         sshClientSession: ClientSession?,
         remoteAddress: SocketAddress?,
         serverKey: PublicKey?,
-    ): Boolean = delegate.verifyServerKey(sshClientSession, remoteAddress, serverKey)
+    ): Boolean {
+        if (serverKey != null) {
+            // 先记再判：无论策略接受还是拒绝，这里都留下了"对端出示了什么"。
+            presentedRef.compareAndSet(null, HostKeyFingerprint.of(serverKey))
+        }
+        return delegate.verifyServerKey(sshClientSession, remoteAddress, serverKey)
+    }
 }
 
 internal object HostKeyVerifiers {
