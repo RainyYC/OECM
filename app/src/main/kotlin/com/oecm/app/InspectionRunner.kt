@@ -70,6 +70,8 @@ internal object InspectionRunner {
          */
         transportFactory: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
             { profile, credential, policy -> CheckRunCommand.buildTransport(profile, credential, policy) },
+        /** ★ 运行期目录（含动态设备）；null ⇒ 只按配置里的设备。 */
+        catalog: DeviceCatalog? = null,
     ): InspectionOutcome {
         // ---- ① 档案 ----
         val registered = config.devices.firstOrNull { it.id == deviceId }
@@ -84,7 +86,8 @@ internal object InspectionRunner {
         }
 
         // ---- ② 准入判定（§9.7 三维 + 信任锚 + 凭据）----
-        val registry = DeviceRegistry.of(config.devices)
+        // ★ 运行期目录（含动态设备）：null ⇒ 只按配置里的设备
+        val registry = DeviceRegistry.of(catalog?.profiles() ?: config.devices)
         var decision = registry.decide(deviceId) { env[it] }
         if (decision is ConnectDecision.Refused) {
             err("设备 '$deviceId' 被拒接入（${decision.reason}）：${decision.detail}")

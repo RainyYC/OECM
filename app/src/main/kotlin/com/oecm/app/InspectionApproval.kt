@@ -191,6 +191,16 @@ internal class InspectionApproval(
             return ExecuteOutcome.Failed("not_requester")
         }
 
+        // ---- ⓪ 信任锚未确认 ⇒ 409（P7），且**在 claim 之前**判 ----
+        // ⚠️ 与"设备忙"同一个道理：票不该烧在"这台压根还没确认信任"上（那是申请人可控的前置条件）。
+        if (runtimeProvider().deviceCatalog.find(request.deviceId)?.hostKey == null) {
+            audit(by, "inspection.execute", "failed:trust_not_confirmed", "request_id" to id, "device" to request.deviceId)
+            return ExecuteOutcome.Failed(
+                "trust_not_confirmed",
+                mapOf("device" to request.deviceId, "required" to "trust.confirm"),
+            )
+        }
+
         // ---- ① 先问设备能不能打（避免把票烧在"设备正忙"上，见文件头）----
         when (val pre = trigger.precheck(request.deviceId)) {
             is TriggerResult.Busy -> {
@@ -327,6 +337,9 @@ internal class InspectionApproval(
      *    因为"能不能看"与"这条是什么"是两件事，混在一起会让后续加规则时忘掉一条分支。
      */
     fun find(id: String): InspectionRequest? = store.get(id)
+
+    /** 当前设备目录（路由做预检时用同一个视图）。 */
+    fun catalog(): DeviceCatalog = runtimeProvider().deviceCatalog
 
     /** 供路由层做能力判定（**不**碰 `ApiCapability` 的既有语义：只读它）。 */
     companion object {
