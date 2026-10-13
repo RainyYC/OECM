@@ -60,6 +60,31 @@ internal class HostKeyVerifier(
     private val rejectionRef = AtomicReference<HostKeyRejection?>(null)
 
     /**
+     * ★★ 「**拒绝发生了**」这个事实的门闩（t77）。
+     *
+     * ⚠️⚠️ 为什么要它：MINA 在主机密钥被拒时**不会**把会话推进到 `WAIT_AUTH`
+     *    （KEX 就中止了）⇒ 等着 `WAIT_AUTH` 的那段等待会**一直等到自己的超时**。
+     *    实测（t77 诊断）：拒绝路径 `waitFor(WAIT_AUTH, 30s)` = **恰好 30000ms**，
+     *    而"被拒"这件事在 **~1ms** 就已经记在这里了 —— 也就是说那 30 秒是**白等**，
+     *    不是在等任何会变的东西。9 条用例因此各白等 30/10 秒（southbound 一个模块
+     *    占了全仓测试时间 77%）。
+     *    ⇒ 把它做成**可被叫醒的构造**：等待方不再猜状态机，而是等这个门闩。
+     */
+    private val decisionLatch = java.util.concurrent.CountDownLatch(1)
+
+    /**
+     * 等"**校验已作出判断**"（接受或拒绝都算）—— 构造式唤醒的入口。
+     *
+     * ⚠️ 为什么等这个、而不是等 MINA 的 `WAIT_AUTH`：主机密钥被拒时 MINA **不会**把会话
+     *    推进到 `WAIT_AUTH`（KEX 就中止了）⇒ 等它的那段会一直等到超时。而"校验回调跑过了"
+     *    才是调用方真正需要的事实（指纹/拒绝现场都在回调里落定）。
+     *
+     * @return false = 超时（对端一直没出示密钥 ⇒ 环境问题，由调用方报"握手未完成"）
+     */
+    internal fun awaitDecision(timeoutMillis: Long): Boolean =
+        decisionLatch.await(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+    /**
      * 对端**实际出示**的指纹（第一次为准）。
      *
      * ⚠️ 与 [rejection] 的区别：拒绝现场只在"拒了"的时候有，而**取指纹**入口要的是
@@ -90,7 +115,14 @@ internal class HostKeyVerifier(
             // 先记再判：无论策略接受还是拒绝，这里都留下了"对端出示了什么"。
             presentedRef.compareAndSet(null, HostKeyFingerprint.of(serverKey))
         }
-        return delegate.verifyServerKey(sshClientSession, remoteAddress, serverKey)
+        val accepted = delegate.verifyServerKey(sshClientSession, remoteAddress, serverKey)
+        // ★★ 无论接受还是拒绝，都**叫醒等待方**（t77）：
+        //    这一行是"把等待换成构造"的落点 —— 等待方等的是"校验已判定"这个**事实**，
+        //    不是 MINA 的状态机（主机密钥被拒时它不迁移，于是等待方会白等满超时）。
+        //    ⚠️ 顺序：**先把现场记下来（上面 delegate 里已记），再叫醒** ——
+        //       被叫醒的人会立刻读 [rejection]/[presentedFingerprint]，反过来会读到 null。
+        decisionLatch.countDown()
+        return accepted
     }
 }
 
