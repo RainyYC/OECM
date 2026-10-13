@@ -828,3 +828,31 @@ t80 把"两个真相来源"那一族整个删了（权威：`AppConfig.kt` 的�
 ★ 面板真正"描述后端行为"的写法只有两类：**契约字段名**（`paramsDigest`/`approverNote`…，有单测钉住）
 与**能力名**（网钉住）；其余都是**转述后端原话**——转述不会 stale。
 （完整表见 `evidence/dom-assertions-t85.txt` §③；改文案后的复核脚本在 §⑤。）
+
+## §26 触发后进度必须重取：**进度有自己的 token**（t87）
+
+**故障**（浏览器实测）：点「重新巡检」⇒ 后端确实跑了（`job-7`，1.9 秒）、`action-note` 也显示「已受理」，
+但进度区仍停在**上一次**的 `SUCCESS`、`data-progress-ticks` 为 `null`（**根本没轮询**）。
+根因：进度重取挂在**报告**的 `nonce` 上（`React.useEffect(load, [load])`，`load` 只依赖 `deviceId`），
+而触发只 bump 报告相关的东西 ⇒ 进度那次 effect 不重跑 ⇒ 视图停在旧终态 ⇒ `shouldPoll` 为假 ⇒ 定时器从不启动。
+★ 坏的**只有"在本页触发"这一条**路 —— 而它恰恰是用户要的那件事。
+
+**修法**：进度**自己的**重取计数 `progressToken`（与报告 `nonce` 分开）：
+只有 `doTrigger` 的**成功**分支会 bump（失败不 bump ⇒ 不会看起来像在跑）；
+`ProgressBlock` 把 `props.refetchToken` 接进取数 effect 的依赖。
+★ **为什么分开**：报告与进度是两件事 —— `nonce` 变（刷新报告、批准之后）**不该**动进度；
+"本页触发成功"**必须**动进度。分开的计数器把接线写死，比"记得在每处也 bump 一下"可靠。
+
+★ **有界宽限** `PROGRESS_GRACE_TICKS = 10`：202 回来时那一轮的进度记录可能还没落到读侧（竞态）
+⇒ 触发成功后开宽限，**看到终态或满 10 次就关**（仍不会留一个永远转的定时器）。
+★ `shouldPoll` 的语义**没动**。
+
+★ **「刷新(只读)」在跑时不会掐断轮询**：它 bump 的是报告 `nonce`，进度的 effect 不重跑、定时器不动
+（这条结论钉在接线表里：`progressRefetchFor("report-refresh") === false`）。
+
+★ 措辞（只改这一处）：`这台设备的巡检进度（后端快照，纯读）` → `这台设备的巡检进度（每次现读后端，不缓存）`
+—— "快照"会让人以为它不会动；「每 1 秒刷新」是 t81 定死的口径，**保留**。
+
+★ 网：`test/progress-wire.test.mjs`（7 例）—— 接线表 (a) + 闸门输入 (b) + 两条**静态接线**
+（`doTrigger` 里必须真的有 `setProgressToken(`、`ProgressBlock` 必须把 `refetchToken` 放进 effect 依赖）
++ 措辞钉子。**本 bug 的形态就是"少了一次调用"，所以必须盯调用**（删掉那一步 ⇒ 用例红，变异实测见提交信息）。

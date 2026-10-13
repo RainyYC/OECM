@@ -1108,6 +1108,14 @@ window.__ModuleLoader__.load({
 		  const [reason, setReason] = React.useState("");
 		  /** 待批列表的刷新计数（触发/申请/批准之后都刷一次：那条申请可能就是刚产生的）。 */
 		  const [pendingNonce, setPendingNonce] = React.useState(0);
+		  /**
+		   * ★★ t87：**进度**自己的重取计数 —— 与报告的 `nonce` 分开。
+		   *
+		   * 报告与进度是两件事：`nonce` 变（刷新报告、批准之后）**不该**动进度；
+		   * 而"本页触发成功"**必须**让进度重取。用一个计数器把这条接线写死：
+		   * 只有 `doTrigger` 的成功分支会 bump 它。
+		   */
+		  const [progressToken, setProgressToken] = React.useState(0);
 
 		  const canTrigger = caps.capabilities.includes(CAP.TRIGGER);
 		  const canRequest = caps.capabilities.includes(CAP.REQUEST);
@@ -1152,6 +1160,11 @@ window.__ModuleLoader__.load({
 		      setAction(describeCall(r));
 		      setPendingNonce(function (n) { return n + 1; });
 		      if (r.ok) setNonce(function (n) { return n + 1; });
+		      // ★★ t87：触发**成功** ⇒ 同一次交互里让进度重取（失败则不动，免得看起来像在跑）。
+		      //    ⚠️ 这里**不能**靠 `nonce`：那是**报告**的计数，与进度不是一件事（t87 的成因）。
+		      if (progressRefetchFor(progressEventForTrigger(r.ok))) {
+		        setProgressToken(function (n) { return n + 1; });
+		      }
 		    });
 		  }, []);
 
@@ -1396,7 +1409,7 @@ window.__ModuleLoader__.load({
 		        style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "0 20px 20px" },
 		        children: jsxs("div", { children: [
 		          // ★ t83 进度区（**只在专属视图**：那是"这台设备在跑什么"）
-		          jsx(ProgressBlock, { key: "pg", deviceId: props.deviceId }),
+		          jsx(ProgressBlock, { key: "pg", deviceId: props.deviceId, refetchToken: progressToken }),
 		          // ★ t75 设备事实（身份/信任/凭据；全是后端字段原样）+ 删除入口
 		          jsxs("section", {
 		            key: "facts",
@@ -2301,6 +2314,43 @@ window.__ModuleLoader__.load({
 		function shouldPoll(state) {
 		  return PROGRESS_RUNNING.indexOf(textOf(state)) >= 0;
 		}
+
+		// ---------------------------------------------------------------------------
+		// ★★ 接线（t87）：**"点触发"必须让进度重取**，而那与"报告刷新"是两件事
+		//
+		// 【t87 的故障】「重新巡检」只 bump 了**报告**的 `nonce`，进度那次 effect 没重跑 ⇒
+		//   进度区停在**上一次**的 `SUCCESS` ⇒ `shouldPoll` 为假 ⇒ **定时器从不启动**。
+		//   而"进页面时正在跑"那条路是好的 ⇒ 坏的只有"**在本页触发**"这条 —— 恰恰是用户要的那件事。
+		//
+		// ★ 所以接线的判据是**事件**，不是某个计数器的名字：
+		//   · `mount` / `device`（挂载、换设备）⇒ 重取（t83 本来就有）
+		//   · `trigger-ok`（本页触发**成功**）⇒ 重取（★ 本笔新增的那条）
+		//   · `trigger-failed` ⇒ **不重取、不开轮询**（不能让"没打设备"看起来像"在跑"）
+		//   · `report-refresh`（点「刷新(只读)」）⇒ **不碰进度**（它改的是报告；
+		//     在跑的时候点刷新**不会**掐断轮询 —— 这是 t87 ③ 的结论，也在这张表里钉住）
+		// ---------------------------------------------------------------------------
+		/** 触发结果 → 进度区的"接线事件"。 */
+		function progressEventForTrigger(ok) {
+		  return ok === true ? "trigger-ok" : "trigger-failed";
+		}
+
+		/** 这个事件要不要让进度**立刻重取**（`nonce` 不在这个列表里，见上面的理由）。 */
+		function progressRefetchFor(event) {
+		  return event === "mount" || event === "device" || event === "trigger-ok";
+		}
+
+		/**
+		 * 轮询闸门：在跑就开；★ 另外给触发后的一个**有界宽限**——
+		 * 202 回来时那一轮的进度记录可能还没落到读侧（竞态），宽限让它继续问几次，
+		 * 直到看见终态或宽限用完（**不会留一个永远转的定时器**）。
+		 */
+		const PROGRESS_GRACE_TICKS = 10;
+
+		/** @returns true = 该开定时器 */
+		function progressShouldPoll(view, forcePoll) {
+		  if (shouldPoll(view === null || view === undefined ? "" : view.state)) return true;
+		  return forcePoll === true;
+		}
 		/** @oecm-progress:end */
 
 		/**
@@ -2316,6 +2366,9 @@ window.__ModuleLoader__.load({
 
 		  const [view, setView] = React.useState({ kind: "loading" });
 		  const [ticks, setTicks] = React.useState(0);
+		  /** ★ t87：触发成功后的有界宽限（见下面 `progressShouldPoll` 的说明）。 */
+		  const [forcePoll, setForcePoll] = React.useState(false);
+		  const [graceBase, setGraceBase] = React.useState(0);
 
 		  const load = React.useCallback(function () {
 		    callJson(ROUTES.PROGRESS + "?device=" + encodeURIComponent(String(props.deviceId)))
@@ -2323,18 +2376,38 @@ window.__ModuleLoader__.load({
 		      .catch(function (e) { setView({ kind: "error", code: "PLUGIN_ROUTE_UNAVAILABLE", message: String(e && e.message ? e.message : e) }); });
 		  }, [props.deviceId]);
 
-		  React.useEffect(function () { load(); }, [load]);
+		  // ★★ t87 的接线：`props.refetchToken` 由**触发成功**那条路 bump（不是报告的 nonce）
+		  //    ⇒ 同一次交互里进度就会被重取，而不是等"下一次别的什么变化"。
+		  React.useEffect(function () { load(); }, [load, props.refetchToken]);
 
-		  // ★ 轮询**只在"在跑"时开**：依赖里放了 `view.kind` ⇒ 状态一变终态，cleanup 会清掉定时器，
-		  //   下一次 effect 直接 early-return（不建新定时器）⇒ **不会留一个永远转的定时器**。
+		  /**
+		   * 触发成功后的**有界宽限**：`refetchToken` 一变就打开，看到终态或满
+		   * `PROGRESS_GRACE_TICKS` 次轮询就关（≈10 秒；不会永远转）。
+		   */
 		  React.useEffect(function () {
-		    if (view.kind !== "running") return undefined;
+		    if (props.refetchToken === undefined || props.refetchToken === 0) return;
+		    setForcePoll(true);
+		    setGraceBase(ticks);
+		  }, [props.refetchToken]);
+
+		  // ★ 轮询**只在"在跑"（或触发后的宽限里）时开**：依赖 `view.kind`/`forcePoll` ⇒
+		  //   状态一变终态，cleanup 会清掉定时器，下一次 effect 直接 early-return（不建新定时器）。
+		  React.useEffect(function () {
+		    if (!progressShouldPoll(view, forcePoll)) return undefined;
 		    const timer = setInterval(function () {
 		      setTicks(function (n) { return n + 1; });
 		      load();
 		    }, 1000);
 		    return function () { clearInterval(timer); };
-		  }, [view.kind, load]);
+		  }, [view.kind, view.state, forcePoll, load]);
+
+		  // ★ 宽限的收尾：看到终态、或已经问过足够多次 ⇒ 关掉（两条路都写在这里，别处不许关）
+		  React.useEffect(function () {
+		    if (forcePoll !== true) return;
+		    const terminal = ["success", "failed", "cancelled"].indexOf(view.kind) >= 0;
+		    const spent = ticks - graceBase >= PROGRESS_GRACE_TICKS;
+		    if (terminal || spent) setForcePoll(false);
+		  }, [forcePoll, view.kind, ticks, graceBase]);
 
 		  // ★ 只有"拿到一个数字"才可能有条：`null`/`undefined`/非数字一律没有条 ——
 		  //   这一条是结构性的（不是"记得别画"），也顺带保证 DOM 里永远不会出现 undefined。
@@ -2392,7 +2465,7 @@ window.__ModuleLoader__.load({
 		    "data-progress-ticks": String(ticks),
 		    style: { marginBottom: "12px", padding: "10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px", fontSize: "12px" },
 		    children: [
-		      jsx("div", { key: "h", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "这台设备的巡检进度（后端快照，纯读）" }),
+		      jsx("div", { key: "h", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "这台设备的巡检进度（每次现读后端，不缓存）" }),
 		      body,
 		    ],
 		  });
