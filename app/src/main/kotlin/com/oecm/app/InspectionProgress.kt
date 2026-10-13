@@ -71,6 +71,14 @@ internal data class InspectionProgress(
     val finishedAt: Instant?,
     val failedStep: SnapshotStep?,
     val message: String?,
+    /**
+     * 已完成的步集合（分子的**真来源**）。
+     *
+     * ⚠️ 用集合而不是"计数器 +1"：RPC 回调在重连/重试后可能**重复到达**，
+     *    计数器会被重复事件推着往前走（我第一版就是这么错的，被用例抓住：1 → 2）。
+     *    集合天然幂等 ⇒ 每个步最多算一次，"只增不减"是类型层面的性质，不是纪律。
+     */
+    val finishedSteps: Set<SnapshotStep> = emptySet(),
 ) {
     val terminal: Boolean get() = state != JobState.PENDING && state != JobState.RUNNING
 }
@@ -112,12 +120,20 @@ internal class InspectionProgressStore {
             byDevice[deviceId] = when (phase) {
                 StepPhase.STARTED -> cur.copy(currentStep = step)
                 StepPhase.FINISHED -> cur.copy(
-                    // ★ 单调：只增不减（见类头）
-                    doneSteps = maxOf(cur.doneSteps, cur.doneSteps + 1),
+                    // ★ 单调且幂等：同一 步完成两次也只算一次（见 [finishedSteps]）
+                    doneSteps = (cur.finishedSteps + step).size,
+                    finishedSteps = cur.finishedSteps + step,
                     currentStep = if (cur.currentStep == step) null else cur.currentStep,
                 )
                 StepPhase.FAILED -> cur.copy(
-                    // ★ 失败**不前进**：分子停在失败那一步之前，并记下是哪一步
+                    // ★ 失败**不前进**：这一步从"已完成"里撤回，并记下是哪一步。
+                    //   ⚠️ 为什么允许"撤回"而不是坚持只增：那一步的数据**不可用**
+                    //      （典型情形：RPC 成功返回、解析失败 ⇒ 包装层先报了 FINISHED）。
+                    //      报"1/4 已完成"而这一步明明失败了，正是假进度。
+                    //      而"进行中只增"这条判据仍然成立：失败是**终态纠正**，
+                    //      它发生在末尾一次，随后进度被 [finish] 冻结。
+                    doneSteps = (cur.finishedSteps - step).size,
+                    finishedSteps = cur.finishedSteps - step,
                     failedStep = step,
                     currentStep = step,
                     state = JobState.RUNNING,
@@ -136,9 +152,14 @@ internal class InspectionProgressStore {
     ) {
         synchronized(lock) {
             val cur = byDevice[deviceId] ?: return
+            // ⚠️ 终态**粘住**：一旦写下就不再被后来的 finish 改写。
+            //    理由：第一次收敛才是真相（迟到的那次往往来自"取消/回收"等收尾路径），
+            //    而"进度条先显示成功、两秒后变成失败"正是最不该有的形态。
+            if (cur.terminal) return
             byDevice[deviceId] = cur.copy(
                 state = state,
                 doneSteps = if (state == JobState.SUCCESS) cur.totalSteps else cur.doneSteps,
+                finishedSteps = if (state == JobState.SUCCESS) SnapshotStep.entries.toSet() else cur.finishedSteps,
                 currentStep = null,
                 finishedAt = at,
                 failedStep = failedStep ?: cur.failedStep,

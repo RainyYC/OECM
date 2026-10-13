@@ -217,6 +217,10 @@ internal object InspectionRunner {
             val report = try {
                 runBlocking { engine.inspect(deviceRef, plan.runs) }
             } catch (e: SnapshotUnavailableException) {
+                // ★ 进度上报"失败在第几步"：异常的 `step` 是权威（RPC 失败与**解析失败**都算）。
+                //   ⚠️ 光靠传输包装层不够：那次 RPC 可能**成功返回**而解析失败 ——
+                //   若只按"RPC 返回"计数，进度会显示"这一步完成了"，与事实相反。
+                onStep?.invoke(e.step, StepPhase.FAILED)
                 err("本次无法产出结论：${e.message}")
                 err("处置：${CheckRunCommand.snapshotFixHint(e.step)}")
                 return InspectionOutcome.Unavailable(CheckRunCommand.EXIT_SNAPSHOT_UNAVAILABLE)
