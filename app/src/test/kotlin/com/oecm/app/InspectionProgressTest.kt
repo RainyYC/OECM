@@ -100,21 +100,32 @@ class InspectionProgressTest {
      *    ⇒ 4 步取数一次都不发生，进度用例就变成"测了个空"。
      *    这正是本条用例要防的"看起来在测、其实什么都没测"。
      */
-    private fun assembleForRealRun(dir: Path): AppRuntime {
+    private fun assembleForRealRun(dir: Path, deviceFingerprint: String): AppRuntime {
         val plugins = dir.resolve("plugins").also { java.nio.file.Files.createDirectories(it) }
         CheckFixtures.installAllPlugins(plugins)
-        val base = assemble(
+        return assemble(
             dir,
             extra = listOf(
                 "oecm.plugins.dir=${plugins.asPropsValue()}",
                 "oecm.checks.config=${writeChecksYaml(dir).asPropsValue()}",
             ),
+            deviceFingerprint = deviceFingerprint,
         )
-        return base
     }
 
     /** 装配一个 runtime（HTTP 面开启；夹具照 InspectionTriggerTest 的既有做法）。 */
-    private fun assemble(dir: Path, extra: List<String> = emptyList()): AppRuntime {
+    private fun assemble(
+        dir: Path,
+        extra: List<String> = emptyList(),
+        /**
+         * 设备表里那台设备的**信任锚**（对端指纹）。
+         *
+         * ⚠️ t80 之后每台设备**自带**信任锚；缺了会在**准入**就被拒
+         * （`HOST_KEY_UNCONFIGURED`），于是一次 RPC 都不会发生 ——
+         * 真跑用例必须把 mock 设备的指纹种子进去。
+         */
+        deviceFingerprint: String? = null,
+    ): AppRuntime {
         val plugins = dir.resolve("plugins").also { java.nio.file.Files.createDirectories(it) }
         val cfg = dir.resolve("app.properties")
         java.nio.file.Files.writeString(
@@ -122,17 +133,26 @@ class InspectionProgressTest {
             (listOf(
                 "oecm.plugins.dir=${plugins.asPropsValue()}",
                 "oecm.device.hostKey.tofu=true",
-                "devices.managed.host=10.1.2.3",
-                "devices.managed.port=830",
-                "devices.managed.credential.storeKey=managed",
+                // ★ 设备只有一个来源：**设备表**（`oecm.devices.dir` 指向的目录，一台一个文件）。
+                //   ⚠️ 这里原来写的是 `devices.managed.*`（配置里的设备档案）——
+                //      那条路径已被 t80 整个删除，且"遗留键 ⇒ 响亮失败"会当场把它抓住
+                //      （这正是合并后才暴露的那 4 条红）。夹具统一走 t80 抽的 [DeviceFixtures]。
+                "oecm.devices.dir=${DeviceFixtures.devicesDir(dir).asPropsValue()}",
                 "oecm.web.enabled=true",
                 "oecm.web.port=0",
                 "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
             ) + extra).joinToString("\n") + "\n",
         )
-        // ⚠️ 用进程内 mock 设备的账号（mockuser/mockpass）：真跑用例的取数打到 mock 上。
-        com.oecm.host.security.CredentialStore.store(
-            DeviceCredential("managed", "mockuser", com.oecm.host.security.Secret.of("mockpass".toCharArray())),
+        // ⚠️ 必须在**装配之前**把设备种进表：`AppConfig` 的 `devices` 是**读目录**得来的。
+        //    账号用进程内 mock 设备自己的（mockuser/mockpass）：真跑用例的取数打到 mock 上。
+        DeviceFixtures.seedWithCredential(
+            dir,
+            "managed",
+            host = "10.1.2.3",
+            port = 830,
+            username = "mockuser",
+            password = "mockpass",
+            fingerprint = deviceFingerprint,
         )
         return AppRuntime.assemble(
             AppConfigLoader.load(configPath = cfg, env = emptyMap()),
@@ -200,8 +220,8 @@ class InspectionProgressTest {
     @DisplayName("★★ 进度真的跟着那 4 步走：门闩放行前 1/4，放行后前进，最终收敛 4/4")
     fun `progress really advances with the four steps`() {
         val dir = java.nio.file.Files.createTempDirectory("oecm-progress-")
-        val runtime = assembleForRealRun(dir)
         val mock = startSampleMock()
+        val runtime = assembleForRealRun(dir, mock.hostKeyFingerprint)
         val gate = CountDownLatch(1)
         val entered = CountDownLatch(1)
         // ★ 真回复来自进程内 mock 设备（4 步都能取到合法 XML），门闩挂在**真传输外层**：
@@ -219,8 +239,8 @@ class InspectionProgressTest {
                     delegate = CheckRunCommand.buildTransport(
                         profile.copy(host = mock.host, port = mock.port),
                         credential,
-                        // mock 每次启动都换主机密钥，故用显式逃生口（与 `--mock` 路径同口径）
-                        HostKeyPolicy.InsecureAcceptAnyHostKey,
+                        // ★ 用**设备表里记的那个指纹**（不放开校验）：夹具与真机同形
+                        HostKeyPolicy.Fingerprints(setOf(mock.hostKeyFingerprint)),
                     ),
                     gateAtCall = 2,
                     gate = gate,
@@ -293,9 +313,9 @@ class InspectionProgressTest {
     @Timeout(120)
     @DisplayName("★ 第 3 步（topologies）失败 ⇒ 进度停在它上面、说清是哪一步，不给「99% 卡住」")
     fun `failure stops at the failing step`(@TempDir dir: Path) {
-        val runtime = assembleForRealRun(dir)
-        // 第 3 次取数抛异常 ⇒ 引擎的 SnapshotUnavailableException(step=TOPOLOGIES)
         val mock = startSampleMock()
+        val runtime = assembleForRealRun(dir, mock.hostKeyFingerprint)
+        // 第 3 次取数抛异常 ⇒ 引擎的 SnapshotUnavailableException(step=TOPOLOGIES)
         val trigger = InspectionTrigger(
             config = runtime.config,
             runtimeProvider = { runtime },
@@ -308,7 +328,7 @@ class InspectionProgressTest {
                     private val real = CheckRunCommand.buildTransport(
                         profile.copy(host = mock.host, port = mock.port),
                         credential,
-                        HostKeyPolicy.InsecureAcceptAnyHostKey,
+                        HostKeyPolicy.Fingerprints(setOf(mock.hostKeyFingerprint)),
                     )
                     override val protocol: String get() = real.protocol
                     // 第 3 次取数抛 ⇒ 引擎转成 SnapshotUnavailableException(step=TOPOLOGIES)
