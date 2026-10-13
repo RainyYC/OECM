@@ -477,3 +477,36 @@ test("★ 删配置设备：上游 409 device_from_config 的**原话**原样带
   assert.equal(r.body.ok, false);
   assert.deepEqual(r.body.response, upstream);
 });
+
+test("★ t78：执行路由（/oecm/device-requests/execute）已代理，且口令不进响应体", async () => {
+  const cfg = await okConfig();
+  const registered = [];
+  apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
+  const route = registered.find((r) => r.path === ROUTES.DEVICE_EXECUTE);
+  assert.ok(route !== undefined, "缺少执行路由的代理：" + ROUTES.DEVICE_EXECUTE);
+  const paths = registered.map((r) => r.path);
+  assert.equal(new Set(paths).size, paths.length, "有路径被注册两次（DSH 按路径分发）：" + paths.join(","));
+
+  const SECRET = "pass-at-execute-77";
+  let seen = null;
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seen = { url, method: init.method };
+    // app 侧执行回执：只有 state/kind 与**长度**，绝不含口令，连 username 都不回显
+    return { status: 202, ok: true, text: async () => JSON.stringify({ id: "req-1", state: "CONSUMED", kind: "device.credential.write", detail: { key: "PORT9", username_len: "6", password_len: "17" } }) };
+  };
+  let captured = null;
+  try {
+    await route.handler(
+      { method: "POST", url: "/oecm/device-requests/execute", [Symbol.asyncIterator]: async function* () { yield Buffer.from(JSON.stringify({ id: "req-1", confirm: "PORT9", username: "ops-ro", password: SECRET })); } },
+      { writeHead: () => {}, end: (body) => { captured = body; } },
+    );
+  } finally {
+    globalThis.fetch = orig;
+  }
+  assert.equal(seen.method, "POST");
+  assert.match(seen.url, /\/api\/device-requests\/execute$/);
+  assert.equal(String(captured).includes(SECRET), false, "★ 执行回执里不得出现口令");
+  assert.equal(String(captured).includes("ops-ro"), false, "★ 也不得出现 username");
+  assert.equal(String(captured).includes("CONSUMED"), true, "执行后的状态照抄后端");
+});

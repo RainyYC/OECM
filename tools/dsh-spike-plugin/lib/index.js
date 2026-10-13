@@ -87,6 +87,8 @@ export const ROUTES = {
   /** 批准 / 拒绝设备变更申请（只有人能）。 */
   DEVICE_APPROVE: "/oecm/device-requests/approve",
   DEVICE_REJECT: "/oecm/device-requests/reject",
+  /** ★ t78：领票执行（**只有申请人本人**能过；口令在这一条上才提交）。 */
+  DEVICE_EXECUTE: "/oecm/device-requests/execute",
 };
 
 /**
@@ -490,6 +492,7 @@ const UPSTREAM = {
   DEVICE_REQUESTS: "/api/device-requests",
   DEVICE_APPROVE: "/api/device-requests/approve",
   DEVICE_REJECT: "/api/device-requests/reject",
+  DEVICE_EXECUTE: "/api/device-requests/execute",
 };
 
 /**
@@ -693,6 +696,8 @@ export function apply(ctx, config) {
   for (const spec of [
     [ROUTES.DEVICE_APPROVE, UPSTREAM.DEVICE_APPROVE, "device-approve proxy"],
     [ROUTES.DEVICE_REJECT, UPSTREAM.DEVICE_REJECT, "device-reject proxy"],
+    // ★ t78：执行（申请人领票）—— 口令在这条路由上才提交（见 app 侧 DeviceChangeRequestRoutes 的文件头）
+    [ROUTES.DEVICE_EXECUTE, UPSTREAM.DEVICE_EXECUTE, "device-execute proxy"],
   ]) {
     registerJson(spec[0], "oecm-dsh-spike: " + spec[2], ["POST"], async (req) => {
       const b = await bodyOrError(req);
