@@ -136,7 +136,7 @@ class CredentialFile private constructor(
         } catch (e: ApiTokenFileException) {
             throw IllegalStateException(
                 "凭据库文件权限必须是 0600（仅属主可读写）：${path.fileName} —— ${e.message}。" +
-                    "⚠️ 这里的对象是**凭据库**（设备口令），不是 HTTP 令牌文件：按上面那条修法 chmod 600 即可。",
+                    "⚠️ 这里的对象是凭据库（设备口令），不是 HTTP 令牌文件：按上面那条修法 chmod 600 即可。",
                 e,
             )
         }
