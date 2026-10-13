@@ -338,6 +338,24 @@ MOCK1PENDING申请人 operator（来源 human） · 申请于 [object Object] ·
 | `三个时间戳` | 3 项，**无 "缺失"** | 同左 | 同左 |
 | `页面里有Bearer字样` | **false** | **false** | **false** |
 
+## 9.45 ★ 切场景（B/C）**不用重启 DSH** —— 改令牌文件的**内容**即可
+
+能力是**每次请求现读**令牌文件的（`readCredential` 在 `capabilitiesEnvelope` 里被调），
+所以三个场景可以用**同一个文件**切：
+
+```bash
+# 场景 A（全量人）：把第 4 列去掉
+cp /home/rainy/NMLite/.worktrees/panel2/.probe-t69/token-all.tsv /tmp/t && sed -i 's/ inspection.*//' /tmp/t && cp /tmp/t /home/rainy/NMLite/.worktrees/panel2/.probe-t69/token-all.tsv
+# 场景 B（只能申请）：第 4 列 = inspection.read,inspection.request
+awk '{print $1" "$2" "$3" inspection.read,inspection.request"}' /tmp/t > /home/rainy/NMLite/.worktrees/panel2/.probe-t69/token-all.tsv
+# 场景 C（只读）：第 4 列 = inspection.read
+awk '{print $1" "$2" "$3" inspection.read"}' /tmp/t > /home/rainy/NMLite/.worktrees/panel2/.probe-t69/token-all.tsv
+```
+
+⚠️ **改完要刷新页面**（面板在挂载时问一次能力，不会自己轮询）。
+⚠️ 只有改站点层里的 **tokenFile 路径**才需要重启 DSH；改**内容**不需要。
+⚠️ 别把令牌写进仓库：上面只在 `/tmp` 与探针目录里倒手（探针目录被 gitignore）。
+
 ## 9.5 让 3099 跑的是**修好的这一版**（Lead 的二跑前提）
 
 t69 探针的 DSH 用的是一个**符号链接**指向插件目录：
