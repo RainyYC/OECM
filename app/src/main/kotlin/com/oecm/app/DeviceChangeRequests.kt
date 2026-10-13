@@ -41,8 +41,10 @@ import com.oecm.host.audit.Actor
 import com.oecm.host.audit.AuditRecord
 import com.oecm.host.audit.Subject
 import com.oecm.host.device.DeviceCreateResult
-import com.oecm.host.device.DeviceStore
-import com.oecm.host.security.CredentialFile
+import com.oecm.host.device.DeviceTable
+import com.oecm.host.device.FileDeviceTable
+import com.oecm.host.security.CredentialVault
+import com.oecm.host.security.FileCredentialVault
 import com.oecm.host.security.Secret
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.AuthenticatedCaller
@@ -59,7 +61,7 @@ internal sealed interface ChangeOutcome {
     /** 执行完了（202；`detail` 里是**不含秘密**的回执字段）。 */
     data class Executed(val request: InspectionRequest, val kind: String, val detail: Map<String, String>) : ChangeOutcome
 
-    /** @param code ∈ no_device / no_request / not_requester / device_exists / device_from_config /
+    /** @param code ∈ no_device / no_request / not_requester / device_exists /
      *              challenge_mismatch / fingerprint_mismatch / host_key_mismatch / not_approved … */
     data class Failed(val code: String, val detail: Map<String, String> = emptyMap()) : ChangeOutcome
 }
@@ -67,8 +69,8 @@ internal sealed interface ChangeOutcome {
 /** 设备变更申请服务。 */
 internal class DeviceChangeRequests(
     private val runtimeProvider: () -> AppRuntime,
-    private val store: DeviceStore,
-    private val credentials: CredentialFile,
+    private val store: DeviceTable,
+    private val credentials: CredentialVault,
     private val trust: DeviceTrust,
     private val clock: Clock = Clock.systemUTC(),
     /**
@@ -115,7 +117,8 @@ internal class DeviceChangeRequests(
             return ChangeOutcome.Failed("bad_request", mapOf("kind" to kind, "allowed" to DEVICE_CHANGE_KINDS.sorted().joinToString(",")))
         }
         val runtime = runtimeProvider()
-        // 需要在册的种类：删设备 / 确认信任 / 换凭据。加设备反过来要**不在册**。
+        // 在册判定：删设备 / 确认信任 / 换凭据 ⇒ 必须在册；加设备 ⇒ 必须**不在**册。
+        // （t80 起没有「配置设备」这个特例：唯一来源就是设备表。）
         val inCatalog = runtime.deviceCatalog.find(deviceId) != null
         when (kind) {
             "device.add" -> if (inCatalog) {
@@ -126,11 +129,6 @@ internal class DeviceChangeRequests(
                 audit(by, "device.request", "refused:no_device", "device" to deviceId, "kind" to kind)
                 return ChangeOutcome.Failed("no_device", mapOf("device" to deviceId))
             }
-        }
-        if (kind != "device.add" && runtime.deviceCatalog.isFromConfig(deviceId)) {
-            // 配置设备的锚/凭据在配置侧 ⇒ 申请也走不通（与直接路由同一条口径）。
-            audit(by, "device.request", "refused:device_from_config", "device" to deviceId, "kind" to kind)
-            return ChangeOutcome.Failed("device_from_config", mapOf("device" to deviceId))
         }
         val request = approvalStore.create(by, deviceId, reason, kind = kind, payload = payload)
         audit(
@@ -281,8 +279,6 @@ internal class DeviceChangeRequests(
                         id = id,
                         host = request.payload["host"].orEmpty(),
                         port = request.payload["port"]?.toIntOrNull() ?: 830,
-                        vendor = request.payload["vendor"],
-                        model = request.payload["model"],
                         fingerprint = request.payload["fingerprint"],
                         createdBy = request.requestedBy,
                     )
@@ -330,7 +326,6 @@ internal class DeviceChangeRequests(
                         mapOf("seen" to c.probed, "echoed" to c.echoed),
                     )
                     ConfirmOutcome.NotFound -> return fail(request, by, "no_device", mapOf("device" to id))
-                    ConfirmOutcome.FromConfig -> return fail(request, by, "device_from_config", mapOf("device" to id))
                 }
             }
             "device.credential.write" -> {

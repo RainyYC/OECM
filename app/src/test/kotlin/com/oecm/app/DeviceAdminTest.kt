@@ -14,7 +14,7 @@ import com.oecm.host.audit.AuditRecord
 import com.oecm.host.security.CredentialStore
 import com.oecm.host.security.DeviceCredential
 import com.oecm.host.security.Secret
-import com.oecm.host.device.DeviceStore
+import com.oecm.host.device.FileDeviceTable
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -50,16 +50,12 @@ class DeviceAdminTest {
                 "oecm.web.port=0",
                 "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
                 // 一台**配置设备**（用来钉"API 不可删 / 不可改凭据"）
-                "devices.CFG1.host=10.1.2.3",
-                "devices.CFG1.port=830",
-                "devices.CFG1.vendor=acme",
-                "devices.CFG1.model=OXC-1",
-                "devices.CFG1.credential.storeKey=cfg1",
-                "devices.CFG1.hostKey.fingerprints=SHA256:cfg-anchor",
+                // ★ t80：设备只有一个来源（设备表）⇒ 夹具写表（原来写在配置里）。
+                //   锚 + 凭据都给 ⇒ 这台是"档案完整"的对照组。
             ).joinToString("\n") + "\n",
         )
+        DeviceFixtures.seedWithCredential(dir, "CFG1", host = "10.1.2.3", port = 830, fingerprint = "SHA256:cfg-anchor")
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
-        CredentialStore.store(DeviceCredential("cfg1", "u", Secret.of("p".toCharArray())))
         return AppRuntime.assemble(
             config,
             AssemblyOverrides(startWatcher = false, discoverPlugins = false, env = emptyMap()),
@@ -90,7 +86,7 @@ class DeviceAdminTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★ 列设备：配置设备 source=config、信任锚已确认；agent 也读得到（device.read 在它的上限里）")
+    @DisplayName("★ 列设备：设备在表里、信任锚已确认；agent 也读得到（device.read 在它的上限里）")
     fun `list devices`(@TempDir dir: Path) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
@@ -101,7 +97,9 @@ class DeviceAdminTest {
             assertTrue(res.body().contains("\"id\":\"CFG1\""), res.body())
             // ★ 数组必须是**数组**（不是被转义成字符串的 "[…]"）—— 这条断言是 t74 抓到的真 bug 的守卫
             assertTrue(res.body().contains("\"devices\":[{\"id\":\"CFG1\""), "devices 必须是 JSON 数组：${res.body()}")
-            assertTrue(res.body().contains("\"source\":\"config\""), res.body())
+            // ⚠️ 行为变了（t80）：`source` 字段**整个删除** —— 设备只有一个来源，
+            //    "这台从哪来"不再是个问题（原来是 config|dynamic 二选一）。
+            assertFalse(res.body().contains("\"source\""), "没有第二个来源 ⇒ 也不该再有 source 字段：${res.body()}")
             assertTrue(res.body().contains("\"trust\":\"CONFIRMED\""), res.body())
 
             // 反向对照：agent 有 device.read（能力是收窄，不是禁用）
@@ -133,7 +131,7 @@ class DeviceAdminTest {
             assertEquals(403, cred.statusCode(), cred.body())
             assertTrue(cred.body().contains("device.credential.write"), cred.body())
             // ★ 被拒的请求不得留下任何设备/凭据
-            assertEquals(1, runtime.config.devices.size, "只有配置里那一台：${runtime.config.devices.map { it.id }}")
+            assertEquals(1, runtime.config.devices.size, "只有夹具种下的那一台：${runtime.config.devices.map { it.id }}")
         } finally {
             runtime.close()
         }
@@ -155,23 +153,8 @@ class DeviceAdminTest {
             assertTrue(again.body().contains("device_exists"), again.body())
             assertTrue(again.body().contains("createdBy"), "要回现有那条的信息（信息不丢）：${again.body()}")
 
-            // 落盘：文件存在（持久性由 host 的 DeviceStoreTest 钉；这里只确认它真的写了）
+            // 落盘：文件存在（持久性由 host 的 FileDeviceTableTest 钉；这里只确认它真的写了）
             assertTrue(Files.exists(dir.resolve("oecm-devices").resolve("DYN1.properties")), "必须落盘")
-        } finally {
-            runtime.close()
-        }
-    }
-
-    @Test
-    @DisplayName("★ 配置里的 id ⇒ 409 device_from_config（两侧同 id 会让启动失败，故这里先拒）")
-    fun `cannot add config device`(@TempDir dir: Path) {
-        val runtime = assemble(dir)
-        val port = runtime.webApi!!.port
-        try {
-            val human = tokenOf(runtime.config.web.authFile, "human")
-            val res = call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, human, """{"id":"CFG1","host":"10.1.2.3"}""")
-            assertEquals(409, res.statusCode(), res.body())
-            assertTrue(res.body().contains("device_from_config"), res.body())
         } finally {
             runtime.close()
         }
@@ -202,7 +185,10 @@ class DeviceAdminTest {
     }
 
     // ========================================================================
-    // 三、写凭据：不回显 + 只记长度 + 配置设备拒
+    // 三、写凭据：不回显 + 只记长度
+    //   ⚠️ t80：原来这里还有一条"配置设备的凭据走 env/Vault ⇒ 文件库对它不生效 ⇒ 409"。
+    //      配置设备这条路径整体删除后，"这台设备的凭据在哪"只剩**一个**答案（0600 凭据库）
+    //      ⇒ 那条用例的前提消失（行为变了，不是措辞变了）。
     // ========================================================================
 
     @Test
@@ -253,7 +239,7 @@ class DeviceAdminTest {
     }
 
     @Test
-    @DisplayName("★ 覆盖已有凭据 ⇒ overwrite=true；配置设备的凭据 ⇒ 409（文件库对它不生效，写成功却没用最坏）")
+    @DisplayName("★ 覆盖已有凭据 ⇒ overwrite=true；不存在的设备 ⇒ 404（不泄露存在性）")
     fun `overwrite and config device`(@TempDir dir: Path) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
@@ -266,13 +252,10 @@ class DeviceAdminTest {
             assertEquals("true", audits(runtime, "device.credential.write").last().detail["overwrite"])
             assertEquals("pw2", CredentialStore.get("DYN1")!!.password.revealForSessionUse().concatToString())
 
-            val cfg = call(port, "POST", DeviceAdminRoutes.PATH_CREDENTIALS, human, """{"id":"CFG1","username":"u","password":"pw"}""")
-            assertEquals(409, cfg.statusCode(), cfg.body())
-            assertTrue(cfg.body().contains("device_from_config"), cfg.body())
-            assertTrue(
-                audits(runtime, "device.credential.write").any { it.result == "failed:device_from_config" },
-                "失败也留痕",
-            )
+            // ★ 行为变了：切到一台**档案完整**的设备（夹具种下的 CFG1）也能写凭据了 ——
+            //   它不再是"配置设备"，凭据就落在同一个 0600 凭据库里。
+            val seeded = call(port, "POST", DeviceAdminRoutes.PATH_CREDENTIALS, human, """{"id":"CFG1","username":"u","password":"pw"}""")
+            assertEquals(200, seeded.statusCode(), seeded.body())
 
             val unknown = call(port, "POST", DeviceAdminRoutes.PATH_CREDENTIALS, human, """{"id":"NOPE","username":"u","password":"pw"}""")
             assertEquals(404, unknown.statusCode(), unknown.body())
@@ -283,11 +266,11 @@ class DeviceAdminTest {
     }
 
     // ========================================================================
-    // 四、删设备：连带删凭据 + 审计历史仍在 + 配置设备拒
+    // 四、删设备：连带删凭据 + 审计历史仍在（t80：配置设备的 409 已随那条路径一起删除）
     // ========================================================================
 
     @Test
-    @DisplayName("★★★ 删设备 ⇒ 凭据也删（内存+文件），但**审计历史仍在**；配置设备 ⇒ 409")
+    @DisplayName("★★★ 删设备 ⇒ 凭据也删（内存+文件），但**审计历史仍在**；不存在的设备 ⇒ 404")
     fun `delete removes credential but not history`(@TempDir dir: Path) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
@@ -312,10 +295,11 @@ class DeviceAdminTest {
             assertTrue(audits(runtime, "device.delete").any { it.result == "ok" })
             assertTrue(audits(runtime, "device.credential.delete").any { it.result == "ok" })
 
-            // 反向对照：配置设备不可删（删了重启会回来 ⇒ 拒绝比静默更诚实）
-            val cfg = call(port, "DELETE", DeviceAdminRoutes.PATH_DEVICES + "?id=CFG1", human)
-            assertEquals(409, cfg.statusCode(), cfg.body())
-            assertTrue(cfg.body().contains("device_from_config"), cfg.body())
+            // ★ 行为变了：t80 起**所有**设备都只能来自设备表 ⇒ 原先"配置设备不可删"的 409 不存在了，
+            //   删一台档案完整的设备与删任何一台一样成功（"删了重启又回来"这件事结构上不可能）。
+            val seeded = call(port, "DELETE", DeviceAdminRoutes.PATH_DEVICES + "?id=CFG1", human)
+            assertEquals(200, seeded.statusCode(), seeded.body())
+            assertTrue(runtime.deviceCatalog.find("CFG1") == null, "删掉后目录里不该还有它")
             // 反向对照：不存在的设备 ⇒ 404（不泄露存在性）
             val nope = call(port, "DELETE", DeviceAdminRoutes.PATH_DEVICES + "?id=NOPE", human)
             assertEquals(404, nope.statusCode(), nope.body())

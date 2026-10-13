@@ -90,26 +90,17 @@ class InspectionTriggerTest {
     ): Pair<AppRuntime, AtomicInteger> {
         val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }
         val cfg = dir.resolve("app.properties")
+        // ★ t80：设备**只有一个来源**（设备表）⇒ 夹具不再往配置里写 `devices.*`，
+        //   而是把设备放进表（与走 API 加设备同一条路、同一张表）。
+        //   · `managed`：有锚（可信）+ 有凭据 ⇒ 能打；
+        //   · `outsider`：**在表里但没有凭据** ⇒ "在表里却打不通"这一档仍然存在，
+        //     它与"不在表里"**对外给出同一个 404**，真原因只进审计（不泄露存在性）。
+        DeviceFixtures.seedWithCredential(dir, "managed", host = "10.1.2.3", port = 830, fingerprint = "SHA256:managed-anchor")
+        DeviceFixtures.seed(dir, "outsider", host = "192.168.1.9", port = 830, fingerprint = "SHA256:outsider-anchor")
         Files.writeString(
             cfg,
             (listOf(
                 "oecm.plugins.dir=${plugins.asPropsValue()}",
-                // ⚠️ 信任锚（§9.7 三关之一）：这里用 TOFU，因为夹具不生成 known_hosts。
-                "oecm.device.hostKey.tofu=true",
-                "devices.managed.host=10.1.2.3",
-                "devices.managed.port=830",
-                "devices.managed.vendor=acme",
-                "devices.managed.model=OXC-1",
-                "devices.managed.credential.storeKey=managed",
-                // ★ 第二台设备：**在表里但不可达**（凭据库里没有它的凭据）。
-                //    §9.7 删除后，"在表里却打不通"这一档仍然存在 —— 它与"不在表里"
-                //    **对外给出同一个 404**，真原因只进审计（不泄露存在性）。
-                "devices.outsider.host=192.168.1.9",
-                "devices.outsider.port=830",
-                "devices.outsider.vendor=acme",
-                "devices.outsider.model=OXC-1",
-                "devices.outsider.credential.storeKey=outsider-key-not-in-store",
-                // 第二个未登记目标的"名字"（§9.7 删除后，拒绝只剩"不在表里"这一档）
                 "oecm.web.enabled=true",
                 "oecm.web.port=0",
                 "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",

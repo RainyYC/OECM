@@ -22,15 +22,15 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 
-class CredentialFileTest {
+class FileCredentialVaultTest {
 
     @AfterEach
     fun tearDown() {
         CredentialStore.clear()
     }
 
-    private fun open(dir: Path): CredentialFile =
-        CredentialFile.open(dir.resolve(CredentialFile.DEFAULT_FILE))
+    private fun open(dir: Path): FileCredentialVault =
+        FileCredentialVault.open(dir.resolve(FileCredentialVault.DEFAULT_FILE))
 
     private fun secret(text: String) = Secret.of(text.toCharArray())
 
@@ -59,7 +59,7 @@ class CredentialFileTest {
     fun `persists across reopen`(@TempDir dir: Path) {
         open(dir).put("PORT9", "ops-ro", secret("pw-9"))
 
-        val f = dir.resolve(CredentialFile.DEFAULT_FILE)
+        val f = dir.resolve(FileCredentialVault.DEFAULT_FILE)
         assertEquals(
             PosixFilePermissions.fromString("rw-------"),
             Files.getPosixFilePermissions(f),
@@ -82,7 +82,7 @@ class CredentialFileTest {
         assertEquals(listOf("PORT9"), file.ids(), "覆盖不得留下第二行")
         assertEquals("new-pw", CredentialStore.get("PORT9")!!.password.revealForSessionUse().concatToString())
         assertEquals("ops-rw", CredentialStore.get("PORT9")!!.username)
-        val text = Files.readString(dir.resolve(CredentialFile.DEFAULT_FILE))
+        val text = Files.readString(dir.resolve(FileCredentialVault.DEFAULT_FILE))
         assertFalse(text.contains("old-pw"), "旧口令不得残留在文件里")
         assertTrue(text.contains("new-pw"), "新口令必须在（本文件就是它的家）")
     }
@@ -102,7 +102,7 @@ class CredentialFileTest {
     @DisplayName("★ 覆盖写（原子重写）之后权限**仍是 0600**，且没有留下临时文件")
     fun `rewrite keeps 0600 and leaves no temp file`(@TempDir dir: Path) {
         val target = dir.resolve("oecm-credentials.tsv")
-        val file = CredentialFile.open(target)
+        val file = FileCredentialVault.open(target)
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)))
         // 覆盖写两次（第一次后文件已存在 ⇒ 走的是"临时文件 + ATOMIC_MOVE"那条路）
         file.put("PORT9", "u1", secret("pw-1"))
@@ -119,7 +119,7 @@ class CredentialFileTest {
     @Test
     @DisplayName("★ 权限不是 0600 ⇒ 加载**失败**（响亮：不许「我以为是私有的」），且不回显行内容")
     fun `loose permission fails loud`(@TempDir dir: Path) {
-        val f = dir.resolve(CredentialFile.DEFAULT_FILE)
+        val f = dir.resolve(FileCredentialVault.DEFAULT_FILE)
         Files.createFile(f, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-r--r--")))
         Files.writeString(f, "PORT9\tops\tSuperSecret123\n")
         val e = assertThrows(IllegalStateException::class.java) { open(dir) }
@@ -130,7 +130,7 @@ class CredentialFileTest {
     @Test
     @DisplayName("★ 列数不对 ⇒ 加载**失败**（响亮：静默丢一条看起来与「从没配过」一样），且不回显")
     fun `malformed line fails loud`(@TempDir dir: Path) {
-        val f = dir.resolve(CredentialFile.DEFAULT_FILE)
+        val f = dir.resolve(FileCredentialVault.DEFAULT_FILE)
         Files.createFile(f, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
         Files.writeString(f, "PORT9\tops\n")
         val e = assertThrows(IllegalStateException::class.java) { open(dir) }
@@ -140,7 +140,7 @@ class CredentialFileTest {
     @Test
     @DisplayName("★ 注释/空行被容忍（人手维护过的文件不该因为多一个空行就打不开）")
     fun `comments and blanks are tolerated`(@TempDir dir: Path) {
-        val f = dir.resolve(CredentialFile.DEFAULT_FILE)
+        val f = dir.resolve(FileCredentialVault.DEFAULT_FILE)
         Files.createFile(f, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
         Files.writeString(f, "# 注释\n\nPORT9\tops-ro\tpw-9\n\n")
         assertEquals(listOf("PORT9"), open(dir).ids())
@@ -150,7 +150,7 @@ class CredentialFileTest {
     @DisplayName("★ 目录也不存在时能建起来（目录 0700、文件 0600）")
     fun `creates dir 0700 and file 0600`(@TempDir dir: Path) {
         val nested = dir.resolve("secrets")
-        CredentialFile.open(nested.resolve(CredentialFile.DEFAULT_FILE))
+        FileCredentialVault.open(nested.resolve(FileCredentialVault.DEFAULT_FILE))
         assertEquals(
             PosixFilePermissions.fromString("rwx------"),
             Files.getPosixFilePermissions(nested),
@@ -158,7 +158,7 @@ class CredentialFileTest {
         )
         assertEquals(
             PosixFilePermissions.fromString("rw-------"),
-            Files.getPosixFilePermissions(nested.resolve(CredentialFile.DEFAULT_FILE)),
+            Files.getPosixFilePermissions(nested.resolve(FileCredentialVault.DEFAULT_FILE)),
         )
     }
 }

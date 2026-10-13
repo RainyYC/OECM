@@ -215,7 +215,7 @@ object DeviceChangeRequestRoutes {
 
     /** 允许出现在申请 payload 里的键（**白名单**：其它键一律丢掉，绝不进申请记录）。 */
     private val ALLOWED_PAYLOAD: Map<String, Set<String>> = mapOf(
-        "device.add" to setOf("host", "port", "vendor", "model", "fingerprint"),
+        "device.add" to setOf("host", "port", "fingerprint"),
         "device.delete" to emptySet(),
         "device.trust.confirm" to setOf("fingerprint"),
         // ★ 换凭据：**空的** —— 口令与用户名只在执行时提交（见文件头）
@@ -252,7 +252,6 @@ object DeviceChangeRequestRoutes {
         "already_decided" -> "这条申请已经被决定过了"
         "expired" -> "这条申请已过期（设备变更的待批窗口是 30 分钟）"
         "device_exists" -> "该设备 id 已被占用"
-        "device_from_config" -> "该设备由 oecm.properties 声明，不能在运行期改"
         "fingerprint_mismatch" -> "回传的指纹与申请里写的不一致"
         "host_key_mismatch" -> "对端指纹与已确认的锚不符（要改锚：撤销 → 重探 → 重确认）"
         "no_device" -> "设备不在纳管名单里"
@@ -279,7 +278,7 @@ object DeviceChangeRequestRoutes {
         val status = when (outcome.code) {
             "no_device", "no_request" -> 404
             "bad_request" -> 400
-            "device_exists", "device_from_config" -> 409
+            "device_exists" -> 409
             else -> 409
         }
         return WebResponse(status, InspectionTriggerRoutes.jsonBody(outcome.code, messageFor(outcome.code), *outcome.detail.toList().toTypedArray()))

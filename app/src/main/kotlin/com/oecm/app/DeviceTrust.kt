@@ -23,7 +23,8 @@
  */
 package com.oecm.app
 
-import com.oecm.host.device.DeviceStore
+import com.oecm.host.device.DeviceTable
+import com.oecm.host.device.FileDeviceTable
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import com.oecm.southbound.transport.netconf.HostKeyPresentation
 import com.oecm.southbound.transport.netconf.HostKeyProbe
@@ -42,7 +43,6 @@ internal sealed interface ProbeOutcome {
     data class Unreachable(val reason: String) : ProbeOutcome
 
     data object NotFound : ProbeOutcome
-    data object FromConfig : ProbeOutcome
 }
 
 /** `confirm` 的结局。 */
@@ -56,7 +56,6 @@ internal sealed interface ConfirmOutcome {
     data class HostKeyMismatch(val anchored: String, val echoed: String) : ConfirmOutcome
 
     data object NotFound : ConfirmOutcome
-    data object FromConfig : ConfirmOutcome
 }
 
 /**
@@ -66,14 +65,12 @@ internal sealed interface ConfirmOutcome {
 internal class DeviceTrust(
     private val clock: Clock = Clock.systemUTC(),
     /**
-     * **没锚时**用来探指纹的信任库路径（一个空文件）。
+     * **没锚时**"取指纹"用的策略（机制在 [com.oecm.host.device.ProbeTrustAnchor] 里）。
      *
-     * ⚠️ 为什么不用 `Fingerprints(emptySet())`：那个策略**按设计拒绝空集合**
-     *    （「空白名单 = 谁都连不上」是 fail-closed 的正确默认）。而我们要的恰恰相反：
-     *    在**还没有锚**的时候探一次、把指纹拿给人看 ⇒ 用「空 known_hosts」表达
-     *    「没有可比的条目」：`trusted=false` + 指纹照样给我们 ✓（这正是 P2 要的那一步）。
+     * ★ 本类**不许**碰文件（t80 的架构约束：存储机制的知识只允许出现在实现/机制类里）
+     *   ⇒ 这里只接收一个"策略提供者"，由装配处决定它从哪来。
      */
-    private val probeKnownHosts: java.nio.file.Path = java.nio.file.Path.of("oecm-probe-known_hosts"),
+    private val probeAnchor: com.oecm.host.device.ProbeTrustAnchor,
     /** 测试注入：默认真的去连设备。 */
     private val probeFn: (String, Int, HostKeyPolicy) -> HostKeyPresentation = { host, port, policy ->
         HostKeyProbe.probe(HostKeyProbeRequest(host = host, port = port, hostKeyPolicy = policy))
@@ -88,7 +85,7 @@ internal class DeviceTrust(
     fun lastProbeOf(id: String): ProbeRecord? = synchronized(lock) { lastProbe[id] }
 
     /** 探一次指纹。★ **不写锚、不改纳管状态**。 */
-    fun probe(store: DeviceStore, id: String): ProbeOutcome {
+    fun probe(store: DeviceTable, id: String): ProbeOutcome {
         val device = store.get(id) ?: return ProbeOutcome.NotFound
         // 策略：**生产将采用的同一个** —— 有锚就按锚校验（于是"变了"会体现为 trusted=false），
         // 没锚就用空指纹集（presentation 里 trusted=false + 指纹仍然给我们 ⇒ 那正是给人判断的输入）。
@@ -97,10 +94,7 @@ internal class DeviceTrust(
             HostKeyPolicy.Fingerprints(setOf(anchor))
         } else {
             // 空信任库：不会写、也不会接受任何东西 —— 只负责把「对端出示了什么」带回来
-            if (!java.nio.file.Files.exists(probeKnownHosts)) {
-                runCatching { java.nio.file.Files.createFile(probeKnownHosts) }
-            }
-            HostKeyPolicy.KnownHosts(probeKnownHosts)
+            probeAnchor.policy()
         }
         return try {
             val presented = probeFn(device.host, device.port, policy)
@@ -116,7 +110,7 @@ internal class DeviceTrust(
      *
      * @param manual true = 手填（没有 probe 记录，或调用方明确声明）；审计里会标 `source=manual`。
      */
-    fun confirm(store: DeviceStore, id: String, fingerprint: String, manual: Boolean = false): ConfirmOutcome {
+    fun confirm(store: DeviceTable, id: String, fingerprint: String, manual: Boolean = false): ConfirmOutcome {
         val device = store.get(id) ?: return ConfirmOutcome.NotFound
         val echoed = fingerprint.trim()
         require(echoed.isNotEmpty()) { "fingerprint 不得为空" }
@@ -140,7 +134,7 @@ internal class DeviceTrust(
     }
 
     /** 撤销信任：回到 `PENDING_TRUST`（**不删设备、不删凭据**）。@return 被撤销的锚（原来没有 ⇒ null） */
-    fun revoke(store: DeviceStore, id: String): String? {
+    fun revoke(store: DeviceTable, id: String): String? {
         val device = store.get(id) ?: return null
         val previous = device.fingerprint
         store.setFingerprint(id, null)

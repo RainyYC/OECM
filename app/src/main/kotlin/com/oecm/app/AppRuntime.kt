@@ -199,7 +199,7 @@ class AppRuntime internal constructor(
             // ★ §9.7 纳管白名单已删除（t74）：原本这里有"空白名单 ⇒ 拒绝一切"与
             //   "非法条目告警"两段。它们的**替代**是设备表本身：
             //   · 表为空 ⇒ 没有任何在册设备 ⇒ 一切 id 都撞 `UNKNOWN_DEVICE`（同样是 fail-closed）；
-            //   · 表项**解析失败会拒绝启动**（`DeviceStore.open` 抛错），而不是"忽略这一条"。
+            //   · 表项**解析失败会拒绝启动**（`FileDeviceTable.open` 抛错），而不是"忽略这一条"。
             if (config.devices.isEmpty()) {
                 log.warn(
                     "设备表为空 → 没有在册设备：任何 id 都会被拒（UNKNOWN_DEVICE）。" +
@@ -272,7 +272,7 @@ class AppRuntime internal constructor(
             //    AppRuntime（它要用 loader/registry/审计…）。两者构成循环，故用一个
             //    **延迟取用**的持有者：装配期注册路由，运行期才真正取 runtime。
             val runtimeRef = java.util.concurrent.atomic.AtomicReference<AppRuntime?>(null)
-            // ★ 设备目录：装配期在下面建好（与路由共用同一个 DeviceStore），运行期由 AppRuntime 持有。
+            // ★ 设备目录：装配期在下面建好（与路由共用同一个 FileDeviceTable），运行期由 AppRuntime 持有。
             var deviceCatalog: DeviceCatalog? = null
 
             // ---- 只读 HTTP 面（默认关闭）----
@@ -282,14 +282,15 @@ class AppRuntime internal constructor(
             val webApi: com.oecm.host.web.WebServer? = try {
                 // ★ 设备表/凭据库/信任流**各一个实例**：目录与路由必须共用同一份，
                 //   否则会出现「加了设备但目录看不见」（本笔的信任流用例正是这么撞上的）。
-                val deviceStore = com.oecm.host.device.DeviceStore.open(config.devicesDir)
-                val credentialFile = com.oecm.host.security.CredentialFile.open(config.credentialsFile)
-                val deviceTrust = DeviceTrust(clock)
-                deviceCatalog = DeviceCatalog(
-                    configProfiles = config.devices.filter { it.id in config.configDeviceIds },
-                    store = deviceStore,
-                    fromConfig = config.configDeviceIds,
+                val deviceStore = com.oecm.host.device.FileDeviceTable.open(config.devicesDir)
+                val credentialFile = com.oecm.host.security.FileCredentialVault.open(config.credentialsFile)
+                // ★ 装配点：设备表 / 凭据库 / 取指纹用的空信任库 —— 换 DB 时改的就是这几行
+                val deviceTrust = DeviceTrust(
+                    clock = clock,
+                    probeAnchor = com.oecm.host.device.ProbeTrustAnchor.open(config.devicesDir),
                 )
+                // ★ 设备只有一个来源：目录 = 设备表（t80）
+                deviceCatalog = DeviceCatalog(store = deviceStore)
                 startWebApi(
                     config, audit, reportHub, clock, overrides.env,
                     deviceStore = deviceStore,
@@ -364,8 +365,8 @@ class AppRuntime internal constructor(
             clock: Clock,
             env: Map<String, String>,
             /** 设备表 / 凭据库 / 信任流：与目录**同一实例**（由调用方建好传进来）。 */
-            deviceStore: com.oecm.host.device.DeviceStore,
-            credentialFile: com.oecm.host.security.CredentialFile,
+            deviceStore: com.oecm.host.device.FileDeviceTable,
+            credentialFile: com.oecm.host.security.FileCredentialVault,
             deviceTrust: DeviceTrust,
             runtimeProvider: () -> AppRuntime,
         ): com.oecm.host.web.WebServer? {
@@ -398,7 +399,7 @@ class AppRuntime internal constructor(
             InspectionProgressRoutes.register(server, trigger)
             // 设备与凭据的管理端点（t74 切片①/②的第一条竖线）：
             // 列设备 / 加设备 / 删设备（连带删凭据）/ 写凭据。
-            // ⚠️ 用**同一个** DeviceStore/CredentialFile 实例：内存视图与文件必须是一份
+            // ⚠️ 用**同一个** FileDeviceTable/FileCredentialVault 实例：内存视图与文件必须是一份
             //    （两个实例会各自缓存自己的表 ⇒ "刚加的设备看不见"）。
             DeviceAdminRoutes.register(
                 server = server,

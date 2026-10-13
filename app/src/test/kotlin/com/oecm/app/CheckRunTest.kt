@@ -108,7 +108,7 @@ class CheckRunTest {
     @Test
     fun `★ check run 端到端：12 项每项都有交代，真实插件参与`() {
         val dir = tempDir()
-        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
         installAllPlugins(pluginsDir)
 
@@ -189,7 +189,7 @@ class CheckRunTest {
         //      它们观测为 USED、其余光口观测为 UNUSED —— 而**缺省口径下都是观测值**（OBSERVED），
         //      不判故障（DOC-EXCHANGE R15 的裁决）。
         val dir = tempDir()
-        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
         installAllPlugins(pluginsDir)
         val cfg = writeConfig(dir, writeChecksYaml(dir))
@@ -318,7 +318,7 @@ class CheckRunTest {
         //    ——"参数传了"与"输出干净"是两回事，前者绿着的时候端到端是坏的。
         //    故本用例只看**命令的最终输出**。
         val dir = tempDir()
-        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
         installAllPlugins(pluginsDir)
         val cfg = writeConfig(dir, writeChecksYaml(dir))
@@ -372,7 +372,7 @@ class CheckRunTest {
         //      · 逐条打印时用**中性**标记（`· OBSERVED`），既不用 ✓（会被读成通过）也不用 ✗（会被读成故障）；
         //      · "状态口径"一节显式说明"观测值不是结论"。
         val dir = tempDir()
-        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
         installAllPlugins(pluginsDir)
         val cfg = writeConfig(dir, writeChecksYaml(dir))
@@ -439,7 +439,7 @@ class CheckRunTest {
         //    （整轮拒绝），测不到"未知键"提示。这里改的是检查项 10 的插件域键
         //    （`properties` → `propertes`）：它只影响键的分类，不触发任何其它校验。
         val dir = tempDir()
-        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
         installAllPlugins(pluginsDir)
 
@@ -475,7 +475,7 @@ class CheckRunTest {
         //    （与接线前的行为一致），**并且**打出一行提示说明"这些键不是靠声明认出来的"。
         //    有了它，"某个插件忘了声明"在运行时就自报家门，而不是靠人肉看输出（今天就是这样被抓到的）。
         val dir = tempDir()
-        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         // 刻意**不装任何插件**：声明集为空 = 最典型的"接线退化"世界
         val pluginsDir = dir.resolve("plugins")
         Files.createDirectories(pluginsDir)
@@ -538,7 +538,7 @@ class CheckRunTest {
         //    原意不变：条数**固定**、不随端口数增长 —— 它防的是 §4.8 的逐口路径
         //    （284 口逐口外推 P95 640 秒）。改数字的人不得把「固定」这一半削弱。
         val dir = tempDir()
-        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
         installAllPlugins(pluginsDir)
         val cfg = writeConfig(dir, writeChecksYaml(dir))
@@ -598,7 +598,7 @@ class CheckRunTest {
         //      ⚠️ 两层的断言对象不同：引擎那条钉"抛不抛异常"，本条钉"用户看到的到底是什么"
         //      —— 只钉引擎时，把异常吞掉再产一份"看起来正常"的报告仍然可以全绿。
         val dir = tempDir()
-        CredentialStore.store(DeviceCredential("port1", "mockuser", Secret.of("mockpass".toCharArray())))
+        CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
         installAllPlugins(pluginsDir)
         val config = AppConfigLoader.load(configPath = writeConfig(dir, writeChecksYaml(dir)), env = emptyMap())
@@ -796,20 +796,18 @@ class CheckRunTest {
     }
 
     @Test
-    fun `缺型号的档案：退出码 5（拒接入），与"跑完了有 FAIL"的 6 不同`() {
+    fun `缺信任锚的档案：退出码 5（拒接入），与"跑完了有 FAIL"的 6 不同`() {
         val dir = tempDir()
-        CredentialStore.store(DeviceCredential("port1", "u", Secret.of("p".toCharArray())))
+        // ★ t80：凭据按**设备 id** 存（`CredentialRef.Store(id)` 是动态设备的唯一引用形态）⇒ key 改成 PORT1
+        CredentialStore.store(DeviceCredential("PORT1", "u", Secret.of("p".toCharArray())))
+        // ★ t80：设备进表（唯一来源）；刻意**不给信任锚** ⇒ 拒接入走"缺锚"这条 fail-closed
+        DeviceFixtures.seed(dir, "PORT1", host = "127.0.0.1", port = 830)
         val cfg = dir.resolve("app.properties")
         Files.write(
             cfg,
             """
             oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}
             oecm.checks.config=${writeChecksYaml(dir).asPropsValue()}
-            devices.PORT1.host=127.0.0.1
-            devices.PORT1.vendor=Huawei
-            devices.PORT1.credential.storeKey=port1
-            # ★ 刻意**不给信任锚**：§9.7 删除后型号不再是准入维度，拒接入必须靠"缺锚"这条 fail-closed
-            #   （原来这里靠"缺型号 ⇒ MODEL_UNKNOWN"，那条已随白名单删除）
             """.trimIndent().let { it + "\n" }.toByteArray(),
         )
         val err = ArrayList<String>()
@@ -830,17 +828,14 @@ class CheckRunTest {
     @Test
     fun `没配判据文件时拒绝执行（判据只能来自配置，§15 红线 4）`() {
         val dir = tempDir()
-        CredentialStore.store(DeviceCredential("port1", "u", Secret.of("p".toCharArray())))
+        CredentialStore.store(DeviceCredential("PORT1", "u", Secret.of("p".toCharArray())))
+        // ★ t80：设备进表，锚也在表里（这台是"档案有效、只是没配判据文件"的对照组）
+        DeviceFixtures.seed(dir, "PORT1", host = "127.0.0.1", port = 830, fingerprint = "SHA256:port1-anchor")
         val cfg = dir.resolve("app.properties")
         Files.write(
             cfg,
             """
             oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}
-            devices.PORT1.host=127.0.0.1
-            devices.PORT1.vendor=Huawei
-            devices.PORT1.model=TKP1OM256
-            devices.PORT1.credential.storeKey=port1
-            devices.PORT1.hostKey.knownHosts=${dir.resolve("known_hosts").asPropsValue()}
             """.trimIndent().let { it + "\n" }.toByteArray(),
         )
         val err = ArrayList<String>()
@@ -903,8 +898,6 @@ class CheckRunTest {
     private fun sampleProfile() = com.oecm.host.device.DeviceProfile(
         id = "PORT1",
         host = "127.0.0.1",
-        vendor = "Huawei",
-        model = "TKP1OM256",
         credential = com.oecm.host.device.CredentialRef.Store("port1"),
         hostKey = com.oecm.southbound.transport.netconf.HostKeyPolicy.KnownHosts(Path.of("/etc/oecm/known_hosts")),
     )

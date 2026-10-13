@@ -13,7 +13,7 @@
 package com.oecm.app
 
 import com.oecm.host.security.CredentialStore
-import com.oecm.host.device.DeviceStore
+import com.oecm.host.device.FileDeviceTable
 import com.oecm.mockdevice.MockScenarios
 import com.oecm.mockdevice.startMockDevice
 import org.junit.jupiter.api.AfterEach
@@ -52,9 +52,6 @@ class DeviceTrustTest {
                 "oecm.web.enabled=true",
                 "oecm.web.port=0",
                 "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
-                "devices.CFG1.host=10.1.2.3",
-                "devices.CFG1.credential.storeKey=cfg1",
-                "devices.CFG1.hostKey.fingerprints=SHA256:cfg-anchor",
             ).joinToString("\n") + "\n",
         )
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
@@ -110,7 +107,7 @@ class DeviceTrustTest {
             val human = tokenOf(runtime.config.web.authFile, "human")
             try {
                 addDevice(port, human, "DYN1", "127.0.0.1")
-                // ⚠️ 端口要指向假设备：设备表里改端口（DeviceStore 没有"改端口"的 API ⇒ 用配置里的
+                // ⚠️ 端口要指向假设备：设备表里改端口（FileDeviceTable 没有"改端口"的 API ⇒ 用配置里的
                 //    设备更合适；这里直接用 127.0.0.1 + 假设备端口重新加一台）。
                 call(port, "DELETE", DeviceAdminRoutes.PATH_DEVICES + "?id=DYN1", human)
                 val added = call(
@@ -217,7 +214,7 @@ class DeviceTrustTest {
                 // ★ 锚没被写：再探仍然 trusted=false
                 val again = call(port, "POST", DeviceAdminRoutes.PATH_TRUST_PROBE, human, """{"id":"MOCK1"}""")
                 assertEquals("false", field(again.body(), "trusted"), "被拒的确认不得改变信任锚：${again.body()}")
-                assertEquals(0, DeviceStore.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint?.length ?: 0,
+                assertEquals(0, FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint?.length ?: 0,
                     "设备表文件里不得有锚")
             } finally {
                 runtime.close()
@@ -262,7 +259,7 @@ class DeviceTrustTest {
                 // 两个指纹都在（排查中间人的第一手材料）
                 assertTrue(mismatch.body().contains(fp1) && mismatch.body().contains(fp2), mismatch.body())
                 // 锚仍是旧的（没被改）
-                assertEquals(fp1, DeviceStore.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint)
+                assertEquals(fp1, FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint)
 
                 // ★ 三个显式动作之后才改得动：撤销 → 重探 → 重确认
                 assertEquals(200, call(port, "DELETE", DeviceAdminRoutes.PATH_TRUST + "?id=MOCK1", human).statusCode())
@@ -271,7 +268,7 @@ class DeviceTrustTest {
                     200,
                     call(port, "POST", DeviceAdminRoutes.PATH_TRUST_CONFIRM, human, """{"id":"MOCK1","fingerprint":"${field(p3.body(), "fingerprint")}"}""").statusCode(),
                 )
-                assertEquals(fp2, DeviceStore.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint)
+                assertEquals(fp2, FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint)
 
                 // 审计：不符那一次**两个指纹都记了**
                 val bad = runtime.audit.snapshot().first { it.action == "device.trust.confirm" && it.result == "failed:host_key_mismatch" }
@@ -320,7 +317,7 @@ class DeviceTrustTest {
             val revoked = call(port, "DELETE", DeviceAdminRoutes.PATH_TRUST + "?id=MOCK1", human)
             assertEquals(200, revoked.statusCode(), revoked.body())
             assertTrue(revoked.body().contains("PENDING_TRUST"), revoked.body())
-            assertTrue(DeviceStore.readOnly(dir.resolve("oecm-devices")).get("MOCK1") != null, "撤销信任不删设备")
+            assertTrue(FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1") != null, "撤销信任不删设备")
             assertEquals(
                 "SHA256:from-console",
                 runtime.audit.snapshot().last { it.action == "device.trust.revoke" }.detail["previous_fingerprint"],
@@ -348,19 +345,14 @@ class DeviceTrustTest {
                 assertEquals(403, res.statusCode(), "$method $path 必须要求 device.manage：${res.body()}")
                 assertTrue(res.body().contains("device.manage"), res.body())
             }
-            // 配置设备：三条都拒（锚在配置里）
-            val cfgProbe = call(port, "POST", DeviceAdminRoutes.PATH_TRUST_PROBE, human, """{"id":"CFG1"}""")
-            assertEquals(409, cfgProbe.statusCode(), cfgProbe.body())
-            assertTrue(cfgProbe.body().contains("device_from_config"), cfgProbe.body())
-            val cfgConfirm = call(port, "POST", DeviceAdminRoutes.PATH_TRUST_CONFIRM, human, """{"id":"CFG1","fingerprint":"SHA256:x"}""")
-            assertEquals(409, cfgConfirm.statusCode(), cfgConfirm.body())
+            // ⚠️ 行为变了（t80）：原来还有一组"配置设备 ⇒ 409 device_from_config"的断言。
+            //    配置设备这条路径整体删除 ⇒ 那组断言的前提消失（不是措辞变了）。
             // 未知设备 ⇒ 404（不泄露存在性）
             val nope = call(port, "POST", DeviceAdminRoutes.PATH_TRUST_PROBE, human, """{"id":"NOPE"}""")
             assertEquals(404, nope.statusCode(), nope.body())
             assertTrue(nope.body().contains("no_device"), nope.body())
             // ★ 失败也留痕
             assertTrue(runtime.audit.snapshot().any { it.action == "device.trust.probe" && it.result == "failed:no_device" })
-            assertTrue(runtime.audit.snapshot().any { it.action == "device.trust.probe" && it.result == "failed:device_from_config" })
         } finally {
             runtime.close()
         }

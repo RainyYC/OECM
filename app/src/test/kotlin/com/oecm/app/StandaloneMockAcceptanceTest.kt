@@ -79,15 +79,20 @@ class StandaloneMockAcceptanceTest {
         CheckFixtures.installAllPlugins(plugins)
         val checksYaml = CheckFixtures.writeChecksYaml(dir)
         val cfg = dir.resolve("app.properties")
+        // ★ t80：设备进**设备表**、凭据进 **0600 凭据库**（`credential.env` 那条形态已删除）。
+        //   ⚠️ 这里必须是**文件**：本用例把 serve 当**子进程**跑，内存里的凭据它看不到。
+        DeviceFixtures.seed(dir, "MOCK1", host = "127.0.0.1", port = port, fingerprint = fingerprint)
+        val credentialsFile = dir.resolve("oecm-credentials.tsv")
+        Files.writeString(
+            credentialsFile,
+            "MOCK1\tmockuser\tmockpass\n",
+            java.nio.file.StandardOpenOption.CREATE,
+            java.nio.file.StandardOpenOption.TRUNCATE_EXISTING,
+        )
+        Files.setPosixFilePermissions(credentialsFile, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
         val lines = listOf(
             "oecm.plugins.dir=" + plugins.asPropsValue(),
             "oecm.checks.config=" + checksYaml.asPropsValue(),
-            "devices.MOCK1.host=127.0.0.1",
-            "devices.MOCK1.port=$port",
-            "devices.MOCK1.vendor=Huawei",
-            "devices.MOCK1.model=TKP1OM256",
-            "devices.MOCK1.credential.env=MOCK1",
-            "devices.MOCK1.hostKey.fingerprints=$fingerprint",
         )
         Files.write(cfg, (lines.joinToString("\n") + "\n").toByteArray())
         return cfg

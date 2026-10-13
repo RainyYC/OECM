@@ -242,12 +242,9 @@ class ServeCheckTest {
         CheckFixtures.storeMockCredential()
         CheckFixtures.installAllPlugins(dir.resolve("plugins"))
         val checks = CheckFixtures.writeChecksYaml(dir)
-        val cfg = CheckFixtures.writeConfig(
-            dir, checks,
-            listOf("devices.PORT2.host=10.9.9.9", "devices.PORT2.vendor=Huawei",
-                "devices.PORT2.model=TKP1OM256", "devices.PORT2.credential.storeKey=absent-key",
-                "devices.PORT2.hostKey.knownHosts=" + dir.resolve("known_hosts").asPropsValue()),
-        )
+        // ★ t80：设备进表（唯一来源）；锚给了、凭据**不给** ⇒ 拒接入走"凭据取不到"这一档。
+        DeviceFixtures.seed(dir, "PORT2", host = "10.9.9.9", port = 830, fingerprint = "SHA256:port2-anchor")
+        val cfg = CheckFixtures.writeConfig(dir, checks, emptyList())
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
         AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = emptyMap())).use { runtime ->
             val errors = ArrayList<String>()

@@ -119,19 +119,20 @@ class DisplayTextContractTest {
             CheckFixtures.storeMockCredential()
             CheckFixtures.installAllPlugins(dir.resolve("plugins"))
             val checksYaml = CheckFixtures.writeChecksYaml(dir)
+            // ★ t80：设备进表（唯一来源）+ 凭据进凭据库。
+            //   ⚠️ 这条用例要的是"**真的跑起来**"（看大报告的文案），所以凭据必须给；
+            //      "凭据取不到"那条拒绝路径由下面 ④ 的用例专门覆盖。
+            DeviceFixtures.seedWithCredential(
+                dir, "MOCK1", host = "127.0.0.1", port = device.port,
+                username = "mockuser", password = "mockpass",
+                fingerprint = device.hostKeyFingerprint,
+            )
             val cfg = dir.resolve("app.properties")
             Files.write(
                 cfg,
                 listOf(
                     "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
                     "oecm.checks.config=" + checksYaml.asPropsValue(),
-                    "devices.MOCK1.host=127.0.0.1",
-                    "devices.MOCK1.port=${device.port}",
-                    "devices.MOCK1.vendor=Huawei",
-                    "devices.MOCK1.model=TKP1OM256",
-                    "devices.MOCK1.credential.storeKey=port1",
-                    // ★ 真机式的信任锚：指纹来自假设备启动时打印的那一个
-                    "devices.MOCK1.hostKey.fingerprints=${device.hostKeyFingerprint}",
                 ).joinToString("\n").plus("\n").toByteArray(),
             )
 
@@ -242,19 +243,19 @@ class DisplayTextContractTest {
             CheckFixtures.storeMockCredential()
             CheckFixtures.installAllPlugins(dir.resolve("plugins"))
             val checksYaml = CheckFixtures.writeChecksYaml(dir)
+            // ★ t80：设备进表；锚里写一个**别的**指纹 ⇒ 走"指纹不符"那条拒绝路径。
+            //   ⚠️ 必须**同时给凭据**：凭据检查在预检期（连接之前）⇒ 没有凭据就轮不到指纹那一步。
+            DeviceFixtures.seedWithCredential(
+                dir, "MOCK1", host = "127.0.0.1", port = device.port,
+                username = "mockuser", password = "mockpass",
+                fingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            )
             val cfg = dir.resolve("wrong-fingerprint.properties")
             Files.write(
                 cfg,
                 listOf(
                     "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
                     "oecm.checks.config=" + checksYaml.asPropsValue(),
-                    "devices.MOCK1.host=127.0.0.1",
-                    "devices.MOCK1.port=${device.port}",
-                    "devices.MOCK1.vendor=Huawei",
-                    "devices.MOCK1.model=TKP1OM256",
-                    "devices.MOCK1.credential.storeKey=port1",
-                    // ★ 故意写一个**别的**指纹 ⇒ 走"指纹不在白名单内"那条拒绝路径
-                    "devices.MOCK1.hostKey.fingerprints=SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
                 ).joinToString("\n").plus("\n").toByteArray(),
             )
 

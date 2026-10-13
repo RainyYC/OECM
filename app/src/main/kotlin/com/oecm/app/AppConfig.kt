@@ -26,8 +26,10 @@ package com.oecm.app
 
 import com.oecm.host.device.CredentialRef
 import com.oecm.host.device.DeviceProfile
-import com.oecm.host.device.DeviceStore
-import com.oecm.host.security.CredentialFile
+import com.oecm.host.device.DeviceTable
+import com.oecm.host.device.FileDeviceTable
+import com.oecm.host.security.CredentialVault
+import com.oecm.host.security.FileCredentialVault
 import com.oecm.session.SessionConfig
 import com.oecm.session.SessionConfigLoader
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
@@ -178,8 +180,11 @@ data class AppConfig(
     /**
      * 动态设备表目录（`oecm-devices/<id>.properties`，0600；t74 切片①/②）。
      *
-     * ★ [devices] 已经把**配置里的设备与动态表里的设备合在一起**（后者由 loader 读入），
-     *   而 [configDeviceIds] 用来回答"这台是从配置来的吗"（⇒ 不可被 API 删除、凭据走 env/Vault）。
+     * ★★ **设备只有一个来源**（t80）：[devices] 就是**动态设备表**里的全部设备。
+     *   配置里的 `devices.<id>.*`（含 `.credential.*` / `.hostKey.*`）**已删除**：
+     *   遗留键 ⇒ **启动失败**（与 §9.7 的 `admission.*` 同一条口径）。
+     *   ⇒ 于是"两个真相来源"带来的一整族东西（合并规则 / 同 id 冲突检查 / `source` 字段 /
+     *     `device_from_config` / "删了重启又回来"）**一起消失了**。
      *
      * ⚠️⚠️ **路径语义（t76 定死，与 [credentialsFile] 同一条规则）**：
      *   · 相对路径一律以**配置文件所在目录**为锚 ⇒ 从任何目录启动，只要配置文件相同，
@@ -201,9 +206,6 @@ data class AppConfig(
      *    （a）测试把库落在**模块目录**里（套件因此不幂等）、（b）`serve` 从哪个目录启动就读哪个库。
      */
     val credentialsFile: Path,
-
-    /** 来自 `oecm.properties` 的设备 id（**不可被 API 删/改凭据**：它们重启后会自己回来）。 */
-    val configDeviceIds: Set<String> = emptySet(),
 
     /** §14 判据配置路径（null = 未配置 ⇒ `check run` 拒绝执行）。 */
     val checksConfigPath: Path? = null,
@@ -714,41 +716,47 @@ object AppConfigLoader {
             )
         }
 
+        // ★★ 设备配置键已删除（t80）：遗留 `devices.<id>.*` ⇒ **拒绝启动**。
+        //   为什么与 `admission.*` 同一条口径（响亮、而非向后兼容地忽略）：
+        //   · 这两者是"设备的**第二个来源**"，而静默忽略会让运维以为"我在配置里配的设备还在"——
+        //     实际它不在设备表里、连不上、也不会出现在面板上（最坏的一类故障：**看起来配过了**）；
+        //   · 报错本身就把**现在怎么加设备**讲清楚（见下），故升级成本只是一次知情的确认。
+        val removedDeviceKeys = props.stringPropertyNames()
+            .filter { it.startsWith(ConfigKeys.DEVICE_PREFIX) }
+            .sorted()
+        if (removedDeviceKeys.isNotEmpty()) {
+            throw ConfigException(
+                "配置里有 ${removedDeviceKeys.size} 个已删除机制的键（devices.<设备id>.<字段> 设备档案，t80 已删除）：" +
+                    "${removedDeviceKeys.joinToString("、")}。" +
+                    "⚠️ 设备现在只有一个来源：设备表（" + ConfigKeys.DEVICES_DIR + " 指向的目录，一台一个文件）。" +
+                    "加设备只有一条路：POST /api/devices（面板的「加设备」或 CLI 走的是同一条）。" +
+                    "设备表是持久的 ⇒ 加一次就一直在，删了就真的不回来。" +
+                    "要启动，请把这些键从配置里删掉（这正是一次知情的确认）。",
+            )
+        }
+
         // ---- 动态设备表 + 文件凭据库（t74 切片①②）----
         val devicesDir = raw(ConfigKeys.DEVICES_DIR)?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { resolveAgainstAnchor(ConfigKeys.DEVICES_DIR, it) }
-            ?: resolveDefault(ConfigKeys.DEVICES_DIR, DeviceStore.DIR_DEFAULT)
+            ?: resolveDefault(ConfigKeys.DEVICES_DIR, FileDeviceTable.DIR_DEFAULT)
         val credentialsFile = raw(ConfigKeys.CREDENTIALS_FILE)?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { resolveAgainstAnchor(ConfigKeys.CREDENTIALS_FILE, it) }
-            ?: resolveDefault(ConfigKeys.CREDENTIALS_FILE, CredentialFile.DEFAULT_FILE)
-        val configDevices = DeviceProfiles.parse(allProps, hostKey)
+            ?: resolveDefault(ConfigKeys.CREDENTIALS_FILE, FileCredentialVault.DEFAULT_FILE)
         // ★ 动态设备：一台一个文件（0600）。它的凭据引用是 `Store(<id>)`（key=deviceId），
         //   信任锚是"已确认的指纹"（**没有 TOFU 这一档**，P9）。
-        val dynamic = DeviceStore.readOnly(devicesDir).list().map { d ->
+        val dynamic = FileDeviceTable.readOnly(devicesDir).list().map { d ->
             DeviceProfile(
                 id = d.id,
                 host = d.host,
                 port = d.port,
-                vendor = d.vendor,
-                model = d.model,
                 credential = com.oecm.host.device.CredentialRef.Store(d.id),
                 hostKey = d.fingerprint?.takeIf { it.isNotBlank() }
                     ?.let { com.oecm.southbound.transport.netconf.HostKeyPolicy.Fingerprints(setOf(it)) },
             )
         }
-        // ★ 两侧同 id ⇒ **启动失败**（不是"后写的赢"）：两台不同的机器共用一个名字，
-        //   会让审计里的 device=PORT1 指向两个不同的物理事实，且事后无法分辨。
-        val clash = configDevices.map { it.id }.intersect(dynamic.map { it.id }.toSet())
-        if (clash.isNotEmpty()) {
-            throw ConfigException(
-                "设备 id 同时出现在 oecm.properties 与动态设备表里：${clash.sorted()}。" +
-                    "一个 id 只能有一个事实来源（否则'连的是哪台'取决于加载顺序）。" +
-                    "请改名，或把配置里那份删掉。",
-            )
-        }
         // ★ 凭据库（0600）：加载进 CredentialStore，让 `CredentialRef.Store(id)` 取得到。
         //   ⚠️ 这是**启动期装配**的一部分（与令牌文件的加载同一性质），失败即启动失败。
-        runCatching { CredentialFile.open(credentialsFile) }.getOrElse { throw ConfigException(it.message ?: "凭据库加载失败") }
+        runCatching { FileCredentialVault.open(credentialsFile) }.getOrElse { throw ConfigException(it.message ?: "凭据库加载失败") }
 
         val demo = DemoConfig(
             port = intOf(raw(ConfigKeys.DEMO_PORT) ?: "0", ConfigKeys.DEMO_PORT),
@@ -771,12 +779,11 @@ object AppConfigLoader {
             pluginRaw = pluginRaw,
             demo = demo,
             hostKey = hostKey,
-            // 设备档案（R13 的 devices.* 布局）。逐台信任锚优先于全局 hostKey；
-            // 两者都没有时档案里 hostKey=null ⇒ 建连被拒（fail-closed，见 DeviceProfiles）。
-            devices = configDevices + dynamic,
+            // 设备 = **设备表**（唯一来源，t80）。没有信任锚的 ⇒ hostKey=null ⇒ 建连被拒
+            //（fail-closed + P9：动态设备**没有 TOFU 这一档**）。
+            devices = dynamic,
             devicesDir = devicesDir,
             credentialsFile = credentialsFile,
-            configDeviceIds = configDevices.map { it.id }.toSet(),
             checksConfigPath = raw(ConfigKeys.CHECKS_CONFIG)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { resolveAgainstAnchor(ConfigKeys.CHECKS_CONFIG, it) },
             web = webOf(

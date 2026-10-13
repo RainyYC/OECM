@@ -159,7 +159,7 @@ object CredentialStore {
      * 忘掉一条（**删设备即删凭据**时用，t74）。
      *
      * ⚠️ 与 [clear] 的区别：那条是"整库复位"（测试/停机用），本方法是**单条**，
-     *    且必须由 [CredentialFile.remove] 成对调用 —— 否则会出现
+     *    且必须由 [FileCredentialVault.remove] 成对调用 —— 否则会出现
      *    "文件里删了、内存里还在"（下一次扫描仍然用旧口令，而运维以为已经删了）。
      *
      * @return 是否本来就有

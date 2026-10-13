@@ -454,16 +454,12 @@ class InspectionApprovalTest {
     private fun assemble(dir: Path, extra: List<String> = emptyList(), env: Map<String, String> = emptyMap()): AppRuntime {
         val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }
         val cfg = dir.resolve("app.properties")
+        // ★ t80：设备只有一个来源（设备表）—— 夹具改为写表（与走 API 加设备同一条路）。
+        DeviceFixtures.seedWithCredential(dir, "managed", host = "10.1.2.3", port = 830, fingerprint = "SHA256:managed-anchor")
         Files.writeString(
             cfg,
             (listOf(
                 "oecm.plugins.dir=${plugins.asPropsValue()}",
-                "oecm.device.hostKey.tofu=true",
-                "devices.managed.host=10.1.2.3",
-                "devices.managed.port=830",
-                "devices.managed.vendor=acme",
-                "devices.managed.model=OXC-1",
-                "devices.managed.credential.storeKey=managed",
                 "oecm.web.enabled=true",
                 "oecm.web.port=0",
                 "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
@@ -869,17 +865,15 @@ class InspectionApprovalTest {
                 listOf(
                     "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
                     "oecm.checks.config=" + CheckFixtures.writeChecksYaml(dir).asPropsValue(),
-                    "devices.MOCK1.host=127.0.0.1",
-                    "devices.MOCK1.port=${device.port}",
-                    "devices.MOCK1.vendor=Huawei",
-                    "devices.MOCK1.model=TKP1OM256",
-                    "devices.MOCK1.credential.env=MOCK1",
-                    "devices.MOCK1.hostKey.fingerprints=${device.hostKeyFingerprint}",
                     "oecm.web.enabled=true",
                     "oecm.web.port=0",
                     "oecm.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue(),
                 ).joinToString("\n") + "\n",
             )
+            // ★ t80：设备进表、凭据进凭据库（内存里给一份即可 —— 进程内解析走 CredentialStore）。
+            //   原来靠 `credential.env=MOCK1` + 环境变量；那条引用形态已随配置设备一起删除。
+            DeviceFixtures.seed(dir, "MOCK1", "127.0.0.1", device.port, device.hostKeyFingerprint)
+            CredentialStore.store(DeviceCredential("MOCK1", "mockuser", Secret.of("mockpass".toCharArray())))
             val env = mapOf("OECM_DEVICE_MOCK1_USERNAME" to "mockuser", "OECM_DEVICE_MOCK1_PASSWORD" to "mockpass")
             val config = AppConfigLoader.load(configPath = cfg, env = env)
             val runtime = AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = env))

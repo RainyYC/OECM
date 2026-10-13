@@ -55,7 +55,10 @@ internal object CheckFixtures {
     }
 
     /**
-     * 配置：一台正常档案（三要素齐 + 信任锚 + 凭据引用 + 白名单），外加 [extra] 行。
+     * 配置 + **一台设备进设备表**（t80：设备只有一个来源），外加 [extra] 行。
+     *
+     * ★ 默认给这台设备**锚**但不给凭据 ⇒ "凭据取不到"这条拒绝路径天然成立；
+     *   需要它能连通的用例自己调 [storeMockCredential]（默认键已改成设备 id `PORT1`）。
      *
      * @param extra 追加行（如只读 HTTP 面的 `oecm.web.*`）。⚠️ 值里的路径必须走
      *        `.asPropsValue()`：`Properties.load` 会把 `\` 当转义吃掉（有专门扫描测试盯这条）。
@@ -67,12 +70,8 @@ internal object CheckFixtures {
         val lines = listOf(
             "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
             "oecm.checks.config=" + checksYaml.asPropsValue(),
-            "devices.PORT1.host=127.0.0.1",
-            "devices.PORT1.vendor=Huawei",
-            "devices.PORT1.model=TKP1OM256",
-            "devices.PORT1.credential.storeKey=port1",
-            "devices.PORT1.hostKey.knownHosts=" + dir.resolve("known_hosts").asPropsValue(),
         ) + extra
+        DeviceFixtures.seed(dir, "PORT1", host = "127.0.0.1", port = 830, fingerprint = "SHA256:port1-anchor")
         Files.write(cfg, (lines.filter { it.isNotBlank() }.joinToString("\n") + "\n").toByteArray())
         return cfg
     }
@@ -120,7 +119,7 @@ internal object CheckFixtures {
     }
 
     /** 放一份设备凭据进凭据库（mock 设备的账号口令）。 */
-    fun storeMockCredential(storeKey: String = "port1") {
+    fun storeMockCredential(storeKey: String = "PORT1") {
         CredentialStore.store(DeviceCredential(storeKey, "mockuser", Secret.of("mockpass".toCharArray())))
     }
 }

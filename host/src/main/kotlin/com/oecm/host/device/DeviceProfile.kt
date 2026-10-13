@@ -53,10 +53,6 @@ data class DeviceProfile(
     /** 设备地址。⚠️ 建议**字面 IPv4**：域名会让「这台是哪台」取决于 DNS（审计里的 device 就成了易变的东西）。 */
     val host: String,
     val port: Int = DEFAULT_PORT,
-    /** 厂商，如 `huawei`；未知传 null（→ 拒绝接入，不是放行）。 */
-    val vendor: String? = null,
-    /** 型号（**整机型号**，非板卡型号）；未知传 null（→ 即 §11.2-B4 的当前状态）。 */
-    val model: String? = null,
     /** 凭据**引用**（不是凭据本身，§9.2）。 */
     val credential: CredentialRef,
     /**
@@ -71,20 +67,19 @@ data class DeviceProfile(
         require(id.isNotBlank()) { "设备档案的 id 不得为空" }
         require(host.isNotBlank()) { "设备档案 $id 的 host 不得为空" }
         require(port in 1..65535) { "设备档案 $id 的端口非法：$port" }
-        require(vendor == null || vendor.isNotBlank()) { "设备档案 $id 的厂商写了空串：要么给值，要么传 null 表示未知" }
-        require(model == null || model.isNotBlank()) { "设备档案 $id 的型号写了空串：要么给值，要么传 null 表示未知" }
         // ⚠️ 不给凭据类型加任何"可空/默认"逃生口：没有凭据引用的档案在建连时必然失败，
         //    那还不如在**构造期**就拒绝——早失败、错得明显。
     }
 
     /**
-     * 三要素（host/vendor/model）是否齐全。
+     * ★ **设备档案只有 id + 连接信息**（t80）。
      *
-     * ⚠️ §9.7 删除后它**不再参与准入**：型号未知**不再**意味着连不上。
-     *    它现在只是一个**如实呈现**的事实（设备视图里显示「型号未知」），
-     *    并把过去由 `MODEL_UNKNOWN` 承担的那条绊线，换成「**probe 必做**」（设计文 §8.3）。
+     * 厂商/型号**已经从数据结构里删掉**（用户的理由：我们并不关心设备的品牌、型号）：
+     * 它们在 t74 删 §9.7 时就已经**不再参与任何判据**（`RefusalReason` 那时是 7→3），
+     * 故删起来是干净的 —— 没有"少一个字段就连不上"的隐含依赖。
+     * ⚠️ 反过来说：既然没有判据依赖它们，**谁也别再把它加回来当准入条件**
+     *    （那是"用元数据当闸门"的老毛病，§9.7 已经栽过一次）。
      */
-    val isFullyEnumerated: Boolean get() = vendor != null && model != null
 
     companion object {
         /** NETCONF over SSH 的默认端口（§8）。 */

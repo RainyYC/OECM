@@ -244,7 +244,7 @@ internal object CheckReportRenderer {
         val nameOf = specs.associate { it.id to it.name }
         appendLine("=== 巡检报告 ===")
         appendLine("设备      : ${profile.id}（${profile.host}:${profile.port}）")
-        appendLine("厂商/型号 : ${profile.vendor ?: "（未知）"} / ${profile.model ?: "（未知）"}")
+        // t80：厂商/型号已从设备档案里删掉（我们并不关心品牌型号）⇒ 这行也不再有内容可印。
         appendLine("快照时刻  : ${report.startedAt}")
         appendLine("判据配置  : $checksPath")
         appendLine("计划项数  : ${specs.size}（§2 全部十二项）")
