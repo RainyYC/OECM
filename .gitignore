@@ -79,3 +79,8 @@ build-logs-*.log
 
 # CI 收集交付物用的中转目录（从 .bundle-out 挪出来，避开 upload-artifact 的隐藏目录默认）
 dist/
+
+# Lead 写提交信息用的临时文件（曾因 `git add -A` 被误提交一次 —— 2026-10-13）
+.git-msg.txt
+.git-merge-msg.txt
+.git-fix-msg.txt
