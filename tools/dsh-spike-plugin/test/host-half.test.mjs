@@ -510,3 +510,38 @@ test("★ t78：执行路由（/oecm/device-requests/execute）已代理，且�
   assert.equal(String(captured).includes("ops-ro"), false, "★ 也不得出现 username");
   assert.equal(String(captured).includes("CONSUMED"), true, "执行后的状态照抄后端");
 });
+
+test("★ t83：进度路由已代理（?device= 原样透传、纯读），且 404 no_progress 原样带回", async () => {
+  const cfg = await okConfig();
+  const registered = [];
+  apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
+  const route = registered.find((r) => r.path === ROUTES.PROGRESS);
+  assert.ok(route !== undefined, "缺少进度路由的代理：" + ROUTES.PROGRESS);
+  const paths = registered.map((r) => r.path);
+  assert.equal(new Set(paths).size, paths.length, "有路径被注册两次：" + paths.join(","));
+
+  let seen = null;
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seen = { url, method: init.method };
+    return { status: 200, ok: true, text: async () => JSON.stringify({ device: "MOCK1", state: "RUNNING", doneSteps: 3, totalSteps: 11, currentStep: "ports", startedAt: "2026-10-13T09:00:00Z", finishedAt: null, failedStep: null, message: null }) };
+  };
+  let captured = null;
+  try {
+    await route.handler({ method: "GET", url: "/oecm/inspection/progress?device=MOCK1" }, { writeHead: () => {}, end: (b) => { captured = b; } });
+  } finally {
+    globalThis.fetch = orig;
+  }
+  assert.equal(seen.method, "GET");
+  assert.match(seen.url, /\/api\/inspection\/progress\?device=MOCK1$/);
+  assert.equal(String(captured).includes("\"state\":\"RUNNING\""), true, "状态照抄后端");
+  assert.equal(String(captured).includes("totalSteps"), true);
+
+  // ★ 404 no_progress 必须**原样**带回（面板据此判"当前没在跑"，不是 0%）
+  const r = await callUpstream(cfg, { method: "GET", path: "/api/inspection/progress", query: "device=MOCK2" }, {
+    fetch: async () => ({ status: 404, ok: false, text: async () => JSON.stringify({ error: "no_progress", message: "这台设备没有在跑的巡检，也没有可说的历史（⚠️ 这不是「进度 0%」）" }) }),
+  });
+  assert.equal(r.status, 404);
+  assert.equal(r.body.ok, false);
+  assert.equal(r.body.response.error, "no_progress");
+});

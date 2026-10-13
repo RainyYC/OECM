@@ -79,6 +79,8 @@ window.__ModuleLoader__.load({
 		  DEVICE_REQUESTS: "oecm/device-requests",
 		  DEVICE_APPROVE: "oecm/device-requests/approve",
 		  DEVICE_REJECT: "oecm/device-requests/reject",
+		  /** ★ t83：某台设备的巡检进度（纯读；轮询间隔前端定）。 */
+		  PROGRESS: "oecm/inspection/progress",
 		};
 
 		/** 能力 wire 名（后端 `ApiCapability`）—— 面板只看这四个字符串，**不猜"我是人还是 Agent"**。 */
@@ -1393,6 +1395,8 @@ window.__ModuleLoader__.load({
 		        "data-oecm-spike": "scroll",
 		        style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "0 20px 20px" },
 		        children: jsxs("div", { children: [
+		          // ★ t83 进度区（**只在专属视图**：那是"这台设备在跑什么"）
+		          jsx(ProgressBlock, { key: "pg", deviceId: props.deviceId }),
 		          // ★ t75 设备事实（身份/信任/凭据；全是后端字段原样）+ 删除入口
 		          jsxs("section", {
 		            key: "facts",
@@ -2207,6 +2211,190 @@ window.__ModuleLoader__.load({
 		      note
 		        ? jsx("div", { key: "n2", "data-oecm-spike": "change-request-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text })
 		        : null,
+		    ],
+		  });
+		}
+
+		// ============================================================================
+		// ★★ 巡检进度（t83）：四种状态，**404 不是 0%**
+		//
+		// 契约（**以代码为准**：`app/src/main/kotlin/com/oecm/app/InspectionProgressRoutes.kt`）：
+		//   `GET /api/inspection/progress?device=<id>`，能力 `inspection.read`，
+		//   200 `{device,state,doneSteps,totalSteps,currentStep,startedAt,finishedAt,failedStep,message}`
+		//   ｜ 400 ｜ 403（**先于 404**）｜ 404 `no_progress`。
+		//   ★ 后端那条 404 的原文自己就写着「⚠️ 这不是「进度 0%」」。
+		//
+		// 【本段要保住的三条性质（都是"结构上"而不是"记得写"）】
+		//   ① **没在跑 ⇒ 不画条**：404/`no_progress` ⇒ `kind:"none"`、`percent: null`
+		//      ⇒ 组件里根本不渲染条（一个停在 0% 的假进度条**比没有进度条更糟**）；
+		//   ② **失败 ⇒ 不画条**：`FAILED`/`CANCELLED` ⇒ `percent: null` ⇒ 不会出现"卡在 99%"；
+		//      失败显示 `failedStep` + `message`（纯文本）；
+		//   ③ **未知状态 ⇒ 不画条也不编名字**：`state` 原样转述，`percent: null`。
+		//   ★ `percent` 为 null 时**没有条**；为数字时才画 —— 这一条由 `test/progress-view.test.mjs` 钉住。
+		// ============================================================================
+		/** @oecm-progress:begin */
+		/** 正在跑的两种状态（与 host 的 `JobState` 同一套词，不另造）。 */
+		const PROGRESS_RUNNING = ["RUNNING", "PENDING"];
+		/** 终态（跑到这里就不该再有定时器了）。 */
+		const PROGRESS_TERMINAL = ["SUCCESS", "FAILED", "CANCELLED"];
+
+		/**
+		 * `doneSteps/totalSteps` → 百分比（**画条的宽度**）。
+		 *
+		 * ⚠️ `total` 为 0 / 非数 / 负数 ⇒ 返回 `null`（**不画条**）——
+		 *    否则会算出 `NaN`/`Infinity`，而 `NaN` 正是 t71 那张网要抓的东西。
+		 */
+		function progressPercent(done, total) {
+		  const d = Number(done);
+		  const t = Number(total);
+		  if (!Number.isFinite(d) || !Number.isFinite(t) || t <= 0 || d < 0) return null;
+		  return Math.max(0, Math.min(100, Math.round((d / t) * 100)));
+		}
+
+		/**
+		 * 把一次进度调用归一成界面要用的形状。
+		 *
+		 * @param result `callJson` 的返回（`{ ok, status, body }`）
+		 * @returns `{ kind, state, done, total, percent, currentStep, failedStep, message, startedAt, finishedAt }`
+		 *   · `kind`: `none`（没在跑）｜`running`｜`success`｜`failed`｜`cancelled`｜`other`（未知状态）｜`error`
+		 *   · `percent`: **数字才有条**；`none`/`failed`/`cancelled`/`other` 一律 `null`
+		 */
+		function progressView(result) {
+		  const body = (result && result.body) || {};
+		  // 宿主半边的错误（令牌读不到 / 连不上上游）：单独一类，别跟"没在跑"混
+		  if (body.error !== undefined) {
+		    const e = body.error || {};
+		    return { kind: "error", code: textOf(e.code), message: textOf(e.message), required: textOf(e.required), percent: null };
+		  }
+		  const up = body.response || {};
+		  const code = typeof up.error === "string" ? up.error : "";
+		  if (code === "no_progress") return { kind: "none", percent: null };   // ★ 没在跑（**不是 0%**）
+		  if (code !== "") {
+		    return { kind: "error", code: code, message: textOf(up.message), required: textOf(up.required), percent: null };
+		  }
+		  const state = textOf(up.state);
+		  const done = Number(up.doneSteps);
+		  const total = Number(up.totalSteps);
+		  const kind =
+		    PROGRESS_RUNNING.indexOf(state) >= 0 ? "running"
+		      : state === "SUCCESS" ? "success"
+		        : state === "FAILED" ? "failed"
+		          : state === "CANCELLED" ? "cancelled"
+		            : "other";
+		  // ★ 只有"在跑"与"成功"才画条（成功时后端给的 doneSteps 就等于 totalSteps）；
+		  //   失败/取消/未知一律不画 —— 免得把失败画成"卡在 99%"。
+		  const barrable = kind === "running" || kind === "success";
+		  return {
+		    kind: kind,
+		    state: state,
+		    done: Number.isFinite(done) ? done : null,
+		    total: Number.isFinite(total) ? total : null,
+		    percent: barrable ? progressPercent(done, total) : null,
+		    currentStep: textOf(up.currentStep),
+		    failedStep: textOf(up.failedStep),
+		    message: textOf(up.message),
+		    startedAt: up.startedAt === null || up.startedAt === undefined ? "" : textOf(up.startedAt),
+		    finishedAt: up.finishedAt === null || up.finishedAt === undefined ? "" : textOf(up.finishedAt),
+		  };
+		}
+
+		/** 只在这两种状态下开轮询（跑完就停 ⇒ 不留一个永远转的定时器）。 */
+		function shouldPoll(state) {
+		  return PROGRESS_RUNNING.indexOf(textOf(state)) >= 0;
+		}
+		/** @oecm-progress:end */
+
+		/**
+		 * 进度区（**只在设备专属视图**：那是"这台设备在跑什么"）。
+		 *
+		 * ⚠️ 措辞纪律：轮询 1 秒 ⇒ 界面上的数字**最坏晚 1 秒** ⇒ 文案写「每 1 秒刷新」，
+		 *    **不写「实时」**（后端 `InspectionProgressRoutes` 的文件头就是这么要求的）。
+		 */
+		function ProgressBlock(props) {
+		  const React = require("react");
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+
+		  const [view, setView] = React.useState({ kind: "loading" });
+		  const [ticks, setTicks] = React.useState(0);
+
+		  const load = React.useCallback(function () {
+		    callJson(ROUTES.PROGRESS + "?device=" + encodeURIComponent(String(props.deviceId)))
+		      .then(function (r) { setView(progressView(r)); })
+		      .catch(function (e) { setView({ kind: "error", code: "PLUGIN_ROUTE_UNAVAILABLE", message: String(e && e.message ? e.message : e) }); });
+		  }, [props.deviceId]);
+
+		  React.useEffect(function () { load(); }, [load]);
+
+		  // ★ 轮询**只在"在跑"时开**：依赖里放了 `view.kind` ⇒ 状态一变终态，cleanup 会清掉定时器，
+		  //   下一次 effect 直接 early-return（不建新定时器）⇒ **不会留一个永远转的定时器**。
+		  React.useEffect(function () {
+		    if (view.kind !== "running") return undefined;
+		    const timer = setInterval(function () {
+		      setTicks(function (n) { return n + 1; });
+		      load();
+		    }, 1000);
+		    return function () { clearInterval(timer); };
+		  }, [view.kind, load]);
+
+		  // ★ 只有"拿到一个数字"才可能有条：`null`/`undefined`/非数字一律没有条 ——
+		  //   这一条是结构性的（不是"记得别画"），也顺带保证 DOM 里永远不会出现 undefined。
+		  const pct = typeof view.percent === "number" && Number.isFinite(view.percent) ? view.percent : null;
+		  const bar =
+		    pct === null
+		      ? null
+		      : jsxs("div", {
+		        key: "bar",
+		        "data-oecm-spike": "progress-bar",
+		        "data-percent": String(pct),
+		        "data-done": String(view.done),
+		        "data-total": String(view.total),
+		        style: { height: "6px", borderRadius: "3px", background: "var(--dsw-alias-bg-l2, rgba(0,0,0,0.08))", overflow: "hidden", margin: "6px 0" },
+		        children: [
+		          jsx("div", { key: "f", style: { width: String(pct) + "%", height: "100%", background: "var(--dsw-alias-label-secondary)" } }),
+		        ],
+		      });
+
+		  let body;
+		  if (view.kind === "loading") {
+		    body = jsx("div", { "data-oecm-spike": "progress-loading", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "正在取进度…" });
+		  } else if (view.kind === "none") {
+		    // ★★ 404 no_progress ⇒ **没在跑**：这里**没有 bar 元素**（不是 0% 的条）
+		    body = jsx("div", { "data-oecm-spike": "progress-none", children: "当前没有在跑的巡检（后端 404 no_progress：它自己写着「这不是「进度 0%」」）。" });
+		  } else if (view.kind === "error") {
+		    body = jsx("div", { "data-oecm-spike": "progress-error", style: { color: "var(--dsw-alias-state-error-primary)" }, children:
+		      "取进度失败：" + view.message + "（" + view.code + "）" + (view.required === "" ? "" : "—— 需要能力 " + view.required) });
+		  } else if (view.kind === "running") {
+		    body = jsxs("div", { key: "r", "data-oecm-spike": "progress-running", children: [
+		      jsx("div", { key: "1", children: "state=" + view.state + " · 已完成 " + String(view.done) + "/" + String(view.total) + (view.currentStep === "" ? "" : " · 当前步 " + view.currentStep) }),
+		      bar,
+		      jsx("div", { key: "2", "data-oecm-spike": "progress-polling", style: { color: "var(--dsw-alias-label-tertiary)" }, children:
+		        "每 1 秒刷新（轮询；界面上的数字最坏晚 1 秒）" }),
+		    ] });
+		  } else if (view.kind === "success") {
+		    body = jsxs("div", { key: "s", "data-oecm-spike": "progress-success", children: [
+		      jsx("div", { key: "1", children: "state=" + view.state + " · 已完成 " + String(view.done) + "/" + String(view.total) + (view.finishedAt === "" ? "" : " · 完成于 " + formatLocal(view.finishedAt)) }),
+		      bar,
+		    ] });
+		  } else if (view.kind === "failed" || view.kind === "cancelled") {
+		    // ★★ 失败**不画条**（percent 是 null ⇒ 上面那个 bar 压根没构造）：显示失败在哪一步 + 后端的话
+		    body = jsxs("div", { key: "f", "data-oecm-spike": "progress-failed", children: [
+		      jsx("div", { key: "1", children: "state=" + view.state + " · 未完成 " + String(view.done) + "/" + String(view.total) + (view.failedStep === "" ? "" : " · 失败在 " + view.failedStep) }),
+		      view.message === "" ? null : jsx("div", { key: "2", "data-oecm-spike": "progress-failed-message", style: { color: "var(--dsw-alias-state-error-primary)" }, children: withEmphasis(view.message) }),
+		    ] });
+		  } else {
+		    body = jsx("div", { key: "o", "data-oecm-spike": "progress-other", children:
+		      "state=" + view.state + " · 已完成 " + String(view.done) + "/" + String(view.total) + "（这个状态面板没有登记，原样显示）" });
+		  }
+
+		  return jsxs("section", {
+		    "data-oecm-spike": "progress",
+		    "data-progress-kind": view.kind,
+		    "data-progress-ticks": String(ticks),
+		    style: { marginBottom: "12px", padding: "10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px", fontSize: "12px" },
+		    children: [
+		      jsx("div", { key: "h", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "这台设备的巡检进度（后端快照，纯读）" }),
+		      body,
 		    ],
 		  });
 		}

@@ -89,6 +89,8 @@ export const ROUTES = {
   DEVICE_REJECT: "/oecm/device-requests/reject",
   /** ★ t78：领票执行（**只有申请人本人**能过；口令在这一条上才提交）。 */
   DEVICE_EXECUTE: "/oecm/device-requests/execute",
+  /** ★ t83：某台设备的巡检进度（**纯读、立刻返回**；轮询间隔由前端定）。 */
+  PROGRESS: "/oecm/inspection/progress",
 };
 
 /**
@@ -493,6 +495,7 @@ const UPSTREAM = {
   DEVICE_APPROVE: "/api/device-requests/approve",
   DEVICE_REJECT: "/api/device-requests/reject",
   DEVICE_EXECUTE: "/api/device-requests/execute",
+  PROGRESS: "/api/inspection/progress",
 };
 
 /**
@@ -625,6 +628,14 @@ export function apply(ctx, config) {
   //    经过本进程；本进程**不回显、不进日志、不写进任何响应体**（上游按契约也只回长度）。
   // ==========================================================================
 
+  /** 读查询串里的某个参数并**原样**透传（`{x}` 路径参数做不到，见设计文 §6.1）。 */
+  const queryOf = (req, name) => {
+    const raw = String(req.url ?? "");
+    const q = raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "";
+    const v = new URLSearchParams(q).get(name);
+    return v ? name + "=" + encodeURIComponent(v) : undefined;
+  };
+
   /** 读 `?id=`（读/删类都走查询串；`{id}` 路径参数做不到，见设计文 §6.1）。 */
   const idQueryOf = (req) => {
     const raw = String(req.url ?? "");
@@ -691,6 +702,11 @@ export function apply(ctx, config) {
     if (b.error) return b.error;
     return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_REQUESTS, body: b.value });
   });
+
+  // ⑯ 巡检进度（`?device=` 纯读透传；**不做长轮询、不 sleep、不 hold 连接** ——
+  //    后端那条路由是"一次调用=一次快照读"，轮询间隔由前端定）
+  registerJson(ROUTES.PROGRESS, "oecm-dsh-spike: progress proxy", ["GET", "HEAD"], (req) =>
+    callUpstream(cfg, { method: "GET", path: UPSTREAM.PROGRESS, query: queryOf(req, "device") }));
 
   // ⑮ 批准 / 拒绝设备变更申请（只有人能；覆盖凭据还要回挑战 `confirm=<deviceId>`）
   for (const spec of [
