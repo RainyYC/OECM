@@ -686,6 +686,11 @@ class InspectionTriggerTest {
                 "POST /api/devices/trust/probe",
                 "POST /api/devices/trust/confirm",
                 "DELETE /api/devices/trust",
+                // t74 切片④：设备变更申请的写路径（申请/批准/拒绝/执行）
+                "POST /api/device-requests",
+                "POST /api/device-requests/approve",
+                "POST /api/device-requests/reject",
+                "POST /api/device-requests/execute",
             )
             val expectedToday = frozenWriteRoutes
 

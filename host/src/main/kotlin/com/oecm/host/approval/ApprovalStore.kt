@@ -57,6 +57,23 @@ import java.time.Instant
 import java.util.Base64
 
 /**
+ * 申请的种类（t74 泛化）。
+ *
+ * ★ 放在**文件级**（不是伴生对象里）：[InspectionRequest] 是顶层数据类，要拿它当默认值。
+ * ★ 为什么值得单独一个字段（而不是"复用 deviceId"）：批准人看到的第一件事是
+ *   **"这条申请要我批什么"**，而同一个设备上可以同时挂着"换凭据"与"删设备"两条完全不同的申请。
+ */
+const val KIND_INSPECTION: String = "inspection"
+
+/** 设备变更申请的种类（t74 的四种；巡检不在此列）。 */
+val DEVICE_CHANGE_KINDS: Set<String> = setOf(
+    "device.add",
+    "device.delete",
+    "device.trust.confirm",
+    "device.credential.write",
+)
+
+/**
  * ★★ **批准人身份**：只可能由"有 `approval.decide` 能力的 **human** 调用方"得到。
  *
  * @see ApprovalStore 文件头"三层保证"——尤其 ② 为什么还要核来源。
@@ -124,6 +141,22 @@ data class InspectionRequest(
     val approvedUntil: Instant? = null,
     val consumedAt: Instant? = null,
     val jobId: String? = null,
+    /**
+     * 申请的种类（t74 泛化）：`inspection` 或设备变更四类（`device.add` / `device.delete` /
+     * `device.trust.confirm` / `device.credential.write`）。
+     *
+     * ★ 为什么值得单独一个字段（而不是"复用 deviceId"）：批准人看到的第一件事是
+     *   **"这条申请要我批什么"**，而同一个设备上可以同时挂着"换凭据"和"删设备"两条完全不同的申请。
+     */
+    val kind: String = KIND_INSPECTION,
+    /**
+     * 申请的内容（**绝不含秘密**）：设备变更四类各自的可见参数。
+     *
+     * ⚠️ 口令类只放**长度**（`username_len`/`password_len`）—— 见 [ApprovalStore] 文件头与
+     *    `DeviceChangeRequests` 的那条"审批人看不到口令"的说明：批准人批的是
+     *    "让 Agent 为该设备换凭据"，**不是**某个具体口令。
+     */
+    val payload: Map<String, String> = emptyMap(),
 ) {
     val reasonLength: Int get() = reason?.length ?: 0
     val noteLength: Int get() = note?.length ?: 0
@@ -226,13 +259,24 @@ class ApprovalStore(
      * · 四个字段在创建后**都不可变** ⇒ 同一条申请的摘要**稳定**（面板显示它、批准时原样回传）。
      *   若将来允许改理由，摘要**必须**跟着变 —— 那正是"你看到的那份"的字面意思。
      */
-    fun digestOf(deviceId: String, id: String, requestedAt: Instant, reason: String?): String {
+    fun digestOf(
+        deviceId: String,
+        id: String,
+        requestedAt: Instant,
+        reason: String?,
+        /** ★ t74：**内容**也要进摘要**（见下面注释：只把 deviceId 放进摘要是空的防盲签）。 */
+        payload: Map<String, String> = emptyMap(),
+    ): String {
         val canonical = buildString {
             append("oecm-approval-v1")
             append('|').append(lengthPrefixed(id))
             append('|').append(lengthPrefixed(deviceId.trim()))
             append('|').append(lengthPrefixed(reason ?: ""))
             append('|').append(lengthPrefixed("${requestedAt.epochSecond}.${requestedAt.nano}"))
+            // ★ 键排序后逐个长度前缀编码：两条"参数不同"的设备变更申请必须有不同摘要
+            payload.toSortedMap().forEach { (k, v) ->
+                append('|').append(lengthPrefixed(k)).append('=').append(lengthPrefixed(v))
+            }
         }
         val hash = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
         return DIGEST_PREFIX + hash.take(DIGEST_BYTES).joinToString("") { "%02x".format(it) }
@@ -242,7 +286,14 @@ class ApprovalStore(
     private fun lengthPrefixed(value: String): String = "${value.length}:$value"
 
     /** 申请人发起一条申请（**不执行**）。 */
-    fun create(by: AuthenticatedCaller, deviceId: String, reason: String?): InspectionRequest {
+    fun create(
+        by: AuthenticatedCaller,
+        deviceId: String,
+        reason: String?,
+        /** t74 泛化：默认仍是巡检申请 ⇒ 旧调用点逐字不变。 */
+        kind: String = KIND_INSPECTION,
+        payload: Map<String, String> = emptyMap(),
+    ): InspectionRequest {
         val now = Instant.now(clock)
         // ⚠️ id 与 now 必须先落成局部量：摘要绑定的是**这一条**的 (id, 设备, 理由, 时刻)，
         //    若先建对象再算摘要，就只能回头去读对象（形态上容易被误改成"只按设备算"）。
@@ -254,7 +305,9 @@ class ApprovalStore(
             requestedSource = by.source,
             requestedAt = now,
             reason = reason,
-            paramsDigest = digestOf(deviceId = deviceId, id = id, requestedAt = now, reason = reason),
+            paramsDigest = digestOf(deviceId = deviceId, id = id, requestedAt = now, reason = reason, payload = payload),
+            kind = kind,
+            payload = payload,
             state = RequestState.PENDING,
             expiresAt = now.plus(pendingTtl),
         )
