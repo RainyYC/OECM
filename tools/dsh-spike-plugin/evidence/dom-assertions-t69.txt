@@ -149,7 +149,13 @@ B/C 里按钮不显示（若用 curl 硬打，上游仍会按**它自己那份**
     批准按钮: rows.length > 0 ? rows[0].querySelector('[data-oecm-spike="approve"]') !== null : null,
     拒绝按钮: rows.length > 0 ? rows[0].querySelector('[data-oecm-spike="reject"]') !== null : null,
     // ④ 三个时间戳**必须还是三个**（不能合并成一个）
-    时间戳: Array.from(document.querySelectorAll('[data-oecm-spike="time"]')).map((e) => e.textContent.trim()),
+    //   ⚠️ t71 更正：**不存在** `data-oecm-spike="time"` 这个属性（那是我上一版写错的选择器，
+    //      所以"时间戳长度=3"用它**永远量不出来**）。真实实现是**三个各自独立的属性**：
+    //        巡检开始 = started-at ｜ OECM 收到 = received-at ｜ 本页取数 = fetched-at
+    时间戳: ["started-at", "received-at", "fetched-at"].map((slot) => {
+      const e = document.querySelector('[data-oecm-spike="' + slot + '"]');
+      return e === null ? (slot + ":缺失") : e.textContent.trim();
+    }),
     动作结果行: el("action-note") === null ? null : el("action-note").textContent.trim(),
     // ⑤ 令牌绝不出现在页面里
     页面里有Bearer字样: document.body.innerText.includes("Bearer"),
@@ -166,7 +172,10 @@ B/C 里按钮不显示（若用 curl 硬打，上游仍会按**它自己那份**
   `等待人工批准标签:"等待人工批准（申请不执行任何动作）"`、`待批区块存在:false`。
 * 场景 **C**：`重新巡检按钮:null`、`申请巡检按钮:null`、`等待人工批准标签:null`、`待批区块存在:false`；
   只有 `刷新按钮` 在。
-* **三个场景共同**：`时间戳` 长度 = **3**（巡检开始 / OECM 收到 / 本页取数）、`页面里有Bearer字样:false`。
+* **三个场景共同**：`时间戳` 是**三个槽位各自一项**（`started-at` / `received-at` / `fetched-at`，
+  每个在 DOM 里恰好 1 个；**没有任何一项是"缺失"**）—— 注意 t71 之前这里写的是
+  `data-oecm-spike="time"`，那个属性**不存在**，用它会量出 `[]`；
+  以及 `页面里有Bearer字样:false`。
 
 ## ⑥ 操作步骤（切换场景 / 造待批 / 看两个动作的差别）
 
@@ -242,3 +251,124 @@ count  字段的 JS 类型 : string = "1"
 ⚠️ 另：本笔**不代理** `/api/inspection/requests/execute` —— 它是**申请人**的动作，
 而本面板是人（`human` 令牌）的界面；人的路径是「重新巡检」。若要让 Agent 触发的巡检跑起来，
 那是 agent 自己的客户端（或另立一笔）。
+
+---
+
+# ⑨ t71 二次验收：修好之后（Lead 再跑一遍用这一段）
+
+## 9.1 修的什么（Lead 实测的那一行 + 根因）
+
+浏览器实测（t69 那一版，场景 A、2 条申请）第一行原文：
+
+```
+MOCK1PENDING申请人 operator（来源 human） · 申请于 [object Object] · 到期 [object Object]
+理由：演示待批摘要（批准时原样回传这一串，防盲签）：sha256:MOCK1批准拒绝
+```
+
+**根因不是"少写了个 `.text`"**，而是 `formatLocal` 当时**返回结构体** `{text, raw}` ——
+结构体一旦被拼进字符串，JS 不报错，只是静静写成 `[object Object]`。
+⇒ **从结构上掐掉**：`formatLocal` 现在**只返回字符串**；原始值另开 `formatLocalRaw`（也给字符串）。
+⇒ 之后在**任何**调用点把这两个中的任一个拼进字符串，得到的都是对的。
+
+## 9.2 网（这一族以后不会再静默过去）
+
+· **运行期**：面板每次渲染完扫 `panel-root` 的**可见文本**，命中这四个记号就出横幅
+  （`data-oecm-spike="silent-wrong"`，带命中数）+ `console.error` 打详情：
+  `[object Object]` / `[object Promise]` / `undefined` / `NaN`。
+  ⚠️ 横幅里记号是**打码**的（第一个字符后插零宽空格）：人看着仍是那个词，但不会自我触发。
+· **豁免**：`SILENT_WRONG_EXEMPT`（条目数钉死 = **0**；每条要写"哪段文案 + 理由 ≥20 字"）。
+· **静态绊线**（CI 里就能跑）：`formatLocal` 必须返回字符串；待批行必须用 `formatLocal(`。
+· 变异实测：把 `formatLocal` 改回返回结构体 ⇒ **被捕获（红）**（`tools/mutate.py`，见提交信息）。
+
+## 9.3 ★ 待执行量测脚本（t71 版；把第 5、6 行的选择器更正过来了）
+
+```js
+(() => {
+  const el = (n) => document.querySelector('[data-oecm-spike="' + n + '"]');
+  const txt = (n) => { const e = el(n); return e === null ? null : e.textContent.trim(); };
+  const btn = (n) => { const b = el(n); return b === null ? null : { text: b.textContent.trim(), disabled: b.disabled === true }; };
+  const rows = Array.from(document.querySelectorAll('[data-oecm-spike="pending-row"]'));
+  const root = el("panel-root");
+  const bodyText = root === null ? "" : root.textContent;
+  return JSON.stringify({
+    // ★ t71 新增：横幅**必须为 null**（出现了就说明渲染文本里真有那四个记号之一）
+    静默写错横幅: txt("silent-wrong"),
+    // ★ t71 新增：直接把整棵树扫一遍（与面板自己那条网同一个判据）
+    静默写错命中: ["[object Object]", "[object Promise]", "undefined", "NaN"].filter((t) => bodyText.indexOf(t) >= 0),
+    // ① 两个动作
+    刷新按钮: btn("refresh"),
+    重新巡检按钮: btn("trigger"),
+    申请巡检按钮: btn("request"),
+    等待人工批准: txt("waiting-approval"),
+    申请理由输入框: el("request-reason") === null ? null : el("request-reason").tagName,
+    能力行: txt("capabilities"),
+    // ② 待批区块
+    待批区块存在: el("pending") !== null,
+    后端计数行: txt("pending-count"),
+    待批行数: rows.length,
+    第一行全文: rows.length > 0 ? rows[0].textContent.trim() : null,
+    第一行的摘要: rows.length > 0 ? (rows[0].textContent.match(/sha256:[^ ]+/) || [null])[0] : null,
+    批准按钮: rows.length > 0 ? rows[0].querySelector('[data-oecm-spike="approve"]') !== null : null,
+    拒绝按钮: rows.length > 0 ? rows[0].querySelector('[data-oecm-spike="reject"]') !== null : null,
+    // ③ 三个时间戳：真实属性是**三个独立属性**（没有 data-oecm-spike="time" 这个属性！）
+    三个时间戳: ["started-at", "received-at", "fetched-at"].map((slot) => {
+      const e = el(slot);
+      return e === null ? slot + ":缺失" : e.textContent.trim();
+    }),
+    // ④ 令牌不进页面
+    页面里有Bearer字样: document.body.innerText.includes("Bearer"),
+  }, null, 1);
+})()
+```
+
+## 9.4 期望（与 t69 §④ 的表同源，另加 t71 的两行）
+
+| 项 | 场景 A（`token-all.tsv`） | 场景 B（`token-request.tsv`） | 场景 C（`token-read.tsv`） |
+|---|---|---|---|
+| `静默写错横幅` | **null** | **null** | **null** |
+| `静默写错命中` | **[]** | **[]** | **[]** |
+| `刷新按钮` | `{text:"刷新(只读)",disabled:false}` | 同左 | 同左 |
+| `重新巡检按钮` | `{text:"重新巡检",disabled:false}` | **null** | **null** |
+| `申请巡检按钮` | **null** | `{text:"申请巡检",…}` | **null** |
+| `等待人工批准` | **null** | `等待人工批准（申请不执行任何动作）` | **null** |
+| `申请理由输入框` | **null** | `"INPUT"` | **null** |
+| `待批区块存在` | **true** | **false** | **false** |
+| `待批行数` | 造过申请后 ≥1 | —（区块不显示） | — |
+| `第一行全文` | 含 `MOCK1` / `operator` / `human` / `PENDING` / `sha256:`；★ **不含 `[object Object]`**；时间形如 `2026-10-13 09:51:56` | — | — |
+| `三个时间戳` | 3 项，**无 "缺失"** | 同左 | 同左 |
+| `页面里有Bearer字样` | **false** | **false** | **false** |
+
+## 9.5 让 3099 跑的是**修好的这一版**（Lead 的二跑前提）
+
+t69 探针的 DSH 用的是一个**符号链接**指向插件目录：
+
+```
+.worktrees/panel2/.probe-t69/dsh-home/profiles/oecm/node_modules/oecm-dsh-spike
+  -> ../../../../../tools/dsh-spike-plugin        （= panel2 那棵树）
+
+# 改成指向修好的那棵树（**端口一个都没动**；本笔只改客户端那半边 ⇒ 刷新页面即可，不必重启 DSH）：
+ln -sfn /home/rainy/NMLite/.worktrees/panel3/tools/dsh-spike-plugin \
+        /home/rainy/NMLite/.worktrees/panel2/.probe-t69/dsh-home/profiles/oecm/node_modules/oecm-dsh-spike
+# 复原（回到 t69 那一版）：
+ln -sfn ../../../../../tools/dsh-spike-plugin \
+        /home/rainy/NMLite/.worktrees/panel2/.probe-t69/dsh-home/profiles/oecm/node_modules/oecm-dsh-spike
+```
+
+⚠️ ★★ **光改链接不够：DSH 必须重启一次**（同端口、同 DSH_HOME）。
+实测（我犯过一次这个错）：改完链接后**刷新页面没用** —— 客户端清单与 bundle 是
+**DSH 启动时装配的**（`rev=63092674df02` 没变、新代码一个字符串都搜不到）；
+杀掉 3099 的进程、用**同一条命令**重启之后，bundle 里才出现
+`findSilentWrongText` / `silent-wrong` / `formatLocalRaw` / `SILENT_WRONG_EXEMPT`。
+
+```bash
+# 找到 3099 的 pid（只杀那一个；不要用 pkill -f <脚本名> —— 会把自己也杀掉）
+PID=$(ss -ltnp | grep ':3099' | grep -o 'pid=[0-9]*' | cut -d= -f2 | head -1)
+kill "$PID"
+DSH_HOME=/home/rainy/NMLite/.worktrees/panel2/.probe-t69/dsh-home \
+  nohup node <0.2.0-rc.2>/lib/bin.js --profile oecm --port 3099 --no-open > .probe-t69/dsh2.out 2>&1 &
+# 新的一次性 token 在 .probe-t69/dsh2.out 的第一行（**不写进仓库**）
+```
+
+⇒ 我已经这样做过一次（**同一端口、同一个 DSH_HOME、没动 3922/8301**），
+   当前 3099 服务的**就是修好的那一版**；二跑直接用新的 URL（token 见报告/启动输出）。
+   OECM（3922）与假设备（8301）全程未重启（本笔只改客户端那半边）。

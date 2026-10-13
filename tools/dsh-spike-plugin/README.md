@@ -605,3 +605,36 @@ OECM **没有** capabilities 端点 ⇒ "我能不能触发"只有**真正发起
 `evidence/dom-assertions-t69.txt`（§④ 期望表、§⑤ 脚本、§⑥ 步骤）。
 ⚠️ 那个文件里还有**四条"后端与面板对不上"**的记录（F1 待批列表是字符串里嵌 JSON、
 F2 count 是字符串、F3 没有 capabilities 端点、F4 只认 human 令牌行）——**面板按实际形状兼容，未改契约**。
+
+## §20 「静默写错」网（t71）：`[object Object]` / `undefined` / `NaN` / `[object Promise]`
+
+**故障本身**（Lead 浏览器实测）：待批行把 `formatLocal(...)` 的返回值**直接拼进字符串**，
+于是用户看到 `… 申请于 [object Object] · 到期 [object Object]` ——
+而 JS **不报错**、console **干干净净**、测试**全绿**。这就是"静默写错"这一族。
+
+**根因不是"少写了个 `.text`"**，而是 `formatLocal` 当时**返回结构体** `{text, raw}`。
+⇒ **从结构上掐掉**：`formatLocal(iso)` 现在**只返回字符串**；原始值另开
+`formatLocalRaw(iso)`（也返回字符串，给 `title`，**不进正文**）。
+之后在**任何**调用点把这两个中的任一个拼进字符串，得到的都是对的。
+
+**网**（三层，各管一段）：
+
+| 层 | 在哪 | 管什么 |
+|---|---|---|
+| **运行期** | `src/client.js` 的 `findSilentWrongText` + 每次渲染后的 effect | 扫 `panel-root` 的**可见文本**；命中 ⇒ 顶部横幅（`data-oecm-spike="silent-wrong"`）+ `console.error` 详情。★ 覆盖**任何位置、任何分支、将来新增的代码** |
+| **豁免** | `SILENT_WRONG_EXEMPT` | 条目数**钉死**（当前 `0`）、每条要写"哪段文案 + 理由（≥20 字）"、记号必须是那四个之一 ⇒ 多一条少一条、躺着、写不清都红 |
+| **静态绊线** | `test/text-guard.test.mjs` | `formatLocal` 必须**返回字符串**（不得 `return {`）；待批行必须用 `formatLocal(` 而非 `formatLocalRaw(` |
+
+四个记号（**权威顺序**）：`[object Object]`、`[object Promise]`、`undefined`、`NaN`。
+
+⚠️ **横幅里的记号是打码的**（第一个字符后插零宽空格）：人看着仍是那个词（诊断不丢），
+但 `textContent` 里不再是字面量 ⇒ **横幅不会把网自己弄红**（有断言钉住）。
+
+★ **变异实测**：把 `formatLocal` 改回返回结构体 ⇒ `tools/mutate.py` 判 **captured（红）**。
+⚠️ 运行期那层**只在浏览器里跑**（CI 没有 DOM）⇒ 它由"二次验收"执行；
+   CI 能跑的是静态绊线那一层。
+
+自证：`node --test test/text-guard.test.mjs`（9 例）——
+**抽取的是真正随包发出去的那份实现**（按 `@oecm-text-guard:begin/end` 标记从 `src/client.js` 抽出来 eval），
+其中一条**把 Lead 实测的那一行原文**喂进去 ⇒ 命中 `[object Object]`。
+二跑的量测脚本与期望见 `evidence/dom-assertions-t69.txt` §⑨。
