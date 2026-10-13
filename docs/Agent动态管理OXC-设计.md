@@ -945,3 +945,43 @@ Lead 的理解（**待用户确认**）：
 
 ⇒ 采用「配置文件目录」而不是 `<dsh-home>`：本仓当前**没有**数据目录这个概念，与其新造一个需要运维
 记的约定，不如钉在运维**已经在用的那个文件**旁边（一句话可回答）。
+
+---
+
+## §16 落地进度（t74 attempt 4）：信任流已通，另修掉一个**真 gap**
+
+> 进度记录，不是契约改写。§15 的逐片表按本节更新。
+
+| 切片 | 状态 | 说明 |
+|---|---|---|
+| ③ 信任流 | ✅ | `probe` / `confirm` / `revoke` 三条端已落；**不提供 override**；手填指纹（P11）显式标 `source=manual` |
+| ④ 能力 | ✅ | 4 个能力已落（agent 不含写类两个） |
+| ④ 审批 | ⏳ | `device-requests` 五条 + 覆盖凭据的**挑战**仍未做 |
+| ⑤ 端点 | ◐ | 已落 **7** 条（devices ×3、credentials、trust ×3）；剩 `device-requests` 5 条 |
+| ⑥ 审计 | ◐ | 已落 **7** 个事件（add/delete/credential.delete/credential.write/trust.probe/trust.confirm/trust.revoke）；剩申请/批准/执行三段 |
+| ⑦ P7 | ✅ | `PENDING_TRUST` 被**触发/申请/执行** ⇒ **409 `trust_not_confirmed`**（执行路径在 claim **之前**判 ⇒ 票不被烧） |
+
+### 16.1 ★★ 本片修掉的真 gap：**运行期加的设备，巡检路径看不见**
+
+`AppConfig.devices` 是**启动时定格**的，而 `InspectionPreflight` / `InspectionRunner` / 审批的 `execute`
+都从它取 ⇒ 症状是"**加设备成功、probe/confirm 都成功、触发却 404**"（本片的信任流用例正是这么撞上的）。
+⇒ 新增 `DeviceCatalog`（配置设备 + 动态表，**运行期可见**），并把
+`DeviceStore` / `CredentialFile` / `DeviceTrust` / `DeviceCatalog` 做成装配期**各一份实例**贯穿
+目录、路由与执行路径；`preflight` / `inspect` 的新参数**带默认值**（null ⇒ 只按配置）⇒ 旧调用点与既有测试零改动。
+★ 列设备的响应也改用目录（否则刚加的设备不出现在列表里 —— 同一个 gap 的另一个面）。
+
+### 16.2 一处设计约束带来的"绕路"（值得记下）
+
+`HostKeyPolicy.Fingerprints(emptySet())` **按设计被拒**（"空白名单 = 谁都连不上"是 fail-closed 的正确默认），
+而"还没确认锚"的设备恰恰需要一个**不接受任何东西、但要把对端出示的钥匙带回来**的策略
+⇒ 用**空 known_hosts**（`KnownHosts(不存在的文件)`）表达"没有可比的条目"：`trusted=false` + 指纹照给 ✓。
+⇒ 教训：**"取指纹"和"验指纹"要用不同的策略表达**，而**不能**用"放宽校验"来表达（那就退回 §9.2 明令禁止的形态了）。
+
+### 16.3 仍未做（下一笔开工点）
+
+④ 审批：`device-requests` 五条（申请/列待批/单条/批准/拒绝）+ **覆盖凭据的挑战** `confirm=<deviceId>`
+（复用 t65 的 `ApprovalStore` 泛化 kind、**同一个 `ApproverIdentity`**、窗口 30min/10min）；
+⑤ 剩 5 条端点；⑥ 剩 3 个事件。
+⚠️ **当前真实暴露面**（与 §15.3 一致）：设备表的增删与**信任确认**现在都能经 HTTP 做（都要 `device.manage`），
+但 **Agent 的逐次审批尚未落** ⇒ agent 令牌没有那两个写类能力、且"申请"这条链还没实现
+⇒ **agent 目前完全改不了设备表、也确认不了信任**（安全的默认）。
