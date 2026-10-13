@@ -1,0 +1,201 @@
+# t78 面板收尾：设备变更审批链 + approverNote + 撤销信任 —— 契约原文、DOM 事实、**待 Lead 执行的量测**
+
+> 成员：`scan-dev`　分支：`p6-oxcpanel2`（**从 master 起**，master 已含 `p6-oxcpanel`）
+> 写范围：只 `tools/dsh-spike-plugin/**`　★ 后端已闭合（12 条端点），**本笔没动任何 Kotlin**
+
+---
+
+## ① 我读到的 `ROUTES` 原文（**以代码为准**，不是转述）
+
+`app/src/main/kotlin/com/oecm/app/DeviceChangeRequestRoutes.kt`：
+
+```kotlin
+object DeviceChangeRequestRoutes {
+    /** `POST` 申请（202） / `GET` 列待批（200）。 */
+    const val PATH_REQUESTS: String = "/api/device-requests"
+    const val PATH_APPROVE: String = "/api/device-requests/approve"
+    const val PATH_REJECT: String = "/api/device-requests/reject"
+    const val PATH_EXECUTE: String = "/api/device-requests/execute"
+    /** 查询参数：单条查询（`{id}` 形态做不到，见 t65 §11.6）。 */
+    const val QUERY_ID: String = "id"
+    val ROUTES: List<Pair<String, String>> = listOf(
+        "POST" to PATH_REQUESTS,
+        "GET" to PATH_REQUESTS,
+        "POST" to PATH_APPROVE,
+        "POST" to PATH_REJECT,
+        "POST" to PATH_EXECUTE,
+    )
+```
+
+配套（同文件/`DeviceChangeRequests.kt` 逐条读到的事实）：
+
+| 端点 | 能力 | 成功 | 要点 |
+|---|---|---|---|
+| `POST /api/device-requests` | **`device.request`** | **202** | body 只收扁平字符串：`kind` / `device` / `reason`(可选) + 按 kind 的 payload；**出现口令形状的键 ⇒ 400**「申请不接受凭据字段：口令与用户名在执行时才提交」 |
+| `GET /api/device-requests`（不带 `?id=`） | `approval.decide` | 200 | 待批列表 `{requests:[…],count}`，每行含 **`approverNote`** |
+| `GET /api/device-requests?id=` | **本人或 `approval.decide`** | 200 | 单条（**轮询自己那条就走它**）；否则 404（不承认存在） |
+| `POST …/approve` \| `reject` | `approval.decide` + `ApproverIdentity.of`（**人**） | 200 | body：`id` / `digest`（防盲签）/ `confirm`（覆盖凭据的挑战）/ `note` |
+| `POST …/execute` | ★ **`device.request`** | **202** | `request.requestedBy != by.userId` ⇒ **404**；覆盖凭据要 `confirm=<设备 id>` + `username` + `password`；`trust.confirm` 要 `fingerprint` 一致 |
+
+★★ **与任务描述不一致的一处**：任务写「有 `device.manage` ⇒ 能**执行**」，
+而**代码里 execute 的能力是 `device.request`**（`capability(request.caller, ApiCapability.DEVICE_REQUEST)`），
+且**只有申请人本人**能过。⇒ 面板按**代码**放行（`device.request` + `requestedBy == 本令牌 userId`）。
+
+### 1.1 `approverNote` 的逐字原文（`DeviceChangeRequests.APPROVER_NOTE_CREDENTIAL`）
+
+```kotlin
+const val APPROVER_NOTE_CREDENTIAL: String =
+    "审批人看不到口令：你批准的是「让 Agent 为该设备换凭据」，不是批准某个具体口令。" +
+        "口令在执行时才由申请人提交，且经挑战（confirm）确认换的是这台设备。"
+```
+
+它由 `DeviceChangeRequestRoutes.render(...)` 的 `"approverNote" to (requests.noteFor(r.kind) ?: "")`
+**随每一条待批记录交出来** ⇒ 面板**逐字显示**（空串时不渲染）。
+
+### 1.2 409 的码与文案（`messageFor`，逐字抄）
+
+`challenge_mismatch` / `digest_mismatch` / `not_approved` / `already_consumed` / `already_decided` /
+`expired` / `device_exists` / `device_from_config` / `fingerprint_mismatch` / `host_key_mismatch` /
+`no_device` / `bad_request`。其中 `challenge_mismatch` 的后端原话含
+「挑战不符：覆盖凭据必须回传 confirm=<设备 id>（防「批的是 A、执行的是 B」）。审批人看不到口令：
+他批准的是「让 Agent 为该设备换凭据」，不是某个具体口令。」
+
+---
+
+## ② 三种能力下各能看到什么（**按能力，不猜人/Agent**）
+
+| 能力（令牌第 4 列 ∩ ceiling） | 面板上出现什么 |
+|---|---|
+| `device.read` | 设备列表 + 专属视图（只读事实） |
+| `device.request` | ★ **「发起设备变更申请」块**：kind 下拉 + 设备 id + 按 kind 的字段 + 理由 ⇒ 提交后**「等待人工批准」是状态** + 「查这条申请」（单条轮询）+ 批准后且**是本人** ⇒ 「执行（领票）」 |
+| `approval.decide` | 待批列表（巡检 + 设备变更两类）+ **每条的 `approverNote`（逐字）** + 覆盖凭据的**挑战输入框** + 批准/拒绝 |
+| `device.manage` | 「＋ 添加设备」（向导）、设备专属视图里的**「撤销信任」**、**「删除这台设备」** |
+| `device.credential.write` | 向导第 ④ 步「写入凭据」（**直接写凭据**那条路） |
+
+★ Agent 形态（`ceiling(agent) = {inspection.read, inspection.request, device.read, device.request}`）：
+**能申请、能轮询、能被批准后自己执行**，但**看不到**「＋ 添加设备」「撤销信任」「删除」（那些要 `device.manage`），
+也**看不到**待批列表（要 `approval.decide`）。
+
+---
+
+## ③ ★★ 待执行的量测脚本（Lead 跑；判据全是 DOM 事实）
+
+```js
+(() => {
+  const el = (n) => document.querySelector('[data-oecm-spike="' + n + '"]');
+  const all = (n) => Array.from(document.querySelectorAll('[data-oecm-spike="' + n + '"]'));
+  const txt = (n) => { const e = el(n); return e === null ? null : e.textContent.trim(); };
+  const btn = (n) => { const b = el(n); return b === null ? null : { text: b.textContent.trim(), disabled: b.disabled === true, tag: b.tagName }; };
+  const root = el("panel-root");
+  const bodyText = root === null ? "" : root.textContent;
+  return JSON.stringify({
+    // ⓪ t71 的网
+    静默写错横幅: txt("silent-wrong"),
+    静默写错命中: ["[object Object]", "[object Promise]", "undefined", "NaN"].filter((t) => bodyText.indexOf(t) >= 0),
+    // ① 能力行（三种能力对照看这一行）
+    能力行: txt("capabilities"),
+    // ② 设备列表侧（device.manage 才有）
+    加设备按钮: btn("add-device"),
+    // ③ 专属视图侧
+    撤销信任按钮: btn("untrust-device"),
+    撤销信任确认块: txt("untrust-confirm"),
+    撤销信任确认按钮: btn("untrust-confirm-ok"),
+    撤销信任取消: btn("untrust-cancel"),
+    删除这台设备: btn("delete-device"),
+    // ④ 申请侧（device.request 才有）
+    申请块: el("change-request") !== null,
+    申请种类下拉: el("change-request-kind") === null ? null : {
+      tag: el("change-request-kind").tagName,
+      value: el("change-request-kind").value,
+      options: Array.from(el("change-request-kind").options).map((o) => o.value),
+    },
+    申请设备id框: el("change-request-device") === null ? null : el("change-request-device").tagName,
+    申请理由框: el("change-request-reason") === null ? null : el("change-request-reason").tagName,
+    发起申请按钮: btn("change-request-submit"),
+    申请后_等待人工批准: txt("change-request-waiting"),
+    申请后_那条申请: txt("change-request-created"),
+    查这条申请按钮: btn("change-request-poll"),
+    执行按钮: btn("change-request-execute"),
+    执行表单: el("change-request-execute-form") !== null,
+    执行_挑战框: el("change-request-exec-confirm") === null ? null : el("change-request-exec-confirm").tagName,
+    执行_用户名框: el("change-request-exec-username") === null ? null : el("change-request-exec-username").tagName,
+    执行_口令框: el("change-request-exec-password") === null ? null : { tag: el("change-request-exec-password").tagName, type: el("change-request-exec-password").type, autocomplete: el("change-request-exec-password").getAttribute("autocomplete") },
+    申请备注: txt("change-request-note"),
+    // ⑤ 待批侧（approval.decide 才有）
+    待批设备变更块: el("device-requests") !== null,
+    待批行数: all("device-request-row").length,
+    待批行_kind: all("device-request-row").map((r) => r.getAttribute("data-request-kind")),
+    // ★★ approverNote：逐字那一句（DOM 位置＝每条待批行里）
+    approverNote: all("device-request-approver-note").map((e) => e.textContent),
+    // ★ 挑战：必须是**手打的 input**，不是 select
+    挑战框: el("credential-challenge") === null ? null : { tag: el("credential-challenge").tagName, type: el("credential-challenge").type },
+    挑战没打对时的批准按钮: btn("device-approve"),
+    拒绝按钮: btn("device-reject"),
+    待批备注: txt("device-requests-note"),
+    待批路由不可用提示: txt("device-requests-unavailable"),
+    // ⑥ 令牌不进页面
+    页面里有Bearer字样: document.body.innerText.includes("Bearer"),
+  }, null, 1);
+})()
+```
+
+### 逐屏期望
+
+**A. 人 + 全能力令牌（`approverNote` 那句话必须逐字出现在这里）**
+
+* `approverNote`：数组里**至少一条**等于（**逐字，含句号**）：
+  `审批人看不到口令：你批准的是「让 Agent 为该设备换凭据」，不是批准某个具体口令。口令在执行时才由申请人提交，且经挑战（confirm）确认换的是这台设备。`
+  DOM 位置：**每一条待批设备变更行内**，`data-oecm-spike="device-request-approver-note"`（不在弹窗里、不在标题里）；
+* `挑战框`：`{tag:"INPUT", type:"text"}` —— ★ **是手打的输入框，不是下拉**；
+  未打对时 `挑战没打对时的批准按钮.disabled === true`；打对了变 `false`；
+* `撤销信任按钮` 非空；点它 ⇒ `撤销信任确认块` 含
+  「回到 PENDING_TRUST」「设备与凭据都不会被删除」「三个显式动作：撤销 → 重新取指纹 → 重新确认」；
+* `删除这台设备` 非空；`加设备按钮` 非空；`申请块` 存在（人也可用来做双重确认）。
+
+**B. Agent 令牌（`device.request` + `device.read`）**
+
+* `申请块` 存在；`发起申请按钮` 非空；kind 下拉的 `options` = 四个 wire 值；
+* `待批设备变更块 === false`、`approverNote` 为空数组、`挑战框 == null`（**Agent 看不到待批**）；
+* `加设备按钮 == null`、`撤销信任按钮 == null`、`删除这台设备 == null`；
+* ★ 申请后：`申请后_等待人工批准` 含「等待人工批准（申请本身不执行任何动作）」——
+  **它是文本，不是按钮**（`btn("change-request-...")` 里没有对应的"等待"按钮）。
+
+**C. 覆盖凭据的申请被执行**（人批准 → 本人执行）
+
+* 批准人侧：填 `credential-challenge` = 那个设备 id ⇒ 批准 ⇒ `待批备注` 显示后端结果状态；
+* 申请人侧：点「查这条申请」⇒ `申请后_那条申请` 里 `state` 变成后端的 `APPROVED` ⇒ 出现 `执行按钮`；
+  点它 ⇒ `执行表单` 出现，含 `执行_挑战框`（INPUT）+ `执行_用户名框`（INPUT）+
+  `执行_口令框`（`{type:"password", autocomplete:"new-password"}`）⇒ 确认执行后 `申请备注` 显示后端结果；
+* ★★ **口令框的值在提交后立即被清空**（再量一次它的 `value` 应为 `""`）。
+
+**D. 409 时界面显示什么（如实显示、不自动重试）**
+
+* 挑战打错（例如把 `MOCK1` 打成 `MOCK2`）后点批准 ⇒ `待批备注`（或 `申请备注`）出现
+  **后端原话**，形如：
+  `挑战不符：覆盖凭据必须回传 confirm=<设备 id>（防「批的是 A、执行的是 B」）。审批人看不到口令：他批准的是「让 Agent 为该设备换凭据」，不是某个具体口令。；error=challenge_mismatch；后端期望：MOCK1`
+  ⇒ ★ **原样、含 `error=` 码与"后端期望"那一项**；**没有任何自动重试**（页面上不会自己再发一次请求；
+  重量的办法：看 Network 或看备注文本有没有变多）。
+
+**E. 通用**
+
+* 任何一屏：`静默写错横幅 === null`、`静默写错命中 === []`、`页面里有Bearer字样 === false`。
+
+---
+
+## ④ 我这边跑过的（无浏览器，只能是静态与单测）
+
+| 项 | 结果 |
+|---|---|
+| `bundle.mjs --check` | ✓ 逐字复现 · ✓ **两侧 JS 语法** · ✓ 2038 字面量无 markdown 记号 |
+| `node --test test/host-half.test.mjs test/text-guard.test.mjs` | **44/44** |
+| 新增宿主单测 | 执行路由已代理、**没有路径被注册两次**、**执行回执里不出现口令也不出现 username**（只回 `detail` 长度）、状态 `CONSUMED` 照抄 |
+| 端到端 | ❌ **没有跑**（我在这个沙箱里起不了浏览器）⇒ ③ 的脚本是**待执行**的 |
+
+## ⑤ 做不完 / 已知边界（如实）
+
+* **拒绝那条的 `note`**（批准人写一句理由）：后端支持（`decide(..., note=...)`），面板**没做输入框**
+  （拒绝只回 `id`）⇒ 不影响主链，属可选增强。
+* **`/execute` 之后的 `detail`**：面板原样显示（含 `state`/`kind`/长度），**不解读**。
+* **申请后没有自动轮询**：必须手点「查这条申请」（本轮**刻意不做定时器** —— 自动轮询会让人
+  以为"界面在替我做决定"，且与其他"不替后端判定"的纪律一致）。
+* **申请块只在设备专属视图里**（不在设备列表屏）：列表屏那侧本轮没放入口。
