@@ -28,6 +28,7 @@ import com.oecm.engine.CheckEngine
 import com.oecm.engine.CheckEngineImpl
 import com.oecm.engine.InspectionReport
 import com.oecm.engine.NetconfSnapshotLoader
+import com.oecm.engine.SnapshotStep
 import com.oecm.engine.SnapshotUnavailableException
 import com.oecm.host.device.ConnectDecision
 import com.oecm.host.device.DeviceProfile
@@ -72,6 +73,14 @@ internal object InspectionRunner {
             { profile, credential, policy -> CheckRunCommand.buildTransport(profile, credential, policy) },
         /** ★ 运行期目录（含动态设备）；null ⇒ 只按配置里的设备。 */
         catalog: DeviceCatalog? = null,
+        /**
+         * **真进度**的上报点：每一步取数的开始/完成/失败（分母见 [SnapshotStep]）。
+         *
+         * ⚠️ null = 不上报（CLI 与既有测试都走这条）⇒ 行为一字不变。
+         * ⚠️ 进度只包一层在**同一个** `transportFactory(...)` 的结果上（下面那一行），
+         *    不是第二条建连路径：闸口、校验、会话都还是那一条。
+         */
+        onStep: ((SnapshotStep, StepPhase) -> Unit)? = null,
     ): InspectionOutcome {
         // ---- ① 档案 ----
         val registered = config.devices.firstOrNull { it.id == deviceId }
@@ -199,6 +208,7 @@ internal object InspectionRunner {
         // ---- ⑦ 取快照 + 跑检查项 ----
         val deviceRef = DeviceRef(allowed.profile.id)
         val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
+            .let { raw -> if (onStep == null) raw else ProgressReportingTransport(raw, onStep) }
         try {
             val engine: CheckEngine = CheckEngineImpl(
                 NetconfSnapshotLoader(transportFor = { transport }, clock = clock),

@@ -356,7 +356,7 @@ class InspectionTriggerTest {
             val fastOk: (String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome =
                 { _, _, _ -> InspectionOutcome.Unavailable(5) }
 
-            val gated = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 5000, Clock.systemUTC(), fastOk)
+            val gated = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 5000, Clock.systemUTC(), pipelineOverride = fastOk)
             assertTrue(gated.trigger("managed", human) is TriggerResult.Accepted)
             // ⚠️ 必须等第一次**到终态**再打第二次：契约里 409（在跑）**优先于** 429，
             //    若第一次还在飞，第二次会是 409 —— 那是正确的行为，但测不到间隔。
@@ -366,7 +366,7 @@ class InspectionTriggerTest {
             assertTrue((second as TriggerResult.TooSoon).retryAfterMillis > 0, "要给出还需等多久")
 
             // 反向对照：间隔 0 ⇒ 不拦（且此时第一次已结束，故不是 Busy）
-            val zero = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 0, Clock.systemUTC(), fastOk)
+            val zero = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 0, Clock.systemUTC(), pipelineOverride = fastOk)
             assertTrue(zero.trigger("managed", human) is TriggerResult.Accepted)
         } finally {
             runtime.close()
