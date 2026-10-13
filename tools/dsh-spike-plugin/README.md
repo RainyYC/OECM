@@ -680,3 +680,50 @@ F2 count 是字符串、F3 没有 capabilities 端点、F4 只认 human 令牌�
 
 ⚠️ 待执行量测（设备列表长什么样、向导 4 步各步的 DOM 事实、`trusted=false` 不弹红错的证据、
 删除确认的六条连带影响）逐字写在 `evidence/dom-assertions-t75.txt` §③。
+
+## §22 设备变更审批链（t78）：申请 / 批准 / 执行 + `approverNote` + 撤销信任
+
+契约＝**代码**（`app/src/main/kotlin/com/oecm/app/DeviceChangeRequestRoutes.kt` 的 `ROUTES` 与
+`DeviceChangeRequests.kt` 的行为），逐条抄进 `evidence/dom-assertions-t78.txt` §①。
+
+### 22.1 视角按能力走（不猜人/Agent）
+
+| 能力 | 面板上能看到什么 |
+|---|---|
+| `device.request` | ★「发起设备变更申请」（kind 下拉 = **后端四个 wire 值** + 设备 id + 按 kind 的字段 + 理由）· 提交后**「等待人工批准」是状态**（不是按钮）·「查这条申请」（`GET …?id=` 单条=本人或批准人）· 批准后**且是本人** ⇒「执行（领票）」 |
+| `approval.decide` | 待批列表（巡检 + 设备变更两类）· **每条的 `approverNote`（逐字）** · 覆盖凭据的**挑战输入框** · 批准/拒绝 |
+| `device.manage` | 「＋ 添加设备」· **「撤销信任」** · 「删除这台设备」 |
+| `device.credential.write` | 向导第 ④ 步（**直接写凭据**那条路） |
+
+★★ **执行的能力是 `device.request`、不是 `device.manage`**（代码如此），且**只有申请人本人**能过
+（`requestedBy != caller.userId` ⇒ 404）⇒ 面板按这两条放行，非本人时**明确说明**"你执行不了"。
+
+### 22.2 `approverNote` 必须逐字显示（硬要求）
+
+待批的**每一条**里都有后端给的这个字段（`render()` 的 `"approverNote"`），原文：
+
+> 审批人看不到口令：你批准的是「让 Agent 为该设备换凭据」，不是批准某个具体口令。口令在执行时才由申请人提交，且经挑战（confirm）确认换的是这台设备。
+
+DOM 位置：`data-oecm-spike="device-request-approver-note"`（每条行内）。
+★ **不改写、不缩短**，且**不显示成红错**（它不是错误，是一条必须读到的边界说明）。
+⚠️ t75 里我自己写的那句同义文案**已删**（改为直接显示后端这句）——两句话并存会让措辞分叉。
+
+### 22.3 覆盖凭据的两处**挑战**（都要手打设备 id）
+
+1. **批准时**：`confirm=<设备 id>`（待批行里的 `credential-challenge`，**是 input 不是下拉**；
+   不打对 ⇒ 批准按钮 `disabled`）；
+2. **执行时**：同一类申请**再要一次** `confirm`（执行表单里的 `change-request-exec-confirm`）+
+   `username` + `password` —— ★ 口令**只在执行时**提交（申请里出现凭据字段会被后端 400）。
+
+★ 409 一律**原样显示**后端的 `message` + `error=` 码 + `expected`/`planned` 详情：
+**不自动重试、不替他纠正**（"我打的是 A、后端要的是 B"要由人自己看清）。
+
+### 22.4 撤销信任（补 t75 留下的洞）
+
+设备专属视图的只读事实块里：「撤销信任」（只有 `device.manage`）⇒ 确认块说清三件事：
+回到 `PENDING_TRUST`（此后触发会被 409 `trust_not_confirmed`）· **设备与凭据都不会被删除** ·
+要重新信任必须走**三个显式动作**：撤销 → 重新取指纹 → 重新确认（**没有一键接受新指纹**）。
+⇒ `DELETE /oecm/devices/trust?id=`（宿主半边 t75 就已代理），结果原样显示 + 刷新事实。
+
+⚠️ 待执行量测（含"409 时界面显示什么"与"口令框提交后被清空"）见
+`evidence/dom-assertions-t78.txt` §③ —— Lead 跑。

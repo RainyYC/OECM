@@ -156,6 +156,10 @@ window.__ModuleLoader__.load({
 		  if (code !== "") parts.push("error=" + code);
 		  if (up.required !== undefined) parts.push("缺少能力：" + String(up.required));
 		  if (up.expectedDigest !== undefined) parts.push("后端记录的摘要：" + String(up.expectedDigest));
+		  // ★ t78：挑战/指纹不符时后端会回 `expected`（它期望的那个值）——**原样显示**，
+		  //   让人自己看清"我打的是 A、后端要的是 B"（面板不替他纠正、不自动重试）。
+		  if (up.expected !== undefined) parts.push("后端期望：" + String(up.expected));
+		  if (up.planned !== undefined) parts.push("申请里写定的：" + String(up.planned));
 		  if (up.state !== undefined) parts.push("该申请现在的状态：" + String(up.state));
 		  if (up.detail !== undefined) parts.push(String(up.detail));
 		  return { tone: "danger", text: parts.join("；") };
@@ -985,6 +989,9 @@ window.__ModuleLoader__.load({
 		  const [facts, setFacts] = React.useState({ phase: "loading" });
 		  const [confirmDelete, setConfirmDelete] = React.useState(false);
 		  const [deleteNote, setDeleteNote] = React.useState(null);
+		  /** ★ t78：撤销信任（宿主半边早就代理了，界面此前没有入口 —— 而向导文案正好指向它） */
+		  const [confirmUntrust, setConfirmUntrust] = React.useState(false);
+		  const [untrustNote, setUntrustNote] = React.useState(null);
 		  const canManage = caps.capabilities.indexOf(CAP.DEVICE_MANAGE) >= 0;
 
 		  const loadFacts = React.useCallback(function () {
@@ -1000,6 +1007,16 @@ window.__ModuleLoader__.load({
 		    });
 		  }, [props.deviceId]);
 		  React.useEffect(function () { loadFacts(); }, [loadFacts]);
+
+		  /** 撤销信任：`DELETE /api/devices/trust?id=` ⇒ 回 `PENDING_TRUST`（不删设备、不删凭据）。 */
+		  const doUntrust = function () {
+		    setUntrustNote({ tone: "muted", text: "正在撤销信任…" });
+		    callJson(ROUTES.DEVICE_UNTRUST + "?id=" + encodeURIComponent(String(props.deviceId)), { method: "DELETE" }).then(function (r) {
+		      const d = describeCall(r);
+		      setUntrustNote(d);
+		      if (r.ok) { setConfirmUntrust(false); loadFacts(); }
+		    });
+		  };
 
 		  const doDeleteDevice = function () {
 		    setDeleteNote({ tone: "muted", text: "正在删除 " + String(props.deviceId) + " …" });
@@ -1328,6 +1345,40 @@ window.__ModuleLoader__.load({
 		              facts.phase === "error"
 		                ? jsx("div", { key: "e", "data-oecm-spike": "device-facts-error", style: { color: "var(--dsw-alias-state-error-primary)" }, children: "取设备表失败：" + String(facts.text) })
 		                : null,
+		              // ★ t78：撤销信任的**入口**（只有 device.manage 才有）
+		              canManage
+		                ? jsxs("div", { key: "u", style: { marginTop: "8px" }, children: [
+		                  jsx(Button, {
+		                    key: "b",
+		                    "data-oecm-spike": "untrust-device",
+		                    variant: "outline",
+		                    size: "sm",
+		                    title: "撤销信任锚：设备回到 PENDING_TRUST（不删设备、不删凭据）",
+		                    onClick: function () { setConfirmUntrust(true); setUntrustNote(null); },
+		                    children: "撤销信任",
+		                  }),
+		                  confirmUntrust
+		                    ? jsxs("div", {
+		                      key: "c",
+		                      "data-oecm-spike": "untrust-confirm",
+		                      style: { marginTop: "8px", padding: "10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px", lineHeight: 1.7 },
+		                      children: [
+		                        jsx("div", { key: "1", children: "撤销 " + String(props.deviceId) + " 的信任锚？" }),
+		                        jsx("div", { key: "2", children: "· 该设备回到 PENDING_TRUST：此后对它的触发会被后端拒绝（409 trust_not_confirmed）" }),
+		                        jsx("div", { key: "3", children: "· 设备与凭据都不会被删除（撤销的是「我信这份密钥」，不是设备本身）" }),
+		                        jsx("div", { key: "4", children: "· 要重新信任必须走三个显式动作：撤销 → 重新取指纹 → 重新确认（没有一键接受新指纹）" }),
+		                        jsxs("span", { key: "5", style: { display: "inline-flex", gap: "8px", marginTop: "6px" }, children: [
+		                          jsx(Button, { key: "x", "data-oecm-spike": "untrust-cancel", variant: "outline", size: "sm", onClick: function () { setConfirmUntrust(false); setUntrustNote(null); }, children: "取消" }),
+		                          jsx(Button, { key: "y", "data-oecm-spike": "untrust-confirm-ok", variant: "outline", size: "sm", onClick: doUntrust, children: "确认撤销信任" }),
+		                        ] }),
+		                        untrustNote
+		                          ? jsx("div", { key: "n", "data-oecm-spike": "untrust-note", style: { marginTop: "6px", color: untrustNote.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: untrustNote.text })
+		                          : null,
+		                      ],
+		                    })
+		                    : null,
+		                ] })
+		                : null,
 		            ],
 		          }),
 		          confirmDelete
@@ -1402,6 +1453,10 @@ window.__ModuleLoader__.load({
 		          // ★ t75：第二类待批（设备变更申请）——同一个工作台，条目按 kind 区分
 		          canDecide
 		            ? jsx(DeviceRequestsBlock, { key: "dr", nonce: pendingNonce })
+		            : null,
+		          // ★ t78：发起/轮询/执行（**按能力**：有 device.request 才有这一块）
+		          caps.capabilities.indexOf(CAP.DEVICE_REQUEST) >= 0
+		            ? jsx(DeviceChangeRequestBlock, { key: "cr", caps: caps, deviceId: props.deviceId })
 		            : null,
 		          body,
 		        ] }),
@@ -1833,11 +1888,21 @@ window.__ModuleLoader__.load({
 		            textOf(r.reason) === "" ? null : jsx("div", { key: "3", style: { fontSize: "12px" }, children: "理由：" + withEmphasis(textOf(r.reason)) }),
 		            jsx("div", { key: "4", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", wordBreak: "break-all" }, children:
 		              "摘要（批准时原样回传这一串）：" + textOf(r.digest) }),
-		            // ★★ 诚实提示（⑥）：只在"覆盖凭据"这类申请上显示
+		            // ★★ approverNote（t78 硬要求）：**后端给的那一句，逐字显示、不改写、不缩短**。
+		            //    它是"审批人看不到口令"的唯一出口（`DeviceChangeRequests.APPROVER_NOTE_CREDENTIAL`
+		            //    → `render()` 的 `approverNote` 字段）；不显示它，批准人就会以为自己对那个口令把过关。
+		            //    ⚠️ **不显示成红错**：它不是错误，是一条必须读到的边界说明。
+		            textOf(r.approverNote) === ""
+		              ? null
+		              : jsx("div", {
+		                key: "5a",
+		                "data-oecm-spike": "device-request-approver-note",
+		                style: { marginTop: "4px", color: "var(--dsw-alias-label-primary)", whiteSpace: "pre-wrap" },
+		                children: textOf(r.approverNote),
+		              }),
+		            // 挑战（覆盖凭据那一类才要）：**手打设备 id**
 		            isCred
 		              ? jsxs("div", { key: "5", style: { fontSize: "12px", marginTop: "4px" }, children: [
-		                jsx("div", { key: "a", "data-oecm-spike": "credential-approval-honesty", style: { color: "var(--dsw-alias-label-primary)" }, children:
-		                  "审批人看不到口令（后端不回显、这里也不知道）：你批准的是「让这个发起者为该设备换凭据」，不是「批准这个具体口令」。" }),
 		                jsxs("div", { key: "b", style: { marginTop: "4px" }, children: [
 		                  jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "挑战：手打该设备 id 才能批准（" + textOf(r.device) + "）" }),
 		                  jsx("input", {
@@ -1876,6 +1941,193 @@ window.__ModuleLoader__.load({
 		      body,
 		      note
 		        ? jsx("div", { key: "s", "data-oecm-spike": "device-requests-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text })
+		        : null,
+		    ],
+		  });
+		}
+
+		/**
+		 * ★ 发起设备变更申请 + 等待批准 + 领票执行（t78）。
+		 *
+		 * 权威来源＝**代码**（`app/src/main/kotlin/com/oecm/app/DeviceChangeRequestRoutes.kt` 与
+		 * `DeviceChangeRequests.kt`），不是任何转述：
+		 *   · `POST /api/device-requests`        能力 `device.request` ⇒ 202
+		 *     body **只收扁平 {字符串:字符串}**：`kind` / `device` / `reason`（可选）+ 按 kind 的 payload；
+		 *     ★ **不接受凭据字段**（出现口令形状的键 ⇒ 400："口令与用户名在执行时才提交"）；
+		 *   · `GET /api/device-requests?id=`     本人或批准人 ⇒ 200（**轮询自己那条**就走它）；
+		 *   · `POST /api/device-requests/execute` 能力 **`device.request`**（★ 不是 device.manage）
+		 *     且 `request.requestedBy == caller.userId`（否则 404，不承认存在）；
+		 *     ★ 覆盖凭据那一类在执行时**必须**回 `confirm=<设备 id>` + `username` + `password`；
+		 *     ★ `device.trust.confirm` 那类要回 `fingerprint`（与申请里写的必须一致）；
+		 *   · 失败一律**原样显示**后端的 `code`/`message`（409 `challenge_mismatch` / `digest_mismatch` /
+		 *     `not_approved` / `already_consumed` / `expired` …）——**不自动重试、不替他纠正**。
+		 *
+		 * ⚠️ 申请后是「**等待人工批准**」——那是**状态**，不是按钮（与「申请巡检」那条一致）。
+		 */
+		function DeviceChangeRequestBlock(props) {
+		  const React = require("react");
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  const Button = require(PRIMITIVES).Button;
+		  const caps = props.caps;
+
+		  // ⚠️ kind 的取值是**后端词汇**（`DeviceChangeRequests.DEVICE_CHANGE_KINDS`），原样用
+		  const KINDS = ["device.credential.write", "device.delete", "device.trust.confirm", "device.add"];
+		  const [kind, setKind] = React.useState(KINDS[0]);
+		  const [device, setDevice] = React.useState(String(props.deviceId ?? ""));
+		  const [reason, setReason] = React.useState("");
+		  const [payload, setPayload] = React.useState({ host: "", port: "", vendor: "", model: "", fingerprint: "" });
+		  const [created, setCreated] = React.useState(null);
+		  const [note, setNote] = React.useState(null);
+		  const [execOpen, setExecOpen] = React.useState(false);
+		  const [exec, setExec] = React.useState({ confirm: "", username: "", password: "", fingerprint: "" });
+
+		  const input = function (name, value, onChange, opts) {
+		    const o = opts ?? {};
+		    return jsx("input", {
+		      "data-oecm-spike": "change-request-" + name,
+		      type: o.password ? "password" : "text",
+		      autoComplete: o.password ? "new-password" : "off",
+		      value: value,
+		      placeholder: o.placeholder ?? "",
+		      onChange: function (e) { onChange(e.target.value); },
+		      style: { display: "block", width: o.width ?? "100%", boxSizing: "border-box", padding: "5px 7px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		    });
+		  };
+
+		  /** 按 kind 组织 body：**扁平字符串**；`device.credential.write` 刻意**不带**凭据。 */
+		  const create = function () {
+		    const body = { kind: kind, device: device };
+		    if (reason.trim() !== "") body.reason = reason.trim();
+		    if (kind === "device.add") {
+		      for (const k of ["host", "port", "vendor", "model", "fingerprint"]) if (payload[k].trim() !== "") body[k] = payload[k].trim();
+		    } else if (kind === "device.trust.confirm") {
+		      if (payload.fingerprint.trim() !== "") body.fingerprint = payload.fingerprint.trim();
+		    }
+		    setNote({ tone: "muted", text: "正在发起申请…" });
+		    callJson(ROUTES.DEVICE_REQUESTS, { method: "POST", body: body }).then(function (r) {
+		      const d = describeCall(r);
+		      setNote(d);
+		      if (!r.ok) return;
+		      const up = r.body.response ?? {};
+		      setCreated(up);
+		      setExecOpen(false);
+		    });
+		  };
+
+		  const poll = function () {
+		    if (created === null) return;
+		    setNote({ tone: "muted", text: "正在查这条申请…" });
+		    callJson(ROUTES.DEVICE_REQUESTS + "?id=" + encodeURIComponent(textOf(created.id))).then(function (r) {
+		      const d = describeCall(r);
+		      if (!r.ok) { setNote(d); return; }
+		      const up = r.body.response ?? {};
+		      setCreated(function (c) { return Object.assign({}, c, up); });
+		      setNote({ tone: "ok", text: "这条申请现在的状态：" + textOf(up.state) });
+		    });
+		  };
+
+		  const doExecute = function () {
+		    if (created === null) return;
+		    const body = { id: textOf(created.id) };
+		    if (kind === "device.credential.write") {
+		      body.confirm = exec.confirm;      // ★ 挑战：手打的设备 id
+		      body.username = exec.username;
+		      body.password = exec.password;
+		    } else if (kind === "device.trust.confirm") {
+		      body.fingerprint = exec.fingerprint;
+		    }
+		    setNote({ tone: "muted", text: "正在领票执行…" });
+		    callJson(ROUTES.DEVICE_EXECUTE, { method: "POST", body: body }).then(function (r) {
+		      const d = describeCall(r);
+		      // ★ 提交后立即清空口令（不进任何存储）
+		      setExec(function (e) { return { confirm: e.confirm, username: "", password: "", fingerprint: e.fingerprint }; });
+		      setNote(d);
+		      if (r.ok) { const up = r.body.response ?? {}; setCreated(function (c) { return Object.assign({}, c, up); }); }
+		    });
+		  };
+
+		  const userId = textOf(caps.userId);
+		  const isRequester = created !== null && userId !== "" && textOf(created.requestedBy) === userId;
+		  const approved = created !== null && textOf(created.state) === "APPROVED";
+
+		  return jsxs("section", {
+		    "data-oecm-spike": "change-request",
+		    style: { marginBottom: "20px", padding: "12px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px" },
+		    children: [
+		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "发起设备变更申请" }),
+		      jsx("div", { key: "n", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
+		        "申请不落任何变更：先由人批准，再由申请人自己领票执行（两步、两份审计）。覆盖凭据那一类，口令与用户名只在执行时才提交。" }),
+		      jsx("label", { key: "k", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
+		        jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "变更种类（后端的 kind 原值）" }),
+		        jsx("select", {
+		          key: "i",
+		          "data-oecm-spike": "change-request-kind",
+		          value: kind,
+		          onChange: function (e) { setKind(e.target.value); },
+		          style: { display: "block", padding: "5px 7px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		          children: KINDS.map(function (k) { return jsx("option", { key: k, value: k, children: k }); }),
+		        }),
+		      ] }),
+		      jsx("label", { key: "d", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
+		        jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "设备 id" }),
+		        input("device", device, setDevice),
+		      ] }),
+		      kind === "device.add"
+		        ? jsxs("div", { key: "add", children: [
+		          jsx("label", { key: "h", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "host" }), input("host", payload.host, function (v) { setPayload(function (p) { return Object.assign({}, p, { host: v }); }); })] }),
+		          jsx("label", { key: "p", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "port" }), input("port", payload.port, function (v) { setPayload(function (p) { return Object.assign({}, p, { port: v }); }); })] }),
+		          jsx("label", { key: "v", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "vendor" }), input("vendor", payload.vendor, function (v) { setPayload(function (p) { return Object.assign({}, p, { vendor: v }); }); })] }),
+		          jsx("label", { key: "m", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "model" }), input("model", payload.model, function (v) { setPayload(function (p) { return Object.assign({}, p, { model: v }); }); })] }),
+		        ] })
+		        : null,
+		      kind === "device.trust.confirm"
+		        ? jsx("label", { key: "fp", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "指纹（申请里写定的那个；执行时必须原样回传）" }), input("fingerprint", payload.fingerprint, function (v) { setPayload(function (p) { return Object.assign({}, p, { fingerprint: v }); }); })] })
+		        : null,
+		      jsx("label", { key: "r", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
+		        jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "理由（可选，后端上限 200 字）" }),
+		        input("reason", reason, setReason),
+		      ] }),
+		      jsx(Button, {
+		        key: "s", "data-oecm-spike": "change-request-submit", variant: "outline", size: "sm",
+		        disabled: device.trim() === "",
+		        onClick: create,
+		        children: "发起申请",
+		      }),
+		      // ★ 申请后：**等待人工批准**是状态，不是按钮
+		      created !== null
+		        ? jsxs("div", { key: "w", "data-oecm-spike": "change-request-created", style: { marginTop: "10px", fontSize: "12px" }, children: [
+		          jsx("div", { key: "1", children: "申请 id：" + textOf(created.id) + " · kind：" + textOf(created.kind) + " · 状态：" + textOf(created.state) }),
+		          jsx("div", { key: "2", children: "到期：" + formatLocal(created.expiresAt) + "（到期后这条申请就失效了）" }),
+		          jsx("div", { key: "3", "data-oecm-spike": "change-request-waiting", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "等待人工批准（申请本身不执行任何动作）" }),
+		          jsxs("span", { key: "4", style: { display: "inline-flex", gap: "8px", marginTop: "6px", flexWrap: "wrap" }, children: [
+		            jsx(Button, { key: "p", "data-oecm-spike": "change-request-poll", variant: "outline", size: "sm", onClick: poll, children: "查这条申请" }),
+		            approved && isRequester
+		              ? jsx(Button, { key: "e", "data-oecm-spike": "change-request-execute", variant: "outline", size: "sm", onClick: function () { setExecOpen(true); setNote(null); }, children: "执行（领票）" })
+		              : null,
+		          ] }),
+		          approved && !isRequester
+		            ? jsx("div", { key: "5", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "这条申请不是你发起的，你执行不了（只有申请人本人能领票）。" })
+		            : null,
+		          execOpen && approved && isRequester
+		            ? jsxs("div", { key: "x", "data-oecm-spike": "change-request-execute-form", style: { marginTop: "8px", paddingTop: "8px", borderTop: "1px solid var(--dsw-alias-border-l2)" }, children: [
+		              kind === "device.credential.write"
+		                ? jsxs("div", { key: "c", children: [
+		                  jsx("label", { key: "1", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "挑战：手打设备 id（后端要 confirm）" }), input("exec-confirm", exec.confirm, function (v) { setExec(function (e) { return Object.assign({}, e, { confirm: v }); }); })] }),
+		                  jsx("label", { key: "2", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "用户名（执行时才提交）" }), input("exec-username", exec.username, function (v) { setExec(function (e) { return Object.assign({}, e, { username: v }); }); })] }),
+		                  jsx("label", { key: "3", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "口令（执行时才提交；提交后立即清空）" }), input("exec-password", exec.password, function (v) { setExec(function (e) { return Object.assign({}, e, { password: v }); }); }, { password: true })] }),
+		                ] })
+		                : null,
+		              kind === "device.trust.confirm"
+		                ? jsx("label", { key: "f", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "指纹（必须与申请里写的完全一致）" }), input("exec-fingerprint", exec.fingerprint, function (v) { setExec(function (e) { return Object.assign({}, e, { fingerprint: v }); }); })] })
+		                : null,
+		              jsx(Button, { key: "go", "data-oecm-spike": "change-request-execute-ok", variant: "outline", size: "sm", onClick: doExecute, children: "确认执行" }),
+		            ] })
+		            : null,
+		        ] })
+		        : null,
+		      note
+		        ? jsx("div", { key: "n2", "data-oecm-spike": "change-request-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text })
 		        : null,
 		    ],
 		  });
