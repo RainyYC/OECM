@@ -1102,3 +1102,59 @@ Lead 的理解（**待用户确认**）：
 | 7 | **测试替身**：今天没有内存实现（判据②③不要求有） | 若将来要"不启 DB 跑用例"，加一个内存实现即可 —— ★ **但那一天再写**（今天写它没有第二个使用者，是负担） | 下一位 |
 
   ⚠️ 本清单**不是实现**：本笔**没有写一行 DB 代码**，也没有为它加任何抽象层。
+
+---
+
+## §19 收掉 `oecm.device.hostKey.*`：一个"看起来在做事、其实不起作用"的键族（t84）
+
+> 本节只追加。§18 的设备形状与单一来源仍然有效；本节处理的是它留下的最后一个"名不副实"。
+
+### 19.1 ★ 判定与依据：它到底还有没有用
+
+**实测（代码级证据，不是推断）**
+
+| 路径 | 用的锚来自哪 | 本键族是否参与 |
+|---|---|---|
+| `check run`（真机） | `CheckRunCommand.buildTransport(profile, credential, policy)`，`policy` 来自 `DeviceRegistry.decide()` ⇒ **设备表里的指纹** | ❌ **不参与** |
+| `serve --check` / 触发 / 审批执行 | 同上（`InspectionRunner.inspect` → `DeviceRegistry`） | ❌ **不参与** |
+| demo / `--mock` | **显式逃生口** `HostKeyPolicy.InsecureAcceptAnyHostKey`（`Demo.kt:361`；`InspectionRunner` 的 mock 分支） | ❌ **不参与** |
+| **插件会话（写通道）** | `AppRuntime` 的 `CredentialSessionFactory(hostKeyPolicy = config.hostKeyPolicyOrNull())` | ✅ **唯一的消费者** |
+
+  · `config.hostKeyPolicyOrNull()` 在**全仓 main 里只有一个调用点**：`AppRuntime:234`（会话工厂）。
+  · 而该会话工厂的唯一出口是 `SessionArbiter → ManagedSessionFactory → CoreSessionProvider`
+    ⇒ 插件 API 的 `acquireSession` **仓库内今天没有任何插件调用它**（是给将来写类插件的接口）。
+  · ★ 所以判定是：**它既不是"设备在用"，也不是"demo 在用"，而是"只连着一条当前没有消费者的插件会话路径"**。
+  · ★★ **它不构成 §9.2 的"不校验对端复活"**：没配时工厂**拒绝建连**（fail-closed，不是放行）。
+    真正的毛病是**名字**：叫 `oecm.device.hostKey.*`，运维读成"给设备配了信任锚"，
+    而**设备根本不看它** —— 与 `devices.*`（t80）同一种病。
+
+### 19.2 收口：选 (a) **改名**，并把旧名做成响亮失败
+
+  · 新名字按**它实际作用的对象**取：`oecm.session.hostKey.{knownHosts|fingerprints|tofu}`
+    （环境变量 `OECM_SESSION_HOSTKEY_*`）—— 名字里带 `session` 就不可能与"设备锚"混淆。
+  · 旧名 `oecm.device.hostKey.*` **与旧环境变量 `OECM_HOSTKEY_*` 一律 ⇒ 启动失败**，
+    报错说清三件事：①这是**改名**；②它**不是设备的信任锚**（设备锚在设备表里，每台一份、probe 确认）；
+    ③新名字是什么（配置键 + 环境变量名都给）。
+
+  ★ **为什么选 (a) 而不是 (b)（保留旧名 + 响亮失败）**：
+    (b) 会**删掉能力** —— 会话锚就再没有别的配置入口了，插件会话将永远拒建连；
+    而本笔要治的是**名不副实**，不是"这个能力不该存在"。改名保住了能力，同时把作用域写进名字。
+    （若 Lead 认为插件会话这条路根本不该配锚 ⇒ 那是一次**能力删除**的决定，应当单独裁 —— 见 19.4。）
+
+### 19.3 文案债（同 t74 的手法：指向已不存在机制的说明比没有说明更坏）
+
+| 位置 | 改前 | 改后 |
+|---|---|---|
+| `app/src/README.md` 三行 | "**真机路径的**对端主机密钥信任锚（t12，fail-closed）…**必配**" | "**插件会话（写通道）**的对端主机密钥锚 … ⚠️ **不是设备的锚**" |
+| `docs/运行与运维.md` | "`OECM_HOSTKEY_*` → **对端信任锚**，三选一互斥" | "`OECM_SESSION_HOSTKEY_*` → **插件会话（写通道）**的对端信任锚 … ⚠️ **不是设备的锚**：设备锚在设备表里（每台一份，probe 确认后写入）" |
+| `AppConfig.HostKeyConfig` KDoc | "真机路径的对端主机密钥信任锚（t12 …）" | "**插件会话**（经 SessionArbiter 的写通道）… ★★ **它不是设备的信任锚** … 真机巡检走的是**设备表**那条路" |
+| `AppConfig.hostKey` / `hostKeyPolicyOrNull` KDoc | 未说明作用域 | 各自点名"与设备无关" |
+| `AppRuntime` 会话工厂注释 | "未配置信任锚时传 null…" | 加一句"这是**插件会话**的锚，**不是设备的锚**；真机巡检用设备表里的指纹" |
+| `InspectionProgressTest` 夹具 | `oecm.device.hostKey.tofu=true` | **删掉**（旧名 + 设备根本不看它 ⇒ 留着只会误导，而旧名现在还会响亮失败） |
+
+### 19.4 仍待 Lead 裁的一处（不在本笔范围）
+
+  插件会话的锚**该不该**由这族键提供？今天它提供的是**一个全局锚**；
+  而设备锚已经是**每台一份**（P9）。若将来写类插件真的要连设备，
+  更一致的做法是：**插件会话也用那台设备在设备表里的锚**（而不是全局锚）。
+  ⇒ 那是一次**语义升级**（可能要改 session 侧的接缝），本笔**没做**，只把现状的名字改诚实。

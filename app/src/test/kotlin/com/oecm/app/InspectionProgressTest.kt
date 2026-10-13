@@ -132,7 +132,8 @@ class InspectionProgressTest {
             cfg,
             (listOf(
                 "oecm.plugins.dir=${plugins.asPropsValue()}",
-                "oecm.device.hostKey.tofu=true",
+                // ⚠️ t84：原来这里有 `oecm.device.hostKey.tofu=true`（旧名，且**设备根本不看它**）。
+                //    设备锚只认设备表 ⇒ 这行已无作用（旧名现在还会**响亮失败**），故删。
                 // ★ 设备只有一个来源：**设备表**（`oecm.devices.dir` 指向的目录，一台一个文件）。
                 //   ⚠️ 这里原来写的是 `devices.managed.*`（配置里的设备档案）——
                 //      那条路径已被 t80 整个删除，且"遗留键 ⇒ 响亮失败"会当场把它抓住

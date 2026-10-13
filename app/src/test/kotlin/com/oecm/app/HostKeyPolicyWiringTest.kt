@@ -114,7 +114,7 @@ class HostKeyPolicyWiringTest {
         // 环境变量同样能配（容器部署）
         val viaEnv = AppConfigLoader.load(
             baseDir = tmp,
-            env = mapOf("OECM_HOSTKEY_KNOWN_HOSTS" to "/etc/oecm/known_hosts.env"),
+            env = mapOf("OECM_SESSION_HOSTKEY_KNOWN_HOSTS" to "/etc/oecm/known_hosts.env"),
         )
         assertInstanceOf(HostKeyPolicy.KnownHosts::class.java, viaEnv.hostKeyPolicyOrNull())
 

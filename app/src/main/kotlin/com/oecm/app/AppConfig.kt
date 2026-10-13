@@ -51,16 +51,22 @@ class ConfigException(message: String, cause: Throwable? = null) : RuntimeExcept
  * `docs/Agent动态管理OXC-设计.md` §8（"A 挡 X 挡不住 Y，Y 由 B 挡"）与 §8.3（放弃清单）。
  */
 /**
- * 真机路径的对端主机密钥信任锚（t12 的 fail-closed 修复在装配层的接法）。
+ * **插件会话**（经 [com.oecm.session.SessionArbiter] 的写通道）校验对端主机密钥用的锚。
+ *
+ * ★★ **它不是设备的信任锚**（t84 改名，原名 `oecm.device.hostKey.*`）。
+ *   设备的锚**每台一份、存在设备表里**（必须 probe 确认过；`DeviceRecord.fingerprint`）——
+ *   真机巡检（`check run` / `serve --check` / 触发 / 审批执行）走的是**那条**路，
+ *   与本配置**无关**：`InspectionRunner` 用的策略来自 `DeviceRegistry.decide()`
+ *   （即设备表里的指纹），不是这里的全局锚。
  *
  * 三种载体互斥（同时给两种 = 信任决定含糊，启动期直接拒绝）：
- *   - `oecm.device.hostKey.knownHosts=<path>` → [HostKeyPolicy.KnownHosts]（与 OpenSSH 一致，推荐）
- *   - `oecm.device.hostKey.fingerprints=SHA256:...,SHA256:...` → [HostKeyPolicy.Fingerprints]
- *   - `oecm.device.hostKey.tofu=<path>` → [HostKeyPolicy.TrustOnFirstUse]（首次信任并落盘）
+ *   - `oecm.session.hostKey.knownHosts=<path>` → [HostKeyPolicy.KnownHosts]（与 OpenSSH 一致，推荐）
+ *   - `oecm.session.hostKey.fingerprints=SHA256:...,SHA256:...` → [HostKeyPolicy.Fingerprints]
+ *   - `oecm.session.hostKey.tofu=<path>` → [HostKeyPolicy.TrustOnFirstUse]（首次信任并落盘）
  *
- * ⚠️ 三选一都**没有** = 不连任何设备（拒连并说明原因）。这不是保守过头：
- *    §9.2（最小权限账号）限制的是"认证后能干什么"（§9.7 白名单已删除），
- *    两者**都拦不住中间人**——管理面把口令交给谁，只能靠对端身份校验来回答。
+ * ⚠️ 三选一都**没有** = 插件会话**拒绝建连**并说明原因（fail-closed；不是"不校验"）。
+ *    §9.2（最小权限账号）限制的是"认证后能干什么"，拦不住中间人——
+ *    管理面把口令交给谁，只能靠对端身份校验回答；设备那条路由**设备表的锚**回答。
  */
 data class HostKeyConfig(
     val knownHostsPath: String? = null,
@@ -170,7 +176,10 @@ data class AppConfig(
     val sessionRaw: Map<String, String>,
     val pluginRaw: Map<String, String>,
     val demo: DemoConfig,
-    /** 真机路径的对端主机密钥信任锚（null = **未配置**，见 [hostKeyPolicyOrNull]）。 */
+    /**
+     * **插件会话**（写通道）的对端主机密钥锚（null = 未配置 ⇒ 会话拒绝建连）。
+     * ⚠️ 与设备无关：设备的锚在**设备表**里，每台一份（见 [HostKeyConfig] 的说明）。
+     */
     val hostKey: HostKeyConfig,
     /**
      * 设备档案（`devices.<id>.*`，R13 定稿的布局）。空 = 没有任何纳管设备。
@@ -224,6 +233,12 @@ data class AppConfig(
      * ⚠️ 为什么 app 不替运维选一个默认路径：信任锚是**运维的信任决定**
      *    （信任哪台设备、信到什么程度），不是实现细节。TOFU 是比"不校验"好得多的
      *    中间档，但它同样要运维显式选（见 [HostKeyConfig] 的说明）。
+     */
+    /**
+     * 插件会话用的策略（null = 未配置 ⇒ 会话拒建）。
+     *
+     * ⚠️ **不要**拿它当"设备信任锚"用：设备那条路看**设备表**（t80/t84）。
+     *    本方法名保留 `hostKeyPolicyOrNull` 是因为它读的就是 [hostKey] 这个字段。
      */
     fun hostKeyPolicyOrNull(): HostKeyPolicy? = hostKey.policyOrNull()
 
@@ -286,9 +301,26 @@ object ConfigKeys {
 
     /** 设备变更已批票的有效期（t74，P6：默认 10 分钟）。 */
     const val DEVICE_APPROVAL_TICKET_TTL_MS = "oecm.deviceApproval.ticketTtlMs"
-    const val HOSTKEY_KNOWN_HOSTS = "oecm.device.hostKey.knownHosts"
-    const val HOSTKEY_FINGERPRINTS = "oecm.device.hostKey.fingerprints"
-    const val HOSTKEY_TOFU = "oecm.device.hostKey.tofu"
+    /** 插件会话的锚（三选一互斥）。★ t84 从 `oecm.device.hostKey.*` 改名而来 —— 见下面的已删除前缀。 */
+    const val HOSTKEY_KNOWN_HOSTS = "oecm.session.hostKey.knownHosts"
+    const val HOSTKEY_FINGERPRINTS = "oecm.session.hostKey.fingerprints"
+    const val HOSTKEY_TOFU = "oecm.session.hostKey.tofu"
+
+    /**
+     * ★ t84：**旧键名**（`oecm.device.hostKey.*`）—— 遗留 ⇒ **启动失败**。
+     *
+     * 为什么要响亮：旧名字让人以为"这是设备的信任锚"，而**设备根本不看它**
+     * （真机巡检用设备表里的指纹）⇒ 运维写了它、以为给设备配了锚，实际没配。
+     * 这与 `devices.*`（t80）是**同一种病**：**一个看起来在做事、其实不起作用的配置键**。
+     */
+    const val REMOVED_HOSTKEY_PREFIX = "oecm.device.hostKey."
+
+    /** 旧**环境变量**名（同样响亮：见 [AppConfigLoader] 的检查）。 */
+    val REMOVED_HOSTKEY_ENV: Set<String> = setOf(
+        "OECM_HOSTKEY_KNOWN_HOSTS",
+        "OECM_HOSTKEY_FINGERPRINTS",
+        "OECM_HOSTKEY_TOFU",
+    )
     /** §14 判据配置（YAML）的路径。**没有它就没法跑巡检**：判据只能来自配置。 */
     const val CHECKS_CONFIG = "oecm.checks.config"
 
@@ -337,9 +369,9 @@ object ConfigKeys {
         DEVICE_APPROVAL_PENDING_TTL_MS to "OECM_DEVICE_APPROVAL_PENDING_TTL_MS",
         DEVICE_APPROVAL_TICKET_TTL_MS to "OECM_DEVICE_APPROVAL_TICKET_TTL_MS",
         DEVICE_CAPACITY to "OECM_DEVICE_CAPACITY",
-        HOSTKEY_KNOWN_HOSTS to "OECM_HOSTKEY_KNOWN_HOSTS",
-        HOSTKEY_FINGERPRINTS to "OECM_HOSTKEY_FINGERPRINTS",
-        HOSTKEY_TOFU to "OECM_HOSTKEY_TOFU",
+        HOSTKEY_KNOWN_HOSTS to "OECM_SESSION_HOSTKEY_KNOWN_HOSTS",
+        HOSTKEY_FINGERPRINTS to "OECM_SESSION_HOSTKEY_FINGERPRINTS",
+        HOSTKEY_TOFU to "OECM_SESSION_HOSTKEY_TOFU",
         CHECKS_CONFIG to "OECM_CHECKS_CONFIG",
         DEMO_PORT to "OECM_DEMO_PORT",
         DEMO_USERNAME to "OECM_DEMO_USERNAME",
@@ -732,6 +764,26 @@ object AppConfigLoader {
                     "加设备只有一条路：POST /api/devices（面板的「加设备」或 CLI 走的是同一条）。" +
                     "设备表是持久的 ⇒ 加一次就一直在，删了就真的不回来。" +
                     "要启动，请把这些键从配置里删掉（这正是一次知情的确认）。",
+            )
+        }
+
+        // ★★ 插件会话锚的**旧键名**（t84）：遗留 ⇒ 拒绝启动，并说清它到底管什么。
+        val removedHostKeyKeys = props.stringPropertyNames()
+            .filter { it.startsWith(ConfigKeys.REMOVED_HOSTKEY_PREFIX) }
+            .sorted()
+        val removedHostKeyEnv = env.keys.filter { it in ConfigKeys.REMOVED_HOSTKEY_ENV }.sorted()
+        if (removedHostKeyKeys.isNotEmpty() || removedHostKeyEnv.isNotEmpty()) {
+            throw ConfigException(
+                "配置里出现已改名的插件会话锚键（t84）：" +
+                    (removedHostKeyKeys + removedHostKeyEnv).joinToString("、") + "。" +
+                    "⚠️ 这族键从来只管插件会话（写通道），不是设备的信任锚 —— " +
+                    "设备的锚每台一份、存在设备表里（加设备后先 probe 指纹再确认），真机巡检看的是那一个。" +
+                    "新名字是 " + ConfigKeys.HOSTKEY_KNOWN_HOSTS + " / " +
+                    ConfigKeys.HOSTKEY_FINGERPRINTS + " / " + ConfigKeys.HOSTKEY_TOFU +
+                    "（环境变量 " + ConfigKeys.ENV[ConfigKeys.HOSTKEY_KNOWN_HOSTS] +
+                    " / " + ConfigKeys.ENV[ConfigKeys.HOSTKEY_FINGERPRINTS] +
+                    " / " + ConfigKeys.ENV[ConfigKeys.HOSTKEY_TOFU] + "）。" +
+                    "要启动，请把它们改名（这正是一次知情的确认）。",
             )
         }
 
