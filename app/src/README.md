@@ -106,9 +106,9 @@ OECM_PLUGINS_DIR=$PWD/.run/plugins OECM_AUDIT_PATH=$PWD/.run/audit.jsonl \
 | `oecm.audit.path` | `OECM_AUDIT_PATH` | 内存 | 审计落盘路径；`memory`/`none` = 显式不落盘 |
 | `oecm.scheduler.maxConcurrent` | `OECM_MAX_CONCURRENT` | 4 | **跨设备**并发上限（§9.6） |
 | `oecm.scheduler.deviceCapacity` | `OECM_DEVICE_CAPACITY` | 1 | **每设备**容量（§6.4）。1 = 严格串行 |
-| `oecm.device.hostKey.knownHosts` | `OECM_HOSTKEY_KNOWN_HOSTS` | **必配** | 真机路径的对端主机密钥信任锚（t12，fail-closed）。与 OpenSSH 一致，推荐 |
-| `oecm.device.hostKey.fingerprints` | `OECM_HOSTKEY_FINGERPRINTS` | — | 改用指纹白名单（`SHA256:…`，逗号分隔）。与上一个互斥 |
-| `oecm.device.hostKey.tofu` | `OECM_HOSTKEY_TOFU` | — | 首次信任并**落盘**（适合首次纳管）。与上面两个互斥 |
+| `oecm.session.hostKey.knownHosts` | `OECM_SESSION_HOSTKEY_KNOWN_HOSTS` | — | **插件会话（写通道）**的对端主机密钥锚（与 OpenSSH 一致，推荐）。⚠️ **不是设备的锚** |
+| `oecm.session.hostKey.fingerprints` | `OECM_SESSION_HOSTKEY_FINGERPRINTS` | — | 同上，改用指纹白名单（`SHA256:…`，逗号分隔）。与上一个互斥 |
+| `oecm.session.hostKey.tofu` | `OECM_SESSION_HOSTKEY_TOFU` | — | 同上，首次信任并落盘。与上面两个互斥 |
 | `admission.segments` | `OECM_ADMISSION_SEGMENTS` | 空 | 允许纳管的 IP 段（CSV，如 `10.1.0.0/16`） |
 | `admission.vendors.<厂商>.models` | — | 空 | 该厂商允许的型号（CSV） |
 | `session.*` | — | session 模块默认 | 交给 `SessionConfigLoader` 解析（如 `session.idleTimeout=30m`） |

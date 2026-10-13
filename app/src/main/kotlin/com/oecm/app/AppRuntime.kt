@@ -230,7 +230,9 @@ class AppRuntime internal constructor(
                 ?: CredentialSessionFactory(
                     env = overrides.env,
                     clock = clock,
-                    // ⚠️ 未配置信任锚时传 null：工厂会**拒绝建连**并说明原因（不退回"不校验"）。
+                    // ⚠️ 这是**插件会话**（写通道）的锚，**不是设备的锚**（t84 改名，见 AppConfig）。
+                    //    未配置时传 null：工厂会**拒绝建连**并说明原因（不退回"不校验"）。
+                    //    真机巡检那条路用的是**设备表里的指纹**（InspectionRunner → DeviceRegistry），与此无关。
                     hostKeyPolicy = config.hostKeyPolicyOrNull(),
                 )
             val arbiter = SessionArbiter(factory = sessionFactory, config = sessionConfig, clock = clock)
