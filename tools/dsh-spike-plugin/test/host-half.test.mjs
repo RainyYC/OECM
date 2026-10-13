@@ -16,7 +16,21 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { apply, ErrorCode, fetchReport, readConfig, readToken, ROUTE_PATH, SpikeConfigError } from "../lib/index.js";
+import {
+  apply,
+  callUpstream,
+  capabilitiesEnvelope,
+  CAPABILITY,
+  effectiveCapabilities,
+  ErrorCode,
+  fetchReport,
+  readConfig,
+  readCredential,
+  readToken,
+  ROUTE_PATH,
+  ROUTES,
+  SpikeConfigError,
+} from "../lib/index.js";
 
 /** 造一个只含 human 行的令牌文件（0600 语义在 OECM 侧保证，这里只管内容）。 */
 async function tokenFile(text = "TOKEN-human Human human\nTOKEN-agent Bot agent\n") {
@@ -183,9 +197,10 @@ test("★ 注册的路由：handler 把信封 JSON 写回，且**带上令牌去
   };
   apply(ctx, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
 
-  assert.equal(registered.length, 1);
-  assert.equal(registered[0].path, ROUTE_PATH);
-  assert.equal(registered[0].kind, "exact");
+  // ⚠️ 路由从 1 条变 7 条（t69 拆出触发/申请/审批）⇒ 按**路径**找，不按下标
+  const report = registered.find((r) => r.path === ROUTE_PATH);
+  assert.ok(report, "报告路由必须仍注册着：注册表 = " + registered.map((r) => r.path).join(","));
+  assert.equal(report.kind, "exact");
 
   // 用假 fetch 替掉全局的（handler 内部用 globalThis.fetch）
   const original = globalThis.fetch;
@@ -196,7 +211,7 @@ test("★ 注册的路由：handler 把信封 JSON 写回，且**带上令牌去
   try {
     let status = null;
     let body = "";
-    await registered[0].handler(
+    await report.handler(
       { method: "GET" },
       { writeHead: (s) => { status = s; }, end: (p) => { body = p ?? ""; } },
     );
@@ -217,8 +232,9 @@ test("非 GET/HEAD ⇒ 405（不给任何写入口）", async () => {
   const registered = [];
   apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
 
+  const report = registered.find((r) => r.path === ROUTE_PATH);
   let status = null;
-  await registered[0].handler({ method: "POST" }, { writeHead: (s) => { status = s; }, end: () => {} });
+  await report.handler({ method: "POST" }, { writeHead: (s) => { status = s; }, end: () => {} });
   assert.equal(status, 405);
 });
 
@@ -227,4 +243,129 @@ test("配置非法时 apply **抛**（插件起不来，而不是'起来了但�
     () => apply({ effect: (fn) => fn(), webServer: { register: () => () => {} }, logger: { info: () => {} } }, { apiBase: "http://127.0.0.1:1", token: "x" }),
     SpikeConfigError,
   );
+});
+
+// ===========================================================================
+// ⑦ 能力（t69）：面板靠它决定"显示哪个按钮"
+//
+// ⚠️ 这份能力表是 host 侧 `ApiCapability.ceilingOf` 的 JS 副本（上游没有 capabilities 端点，
+//    见 lib/index.js 的 CEILING 注释）。下面这几条把**契约字符串**钉死：
+//    改了 host 的 wire 名而不改这里 ⇒ 面板会显示错的按钮。
+// ===========================================================================
+
+test("能力 wire 名与 host 的 ApiCapability 逐字一致（改了这里就得同步上游与令牌文件）", () => {
+  assert.deepEqual(
+    [CAPABILITY.READ, CAPABILITY.REQUEST, CAPABILITY.TRIGGER, CAPABILITY.DECIDE],
+    ["inspection.read", "inspection.request", "inspection.trigger", "approval.decide"],
+  );
+});
+
+test("effective = declared ∩ ceiling：agent 拿不到 trigger / decide（与 host 同规则）", () => {
+  // 没写第 4 列 ⇒ 取整个 ceiling
+  assert.deepEqual(effectiveCapabilities("human", null).capabilities, [
+    CAPABILITY.READ, CAPABILITY.REQUEST, CAPABILITY.TRIGGER, CAPABILITY.DECIDE,
+  ]);
+  assert.deepEqual(effectiveCapabilities("agent", null).capabilities, [CAPABILITY.READ, CAPABILITY.REQUEST]);
+  // ★ 人为把 agent 声明成 trigger ⇒ 被 ceiling 削掉（这条如果松了，"Agent 也能打设备"就成立了）
+  assert.deepEqual(effectiveCapabilities("agent", [CAPABILITY.TRIGGER]).capabilities, []);
+  // 人把第 4 列收窄 ⇒ 真的变窄（面板据此只显示「申请巡检」+「等待人工批准」）
+  assert.deepEqual(effectiveCapabilities("human", [CAPABILITY.READ, CAPABILITY.REQUEST]).capabilities, [
+    CAPABILITY.READ, CAPABILITY.REQUEST,
+  ]);
+});
+
+test("令牌文件里拼错的能力名 ⇒ 如实报出来（不静默丢掉）", () => {
+  const r = effectiveCapabilities("human", [CAPABILITY.READ, "inspection.triger"]);
+  assert.deepEqual(r.capabilities, [CAPABILITY.READ]);
+  assert.deepEqual(r.unknown, ["inspection.triger"]);
+});
+
+test("readCredential：解析第 4 列（缺省 = 整个 ceiling），且来源/用户一并给出", async () => {
+  const path = await tokenFile("TOKEN-human Human human inspection.read,inspection.request\n");
+  const cred = await readCredential(path);
+  assert.equal(cred.source, "human");
+  assert.equal(cred.userId, "Human");
+  assert.deepEqual(cred.capabilities, [CAPABILITY.READ, CAPABILITY.REQUEST]);
+  assert.equal(cred.token, "TOKEN-human");
+});
+
+test("capabilitiesEnvelope：ok + 能力清单，且**响应体里逐字不含令牌**", async () => {
+  const path = await tokenFile("TOKEN-human Human human inspection.read\n");
+  const cfg = { apiBase: "http://127.0.0.1:3921", tokenFile: path, timeoutMs: 1000 };
+  const r = await capabilitiesEnvelope(cfg);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ok, true);
+  assert.deepEqual(r.body.capabilities, [CAPABILITY.READ]);
+  assert.equal(JSON.stringify(r.body).includes("TOKEN-human"), false, "能力信封里绝不许出现令牌");
+});
+
+test("capabilitiesEnvelope：令牌文件读不到 ⇒ TOKEN_UNREADABLE（与'连不上上游'分开）", async () => {
+  const r = await capabilitiesEnvelope({ apiBase: "http://127.0.0.1:3921", tokenFile: "/nonexistent/api-auth.tsv", timeoutMs: 1000 });
+  assert.equal(r.body.error.code, ErrorCode.TOKEN_UNREADABLE);
+});
+
+// ===========================================================================
+// ⑧ 代理（t69）：浏览器不带令牌 ⇒ 令牌由宿主现读现拼；上游 JSON **原样**带回
+// ===========================================================================
+
+test("★ 代理自己带上 Bearer（浏览器不带），且成功路径原样带回上游 JSON（含 digest）", async () => {
+  const cfg = await okConfig();
+  const seen = [];
+  const payload = { id: "req-1", state: "PENDING", device: "PORT1", digest: "sha256:deadbeef" };
+  const r = await callUpstream(
+    cfg,
+    { method: "POST", path: "/api/inspection/requests/approve", body: { id: "req-1", digest: "sha256:deadbeef" } },
+    {
+      fetch: async (url, init) => {
+        seen.push({ url, auth: init.headers.authorization, method: init.method, body: init.body });
+        return { status: 200, ok: true, text: async () => JSON.stringify(payload) };
+      },
+    },
+  );
+  assert.equal(r.body.ok, true);
+  assert.deepEqual(r.body.response, payload, "上游 JSON 必须原样带回（面板不重写后端的话）");
+  assert.equal(seen[0].auth, "Bearer TOKEN-human", "令牌由宿主拼进 Authorization");
+  assert.equal(seen[0].method, "POST");
+  assert.equal(JSON.parse(seen[0].body).digest, "sha256:deadbeef", "digest 必须原样转发");
+  assert.equal(JSON.stringify(r.body).includes("TOKEN-human"), false, "★ 响应体里逐字不含令牌");
+});
+
+test("★ 上游 403 ⇒ 把上游的**原话**带回（required 能力名必须看得见，面板只转述）", async () => {
+  const cfg = await okConfig();
+  const upstream = { error: { code: "forbidden", message: "缺少能力", required: "inspection.trigger" } };
+  const r = await callUpstream(cfg, { method: "POST", path: "/api/inspection/triggers", body: {} }, {
+    fetch: async () => ({ status: 403, ok: false, text: async () => JSON.stringify(upstream) }),
+  });
+  assert.equal(r.status, 403);
+  assert.equal(r.body.ok, false);
+  assert.deepEqual(r.body.response, upstream, "上游的错误体必须原样带回");
+});
+
+test("代理：连不上 / 令牌读不到 两类错误可区分", async () => {
+  const cfg = await okConfig();
+  const down = await callUpstream(cfg, { method: "GET", path: "/api/inspection/requests" }, {
+    fetch: async () => { throw new Error("ECONNREFUSED"); },
+  });
+  assert.equal(down.body.error.code, ErrorCode.API_UNREACHABLE);
+  const noTok = await callUpstream(
+    { apiBase: "http://127.0.0.1:3921", tokenFile: "/nonexistent/api-auth.tsv", timeoutMs: 1000 },
+    { method: "GET", path: "/api/inspection/requests" },
+    { fetch: async () => ({ status: 200, ok: true, text: async () => "{}" }) },
+  );
+  assert.equal(noTok.body.error.code, ErrorCode.TOKEN_UNREADABLE);
+});
+
+test("注册表：七条路由都在（报告 + 能力 + 触发/申请/待批/批准/拒绝），且**没有**写路径给 GET", async () => {
+  const cfg = await okConfig();
+  const registered = [];
+  apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
+  const paths = registered.map((r) => r.path).sort();
+  assert.deepEqual(paths, Object.values(ROUTES).sort());
+  // 触发/批准/拒绝只接受 POST
+  for (const p of [ROUTES.TRIGGER, ROUTES.APPROVE, ROUTES.REJECT]) {
+    const route = registered.find((r) => r.path === p);
+    let status = null;
+    await route.handler({ method: "GET" }, { writeHead: (s) => { status = s; }, end: () => {} });
+    assert.equal(status, 405, p + " 不该接受 GET");
+  }
 });

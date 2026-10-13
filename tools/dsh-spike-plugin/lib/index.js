@@ -49,6 +49,78 @@ export const ROUTE_PATH = "/oecm/inspection-report";
 export const UPSTREAM_PATH = "/api/inspection-report";
 
 /**
+ * 本插件注册的**全部**同源路由（浏览器那半只认这些；每一条都在宿主侧带上 Bearer）。
+ *
+ * ⚠️ 路径形状取自 OECM 侧的**权威表**（`InspectionApprovalRoutes.ROUTES` 与
+ *    `InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS`），**不是**从设计文转述的：
+ *    OECM 的 `WebServer.register` 是**精确匹配**，所以 id 走 body / 查询串，
+ *    没有 `{id}` 这种路径参数（设计文 §11.1 已记这条偏差）。
+ */
+export const ROUTES = {
+  /** 取最近一次报告（只读）。 */
+  REPORT: ROUTE_PATH,
+  /** 面板问"我这个令牌能做什么"（本插件自己算，不上游）。 */
+  CAPABILITIES: "/oecm/capabilities",
+  /** 直接触发巡检（打设备）：上游 `POST /api/inspection/triggers`。 */
+  TRIGGER: "/oecm/inspection/trigger",
+  /** 发起申请：上游 `POST /api/inspection/requests`。 */
+  REQUEST: "/oecm/inspection/request",
+  /** 列待批 / 单条：上游 `GET /api/inspection/requests[?id=]`。 */
+  REQUESTS: "/oecm/inspection/requests",
+  /** 批准：上游 `POST /api/inspection/requests/approve`（body 必带 digest）。 */
+  APPROVE: "/oecm/inspection/approve",
+  /** 拒绝：上游 `POST /api/inspection/requests/reject`。 */
+  REJECT: "/oecm/inspection/reject",
+};
+
+/**
+ * 能力的 **wire 名**（与 host 的 `ApiCapability` 一一对应）。
+ *
+ * ⚠️ 这几个字符串是**契约**：令牌文件第 4 列、403 的 `required`、审计里都用它。
+ */
+export const CAPABILITY = {
+  READ: "inspection.read",
+  REQUEST: "inspection.request",
+  TRIGGER: "inspection.trigger",
+  DECIDE: "approval.decide",
+};
+
+/**
+ * **来源上限** —— 这是 host 侧 `ApiCapability.ceilingOf` 的 JS 副本。
+ *
+ * ⚠️ 为什么这里必须抄一份（而不是"问上游"）：OECM 的 API **没有** capabilities 端点
+ *    （注册的路由恰好只有报告 + 触发 + 审批五条）。而"我能不能触发"这件事，
+ *    上游只会在**真正发起动作之后**才用 403 回答 —— 拿它当探测手段会**真的打设备**。
+ *    ⇒ 面板只能从**同一个令牌文件**（服务器与插件读的是同一份）推出能力集合。
+ * ⚠️ 副本会漂移 ⇒ 三条约束：
+ *    ① 这份表与 host 的 `ceilingOf` 必须逐字一致（`test/host-half.test.mjs` 钉了 wire 名）；
+ *    ② 能力集合**只用来决定"显示哪个按钮"**，不做任何授权判断 ——
+ *       真正的 403 由 OECM 在动作那一刻给出，面板把它**原样显示**（后端说了算）；
+ *    ③ 已在 README 记为契约缺口：**建议上游加一个只读的 capabilities 端点**。
+ */
+const CEILING = {
+  human: [CAPABILITY.READ, CAPABILITY.REQUEST, CAPABILITY.TRIGGER, CAPABILITY.DECIDE],
+  agent: [CAPABILITY.READ, CAPABILITY.REQUEST],
+};
+
+/** 全部已知能力名（用于把令牌文件里**拼错的**能力如实报出来，而不是静默丢掉）。 */
+export const KNOWN_CAPABILITIES = [CAPABILITY.READ, CAPABILITY.REQUEST, CAPABILITY.TRIGGER, CAPABILITY.DECIDE];
+
+/**
+ * 算一个令牌的**有效能力**：`effective = declared(令牌第 4 列) ∩ ceiling(source)`。
+ *
+ * ⚠️ 与 host 侧同规则、同数据源（同一个 0600 文件）。第 4 列**缺省**时取整个 ceiling
+ *    （host 的 `ApiTokenEntry.capabilities` 默认值就是这个）。
+ */
+export function effectiveCapabilities(source, declared) {
+  const ceiling = CEILING[source];
+  if (!ceiling) return { capabilities: [], unknownSource: true };
+  if (declared === null) return { capabilities: ceiling.slice(), declared };
+  const unknown = declared.filter((c) => !KNOWN_CAPABILITIES.includes(c));
+  return { capabilities: declared.filter((c) => ceiling.includes(c)), declared, unknown };
+}
+
+/**
  * 配置里**不允许出现**的键名。
  *
  * ⚠️ 这不是"多一层校验"的装饰：把令牌写进 profile patch 会**同时**违反两件事——
@@ -138,6 +210,21 @@ export function readConfig(raw) {
  *    "Agent 读的"——而这条区分正是 host 侧那条令牌设计（来源绑在令牌上）的全部意义。
  */
 export async function readToken(tokenFile) {
+  return (await readCredential(tokenFile)).token;
+}
+
+/**
+ * 读令牌文件的那一行，并把**这一行的身份与能力**一并解析出来。
+ *
+ * 令牌文件格式（host 的 `ApiTokenFile`，一行一条）：
+ *   `<令牌> <用户 id> <来源 human|agent> [<能力,能力>]`
+ *
+ * ⚠️ 只取 `human` 那一行（沿用 t33 的裁决：本面板是**人在看报告**；用 agent 令牌会把审计
+ *    里"人看的"记成"Agent 读的"）。⇒ 面板要显示「申请巡检」那种 agent 形态时，
+ *    只能靠"把 human 令牌的第 4 列收窄成 inspection.request"来构造（见 README）。
+ * ⚠️ 返回值里有令牌本体 ⇒ **只在宿主进程内传**，绝不进响应体/日志。
+ */
+export async function readCredential(tokenFile) {
   let text;
   try {
     text = await readFile(tokenFile, "utf8");
@@ -150,9 +237,20 @@ export async function readToken(tokenFile) {
   for (const line of text.split("\n")) {
     if (line.startsWith("#") || line.trim() === "") continue;
     const parts = line.trim().split(/\s+/);
-    if (parts.length === 3 && parts[2] === "human") return parts[0];
+    if (parts.length >= 3 && parts[2] === "human") {
+      const declared = parts.length >= 4 ? parts[3].split(",").map((s) => s.trim()).filter((s) => s !== "") : null;
+      const eff = effectiveCapabilities(parts[2], declared);
+      return {
+        token: parts[0],
+        userId: parts[1],
+        source: parts[2],
+        declared: declared === null ? CEILING[parts[2]].slice() : declared,
+        capabilities: eff.capabilities,
+        unknownCapabilities: eff.unknown ?? [],
+      };
+    }
   }
-  throw new SpikeConfigError(`令牌文件 ${tokenFile} 里没有 human 那一行（格式：<令牌> <用户 id> human）`);
+  throw new SpikeConfigError(`令牌文件 ${tokenFile} 里没有 human 那一行（格式：<令牌> <用户 id> human [<能力,能力>]）`);
 }
 
 /** 结构化错误码（浏览器那半据此把"网络不通"与"鉴权问题"分开显示）。 */
@@ -238,44 +336,237 @@ function envelope(status, code, message, detail) {
   return { status, body: { ok: false, error: { code, message, detail } } };
 }
 
+/**
+ * 面板问"这个令牌能做什么" —— **不上游**，从令牌文件算（理由见 [CEILING] 的注释）。
+ *
+ * ⚠️ 响应里**没有令牌**、没有令牌文件内容，只有能力名与身份。
+ * ⚠️ [capabilities] 只决定"显示哪个按钮"；动作能不能成，仍由 OECM 在那一刻用 403 回答。
+ */
+export async function capabilitiesEnvelope(config, deps = {}) {
+  const readFn = deps.readCredential ?? readCredential;
+  let cred;
+  try {
+    cred = await readFn(config.tokenFile);
+  } catch (e) {
+    return envelope(503, ErrorCode.TOKEN_UNREADABLE, "取不到访问 OECM 的令牌", String(e.message ?? e));
+  }
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      source: cred.source,
+      userId: cred.userId,
+      capabilities: cred.capabilities,
+      declared: cred.declared,
+      unknownCapabilities: cred.unknownCapabilities,
+      ceiling: CEILING[cred.source] ?? [],
+      // 如实交代这条信息的**来源与边界**（面板上会原样显示这句）
+      note:
+        "能力取自令牌文件（服务器与插件读同一份）：effective = declared(第 4 列) ∩ ceiling(source)。" +
+        "它只决定面板显示哪些按钮；能不能做，由 OECM 在动作那一刻判定。",
+    },
+  };
+}
+
+/**
+ * 往 OECM 发一次**带 Bearer** 的调用（触发 / 申请 / 待批 / 批准 / 拒绝），
+ * 并把结果归一化。**令牌只在宿主进程里**，绝不进响应体。
+ *
+ * @param spec `{ method, path, query?, body? }`（path 必须是 [ROUTES] 里那几个上游路径）
+ * @returns `{ status, body }`；body 形如 `{ ok, upstreamStatus, from, response }`，
+ *          `response` 是**上游原样的 JSON**（含它自己的错误码 / message / detail）——
+ *          面板只转述，不重写。⚠️ 与 `fetchReport` 同一条纪律：错误必须可区分。
+ */
+export async function callUpstream(config, spec, deps = {}) {
+  const readFn = deps.readCredential ?? readCredential;
+  const fetchFn = deps.fetch ?? globalThis.fetch;
+
+  let cred;
+  try {
+    cred = await readFn(config.tokenFile);
+  } catch (e) {
+    return envelope(503, ErrorCode.TOKEN_UNREADABLE, "取不到访问 OECM 的令牌", String(e.message ?? e));
+  }
+
+  const url = config.apiBase + spec.path + (spec.query ? "?" + spec.query : "");
+  const headers = { authorization: `Bearer ${cred.token}`, accept: "application/json" };
+  const init = { method: spec.method, headers, signal: AbortSignal.timeout(config.timeoutMs) };
+  if (spec.body !== undefined) {
+    headers["content-type"] = "application/json";
+    init.body = JSON.stringify(spec.body);
+  }
+
+  let response;
+  try {
+    response = await fetchFn(url, init);
+  } catch (e) {
+    // 连不上 / 超时：与"鉴权被拒"必须分开（运维动作完全不同）
+    return envelope(
+      502,
+      ErrorCode.API_UNREACHABLE,
+      `连不上 OECM 的 HTTP 面（${url}）`,
+      `${e.name ?? "Error"}: ${e.message ?? e}。检查 OECM 是否在跑、端口与 apiBase 是否一致。`,
+    );
+  }
+
+  const text = await response.text().catch(() => "");
+  let upstream = null;
+  try {
+    upstream = text === "" ? null : JSON.parse(text);
+  } catch (e) {
+    upstream = null;
+  }
+  if (upstream === null) {
+    return envelope(
+      502,
+      ErrorCode.UPSTREAM_ERROR,
+      `OECM 返回了 HTTP ${response.status}，且响应不是 JSON`,
+      text.slice(0, 300),
+    );
+  }
+  return {
+    status: response.status,
+    body: { ok: response.ok, upstreamStatus: response.status, from: url, response: upstream },
+  };
+}
+
 /** Cordis 服务依赖：只用到 webServer（注册自己的路由）。 */
 export const inject = ["webServer"];
+
+/** OECM 侧的上游路径（**逐条对照**权威表：`InspectionApprovalRoutes.ROUTES` + 触发路由）。 */
+const UPSTREAM = {
+  REPORT: UPSTREAM_PATH,
+  TRIGGERS: "/api/inspection/triggers",
+  REQUESTS: "/api/inspection/requests",
+  APPROVE: "/api/inspection/requests/approve",
+  REJECT: "/api/inspection/requests/reject",
+};
+
+/**
+ * 读一个 JSON 请求体（有上限；超限 / 不是 JSON ⇒ 明确拒绝，不静默当空对象）。
+ *
+ * ⚠️ 这条路由**不是**自带保护的（见文件头）：能打开 DSH 页面的人都能打它。
+ *    故体积上限是必须的 —— 否则它是一条免费的放大器。
+ */
+async function readJsonBody(req, maxBytes = 8 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxBytes) return { tooLarge: true };
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString("utf8").trim();
+  if (text === "") return { value: {} };
+  try {
+    return { value: JSON.parse(text) };
+  } catch (e) {
+    return { badJson: true };
+  }
+}
 
 /**
  * Cordis 插件体。`config` 就是 profile patch 那一行的 `config` 段。
  *
  * ⚠️ 配置非法 ⇒ 这里**抛**：插件起不来（DSH 会报出来）。
  *    绝不"起来了但读不到令牌"——那种形态在面板上看起来像"报告是空的"。
+ *
+ * ★ 令牌纪律（t33 立、本笔沿用）：**浏览器只打本插件的同源路由**，每条路由都在宿主侧
+ *   现读令牌文件、现拼 `Bearer` ⇒ 令牌不进浏览器、不进响应体、不进日志。
  */
 export function apply(ctx, config) {
   const cfg = readConfig(config);
 
-  ctx.effect(
-    () =>
-      ctx.webServer.register({
-        kind: "exact",
-        path: ROUTE_PATH,
-        handler: async (req, res) => {
-          if (req.method !== "GET" && req.method !== "HEAD") {
-            res.writeHead(405, { "content-type": "application/json; charset=utf-8", allow: "GET, HEAD" });
-            res.end(JSON.stringify({ ok: false, error: { code: "METHOD_NOT_ALLOWED", message: "只提供 GET/HEAD" } }));
-            return;
-          }
-          const { status, body } = await fetchReport(cfg);
-          const payload = JSON.stringify(body);
-          res.writeHead(status, {
-            "content-type": "application/json; charset=utf-8",
-            "cache-control": "no-store",
-            "content-length": Buffer.byteLength(payload),
-          });
-          res.end(req.method === "HEAD" ? undefined : payload);
-        },
-      }),
-    "oecm-dsh-spike: inspection-report proxy",
-  );
+  /** 注册一条"同源、无令牌"的 JSON 路由（令牌只在下面的 handle 里出现）。 */
+  const registerJson = (path, label, allow, handle) =>
+    ctx.effect(
+      () =>
+        ctx.webServer.register({
+          kind: "exact",
+          path,
+          handler: async (req, res) => {
+            const send = (status, body) => {
+              const payload = JSON.stringify(body);
+              res.writeHead(status, {
+                "content-type": "application/json; charset=utf-8",
+                "cache-control": "no-store",
+                "content-length": Buffer.byteLength(payload),
+              });
+              res.end(req.method === "HEAD" ? undefined : payload);
+            };
+            if (!allow.includes(req.method)) {
+              res.writeHead(405, {
+                "content-type": "application/json; charset=utf-8",
+                allow: allow.join(", "),
+              });
+              res.end(JSON.stringify({ ok: false, error: { code: "METHOD_NOT_ALLOWED", message: "只提供 " + allow.join("/") } }));
+              return;
+            }
+            try {
+              const { status, body } = await handle(req);
+              send(status, body);
+            } catch (e) {
+              // 宿主侧自己的异常：**不把细节漏出去**（可能是路径/令牌相关），但要可区分
+              send(500, { ok: false, error: { code: "HOST_ERROR", message: "宿主侧处理失败", detail: String(e.message ?? e).slice(0, 200) } });
+            }
+          },
+        }),
+      label,
+    );
+
+  // ① 报告（既有路由，行为一字不变）
+  registerJson(ROUTES.REPORT, "oecm-dsh-spike: inspection-report proxy", ["GET", "HEAD"], () => fetchReport(cfg));
+
+  // ② 能力（不上游：从令牌文件算，见 CEILING 的注释）
+  registerJson(ROUTES.CAPABILITIES, "oecm-dsh-spike: capabilities", ["GET", "HEAD"], () => capabilitiesEnvelope(cfg));
+
+  // ③ 直接触发巡检（打设备；上游会按 inspection.trigger 判能力）
+  registerJson(ROUTES.TRIGGER, "oecm-dsh-spike: inspection trigger proxy", ["POST"], async (req) => {
+    const body = await readJsonBody(req);
+    if (body.tooLarge) return { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体过大" } } };
+    if (body.badJson) return { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体不是 JSON" } } };
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.TRIGGERS, body: body.value });
+  });
+
+  // ④ 发起申请（上游按 inspection.request 判能力）
+  registerJson(ROUTES.REQUEST, "oecm-dsh-spike: inspection request proxy", ["POST"], async (req) => {
+    const body = await readJsonBody(req);
+    if (body.tooLarge) return { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体过大" } } };
+    if (body.badJson) return { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体不是 JSON" } } };
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.REQUESTS, body: body.value });
+  });
+
+  // ⑤ 列待批 / 单条（只透传 id —— 不把任意查询串转给上游）
+  registerJson(ROUTES.REQUESTS, "oecm-dsh-spike: inspection requests proxy", ["GET", "HEAD"], (req) => {
+    const raw = String(req.url ?? "");
+    const q = raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "";
+    const id = new URLSearchParams(q).get("id");
+    return callUpstream(cfg, {
+      method: "GET",
+      path: UPSTREAM.REQUESTS,
+      query: id ? "id=" + encodeURIComponent(id) : undefined,
+    });
+  });
+
+  // ⑥ 批准（body 里的 digest **由浏览器原样带回来**，见 client.js 的防盲签注释）
+  registerJson(ROUTES.APPROVE, "oecm-dsh-spike: approval proxy", ["POST"], async (req) => {
+    const body = await readJsonBody(req);
+    if (body.tooLarge) return { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体过大" } } };
+    if (body.badJson) return { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体不是 JSON" } } };
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.APPROVE, body: body.value });
+  });
+
+  // ⑦ 拒绝
+  registerJson(ROUTES.REJECT, "oecm-dsh-spike: rejection proxy", ["POST"], async (req) => {
+    const body = await readJsonBody(req);
+    if (body.tooLarge) return { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体过大" } } };
+    if (body.badJson) return { status: 400, body: { ok: false, error: { code: "BAD_REQUEST", message: "请求体不是 JSON" } } };
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.REJECT, body: body.value });
+  });
 
   // ⚠️ 只打印**路径**，绝不打印令牌或令牌文件内容（§9.2）
   ctx.logger?.info?.(
-    `oecm-dsh-spike: 代理已就绪 ${ROUTE_PATH} → ${cfg.apiBase}${UPSTREAM_PATH}（令牌来自 ${cfg.tokenFile}，不回显）`,
+    `oecm-dsh-spike: 代理已就绪 ${Object.values(ROUTES).join(" / ")} → ${cfg.apiBase}` +
+      `（报告 ${UPSTREAM_PATH}；令牌来自 ${cfg.tokenFile}，不回显）`,
   );
 }
