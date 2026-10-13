@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+#
+# tools/verify.sh —— **快路径**验证：只跑受影响的模块，且**不会读到陈旧结果**
+#
+# ============================================================================
+# 【为什么需要它】（实测数字见 docs/测试快路径.md）
+#
+# `./gradlew build --rerun-tasks` 是大锤：全 10 模块 + 强制重新编译，约 6 分钟。
+# 它防的是「读到上一次不同代码留下的测试 XML」——本仓真被这个坑过
+# （Gradle 的 UP-TO-DATE 只看输入指纹，而"上一次跑剩的 XML"不在它的输入里）。
+#
+# ★ 更省的等价物：先把该模块的 `build/test-results` 删掉，再跑不带 `--rerun-tasks` 的定向任务。
+#   删掉旧 XML ⇒ Gradle 必须重跑该模块的测试 ⇒ 「不读陈旧结果」这条性质由构造保证，
+#   而**编译缓存照常复用**（`--rerun-tasks` 会把编译也一起废掉，那部分通常是大头）。
+#
+# ⚠️ **不许**改成"不删也不 rerun"：那是全 UP-TO-DATE（~2 秒），看着绿其实**什么都没跑**。
+#
+# ⚠️ 本脚本**不动** `org.gradle.parallel=false`：那里的注释写明了理由
+#   （单一 `GRADLE_USER_HOME` ⇒ 写代码可并行，跑 gradle 必须排队）。那是约束，不是开关。
+# ============================================================================
+#
+# 用法：
+#   tools/verify.sh app host          # 只跑这两个模块的测试（默认用法）
+#   tools/verify.sh southbound        # 只跑一个
+#   tools/verify.sh --all             # 全量（合并前用）
+#   tools/verify.sh --list            # 只打印可用的模块名
+#
+# 退出码：0 = 全绿；1 = 有失败/有模块没跑起来/自检发现读了陈旧结果；2 = 用法错
+set -euo pipefail
+
+ALL_MODULES=(
+  app engine host mock-device plugin-api plugin-checkitem plugin-loader
+  session southbound southbound-model
+)
+
+die() { echo "✗ $*" >&2; exit 2; }
+
+usage() {
+  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+targets=()
+all=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --all) all=1 ;;
+    --list) printf '%s\n' "${ALL_MODULES[@]}"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
+    -*) die "未知参数：$1（用 --help 看用法）" ;;
+    *) targets+=("$1") ;;
+  esac
+  shift
+done
+
+if [ "$all" -eq 1 ]; then
+  targets=("${ALL_MODULES[@]}")
+fi
+if [ ${#targets[@]} -eq 0 ]; then
+  echo "✗ 没说跑哪些模块（避免「顺手全量」）。用法：" >&2
+  usage >&2
+  exit 2
+fi
+
+# 校验模块名（打错名字 ⇒ 报错，而不是「静默跑了 0 个模块然后绿」）
+for m in "${targets[@]}"; do
+  found=0
+  for known in "${ALL_MODULES[@]}"; do [ "$m" = "$known" ] && found=1; done
+  [ "$found" -eq 1 ] || die "没有这个模块：$m（用 --list 看可用的）"
+  [ -d "$m/src" ] || die "模块目录不存在：$m"
+done
+
+# ★ 构造保证「不读陈旧结果」：删掉待跑模块的 test-results
+for m in "${targets[@]}"; do
+  rm -rf "$m/build/test-results/test"
+done
+
+tasks=()
+for m in "${targets[@]}"; do tasks+=(":$m:test"); done
+
+echo "▶ 快路径验证：模块 = ${targets[*]}"
+echo "  （已删除这些模块的 build/test-results/test ⇒ Gradle 必须重跑测试；编译缓存照常复用）"
+
+started_epoch=$(date +%s)
+set +e
+./gradlew --console=plain "${tasks[@]}"
+gradle_status=$?
+set -e
+elapsed=$(( $(date +%s) - started_epoch ))
+
+# ========================================================================
+# 自检：没有读到陈旧结果
+#
+# 判据：每个待跑模块的结果 XML 里，至少有一个的 mtime 晚于本次启动
+#       （我们刚刚删过该目录 ⇒ 若一个都没有，说明测试根本没跑，而「绿」来自别处）。
+# ⚠️ 模块没有测试源（无 XML）是允许的：那就报「无结果」，不计入。
+# ========================================================================
+stale=0
+reported=0
+for m in "${targets[@]}"; do
+  dir="$m/build/test-results/test"
+  if [ ! -d "$dir" ]; then
+    echo "  · $m：无测试结果（该模块没有测试任务？）"
+    continue
+  fi
+  fresh=$(find "$dir" -name '*.xml' -newermt "@$started_epoch" | wc -l | tr -d ' ')
+  total=$(find "$dir" -name '*.xml' | wc -l | tr -d ' ')
+  if [ "$total" -gt 0 ] && [ "$fresh" -eq 0 ]; then
+    echo "  ✗ $m：$total 个结果文件都不是本次跑的（mtime 早于本次启动）⇒ 这条「绿」来自陈旧结果" >&2
+    stale=1
+  fi
+  reported=$((reported + 1))
+done
+
+summary=""
+if command -v python3 >/dev/null 2>&1; then
+  summary=$(python3 - "$started_epoch" "${targets[@]}" <<'PY'
+import glob, re, sys
+started = int(sys.argv[1]); mods = sys.argv[2:]
+t = s = f = 0; fresh = 0
+for m in mods:
+    for x in glob.glob(f"{m}/build/test-results/test/*.xml"):
+        c = open(x, encoding="utf-8").read()
+        mm = re.search(r'tests="(\d+)" skipped="(\d+)" failures="(\d+)" errors="(\d+)"', c)
+        if mm:
+            t += int(mm.group(1)); s += int(mm.group(2)); f += int(mm.group(3)) + int(mm.group(4))
+print(f"用例 {t} / 跳过 {s} / 失败 {f}")
+PY
+)
+fi
+
+echo "──────────────────────────────────────────────"
+echo "耗时 ${elapsed}s ｜ ${summary:-（无 python3，未统计）}"
+if [ "$stale" -ne 0 ]; then
+  echo "✗ 自检失败：读到了陈旧结果（见上）" >&2
+  exit 1
+fi
+if [ "$gradle_status" -ne 0 ]; then
+  echo "✗ Gradle 失败（exit=$gradle_status）" >&2
+  exit 1
+fi
+echo "✓ 全绿（结果均为本次产生）"
