@@ -537,3 +537,104 @@ legend：9 个状态全部渲染、tone→色一一对应（两个新键自动�
 折叠标题会说「全部不适用（跳过 0 条）—— 没有结论可看」——`DISABLED` 既不是"不适用"也不是"跳过"
 ⇒ 与 t54 修掉的"灰档一律说全部不适用"**同一族**（纪律②）。触发它需要这样一个检查项，
 而这两个状态**当前没有生产路径**（见上），故先如实记账、未并进本笔。
+
+## §19 两个动作 + 按钮按能力显示 + 待批区块（t69）
+
+面板以前只有一个「重新取一次」，它是**纯刷新**（`GET`、不打设备）——名字却让人以为它打了设备。
+现在拆成**语义不同的两个**，并把"能不能做"交给**后端的能力**裁决：
+
+| 按钮 | 干什么 | 什么时候出现 |
+|---|---|---|
+| 「**刷新(只读)**」 | `GET /oecm/inspection-report`：只重新取一次后端**最近一次**的报告。**不打设备** | **总是** |
+| 「**重新巡检**」 | `POST /oecm/inspection/trigger`：**触发一次真巡检**（打设备、要审计） | 令牌有 `inspection.trigger` |
+| 「**申请巡检**」 | `POST /oecm/inspection/request`：发起一条申请，**不打设备** | 有 `inspection.request` 但**没有** trigger |
+| 「等待人工批准」 | **状态标签**（不是按钮）：申请不执行任何动作，等人工批准 | 同上 |
+
+★ **按钮不骗人**（t63 §7）：面板先问一次能力，再决定显示什么；
+**只有读能力 ⇒ 触发类按钮一个都不出现**（不是禁用、不是灰掉）。
+⚠️ **取不到能力** ⇒ 也一个都不显示，并在页面上写明原因 —— "显示但按下才 403"会让人以为
+**设备不能巡检**，而真因是**这个令牌不能**。
+
+★ **三个时间戳一个都没合并**：点「刷新」只动「本页取数」；点「重新巡检」会动「巡检开始」
+（新报告）——这正是两个动作的区别。
+
+### 待批区块（只对能批准的人显示）
+
+列出待批申请：**谁要的**（`requestedBy` + `requestedSource`）、**哪台设备**（`device`）、
+**什么时候**（`requestedAt`）、**状态**（`state`，**另一套词汇**，照抄不翻译）、**理由**（自由文本）、
+**到期**（`expiresAt`）、以及**摘要**（`digest`）。
+
+★★ **防盲签**：批准时把**这一行的** `digest` 原样回传（`POST /approve` 的 body 带 `id` + `digest`），
+界面上也原样显示（不截断、不重算）。"你批的是你看到的这一条"——摘要**从后端来**，
+前端**不得自己拼**。服务端会核（错摘要 ⇒ `409 digest_mismatch`，并给出 `expectedDigest`）。
+
+### 新路由与令牌纪律（沿用 t33）
+
+浏览器 →（同源、**无令牌**）→ 宿主半边 →（现读令牌文件、现拼 `Bearer`）→ OECM。
+
+```
+GET  /oecm/capabilities          ← 不上游（面板问"这个令牌能做什么"）
+POST /oecm/inspection/trigger    → POST /api/inspection/triggers
+POST /oecm/inspection/request    → POST /api/inspection/requests
+GET  /oecm/inspection/requests   → GET  /api/inspection/requests[?id=]
+POST /oecm/inspection/approve    → POST /api/inspection/requests/approve
+POST /oecm/inspection/reject     → POST /api/inspection/requests/reject
+```
+
+⚠️ 路径的**权威来源是代码**（`InspectionApprovalRoutes.ROUTES` 与 `InspectionTriggerRoutes`），
+不是设计文：`WebServer.register` 是**精确匹配** ⇒ 没有 `{id}`，id 走 **body** 与**查询串**
+（设计文 §11.1 已记这条偏差；是形状差异，不是行为差异）。
+
+### 能力从哪来（★ 一处契约缺口）
+
+OECM **没有** capabilities 端点 ⇒ "我能不能触发"只有**真正发起动作**之后才由 403 回答，
+而那会**真的打设备**。⇒ 面板从**同一个令牌文件**推：
+`effective = declared(令牌第 4 列) ∩ ceiling(source)`（host 的 `ceilingOf` 是权威，
+插件里是**第二份实现**：只用来决定"显示哪个按钮"，wire 名与交集规则都有断言钉住）。
+**建议上游加一个只读的 capabilities 端点**（返回 effective 集合），面板改用它。
+
+⚠️ 面板的令牌行**只认 `human`**（t33 的裁决：用 agent 令牌会把审计里"人看的"记成"Agent 读的"）
+⇒ 真正的 **agent 令牌**下插件会起不来；"Agent 只显示申请"那种形态要用
+**把 human 令牌的第 4 列收窄成 `inspection.read,inspection.request`** 来构造。
+
+### 实机量测（待 Lead 执行；我这边只能起实例、不能起浏览器）
+
+我起的实例：假设备 **8301**（独立进程 sample）+ OECM **3922** + 封闭 DSH **3099**
+（全是本插件自己的端口）。三个能力场景的**期望值**、**可直接贴进面板页的量测脚本**、
+以及切换场景/造待批/看两个动作差别的步骤，逐字写在
+`evidence/dom-assertions-t69.txt`（§④ 期望表、§⑤ 脚本、§⑥ 步骤）。
+⚠️ 那个文件里还有**四条"后端与面板对不上"**的记录（F1 待批列表是字符串里嵌 JSON、
+F2 count 是字符串、F3 没有 capabilities 端点、F4 只认 human 令牌行）——**面板按实际形状兼容，未改契约**。
+
+## §20 「静默写错」网（t71）：`[object Object]` / `undefined` / `NaN` / `[object Promise]`
+
+**故障本身**（Lead 浏览器实测）：待批行把 `formatLocal(...)` 的返回值**直接拼进字符串**，
+于是用户看到 `… 申请于 [object Object] · 到期 [object Object]` ——
+而 JS **不报错**、console **干干净净**、测试**全绿**。这就是"静默写错"这一族。
+
+**根因不是"少写了个 `.text`"**，而是 `formatLocal` 当时**返回结构体** `{text, raw}`。
+⇒ **从结构上掐掉**：`formatLocal(iso)` 现在**只返回字符串**；原始值另开
+`formatLocalRaw(iso)`（也返回字符串，给 `title`，**不进正文**）。
+之后在**任何**调用点把这两个中的任一个拼进字符串，得到的都是对的。
+
+**网**（三层，各管一段）：
+
+| 层 | 在哪 | 管什么 |
+|---|---|---|
+| **运行期** | `src/client.js` 的 `findSilentWrongText` + 每次渲染后的 effect | 扫 `panel-root` 的**可见文本**；命中 ⇒ 顶部横幅（`data-oecm-spike="silent-wrong"`）+ `console.error` 详情。★ 覆盖**任何位置、任何分支、将来新增的代码** |
+| **豁免** | `SILENT_WRONG_EXEMPT` | 条目数**钉死**（当前 `0`）、每条要写"哪段文案 + 理由（≥20 字）"、记号必须是那四个之一 ⇒ 多一条少一条、躺着、写不清都红 |
+| **静态绊线** | `test/text-guard.test.mjs` | `formatLocal` 必须**返回字符串**（不得 `return {`）；待批行必须用 `formatLocal(` 而非 `formatLocalRaw(` |
+
+四个记号（**权威顺序**）：`[object Object]`、`[object Promise]`、`undefined`、`NaN`。
+
+⚠️ **横幅里的记号是打码的**（第一个字符后插零宽空格）：人看着仍是那个词（诊断不丢），
+但 `textContent` 里不再是字面量 ⇒ **横幅不会把网自己弄红**（有断言钉住）。
+
+★ **变异实测**：把 `formatLocal` 改回返回结构体 ⇒ `tools/mutate.py` 判 **captured（红）**。
+⚠️ 运行期那层**只在浏览器里跑**（CI 没有 DOM）⇒ 它由"二次验收"执行；
+   CI 能跑的是静态绊线那一层。
+
+自证：`node --test test/text-guard.test.mjs`（9 例）——
+**抽取的是真正随包发出去的那份实现**（按 `@oecm-text-guard:begin/end` 标记从 `src/client.js` 抽出来 eval），
+其中一条**把 Lead 实测的那一行原文**喂进去 ⇒ 命中 `[object Object]`。
+二跑的量测脚本与期望见 `evidence/dom-assertions-t69.txt` §⑨。

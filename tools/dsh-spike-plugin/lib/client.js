@@ -56,6 +56,198 @@ window.__ModuleLoader__.load({
 		/** 本插件宿主半边注册的路由（同源；**里面没有令牌**）。 */
 		const ROUTE = "oecm/inspection-report";
 
+		/**
+		 * 本笔新增的同源路由（宿主半边再带上 Bearer 去打 OECM；浏览器**永远不带令牌**）。
+		 *
+		 * ⚠️ 浏览器这一侧只有这些**本地**路径；OECM 的真实路径（`/api/inspection/...`）由
+		 *    `lib/index.js` 的 `UPSTREAM` 表负责，两边的对应关系不在前端重写一遍。
+		 */
+		const ROUTES = {
+		  REPORT: ROUTE,
+		  CAPABILITIES: "oecm/capabilities",
+		  TRIGGER: "oecm/inspection/trigger",
+		  REQUEST: "oecm/inspection/request",
+		  REQUESTS: "oecm/inspection/requests",
+		  APPROVE: "oecm/inspection/approve",
+		  REJECT: "oecm/inspection/reject",
+		};
+
+		/** 能力 wire 名（后端 `ApiCapability`）—— 面板只看这四个字符串，**不猜"我是人还是 Agent"**。 */
+		const CAP = {
+		  READ: "inspection.read",
+		  REQUEST: "inspection.request",
+		  TRIGGER: "inspection.trigger",
+		  DECIDE: "approval.decide",
+		};
+
+		/**
+		 * 发一个同源 JSON 请求，并归一化成 `{ ok, status, body }`。
+		 *
+		 * ⚠️ 三种失败必须在界面上**分得开**（沿用宿主半边的四个 code）：
+		 *    连不上本插件的路由 / 宿主连不上 OECM / OECM 明确拒绝（403 等，带上它自己说的话）。
+		 */
+		async function callJson(path, options) {
+		  const init = { headers: { accept: "application/json" }, ...(options ?? {}) };
+		  if (init.body !== undefined && init.body !== null && typeof init.body !== "string") {
+		    init.headers["content-type"] = "application/json";
+		    init.body = JSON.stringify(init.body);
+		  }
+		  let res;
+		  try {
+		    res = await fetch(path, init);
+		  } catch (e) {
+		    return { ok: false, status: 0, body: { error: { code: "PLUGIN_ROUTE_UNAVAILABLE", message: "连本插件的宿主路由失败（插件可能没挂载）", detail: String(e.message ?? e) } } };
+		  }
+		  let body = null;
+		  try {
+		    body = await res.json();
+		  } catch (e) {
+		    body = null;
+		  }
+		  if (body === null) {
+		    return { ok: false, status: res.status, body: { error: { code: "UPSTREAM_ERROR", message: "宿主路由没有返回 JSON", detail: "HTTP " + String(res.status) } } };
+		  }
+		  return { ok: body.ok === true, status: res.status, body };
+		}
+
+		/**
+		 * 把一次调用结果显示成**一句可读的话**：**只用后端给的原话**，前端不另编。
+		 *
+		 * ⚠️ 上游的 JSON 是原样带回来的（宿主半边不重写）⇒ 这里能拿到 OECM 自己的
+		 *    `code` / `message` / `detail` / `required`，照抄即可。
+		 */
+		function describeCall(result) {
+		  // ⚠️ 宿主半边自己的错误（连不上上游 / 令牌读不到…）：**对象**形状 {code,message,detail}
+		  if (result.body.error !== undefined) {
+		    const e = result.body.error;
+		    return { tone: "danger", text: String(e.message ?? "调用失败") + (e.detail ? "：" + String(e.detail) : "") + "（" + String(e.code) + "）" };
+		  }
+		  const up = result.body.response ?? {};
+		  if (result.ok) {
+		    // 触发 202 / 申请 202 / 批准 200 —— 字段名照抄后端
+		    const bits = [];
+		    if (up.state !== undefined) bits.push("state=" + String(up.state));
+		    if (up.requestId !== undefined) bits.push("requestId=" + String(up.requestId));
+		    if (up.id !== undefined) bits.push("id=" + String(up.id));
+		    if (up.device !== undefined) bits.push("device=" + String(up.device));
+		    if (up.startedAt !== undefined) bits.push("startedAt=" + String(up.startedAt));
+		    if (up.expiresAt !== undefined) bits.push("expiresAt=" + String(up.expiresAt));
+		    if (up.approvedUntil !== undefined) bits.push("approvedUntil=" + String(up.approvedUntil));
+		    return { tone: "success", text: "已受理：" + (bits.length > 0 ? bits.join(" · ") : JSON.stringify(up).slice(0, 200)) };
+		  }
+		  // ⚠️ 上游（OECM）的错误形状是**顶层字段**：{error: "digest_mismatch", message: "…", …}
+		  //    —— 不是 {error:{code,message}}。两种都认，但**只转述后端说过的话**。
+		  const code = typeof up.error === "string" ? up.error : (up.error && up.error.code ? String(up.error.code) : "");
+		  const parts = [String(up.message ?? (up.error && up.error.message) ?? "后端拒绝了这次调用")];
+		  if (code !== "") parts.push("error=" + code);
+		  if (up.required !== undefined) parts.push("缺少能力：" + String(up.required));
+		  if (up.expectedDigest !== undefined) parts.push("后端记录的摘要：" + String(up.expectedDigest));
+		  if (up.state !== undefined) parts.push("该申请现在的状态：" + String(up.state));
+		  if (up.detail !== undefined) parts.push(String(up.detail));
+		  return { tone: "danger", text: parts.join("；") };
+		}
+
+		/**
+		 * 待批列表的 `requests` 字段：后端目前是**字符串里嵌 JSON**（不是真数组）。
+		 *
+		 * ⚠️ 这是**后端与面板对不上的一处**（已上报 Lead、未自行改契约）：
+		 *    `InspectionApprovalRoutes.read` 把每条 `renderOne(...)` 的 JSON 文本用
+		 *    `joinToString(",", "[", "]")` 拼成**一个字符串**再塞进 JSON。
+		 * ⇒ 面板按**实际形状**解析，并**同时兼容**将来改成真数组的情形（两种都认，不猜字段）。
+		 */
+		function parseRequestList(raw) {
+		  if (Array.isArray(raw)) return raw;
+		  if (typeof raw === "string" && raw.trim() !== "") {
+		    try {
+		      const parsed = JSON.parse(raw);
+		      return Array.isArray(parsed) ? parsed : [];
+		    } catch (e) {
+		      return [];
+		    }
+		  }
+		  return [];
+		}
+
+		// ============================================================================
+		// ★★ 「静默写错」网（t71）——渲染文本里**不许**出现这四个记号
+		//
+		// 它们全都是**同一族**：JS **不报错**，只是把一句鬼话静静写给用户，日志干干净净。
+		//   · `[object Object]`  —— 把对象/结构体拼进字符串（**本笔修的就是它**：待批行把
+		//                            `formatLocal(...)` 的返回值直接拼了进去）
+		//   · `[object Promise]` —— 忘了 await
+		//   · `undefined`        —— 字段取错/少传
+		//   · `NaN`              —— 算术或时间解析失败
+		//
+		// ★ 为什么是"对整棵渲染树"的断言，而不是"防住某一个调用点"：
+		//   面板**每次渲染完**都拿 panel-root 的可见文本查一遍 ⇒ 任何位置、任何条件分支、
+		//   将来新增的代码与新增的字段**都被覆盖**；而"某一行写法正确"只能防住那一行。
+		// ★ 为什么必须**大声**：本类缺陷的全部危害就是"静默"。故：顶部横幅 + `console.error`。
+		//   ⚠️ 横幅里出现的记号要**打码**（见 maskToken）——否则横幅自己会把记号写进 DOM，
+		//      下一次扫描又命中它（自我触发）。
+		// ★ 豁免：确实要显示这四个词的文案必须**逐条登记**（`SILENT_WRONG_EXEMPT`）：
+		//   条目数**钉死**、每条必须写明理由、**躺着会红**（照 t61 白名单的形态：多一条少一条都红）。
+		// ============================================================================
+		/** @oecm-text-guard:begin */
+		/** 四个记号的**权威清单**（顺序即报告顺序）。 */
+		const SILENT_WRONG_TOKENS = ["[object Object]", "[object Promise]", "undefined", "NaN"];
+
+		/**
+		 * 允许出现的例外：`{ token, where, why }`。
+		 * ⚠️ 目前**为空**（面板自己的文案里四个词一个都不该出现）；空表也是**钉死**的：见 PINNED_SIZE。
+		 */
+		const SILENT_WRONG_EXEMPT = [];
+
+		/** 豁免条目数**钉死**：加/删条目都必须改这个常量（reviewer 一定会看到）。 */
+		const SILENT_WRONG_EXEMPT_PINNED_SIZE = 0;
+
+		/**
+		 * 把记号**打码**后放进人看的文本（避免横幅自我触发；原样只进 console）。
+		 *
+		 * ⚠️ 手法是在**第一个字符后插一个零宽空格**：人看着还是 `[object Object]` / `undefined`
+		 *   （诊断信息一点没丢），但 `textContent` 里**不再是**那个字面量 ⇒ 横幅不会把网自己弄红。
+		 * ⚠️ 不改成别的词（如"对象"）：那会让人查不到到底是哪个记号 —— 这是给排障用的。
+		 */
+		function maskToken(token) {
+		  const s = String(token === null || token === undefined ? "" : token);
+		  return s.length <= 1 ? s : s.slice(0, 1) + "\u200B" + s.slice(1);
+		}
+
+		/**
+		 * 在**文本**里找"静默写错"的记号（这就是那条断言的本体）。
+		 *
+		 * @param text 任意可见文本（运行时传 `panel-root.textContent`）
+		 * @param exempt 豁免表（默认 [SILENT_WRONG_EXEMPT]；测试会传别的）
+		 * @returns `[{ token, at, sample }]`，按 SILENT_WRONG_TOKENS 的顺序、每个记号只报第一次出现
+		 */
+		function findSilentWrongText(text, exempt) {
+		  const list = Array.isArray(exempt) ? exempt : SILENT_WRONG_EXEMPT;
+		  const s = String(text === null || text === undefined ? "" : text);
+		  const out = [];
+		  for (const token of SILENT_WRONG_TOKENS) {
+		    if (list.some((e) => e && e.token === token)) continue;
+		    const at = s.indexOf(token);
+		    if (at >= 0) {
+		      out.push({ token, at, sample: s.slice(Math.max(0, at - 30), Math.min(s.length, at + token.length + 30)) });
+		    }
+		  }
+		  return out;
+		}
+
+		/** 豁免表自身要过一遍（条目数钉死 + 每条要有位置与理由 + 记号必须是清单里的四个）。 */
+		function checkExemptions(list) {
+		  const problems = [];
+		  if (list.length !== SILENT_WRONG_EXEMPT_PINNED_SIZE) {
+		    problems.push("豁免条目数=" + String(list.length) + "，钉死的是 " + String(SILENT_WRONG_EXEMPT_PINNED_SIZE) + "（加/删都要改常量并写理由）");
+		  }
+		  list.forEach((e, i) => {
+		    if (!e || SILENT_WRONG_TOKENS.indexOf(e.token) < 0) problems.push("第 " + String(i + 1) + " 条的 token 不在四个记号里：" + JSON.stringify(e && e.token));
+		    if (!e || typeof e.where !== "string" || e.where.trim() === "") problems.push("第 " + String(i + 1) + " 条没写「哪段文案」（where）");
+		    if (!e || typeof e.why !== "string" || e.why.trim().length < 20) problems.push("第 " + String(i + 1) + " 条的理由太短（要能核对，至少 20 字）");
+		  });
+		  return problems;
+		}
+		/** @oecm-text-guard:end */
+
 		/** DSH 原语（种子模块；`require` 由宿主运行时解析）。 */
 		const PRIMITIVES = "@deepseek-ai/dsh-client-ui-primitives";
 
@@ -139,20 +331,41 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * ISO 时间 → **给人看的本地时间**（到秒）。
+		 * ISO 时间 → **给人看的本地时间**（到秒）；**返回字符串**。
 		 *
-		 * ⚠️ 原始值不丢：调用方把它放进 `title`（排障时要那一串精确到纳秒的 UTC）。
+		 * ⚠️ 这里曾经返回 `{ text, raw }` 结构体（为了把原始值留给 `title`）——那正是 t71 那个
+		 *    `[object Object]` 的**根因**：结构体一旦被拼进字符串，JS **不报错**、只是静静写成
+		 *    `[object Object]`，而用户看到的就是那句鬼话。现在**结构上不可能**：
+		 *    这个函数只返回字符串，原始值要另问 [formatLocalRaw]。
 		 * ⚠️ 后端给的是 UTC；这里按**浏览器本地时区**渲染 —— "常规格式"就是这个意思。
 		 */
 		function formatLocal(iso) {
 		  const raw = String(iso ?? "");
 		  const date = new Date(raw);
-		  if (Number.isNaN(date.getTime())) return { text: raw, raw };
+		  if (Number.isNaN(date.getTime())) return raw;
 		  const pad = (n) => String(n).padStart(2, "0");
-		  return {
-		    text: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`,
-		    raw,
-		  };
+		  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+		    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+		}
+
+		/** 时间的**原始值**（排障要那一串精确到纳秒的 UTC）——给 `title` 用，**不进正文**。 */
+		function formatLocalRaw(iso) {
+		  return String(iso ?? "");
+		}
+
+		/** 一个带标签的时间项：标签 + 本地时间（`title` = 原始值）。 */
+		function TimeItem(props) {
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  return jsxs("span", {
+		    "data-oecm-spike": props.slot,
+		    style: { display: "inline-flex", alignItems: "baseline", gap: "6px" },
+		    children: [
+		      jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: props.label }),
+		      jsx("span", { key: "v", title: formatLocalRaw(props.iso), style: { color: "var(--dsw-alias-label-secondary)" }, children: formatLocal(props.iso) }),
+		      props.hint ? jsx("span", { key: "h", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "（" + props.hint + "）" }) : null,
+		    ],
+		  });
 		}
 
 		/** 相对时间（"3 分钟前"）：分档函数用 DSH 原语，避免各处口径不一致。 */
@@ -195,22 +408,6 @@ window.__ModuleLoader__.load({
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const parts = text.split(EMPHASIS_MARK);
 		  return parts.map((seg, i) => (i % 2 === 1 ? jsx("strong", { key: String(i) }, seg) : seg));
-		}
-
-		/** 一个带标签的时间项：标签 + 本地时间（`title` = 原始值）。 */
-		function TimeItem(props) {
-		  const jsxs = require("react/jsx-runtime").jsxs;
-		  const jsx = require("react/jsx-runtime").jsx;
-		  const t = formatLocal(props.iso);
-		  return jsxs("span", {
-		    "data-oecm-spike": props.slot,
-		    style: { display: "inline-flex", alignItems: "baseline", gap: "6px" },
-		    children: [
-		      jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: props.label }),
-		      jsx("span", { key: "v", title: t.raw, style: { color: "var(--dsw-alias-label-secondary)" }, children: t.text }),
-		      props.hint ? jsx("span", { key: "h", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "（" + props.hint + "）" }) : null,
-		    ],
-		  });
 		}
 
 		/** 侧栏入口图标（自绘 SVG，不依赖任何图标包）。 */
@@ -286,7 +483,7 @@ window.__ModuleLoader__.load({
 		 *    标题行里的每个数字仍是后端 JSON 的字段或它的一次计数。
 		 *
 		 * @param props.entry 后端给的 `{checkId, name, results[]}`
-		 * @param props.open 是否展开（**受控**：状态由面板持有，才能在"重新取一次"后保留）
+		 * @param props.open 是否展开（**受控**：状态由面板持有，才能在"刷新"后保留）
 		 * @param props.onToggle 切换回调（面板侧按 checkId 记）
 		 */
 		function CheckItem(props) {
@@ -637,6 +834,110 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		/**
+		 * 待批区块：**只对能批准的人显示**（`approval.decide`）。
+		 *
+		 * ★★ 防盲签（t63 的裁决）：批准时必须把**这一行的** `digest` 原样回传 ——
+		 *    "你批的是你看到的这一条"。摘要**从后端来**（列表里的 `digest` 字段），
+		 *    前端**不得自己拼**、不得截断、不得重算：三者任一都会让"回传的摘要"与
+		 *    "用户看到的摘要"不再是同一个东西，而那正是防盲签要防的。
+		 * ⚠️ 状态名（`state`）是**另一套词汇**（`PENDING/APPROVED/CONSUMED/REJECTED/EXPIRED`），
+		 *    与报告里的 `CheckStatus` 无关 ⇒ 同样**只转述**，不翻译、不归类。
+		 */
+		function PendingApprovals(props) {
+		  const React = require("react");
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  const Button = require(PRIMITIVES).Button;
+
+		  const [list, setList] = React.useState({ phase: "loading" });
+		  const [note, setNote] = React.useState(null);
+
+		  const reload = React.useCallback(function () {
+		    setList({ phase: "loading" });
+		    callJson(ROUTES.REQUESTS).then(function (r) {
+		      if (r.body.error !== undefined) {
+		        setList({ phase: "error", text: String(r.body.error.message) + "（" + String(r.body.error.code) + "）" });
+		        return;
+		      }
+		      const up = r.body.response ?? {};
+		      // ⚠️ `requests` 目前是"字符串里嵌 JSON"，`count` 也是**字符串**（后端就长这样，照抄不换算）
+		      setList({ phase: "ok", rows: parseRequestList(up.requests), count: up.count });
+		    });
+		  }, []);
+
+		  React.useEffect(function () {
+		    reload();
+		  }, [reload, props.nonce]);
+
+		  /** 批准 / 拒绝：body 里的字段名与上游逐一对应（`id` / `digest` / `note`）。 */
+		  const decide = React.useCallback(function (row, approve) {
+		    const payload = approve ? { id: row.id, digest: row.digest } : { id: row.id };
+		    setNote({ tone: "muted", text: (approve ? "正在批准 " : "正在拒绝 ") + String(row.id) + " …" });
+		    callJson(approve ? ROUTES.APPROVE : ROUTES.REJECT, { method: "POST", body: payload }).then(function (r) {
+		      const d = describeCall(r);
+		      setNote({ tone: d.tone, text: d.text });
+		      reload();
+		      if (props.onDecided) props.onDecided();
+		    });
+		  }, [reload, props]);
+
+		  let body;
+		  if (list.phase === "loading") {
+		    body = jsx("div", { "data-oecm-spike": "pending-loading", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "正在取待批申请…" });
+		  } else if (list.phase === "error") {
+		    body = jsx("div", { "data-oecm-spike": "pending-error", style: { color: "var(--dsw-alias-state-error-primary)" }, children: "取待批申请失败：" + list.text });
+		  } else if (list.rows.length === 0) {
+		    body = jsx("div", { "data-oecm-spike": "pending-empty", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "没有待批申请。" });
+		  } else {
+		    body = jsxs("div", { "data-oecm-spike": "pending-list", children: list.rows.map(function (r) {
+		      return jsxs("div", {
+		        key: r.id,
+		        "data-oecm-spike": "pending-row",
+		        "data-request-id": r.id,
+		        style: { borderTop: "1px solid var(--dsw-alias-border-l2)", padding: "8px 0", display: "grid", gridTemplateColumns: "1fr auto", gap: "12px", alignItems: "start" },
+		        children: [
+		          jsxs("span", { key: "f", style: { minWidth: 0 }, children: [
+		            jsxs("div", { key: "1", style: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }, children: [
+		              jsx("code", { key: "d", style: { fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: String(r.device) }),
+		              // ⚠️ 状态名照抄后端（另一套词汇，不翻译）
+		              jsx("span", { key: "s", "data-oecm-spike": "pending-state", children: String(r.state) }),
+		            ] }),
+		            jsx("div", { key: "2", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)" }, children:
+		              "申请人 " + String(r.requestedBy) + "（来源 " + String(r.requestedSource) + "） · 申请于 " + formatLocal(r.requestedAt) + " · 到期 " + formatLocal(r.expiresAt) }),
+		            r.reason ? jsx("div", { key: "3", style: { fontSize: "12px" }, children: "理由：" + withEmphasis(String(r.reason)) }) : null,
+		            // ★★ 摘要**原样显示**；批准时回传的就是这一串（同一个字段，不截断、不重算）
+		            jsx("div", { key: "4", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", wordBreak: "break-all" }, children:
+		              "摘要（批准时原样回传这一串，防盲签）：" + String(r.digest) }),
+		          ] }),
+		          jsxs("span", { key: "a", style: { display: "inline-flex", gap: "8px", flexWrap: "wrap" }, children: [
+		            jsx(Button, { key: "y", "data-oecm-spike": "approve", variant: "outline", size: "sm", onClick: function () { decide(r, true); }, children: "批准" }),
+		            jsx(Button, { key: "n", "data-oecm-spike": "reject", variant: "outline", size: "sm", onClick: function () { decide(r, false); }, children: "拒绝" }),
+		          ] }),
+		        ],
+		      });
+		    }) });
+		  }
+
+		  return jsxs("section", {
+		    "data-oecm-spike": "pending",
+		    style: { marginBottom: "20px", padding: "12px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px" },
+		    children: [
+		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "待批的巡检申请" }),
+		      jsx("div", { key: "n", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
+		        "只列出等待批准的申请；批准会回传这一行的摘要（防盲签）。状态名与摘要都来自后端，面板不翻译、不重算。" }),
+		      // ⚠️ 后端给的 count **原样显示**（它目前是字符串；面板不把它换算成数字、也不与行数对齐）
+		      list.phase === "ok" && list.count !== undefined
+		        ? jsx("div", { key: "c", "data-oecm-spike": "pending-count", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
+		          "后端给的计数：count=" + String(list.count) })
+		        : null,
+		      body,
+		      note ? jsx("div", { key: "s", "data-oecm-spike": "pending-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text }) : null,
+		    ],
+		  });
+		}
+
+		/**
 		 * 主面板。
 		 *
 		 * ⚠️ 纪律③：本组件**只呈现**后端给的结论，**不做任何"这算不算问题"的判断**——
@@ -656,10 +957,110 @@ window.__ModuleLoader__.load({
 		  const [nonce, setNonce] = React.useState(0);
 
 		  /**
+		   * 能力（谁决定显示哪个按钮）。
+		   *
+		   * ★ 纪律（t63 §7 的裁决）：**按钮不骗人** —— 面板先问一次能力，再决定显示什么；
+		   *   **不在前端猜"我是人还是 Agent"**（后端返回什么就是什么）。
+		   * ⚠️ 取不到能力 ⇒ 触发类按钮**一个都不显示**（宁可少显示，也不显示一个可能骗人的按钮）：
+		   *    "显示但按下才 403" 会让人以为"这台设备不能巡检"，而真因是"这个令牌不能"。
+		   */
+		  const [caps, setCaps] = React.useState({ phase: "loading", capabilities: [] });
+		  /** 最近一次动作的结果（触发 / 申请）：**只放后端说过的话**。 */
+		  const [action, setAction] = React.useState(null);
+		  /** 申请理由（可选，后端上限 200 字；这里只做输入，不做校验 —— 校验是后端的）。 */
+		  const [reason, setReason] = React.useState("");
+		  /** 待批列表的刷新计数（触发/申请/批准之后都刷一次：那条申请可能就是刚产生的）。 */
+		  const [pendingNonce, setPendingNonce] = React.useState(0);
+
+		  React.useEffect(function () {
+		    let alive = true;
+		    callJson(ROUTES.CAPABILITIES).then(function (r) {
+		      if (!alive) return;
+		      if (r.body.error !== undefined) {
+		        setCaps({ phase: "error", capabilities: [], text: String(r.body.error.message) + "（" + String(r.body.error.code) + "）" });
+		        return;
+		      }
+		      setCaps({
+		        phase: "ok",
+		        capabilities: r.body.capabilities ?? [],
+		        source: r.body.source,
+		        userId: r.body.userId,
+		        note: r.body.note,
+		      });
+		    });
+		    return function () {
+		      alive = false;
+		    };
+		  }, []);
+
+		  const canTrigger = caps.capabilities.includes(CAP.TRIGGER);
+		  const canRequest = caps.capabilities.includes(CAP.REQUEST);
+		  const canDecide = caps.capabilities.includes(CAP.DECIDE);
+
+		  /**
+		   * ★★ 「静默写错」网在**运行期**的挂点（t71）：每次渲染完之后，把整棵面板的可见文本
+		   * 扫一遍。命中 ⇒ 顶部横幅（大声）+ console.error（详情）。
+		   *
+		   * ⚠️ 用"签名"比对来 setState：没有这一层，命中时会每次渲染都 setState ⇒ 无限循环。
+		   * ⚠️ 这一条**只在浏览器里跑**（CI 没有 DOM）⇒ 它是"运行期的网"，
+		   *    对应的**静态绊线**在 `test/text-guard.test.mjs`（防 `formatLocal` 退回结构体那个根因）。
+		   */
+		  const panelRootRef = React.useRef(null);
+		  const [silentWrong, setSilentWrong] = React.useState(null);
+		  React.useEffect(function () {
+		    const root = panelRootRef.current;
+		    if (!root) return;
+		    const hits = findSilentWrongText(root.textContent);
+		    const sig = hits.map(function (h) { return h.token + "@" + String(h.at); }).join("|");
+		    if (hits.length > 0) {
+		      // 详情进控制台（原样）；DOM 里只放**打码**后的记号，避免横幅自我触发
+		      console.error("[oecm-spike] 渲染文本里出现静默写错的记号：", hits);
+		    }
+		    setSilentWrong(function (prev) {
+		      if (hits.length === 0) return prev === null ? prev : null;
+		      if (prev !== null && prev.sig === sig) return prev;
+		      return { sig: sig, hits: hits };
+		    });
+		  });
+
+		  /** 「重新巡检」：POST 触发（**会打设备**），成功后顺手刷新一次报告。 */
+		  const doTrigger = React.useCallback(function () {
+		    const device = deviceRef.current;
+		    if (!device) {
+		      setAction({ tone: "danger", text: "还不知道设备 id（报告还没取到，先刷新）" });
+		      return;
+		    }
+		    setAction({ tone: "muted", text: "正在触发巡检（会打设备）…" });
+		    callJson(ROUTES.TRIGGER, { method: "POST", body: { device: String(device) } }).then(function (r) {
+		      setAction(describeCall(r));
+		      setPendingNonce(function (n) { return n + 1; });
+		      if (r.ok) setNonce(function (n) { return n + 1; });
+		    });
+		  }, []);
+
+		  /** 「申请巡检」：POST 申请（不打设备），等待人工批准。 */
+		  const doRequest = React.useCallback(function () {
+		    const device = deviceRef.current;
+		    if (!device) {
+		      setAction({ tone: "danger", text: "还不知道设备 id（报告还没取到，先刷新）" });
+		      return;
+		    }
+		    const trimmed = reason.trim();
+		    setAction({ tone: "muted", text: "正在发起巡检申请…" });
+		    const payload = { device: String(device) };
+		    if (trimmed !== "") payload.reason = trimmed;
+		    callJson(ROUTES.REQUEST, { method: "POST", body: payload }).then(function (r) {
+		      setAction(describeCall(r));
+		      setPendingNonce(function (n) { return n + 1; });
+		      if (r.ok) setReason("");
+		    });
+		  }, [reason]);
+
+		  /**
 		   * 折叠状态：**按 checkId 记**，由面板持有（`DisclosureRow` 是受控组件）。
 		   *
 		   * ★ 为什么要放在这里、而不是放在取数 effect 里：
-		   *   "重新取一次"只改 `nonce` ⇒ 取数 effect 重跑并 `setState(...)`，
+		   *   "刷新"只改 `nonce` ⇒ 取数 effect 重跑并 `setState(...)`，
 		   *   但它**从不碰** `expanded` ⇒ 用户刚展开的项**原样保留**。
 		   *   ⚠️ 唯一的重置时机是**设备变了**（`report.device` 与上一次不同）：
 		   *      换了设备就是换了一个上下文，沿用上一台的展开集合没有意义
@@ -762,7 +1163,7 @@ window.__ModuleLoader__.load({
 		              children: allExpanded ? "全部折叠" : "全部展开",
 		            }),
 		            jsx("span", { key: "t", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children:
-		              "默认折叠：先看全貌，再按需展开。展开状态在“重新取一次”后保留（换设备才重置）。" }),
+		              "默认折叠：先看全貌，再按需展开。展开状态在「刷新」后保留（换设备才重置）。" }),
 		          ],
 		        }),
 		        jsx("div", {
@@ -787,6 +1188,8 @@ window.__ModuleLoader__.load({
 
 		  return jsxs("div", {
 		    "data-oecm-spike": "panel-root",
+		    // ⚠️ 「静默写错」网扫的**就是这棵树**的可见文本（见上面那个 effect）
+		    ref: panelRootRef,
 		    style: {
 		      // ⚠️ 撑满槽位给的固定高度区域，把滚动交给下面的滚动体（见文件头 ①）
 		      height: "100%",
@@ -808,14 +1211,121 @@ window.__ModuleLoader__.load({
 		        style: { flex: "0 0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", padding: "16px 20px 8px" },
 		        children: [
 		          jsx("h1", { key: "t", "data-oecm-spike": "title", style: { margin: 0, fontSize: "16px", fontWeight: 500 }, children: "OECM 巡检报告" }),
-		          jsx(Button, { key: "r", "data-oecm-spike": "refresh", variant: "outline", size: "md", onClick: () => setNonce((n) => n + 1), children: "重新取一次" }),
+		          jsxs("span", { key: "b", style: { display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
+		            // ① 「刷新」：**只重新取一次**后端最近一次的巡检报告（GET，不打设备）。
+		            //    旧名字叫「重新取一次」——它会让人以为"这个按钮打了设备"，故改名（t69）。
+		            jsx(Button, {
+		              key: "f",
+		              "data-oecm-spike": "refresh",
+		              variant: "outline",
+		              size: "md",
+		              title: "重新取一次后端最近一次的巡检报告（只读，不打设备）",
+		              onClick: function () { setNonce(function (n) { return n + 1; }); },
+		              children: "刷新(只读)",
+		            }),
+		            // ② 「重新巡检」：**只有**令牌带 inspection.trigger 时才出现（按钮不骗人）。
+		            canTrigger
+		              ? jsx(Button, {
+		                  key: "t",
+		                  "data-oecm-spike": "trigger",
+		                  variant: "outline",
+		                  size: "md",
+		                  title: "触发一次真巡检（会打设备；后端按 inspection.trigger 判定）",
+		                  onClick: doTrigger,
+		                  children: "重新巡检",
+		                })
+		              : null,
+		            // ③ 「申请巡检」：只有申请能力（没有触发能力）时出现 —— Agent 形态。
+		            !canTrigger && canRequest
+		              ? jsx(Button, {
+		                  key: "q",
+		                  "data-oecm-spike": "request",
+		                  variant: "outline",
+		                  size: "md",
+		                  title: "发起一条巡检申请，由人工批准后才执行（不打设备）",
+		                  onClick: doRequest,
+		                  children: "申请巡检",
+		                })
+		              : null,
+		            // ④ 「等待人工批准」是**状态**，不是按钮（t63：Agent 只能申请，批准必须由人做）。
+		            !canTrigger && canRequest
+		              ? jsx("span", {
+		                  key: "w",
+		                  "data-oecm-spike": "waiting-approval",
+		                  style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" },
+		                  children: "等待人工批准（申请不执行任何动作）",
+		                })
+		              : null,
+		          ] }),
 		        ],
 		      }),
 		      jsx("div", {
 		        key: "s",
 		        "data-oecm-spike": "scroll",
 		        style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "0 20px 20px" },
-		        children: body,
+		        children: jsxs("div", { children: [
+		          // ★★ 「静默写错」横幅（t71）：**只在真的命中时出现**。
+		          //    ⚠️ 记号在这里是**打码**的（否则横幅自己会把记号写进 DOM ⇒ 自我触发）；
+		          //       原样（含位置与上下文片段）进 console.error。
+		          silentWrong
+		            ? jsx("div", {
+		                key: "sw",
+		                "data-oecm-spike": "silent-wrong",
+		                "data-silent-wrong-count": String(silentWrong.hits.length),
+		                style: {
+		                  marginBottom: "12px",
+		                  padding: "8px 10px",
+		                  borderRadius: "6px",
+		                  border: "1px solid var(--dsw-alias-state-error-primary)",
+		                  color: "var(--dsw-alias-state-error-primary)",
+		                  fontSize: "12px",
+		                },
+		                children:
+		                  "⚠️ 面板渲染文本里出现了静默写错的记号（" + String(silentWrong.hits.length) + " 处）：" +
+		                  silentWrong.hits.map(function (h) { return maskToken(h.token); }).join("、") +
+		                  " —— 详情与上下文片段见浏览器控制台（console.error）。这不是后端的数据问题，是本面板的渲染缺陷。",
+		              })
+		            : null,
+		          // ⚠️ 能力信息**如实显示**（含"取不到"这一种）：按钮为什么多/少，用户能自己看见原因
+		          jsx("div", {
+		            key: "cap",
+		            "data-oecm-spike": "capabilities",
+		            "data-cap-count": String(caps.capabilities.length),
+		            style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" },
+		            children: caps.phase === "ok"
+		              ? "本令牌能力（后端判定）：" + caps.capabilities.join(" · ") + "（来源 " + String(caps.source) + " · " + String(caps.userId) + "）"
+		              : caps.phase === "loading"
+		                ? "正在读取本令牌的能力…"
+		                : "取不到本令牌的能力（" + String(caps.text) + "）⇒ 触发类按钮一律不显示",
+		          }),
+		          // 动作结果（触发/申请）：**后端原话** + 失败时后端自己的 code
+		          action
+		            ? jsx("div", {
+		                key: "act",
+		                "data-oecm-spike": "action-note",
+		                "data-action-tone": action.tone,
+		                style: { fontSize: "12px", marginBottom: "12px", color: action.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" },
+		                children: action.text,
+		              })
+		            : null,
+		          // 申请理由（只在 Agent 形态显示；**可选**，校验由后端做）
+		          !canTrigger && canRequest
+		            ? jsx("div", { key: "why", style: { marginBottom: "12px" }, children:
+		              jsx("input", {
+		                "data-oecm-spike": "request-reason",
+		                type: "text",
+		                value: reason,
+		                placeholder: "申请理由（可选，后端上限 200 字）",
+		                onChange: function (e) { setReason(e.target.value); },
+		                style: { width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		              }) })
+		            : null,
+		          // 待批区块：**只对能批准的人显示**（approval.decide）
+		          canDecide
+		            ? jsx(PendingApprovals, { key: "p", nonce: pendingNonce, onDecided: function () { setNonce(function (n) { return n + 1; }); } })
+		            : null,
+		          body,
+		        ] }),
 		      }),
 		    ],
 		  });
