@@ -260,14 +260,24 @@ test("能力 wire 名与 host 的 ApiCapability 逐字一致（改了这里就�
   );
 });
 
-test("effective = declared ∩ ceiling：agent 拿不到 trigger / decide（与 host 同规则）", () => {
-  // 没写第 4 列 ⇒ 取整个 ceiling
+test("effective = declared ∩ ceiling：agent 拿不到 trigger / decide / device.manage / credential.write", () => {
+  // 没写第 4 列 ⇒ 取整个 ceiling（t75 起 human 是八条；照设计文 §5.1 的表）
   assert.deepEqual(effectiveCapabilities("human", null).capabilities, [
     CAPABILITY.READ, CAPABILITY.REQUEST, CAPABILITY.TRIGGER, CAPABILITY.DECIDE,
+    CAPABILITY.DEVICE_READ, CAPABILITY.DEVICE_MANAGE, CAPABILITY.DEVICE_CREDENTIAL_WRITE, CAPABILITY.DEVICE_REQUEST,
   ]);
-  assert.deepEqual(effectiveCapabilities("agent", null).capabilities, [CAPABILITY.READ, CAPABILITY.REQUEST]);
-  // ★ 人为把 agent 声明成 trigger ⇒ 被 ceiling 削掉（这条如果松了，"Agent 也能打设备"就成立了）
-  assert.deepEqual(effectiveCapabilities("agent", [CAPABILITY.TRIGGER]).capabilities, []);
+  assert.deepEqual(effectiveCapabilities("agent", null).capabilities, [
+    CAPABILITY.READ, CAPABILITY.REQUEST, CAPABILITY.DEVICE_READ, CAPABILITY.DEVICE_REQUEST,
+  ]);
+  // ★ 人为把 agent 声明成这些 ⇒ 都被 ceiling 削掉（松了就等于"Agent 能打设备 / 能改设备表 / 能换口令"）
+  for (const forbidden of [
+    CAPABILITY.TRIGGER, CAPABILITY.DECIDE, CAPABILITY.DEVICE_MANAGE, CAPABILITY.DEVICE_CREDENTIAL_WRITE,
+  ]) {
+    assert.deepEqual(
+      effectiveCapabilities("agent", [forbidden]).capabilities, [],
+      `agent 声明 ${forbidden} 必须被 ceiling 削掉`,
+    );
+  }
   // 人把第 4 列收窄 ⇒ 真的变窄（面板据此只显示「申请巡检」+「等待人工批准」）
   assert.deepEqual(effectiveCapabilities("human", [CAPABILITY.READ, CAPABILITY.REQUEST]).capabilities, [
     CAPABILITY.READ, CAPABILITY.REQUEST,
@@ -368,4 +378,102 @@ test("注册表：七条路由都在（报告 + 能力 + 触发/申请/待批/�
     await route.handler({ method: "GET" }, { writeHead: (s) => { status = s; }, end: () => {} });
     assert.equal(status, 405, p + " 不该接受 GET");
   }
+});
+
+// ===========================================================================
+// ⑨ 设备管理面（t75）：路由、指纹、口令
+// ===========================================================================
+
+test("注册表：设备管理面的路径都在，且**一条路径只注册一次**（DSH 是精确匹配、按路径分发）", async () => {
+  const cfg = await okConfig();
+  const registered = [];
+  apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
+  const paths = registered.map((r) => r.path);
+  for (const p of [
+    ROUTES.DEVICES, ROUTES.DEVICE_PROBE, ROUTES.DEVICE_CONFIRM, ROUTES.DEVICE_UNTRUST,
+    ROUTES.DEVICE_CREDENTIALS, ROUTES.DEVICE_REQUESTS, ROUTES.DEVICE_APPROVE, ROUTES.DEVICE_REJECT,
+  ]) {
+    assert.ok(paths.includes(p), "缺少路由 " + p);
+  }
+  assert.equal(new Set(paths).size, paths.length, "有路径被注册了两次（DSH 按路径分发，会撞车）：" + paths.join(","));
+});
+
+test("★ 设备表：GET 列表 / POST 加设备 / DELETE 删设备 都对同一个路径，且方法分开", async () => {
+  const cfg = await okConfig();
+  const registered = [];
+  apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
+  const devices = registered.find((r) => r.path === ROUTES.DEVICES);
+  const seen = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url, method: init.method, body: init.body });
+    return { status: 200, ok: true, text: async () => JSON.stringify({ devices: [], count: "0" }) };
+  };
+  try {
+    // 造一个**可被 for await 读**的请求（handler 里用 readJsonBody(req) 读体）
+    const reqWith = (method, url, json) => ({
+      method,
+      url,
+      [Symbol.asyncIterator]: async function* () {
+        if (json !== undefined) yield Buffer.from(JSON.stringify(json));
+      },
+    });
+    await devices.handler(reqWith("GET", "/oecm/devices"), { writeHead: () => {}, end: () => {} });
+    await devices.handler(reqWith("DELETE", "/oecm/devices?id=PORT9"), { writeHead: () => {}, end: () => {} });
+    await devices.handler(reqWith("POST", "/oecm/devices", { id: "PORT9", host: "10.1.2.9", port: "830" }), { writeHead: () => {}, end: () => {} });
+    await devices.handler(reqWith("PUT", "/oecm/devices", {}), { writeHead: (s) => seen.push({ put: s }), end: () => {} });
+  } finally {
+    globalThis.fetch = orig;
+  }
+  assert.equal(seen[0].method, "GET");
+  assert.match(seen[0].url, /\/api\/devices$/);
+  assert.equal(seen[1].method, "DELETE");
+  assert.match(seen[1].url, /\/api\/devices\?id=PORT9$/);
+  assert.equal(seen[2].method, "POST");
+  assert.equal(seen[3].put, 405, "PUT 应当 405（只有 GET/HEAD/POST/DELETE）");
+});
+
+test("★★ 取指纹：`trusted=false` **不是错误**（200 + ok:true），reason 与 knownHostsLine 原样带回", async () => {
+  // 这一条对应设计文/t73：trusted=false **正是要展示给用户做判断的那一步**；
+  // 宿主半边**不得**把它翻成错误码或吞掉那两行 —— 面板要靠它们显示"原因 + 可粘贴的一行"。
+  const cfg = await okConfig();
+  const upstream = {
+    id: "PORT9", algorithm: "ssh-ed25519",
+    fingerprint: "SHA256:AbCdEf…", short: "Ab:CD:…",
+    trusted: false, reason: "未知主机（当前策略不接受这份密钥）",
+    knownHostsLine: "PORT9 ssh-ed25519 AAAAC3Nza…", carrier: "/var/lib/oecm/known_hosts",
+    seenAt: "2026-10-13T02:00:00Z",
+  };
+  const r = await callUpstream(cfg, { method: "POST", path: "/api/devices/trust/probe", body: { id: "PORT9" } }, {
+    fetch: async () => ({ status: 200, ok: true, text: async () => JSON.stringify(upstream) }),
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ok, true, "trusted=false 不得被宿主半边翻成 ok:false");
+  assert.deepEqual(r.body.response, upstream, "reason 与 knownHostsLine 必须原样带回");
+});
+
+test("★★ 口令不进任何响应体：代理只回上游原样 JSON，且不把请求体写进结果", async () => {
+  const cfg = await okConfig();
+  const SECRET = "s3cr3t-passphrase-9f2";
+  // 上游按契约只回长度（不回显）
+  const r = await callUpstream(
+    cfg,
+    { method: "POST", path: "/api/devices/credentials", body: { id: "PORT9", username: "ops-ro", password: SECRET } },
+    { fetch: async () => ({ status: 200, ok: true, text: async () => JSON.stringify({ id: "PORT9", key: "PORT9", username_len: "6", password_len: "20", stored: true }) }) },
+  );
+  const text = JSON.stringify(r.body);
+  assert.equal(text.includes(SECRET), false, "★ 响应体里不得出现口令");
+  assert.equal(text.includes("ops-ro"), false, "★ 响应体里也不得出现 username（只回长度）");
+  assert.equal(r.body.response.password_len, "20", "上游给的只有长度（照抄）");
+});
+
+test("★ 删配置设备：上游 409 device_from_config 的**原话**原样带回（界面据此说清原因）", async () => {
+  const cfg = await okConfig();
+  const upstream = { error: "device_from_config", message: "该设备来自配置文件，API 不能删除", source: "config" };
+  const r = await callUpstream(cfg, { method: "DELETE", path: "/api/devices", query: "id=MOCK1" }, {
+    fetch: async () => ({ status: 409, ok: false, text: async () => JSON.stringify(upstream) }),
+  });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.ok, false);
+  assert.deepEqual(r.body.response, upstream);
 });
