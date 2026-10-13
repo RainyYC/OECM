@@ -45,7 +45,7 @@ object CredentialFieldLint {
 
     /** 动态设备表文件里允许的键（**一个都不是凭据**）。 */
     val DEVICE_TABLE_ALLOWED_KEYS: Set<String> = setOf(
-        "id", "host", "port", "vendor", "model", "fingerprint", "createdAt", "createdBy", "source",
+        "id", "host", "port", "fingerprint", "createdAt", "createdBy", "source",
     )
 
     /** @return 命中的键名（调用方据此报错，**不得回显值**）；null = 干净。 */

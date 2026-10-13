@@ -21,21 +21,17 @@ import com.oecm.host.device.DeviceStore
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 
 internal class DeviceCatalog(
-    private val configProfiles: List<DeviceProfile>,
+    /** ★ **唯一的真相来源**（t80）：设备表。没有"配置设备"这回事了。 */
     private val store: DeviceStore,
-    /** 来自 `oecm.properties` 的 id（不可被 API 删/改凭据；锚也在配置里）。 */
-    private val fromConfig: Set<String>,
 ) {
 
-    /** 当前在册设备（配置 + 动态表）。 */
+    /** 当前在册设备 = 设备表里的全部设备。 */
     fun profiles(): List<DeviceProfile> =
-        configProfiles + store.list().map { d ->
+        store.list().map { d ->
             DeviceProfile(
                 id = d.id,
                 host = d.host,
                 port = d.port,
-                vendor = d.vendor,
-                model = d.model,
                 credential = CredentialRef.Store(d.id),
                 // ★ 没有锚就是 null ⇒ 拒连（P9：动态设备**没有 TOFU 这一档**）
                 hostKey = d.fingerprint?.takeIf { it.isNotBlank() }?.let { HostKeyPolicy.Fingerprints(setOf(it)) },
@@ -43,8 +39,6 @@ internal class DeviceCatalog(
         }
 
     fun find(id: String): DeviceProfile? = profiles().firstOrNull { it.id == id }
-
-    fun isFromConfig(id: String): Boolean = id in fromConfig
 
     /** 动态表里的那一条（列表要回显创建者与时间）；配置设备 ⇒ null。 */
     fun dynamicOf(id: String): com.oecm.host.device.DynamicDevice? = store.get(id)

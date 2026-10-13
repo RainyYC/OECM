@@ -98,8 +98,6 @@ class StatusConsumerNetTest {
         com.oecm.host.device.DeviceProfile(
             id = "PORT1",
             host = "127.0.0.1",
-            vendor = "Huawei",
-            model = "TKP1OM256",
             credential = com.oecm.host.device.CredentialRef.Store("port1"),
             hostKey = com.oecm.southbound.transport.netconf.HostKeyPolicy.KnownHosts(
                 Path.of("/etc/oecm/known_hosts"),

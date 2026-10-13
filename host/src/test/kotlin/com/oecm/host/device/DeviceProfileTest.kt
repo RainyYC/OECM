@@ -3,6 +3,8 @@ package com.oecm.host.device
 import com.oecm.host.security.CredentialStore
 import com.oecm.host.security.resetForTest
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
+import java.nio.file.Files
+import java.nio.file.Path
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -12,7 +14,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.nio.file.Path
 
 /**
  * 设备档案（纳管）与建连闸门。
@@ -33,15 +34,11 @@ class DeviceProfileTest {
     private fun profile(
         id: String = "ocs-1",
         host: String = "10.1.0.7",
-        vendor: String? = "huawei",
-        model: String? = "TKP1OM256",
         hostKey: HostKeyPolicy? = HostKeyPolicy.KnownHosts(Path.of("/etc/oecm/known_hosts")),
         credential: CredentialRef = CredentialRef.Env(host),
     ) = DeviceProfile(
         id = id,
         host = host,
-        vendor = vendor,
-        model = model,
         credential = credential,
         hostKey = hostKey,
     )
@@ -80,8 +77,6 @@ class DeviceProfileTest {
     @Test
     @DisplayName("档案要么给值、要么给 null（未知）；空串会被当成「不匹配」而错误信息说不清")
     fun `空串不是未知`() {
-        assertThrows<IllegalArgumentException> { profile(vendor = "  ".trim()) }
-        assertThrows<IllegalArgumentException> { profile(model = "") }
         assertThrows<IllegalArgumentException> { profile(host = "") }
         assertThrows<IllegalArgumentException> { profile(id = "") }
     }
@@ -186,16 +181,12 @@ class DeviceProfileTest {
     }
 
     @Test
-    @DisplayName("★ 型号未知**不再**拒连（§9.7 的 MODEL_UNKNOWN 绊线随之移除）——反向对照：缺信任锚仍然拒")
-    fun `型号未知不再拒连`() {
-        val registry = DeviceRegistry.of(listOf(profile(model = null, vendor = null)))
-        val decision = registry.decide("ocs-1", env::get)
-        assertTrue(
-            decision is ConnectDecision.Allowed,
-            "删除 §9.7 后，型号未知只是一个**如实呈现**的事实，不再参与准入：$decision",
-        )
-        // 反向对照：把信任锚摘掉 ⇒ 立刻回到拒绝（fail-closed 没被这次删除带走）
-        val noAnchor = DeviceRegistry.of(listOf(profile(model = null, hostKey = null)))
+    @DisplayName("★★ 设备档案里**没有**厂商/型号（t80 删除）：有锚就能连，锚缺就拒 —— 判据只剩这两样")
+    fun `档案只剩 id 与连接信息`() {
+        val registry = DeviceRegistry.of(listOf(profile()))
+        assertTrue(registry.decide("ocs-1", env::get) is ConnectDecision.Allowed, "有锚就该允许")
+        // 反向对照：摘掉锚 ⇒ 立刻回到拒绝（fail-closed 没有被这次删除带走）
+        val noAnchor = DeviceRegistry.of(listOf(profile(hostKey = null)))
         assertEquals(
             RefusalReason.HOST_KEY_UNCONFIGURED,
             (noAnchor.decide("ocs-1", env::get) as ConnectDecision.Refused).reason,
@@ -203,13 +194,20 @@ class DeviceProfileTest {
     }
 
     @Test
-    @DisplayName("★ 厂商/型号**完全不参与准入**：白名单外的取值照样允许（这是本次删除的语义变化）")
-    fun `厂商型号不再参与准入`() {
-        val registry = DeviceRegistry.of(listOf(profile(vendor = "ciena", model = "OTHER-MODEL")))
-        assertTrue(
-            registry.decide("ocs-1", env::get) is ConnectDecision.Allowed,
-            "厂商/型号已不是准入维度（设计文 §8.3 的「放弃清单」第 2 条）",
-        )
+    @DisplayName("★★ 源码级守卫：设备数据形状里**一行** vendor/model 都不该再有（删就要删干净）")
+    fun `设备数据形状里没有厂商型号`() {
+        val root = Path.of("src/main/kotlin/com/oecm/host/device")
+        val offenders = Files.walk(root).use { s ->
+            s.filter { it.toString().endsWith(".kt") }
+                .flatMap { f -> Files.readAllLines(f).stream().map { "${f.fileName}:${it.trim()}" } }
+                .filter { line ->
+                    // 只看**代码行**：注释里允许提"我们删掉了厂商型号"（否则解释不清为什么没有它们）
+                    !line.startsWith("//") && !line.startsWith("*") && !line.startsWith("/*") &&
+                        Regex("\\b(vendor|model)\\b", RegexOption.IGNORE_CASE).containsMatchIn(line.substringAfter(':'))
+                }
+                .toList()
+        }
+        assertTrue(offenders.isEmpty(), "设备数据形状里不该有 vendor/model 了：$offenders")
     }
 
     @Test
@@ -272,10 +270,4 @@ class DeviceProfileTest {
         )
     }
 
-    @Test
-    @DisplayName("★ 三要素齐全不再影响准入（isFullyEnumerated 只是事实，不是条件）")
-    fun `isFullyEnumerated 不再是条件`() {
-        assertFalse(profile(vendor = null, model = null).isFullyEnumerated)
-        assertTrue(profile().isFullyEnumerated)
-    }
 }

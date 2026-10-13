@@ -15,7 +15,7 @@
  * ============================================================================
  * 【它**只**存非秘密事实】
  *
- *  host / port / vendor / model / **fingerprint** / createdAt / createdBy / source。
+ *  host / port / **fingerprint** / createdAt / createdBy / source（t80：厂商/型号已删）。
  *  ★ **凭据不在这个文件里**（那是 0600 的凭据库，`CredentialFile`）：一个设备的表项
  *  只说"用 deviceId 去凭据库取"，与 R13 的"凭据是引用不是内容"一致。
  *  ⚠️ 表项的任何**键名**都要过 `CredentialFieldLint`（白名单）——
@@ -61,8 +61,6 @@ data class DynamicDevice(
     val id: String,
     val host: String,
     val port: Int = 830,
-    val vendor: String? = null,
-    val model: String? = null,
     val fingerprint: String? = null,
     val createdAt: Instant,
     val createdBy: String,
@@ -149,8 +147,6 @@ class DeviceStore private constructor(
         id: String,
         host: String,
         port: Int,
-        vendor: String?,
-        model: String?,
         fingerprint: String?,
         createdBy: String,
     ): DeviceCreateResult {
@@ -158,7 +154,7 @@ class DeviceStore private constructor(
             "设备 id 只允许 [A-Za-z0-9_-] 且长度 1..32（它是文件名的一部分）：${redactIdForMessage(id)}"
         }
         val now = Instant.now(clock)
-        val device = DynamicDevice(id, host, port, vendor, model, fingerprint, now, createdBy)
+        val device = DynamicDevice(id, host, port, fingerprint, now, createdBy)
         val target = fileOf(id)
         // ★ 独占创建：文件系统替我们做 CAS。
         val created = try {
@@ -277,8 +273,6 @@ class DeviceStore private constructor(
         appendLine("id=${d.id}")
         appendLine("host=${d.host}")
         appendLine("port=${d.port}")
-        d.vendor?.let { appendLine("vendor=$it") }
-        d.model?.let { appendLine("model=$it") }
         d.fingerprint?.let { appendLine("fingerprint=$it") }
         appendLine("createdAt=${d.createdAt}")
         appendLine("createdBy=${d.createdBy}")
@@ -327,8 +321,6 @@ class DeviceStore private constructor(
             id = props.getProperty("id") ?: error("设备表文件 ${f.fileName} 缺 id"),
             host = props.getProperty("host") ?: error("设备表文件 ${f.fileName} 缺 host"),
             port = props.getProperty("port")?.toIntOrNull() ?: 830,
-            vendor = props.getProperty("vendor"),
-            model = props.getProperty("model"),
             fingerprint = props.getProperty("fingerprint"),
             createdAt = props.getProperty("createdAt")?.let(Instant::parse) ?: Instant.EPOCH,
             createdBy = props.getProperty("createdBy") ?: "(unknown)",

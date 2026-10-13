@@ -42,7 +42,6 @@ internal sealed interface ProbeOutcome {
     data class Unreachable(val reason: String) : ProbeOutcome
 
     data object NotFound : ProbeOutcome
-    data object FromConfig : ProbeOutcome
 }
 
 /** `confirm` 的结局。 */
@@ -56,7 +55,6 @@ internal sealed interface ConfirmOutcome {
     data class HostKeyMismatch(val anchored: String, val echoed: String) : ConfirmOutcome
 
     data object NotFound : ConfirmOutcome
-    data object FromConfig : ConfirmOutcome
 }
 
 /**

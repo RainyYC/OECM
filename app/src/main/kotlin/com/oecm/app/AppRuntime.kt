@@ -285,11 +285,8 @@ class AppRuntime internal constructor(
                 val deviceStore = com.oecm.host.device.DeviceStore.open(config.devicesDir)
                 val credentialFile = com.oecm.host.security.CredentialFile.open(config.credentialsFile)
                 val deviceTrust = DeviceTrust(clock)
-                deviceCatalog = DeviceCatalog(
-                    configProfiles = config.devices.filter { it.id in config.configDeviceIds },
-                    store = deviceStore,
-                    fromConfig = config.configDeviceIds,
-                )
+                // ★ 设备只有一个来源：目录 = 设备表（t80）
+                deviceCatalog = DeviceCatalog(store = deviceStore)
                 startWebApi(
                     config, audit, reportHub, clock, overrides.env,
                     deviceStore = deviceStore,

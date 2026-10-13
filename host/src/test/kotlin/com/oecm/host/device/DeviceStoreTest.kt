@@ -32,7 +32,7 @@ class DeviceStoreTest {
     private fun open(dir: Path) = DeviceStore.open(dir.resolve("oecm-devices"))
 
     private fun add(store: DeviceStore, id: String, host: String = "10.1.2.9", fp: String? = null) =
-        store.create(id, host, 830, "acme", "OXC-1", fp, createdBy = "operator")
+        store.create(id, host, 830, fp, createdBy = "operator")
 
     // ========================================================================
     // 一、基本语义
@@ -130,7 +130,7 @@ class DeviceStoreTest {
         val threads = (1..8).map { i ->
             Thread {
                 latch.await()
-                when (store.create("PORT9", "10.1.2.$i", 830, null, null, null, "op-$i")) {
+                when (store.create("PORT9", "10.1.2.$i", 830, null, "op-$i")) {
                     is DeviceCreateResult.Created -> created.incrementAndGet()
                     is DeviceCreateResult.Exists -> existed.incrementAndGet()
                 }
@@ -224,7 +224,8 @@ class DeviceStoreTest {
             .map { it.substringBefore('=') }
             .toList()
         assertEquals(
-            listOf("id", "host", "port", "vendor", "model", "fingerprint", "createdAt", "createdBy", "source"),
+            // ★ t80：厂商/型号已删 ⇒ 表项形状就是这些（键序 == 白名单，见 CredentialFieldLint）
+            listOf("id", "host", "port", "fingerprint", "createdAt", "createdBy", "source"),
             keys,
         )
     }

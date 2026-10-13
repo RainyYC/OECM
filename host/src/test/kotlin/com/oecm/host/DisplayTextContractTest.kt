@@ -59,12 +59,10 @@ class DisplayTextContractTest {
     private fun profile(
         id: String = "ocs-1",
         host: String = "10.1.0.7",
-        vendor: String? = "huawei",
-        model: String? = "TKP1OM256",
         hostKey: HostKeyPolicy? = HostKeyPolicy.Fingerprints(setOf("SHA256:abc")),
         credential: CredentialRef = CredentialRef.Env("ocs-1"),
     ) = DeviceProfile(
-        id = id, host = host, vendor = vendor, model = model,
+        id = id, host = host,
         credential = credential, hostKey = hostKey,
     )
 

@@ -44,11 +44,10 @@ class DeviceChangeRequestTest {
                 "oecm.web.enabled=true",
                 "oecm.web.port=0",
                 "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
-                "devices.CFG1.host=10.1.2.3",
-                "devices.CFG1.credential.storeKey=cfg1",
-                "devices.CFG1.hostKey.fingerprints=SHA256:cfg-anchor",
+                // ★ t80：设备只有一个来源（设备表）
             ).joinToString("\n") + "\n",
         )
+        DeviceFixtures.seedWithCredential(dir, "CFG1", host = "10.1.2.3", port = 830, fingerprint = "SHA256:cfg-anchor")
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
         return AppRuntime.assemble(
             config,
@@ -290,18 +289,21 @@ class DeviceChangeRequestTest {
     }
 
     @Test
-    @DisplayName("★ 配置设备的申请 ⇒ 409 device_from_config；目标不在册 ⇒ 404；kind 不认识 ⇒ 400")
+    @DisplayName("★ 已在册的 id 再申请加设备 ⇒ 409 device_exists；目标不在册 ⇒ 404；kind 不认识 ⇒ 400")
     fun `refusals`(@TempDir dir: Path) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         val human = tokenOf(runtime.config.web.authFile, "human")
         try {
-            val cfg = call(
+            // ★ 行为变了（t80）：原来这里是"配置设备的申请 ⇒ 409 device_from_config"，
+            //   配置设备那条路径删除后 ⇒ 换成同一条**在册判定**的另一种拒法：
+            //   对一台**已经存在**的设备申请"加设备"（重复创建）必须被拒。
+            val dup = call(
                 port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, human,
-                """{"kind":"device.delete","device":"CFG1"}""",
+                """{"kind":"device.add","device":"CFG1","host":"10.1.2.3"}""",
             )
-            assertEquals(409, cfg.statusCode(), cfg.body())
-            assertTrue(cfg.body().contains("device_from_config"), cfg.body())
+            assertEquals(409, dup.statusCode(), dup.body())
+            assertTrue(dup.body().contains("device_exists"), dup.body())
             val nope = call(
                 port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, human,
                 """{"kind":"device.delete","device":"NOPE"}""",
@@ -320,7 +322,7 @@ class DeviceChangeRequestTest {
                 "被拒的申请不该排队",
             )
             // ★ 失败也留痕
-            assertTrue(runtime.audit.snapshot().any { it.action == "device.request" && it.result == "refused:device_from_config" })
+            assertTrue(runtime.audit.snapshot().any { it.action == "device.request" && it.result == "refused:device_exists" })
         } finally {
             runtime.close()
         }

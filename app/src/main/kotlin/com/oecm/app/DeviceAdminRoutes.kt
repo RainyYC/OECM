@@ -115,11 +115,8 @@ object DeviceAdminRoutes {
             val dynamic = catalog.dynamicOf(p.id)
             InspectionTriggerRoutes.jsonObject(
                 "id" to p.id,
-                "source" to if (p.id in config.configDeviceIds) "config" else "dynamic",
                 "host" to p.host,
                 "port" to p.port.toString(),
-                "vendor" to (p.vendor ?: ""),
-                "model" to (p.model ?: ""),
                 "trust" to if (p.hostKey == null) "PENDING_TRUST" else "CONFIRMED",
                 // ★ 指纹是**公钥散列**（不是秘密）⇒ 可以显示、也可以进审计。
                 "fingerprint" to (dynamic?.fingerprint ?: ""),
@@ -183,16 +180,11 @@ object DeviceAdminRoutes {
         if (id.any { it.isISOControl() } || host.any { it.isISOControl() }) return badField("字段含控制字符")
         if (port !in 1..65535) return badField("port 必须在 1..65535")
 
-        if (id in config.configDeviceIds) {
-            return conflict("device_from_config", "该 id 已由 oecm.properties 声明（两侧同 id 会让启动失败）")
-        }
         val res = try {
             store.create(
                 id = id,
                 host = host,
                 port = port,
-                vendor = fields["vendor"]?.trim()?.takeIf { it.isNotEmpty() },
-                model = fields["model"]?.trim()?.takeIf { it.isNotEmpty() },
                 // ⚠️ 手填指纹是允许的（P11），但它**比 probe 弱**（我们没亲眼见过对端）——
                 //    这一点在文档/界面上标注；这里只把它如实落盘。
                 fingerprint = fields["fingerprint"]?.trim()?.takeIf { it.isNotEmpty() },
@@ -245,13 +237,6 @@ object DeviceAdminRoutes {
         capability(request.caller, ApiCapability.DEVICE_MANAGE)?.let { return it }
         val id = request.query[QUERY_ID]?.trim().orEmpty()
         if (id.isEmpty()) return badField("缺少查询参数 $QUERY_ID")
-        // ⚠️ 顺序：**先**判"是不是配置设备"（409 更有用：它确实存在，只是不可删），
-        //    再判"在不在动态表里"（404）。反过来会让配置设备得到 404 —— 那等于说它不存在。
-        if (id in config.configDeviceIds) {
-            // ⚠️ 配置设备**不可删**：删了重启会自己回来 —— "删了又回来"比拒绝更糟。
-            audit(runtimeProvider(), clock, request.caller, "device.delete", "failed:device_from_config", "device" to id)
-            return conflict("device_from_config", "该设备由 oecm.properties 声明：删掉它重启后会回来，故不提供删除")
-        }
         if (store.get(id) == null) {
             audit(runtimeProvider(), clock, request.caller, "device.delete", "failed:no_device", "device" to id)
             return noDevice()
@@ -302,18 +287,6 @@ object DeviceAdminRoutes {
             return badField("缺少 id / username / password")
         }
         if (id.any { it.isISOControl() } || username.any { it.isISOControl() }) return badField("字段含控制字符")
-        if (id in config.configDeviceIds) {
-            // ⚠️ 配置设备的凭据来自 env/Vault（R13 的引用）⇒ 往文件里写**不会生效**，
-            //    而"写成功了却没用"是最坏的一种静默 ⇒ 直接拒并说明。
-            audit(
-                runtimeProvider(), clock, request.caller, "device.credential.write",
-                "failed:device_from_config", "device" to id,
-            )
-            return conflict(
-                "device_from_config",
-                "该设备的凭据由配置里的引用（env/凭据库）提供，文件凭据库对它不生效；请改配置侧注入",
-            )
-        }
         if (store.get(id) == null) {
             audit(runtimeProvider(), clock, request.caller, "device.credential.write", "failed:no_device", "device" to id)
             return noDevice()
@@ -362,16 +335,11 @@ object DeviceAdminRoutes {
         val fields = parseBody(request) ?: return badBody()
         val id = fields["id"]?.trim().orEmpty()
         if (id.isEmpty()) return badField("缺少 id")
-        if (id in config.configDeviceIds) {
-            audit(runtimeProvider(), clock, request.caller, "device.trust.probe", "failed:device_from_config", "device" to id)
-            return conflict("device_from_config", "该设备由 oecm.properties 声明，其信任锚也在配置里")
-        }
         return when (val outcome = trust.probe(store, id)) {
             is ProbeOutcome.NotFound -> {
                 audit(runtimeProvider(), clock, request.caller, "device.trust.probe", "failed:no_device", "device" to id)
                 noDevice()
             }
-            is ProbeOutcome.FromConfig -> conflict("device_from_config", "配置设备的信任锚在配置文件里")
             is ProbeOutcome.Unreachable -> {
                 // ⚠️ **设备侧的问题**（连不上/KEX 失败）⇒ 502，不是 500（不是我们的 bug），且留痕。
                 audit(
@@ -433,16 +401,11 @@ object DeviceAdminRoutes {
         // ★ 手填指纹（P11）是**显式**声明：它能用，但审计里会标 source=manual（比 probe 弱）。
         val manual = fields["manual"]?.trim()?.lowercase() == "true"
         if (id.isEmpty() || fingerprint.isEmpty()) return badField("缺少 id 或 fingerprint")
-        if (id in config.configDeviceIds) {
-            audit(runtimeProvider(), clock, request.caller, "device.trust.confirm", "failed:device_from_config", "device" to id)
-            return conflict("device_from_config", "该设备由 oecm.properties 声明，改锚请改配置")
-        }
         return when (val outcome = trust.confirm(store, id, fingerprint, manual)) {
             is ConfirmOutcome.NotFound -> {
                 audit(runtimeProvider(), clock, request.caller, "device.trust.confirm", "failed:no_device", "device" to id)
                 noDevice()
             }
-            is ConfirmOutcome.FromConfig -> conflict("device_from_config", "配置设备的信任锚在配置文件里")
             is ConfirmOutcome.FingerprintMismatch -> {
                 audit(
                     runtimeProvider(), clock, request.caller, "device.trust.confirm", "failed:fingerprint_mismatch",
@@ -499,10 +462,6 @@ object DeviceAdminRoutes {
         capability(request.caller, ApiCapability.DEVICE_MANAGE)?.let { return it }
         val id = request.query[QUERY_ID]?.trim().orEmpty()
         if (id.isEmpty()) return badField("缺少查询参数 $QUERY_ID")
-        if (id in config.configDeviceIds) {
-            audit(runtimeProvider(), clock, request.caller, "device.trust.revoke", "failed:device_from_config", "device" to id)
-            return conflict("device_from_config", "该设备由 oecm.properties 声明，撤锚请改配置")
-        }
         if (store.get(id) == null) {
             audit(runtimeProvider(), clock, request.caller, "device.trust.revoke", "failed:no_device", "device" to id)
             return noDevice()
