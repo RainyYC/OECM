@@ -291,7 +291,13 @@ class DeviceStore private constructor(
         }
         for (f in files.sorted()) {
             try {
-                TokenFilePermissions.requireOwnerOnly(f, TokenFilePermissions.readOrNull(f, log), log)
+                TokenFilePermissions.requireOwnerOnly(
+                    f,
+                    TokenFilePermissions.readOrNull(f, log, kind = "设备表文件"),
+                    log,
+                    kind = "设备表文件",
+                    risk = "该文件里是这台设备的地址与信任锚（可读就能伪造/顶替纳管对象）",
+                )
             } catch (e: ApiTokenFileException) {
                 // ⚠️ 复用那套纯函数的判权限逻辑，但**不**复用它的异常名/措辞：
                 //    报错要说清"是设备表文件"（否则运维会去翻令牌文件）。

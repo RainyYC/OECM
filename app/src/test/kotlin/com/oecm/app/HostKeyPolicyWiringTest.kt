@@ -92,24 +92,28 @@ class HostKeyPolicyWiringTest {
     @DisplayName("配置解析：三种信任锚各自成型、互斥；未配置时为 null（不是某个默认策略）")
     fun `信任锚的配置解析`() {
         val knownHosts = AppConfigLoader.load(
-            propertiesText = "${ConfigKeys.HOSTKEY_KNOWN_HOSTS}=/etc/oecm/known_hosts",
+            propertiesText = "${ConfigKeys.HOSTKEY_KNOWN_HOSTS}=/etc/oecm/known_hosts", baseDir = tmp,
         )
         assertInstanceOf(HostKeyPolicy.KnownHosts::class.java, knownHosts.hostKeyPolicyOrNull())
 
         val fingerprints = AppConfigLoader.load(
-            propertiesText = "${ConfigKeys.HOSTKEY_FINGERPRINTS}=SHA256:aaa, SHA256:bbb",
+            propertiesText = "${ConfigKeys.HOSTKEY_FINGERPRINTS}=SHA256:aaa, SHA256:bbb", baseDir = tmp,
         )
         val fp = assertInstanceOf(HostKeyPolicy.Fingerprints::class.java, fingerprints.hostKeyPolicyOrNull())
         assertEquals(setOf("SHA256:aaa", "SHA256:bbb"), fp.allowed)
 
-        val tofu = AppConfigLoader.load(propertiesText = "${ConfigKeys.HOSTKEY_TOFU}=${tmp.resolve("tofu").asPropsValue()}")
+        val tofu = AppConfigLoader.load(
+            propertiesText = "${ConfigKeys.HOSTKEY_TOFU}=${tmp.resolve("tofu").asPropsValue()}",
+            baseDir = tmp,
+        )
         assertInstanceOf(HostKeyPolicy.TrustOnFirstUse::class.java, tofu.hostKeyPolicyOrNull())
 
         // 未配置 ⇒ null：调用方据此**拒绝建连**，不得把 null 当成"不校验"
-        assertEquals(null, AppConfigLoader.load(propertiesText = "").hostKeyPolicyOrNull())
+        assertEquals(null, AppConfigLoader.load(propertiesText = "", baseDir = tmp).hostKeyPolicyOrNull())
 
         // 环境变量同样能配（容器部署）
         val viaEnv = AppConfigLoader.load(
+            baseDir = tmp,
             env = mapOf("OECM_HOSTKEY_KNOWN_HOSTS" to "/etc/oecm/known_hosts.env"),
         )
         assertInstanceOf(HostKeyPolicy.KnownHosts::class.java, viaEnv.hostKeyPolicyOrNull())
@@ -117,7 +121,7 @@ class HostKeyPolicyWiringTest {
         // 互斥：两个信任锚 = 信任决定含糊，启动期就拒绝
         val both = runCatching {
             AppConfigLoader.load(
-                propertiesText = "${ConfigKeys.HOSTKEY_KNOWN_HOSTS}=/a\n${ConfigKeys.HOSTKEY_TOFU}=/b",
+                propertiesText = "${ConfigKeys.HOSTKEY_KNOWN_HOSTS}=/a\n${ConfigKeys.HOSTKEY_TOFU}=/b", baseDir = tmp,
             )
         }.exceptionOrNull()
         assertInstanceOf(ConfigException::class.java, both, "两个信任锚应当被拒：$both")

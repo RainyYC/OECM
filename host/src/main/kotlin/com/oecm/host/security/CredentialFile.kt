@@ -126,10 +126,17 @@ class CredentialFile private constructor(
             return
         }
         try {
-            TokenFilePermissions.requireOwnerOnly(path, TokenFilePermissions.readOrNull(path, log), log)
+            TokenFilePermissions.requireOwnerOnly(
+                path,
+                TokenFilePermissions.readOrNull(path, log, kind = "凭据库文件"),
+                log,
+                kind = "凭据库文件",
+                risk = "该文件里是设备口令的明文（§9.2：它一旦可读，等于同机的其它用户都能登录设备）",
+            )
         } catch (e: ApiTokenFileException) {
             throw IllegalStateException(
-                "凭据库文件权限必须是 0600（仅属主可读写）：${path.fileName} —— ${e.message}",
+                "凭据库文件权限必须是 0600（仅属主可读写）：${path.fileName} —— ${e.message}。" +
+                    "⚠️ 这里的对象是凭据库（设备口令），不是 HTTP 令牌文件：按上面那条修法 chmod 600 即可。",
                 e,
             )
         }

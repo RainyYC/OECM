@@ -90,7 +90,11 @@ class PluginEvidenceTest {
         Files.createDirectories(pluginsDir)
         val config = AppConfigLoader.load(
             propertiesText = "oecm.plugins.dir=${pluginsDir.asPropsValue()}\n" +
-                    "oecm.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}",
+                    "oecm.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}\n" +
+                    // ⚠️ t76：装配真的会打开凭据库/设备表/令牌文件 ⇒ 显式指向临时目录
+                    "oecm.credentials.file=${tmp.resolve("oecm-credentials.tsv").asPropsValue()}\n" +
+                    "oecm.devices.dir=${tmp.resolve("oecm-devices").asPropsValue()}\n" +
+                    "oecm.web.authFile=${tmp.resolve("api-auth.tsv").asPropsValue()}",
         )
         val runtime = AppRuntime.assemble(
             config,

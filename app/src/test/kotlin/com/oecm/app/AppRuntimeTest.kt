@@ -48,6 +48,11 @@ class AppRuntimeTest {
             propertiesText = buildString {
                 appendLine("oecm.plugins.dir=${tmp.resolve("plugins").asPropsValue()}")
                 appendLine("oecm.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}")
+                // ⚠️ t76：装配会**真的**打开凭据库/设备表 ⇒ 必须显式指向临时目录，
+                //    否则（默认值时代）它会落在 cwd = 模块目录里，套件因此不幂等、CI 绿而本地红。
+                appendLine("oecm.credentials.file=${tmp.resolve("oecm-credentials.tsv").asPropsValue()}")
+                appendLine("oecm.web.authFile=${tmp.resolve("api-auth.tsv").asPropsValue()}")
+                appendLine("oecm.devices.dir=${tmp.resolve("oecm-devices").asPropsValue()}")
                 appendLine("oecm.scheduler.maxConcurrent=4")
                 append(extra)
             },
