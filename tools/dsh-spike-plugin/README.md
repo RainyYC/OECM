@@ -758,3 +758,40 @@ DOM 位置：`data-oecm-spike="device-request-approver-note"`（每条行内）�
 
 ⚠️ 实机量测（确认行内有 `sha256:…`、填挑战后能批成、行消失）见 `evidence/dom-assertions-t79.txt` §④；
 后端侧我已用 curl 自证（含巡检那条仍能批成、且**没碰 Lead 的 fixture**）见 §⑤。
+
+## §24 设备项字段收缩 + 巡检进度区（t83）
+
+### 24.1 设备项：**没有** vendor / model / source
+
+后端设备项（`DeviceAdminRoutes` 的 list 渲染）只有八个键：
+`{id, host, port, trust, fingerprint, credential, createdBy, createdAt}`。
+⇒ 面板把这三样**删掉**（不是显示空字符串）：
+设备行去掉 `source` 那一格（连 `data-oecm-spike="device-source"` 都不再有）、右侧只剩 `host:port`；
+专属视图的事实块改成 `id=… · trust=… · credential=…` 与 `连接：host:port`；
+加设备向导从 5 个输入框降到 3 个（id/host/port），`POST /oecm/devices` 的 body 是 `{id,host,port}`；
+设备变更申请里 `device.add` 的 payload 白名单同步收缩。
+★ 回归网：`test/device-shape.test.mjs`（渲染字符串里不许有 vendor/model、不许有 `device-source`、
+POST body 不许带它们），并**保留**删除确认里那句 `source=config`（那是 409 `device_from_config` 的语境）。
+
+### 24.2 巡检进度区（只在专属视图）
+
+`GET /api/inspection/progress?device=<id>`（能力 `inspection.read`；**纯读、立刻返回**，
+轮询间隔由前端定）。面板 1 秒一问，**四种状态各有各的样子**：
+
+| 情形 | 界面 |
+|---|---|
+| **404 `no_progress`** | 「当前没有在跑的巡检（后端 404 no_progress：它自己写着「这不是「进度 0%」」）」——★ **连条都不构造**（一个停在 0% 的假进度条比没有进度条更糟） |
+| 在跑（`RUNNING`/`PENDING`） | `state=… · 已完成 d/t · 当前步 …` + 进度条 + ★「**每 1 秒刷新**（轮询；界面上的数字最坏晚 1 秒）」 |
+| 成功（`SUCCESS`） | `state=SUCCESS · 已完成 t/t · 完成于 …` + 100% 的条 |
+| 失败/取消（`FAILED`/`CANCELLED`） | ★ **没有条**；`state=FAILED · 未完成 d/t · 失败在 <failedStep>` + `message` —— **不会画成"卡在 99%"** |
+| 未知状态 | 原样转述 `state`、**不画条、不编名字** |
+
+★★ **三条性质是结构性的**（由 `test/progress-view.test.mjs` 钉住）：
+① `percent` 只在"在跑/成功"时是数字 ⇒ 其余情形组件**不构造**那条 bar；
+② 早返回一律 `percent: null`，且组件**只认数字**（`typeof … === "number" && isFinite`）
+⇒ DOM 里永远不会出现 `undefined`/`NaN` 的宽度（这一条是我自己的用例抓出来的 bug）；
+③ `shouldPoll` 只对 `RUNNING`/`PENDING` 为真 ⇒ effect 依赖 `view.kind`，进终态就清掉定时器
+（`data-progress-ticks` 就是实际轮询次数，可用来量"停没停"）。
+
+⚠️ 措辞纪律：页面文案写「每 1 秒刷新」，**不许出现「实时」**（用例按渲染字符串扫）。
+⚠️ 待执行量测（四态各自的 DOM 事实、"不存在 vs 空字符串"的判据）见 `evidence/dom-assertions-t83.txt` §④。

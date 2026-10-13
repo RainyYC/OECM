@@ -1,0 +1,192 @@
+# t83 面板：去掉品牌/型号与 source + 巡检进度区（四种状态）—— 契约原文、DOM 事实、**待 Lead 执行的量测**
+
+> 成员：`scan-dev`　分支：`p6-panel4`　写范围：只 `tools/dsh-spike-plugin/**`
+> ★ 后端**未改一字**；★ 我没起自己的实例（内存紧 + 你已有探针那套）。
+
+---
+
+## ① 我读到的路由原文（**以代码为准**）
+
+`app/src/main/kotlin/com/oecm/app/InspectionProgressRoutes.kt`：
+
+```kotlin
+object InspectionProgressRoutes {
+    /** `GET`：读某台设备的巡检进度。 */
+    const val PATH_INSPECTION_PROGRESS: String = "/api/inspection/progress"
+    /** 查询参数名（与既有 `WebApiRoutes.QUERY_DEVICE` 同形：`device`）。 */
+    const val QUERY_DEVICE: String = "device"
+    …
+        // ---- 能力（403，先于 404：不泄露"哪台设备在跑"）----
+        if (ApiCapability.INSPECTION_READ !in request.caller.capabilities) { return 403 missing_capability }
+        if (device.isEmpty()) { return 400 bad_request "缺少 device 参数" }
+        if (device.any { it.isISOControl() }) { return 400 bad_request "device 含控制字符" }
+        val progress = trigger.progress.get(device)
+            ?: return WebResponse.error(404, "no_progress",
+                 "这台设备没有在跑的巡检，也没有可说的历史（⚠️ 这不是「进度 0%」）——" +
+                 "巡检由 POST … 之外的触发端点发起（见 InspectionTriggerRoutes）")
+        return WebResponse(200, json(progress))
+```
+
+200 的 JSON（`InspectionProgressRoutes.json`，逐字对照）：
+
+```kotlin
+append("\"device\":") … "\"state\":" p.state.name  … "\"doneSteps\":" … "\"totalSteps\":" …
+       "\"currentStep\":" (wire 或 null) … "\"startedAt\":" … "\"finishedAt\":" (或 null) …
+       "\"failedStep\":" (wire 或 null) … "\"message\":" (或 null)
+```
+
+★ `state` 用的是 host 的 `JobState`：**`PENDING / RUNNING / SUCCESS / FAILED / CANCELLED`**
+（文件头原话："与 `JobScheduler`、审计里的 phase、以及触发端点的 `"state":"RUNNING"` 是**同一套词**"）
+⇒ 面板**照抄**，**不另造词**。
+
+★ 文件头还写死两条纪律（我照做了）：
+· **纯读、立刻返回**（"不做长轮询、不 sleep、不 hold 连接"）⇒ 宿主半边的代理同样不做；
+· 措辞：**"界面文案应写「每 1 秒刷新」而不是「实时」"**（轮询 1 秒 ⇒ 数字最坏晚 1 秒）。
+
+设备项的形状（`app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt` 的 list 渲染，逐字）：
+
+```kotlin
+InspectionTriggerRoutes.jsonObject(
+    "id" to p.id, "host" to p.host, "port" to p.port.toString(),
+    "trust" to if (p.hostKey == null) "PENDING_TRUST" else "CONFIRMED",
+    "fingerprint" to …, "credential" to …, "createdBy" to …, "createdAt" to …,
+)
+```
+⇒ **没有 `vendor` / `model` / `source`**（三个都不在）。
+（并且 `devices` 是 `jsonRaw(joinToString(",", "[", "]"))` ⇒ **真数组**，不是"字符串里嵌 JSON"。）
+
+---
+
+## ② 去掉了什么（**"不存在"≠"空字符串"**）
+
+| 位置 | 之前 | 现在 |
+|---|---|---|
+| 设备行 | `id` + `source` + `trust` 三格；右侧 `host:port · vendor model` | `id` + `trust` 两格；右侧 `host:port`（+ 有凭据时的 `凭据=…`）——**`source` 那一格整个删掉**（连 `data-oecm-spike="device-source"` 都不再有） |
+| 专属视图·只读事实 | `id=… · source=… · trust=… · credential=…` / `连接：host:port · vendor model` | `id=… · trust=… · credential=…` / `连接：host:port` |
+| 加设备向导（第 1 步） | **5** 个输入框（id/host/port/vendor/model） | **3** 个（id/host/port） |
+| `POST /oecm/devices` 的 body | `{id,host,port,vendor,model}` | `{id,host,port}` |
+| 设备变更申请（`kind=device.add`） | payload 白名单含 vendor/model，表单里有那两个框 | 白名单只剩 `host/port/fingerprint`，两个框删掉 |
+| `DEVICE_KNOWN_FIELDS` | 含 `source`/`vendor`/`model` | `{id, trust, credential, host, port, fingerprint, createdBy, createdAt}` |
+
+★ **"不存在"的证据**（不是"空字符串"）：用例 `test/device-shape.test.mjs`（3 例）断言
+渲染字符串里**没有任何** `vendor`/`model` 字面量、**没有** `data-oecm-spike="device-source"`、
+表单项 `wizard-vendor`/`wizard-model` **不在源码里**、POST 的 payload 是 `{id,host,port}`；
+并且**保留**了删除确认里那句 `source=config`（那是 `409 device_from_config` 的语境，不是设备项的栏位）。
+
+---
+
+## ③ 进度区四种状态各显示什么（**DOM 事实**）
+
+| 情形 | 后端 | 界面（`data-oecm-spike` 钩子） | ★ 关键 |
+|---|---|---|---|
+| **没在跑** | `404 no_progress` | `progress`（`data-progress-kind="none"`）+ `progress-none`：文字「当前没有在跑的巡检（后端 404 no_progress：它自己写着「这不是「进度 0%」」）。」 | ★★ **连 `progress-bar` 元素都不构造**（不是 0% 的条） |
+| **在跑** | `200 state=RUNNING/PENDING` | `progress-running`：`state=RUNNING · 已完成 3/11 · 当前步 <wire>` + `progress-bar`（`data-done`/`data-total`/`data-percent`）+ `progress-polling`：**「每 1 秒刷新（轮询；界面上的数字最坏晚 1 秒）」** | 条宽 = `round(done/total*100)`；`total=0` 时**不画条**（不产生 NaN） |
+| **成功** | `200 state=SUCCESS` | `progress-success`：`state=SUCCESS · 已完成 11/11 · 完成于 <本地时间>` + `progress-bar`（100%） | 成功的 `doneSteps` 后端就等于 `totalSteps` |
+| **失败/取消** | `200 state=FAILED/CANCELLED` | `progress-failed`：`state=FAILED · 未完成 10/11 · 失败在 <failedStep>` + `progress-failed-message`（`message` 纯文本） | ★★ **没有条**（`percent` 是 `null`）⇒ 不会出现"卡在 99%" |
+| 未知状态 | `200 state=SOMETHING_NEW` | `progress-other`：`state=SOMETHING_NEW · 已完成 2/11（这个状态面板没有登记，原样显示）` | 原样转述、**不画条、不编名字** |
+| 缺能力/宿主层错误 | `403 missing_capability` 等 | `progress-error`：`取进度失败：<后端原话>（<code>）—— 需要能力 inspection.read` | 与"没在跑"**分开**（不被当成 0%） |
+
+★ **轮询**：`setInterval(…, 1000)` **只在 `kind === "running"` 时装上**；effect 依赖 `view.kind`
+⇒ 状态进终态时 cleanup 清掉定时器、下一次 effect 直接 early-return ⇒ **不会留一个永远转的定时器**。
+`data-progress-ticks` 属性就是**实际轮询次数**（量测时看它是否停止增长即可）。
+
+★ **措辞**：正在跑那一段写「每 1 秒刷新（轮询；界面上的数字最坏晚 1 秒）」；
+用例按渲染字符串扫：**全文件不许出现「实时」**。
+
+---
+
+## ④ ★★ 待 Lead 执行的量测脚本（判据全是 DOM 事实/数值）
+
+```js
+(() => {
+  const el = (n) => document.querySelector('[data-oecm-spike="' + n + '"]');
+  const all = (n) => Array.from(document.querySelectorAll('[data-oecm-spike="' + n + '"]'));
+  const txt = (n) => { const e = el(n); return e === null ? null : e.textContent.trim(); };
+  const root = el("panel-root");
+  const bodyText = root === null ? "" : root.textContent;
+  const rows = all("device-row");
+  const bar = el("progress-bar");
+  return JSON.stringify({
+    // ⓪ 通用
+    屏: el("wizard") !== null ? "wizard" : (el("device-facts") !== null ? "device" : "devices"),
+    静默写错横幅: txt("silent-wrong"),
+    静默写错命中: ["[object Object]", "[object Promise]", "undefined", "NaN"].filter((t) => bodyText.indexOf(t) >= 0),
+    页面里有实时二字: bodyText.indexOf("实时") >= 0,          // ★ 必须 false
+    // ① 去字段：**不存在**（不是空字符串）
+    设备行的source元素数: all("device-source").length,          // ★ 必须 0
+    设备行数: rows.length,
+    每行文本: rows.map((r) => r.textContent.trim()),
+    行文本里有vendorModel字样: rows.map((r) => ["Huawei", "acme", "TKP1OM256", "vendor", "model"].filter((w) => r.textContent.indexOf(w) >= 0)),
+    正文里有双分隔符: /·\s*·/.test(bodyText),                    // ★ 空栏位的典型痕迹，必须 false
+    向导里的输入框: ["wizard-id", "wizard-host", "wizard-port", "wizard-vendor", "wizard-model"].map((n) => ({ n: n, 存在: el(n) !== null })),
+    // ② 进度区
+    进度区: el("progress") !== null,
+    进度种类: el("progress") === null ? null : el("progress").getAttribute("data-progress-kind"),
+    轮询次数: el("progress") === null ? null : el("progress").getAttribute("data-progress-ticks"),
+    有进度条: bar !== null,
+    条上的数值: bar === null ? null : { percent: bar.getAttribute("data-percent"), done: bar.getAttribute("data-done"), total: bar.getAttribute("data-total") },
+    没在跑: txt("progress-none"),
+    在跑: txt("progress-running"),
+    刷新措辞: txt("progress-polling"),
+    成功: txt("progress-success"),
+    失败: txt("progress-failed"),
+    失败原因: txt("progress-failed-message"),
+    未知状态: txt("progress-other"),
+    进度错误: txt("progress-error"),
+    // ③ 令牌不进页面
+    页面里有Bearer字样: body.innerText.includes("Bearer"),
+  }, null, 1);
+})()
+```
+
+### 逐项期望
+
+**A. 设备列表（`device.read` 令牌）**
+
+* `设备行的source元素数 === 0`（★ 不是"有一个空的"）；
+* `每行文本` 形如 `MOCK1 CONFIRMED127.0.0.1:8300 · 凭据=PRESENT`（**没有** `config`/`dynamic`、没有厂商型号）；
+* `行文本里有vendorModel字样` 每项都是 `[]`；
+* `正文里有双分隔符 === false`（空栏位会留下 `·  ·`）。
+
+**B. 加设备向导（点「＋ 添加设备」，`device.manage` 令牌）**
+
+* `向导里的输入框`：`wizard-id`/`wizard-host`/`wizard-port` 三项 `存在:true`；
+  `wizard-vendor`/`wizard-model` **`存在:false`**（★ 与"存在但为空"可区分）。
+
+**C. 进度区（设备专属视图）**
+
+1. **没在跑**（探针上没有任何巡检在跑时）：`进度种类:"none"`、`有进度条:false`、
+   `没在跑` 含「这不是「进度 0%」」；★ `条上的数值:null`；
+2. **在跑**：在某台设备上点「重新巡检」后立刻量：
+   `进度种类:"running"`、`有进度条:true`、`条上的数值.done/total` 与 `在跑` 那行里的 `已完成 d/t` **一致**、
+   `刷新措辞` 含「**每 1 秒刷新**」、`页面里有实时二字 === false`；
+   ★ **等它跑完再量一次**：`进度种类` 变成 `success`/`failed`，且 **`轮询次数` 不再增长**
+   （隔 3 秒量两次比较 —— 这就是"跑完就停"的证据）；
+3. **成功**：`进度种类:"success"`、`成功` 含 `state=SUCCESS` 与 `已完成 11/11`、条 100%；
+4. **失败**（若要构造：让设备在某一步失败，或直接看已有失败记录）：
+   `进度种类:"failed"`、**`有进度条:false`**、`失败` 含 `state=FAILED` 与 `失败在 <wire>`、
+   ★ `失败` 与 `失败原因` 里**不出现 "99"**；`静默写错命中:[]`。
+
+**D. 通用**：任何一屏 `静默写错横幅:null`、`静默写错命中:[]`、`页面里有Bearer字样:false`。
+
+---
+
+## ⑤ 我这边跑过的（无浏览器；静态 + 单测）
+
+| 项 | 结果 |
+|---|---|
+| `bundle.mjs --check` | ✓ 逐字复现 **126423** 字节 · ✓ **两侧 JS 语法** · ✓ 2161 字面量无 markdown 记号 |
+| `node --test`（五份显式文件名） | **63/63**（host-half 36 · text-guard 9 · approve-digest 7 · progress-view 8 · device-shape 3） |
+| 端到端 | ❌ **没跑**（沙箱起不了浏览器；也没起自己的实例）⇒ ④ 是**待执行**的 |
+
+★ **我自己的用例当场抓到我写的一个 bug**：`progressView` 的早返回（`none`/`error`）原本没带 `percent`
+⇒ 组件里 `view.percent === null ? null : <bar width={String(undefined)+"%"}>` 会构造出一个
+**`width:"undefined%"` 的假条**（而 `undefined` 正是 t71 那张网要抓的东西）。
+修法两层：① 早返回一律 `percent: null`；② 组件里**只认数字**（`typeof … === "number" && isFinite`），
+这一层是**结构性**的。
+
+## ⑥ 做不完 / 已知边界
+
+* 探针实例**我没起**（内存只剩 ~3GB，你已有 3099/3922/8302）⇒ ④ 的"在跑/失败"两态需要你触发一次巡检
+  或让某台设备在某步失败；若不好构造，至少"没在跑"与"在跑"两态现在就能量。
+* `progress-other`（未知状态）只有后端出现新状态才会出现，我没有构造。
