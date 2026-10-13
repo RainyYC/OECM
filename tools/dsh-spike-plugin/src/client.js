@@ -979,6 +979,9 @@ function DeviceReportScreen(props) {
   const [facts, setFacts] = React.useState({ phase: "loading" });
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [deleteNote, setDeleteNote] = React.useState(null);
+  /** ★ t78：撤销信任（宿主半边早就代理了，界面此前没有入口 —— 而向导文案正好指向它） */
+  const [confirmUntrust, setConfirmUntrust] = React.useState(false);
+  const [untrustNote, setUntrustNote] = React.useState(null);
   const canManage = caps.capabilities.indexOf(CAP.DEVICE_MANAGE) >= 0;
 
   const loadFacts = React.useCallback(function () {
@@ -994,6 +997,16 @@ function DeviceReportScreen(props) {
     });
   }, [props.deviceId]);
   React.useEffect(function () { loadFacts(); }, [loadFacts]);
+
+  /** 撤销信任：`DELETE /api/devices/trust?id=` ⇒ 回 `PENDING_TRUST`（不删设备、不删凭据）。 */
+  const doUntrust = function () {
+    setUntrustNote({ tone: "muted", text: "正在撤销信任…" });
+    callJson(ROUTES.DEVICE_UNTRUST + "?id=" + encodeURIComponent(String(props.deviceId)), { method: "DELETE" }).then(function (r) {
+      const d = describeCall(r);
+      setUntrustNote(d);
+      if (r.ok) { setConfirmUntrust(false); loadFacts(); }
+    });
+  };
 
   const doDeleteDevice = function () {
     setDeleteNote({ tone: "muted", text: "正在删除 " + String(props.deviceId) + " …" });
@@ -1321,6 +1334,40 @@ function DeviceReportScreen(props) {
                 : null,
               facts.phase === "error"
                 ? jsx("div", { key: "e", "data-oecm-spike": "device-facts-error", style: { color: "var(--dsw-alias-state-error-primary)" }, children: "取设备表失败：" + String(facts.text) })
+                : null,
+              // ★ t78：撤销信任的**入口**（只有 device.manage 才有）
+              canManage
+                ? jsxs("div", { key: "u", style: { marginTop: "8px" }, children: [
+                  jsx(Button, {
+                    key: "b",
+                    "data-oecm-spike": "untrust-device",
+                    variant: "outline",
+                    size: "sm",
+                    title: "撤销信任锚：设备回到 PENDING_TRUST（不删设备、不删凭据）",
+                    onClick: function () { setConfirmUntrust(true); setUntrustNote(null); },
+                    children: "撤销信任",
+                  }),
+                  confirmUntrust
+                    ? jsxs("div", {
+                      key: "c",
+                      "data-oecm-spike": "untrust-confirm",
+                      style: { marginTop: "8px", padding: "10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px", lineHeight: 1.7 },
+                      children: [
+                        jsx("div", { key: "1", children: "撤销 " + String(props.deviceId) + " 的信任锚？" }),
+                        jsx("div", { key: "2", children: "· 该设备回到 PENDING_TRUST：此后对它的触发会被后端拒绝（409 trust_not_confirmed）" }),
+                        jsx("div", { key: "3", children: "· 设备与凭据都不会被删除（撤销的是「我信这份密钥」，不是设备本身）" }),
+                        jsx("div", { key: "4", children: "· 要重新信任必须走三个显式动作：撤销 → 重新取指纹 → 重新确认（没有一键接受新指纹）" }),
+                        jsxs("span", { key: "5", style: { display: "inline-flex", gap: "8px", marginTop: "6px" }, children: [
+                          jsx(Button, { key: "x", "data-oecm-spike": "untrust-cancel", variant: "outline", size: "sm", onClick: function () { setConfirmUntrust(false); setUntrustNote(null); }, children: "取消" }),
+                          jsx(Button, { key: "y", "data-oecm-spike": "untrust-confirm-ok", variant: "outline", size: "sm", onClick: doUntrust, children: "确认撤销信任" }),
+                        ] }),
+                        untrustNote
+                          ? jsx("div", { key: "n", "data-oecm-spike": "untrust-note", style: { marginTop: "6px", color: untrustNote.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: untrustNote.text })
+                          : null,
+                      ],
+                    })
+                    : null,
+                ] })
                 : null,
             ],
           }),
@@ -1827,11 +1874,21 @@ function DeviceRequestsBlock(props) {
             textOf(r.reason) === "" ? null : jsx("div", { key: "3", style: { fontSize: "12px" }, children: "理由：" + withEmphasis(textOf(r.reason)) }),
             jsx("div", { key: "4", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", wordBreak: "break-all" }, children:
               "摘要（批准时原样回传这一串）：" + textOf(r.digest) }),
-            // ★★ 诚实提示（⑥）：只在"覆盖凭据"这类申请上显示
+            // ★★ approverNote（t78 硬要求）：**后端给的那一句，逐字显示、不改写、不缩短**。
+            //    它是"审批人看不到口令"的唯一出口（`DeviceChangeRequests.APPROVER_NOTE_CREDENTIAL`
+            //    → `render()` 的 `approverNote` 字段）；不显示它，批准人就会以为自己对那个口令把过关。
+            //    ⚠️ **不显示成红错**：它不是错误，是一条必须读到的边界说明。
+            textOf(r.approverNote) === ""
+              ? null
+              : jsx("div", {
+                key: "5a",
+                "data-oecm-spike": "device-request-approver-note",
+                style: { marginTop: "4px", color: "var(--dsw-alias-label-primary)", whiteSpace: "pre-wrap" },
+                children: textOf(r.approverNote),
+              }),
+            // 挑战（覆盖凭据那一类才要）：**手打设备 id**
             isCred
               ? jsxs("div", { key: "5", style: { fontSize: "12px", marginTop: "4px" }, children: [
-                jsx("div", { key: "a", "data-oecm-spike": "credential-approval-honesty", style: { color: "var(--dsw-alias-label-primary)" }, children:
-                  "审批人看不到口令（后端不回显、这里也不知道）：你批准的是「让这个发起者为该设备换凭据」，不是「批准这个具体口令」。" }),
                 jsxs("div", { key: "b", style: { marginTop: "4px" }, children: [
                   jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "挑战：手打该设备 id 才能批准（" + textOf(r.device) + "）" }),
                   jsx("input", {
