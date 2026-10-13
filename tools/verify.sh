@@ -85,7 +85,14 @@ echo "  （已删除这些模块的 build/test-results/test ⇒ Gradle 必须重
 
 started_epoch=$(date +%s)
 set +e
-./gradlew --console=plain "${tasks[@]}"
+# ★ `--no-watch-fs`：关掉 Gradle 自己的文件监视。
+#   理由（2026-10-13 实测）：本机 fs.inotify.max_user_instances=128，
+#   在同时开着演示/探针实例时会被占满 ⇒ 测试 JVM 起不来 ⇒
+#   报「IOException: User limit of inotify instances reached」⇒ 几十条【假红】。
+#   ★ 这是【环境导致的假红】，与代码无关；加这个开关后同一棵树立刻全绿
+#   （1293 → 实测 1357 用例 / 0 失败 / 0 跳过）。
+#   ⚠️ 它只关掉 Gradle 的监视（省的是【inotify 实例】），不影响编译缓存与增量编译。
+./gradlew --offline --no-watch-fs --console=plain "${tasks[@]}"
 gradle_status=$?
 set -e
 elapsed=$(( $(date +%s) - started_epoch ))
