@@ -376,12 +376,16 @@ object TokenFilePermissions {
      *    "读不到权限位"是**平台差异**，不是安全事件 —— 因此它**不能**导致拒绝启动，
      *    但必须留下告警（否则运维会以为检查过了）。
      */
-    fun readOrNull(path: Path, log: Log): Set<java.nio.file.attribute.PosixFilePermission>? =
+    fun readOrNull(
+        path: Path,
+        log: Log,
+        kind: String = "令牌文件",
+    ): Set<java.nio.file.attribute.PosixFilePermission>? =
         runCatching { Files.getPosixFilePermissions(path) }.getOrElse { e ->
             log.warn(
-                "无法读取令牌文件的权限位（$path）：${e::class.simpleName}: ${e.message}。" +
+                "无法读取${kind}的权限位（$path）：${e::class.simpleName}: ${e.message}。" +
                     "⚠️ 这多半是非 POSIX 平台（如 Windows）或特殊挂载点：本次不因此拒绝启动，" +
-                    "但请自行确认该文件只有本账号可读 —— 它里面的令牌能冒充'人'调 API。",
+                    "但请自行确认该文件只有本账号可读。",
             )
             null
         }
@@ -396,14 +400,23 @@ object TokenFilePermissions {
         path: Path,
         perms: Set<java.nio.file.attribute.PosixFilePermission>?,
         log: Log,
+        /**
+         * 这个文件**是什么**（"令牌文件" / "凭据库文件" / "设备表文件"…）。
+         *
+         * ⚠️ 参数化是必须的（t76）：消息曾经一律写"**令牌文件**"，而它也被**凭据库**用着
+         *    ⇒ 出错时运维被指向错误的处置对象（§9.2 的语境里"令牌"与"凭据"混用会误导处置）。
+         */
+        kind: String = "令牌文件",
+        /** 该文件泄漏后的**实际危害**（按文件类型说清，别一律写"令牌"）。 */
+        risk: String = "该文件里的令牌能冒充'人'调 API（审计的来源与主体都会失真）",
     ) {
         if (perms == null) return
         val tooOpen = perms.any { it !in ALLOWED }
         if (!tooOpen) return
         val mode = PosixFilePermissions.toString(perms)
         throw ApiTokenFileException(
-            "令牌文件权限过宽（$path = $mode）：group/other 可读 ⇒ 拒绝启动。" +
-                "该文件里的令牌能冒充'人'调 API（审计的来源与主体都会失真），" +
+            "$kind 权限过宽（$path = $mode）：group/other 可读 ⇒ 拒绝启动。" +
+                "$risk，" +
                 "而 §9.2 的立场是'不递刀' —— 静默容忍等于把整条立场放空。" +
                 "修法：chmod 600 ${path.fileName}（只需要 owner 的读/写）。" +
                 "⚠️ 新建路径已按 0600 创建，但那只保护新建：旧版本建的、" +

@@ -26,6 +26,10 @@ class AppMainTest {
         return mapOf(
             "OECM_PLUGINS_DIR" to tmp.resolve("plugins").toString(),
             "OECM_AUDIT_PATH" to tmp.resolve("audit.jsonl").toString(),
+            // ⚠️ t76：装配会真的打开凭据库/设备表 ⇒ 显式指向临时目录（不许落在模块目录里）。
+            "OECM_CREDENTIALS_FILE" to tmp.resolve("oecm-credentials.tsv").toString(),
+            "OECM_WEB_AUTH_FILE" to tmp.resolve("api-auth.tsv").toString(),
+            "OECM_DEVICES_DIR" to tmp.resolve("oecm-devices").toString(),
         )
     }
 

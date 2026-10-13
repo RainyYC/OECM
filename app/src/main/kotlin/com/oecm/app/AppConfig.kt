@@ -169,11 +169,27 @@ data class AppConfig(
      *
      * ★ [devices] 已经把**配置里的设备与动态表里的设备合在一起**（后者由 loader 读入），
      *   而 [configDeviceIds] 用来回答"这台是从配置来的吗"（⇒ 不可被 API 删除、凭据走 env/Vault）。
+     *
+     * ⚠️⚠️ **路径语义（t76 定死，与 [credentialsFile] 同一条规则）**：
+     *   · 相对路径一律以**配置文件所在目录**为锚 ⇒ 从任何目录启动，只要配置文件相同，
+     *     就指向**同一个目录**（"我读的是哪个"不再取决于 cwd，§9.2 的语境里那是安全问题）；
+     *   · 没给值 ⇒ 默认值 = `<配置文件所在目录>/oecm-devices`（**不是** cwd 下的）；
+     *   · **没有配置文件时相对路径/默认值一律响亮失败**（不许退回 cwd）。
+     *   ⇒ 两个字段**故意没有默认值**：默认值若写成 `Path.of("...")` 就又变回"取决于站在哪"。
      */
-    val devicesDir: Path = Path.of(DeviceStore.DIR_DEFAULT),
+    val devicesDir: Path,
 
-    /** 文件凭据库路径（0600 TSV，key=deviceId；t74 切片②）。 */
-    val credentialsFile: Path = Path.of(CredentialFile.DEFAULT_FILE),
+    /**
+     * 文件凭据库路径（0600 TSV，key=deviceId；t74 切片②）。
+     *
+     * ⚠️ **一句话判据（t76）**：**从任何目录启动，只要配置文件相同，就读同一个凭据库。**
+     *   · 相对路径（含默认值 `<配置文件所在目录>/oecm-credentials.tsv`）以**配置文件目录**为锚；
+     *   · 没有配置文件 ⇒ 相对路径/默认值**响亮失败**（`ConfigException` 告诉你怎么配）；
+     *   · 绝对路径照用（部署时最省心）。
+     * ⚠️ 这条不是"卫生问题"：默认值曾经是 `Path.of("oecm-credentials.tsv")`（相对 **cwd**）⇒
+     *    （a）测试把库落在**模块目录**里（套件因此不幂等）、（b）`serve` 从哪个目录启动就读哪个库。
+     */
+    val credentialsFile: Path,
 
     /** 来自 `oecm.properties` 的设备 id（**不可被 API 删/改凭据**：它们重启后会自己回来）。 */
     val configDeviceIds: Set<String> = emptySet(),
@@ -228,6 +244,9 @@ object ConfigKeys {
     const val INSPECTION_MIN_INTERVAL_MS = "oecm.inspection.minIntervalMs"
 
     /** 动态设备表目录（t74）。默认相对工作目录，与 `plugins/`、`api-auth.tsv` 同一约定。 */
+    /** 插件目录的默认**名字**（相对配置文件目录；交付包里与 `app.properties` 同目录）。 */
+    const val PLUGINS_DIR_DEFAULT = "plugins"
+
     const val DEVICES_DIR = "oecm.devices.dir"
 
     /** 文件凭据库路径（t74，0600）。 */
@@ -397,7 +416,14 @@ object AppConfigLoader {
         configPath: Path? = null,
         env: Map<String, String> = emptyMap(),
         propertiesText: String? = null,
-        baseDir: Path = Path.of("."),
+        /**
+         * **锚点目录**：仅在"内联配置（[propertiesText]）"时用来锚定相对路径。
+         *
+         * ⚠️ 它**不是** "cwd 的替代品"：不传 = **没有锚** ⇒ 任何相对路径（含默认值）都会
+         *    **响亮失败**（见 [resolveAgainstAnchor]）。测试要锚点请传 `@TempDir`。
+         * ⚠️ 生产路径不吃这个参数：有配置文件时锚点就是**配置文件所在目录**。
+         */
+        baseDir: Path? = null,
     ): AppConfig {
         val sources = ArrayList<String>()
         val props = Properties()
@@ -406,7 +432,11 @@ object AppConfigLoader {
             propertiesText != null -> null
             configPath != null -> configPath
             env["OECM_CONFIG"]?.isNotBlank() == true -> Path.of(env.getValue("OECM_CONFIG"))
-            Files.isRegularFile(baseDir.resolve(DEFAULT_FILE)) -> baseDir.resolve(DEFAULT_FILE)
+            // ⚠️ 只查 baseDir（显式给的锚点）与 cwd 下的默认配置文件 —— 找不到就是"没有配置文件"，
+            //    由锚点解析决定"相对路径要不要响亮失败"（见 resolveAgainstAnchor）。
+            baseDir?.let { it.resolve(DEFAULT_FILE) }?.takeIf { Files.isRegularFile(it) } != null ->
+                baseDir!!.resolve(DEFAULT_FILE)
+            Files.isRegularFile(Path.of(DEFAULT_FILE)) -> Path.of(DEFAULT_FILE)
             else -> null
         }
 
@@ -424,6 +454,46 @@ object AppConfigLoader {
             }
         }
         if (sources.isEmpty()) sources += "默认值"
+
+        // ====================================================================
+        // ★★ 路径锚点（t76）：相对路径一律以**配置文件所在目录**为锚
+        //
+        // 【为什么】默认值曾经是 `Path.of("oecm-credentials.tsv")` —— **相对 cwd** ⇒
+        //   · 测试的 cwd 是模块目录 ⇒ 库落在 `app/`（套件不幂等，且**本地红 / CI 绿**）；
+        //   · `serve` 从哪个目录启动就读哪个库 ⇒ "我读的是哪个库取决于我站在哪"，
+        //     在 §9.2（凭据）的语境里这是**安全问题**，不只是卫生问题。
+        // 【判据】从任何目录启动，只要配置文件相同，就读同一个库。
+        // 【没有配置文件时】不退回 cwd —— **响亮失败**并说清怎么配（照 admission.* 的口径）。
+        // ====================================================================
+        val anchor: Path? = when {
+            file != null -> file.toAbsolutePath().normalize().parent
+            baseDir != null -> baseDir.toAbsolutePath().normalize()
+            else -> null
+        }
+
+        fun resolveAgainstAnchor(key: String, value: String): Path {
+            val candidate = Path.of(value)
+            if (candidate.isAbsolute) return candidate.normalize()
+            val base = anchor ?: throw ConfigException(
+                "配置项 $key 是相对路径（'$value'），而这次启动没有配置文件 ⇒ 无法确定它相对谁。" +
+                    "⚠️ 用 cwd 当锚会让『我读的是哪个文件』取决于我站在哪个目录 —— " +
+                    "在 §9.2（凭据）的语境里那是安全问题，不只是卫生问题。" +
+                    "修：① 用 --config=<配置文件> 启动（它的目录就是锚点）；" +
+                    "或 ② 把 $key 写成绝对路径。" +
+                    "⚠️ 测试请传 baseDir=@TempDir（内联配置时的锚点），不要让它落在模块目录里。",
+            )
+            return base.resolve(candidate).normalize()
+        }
+
+        fun resolveDefault(key: String, defaultName: String): Path {
+            val base = anchor ?: throw ConfigException(
+                "没有配置文件 ⇒ 无法确定 $key 的默认值（'$defaultName'）该放在哪。" +
+                    "⚠️ 不退回 cwd：那会让『我读的是哪个库』取决于启动目录。" +
+                    "修：① 用 --config=<配置文件> 启动（默认值就落在它旁边）；" +
+                    "或 ② 显式配 $key=<绝对路径>。",
+            )
+            return base.resolve(defaultName).normalize()
+        }
 
         // ---- ⚠️ 反斜杠转义陷阱（Windows）：值里出现控制字符 ⇒ 路径已被 Properties 吃坏 ----
         //
@@ -526,11 +596,16 @@ object AppConfigLoader {
             return props.getProperty(key)?.takeIf { it.isNotBlank() }
         }
 
-        val pluginsDir = Path.of(raw(ConfigKeys.PLUGINS_DIR) ?: "plugins")
-        val auditRaw = raw(ConfigKeys.AUDIT_PATH)
+        // ⚠️ 同一类（t76）：插件目录 / 审计文件也是"读的是哪个"取决于站在哪。
+        //    交付包里 `app.properties` 与 `plugins/`、`audit.jsonl` 同目录 ⇒ 锚定后行为不变，
+        //    但从别处启动不再读错目录。
+        val pluginsDir = raw(ConfigKeys.PLUGINS_DIR)?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { resolveAgainstAnchor(ConfigKeys.PLUGINS_DIR, it) }
+            ?: resolveDefault(ConfigKeys.PLUGINS_DIR, ConfigKeys.PLUGINS_DIR_DEFAULT)
+        val auditRaw = raw(ConfigKeys.AUDIT_PATH)?.trim()
         val auditPath = when (auditRaw?.lowercase()) {
             null, "memory", "none" -> null
-            else -> Path.of(auditRaw)
+            else -> resolveAgainstAnchor(ConfigKeys.AUDIT_PATH, auditRaw)
         }
         val maxConcurrent = intOf(raw(ConfigKeys.MAX_CONCURRENT) ?: "4", ConfigKeys.MAX_CONCURRENT)
         val deviceCapacity = intOf(raw(ConfigKeys.DEVICE_CAPACITY) ?: "1", ConfigKeys.DEVICE_CAPACITY)
@@ -614,9 +689,11 @@ object AppConfigLoader {
 
         // ---- 动态设备表 + 文件凭据库（t74 切片①②）----
         val devicesDir = raw(ConfigKeys.DEVICES_DIR)?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { Path.of(it) } ?: Path.of(DeviceStore.DIR_DEFAULT)
+            ?.let { resolveAgainstAnchor(ConfigKeys.DEVICES_DIR, it) }
+            ?: resolveDefault(ConfigKeys.DEVICES_DIR, DeviceStore.DIR_DEFAULT)
         val credentialsFile = raw(ConfigKeys.CREDENTIALS_FILE)?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { Path.of(it) } ?: Path.of(CredentialFile.DEFAULT_FILE)
+            ?.let { resolveAgainstAnchor(ConfigKeys.CREDENTIALS_FILE, it) }
+            ?: resolveDefault(ConfigKeys.CREDENTIALS_FILE, CredentialFile.DEFAULT_FILE)
         val configDevices = DeviceProfiles.parse(allProps, hostKey)
         // ★ 动态设备：一台一个文件（0600）。它的凭据引用是 `Store(<id>)`（key=deviceId），
         //   信任锚是"已确认的指纹"（**没有 TOFU 这一档**，P9）。
@@ -672,11 +749,13 @@ object AppConfigLoader {
             credentialsFile = credentialsFile,
             configDeviceIds = configDevices.map { it.id }.toSet(),
             checksConfigPath = raw(ConfigKeys.CHECKS_CONFIG)?.trim()?.takeIf { it.isNotEmpty() }
-                ?.let { Path.of(it) },
+                ?.let { resolveAgainstAnchor(ConfigKeys.CHECKS_CONFIG, it) },
             web = webOf(
                 enabledText = raw(ConfigKeys.WEB_ENABLED),
                 portText = raw(ConfigKeys.WEB_PORT),
-                authFileText = raw(ConfigKeys.WEB_AUTH_FILE),
+                authFilePath = raw(ConfigKeys.WEB_AUTH_FILE)?.trim()?.takeIf { it.isNotEmpty() }
+                    ?.let { resolveAgainstAnchor(ConfigKeys.WEB_AUTH_FILE, it) }
+                    ?: resolveDefault(ConfigKeys.WEB_AUTH_FILE, WebApiConfig.DEFAULT_AUTH_FILE),
             ),
             source = sources.distinct().joinToString(" + "),
         )
@@ -690,7 +769,7 @@ object AppConfigLoader {
      * ⚠️ 布尔值只接受 true/false（不接受 1/0/yes）：配置解析不该猜语义，
      *    猜错的形态是"我明明配了 yes 却还是关闭"。
      */
-    private fun webOf(enabledText: String?, portText: String?, authFileText: String?): WebApiConfig {
+    private fun webOf(enabledText: String?, portText: String?, authFilePath: Path): WebApiConfig {
         val enabledRaw = enabledText?.trim()?.takeIf { it.isNotEmpty() } ?: "false"
         val enabled = when (enabledRaw.lowercase()) {
             "true" -> true
@@ -707,9 +786,7 @@ object AppConfigLoader {
         if (port !in 0..65535) {
             throw ConfigException("${ConfigKeys.WEB_PORT} 必须在 0..65535 之间（原样收到：$port）")
         }
-        val authFile = authFileText?.trim()?.takeIf { it.isNotEmpty() }
-            ?: WebApiConfig.DEFAULT_AUTH_FILE
-        return WebApiConfig(enabled = enabled, port = port, authFile = Path.of(authFile))
+        return WebApiConfig(enabled = enabled, port = port, authFile = authFilePath)
     }
 
     private fun intOf(text: String, key: String): Int =

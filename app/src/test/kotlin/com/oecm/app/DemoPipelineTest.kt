@@ -192,7 +192,13 @@ class DemoMockDeviceTest {
     fun `依赖缺失时的兜底分支`() = runBlocking {
         val lines = ArrayList<String>()
         val tmp = java.nio.file.Files.createTempDirectory("oecm-demo-exit")
-        val config = AppConfigLoader.load(propertiesText = "oecm.plugins.dir=${tmp.asPropsValue()}")
+        val config = AppConfigLoader.load(
+            propertiesText = "oecm.plugins.dir=${tmp.asPropsValue()}\n" +
+                // ⚠️ t76：装配真的会打开凭据库/设备表/令牌文件 ⇒ 显式指向临时目录
+                "oecm.credentials.file=${tmp.resolve("oecm-credentials.tsv").asPropsValue()}\n" +
+                "oecm.devices.dir=${tmp.resolve("oecm-devices").asPropsValue()}\n" +
+                "oecm.web.authFile=${tmp.resolve("api-auth.tsv").asPropsValue()}",
+        )
         val runtime = AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, discoverPlugins = false))
         try {
             // ★ mock 设备起不来：说清"§2 未跑"，并指出 §1 证据不受影响

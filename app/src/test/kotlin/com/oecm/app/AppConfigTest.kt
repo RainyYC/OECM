@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
 
@@ -21,14 +22,22 @@ import java.time.Duration
  */
 class AppConfigTest {
 
+    @TempDir
+    lateinit var tmp: Path
+
+    /**
+     * 内联配置（`propertiesText`）**必须给锚点**（t76）：不给 ⇒ 相对路径会响亮失败，
+     * 而这正是我们要的语义（不许退回 cwd —— 那会让"读的是哪个库"取决于站在哪）。
+     */
     private fun load(text: String, env: Map<String, String> = emptyMap()): AppConfig =
-        AppConfigLoader.load(env = env, propertiesText = text)
+        AppConfigLoader.load(env = env, propertiesText = text, baseDir = tmp)
 
     @Test
     @DisplayName("默认值都在安全一侧：设备表为空（fail-closed）、容量 1（§6.4）、审计进内存（不会偷偷落盘）")
     fun `默认值`() {
         val c = load("")
-        assertEquals(Path.of("plugins"), c.pluginsDir)
+        // ⚠️ t76：默认值是**相对配置文件目录**的（不是相对 cwd）⇒ 内联配置时就是 baseDir 下。
+        assertEquals(tmp.resolve("plugins"), c.pluginsDir, "插件目录默认值锚在配置目录上（不是 cwd）")
         assertNull(c.auditPath, "未配置审计路径时应当走内存（demo/测试），而不是悄悄写文件")
         assertEquals(1, c.deviceCapacity, "§6.4：默认容量必须是 1（严格串行）")
         assertEquals(4, c.maxConcurrent)
@@ -96,6 +105,8 @@ class AppConfigTest {
     @DisplayName("环境变量覆盖文件（容器部署的前提），且两者都能被 config show 说清来源")
     fun `环境变量优先级`() {
         val c = AppConfigLoader.load(
+            // ⚠️ t76：内联配置也要给锚点（默认值现在锚在配置目录上，不再落 cwd）。
+            baseDir = tmp,
             env = mapOf(
                 "OECM_PLUGINS_DIR" to "/env/plugins",
                 "OECM_MAX_CONCURRENT" to "2",
@@ -151,7 +162,7 @@ class AppConfigTest {
     @DisplayName("未知键被忽略（前向兼容：新增键不该让旧版本起不来）")
     fun `未知键被忽略`() {
         val c = load("future.key=1\nanother.unknown=x")
-        assertEquals(Path.of("plugins"), c.pluginsDir)
+        assertEquals(tmp.resolve("plugins"), c.pluginsDir)
     }
 
     // ========================================================================
@@ -198,7 +209,10 @@ class AppConfigTest {
     @DisplayName("正斜杠路径照常可用（这就是给 Windows 运维的建议，必须真的能走通）")
     fun `正斜杠路径可用`() {
         val c = load("oecm.plugins.dir=C:/oecm/plugins")
-        assertEquals(Path.of("C:/oecm/plugins"), c.pluginsDir)
+        // ⚠️ t76：**Linux 上 `C:/...` 不是绝对路径**（它不是以 `/` 开头）⇒ 会被锚到配置目录下；
+        //    Windows 上它是绝对路径 ⇒ 原样。判据是"值本身没被 properties 吃掉"，故按下式断言。
+        val windows = Path.of("C:/oecm/plugins")
+        assertEquals(if (windows.isAbsolute) windows else tmp.resolve(windows), c.pluginsDir)
     }
 
     @Test
@@ -206,6 +220,11 @@ class AppConfigTest {
     fun `转义反斜杠可用`() {
         // properties 里写 C:\\oecm\\plugins（双反斜杠）→ 解析出 C:\oecm\plugins
         val c = load("oecm.plugins.dir=C:\\\\oecm\\\\plugins")
-        assertEquals("C:\\oecm\\plugins", c.pluginsDir.toString())
+        // ⚠️ t76：解析出的值仍是 `C:\oecm\plugins`（properties 没吃掉反斜杠）；
+        //    Linux 上它不是绝对路径 ⇒ 被锚到配置目录下。故断言"锚定后仍以该值结尾"。
+        assertTrue(
+            c.pluginsDir.toString().endsWith("C:\\oecm\\plugins"),
+            "值本身必须完好（只是被锚定）：${c.pluginsDir}",
+        )
     }
 }

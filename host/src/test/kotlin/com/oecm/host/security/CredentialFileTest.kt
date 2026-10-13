@@ -99,6 +99,24 @@ class CredentialFileTest {
     }
 
     @Test
+    @DisplayName("★ 覆盖写（原子重写）之后权限**仍是 0600**，且没有留下临时文件")
+    fun `rewrite keeps 0600 and leaves no temp file`(@TempDir dir: Path) {
+        val target = dir.resolve("oecm-credentials.tsv")
+        val file = CredentialFile.open(target)
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)))
+        // 覆盖写两次（第一次后文件已存在 ⇒ 走的是"临时文件 + ATOMIC_MOVE"那条路）
+        file.put("PORT9", "u1", secret("pw-1"))
+        file.put("PORT9", "u2", secret("pw-2"))
+        assertEquals(
+            "rw-------",
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(target)),
+            "覆盖写之后权限必须仍是 0600（原子重写要在**临时文件**上就带 0600）",
+        )
+        val leftovers = Files.list(dir).use { it.toList() }.filter { it.fileName.toString().contains(".tmp") }
+        assertTrue(leftovers.isEmpty(), "重写不得留下临时文件：$leftovers")
+    }
+
+    @Test
     @DisplayName("★ 权限不是 0600 ⇒ 加载**失败**（响亮：不许「我以为是私有的」），且不回显行内容")
     fun `loose permission fails loud`(@TempDir dir: Path) {
         val f = dir.resolve(CredentialFile.DEFAULT_FILE)
