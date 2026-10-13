@@ -176,8 +176,15 @@ internal object CheckRunCommand {
         err = err,
         clock = clock,
         transportFactory = transportFactory,
-        // ★★ CLI 也要看**活的设备表**：`t80` 之后配置设备恒为空，
-        //    少了这一行，`check run <id>` 与 HTTP 触发会一起坏（同一个 bug 的两面）。
+        // ★ CLI 与 HTTP 走**同一份在册判据**（设备表）。
+        //
+        // ⚠️ 事实校正（本笔实测后写下）：CLI **并没有**被那个 P0 打坏 ——
+        //    `AppMain.run` 每次**重新加载配置**，而 `AppConfig.devices` 就是"读设备表"得来，
+        //    故 CLI 那一刻的快照与表内容一致，旧写法照样能跑。
+        //    真正坏的是**长驻进程**：HTTP 面在装配时读到的是启动快照，
+        //    之后用 `POST /api/devices` 加进来的设备**不在快照里** ⇒ 触发被拦。
+        //    这里仍显式传 catalog，是为了**只有一份判据**（正是本 bug 的教训：
+        //    两处各读各的来源，一处改了另一处没改，就在某个时序下崩坏）。
         catalog = runtime.deviceCatalog,
     )
 
