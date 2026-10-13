@@ -1374,7 +1374,7 @@ window.__ModuleLoader__.load({
 		                  "data-oecm-spike": "delete-device",
 		                  variant: "outline",
 		                  size: "md",
-		                  title: "删设备（要确认；配置设备后端会拒绝）",
+		                  title: "删设备（要确认；确认框里会逐条列出连带影响）",
 		                  onClick: function () { setConfirmDelete(true); setDeleteNote(null); },
 		                  children: "删除这台设备",
 		                })
@@ -1637,7 +1637,6 @@ window.__ModuleLoader__.load({
 		        jsx("div", { key: "3", children: "· 之后对它的巡检/触发将返回 404" }),
 		        jsx("div", { key: "4", children: "· 已经在跑的巡检不会被中断（跑完为止）" }),
 		        jsx("div", { key: "5", children: "· 历史审计保留（不随删除消失）" }),
-		        jsx("div", { key: "6", children: "· 若它是配置设备（source=config）则删不掉：后端会回 409 device_from_config（这里会原样显示原因）" }),
 		      ] }),
 		      props.note
 		        ? jsx("div", { key: "n", "data-oecm-spike": "delete-note", style: { fontSize: "12px", marginTop: "8px", color: "var(--dsw-alias-label-secondary)" }, children: props.note })
