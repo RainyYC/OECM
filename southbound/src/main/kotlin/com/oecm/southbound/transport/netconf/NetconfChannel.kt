@@ -159,8 +159,11 @@ internal object SshHandshake {
             )
             if (reached.isEmpty()) {
                 throw NetconfConnectException(
+                    // ⚠️ 不要在这里用 Markdown 记号（`**` 之类）：main 源里的记号有专门的
+                    //    跨模块扫描（app 的 MarkerWhitelistScanTest），且它的白名单只认
+                    //    "判据定义 / 正则" 两类可再推导的用途 —— 诊断文本不是其中之一。
                     "SSH 传输握手未在 ${timeoutMillis}ms 内完成（$host:$port）——" +
-                        "此时**不知道**对端身份，故不继续",
+                        "此时「对端身份未知」，故不继续（可能是超时，也可能是握手中断）",
                 )
             }
             return session
