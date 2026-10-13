@@ -117,13 +117,14 @@ window.__ModuleLoader__.load({
 		 *    `code` / `message` / `detail` / `required`，照抄即可。
 		 */
 		function describeCall(result) {
+		  // ⚠️ 宿主半边自己的错误（连不上上游 / 令牌读不到…）：**对象**形状 {code,message,detail}
 		  if (result.body.error !== undefined) {
 		    const e = result.body.error;
 		    return { tone: "danger", text: String(e.message ?? "调用失败") + (e.detail ? "：" + String(e.detail) : "") + "（" + String(e.code) + "）" };
 		  }
 		  const up = result.body.response ?? {};
 		  if (result.ok) {
-		    // 触发 202 / 批准 200 —— 字段名照抄后端
+		    // 触发 202 / 申请 202 / 批准 200 —— 字段名照抄后端
 		    const bits = [];
 		    if (up.state !== undefined) bits.push("state=" + String(up.state));
 		    if (up.requestId !== undefined) bits.push("requestId=" + String(up.requestId));
@@ -131,14 +132,40 @@ window.__ModuleLoader__.load({
 		    if (up.device !== undefined) bits.push("device=" + String(up.device));
 		    if (up.startedAt !== undefined) bits.push("startedAt=" + String(up.startedAt));
 		    if (up.expiresAt !== undefined) bits.push("expiresAt=" + String(up.expiresAt));
+		    if (up.approvedUntil !== undefined) bits.push("approvedUntil=" + String(up.approvedUntil));
 		    return { tone: "success", text: "已受理：" + (bits.length > 0 ? bits.join(" · ") : JSON.stringify(up).slice(0, 200)) };
 		  }
-		  const err = up.error ?? {};
-		  const parts = [String(err.message ?? "后端拒绝了这次调用")];
-		  if (err.required !== undefined) parts.push("缺少能力：" + String(err.required));
-		  if (err.code !== undefined) parts.push("code=" + String(err.code));
-		  if (err.detail !== undefined) parts.push(String(err.detail));
+		  // ⚠️ 上游（OECM）的错误形状是**顶层字段**：{error: "digest_mismatch", message: "…", …}
+		  //    —— 不是 {error:{code,message}}。两种都认，但**只转述后端说过的话**。
+		  const code = typeof up.error === "string" ? up.error : (up.error && up.error.code ? String(up.error.code) : "");
+		  const parts = [String(up.message ?? (up.error && up.error.message) ?? "后端拒绝了这次调用")];
+		  if (code !== "") parts.push("error=" + code);
+		  if (up.required !== undefined) parts.push("缺少能力：" + String(up.required));
+		  if (up.expectedDigest !== undefined) parts.push("后端记录的摘要：" + String(up.expectedDigest));
+		  if (up.state !== undefined) parts.push("该申请现在的状态：" + String(up.state));
+		  if (up.detail !== undefined) parts.push(String(up.detail));
 		  return { tone: "danger", text: parts.join("；") };
+		}
+
+		/**
+		 * 待批列表的 `requests` 字段：后端目前是**字符串里嵌 JSON**（不是真数组）。
+		 *
+		 * ⚠️ 这是**后端与面板对不上的一处**（已上报 Lead、未自行改契约）：
+		 *    `InspectionApprovalRoutes.read` 把每条 `renderOne(...)` 的 JSON 文本用
+		 *    `joinToString(",", "[", "]")` 拼成**一个字符串**再塞进 JSON。
+		 * ⇒ 面板按**实际形状**解析，并**同时兼容**将来改成真数组的情形（两种都认，不猜字段）。
+		 */
+		function parseRequestList(raw) {
+		  if (Array.isArray(raw)) return raw;
+		  if (typeof raw === "string" && raw.trim() !== "") {
+		    try {
+		      const parsed = JSON.parse(raw);
+		      return Array.isArray(parsed) ? parsed : [];
+		    } catch (e) {
+		      return [];
+		    }
+		  }
+		  return [];
 		}
 
 		/** DSH 原语（种子模块；`require` 由宿主运行时解析）。 */
@@ -749,7 +776,8 @@ window.__ModuleLoader__.load({
 		        return;
 		      }
 		      const up = r.body.response ?? {};
-		      setList({ phase: "ok", rows: up.requests ?? [], count: up.count });
+		      // ⚠️ `requests` 目前是"字符串里嵌 JSON"，`count` 也是**字符串**（后端就长这样，照抄不换算）
+		      setList({ phase: "ok", rows: parseRequestList(up.requests), count: up.count });
 		    });
 		  }, []);
 
@@ -813,6 +841,11 @@ window.__ModuleLoader__.load({
 		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "待批的巡检申请" }),
 		      jsx("div", { key: "n", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
 		        "只列出等待批准的申请；批准会回传这一行的摘要（防盲签）。状态名与摘要都来自后端，面板不翻译、不重算。" }),
+		      // ⚠️ 后端给的 count **原样显示**（它目前是字符串；面板不把它换算成数字、也不与行数对齐）
+		      list.phase === "ok" && list.count !== undefined
+		        ? jsx("div", { key: "c", "data-oecm-spike": "pending-count", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
+		          "后端给的计数：count=" + String(list.count) })
+		        : null,
 		      body,
 		      note ? jsx("div", { key: "s", "data-oecm-spike": "pending-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text }) : null,
 		    ],
