@@ -211,6 +211,21 @@ class DeviceProfileTest {
     }
 
     @Test
+    @DisplayName("★★ 字段形状守卫：设备档案的**构造参数恰好是那五个**（想加回厂商/型号会当场红）")
+    fun `设备档案的字段形状固定`() {
+        // ⚠️ 不用 `javaClass.declaredConstructors.parameters`：Kotlin 默认**不保留参数名**
+        //    （会读成 arg0..arg4 ⇒ 测试自己成了摆设）。故按源文本断言（与"删干净"那条守卫同一手法）。
+        val src = Files.readString(Path.of("src/main/kotlin/com/oecm/host/device/DeviceProfile.kt"))
+        val head = src.substringAfter("data class DeviceProfile(").substringBefore(") {")
+        val names = Regex("val (\\w+):").findAll(head).map { it.groupValues[1] }.toList()
+        assertEquals(
+            listOf("id", "host", "port", "credential", "hostKey"),
+            names,
+            "设备档案只该有 id + 连接信息（t80 删掉了厂商/型号；这条守卫防它被「顺手」加回来）",
+        )
+    }
+
+    @Test
     @DisplayName("★ 空档案表 ⇒ 任何 id 都 UNKNOWN_DEVICE（fail-closed 仍在，只是入口换成「加设备」）")
     fun `空表拒绝一切`() {
         val empty = DeviceRegistry.of(emptyList())

@@ -6,7 +6,7 @@
  * 【本片落的是哪四条（其余进后续切片）】
  *
  *   GET    /api/devices                （device.read）   列设备（配置 + 动态表）
- *   POST   /api/devices                （device.manage） 加设备（**独占创建**在 DeviceStore 里）
+ *   POST   /api/devices                （device.manage） 加设备（**独占创建**在 FileDeviceTable 里）
  *   DELETE /api/devices?id=<id>        （device.manage） 删设备（**连带删凭据**）
  *   POST   /api/devices/credentials    （device.credential.write） 写/覆盖凭据
  *
@@ -35,9 +35,11 @@ import com.oecm.host.audit.AuditRecord
 import com.oecm.host.audit.Subject
 import com.oecm.host.device.CredentialRef
 import com.oecm.host.device.DeviceCreateResult
-import com.oecm.host.device.DeviceStore
+import com.oecm.host.device.DeviceTable
+import com.oecm.host.device.FileDeviceTable
 import com.oecm.host.security.CredentialFieldLint
-import com.oecm.host.security.CredentialFile
+import com.oecm.host.security.CredentialVault
+import com.oecm.host.security.FileCredentialVault
 import com.oecm.host.security.Secret
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.AuthenticatedCaller
@@ -82,12 +84,13 @@ object DeviceAdminRoutes {
     internal fun register(
         server: WebServer,
         config: AppConfig,
-        store: DeviceStore,
-        credentials: CredentialFile,
+        store: DeviceTable,
+        credentials: CredentialVault,
         runtimeProvider: () -> AppRuntime,
         clock: Clock,
         catalog: () -> DeviceCatalog,
-        trust: DeviceTrust = DeviceTrust(clock),
+        /** ★ 由**装配处**注入（它带着"取指纹用的空信任库"这个机制）⇒ 没有默认值。 */
+        trust: DeviceTrust,
     ): WebServer {
         server.register("GET", PATH_DEVICES) { r -> list(r, config, catalog(), credentials) }
         server.register("POST", PATH_DEVICES) { r -> add(r, config, store, runtimeProvider, clock) }
@@ -107,7 +110,7 @@ object DeviceAdminRoutes {
         request: WebRequest,
         config: AppConfig,
         catalog: DeviceCatalog,
-        credentials: CredentialFile,
+        credentials: CredentialVault,
     ): WebResponse {
         capability(request.caller, ApiCapability.DEVICE_READ)?.let { return it }
         // ★ 用**运行期目录**（配置 + 动态表）：只看 config.devices 会让刚加的设备不出现在列表里。
@@ -157,7 +160,7 @@ object DeviceAdminRoutes {
     private fun add(
         request: WebRequest,
         config: AppConfig,
-        store: DeviceStore,
+        store: DeviceTable,
         runtimeProvider: () -> AppRuntime,
         clock: Clock,
     ): WebResponse {
@@ -229,8 +232,8 @@ object DeviceAdminRoutes {
     private fun delete(
         request: WebRequest,
         config: AppConfig,
-        store: DeviceStore,
-        credentials: CredentialFile,
+        store: DeviceTable,
+        credentials: CredentialVault,
         runtimeProvider: () -> AppRuntime,
         clock: Clock,
     ): WebResponse {
@@ -272,8 +275,8 @@ object DeviceAdminRoutes {
     private fun putCredential(
         request: WebRequest,
         config: AppConfig,
-        store: DeviceStore,
-        credentials: CredentialFile,
+        store: DeviceTable,
+        credentials: CredentialVault,
         runtimeProvider: () -> AppRuntime,
         clock: Clock,
     ): WebResponse {
@@ -326,7 +329,7 @@ object DeviceAdminRoutes {
     private fun probe(
         request: WebRequest,
         config: AppConfig,
-        store: DeviceStore,
+        store: DeviceTable,
         trust: DeviceTrust,
         runtimeProvider: () -> AppRuntime,
         clock: Clock,
@@ -389,7 +392,7 @@ object DeviceAdminRoutes {
     private fun confirm(
         request: WebRequest,
         config: AppConfig,
-        store: DeviceStore,
+        store: DeviceTable,
         trust: DeviceTrust,
         runtimeProvider: () -> AppRuntime,
         clock: Clock,
@@ -454,7 +457,7 @@ object DeviceAdminRoutes {
     private fun revoke(
         request: WebRequest,
         config: AppConfig,
-        store: DeviceStore,
+        store: DeviceTable,
         trust: DeviceTrust,
         runtimeProvider: () -> AppRuntime,
         clock: Clock,

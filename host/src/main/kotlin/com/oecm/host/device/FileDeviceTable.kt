@@ -15,8 +15,8 @@
  * ============================================================================
  * 【它**只**存非秘密事实】
  *
- *  host / port / **fingerprint** / createdAt / createdBy / source（t80：厂商/型号已删）。
- *  ★ **凭据不在这个文件里**（那是 0600 的凭据库，`CredentialFile`）：一个设备的表项
+ *  host / port / **fingerprint** / createdAt / createdBy（t80：厂商/型号与 source 都已删）。
+ *  ★ **凭据不在这个文件里**（那是 0600 的凭据库，`FileCredentialVault`）：一个设备的表项
  *  只说"用 deviceId 去凭据库取"，与 R13 的"凭据是引用不是内容"一致。
  *  ⚠️ 表项的任何**键名**都要过 `CredentialFieldLint`（白名单）——
  *    否则"有人把 password 写进设备表"会变成绕过 §9.2 的新路径（而防线看起来还在）。
@@ -51,90 +51,53 @@ import java.time.Instant
 import java.util.Properties
 
 /**
- * 动态设备表里的一台设备（**不含凭据**）。
+ * **设备表的文件实现**（今天的唯一实现；t80 把契约抽到 [DeviceTable]）。
  *
- * @param fingerprint 信任锚（`SHA256:…`）。**null = 还没确认** ⇒ 该设备是 `PENDING_TRUST`。
- *        ⚠️ 手填指纹是允许的（契约 P11），但它**比 probe 弱**（我们没亲眼见过对端）；
- *        这一点由调用方在 UI/文档里标注，表项本身只记事实。
- */
-data class DynamicDevice(
-    val id: String,
-    val host: String,
-    val port: Int = 830,
-    val fingerprint: String? = null,
-    val createdAt: Instant,
-    val createdBy: String,
-) {
-    /** 信任锚已确认？ */
-    val trustConfirmed: Boolean get() = !fingerprint.isNullOrBlank()
-}
-
-/** `create` 的结局（HTTP 层据此选 200/409）。 */
-sealed interface DeviceCreateResult {
-
-    data class Created(val device: DynamicDevice) : DeviceCreateResult
-
-    /**
-     * id 已被占用。
-     *
-     * @param existing 现有那条（用于响应里回显**创建者与时间** —— "信息不丢"，契约 §6.5）
-     */
-    data class Exists(val existing: DynamicDevice) : DeviceCreateResult
-}
-
-/**
- * 动态设备表。
+ * ★ 存储机制的知识**只在这个类里**：一台设备一个 0600 文件、目录 0700、
+ *   独占创建（`createFile(attrs)` = O_EXCL）、原子重写、有界重试、目录扫描。
+ *   ⇒ 将来换数据库时，换掉的就是**这一个类**（契约不变、调用方不变）。
  *
  * @param dir `oecm-devices/` 目录（0700）。**它不存在时由构造方创建**。
  */
-class DeviceStore private constructor(
+class FileDeviceTable private constructor(
     private val dir: Path,
     private val clock: Clock = Clock.systemUTC(),
     private val log: Log = Logs.logger("device.store"),
-) {
+) : DeviceTable {
 
     companion object {
-        /**
-         * 设备 id 的形状。
-         *
-         * ⚠️ 它是**文件名**的一部分 ⇒ 只允许 `[A-Za-z0-9_-]`。
-         *    `.`/`/`/空白/控制字符/Unicode 一律不接受：`..%2F` 这类 id 在"拼接+写文件"的实现里
-         *    会变成**任意路径写入**，而写者持有凭据库目录的权限。
-         */
-        val ID_PATTERN: Regex = Regex("^[A-Za-z0-9_-]{1,32}$")
-
         const val FILE_SUFFIX: String = ".properties"
 
         /** 默认目录名（**相对工作目录**，与 `plugins/`、`api-auth.tsv` 同一约定）。 */
         const val DIR_DEFAULT: String = "oecm-devices"
 
         /** 打开（必要时创建，目录 0700）并加载现有表项。 */
-        fun open(dir: Path, clock: Clock = Clock.systemUTC(), log: Log = Logs.logger("device.store")): DeviceStore {
+        fun open(dir: Path, clock: Clock = Clock.systemUTC(), log: Log = Logs.logger("device.store")): FileDeviceTable {
             if (!Files.exists(dir)) {
                 Files.createDirectories(dir)
                 runCatching {
                     Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
                 }
             }
-            val store = DeviceStore(dir, clock, log)
+            val store = FileDeviceTable(dir, clock, log)
             store.loadFromDisk()
             return store
         }
 
         /** 只读打开（不创建目录；测试与"配置侧想看看有没有表"用）。 */
-        fun readOnly(dir: Path, clock: Clock = Clock.systemUTC(), log: Log = Logs.logger("device.store")): DeviceStore {
-            val store = DeviceStore(dir, clock, log)
+        fun readOnly(dir: Path, clock: Clock = Clock.systemUTC(), log: Log = Logs.logger("device.store")): FileDeviceTable {
+            val store = FileDeviceTable(dir, clock, log)
             if (Files.isDirectory(dir)) store.loadFromDisk()
             return store
         }
     }
 
-    private val devices = LinkedHashMap<String, DynamicDevice>()
+    private val devices = LinkedHashMap<String, DeviceRecord>()
 
     /** 当前表项（按 id 字典序，稳定）。 */
-    fun list(): List<DynamicDevice> = synchronized(this) { devices.values.sortedBy { it.id } }
+    override fun list(): List<DeviceRecord> = synchronized(this) { devices.values.sortedBy { it.id } }
 
-    fun get(id: String): DynamicDevice? = synchronized(this) { devices[id] }
+    override fun get(id: String): DeviceRecord? = synchronized(this) { devices[id] }
 
     fun size(): Int = synchronized(this) { devices.size }
 
@@ -143,18 +106,18 @@ class DeviceStore private constructor(
      *
      * @throws IllegalArgumentException id 形状非法（HTTP 层据此 400）
      */
-    fun create(
+    override fun create(
         id: String,
         host: String,
         port: Int,
         fingerprint: String?,
         createdBy: String,
     ): DeviceCreateResult {
-        require(ID_PATTERN.matches(id)) {
+        require(DeviceTable.ID_PATTERN.matches(id)) {
             "设备 id 只允许 [A-Za-z0-9_-] 且长度 1..32（它是文件名的一部分）：${redactIdForMessage(id)}"
         }
         val now = Instant.now(clock)
-        val device = DynamicDevice(id, host, port, fingerprint, now, createdBy)
+        val device = DeviceRecord(id, host, port, fingerprint, now, createdBy)
         val target = fileOf(id)
         // ★ 独占创建：文件系统替我们做 CAS。
         val created = try {
@@ -175,7 +138,7 @@ class DeviceStore private constructor(
     }
 
     /** 更新一台设备的**信任锚**（确认/撤销走它；null = 撤销）。**不存在 ⇒ false**。 */
-    fun setFingerprint(id: String, fingerprint: String?): Boolean {
+    override fun setFingerprint(id: String, fingerprint: String?): Boolean {
         val current = synchronized(this) { devices[id] } ?: return false
         val updated = current.copy(fingerprint = fingerprint)
         persistReplace(fileOf(id), updated)
@@ -184,8 +147,8 @@ class DeviceStore private constructor(
     }
 
     /** 删一台设备。**不存在 ⇒ false**。 */
-    fun delete(id: String): Boolean {
-        require(ID_PATTERN.matches(id)) { "设备 id 形状非法" }
+    override fun delete(id: String): Boolean {
+        require(DeviceTable.ID_PATTERN.matches(id)) { "设备 id 形状非法" }
         val removed = synchronized(this) { devices.remove(id) } != null
         val existed = Files.deleteIfExists(fileOf(id))
         return removed || existed
@@ -214,7 +177,7 @@ class DeviceStore private constructor(
      *     **读取侧**对"文件在、内容还没到"做**有界重试**（[readWithRetry]）。
      *     ⇒ "恰好一个 Created"由内核保证；"其余 7 个拿到 Exists"由重试保证。
      */
-    private fun persistNew(target: Path, device: DynamicDevice) {
+    private fun persistNew(target: Path, device: DeviceRecord) {
         // ⚠️ 先把内容渲染好（把"空文件窗口"压到一次 write 系统调用）
         val bytes = render(device).toByteArray(StandardCharsets.UTF_8)
         Files.createFile(target, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
@@ -227,7 +190,7 @@ class DeviceStore private constructor(
      * ⚠️ 这是**读取侧**的重试，不是"等对方写完"的同步协议：独占性由内核的 O_EXCL 保证，
      *    这里只是别把微秒级窗口变成"一个成功 + 一串报错"。有界（默认 ~200ms）——超时即**明确失败**。
      */
-    private fun readWithRetry(f: Path, attempts: Int = 100, sleepMillis: Long = 2): DynamicDevice {
+    private fun readWithRetry(f: Path, attempts: Int = 100, sleepMillis: Long = 2): DeviceRecord {
         var last: Throwable? = null
         repeat(attempts) { i ->
             try {
@@ -241,7 +204,7 @@ class DeviceStore private constructor(
     }
 
     /** 替换一条已存在的表项（确认/撤销信任锚走它）。 */
-    private fun persistReplace(target: Path, device: DynamicDevice) {
+    private fun persistReplace(target: Path, device: DeviceRecord) {
         // ⚠️ 替换路径**要**覆盖语义 ⇒ 这里 `ATOMIC_MOVE`（= POSIX rename）恰恰是对的
         //    （与 [persistNew] 相反：那条路径上"替换"正是必须避免的语义）。
         val tmp = tempOf(target)
@@ -258,7 +221,7 @@ class DeviceStore private constructor(
     private fun tempOf(target: Path): Path = dir.resolve("." + target.fileName.toString() + ".tmp")
 
     /** 写一份 0600 的临时文件（`CREATE_NEW` 由调用方保证；这里用 TRUNCATE 供替换路径复用）。 */
-    private fun writePrivate(tmp: Path, device: DynamicDevice) {
+    private fun writePrivate(tmp: Path, device: DeviceRecord) {
         Files.write(
             tmp,
             render(device).toByteArray(StandardCharsets.UTF_8),
@@ -268,7 +231,7 @@ class DeviceStore private constructor(
         Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------"))
     }
 
-    private fun render(d: DynamicDevice): String = buildString {
+    private fun render(d: DeviceRecord): String = buildString {
         appendLine("# OECM 动态设备表项（非秘密事实；凭据不在这里 —— 见 0600 的凭据库）")
         appendLine("id=${d.id}")
         appendLine("host=${d.host}")
@@ -276,7 +239,6 @@ class DeviceStore private constructor(
         d.fingerprint?.let { appendLine("fingerprint=$it") }
         appendLine("createdAt=${d.createdAt}")
         appendLine("createdBy=${d.createdBy}")
-        appendLine("source=dynamic")
     }
 
     private fun loadFromDisk() {
@@ -305,7 +267,7 @@ class DeviceStore private constructor(
         }
     }
 
-    private fun read(f: Path): DynamicDevice {
+    private fun read(f: Path): DeviceRecord {
         val props = Properties()
         Files.newBufferedReader(f, StandardCharsets.UTF_8).use { props.load(it) }
         val keys = props.stringPropertyNames()
@@ -317,7 +279,7 @@ class DeviceStore private constructor(
         require(unknown.isEmpty()) {
             "设备表文件 ${f.fileName} 含未知键：$unknown（设备表的形状是固定的白名单）"
         }
-        return DynamicDevice(
+        return DeviceRecord(
             id = props.getProperty("id") ?: error("设备表文件 ${f.fileName} 缺 id"),
             host = props.getProperty("host") ?: error("设备表文件 ${f.fileName} 缺 host"),
             port = props.getProperty("port")?.toIntOrNull() ?: 830,

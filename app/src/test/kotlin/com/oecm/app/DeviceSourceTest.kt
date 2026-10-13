@@ -239,7 +239,7 @@ class DeviceSourceTest {
         restart(cfg).use { runtime ->
             assertEquals(
                 "SHA256:port1-anchor",
-                com.oecm.host.device.DeviceStore.readOnly(DeviceFixtures.devicesDir(dir)).get("PORT1")!!.fingerprint,
+                com.oecm.host.device.FileDeviceTable.readOnly(DeviceFixtures.devicesDir(dir)).get("PORT1")!!.fingerprint,
             )
             assertTrue(runtime.deviceCatalog.find("PORT1")!!.hostKey != null, "有锚 ⇒ 不是 PENDING_TRUST")
         }
@@ -306,7 +306,7 @@ class DeviceSourceTest {
         Path.of("src/main/kotlin/com/oecm/app/DeviceChangeRequestRoutes.kt"),
         Path.of("src/main/kotlin/com/oecm/app/AppConfig.kt"),
         Path.of("../host/src/main/kotlin/com/oecm/host/device/DeviceProfile.kt"),
-        Path.of("../host/src/main/kotlin/com/oecm/host/device/DeviceStore.kt"),
+        Path.of("../host/src/main/kotlin/com/oecm/host/device/FileDeviceTable.kt"),
     ).also { it.forEach { f -> assertTrue(Files.isRegularFile(f), "扫描目标不存在（路径漂了）：$f") } }
 
     /**

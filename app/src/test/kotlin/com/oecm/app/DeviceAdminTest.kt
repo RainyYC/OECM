@@ -14,7 +14,7 @@ import com.oecm.host.audit.AuditRecord
 import com.oecm.host.security.CredentialStore
 import com.oecm.host.security.DeviceCredential
 import com.oecm.host.security.Secret
-import com.oecm.host.device.DeviceStore
+import com.oecm.host.device.FileDeviceTable
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -153,7 +153,7 @@ class DeviceAdminTest {
             assertTrue(again.body().contains("device_exists"), again.body())
             assertTrue(again.body().contains("createdBy"), "要回现有那条的信息（信息不丢）：${again.body()}")
 
-            // 落盘：文件存在（持久性由 host 的 DeviceStoreTest 钉；这里只确认它真的写了）
+            // 落盘：文件存在（持久性由 host 的 FileDeviceTableTest 钉；这里只确认它真的写了）
             assertTrue(Files.exists(dir.resolve("oecm-devices").resolve("DYN1.properties")), "必须落盘")
         } finally {
             runtime.close()

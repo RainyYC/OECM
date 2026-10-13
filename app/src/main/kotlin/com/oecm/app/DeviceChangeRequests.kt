@@ -41,8 +41,10 @@ import com.oecm.host.audit.Actor
 import com.oecm.host.audit.AuditRecord
 import com.oecm.host.audit.Subject
 import com.oecm.host.device.DeviceCreateResult
-import com.oecm.host.device.DeviceStore
-import com.oecm.host.security.CredentialFile
+import com.oecm.host.device.DeviceTable
+import com.oecm.host.device.FileDeviceTable
+import com.oecm.host.security.CredentialVault
+import com.oecm.host.security.FileCredentialVault
 import com.oecm.host.security.Secret
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.AuthenticatedCaller
@@ -67,8 +69,8 @@ internal sealed interface ChangeOutcome {
 /** 设备变更申请服务。 */
 internal class DeviceChangeRequests(
     private val runtimeProvider: () -> AppRuntime,
-    private val store: DeviceStore,
-    private val credentials: CredentialFile,
+    private val store: DeviceTable,
+    private val credentials: CredentialVault,
     private val trust: DeviceTrust,
     private val clock: Clock = Clock.systemUTC(),
     /**

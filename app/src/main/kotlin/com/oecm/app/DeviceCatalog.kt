@@ -17,12 +17,12 @@ package com.oecm.app
 
 import com.oecm.host.device.CredentialRef
 import com.oecm.host.device.DeviceProfile
-import com.oecm.host.device.DeviceStore
+import com.oecm.host.device.DeviceTable
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 
 internal class DeviceCatalog(
     /** ★ **唯一的真相来源**（t80）：设备表。没有"配置设备"这回事了。 */
-    private val store: DeviceStore,
+    private val store: DeviceTable,
 ) {
 
     /** 当前在册设备 = 设备表里的全部设备。 */
@@ -41,5 +41,5 @@ internal class DeviceCatalog(
     fun find(id: String): DeviceProfile? = profiles().firstOrNull { it.id == id }
 
     /** 动态表里的那一条（列表要回显创建者与时间）；配置设备 ⇒ null。 */
-    fun dynamicOf(id: String): com.oecm.host.device.DynamicDevice? = store.get(id)
+    fun dynamicOf(id: String): com.oecm.host.device.DeviceRecord? = store.get(id)
 }

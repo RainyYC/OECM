@@ -77,18 +77,18 @@ class ConfigPathAnchorTest {
         )
         assertTrue(a.credentialsFile.isAbsolute, "解析结果必须是绝对路径：${a.credentialsFile}")
         assertEquals(
-            cfgDir.toAbsolutePath().normalize().resolve(com.oecm.host.security.CredentialFile.DEFAULT_FILE),
+            cfgDir.toAbsolutePath().normalize().resolve(com.oecm.host.security.FileCredentialVault.DEFAULT_FILE),
             a.credentialsFile,
             "默认值以**配置文件所在目录**为锚",
         )
         assertNotEquals(
-            Path.of(com.oecm.host.security.CredentialFile.DEFAULT_FILE), a.credentialsFile,
+            Path.of(com.oecm.host.security.FileCredentialVault.DEFAULT_FILE), a.credentialsFile,
             "★ 反向对照：不得退回 cwd 相对（那正是本笔要治的形态）",
         )
         // 设备表同理（同一类，一起治）
         assertEquals(a.devicesDir, b.devicesDir, "设备表也必须与启动目录无关")
         assertEquals(
-            cfgDir.toAbsolutePath().normalize().resolve(com.oecm.host.device.DeviceStore.DIR_DEFAULT),
+            cfgDir.toAbsolutePath().normalize().resolve(com.oecm.host.device.FileDeviceTable.DIR_DEFAULT),
             a.devicesDir,
         )
     }

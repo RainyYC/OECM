@@ -13,7 +13,7 @@
 package com.oecm.app
 
 import com.oecm.host.security.CredentialStore
-import com.oecm.host.device.DeviceStore
+import com.oecm.host.device.FileDeviceTable
 import com.oecm.mockdevice.MockScenarios
 import com.oecm.mockdevice.startMockDevice
 import org.junit.jupiter.api.AfterEach
@@ -107,7 +107,7 @@ class DeviceTrustTest {
             val human = tokenOf(runtime.config.web.authFile, "human")
             try {
                 addDevice(port, human, "DYN1", "127.0.0.1")
-                // ⚠️ 端口要指向假设备：设备表里改端口（DeviceStore 没有"改端口"的 API ⇒ 用配置里的
+                // ⚠️ 端口要指向假设备：设备表里改端口（FileDeviceTable 没有"改端口"的 API ⇒ 用配置里的
                 //    设备更合适；这里直接用 127.0.0.1 + 假设备端口重新加一台）。
                 call(port, "DELETE", DeviceAdminRoutes.PATH_DEVICES + "?id=DYN1", human)
                 val added = call(
@@ -214,7 +214,7 @@ class DeviceTrustTest {
                 // ★ 锚没被写：再探仍然 trusted=false
                 val again = call(port, "POST", DeviceAdminRoutes.PATH_TRUST_PROBE, human, """{"id":"MOCK1"}""")
                 assertEquals("false", field(again.body(), "trusted"), "被拒的确认不得改变信任锚：${again.body()}")
-                assertEquals(0, DeviceStore.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint?.length ?: 0,
+                assertEquals(0, FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint?.length ?: 0,
                     "设备表文件里不得有锚")
             } finally {
                 runtime.close()
@@ -259,7 +259,7 @@ class DeviceTrustTest {
                 // 两个指纹都在（排查中间人的第一手材料）
                 assertTrue(mismatch.body().contains(fp1) && mismatch.body().contains(fp2), mismatch.body())
                 // 锚仍是旧的（没被改）
-                assertEquals(fp1, DeviceStore.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint)
+                assertEquals(fp1, FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint)
 
                 // ★ 三个显式动作之后才改得动：撤销 → 重探 → 重确认
                 assertEquals(200, call(port, "DELETE", DeviceAdminRoutes.PATH_TRUST + "?id=MOCK1", human).statusCode())
@@ -268,7 +268,7 @@ class DeviceTrustTest {
                     200,
                     call(port, "POST", DeviceAdminRoutes.PATH_TRUST_CONFIRM, human, """{"id":"MOCK1","fingerprint":"${field(p3.body(), "fingerprint")}"}""").statusCode(),
                 )
-                assertEquals(fp2, DeviceStore.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint)
+                assertEquals(fp2, FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint)
 
                 // 审计：不符那一次**两个指纹都记了**
                 val bad = runtime.audit.snapshot().first { it.action == "device.trust.confirm" && it.result == "failed:host_key_mismatch" }
@@ -317,7 +317,7 @@ class DeviceTrustTest {
             val revoked = call(port, "DELETE", DeviceAdminRoutes.PATH_TRUST + "?id=MOCK1", human)
             assertEquals(200, revoked.statusCode(), revoked.body())
             assertTrue(revoked.body().contains("PENDING_TRUST"), revoked.body())
-            assertTrue(DeviceStore.readOnly(dir.resolve("oecm-devices")).get("MOCK1") != null, "撤销信任不删设备")
+            assertTrue(FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1") != null, "撤销信任不删设备")
             assertEquals(
                 "SHA256:from-console",
                 runtime.audit.snapshot().last { it.action == "device.trust.revoke" }.detail["previous_fingerprint"],

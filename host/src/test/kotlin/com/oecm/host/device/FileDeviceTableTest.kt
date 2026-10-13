@@ -27,11 +27,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-class DeviceStoreTest {
+class FileDeviceTableTest {
 
-    private fun open(dir: Path) = DeviceStore.open(dir.resolve("oecm-devices"))
+    private fun open(dir: Path) = FileDeviceTable.open(dir.resolve("oecm-devices"))
 
-    private fun add(store: DeviceStore, id: String, host: String = "10.1.2.9", fp: String? = null) =
+    private fun add(store: FileDeviceTable, id: String, host: String = "10.1.2.9", fp: String? = null) =
         store.create(id, host, 830, fp, createdBy = "operator")
 
     // ========================================================================
@@ -170,7 +170,7 @@ class DeviceStoreTest {
         val f = dir0.resolve("BAD.properties")
         Files.createFile(f, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
         Files.writeString(f, "id=BAD\nhost=10.0.0.1\npassword=SuperSecret123\n")
-        val e = assertThrows(IllegalArgumentException::class.java) { DeviceStore.open(dir0) }
+        val e = assertThrows(IllegalArgumentException::class.java) { FileDeviceTable.open(dir0) }
         assertFalse(e.message!!.contains("SuperSecret123"), "报错不得回显该值：${e.message}")
     }
 
@@ -182,7 +182,7 @@ class DeviceStoreTest {
         val f = dir0.resolve("ODD.properties")
         Files.createFile(f, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
         Files.writeString(f, "id=ODD\nhost=10.0.0.1\nwhatever=x\n")
-        assertThrows(IllegalArgumentException::class.java) { DeviceStore.open(dir0) }
+        assertThrows(IllegalArgumentException::class.java) { FileDeviceTable.open(dir0) }
     }
 
     @Test
@@ -193,7 +193,7 @@ class DeviceStoreTest {
         val f = dir0.resolve("OPEN.properties")
         Files.createFile(f, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-r--r--")))
         Files.writeString(f, "id=OPEN\nhost=10.0.0.1\n")
-        val e = assertThrows(IllegalStateException::class.java) { DeviceStore.open(dir0) }
+        val e = assertThrows(IllegalStateException::class.java) { FileDeviceTable.open(dir0) }
         assertTrue(
             e.message!!.contains("OPEN.properties") || e.message!!.contains("权限"),
             "要说清是哪个文件/权限问题：${e.message}",
@@ -225,7 +225,8 @@ class DeviceStoreTest {
             .toList()
         assertEquals(
             // ★ t80：厂商/型号已删 ⇒ 表项形状就是这些（键序 == 白名单，见 CredentialFieldLint）
-            listOf("id", "host", "port", "fingerprint", "createdAt", "createdBy", "source"),
+            // ★ t80：厂商/型号删了；`source` 也删了（设备只有一个来源 ⇒ 它不携带信息）
+            listOf("id", "host", "port", "fingerprint", "createdAt", "createdBy"),
             keys,
         )
     }

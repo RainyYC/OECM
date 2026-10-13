@@ -26,8 +26,10 @@ package com.oecm.app
 
 import com.oecm.host.device.CredentialRef
 import com.oecm.host.device.DeviceProfile
-import com.oecm.host.device.DeviceStore
-import com.oecm.host.security.CredentialFile
+import com.oecm.host.device.DeviceTable
+import com.oecm.host.device.FileDeviceTable
+import com.oecm.host.security.CredentialVault
+import com.oecm.host.security.FileCredentialVault
 import com.oecm.session.SessionConfig
 import com.oecm.session.SessionConfigLoader
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
@@ -736,13 +738,13 @@ object AppConfigLoader {
         // ---- 动态设备表 + 文件凭据库（t74 切片①②）----
         val devicesDir = raw(ConfigKeys.DEVICES_DIR)?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { resolveAgainstAnchor(ConfigKeys.DEVICES_DIR, it) }
-            ?: resolveDefault(ConfigKeys.DEVICES_DIR, DeviceStore.DIR_DEFAULT)
+            ?: resolveDefault(ConfigKeys.DEVICES_DIR, FileDeviceTable.DIR_DEFAULT)
         val credentialsFile = raw(ConfigKeys.CREDENTIALS_FILE)?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { resolveAgainstAnchor(ConfigKeys.CREDENTIALS_FILE, it) }
-            ?: resolveDefault(ConfigKeys.CREDENTIALS_FILE, CredentialFile.DEFAULT_FILE)
+            ?: resolveDefault(ConfigKeys.CREDENTIALS_FILE, FileCredentialVault.DEFAULT_FILE)
         // ★ 动态设备：一台一个文件（0600）。它的凭据引用是 `Store(<id>)`（key=deviceId），
         //   信任锚是"已确认的指纹"（**没有 TOFU 这一档**，P9）。
-        val dynamic = DeviceStore.readOnly(devicesDir).list().map { d ->
+        val dynamic = FileDeviceTable.readOnly(devicesDir).list().map { d ->
             DeviceProfile(
                 id = d.id,
                 host = d.host,
@@ -754,7 +756,7 @@ object AppConfigLoader {
         }
         // ★ 凭据库（0600）：加载进 CredentialStore，让 `CredentialRef.Store(id)` 取得到。
         //   ⚠️ 这是**启动期装配**的一部分（与令牌文件的加载同一性质），失败即启动失败。
-        runCatching { CredentialFile.open(credentialsFile) }.getOrElse { throw ConfigException(it.message ?: "凭据库加载失败") }
+        runCatching { FileCredentialVault.open(credentialsFile) }.getOrElse { throw ConfigException(it.message ?: "凭据库加载失败") }
 
         val demo = DemoConfig(
             port = intOf(raw(ConfigKeys.DEMO_PORT) ?: "0", ConfigKeys.DEMO_PORT),

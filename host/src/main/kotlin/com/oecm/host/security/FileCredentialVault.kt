@@ -14,13 +14,13 @@
  * 【三条纪律（都有用例）】
  *
  *  1. **口令只进这一个文件**：`oecm.properties` 里出现凭据键 ⇒ 既有 lint 拒绝（AppConfig）；
- *     设备表文件过同一条正则（`DeviceStore`）；HTTP 层只有一处入口（凭据路由）。
+ *     设备表文件过同一条正则（`FileDeviceTable`）；HTTP 层只有一处入口（凭据路由）。
  *  2. **文件权限 0600，父目录 0700**：不是 0600 ⇒ **拒绝加载**（"我以为是私有的"是这类文件
  *     最危险的错觉）。⚠️ 0600 防的是**同机其它用户**，防不住 root / 镜像快照 ⇒
  *     运维文档里写明把这份文件排除出备份（t74 的 P4）。
  *  3. **原子重写**：先在内存里拼出完整内容 → 写同目录临时文件（0600）→ `ATOMIC_MOVE` 就位。
  *     ⚠️ 替换路径**要**覆盖语义 ⇒ 这里用 ATOMIC_MOVE（= POSIX rename）恰恰是对的
- *     （与 `DeviceStore.create` 的"独占创建"相反，见那里的注释）。
+ *     （与 `FileDeviceTable.create` 的"独占创建"相反，见那里的注释）。
  *
  * ============================================================================
  * 【写入之后立刻进内存 `CredentialStore`】
@@ -49,11 +49,18 @@ import java.nio.file.attribute.PosixFilePermissions
  */
 private data class Entry(val id: String, val username: String, val secret: Secret)
 
-/** 文件凭据库。线程安全（写入串行化）。 */
-class CredentialFile private constructor(
+/**
+ * **凭据库的文件实现**（今天的唯一实现；t80 把契约抽到 [CredentialVault]）。
+ *
+ * ★ 存储机制的知识只在这个类里：0600 文件、父目录 0700、临时文件 + ATOMIC_MOVE、
+ *   逐字段转义校验、加载时把口令登记进脱敏器。
+ * ⚠️ 换数据库时换掉的就是这一个类（契约不变、调用方不变）—— 但"谁能看到凭据"那条
+ *    要**重新回答一遍**（见 [CredentialVault] 的文件头与设计文 §18）。
+ */
+class FileCredentialVault private constructor(
     private val path: Path,
     private val log: Log = Logs.logger("credential.file"),
-) {
+) : CredentialVault {
 
     companion object {
         /** 默认文件名（**相对工作目录**，与 `api-auth.tsv`、`plugins/` 同一约定）。 */
@@ -68,8 +75,8 @@ class CredentialFile private constructor(
          * @throws IllegalStateException 权限不是 0600 / 解析失败（**响亮失败**：静默丢一条
          *         等于"某台设备悄悄没了凭据"，而那种失败看起来与"从没配过"一模一样）。
          */
-        fun open(path: Path, log: Log = Logs.logger("credential.file")): CredentialFile {
-            val file = CredentialFile(path, log)
+        fun open(path: Path, log: Log = Logs.logger("credential.file")): FileCredentialVault {
+            val file = FileCredentialVault(path, log)
             file.loadIntoStore()
             return file
         }
@@ -78,9 +85,9 @@ class CredentialFile private constructor(
     private val lock = Any()
 
     /** 当前在库的设备 id（**不含任何口令**，供"这台有没有凭据"这类判断）。 */
-    fun ids(): List<String> = synchronized(lock) { memory.keys.sorted() }
+    override fun ids(): List<String> = synchronized(lock) { memory.keys.sorted() }
 
-    fun has(id: String): Boolean = synchronized(lock) { memory.containsKey(id) }
+    override fun has(id: String): Boolean = synchronized(lock) { memory.containsKey(id) }
 
     /** 文件路径（报错/运维指路用；**不含口令**）。 */
     fun filePath(): Path = path
@@ -90,7 +97,7 @@ class CredentialFile private constructor(
      *
      * @throws IllegalArgumentException 字段含分隔符/换行，或 id/username 为空
      */
-    fun put(id: String, username: String, secret: Secret) {
+    override fun put(id: String, username: String, secret: Secret) {
         require(id.isNotBlank()) { "凭据的 key（设备 id）不得为空" }
         require(username.isNotBlank()) { "凭据的用户名不得为空" }
         requireClean(id, "id")
@@ -105,7 +112,7 @@ class CredentialFile private constructor(
     }
 
     /** 删一条（**删设备时连带调用**）。@return 是否本来就有 */
-    fun remove(id: String): Boolean = synchronized(lock) {
+    override fun remove(id: String): Boolean = synchronized(lock) {
         val existed = memory.remove(id) != null
         if (existed) {
             rewrite()
