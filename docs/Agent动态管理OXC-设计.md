@@ -348,3 +348,226 @@ Lead 的理解（**待用户确认**）：
 - ⚠️ 反向对照：对**完全没有** `device.read` 能力的调用方，这个设备**不出现**在它的列表里，
   触发时也**不**因"它存在"而得到不同的码（对该调用方，表里表外的差别被能力层抹平，
   与 t64/t65 的既有纪律一致）。
+
+---
+
+## §5 ④ 主体与能力
+
+### 5.1 新增 4 个能力（沿用 t64 的 `ApiCapability` + `ceilingOf`）
+
+| wire 名 | 覆盖什么 | `ceiling(human)` | `ceiling(agent)` |
+|---|---|---|---|
+| `device.read` | 列设备、看单台、看状态（纯读） | ✓ | ✓ |
+| `device.manage` | 加设备 / 删设备 / 探指纹 / 确认指纹 / 撤销信任 | ✓ | ✗ |
+| **`device.credential.write`** | 写 / 覆盖凭据（**含给已有设备换口令**） | ✓ | ✗ |
+| `device.request` | **Agent 发起**一次设备变更的申请（不落任何变更） | ✓（人也可用来做双重确认） | ✓ |
+
+⇒ `ceilingOf(AGENT)` 变成 `{inspection.read, inspection.request, device.read, device.request}`：
+**"Agent 改设备表每次要单次审批"不是流程约定，是能力上不可达**（它没有 `device.manage` /
+`device.credential.write`，而令牌文件只能与上限**求交**）。
+
+### 5.2 ★★ 为什么必须把"写凭据"从"改设备表"里拆出来
+
+不是"权限粒度好看"，而是**风险不对称**，且**最坏后果发生在设备侧**：
+
+| 动作 | 最坏后果 | 谁受害 |
+|---|---|---|
+| 加一台设备（`device.manage`） | 我们的表里多一条没人用的记录；审计里多一条 | **我们的表** |
+| 删一台设备（`device.manage`） | 少一台可扫的设备；可在别处重建 | **我们的表** |
+| ★ **覆盖一台已有设备的凭据**（`device.credential.write`） | 之后**所有**对该设备的连接都走**别人的账号/口令** ⇒ 要么（a）把设备让给攻击者（他此后看到/改的一切都是他想要的），要么（b）让设备不可达（DoS）。**我们的表一个字节都没变，防线看起来完好** | **设备侧**（以及设备承载的业务） |
+
+⇒ 三条推论：
+1. **拆能力**：可以让某些运维角色"能加设备、不能换凭据"，也让审计/审批能按能力分档（后者见 5.3 的挑战）。
+2. **覆盖必须是"有意识"的**：审批"覆盖已有凭据"的申请时，**必须回传挑战**（`confirm=<deviceId>`）——
+   光点"批准"不算（同 t65 的 digest 防盲签，但更强：它强迫批准人**把设备 id 打出来**）。
+3. **凭据写入是敏感写入**：即便它是"我们自己的文件"，也**单独审计**（§7），且 UI 显式提示
+   "此操作会替换该设备当前凭据，之后所有连接都用新账号"。
+
+### 5.3 审批：**复用 t65 的 store，泛化成"带 kind 的申请"**
+
+| 项 | 决定 | 理由 |
+|---|---|---|
+| 复用还是新开 | ★ **复用同一个 `ApprovalStore`，泛化出 `kind`**（`inspection` 保留给 t65；新增 `device.add` / `device.delete` / `device.trust.confirm` / `device.credential.write`） | 新开一类要把"四条并发竞争 + 两个过期 + 单次 claim + 失败不归还"**复制一遍** ⇒ 必然分叉（t65 里把设备预检抽成一份、JSON 发射器复用，都是同一条理由） |
+| 批准人身份 | ★ **同一个 `ApproverIdentity` 类型**，**不许**新开"设备批准人" | 类型级保证（"Agent 不可能构造出批准人"）是**一个**证明；新开一个类型就等于把那个证明再做一遍，而"两套等价实现"里总有一套会先腐化 |
+| 待批列表 | 同一个待批列表（人只在一个地方批准），条目带 `kind` | 审批是**一个人的工作台**，分成两个列表会让人漏看 |
+| 窗口 | 巡检：待批 5 分钟 / 票 60 秒（**不变**）；设备变更：待批 **30 分钟** / 票 **10 分钟** | 加设备的审批常常要**去机房/控制台核对指纹**，5 分钟不够；而票仍要短（"现在做"） |
+| 执行者 | **申请人自己** `POST /api/device-requests/execute`（票期内），同 t65（批准≠执行） | 让"批准"这一下不直接落变更；两份审计（谁批的 / 谁执行的） |
+| 覆盖凭据的挑战 | `approve` 必须带 `confirm=<deviceId>`；不符 ⇒ `409 challenge_mismatch` | 见 5.2 |
+| 单次与不归还 | ★ 同 t65：claim（CAS）在**执行之前**；**执行失败不归还** | 一致优先；⚠️ 诚实注记：设备变更的"本地失败"其实**分得清**（文件系统原子写：要么落地要么没落地），故 t65 那条理由（"分不清设备有没有被碰到"）**在这里不成立** —— 但仍选"不归还"，因为**替代方案（失败后可复用票）会开一个"长期通行证"的口子**，而它的收益只是"少点一次批准"。★ 缓解：把**本地可判定的前置条件**放在 `claim` **之前**（同 t65 的 precheck-before-claim）⇒ 幂等冲突（设备已存在、id 非法、配置设备不可删）**不会烧票** |
+
+### 5.4 路由 → 能力对照（实现时的唯一事实来源）
+
+| 路由 | 能力 | 说明 |
+|---|---|---|
+| `GET /api/devices` | `device.read` | 列表 + 状态 |
+| `POST /api/devices` | `device.manage` | 加设备 |
+| `DELETE /api/devices` | `device.manage` | 删设备 |
+| `POST /api/devices/trust/probe` | `device.manage` | 探指纹（**一次握手**） |
+| `POST /api/devices/trust/confirm` | `device.manage` | 确认指纹 |
+| `DELETE /api/devices/trust` | `device.manage` | 撤销信任 |
+| `POST /api/devices/credentials` | **`device.credential.write`** | 写/覆盖凭据 |
+| `POST /api/device-requests` | `device.request` | Agent 发起申请 |
+| `GET /api/device-requests` | `approval.decide` | 列待批（**Agent 看不到**，同 t65） |
+| `GET /api/device-requests?id=` | **本人或 `approval.decide`** | 轮询自己那条（Agent 不瞎） |
+| `POST /api/device-requests/approve` \| `reject` | `approval.decide` | 批准/拒绝（**只有人能**） |
+| `POST /api/device-requests/execute` | `device.request` + **必须是申请人** | 领票执行 |
+
+### 5.5 不许绕过的类型级保证（逐条说清"怎么绕不过"）
+
+1. `ApprovalStore.decide(id, by: ApproverIdentity, ...)` 全项目**唯一**决定入口（t65 已钉：构造函数 private +
+   全仓扫描断言 `ApproverIdentity(` 只在定义文件里）。
+2. 本笔新增的**申请**路径（`POST /api/device-requests`）与**执行**路径（`/execute`）**都不接受** `ApproverIdentity`，
+   它们只接受 `AuthenticatedCaller` ⇒ **申请者与执行者都无法自批**。
+3. Agent 侧不可能拿到该身份：`ceiling(agent)` 不含 `approval.decide`，且 `of()` **再核一遍来源**
+   （t65 的第二层：防手搓 `AuthenticatedCaller`）⇒ 新增能力**不动**这条。
+4. ★ **新增能力的 `ceiling` 表本身就是断言**：一条"agent 令牌在任何路由上都不会得到 200/202 的写结果"
+   的用例（对上面 4 条 `device.manage`/`device.credential.write` 路由逐条探测 ⇒ 403 `missing_capability`）。
+
+---
+
+## §6 ⑤ 路由契约（逐字规格）
+
+### 6.1 ⚠️ 先说形状：`{id}` 做不到（t65 已踩过一次）
+
+`WebServer.register(method, path, handler)` 是**精确匹配、没有任何通配**
+（`host/src/main/kotlin/com/oecm/host/web/WebServer.kt`；t65 的 §11.1 记了同一件事）。
+⇒ **id 走 body（写类）与查询串（读/删类）**，**语义与状态码逐条不受影响**。
+★ 形状集中在**一张路径常量表**里，将来 `WebServer` 支持通配时按同一张表替换。
+
+### 6.2 端点总表
+
+| 方法 | 路径 | 能力 | 成功 | 语义 |
+|---|---|---|---|---|
+| GET | `/api/devices` | `device.read` | **200** `{devices:[…],count}` | 列表（含 `source`/`trust`/`credential`/型号等**只读事实**） |
+| POST | `/api/devices` | `device.manage` | **200** `{id,state:"PENDING_TRUST",…}` | 加设备（**同步落文件** ⇒ 200，不是 202） |
+| DELETE | `/api/devices?id=<id>` | `device.manage` | **200** `{id,deleted:true,credentialRemaining:false}` | 删设备（连带凭据） |
+| POST | `/api/devices/trust/probe` | `device.manage` | **200** `{id,algorithm,fingerprint,short,seenAt}` | 只握手取指纹（**不改纳管状态**） |
+| POST | `/api/devices/trust/confirm` | `device.manage` | **200** `{id,trust:"CONFIRMED",fingerprint,confirmedAt}` | 写信任锚（必须回传看到的指纹） |
+| DELETE | `/api/devices/trust?id=<id>` | `device.manage` | **200** `{id,trust:"PENDING_TRUST"}` | 撤销信任（不删设备/凭据） |
+| POST | `/api/devices/credentials` | **`device.credential.write`** | **200** `{id,key,username_len,password_len,stored:true}` | 写/覆盖凭据（**不回显**） |
+| POST | `/api/device-requests` | `device.request` | **202** `{requestId,kind,state:"PENDING",expiresAt,digest}` | Agent 发起设备变更申请 |
+| GET | `/api/device-requests` | `approval.decide` | **200** `{requests:[…],count}` | 列待批（Agent ⇒ 403） |
+| GET | `/api/device-requests?id=<id>` | 本人或 `approval.decide` | **200** `{…}` | 轮询自己那条 |
+| POST | `/api/device-requests/approve` \| `/reject` | `approval.decide` | **200** `{requestId,state:"APPROVED"\|"REJECTED"}` | 批准/拒绝 |
+| POST | `/api/device-requests/execute` | `device.request` + 申请人本人 | **202** `{requestId,state:"RUNNING"}` | 领票执行 |
+
+### 6.3 请求体（**只收扁平 `{字符串:字符串}`**，≤4KB；不在查询串里放口令）
+
+```jsonc
+// POST /api/devices
+{ "id":"PORT9", "host":"10.1.2.9", "port":"830", "vendor":"acme", "model":"OXC-1" }
+
+// DELETE /api/devices?id=PORT9              （id 走查询串：DELETE 带 body 的实现/代理差异太大）
+// POST /api/devices/trust/probe
+{ "id":"PORT9" }
+// POST /api/devices/trust/confirm
+{ "id":"PORT9", "fingerprint":"SHA256:AbCd…" }        // ★ 必须是界面展示过的那一个
+// DELETE /api/devices/trust?id=PORT9
+// POST /api/devices/credentials
+{ "id":"PORT9", "username":"ops-ro", "password":"…" }  // ★ 只在这一条路由上被接受
+// POST /api/device-requests
+{ "kind":"device.add", "id":"PORT9", "host":"10.1.2.9", "port":"830", "vendor":"acme", "model":"OXC-1",
+  "reason":"新增接入" }
+{ "kind":"device.credential.write", "id":"PORT9", "username":"ops-ro", "password":"…" }
+// POST /api/device-requests/approve
+{ "id":"req-…", "digest":"sha256:…" }                  // 覆盖凭据时另需 "confirm":"PORT9"
+// POST /api/device-requests/execute
+{ "id":"req-…" }
+```
+
+★ 三条处置规则（都可检查）：
+1. **口令只在** `POST /api/devices/credentials` 与 `POST /api/device-requests`（`kind=device.credential.write`）
+   两个位置被接受；**其它任何**路由的 body 里出现口令形状的**键名** ⇒ `400 bad_request`（§3.4）。
+2. 口令**不许**出现在查询串（会被日志/历史/Referer 带走）⇒ 带口令的请求一律 **POST body**。
+3. 申请体里带口令 ⇒ ★ 它的原文**同样进凭据库/内存**，但**审计只记长度**；
+   ⚠️ 且**审批人看不到口令**（待批列表里只有 `id/kind/host/username_len/password_len`）——
+   人批准的是"**让 Agent 给 PORT9 换凭据**"，不是"批准这个具体口令"（他看不到，也就不可能核对它）
+   ⇒ 这条**必须写进审计与 UI**，否则"批准"会给人一个错误的安心感。
+
+### 6.4 响应体（`WebResponse` + `quote`；不引 JSON 库；错误信封沿用 `{"error":…,"message":…}`）
+
+```jsonc
+// 200 GET /api/devices
+{"devices":[
+  {"id":"PORT9","source":"dynamic","host":"10.1.2.9","port":"830","vendor":"acme","model":"OXC-1",
+   "trust":"CONFIRMED","fingerprint":"SHA256:AbCd…","credential":"PRESENT","createdBy":"operator",
+   "createdAt":"2026-10-13T10:00:00Z"},
+  {"id":"MOCK1","source":"config","host":"127.0.0.1","port":830,"vendor":"Huawei","model":"TKP1OM256",
+   "trust":"CONFIRMED","fingerprint":"","credential":"PRESENT","createdBy":"config","createdAt":""}
+ ],"count":"2"}
+// 200 POST /api/devices/trust/probe
+{"id":"PORT9","algorithm":"SHA256","fingerprint":"SHA256:AbCd…","short":"Ab:CD:…","seenAt":"2026-10-13T10:01:00Z"}
+// 200 POST /api/devices/credentials —— ★ 只有长度，没有任何回显
+{"id":"PORT9","key":"PORT9","username_len":"7","password_len":"12","stored":"true"}
+// 409 指纹不符（口径照抄 NetconfHostKeyException 的三条处置）
+{"error":"host_key_mismatch","message":"对端指纹与已确认的锚不符：…（三条处置：①优先按已知的专线/跳板排除中间人 ②在设备控制台核对指纹 ③若确属正当变更：撤销信任→重新探指纹→重新确认。⚠️ 指纹不符时**不要**把它写进信任库）",
+ "seen":"SHA256:AbCd…","anchored":"SHA256:9999…"}
+```
+
+### 6.5 状态码逐个定死
+
+| 码 | `error` | 何时 | 备注 |
+|---|---|---|---|
+| **400** | `bad_request` | body 非扁平 JSON / 缺字段 / 字段超长 / id 形状非法 / **口令形状字段出现在非凭据路由** | 错误信息**不回显**口令（既有 `AppConfig` lint 同纪律） |
+| **401** | `unauthorized` | 令牌缺失/错误 | 由 `HttpApiServer` 在**路由之前**处理（本设计不介入） |
+| **403** | `missing_capability` | 令牌有效但能力不足（**Agent 打写类路由**） | body 带 `required`/`source`（不回显令牌）—— 这是"Agent 每次要审批"的**对外可见代价** |
+| **404** | `no_device` | 设备不在表里（**与"不存在"不分**） | 与 t64/t65 的 `unknown_device`/`no_request` 同纪律 |
+| **404** | `no_request` | 申请 id 不存在 / 不属于你 | 不区分二者 |
+| **405** | `method_not_allowed` | 路径在、方法不符 | 由 `HttpApiServer` 统一 |
+| **409** | `device_exists` | 加设备时 id 已占用（含并发） | body 带 `createdBy`/`createdAt`（信息不丢） |
+| **409** | `device_from_config` | 试图删/改**配置里**的设备 | "删了重启又回来"比拒绝更糟 |
+| **409** | `trust_not_confirmed` | 设备还在 `PENDING_TRUST`（§4.5） | 不是 404（持有人看得到它） |
+| **409** | `host_key_mismatch` | probe 到的指纹与已确认的锚**不符** | **不提供 override**；要改锚走撤销→重探→重确认 |
+| **409** | `fingerprint_mismatch` | confirm 回传的指纹 ≠ 刚探到的那个 | 防盲签（同 t65 的 digest 规则） |
+| **409** | `credential_exists` / `credential_missing` | 覆盖已有凭据却没走挑战；或设备没有凭据就 probe | 后者指路"先 POST /credentials" |
+| **409** | `challenge_mismatch` | 覆盖凭据的批准没回传/回错了 `confirm` | 见 5.2 |
+| **409** | `inspection_running` | 该设备正在被扫描（probe 与执行共用每设备在飞闸） | **409 优先于 429** |
+| **409** | `already_decided` / `expired` / `ticket_expired` / `already_consumed` / `not_approved` | 审批家族（**与 t65 逐字相同**） | 复用同一套 store ⇒ 码不变 |
+| **429** | `too_frequent` | probe 距上次不足 `oecm.device.probeMinIntervalMs`（默认 0） | 带 `Retry-After`；**409 优先** |
+| **500** | `internal_error` | handler 抛异常 | 无堆栈（`HttpApiServer` 统一） |
+
+★ 202 vs 200 的口径**照旧**：**触发类**（开始一件异步的事：Agent 的 `/execute`）202；
+**状态变更类**（加/删设备、确认指纹、写凭据）是**同步完成**的 ⇒ 200。
+（审批链的 `POST /api/device-requests` 是"登记一件待批的事"⇒ 202，与 t65 一致。）
+
+---
+
+## §7 ⑥ 审计（§9.1）
+
+### 7.1 事件表（每条都写：动作 / 主体 / 结果 / 关键 detail）
+
+| 事件 | `action` | 主体 | `result` | 关键 `detail` |
+|---|---|---|---|---|
+| 加设备 | `device.add` | 操作者（人）或**执行申请的 Agent** | `ok` / `failed:<code>` | `device`、`host`、`port`、`vendor`、`model`、`source=dynamic`、`via`、`request_id`（若来自申请） |
+| 删设备 | `device.delete` | 同上 | `ok` / `failed:<code>` | `device`、`credential_deleted`(true/false)、`credential_remaining`、`request_id` |
+| 探指纹 | `device.trust.probe` | 谁探的 | `ok` / `failed:<code>` | `device`、`algorithm`、`fingerprint`（**公钥hash，可记**）、`short`、`seenAt` |
+| 确认指纹 | `device.trust.confirm` | 谁确认的（**必须是人的动作**） | `ok` / `failed:host_key_mismatch` / `failed:fingerprint_mismatch` | `device`、`fingerprint`、`anchored`（不符时**两个都记**）、`request_id` |
+| 撤销信任 | `device.trust.revoke` | 操作者 | `ok` | `device`、`previous_fingerprint` |
+| **写/覆盖凭据** | `device.credential.write` | 操作者或执行申请的 Agent | `ok` / `failed:<code>` | `device`、`key`、`username_len`、**`password_len`**、`overwrite`(true/false)、`request_id` |
+| 删凭据（随删设备） | `device.credential.delete` | 同上 | `ok` / `failed:<code>` | `device`、`key` |
+| Agent 申请 | `device.request` | 申请人（Agent 或人） | `pending` / `refused:<code>` | `request_id`、`kind`、`device`、`host`、`username_len`、`password_len`、`reason_len` |
+| 批准/拒绝 | `device.approve` | **批准人** | `approved` / `rejected` / `failed:<code>` | `request_id`、`kind`、`device`、`requested_by`、`requested_source`、`challenge_ok` |
+| 执行 | `device.execute` | **申请人** | `accepted` / `failed:<code>` | `request_id`、`kind`、`device`、`approval_ref` |
+
+### 7.2 五条纪律（逐条对应本仓已立的规矩）
+
+1. **失败也留痕**（t53）：`failed:<code>` 覆盖 400/403/404/409/429 的每一种。
+2. ★★ **自由文本只记长度**（t65）：
+   - `password_len`、`username_len`（凭据）／`reason_len`（申请理由）／`note_len`（拒绝备注）；
+   - **没有任何一处**记 `password`、`username`、`password` 的 base64/URL 编码形态；
+   - 一条断言：**提交过的口令**在整份审计里**不出现**（含编码形态）。
+3. **凭据不进 detail**（§9.2）：连"口令的散列"都不记（散列对短口令可爆破，且会变成"口令的指纹"
+   —— 一旦泄漏就能离线验证猜想）。
+4. ★ **指纹可以记**（它是**公钥**的散列，不是秘密；记下来正是为了事后核对"当时信任的是哪把钥匙"）。
+   指纹**不符**时**两个都记**（seen + anchored）—— 这是排查中间人的第一手材料。
+5. **删设备不删历史**：审计里 `device` 是**字符串**，不是外键 ⇒ 删表项动不到它；
+   ★ 并且**不提供**任何"按设备删除审计"的 API（append-only）。一条用例：
+   加设备 → 删设备 → **`device.add` 仍在**（且 `device.delete` 也在）。
+
+### 7.3 能互相关联（这是审批链的全部价值，与 t65 同构）
+
+- 一次"Agent 申请 → 人批准 → Agent 执行加设备"至少 4 条：`device.request` / `device.approve` /
+  `device.execute` / `device.add`，**共用 `request_id`**；
+- 全部带 `via="http"`、`tool="oecm-http-api"`、`api="1"`（R17 的"工具/版本"）；
+- 执行条带 `approval_ref=<request_id>` ⇒ 从任一 id 出发都能串出
+  "**谁要的 → 谁批的 → 谁执行的 → 结果**"。
