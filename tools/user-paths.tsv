@@ -1,0 +1,35 @@
+# 用户路径清单（每条 = 一个用户能做的、有意义的动作序列）
+#
+# ★ 为什么有这张表：本会话出现过「全仓 1293 用例全绿，而用户那条路是坏的」
+#   （t86：InspectionRunner 的「在册」闸读已删空的 config.devices ⇒ 任何设备都巡检不了）。
+#   根因不是"没人写测试"，而是**没有一条测试走过"用户那条路"**。
+#   ⇒ 每条用户路径都必须有一条**走真实装配**的网钉住它；这张表就是那张账。
+#
+# 格式（TAB 分隔，5 列）：
+#   ① id
+#   ② 谁会做（人 / Agent / 运维）
+#   ③ 用户视角的步骤（不是函数调用）
+#   ④ 钉住它的网：<测试文件相对路径>::<测试方法名>   （方法名照抄，含反引号内的中文）
+#   ⑤ 走真实装配：yes / no
+#      「真实装配」= 起服务或走 AppRuntime 装配；数据从**它该来的地方**进来
+#      （例如设备加进**设备表**，不是种在 config.devices）；必要时序也要对
+#      （t86：**服务器先起 → 再加设备 → 触发**；装配前种进表 ⇒ 旧代码也能过 ⇒ 网抓不到 bug）
+#      ⚠️ 标 no 的 = **已知缺口**（不是"半条网"，是真的没人钉）
+#
+# 校验：tools/user-paths-check.py（由 tools/verify.sh 在收尾时调用）
+#   · 每条引用的网必须**真的存在** ⇒ 对不上就红（"路径没人钉" 或 "钉它的网没了"）
+#   · 行格式错、表被别人掏空（少于 MIN_PATHS 条）也红
+P01	人	面板「加设备」→ 列表里出现它	app/src/test/kotlin/com/oecm/app/DeviceAdminTest.kt::add device and duplicate	yes
+P02	人	加完设备点「扫描」→ 真的跑出报告（不是"档案里没有"）	app/src/test/kotlin/com/oecm/app/InspectionEndToEndTest.kt::device from the device table can actually be inspected	yes
+P03	人	点「扫描」→ 进度条随 4 步取数前进 → 收敛	app/src/test/kotlin/com/oecm/app/InspectionProgressTest.kt::progress really advances with the four steps	yes
+P04	人	没在跑时打开进度 → 明确「没有在跑」，不是 0% 假条	app/src/test/kotlin/com/oecm/app/InspectionProgressTest.kt::no_running_inspection_is_explicit	yes
+P05	人	直接触发一次巡检（人的令牌）	app/src/test/kotlin/com/oecm/app/InspectionTriggerTest.kt::missingOrWrongTokenIs401	yes
+P06	Agent	拿自己的令牌直接触发 → 被拒（403，只能申请）	app/src/test/kotlin/com/oecm/app/InspectionTriggerTest.kt::agentTokenIs403	yes
+P07	人	看报告（只读面）	app/src/test/kotlin/com/oecm/app/WebApiTest.kt::publishedReportIsServedAsJson	yes
+P08	Agent+人	Agent 发起审批申请 → 人批准（摘要绑定）→ 执行	app/src/test/kotlin/com/oecm/app/InspectionApprovalTest.kt::digest of another request cannot approve mine	yes
+P09	Agent+人	改凭据要挑战/审批（Agent 只能申请）	app/src/test/kotlin/com/oecm/app/DeviceChangeRequestTest.kt::credential overwrite requires challenge	yes
+P10	人	删设备（连带删凭据、保留历史）	app/src/test/kotlin/com/oecm/app/DeviceAdminTest.kt::delete removes credential but not history	yes
+P11	人	信任核对：探指纹（不交凭据）→ 确认写入信任	app/src/test/kotlin/com/oecm/app/DeviceTrustTest.kt::full trust flow	yes
+P12	运维	CLI：`check run <设备>` 跑出 12 项结论	app/src/test/kotlin/com/oecm/app/CheckRunTest.kt::★ check run 端到端：12 项每项都有交代，真实插件参与	yes
+P13	运维	独立 mock 设备（真实字段）端到端验收	app/src/test/kotlin/com/oecm/app/StandaloneMockAcceptanceTest.kt::standalone device produces a real report	yes
+P14	人	面板（浏览器）里点完一遍：加设备 / 扫描 / 看进度 / 看报告	-	no
