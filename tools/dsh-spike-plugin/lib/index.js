@@ -479,7 +479,8 @@ export async function callUpstream(config, spec, deps = {}) {
 export const inject = ["webServer"];
 
 /** OECM 侧的上游路径（**逐条对照**权威表：`InspectionApprovalRoutes.ROUTES` + 触发路由）。 */
-const UPSTREAM = {
+/** 本地路由 → 上游路径的对照表（t89 的契约网要 import 它来比对后端声明）。 */
+export const UPSTREAM = {
   REPORT: UPSTREAM_PATH,
   TRIGGERS: "/api/inspection/triggers",
   REQUESTS: "/api/inspection/requests",
