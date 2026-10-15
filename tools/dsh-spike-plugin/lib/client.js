@@ -1652,7 +1652,7 @@ window.__ModuleLoader__.load({
 		        jsx("div", { key: "5", children: "· 历史审计保留（不随删除消失）" }),
 		      ] }),
 		      props.note
-		        ? jsx("div", { key: "n", "data-oecm-spike": "delete-note", style: { fontSize: "12px", marginTop: "8px", color: "var(--dsw-alias-label-secondary)" }, children: props.note })
+		        ? jsx("div", { key: "n", "data-oecm-spike": "delete-note", style: { fontSize: "12px", marginTop: "8px", color: "var(--dsw-alias-label-secondary)" }, children: textOf(props.note.text) })
 		        : null,
 		      jsxs("span", { key: "a", style: { display: "inline-flex", gap: "8px", marginTop: "10px" }, children: [
 		        jsx(Button, { key: "c", "data-oecm-spike": "delete-cancel", variant: "outline", size: "sm", onClick: props.onCancel, children: "取消" }),

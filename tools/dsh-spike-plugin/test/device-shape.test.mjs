@@ -49,6 +49,13 @@ test("★ `source` 也一并去掉：没有 device-source 那一格、事实块�
   }
 });
 
+test("★ 删除确认必须把状态对象的 text 渲染成文本，不能把对象直接交给 React", () => {
+  assert.equal(source.includes("children: props.note })"), false, "删除确认仍把 {tone,text} 对象直接作为 React child");
+  assert.equal(source.includes("children: textOf(props.note.text) })"), true, "删除确认应只渲染 note.text");
+  // 两条删除路径都仍然把 describeCall 的结构传给共享确认组件；组件边界负责归一化。
+  assert.equal((source.match(/setDeleteNote\(d\)/g) ?? []).length, 2, "设备详情与设备列表两条删除路径都应保留错误结果");
+});
+
 test("★ 已知字段表跟着后端走：没有 vendor/model/source，且有 createdBy/createdAt", () => {
   const m = source.match(/const DEVICE_KNOWN_FIELDS = \[([^\]]*)\]/);
   assert.ok(m !== null, "找不到 DEVICE_KNOWN_FIELDS");
