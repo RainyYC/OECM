@@ -1,10 +1,12 @@
 /*
  * OECM — plugin-checkitem (test)
- * 检查项 11（TKP1OMC 光口使用，数据源 = links）的夹具与配置构造
+ * 检查项 11（TKP1OMC 光口使用，数据源 = **topologies 布纤登记**）的夹具与配置构造
  *
- * ⚠️ 数据源不是 components 而是 links（独立数据根）。夹具因此提供：
- *   - 一批 PORT-* 组件（候选集的来源，§14.2：284 条）；
- *   - 若干 CrossLink（用既有 [Fx] 的构造器，保证与检查项 3/4 用的是同一套 §13.3 事实表）。
+ * ⚠️⚠️ 数据源是 `topologies`，**不是** `links`、也不是 `components`（用户裁决：本项只按
+ *    自己声明的数据源判，不比对别的集合）。夹具因此提供：
+ *   - 一批 PORT-* 组件：**只用来构造候选集**（§14.2：284 条），不参与判定；
+ *   - 若干 CrossLink：**不参与本项判定**——留着是为了让"单源"那条用例能证明
+ *     "喂进交叉也不会改变任何结论"（见 `PortUsageCheckTest`）。
  */
 package com.oecm.checkitem
 
@@ -40,7 +42,8 @@ internal object UsageFx {
 
     /**
      * @param fiber 布纤登记（topologies 的 oxc-port）——**本项的判据依据**
-     * @param links 交叉（links）——本项**不再**用它判"使用"，只作为一个观测维度
+     * @param links 交叉（links）——**不参与本项判定**；参数留着只为了让"单源"那条用例
+     *              能喂进交叉并断言"整份结果逐字不变"
      */
     fun snapshot(
         components: List<Component>,
@@ -65,8 +68,9 @@ internal object UsageFx {
  *    后者的判据是 links（在不在交叉里），而"已使用/已布纤"的正确语义是 topologies 成员
  *    （维护侧裁决）——以 links 判会让极性选择的爆炸半径失真 126 倍。
  *
- * ⚠️ `whenUnused` 缺省 = **不写这个键**（= 缺省口径：仅报告观测值）。
- *    写 `"fail"` 才是显式的严格模式；`"skip"` 是**已删除**的旧取值（有专门用例断言它被拒绝）。
+ * ⚠️ `whenUnused` 缺省 = **不写这个键** ⇒ 缺省口径是 **`skip`**（不在登记里 ⇒ `SKIPPED_UNUSED`）。
+ *    三个取值 `skip` / `observe` / `fail` **都还在且都被接受**（删键会让既有配置在启动期被拒）：
+ *    写 `"observe"` = 旧缺省（空口也报观测值）；写 `"fail"` = 严格模式（空口 ⇒ FAIL）。
  */
 internal object CfgUsage {
 

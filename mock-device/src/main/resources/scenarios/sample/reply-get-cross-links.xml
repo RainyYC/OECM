@@ -5,12 +5,15 @@
   ⚠️ 判定只允许看 cross 的 state 叶（§13.3 第 2 条）：本例的 link 都是 LINK_UP，
      而 PORT-1-1-255/256 的光功率是 -60.0（无光）——两者相互独立，不得互相推导。
 
-  ★ 第 2 条 link 是**故意造的"矛盾形态"**：`PORT-1-1-SR1` **不在 topologies 里**
-    （没有布纤登记），却在交叉表里。它的运维含义是"OXC 正往一个没插纤的口上切光"。
-    检查项 11 的范围口径是「只检查**已在用的口**（在 topologies **或** links 中）」——
-    这条口因为**有交叉**而属于"已在用"，故它**必须仍然出现在报告里**
-    （`UNPATCHED_BUT_CROSSED`，见 mock-device 的 DisplayTextContractTest 与
-    plugin-checkitem 的 PortUsageCheckTest）。删掉它，等于把"没登记就跳过"这条错法放回报告里。
+  ★ 第 2 条 link 是**故意留着的对照**：`PORT-1-1-SR1` **不在 topologies 里**
+    （没有布纤登记），却在交叉表里。
+    ⚠️ 口径已由用户改过（见 DOC-EXCHANGE R26）：检查项 11 **只按自己的数据源判**
+    （`topologies`），`links` **不参与它的判定** ⇒ 这条口在 #11 里是"未使用"
+    （`NOT_IN_REGISTRY` ⇒ 缺省 `SKIPPED_UNUSED`）。
+    旧口径下它报 `UNPATCHED_BUT_CROSSED` 且在范围内；那个"矛盾形态"已被整体删除，
+    理由是用户不再关心"配置态与物理态是否同步"。
+    ★ 它现在的作用是**留一份交叉数据**，让"喂进 links 也不改变 #11 任何结论"这条
+      单源性质有东西可喂（见 plugin-checkitem 的 PortUsageCheckTest 与此处的 DisplayTextContractTest）。
 -->
 <rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="2">
   <data>
@@ -26,7 +29,7 @@
         <dst-src-absolute-atten>60.0</dst-src-absolute-atten>
         <dst-src-relative-atten>60.0</dst-src-relative-atten>
       </link>
-      <!-- ★ 矛盾形态：无布纤登记（不在 topologies）却有交叉 ⇒ 在 #11 的范围之内 -->
+      <!-- ★ 对照：无布纤登记（不在 topologies）却有交叉 ⇒ #11 仍判"未使用"（links 不参与判定） -->
       <link>
         <src-port>PORT-1-1-SR1</src-port>
         <dst-port>PORT-1-1-255</dst-port>

@@ -185,9 +185,11 @@ class CheckRunTest {
         //      且不报错——故这里把"两项确实在判同一个量、判据却不同"钉成断言。
         //   2. 检查项 5 的量纲是 mA（§1.4-6：非 dBm 叶不归一化）。判据 > 0 对 ÷10 不敏感，
         //      所以量纲错误**不会**改变结论，只会让报告读错十倍——故这里断言结果里的量纲文本。
-        //   3. 检查项 11 的数据源是 **links**（独立数据根），本样本里 255/256 在一条 TWO_WAY 交叉里：
-        //      它们观测为 USED、其余光口观测为 UNUSED —— 而**缺省口径下都是观测值**（OBSERVED），
-        //      不判故障（DOC-EXCHANGE R15 的裁决）。
+        //   3. 检查项 11 的数据源是 **topologies**（布纤登记），且**只看它**（用户裁决：
+        //      "只按照对应巡检项的数据来源采集数据后直接工作"，不比对别的集合）。
+        //      本样本 5 个口有登记 ⇒ 逐条 OBSERVED + IN_REGISTRY（**观测值，不判故障**，
+        //      DOC-EXCHANGE R15 的裁决）；不在登记里的按"未使用"逐条 SKIPPED_UNUSED
+        //      （缺省口径 when_unused=skip）。
         val dir = tempDir()
         CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
@@ -220,14 +222,18 @@ class CheckRunTest {
         // #6 / #5：ST1-4 四个口都应有结论
         assertTrue(block("6").contains("PASS=4"), "#6 应判 ST1-4 四个口（输出光功率 != -60.0）：${block("6")}")
         assertTrue(block("5").contains("PASS=4"), "#5 应判 ST1-4 四个口（激光器电流 > 0）：${block("5")}")
-        // #11 ★★ 范围口径（用户裁决）：**只检查已在用的口**（在 topologies 或 links 中）。
+        // #11 ★★ 数据源口径（用户裁决）：**只按本项自己声明的那个数据源判** ——
+        //    在不在**布纤登记（topologies）**里，就这一条；`links`（交叉）与 `components`
+        //    不再参与本项判定（连"观测维度"也不是）。
         // ⚠️ 期望值按插件侧语义推导：本样本 components 里 11 个 PORT-* + topologies 里多一个
         //    悬空的 PORT-9-9-9 = **12 个候选口**（候选集不变、逐条都看得见）；
-        //    其中"在用"的是 topologies 5 口（1/2/255/256/9-9-9）+ 只在 links 里的 SR1
-        //    = **6 条观测**，其余 **6 条**逐条 SKIPPED_ROLE（真·空口，可见、不消失）。
+        //    其中"在用"的 = topologies 5 口（1/2/255/256/9-9-9）= **5 条观测**，
+        //    其余 **7 条**逐条 SKIPPED_UNUSED（不在登记里 = 未使用，可见、不消失）。
+        //    ⚠️ 与旧口径的差就在 SR1（只在 links 里有交叉、没有登记）：旧口径算"在用"
+        //       ⇒ 6 观测 / 6 跳过；按用户裁决它现在是"未使用"⇒ 5 / 7。
         assertTrue(
-            block("11").contains("OBSERVED=6") && block("11").contains("SKIPPED_UNUSED=6"),
-            "#11 缺省应只检查已在用的口（本样本 6 在用 / 6 真·空口）：${block("11")}",
+            block("11").contains("OBSERVED=5") && block("11").contains("SKIPPED_UNUSED=7"),
+            "#11 缺省应只检查已在用的口（本样本 5 个有登记 / 7 个真·空口）：${block("11")}",
         )
         // ★ 空口不再混进 SKIPPED_ROLE（那会把"范围跳过"与"角色跳过"的筛选混在一起）
         assertFalse(
@@ -238,35 +244,47 @@ class CheckRunTest {
             !block("11").contains("FAIL="),
             "#11 缺省不得判故障（R15：未使用不天然意味着 FAIL）：${block("11")}",
         )
+        // ★ 观测行只可能有**一个**取值：本项只剩"在不在布纤登记里"这一个事实。
+        //   PORT-1-1-255 曾在 255→256 那条 TWO_WAY 交叉里、PORT-9-9-9 曾是"悬空登记"
+        //   （拓扑有、components 没有）—— 这两个区别现在都**不由本项表达**
+        //   （交叉与 components 一律不读，用户裁决）；它们与其它有登记的口一样是 IN_REGISTRY。
         assertTrue(
-            block("11").contains("· OBSERVED PORT-1-1-255：PATCHED_AND_CROSSED"),
-            "已布纤且已有交叉要如实报出：${block("11")}",
+            block("11").contains("· OBSERVED PORT-1-1-255：IN_REGISTRY"),
+            "在布纤登记里就是 IN_REGISTRY（交叉不再参与本项判定）：${block("11")}",
         )
         assertTrue(
-            block("11").contains("· OBSERVED PORT-1-1-1：PATCHED_NOT_CROSSED"),
-            "已布纤但无交叉（现场 126 口的形态）必须与「未布纤」分得开：${block("11")}",
-        )
-        // ★★★ 本笔的关键：SR1 **没有布纤登记却有交叉** —— 它是"在用"的（交叉就是使用），
-        //      故**绝不许被"没登记就跳过"误伤**：必须在报告里，且写明是矛盾形态。
-        assertTrue(
-            block("11").contains("· OBSERVED PORT-1-1-SR1：UNPATCHED_BUT_CROSSED"),
-            "★ 矛盾形态（无登记、却有交叉）必须留在报告里（它不是被跳过的那种）：${block("11")}",
+            block("11").contains("· OBSERVED PORT-1-1-1：IN_REGISTRY"),
+            "有登记的口逐条观测（现场 126 口的形态就是它）：${block("11")}",
         )
         assertTrue(
-            block("11").contains("矛盾形态") && block("11").contains("不会被范围收窄跳过"),
-            "要把它当成**异常形态**呈现给运维：${block("11")}",
+            block("11").contains("· OBSERVED PORT-9-9-9：IN_REGISTRY"),
+            "登记里有、components 里没有的口同样要有观测结论（本项判据依据就是登记）：${block("11")}",
         )
-        // 对照：真·空口（无登记、无交叉）确实被跳过，且**计数可见**。
+        // ★ 全部观测行都必须落在新词汇上：旧的五个复合取值（PATCHED_* / UNPATCHED*）
+        //   已按用户裁决整体删除，**不得**以任何形式复活成第二个观测取值。
+        assertTrue(
+            block("11").lines().filter { it.contains("· OBSERVED ") }.all { it.contains("：IN_REGISTRY") },
+            "观测行只可能是 IN_REGISTRY（未使用的口落跳过、不逐条打印）：${block("11")}",
+        )
+        // ★★★ 本笔的**关键反转**（用户裁决，不是缺陷，别把它改回去）：
+        //      `PORT-1-1-SR1` **没有布纤登记、却有交叉**。旧口径把它当"矛盾形态"
+        //      （UNPATCHED_BUT_CROSSED）留在范围内并逐条打印（"交叉就是使用"）；
+        //      按新口径「只按本项自己声明的数据源判」，没有登记就是**未使用**
+        //      ⇒ 落 SKIPPED_UNUSED，**不许**再作为观测形态出现在报告里（它计入下面的 7 条）。
+        //      ⚠️ 这条断言**取代**旧口径那条「矛盾形态（无登记、却有交叉）必须仍然 OBSERVED」：
+        //        同一条口的结论按用户裁决反转，而不是"样本配错了"。
+        assertFalse(
+            block("11").contains("· OBSERVED PORT-1-1-SR1"),
+            "★ 无登记却有交叉不再算「在用」（交叉不影响本项的任何结论）：${block("11")}",
+        )
+        // 对照：不在登记里的口（真·空口）确实被跳过，且**计数可见**（7 条里含 SR1）。
         // ⚠️ CLI 的明细只逐条列观测行与 FAIL 行（避免被上百行"跳过"刷屏），
-        //    故这里断言的是**计数行**；逐条的跳过明细在 JSON/面板里（`detail` 写明"真·空口/不是角色跳过"），
+        //    故这里断言的是**计数行**；逐条的跳过明细在 JSON/面板里
+        //    （`actual=NOT_IN_REGISTRY`，`detail` 写明"真·空口/不是角色跳过"），
         //    由插件侧用例（PortUsageCheckTest）与 API 侧断言钉住。
         assertTrue(
-            block("11").contains("SKIPPED_UNUSED=6"),
+            block("11").contains("SKIPPED_UNUSED=7"),
             "真·空口的范围跳过必须在报告里可见（计数行）：${block("11")}",
-        )
-        assertTrue(
-            block("11").contains("· OBSERVED PORT-9-9-9：PATCHED_NOT_IN_COMPONENTS"),
-            "悬空登记（拓扑有、组件没有）也必须有观测结论：${block("11")}",
         )
 
         // ---- 判据来源小节：#4/#6 的"同一个叶、方向相反" ----
@@ -398,9 +416,19 @@ class CheckRunTest {
             obsRows.none { it.contains("✗") || it.contains("✓") },
             "观测行不得用通过/失败的符号：\n${obsRows.take(3).joinToString("\n")}",
         )
+        // ⚠️ 本笔按用户裁决改了 #11 的取值词汇：观测值只剩 IN_REGISTRY / NOT_IN_REGISTRY，
+        //    而 #11 逐条打印的观测行**只可能**是 IN_REGISTRY（没登记的口落 SKIPPED_UNUSED，
+        //    CLI 不逐条打印）。故这里钉两件事：新词汇真的出现在观测行里、
+        //    且旧的五个复合取值**一个都没复活**。
+        //    ⚠️ 这条断言**取代**旧口径那条「观测值要同时出现『已布纤』与『矛盾形态』两类」——
+        //    "两个数据源说法不同"那类形态已按用户裁决整体删除。
         assertTrue(
-            obsRows.any { it.contains("PATCHED_") } && obsRows.any { it.contains("UNPATCHED_BUT_CROSSED") },
-            "观测值要同时出现「已布纤」与「矛盾形态」两类：\n${obsRows.take(5).joinToString("\n")}",
+            obsRows.any { it.contains("：IN_REGISTRY") },
+            "观测值要看得见（新词汇 IN_REGISTRY）：\n${obsRows.take(5).joinToString("\n")}",
+        )
+        assertTrue(
+            obsRows.none { it.contains("PATCHED_") || it.contains("UNPATCHED") },
+            "五个复合取值已删除，不得在任何观测行里复活：\n${obsRows.take(5).joinToString("\n")}",
         )
 
         // ② 计数行里观测值**不**混进 PASS/FAIL

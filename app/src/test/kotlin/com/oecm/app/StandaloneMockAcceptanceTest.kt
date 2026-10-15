@@ -182,14 +182,16 @@ class StandaloneMockAcceptanceTest {
     }
 
     @Test
-    @DisplayName("★★ 场景→报告：#11 范围收窄的算术（现场 links=0 ⇒ 126 在用 + 158 跳过 = 284）")
+    @DisplayName("★★ 场景→报告：#11 范围收窄的算术（现场 topologies=126 ⇒ 126 在用 + 158 跳过 = 284）")
     fun `real field shows usage observations`() {
         val dev = startStandalone(scenario = "real-field")
         val run = serveCheck(writeDeviceConfig(dev.hostKeyFingerprint, dev.port))
 
         val c11 = block(run.out, "11")
-        // ★★ 范围口径（用户裁决）：只检查已在用的口。现场 126 口有布纤登记、links=0
-        //    ⇒ **126 条观测 + 158 条跳过 = 284 个候选口**（收窄的算术必须成立，否则有口"消失"了）。
+        // ★★ 范围口径（用户裁决）：只检查已在用的口，而"已在用" = **在布纤登记（topologies）中**
+        //    （本项只读这一个数据源；`links`/`components` 不参与判定）。
+        //    现场 126 口有布纤登记、links=0 ⇒ **126 条观测 + 158 条跳过 = 284 个候选口**
+        //    （收窄的算术必须成立，否则有口"消失"了）。
         assertTrue(c11.contains("OBSERVED=126"), "#11 只检查已在用的口（现场 126 口有登记）：$c11")
         assertTrue(c11.contains("SKIPPED_UNUSED=158"), "其余 158 个真·空口要**可见地**跳过：$c11")
         assertFalse(
@@ -198,14 +200,20 @@ class StandaloneMockAcceptanceTest {
         )
         assertFalse(c11.contains("✗ FAIL"), "#11 缺省不判故障：$c11")
         assertTrue(
-            c11.contains("· OBSERVED PORT-1-1-1：PATCHED_NOT_CROSSED"),
-            "已布纤但无交叉（现场 126 口的形态）要看得见：$c11",
+            c11.contains("· OBSERVED PORT-1-1-1：IN_REGISTRY"),
+            "在布纤登记中（现场 126 口的形态）要看得见：$c11",
         )
-        // ⚠️ 现场 links=0 ⇒ UNPATCHED_BUT_CROSSED 在这里**不可能**出现（那一档由 sample 场景钉，
-        //    见下一条用例）：这条断言是"不该出现的东西没出现"的对照。
+        // ⚠️ 观测行只可能是 IN_REGISTRY（本项只有一个事实）：
+        //    "已布纤且已有交叉 / 已布纤但无交叉"这组区分随五个复合取值一起删除（用户裁决）。
+        assertTrue(
+            c11.lines().filter { it.contains("· OBSERVED ") }.all { it.contains("：IN_REGISTRY") },
+            "观测行只可能是 IN_REGISTRY：$c11",
+        )
+        // ⚠️ 旧词汇**不得复活**（PATCHED_* / UNPATCHED* 五个复合取值已整体删除）。
+        //    这是"不该出现的东西没出现"的对照：报告里只剩下登记这一个事实的读法。
         assertFalse(
-            c11.contains("UNPATCHED_BUT_CROSSED"),
-            "现场交叉为 0 ⇒ 不该凭空报出矛盾形态：$c11",
+            c11.contains("PATCHED_") || c11.contains("UNPATCHED"),
+            "旧的复合观测词汇已删除，不得复活：$c11",
         )
         assertTrue(
             c11.contains("284 条结论"),
@@ -239,28 +247,49 @@ class StandaloneMockAcceptanceTest {
         }
     }
 
-    /** 报告里各种形态都要看得见——尤其"无登记却有交叉"那条矛盾形态（本笔的关键验收）。 */
+    /**
+     * #11 的**两种形态**都要看得见：有登记（逐条 `OBSERVED` + `IN_REGISTRY`）与
+     * 没登记（逐条 `SKIPPED_UNUSED` + `NOT_IN_REGISTRY`；CLI 只给计数，逐条明细在
+     * JSON/面板里）。
+     *
+     * ⚠️ 本用例曾是"五种形态都看得见 + 矛盾形态 UNPATCHED_BUT_CROSSED"的关键验收；
+     *    用户裁决后那五种形态整体删除，故它改钉**两种**，并把那次反转本身钉住
+     *    （"无登记却有交叉"现在归入未使用）。
+     */
     @Test
-    @DisplayName("★★★ sample 场景：#11 的五种形态都看得见，含**矛盾形态** UNPATCHED_BUT_CROSSED")
+    @DisplayName("★★★ sample 场景：#11 的两种形态都看得见，且「无登记却有交叉」已按用户裁决归入未使用")
     fun `observation categories are both visible with a small scenario`() {
         val dev = startStandalone(scenario = "sample")
         val run = serveCheck(writeDeviceConfig(dev.hostKeyFingerprint, dev.port))
 
         val c11 = block(run.out, "11")
-        assertTrue(c11.contains("：PATCHED_NOT_CROSSED"), "已布纤但无交叉：$c11")
+        // ① 有布纤登记（sample 的 topologies 有 5 条）⇒ 逐条观测，取值只可能是 IN_REGISTRY
+        assertTrue(c11.contains("OBSERVED=5"), "有登记的 5 个口应逐条观测：$c11")
+        assertTrue(c11.contains("· OBSERVED PORT-1-1-1：IN_REGISTRY"), "观测形态要看得见：$c11")
         assertTrue(
-            c11.contains("：PATCHED_AND_CROSSED"),
-            "sample 的 255/256 既已布纤又在活跃交叉里 ⇒ 应报 PATCHED_AND_CROSSED：$c11",
+            c11.lines().filter { it.contains("· OBSERVED ") }.all { it.contains("：IN_REGISTRY") },
+            "观测行只可能是 IN_REGISTRY：$c11",
         )
-        // ★★★ 本笔的关键验收：sample 里那条**矛盾形态**（SR1：无布纤登记、却有交叉）
-        //      属于"已在用"⇒ 必须在报告里，且带上"矛盾形态"的字样（它不是被跳过的那种）。
-        assertTrue(
-            c11.contains("· OBSERVED PORT-1-1-SR1：UNPATCHED_BUT_CROSSED"),
-            "★ 无登记却有交叉 = 矛盾形态，绝不许被「没登记就跳过」误伤：$c11",
+        // ② 不在登记里 ⇒ 范围跳过，且**计数可见**（CLI 不逐条列跳过，避免刷屏）：
+        //    sample 的 12 个候选口里有 7 个不在登记里；它们逐条的 `actual=NOT_IN_REGISTRY`
+        //    在 JSON/面板与插件侧结果里（由 PortUsageCheckTest 钉住）。
+        assertTrue(c11.contains("SKIPPED_UNUSED=7"), "没登记的 7 个口要**可见地**跳过：$c11")
+        // ★★★ 本笔的**关键反转**（用户裁决，不是缺陷）：sample 里 `PORT-1-1-SR1`
+        //      **没有布纤登记、却有交叉**。旧口径把它当"矛盾形态"（UNPATCHED_BUT_CROSSED）
+        //      留在范围内、逐条打印并要求带"矛盾形态"字样；按新口径
+        //      「只按本项自己声明的数据源判」，没有登记就是**未使用** ⇒ SKIPPED_UNUSED
+        //      （它就在上面那 7 条里，不再作为观测形态出现）。
+        //      ⚠️ 这条断言**取代**旧口径那条「矛盾形态必须仍在报告里」：同一条口的结论
+        //        按用户裁决反转，而不是场景配错了。
+        assertFalse(
+            c11.contains("· OBSERVED PORT-1-1-SR1"),
+            "★ 无登记却有交叉不再算「在用」（交叉不影响本项的任何结论）：$c11",
         )
-        assertTrue(c11.contains("矛盾形态"), "要把它当成异常呈现：$c11")
-        // 对照：真·空口（无登记、无交叉）是被跳过的，且**计数可见**（不逐条列，避免刷屏）
-        assertTrue(c11.contains("SKIPPED_UNUSED="), "范围跳过要可见（计数行）：$c11")
+        // ③ 旧词汇不得复活：五个复合取值（PATCHED_* / UNPATCHED*）已整体删除
+        assertFalse(
+            c11.contains("PATCHED_") || c11.contains("UNPATCHED"),
+            "旧的复合观测词汇已删除，不得复活：$c11",
+        )
     }
 
     /** 找一个当前空闲的端口（重启要复用同一个端口，不能用 0）。 */

@@ -16,8 +16,16 @@
  *      · 以 links 判"使用"会让极性选择的**爆炸半径失真**：现场 `links`=0 而 `topologies`=126，
  *        用 links 判会把 126 个"已布纤未开通"的口全判成"未使用"——126 倍的失真。
  *
- * ⚠️ 但 links **仍然是本项的一个观测维度**（不再是否判据依据）：两个事实互相独立，
- *    合起来才有运维含义（见 [UsageFact]）——现场正是"已布纤、无交叉"这个形态。
+ * ⚠️⚠️ 【用户裁决（本笔）：**只按本项自己的数据源判，不比对两个集合**】
+ *   原话：「现在所有关于织构的问题，即，可能存在的配置态与物理态不同步，我们不应关心，
+ *   而是只按照对应巡检项的数据来源采集数据后直接工作。」
+ *   ⇒ 本项**只读** `DeviceSnapshot.topologies`（本项声明的数据源）。
+ *     `links` 与 `components` **一律不再参与本项的判定**（连"观测维度"也不是）：
+ *     "两个集合对同一件事说法不同"不是本项该产出的结论 —— 那种比对在现场有无数种
+ *     无害来源（登记与开通本来就不同步），把它写成结论只会制造噪声。
+ *   ⇒ 代价如实记在这里（免得下一次有人以为是漏了）：原先那个"无登记却有交叉"的形态
+ *     不再是**可表述的**形态；没有登记就是"未使用"，按 `when_unused` 口径处置。
+ *     这与 R15 当初保留它的理由（"最像真故障的信号"）**相反**，是用户明确改的口径。
  *
  * ⚠️ "topologies 不可用"不由本项处理：引擎在取不到它时**拒绝产出快照**
  *    （第 4 个数据源的失败语义与 links 同规），本项拿到的快照里它是确定事实。
@@ -31,13 +39,9 @@
  *   把"未使用"判成 FAIL 只会让每次巡检刷一片噪声。
  *
  *   ✅ **"已在用"的定义**（★ 边界必须划准，见 [PortUsageJudge.inUse]）：
- *       在 topologies 里（有布纤登记）  OR  在 links 里（有交叉）  ⇒ **检查**
- *       两者都没有（既无登记、也无交叉）                     ⇒ **跳过**（真·空口）
- *
- *       ★ 交叉**就是**使用：所以 **UNPATCHED_BUT_CROSSED 在范围内**——
- *         它是"口上没有任何布纤登记，而交叉表里有一个交叉"，**这不是"没在用"，这是矛盾**：
- *         OXC 正往一个"没插纤"的口上切光。一刀切成"没登记就跳过"，会把**最像真故障的**
- *         那条信号一起跳掉，故它必须留在报告里（见 [UsageFact.UNPATCHED_BUT_CROSSED]）。
+ *       在 topologies 里（有布纤登记）  ⇒ **检查**
+ *       不在登记里                     ⇒ **跳过**（真·空口）
+ *       ⚠️ **就这一条**：本项不再把 links 的成员并进"已在用"（见上面的用户裁决）。
  *
  *   ⚠️ **不新增 `CheckStatus` 取值**（模型改动需 Lead 批准）：真·空口落
  *      `SKIPPED_UNUSED`（**范围跳过**，t52 新增的模型取值）——本项的跳过是"**范围**不覆盖它"，
@@ -59,7 +63,6 @@ import com.oecm.plugin.CheckConfigView
 import com.oecm.plugin.CheckContext
 import com.oecm.southbound.model.CheckResult
 import com.oecm.southbound.model.CheckStatus
-import com.oecm.southbound.model.CrossClassifier
 import com.oecm.southbound.model.DeviceSnapshot
 
 /** 检查项 11 的插件身份（与本插件 jar 的清单文件逐字一致）。 */
@@ -115,8 +118,12 @@ object PortUsageKeys {
 
     /** 口径说明（校验消息与结果 detail 共用同一段文案，避免两处措辞分叉）。 */
     const val POLICY_DECIDED: String =
-        "口径已裁决（DOC-EXCHANGE R15）：本项只检查已在用的口（在 topologies 或 links 中）" +
-            "；未使用不天然意味着 FAIL，也不天然意味着不适用。"
+        // ⚠️ 面向运维的文本里**不许**出现 markdown 记号（`**` 之类）：这段字面量会被拼进
+        //    逐条 detail，而插件出口有运行期纯文本守卫（`PlainText.assertPlain`）——
+        //    带记号会当场抛，症状是"整个检查项跑不出结果"。强调一律用「」。
+        "口径（R15 判范围 + 本笔判数据源）：本项只检查「已在用」的口 —— " +
+            "已在用 = 在布纤登记（topologies）中（本项只读这一个数据源）；" +
+            "未使用不天然意味着 FAIL，也不天然意味着不适用。"
 }
 
 /**
@@ -130,10 +137,10 @@ enum class UnusedPolicy(val wire: String) {
     /** **缺省**：真·空口不在本项范围 ⇒ 逐条 `SKIPPED_UNUSED`（可见，不消失）。 */
     SKIP(PortUsageKeys.UNUSED_SKIP),
 
-    /** 旧缺省：空口也报观测值（`OBSERVED` + `actual = UNPATCHED`）。 */
+    /** 旧缺省：空口也报观测值（`OBSERVED` + `actual = NOT_IN_REGISTRY`）。 */
     OBSERVE(PortUsageKeys.UNUSED_OBSERVE),
 
-    /** 严格模式：空口 ⇒ FAIL（语义："在册光口都应被使用"）。 */
+    /** 严格模式：空口 ⇒ FAIL（语义："在册光口都应已布纤"）。 */
     FAIL(PortUsageKeys.UNUSED_FAIL),
     ;
 
@@ -146,54 +153,28 @@ enum class UnusedPolicy(val wire: String) {
 }
 
 /**
- * 一个光口在"布纤登记 × 交叉"这两个**独立事实**上的形态。
+ * 本项的**唯一事实**：这个口在不在**布纤登记**（`topologies`）里。
  *
- * ⚠️ 为什么把两个维度都报出来，而不是只报"在不在 topologies 里"：
- *    维护侧建议"观测里区分**已布纤但无交叉**"，而现场（`links`=0、`topologies`=126）
- *    正是这个形态 —— "布了纤但没开通业务"有明确的运维含义（可开通 / 待开通），
- *    与"压根没布纤"在处置上完全不同。
- *    两个事实取自两个独立数据源（topologies / links），互相**推不出来**：
- *    带光（光纤已插且远端有光）与交叉（矩阵内导通）互相独立。
+ * ★★ 用户裁决（见文件头）：**只按本项自己的数据源判** ⇒ 原先那个五值的复合形态
+ *    （`PATCHED_AND_CROSSED` / `PATCHED_NOT_CROSSED` / `UNPATCHED_BUT_CROSSED` /
+ *    `PATCHED_NOT_IN_COMPONENTS`）**整体删除**：
+ *    它们每一个的含义都是"两个数据源对同一件事说法不同"，而那正是裁决说不关心的事。
  *
- * ⚠️ 全部是**观测值**（`OBSERVED`），**都不是结论**：本项不判故障（R15 裁决）。
- *    尤其 [UNPATCHED_BUT_CROSSED]（交叉引用了未布纤的口）——它看起来像异常，
- *    但"交叉是否允许预配在未布纤的口上"没有文档结论，故**只如实记录，不判**。
+ * ⚠️ 因此本枚举现在**只有两个取值**，且 [NOT_IN_REGISTRY] 不是"异常"、也不是"矛盾"，
+ *    它只是"未使用"——怎么处置由 `when_unused` 口径决定（缺省不检查）。
  *
- * ★ [UNPATCHED_BUT_CROSSED] 在**范围**上属于"已在用"（有交叉 ⇒ 在 links 里），
- *   故它**永远不会被跳过**：只检查"已在用的口"这一收窄，恰恰是最容易把它误伤掉的地方
- *   （它是"登记缺失"，不是"没在用"）。见 [PortUsageJudge.inUse] 与文件头的边界说明。
+ * ⚠️ "悬空登记"（登记里有这个口、而本次 `components` 里没有）也随之一并去掉：
+ *    那属于**本次取数完整性**的问题，由 `missingPaths` 那条既有机制承担，
+ *    不该由本项的判据来表达（本项连 `components` 都不再读）。
  */
 enum class UsageFact(val wire: String, val note: String) {
-    PATCHED_AND_CROSSED(
-        "PATCHED_AND_CROSSED",
-        "已布纤（在 topologies 中）且已有交叉：正常在用",
-    ),
-    PATCHED_NOT_CROSSED(
-        "PATCHED_NOT_CROSSED",
-        "已布纤但无交叉：布了纤、未开通业务（现场 126 口的形态）——可开通/待开通",
-    ),
-    UNPATCHED_BUT_CROSSED(
-        "UNPATCHED_BUT_CROSSED",
-        "未布纤（不在 topologies 中）却有交叉：只如实记录。⚠️「交叉是否允许预配在未布纤的口上」" +
-            "没有文档结论（§11 B3 类待确认项），故本项不判它",
-    ),
-    UNPATCHED("UNPATCHED", "未布纤、也无交叉：完全未使用"),
-    PATCHED_NOT_IN_COMPONENTS(
-        "PATCHED_NOT_IN_COMPONENTS",
-        "topologies 登记了该口，但本次 components 里没有这个组件（悬空登记）：只如实记录。" +
-            "可能是设备保留了已下电板的登记，也可能是本次少返了组件（后者会同时命中 missingPaths）",
-    ),
+    IN_REGISTRY("IN_REGISTRY", "有布纤登记（在 topologies 中）：已在用"),
+    NOT_IN_REGISTRY("NOT_IN_REGISTRY", "不在布纤登记（topologies）中：未使用"),
     ;
 
     companion object {
-        /** 该形态是否"已布纤"（= 在 topologies 登记中）。 */
-        fun of(patched: Boolean, crossed: Boolean, inComponents: Boolean): UsageFact = when {
-            patched && !inComponents -> PATCHED_NOT_IN_COMPONENTS
-            patched && crossed -> PATCHED_AND_CROSSED
-            patched -> PATCHED_NOT_CROSSED
-            crossed -> UNPATCHED_BUT_CROSSED
-            else -> UNPATCHED
-        }
+        fun of(inRegistry: Boolean): UsageFact =
+            if (inRegistry) IN_REGISTRY else NOT_IN_REGISTRY
     }
 }
 
@@ -315,15 +296,16 @@ object PortUsageJudge {
      *
      * ⚠️ 不加角色过滤：§14.3 给本项的 where 是空的，§14.2 的表说条数 **284**
      *    （§1.3：284 个 `PORT-*` 口，含网管口）。限定角色是可选收窄，不是缺省行为。
-     * ⚠️ 也并入**布纤登记里的口**：它们是本项判据依据的来源，悬空登记（组件里没有）
-     *    同样必须有观测结论（否则那两个集合的差集报告里看不出来）。
+     * ⚠️ 也并入**布纤登记里的口**：登记是本项判据依据的来源 ⇒ 登记里出现的口
+     *    **必须**有一条观测结论（否则"登记里有、候选集里没有"会让一条结论静默消失，
+     *    §15 红线 3：跳过与缺失都不得静默丢弃）。
      */
     fun universe(snapshot: DeviceSnapshot, config: PortUsageConfig): List<String> =
         (snapshot.components.map { it.name }.filter { it.startsWith(PortPowerJudge.PORT_NAME_PREFIX) } +
             config.roleRules.flatMap { it.exactPorts } +
-            // ⚠️ 并入 topologies 登记里的口：悬空登记（登记了但 components 里没有）也必须
-            //    得到一条**观测结论**，否则"设备与台账不一致"这件事会从报告里整条消失
-            //    （§15 红线 3：跳过与缺失都不得静默丢弃）。
+            // ⚠️ 并入 topologies 登记里的口：登记了但 components 里没有的口也必须得到一条
+            //    **观测结论**（本项判据依据就是登记，它不能因为"组件树里没有"而消失）。
+            //    ⚠️ 这不是"比对两个集合"：并进来的只是**候选名单**，判定仍只看登记本身。
             snapshot.topologies.map { it.oxcPort })
             .distinct()
             .sorted()
@@ -332,19 +314,16 @@ object PortUsageJudge {
         universe(snapshot, config).map { judge(it, snapshot, config) }
 
     /**
-     * ★★ **"已在用"的唯一判定**（用户裁决 R15 的范围口径）：有布纤登记 **或** 有交叉。
+     * ★★ **"已在用"的唯一判定**：有布纤登记（在 `topologies` 中）。
      *
-     *   ``` 
-     *   在 topologies 里（有布纤登记）  OR  在 links 里（有交叉）  ⇒ 检查
-     *   两者都没有                                        ⇒ 跳过（真·空口）
-     *   ```
+     *   在 topologies 里（有布纤登记）  ⇒ 检查
+     *   不在登记里                     ⇒ 跳过（真·空口）
      *
-     * ⚠️ 为什么是"或"而不是"只看登记"：**交叉就是使用**。现场存在
-     *    [UsageFact.UNPATCHED_BUT_CROSSED]（无登记、却有交叉）——OXC 正往一个"没插纤"的口上切光。
-     *    若按"没登记就跳过"，这条**最像真故障**的信号会被静默跳掉——那是本笔最危险的错法。
+     * ⚠️ 曾经这里是"有登记 **或** 有交叉"（R15 的范围口径）—— 本笔按用户裁决**收窄成一个源**：
+     *    那个"或"必须读 `links` 才能判，而本项不该读 `links`。
      * ⚠️ 也**不看角色**：范围收窄是"用没用"这个事实，不是"是什么角色"（角色收窄另有 where.port_role）。
      */
-    fun inUse(patched: Boolean, crossed: Boolean): Boolean = patched || crossed
+    fun inUse(inRegistry: Boolean): Boolean = inRegistry
 
     fun judge(port: String, snapshot: DeviceSnapshot, config: PortUsageConfig): CheckResult {
         if (port in config.notApplicablePorts) {
@@ -377,27 +356,19 @@ object PortUsageJudge {
             }
         }
 
-        // ---- 事实 ①：布纤登记（topologies 成员）——**本项的判据依据** ----
-        val patched = snapshot.topology(port) != null
-        // ---- 事实 ②：交叉（links）——本项**不再**用它判"使用"，只作为观测维度 ----
-        val crossed = CrossClassifier.isPortUsed(port, snapshot.crossLinks)
-        // ---- 事实 ③：本次组件里有没有这个口（悬空登记）----
-        val inComponents = snapshot.component(port) != null
-        val fact = UsageFact.of(patched, crossed, inComponents)
+        // ---- 本项**唯一**的事实：布纤登记（topologies 成员）----
+        // ★★ 用户裁决：**只按本项自己声明的数据源判**。这里**不读** `links`、也**不读**
+        //    `components` —— "配置态与物理态是否同步"不是本项该产出的结论（见文件头）。
+        val inRegistry = snapshot.topology(port) != null
+        val fact = UsageFact.of(inRegistry)
 
-        val expected = "在布纤登记（topologies）中，或在交叉（links）中"
-        // ⚠️ 逐行 detail 保持**短**：一份报告里同一句解释重复 12 遍会淹掉真正的差异
-        //    （"两个数据源互相推不出来"这类说明属于**每项一次**的层级，已由 [POLICY_DECIDED]
-        //    与报告的状态口径一节承担）。行内只留：形态含义 + 三个计数。
-        val detailOf = buildString {
-            append(fact.note)
-            append("（①布纤登记=${if (patched) "在" else "不在"}/topologies ${snapshot.topologies.size} 条；")
-            append("②交叉=${if (crossed) "有" else "无"}/links ${snapshot.crossLinks.size} 条；")
-            append("③组件=${if (inComponents) "在" else "不在"}）")
-        }
+        val expected = "在布纤登记（topologies）中"
+        // ⚠️ 逐行 detail 保持**短**：一份报告里同一句解释重复 284 遍会淹掉真正的差异
+        //    （口径说明属于**每项一次**的层级，已由 [POLICY_DECIDED] 与报告的状态口径一节承担）。
+        val detailOf = "${fact.note}（布纤登记 ${snapshot.topologies.size} 条）"
 
-        // ---- ★ 范围闸门：不在用（既无登记、也无交叉）的口按口径处置，缺省=不检查 ----
-        if (!inUse(patched, crossed)) {
+        // ---- ★ 范围闸门：不在登记里的口按 when_unused 口径处置，缺省=不检查 ----
+        if (!inUse(inRegistry)) {
             return when (config.unusedPolicy) {
                 UnusedPolicy.SKIP -> CheckResult(
                     checkId = CHECK_ID,
@@ -405,7 +376,7 @@ object PortUsageJudge {
                     status = CheckStatus.SKIPPED_UNUSED,
                     detail = "范围跳过（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
                         "${UnusedPolicy.SKIP.wire}，缺省）：本项只检查已在用的口" +
-                        "（在 topologies 或 links 中）；该口两者都没有 ⇒ 真·空口（未使用），本项范围不覆盖它。" +
+                        "（在 topologies 布纤登记中）；该口不在登记里 ⇒ 真·空口（未使用），本项范围不覆盖它。" +
                         "⚠️ 跳过是结论（本项没评估它）、不是通过；也不是「不适用」——" +
                         "「这个口该不该被使用」是规划问题，本项判不了。" +
                         "$detailOf" + PortUsageKeys.POLICY_DECIDED,
@@ -430,7 +401,7 @@ object PortUsageJudge {
                     expected = expected,
                     actual = fact.wire,
                     detail = "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                        "${UnusedPolicy.FAIL.wire}）：不在布纤登记中、也无交叉 ⇒ FAIL。$detailOf" +
+                        "${UnusedPolicy.FAIL.wire}）：不在布纤登记中 ⇒ FAIL。$detailOf" +
                         "⚠️ 这个 FAIL 是配置选择的结果，不是缺省口径" +
                         "（缺省 = ${UnusedPolicy.SKIP.wire}：只检查已在用的口）。" +
                         "若要看真正的验收判据，需要给出期望占用端口集再比缺失/意外占用（尚未实现）。",
@@ -438,9 +409,7 @@ object PortUsageJudge {
             }
         }
 
-        // ---- 在范围内（在用）：缺省一律观测，不判故障（R15 第一条裁决）----
-        // ★ UNPATCHED_BUT_CROSSED 走的就是这条路：**它不是被跳过的那种**。
-        val anomaly = fact == UsageFact.UNPATCHED_BUT_CROSSED
+        // ---- 在范围内（在登记里）：缺省一律观测，不判故障（R15 第一条裁决）----
         return when (config.unusedPolicy) {
             UnusedPolicy.SKIP, UnusedPolicy.OBSERVE -> CheckResult(
                 checkId = CHECK_ID,
@@ -448,21 +417,15 @@ object PortUsageJudge {
                 status = CheckStatus.OBSERVED,
                 expected = expected,
                 actual = fact.wire,
-                detail = (if (anomaly) "⚠️ 矛盾形态（在范围内，不是跳过）：" else "观测值（不是结论）：") +
+                detail = "观测值（不是结论）：" +
                     "$detailOf" +
-                    (if (anomaly) {
-                        "★ 它属于「已在用」（有交叉 ⇒ 在 links 里），故不会被范围收窄跳过；" +
-                            "但它也没有布纤登记 ⇒ 登记缺失。"
-                    } else {
-                        ""
-                    }) +
                     PortUsageKeys.POLICY_DECIDED +
                     "⚠️ 在范围内的口一律落 OBSERVED（本项不判 PASS/FAIL）；未使用的口已按口径处置" +
                     "（缺省 ${UnusedPolicy.SKIP.wire} ⇒ 逐条 SKIPPED_UNUSED，报告里看得见）。",
             )
 
             // ---- 显式严格模式：在册光口都应已布纤 ----
-            UnusedPolicy.FAIL -> if (patched) {
+            UnusedPolicy.FAIL -> if (inRegistry) {
                 CheckResult(
                     checkId = CHECK_ID,
                     subject = port,
@@ -480,7 +443,7 @@ object PortUsageJudge {
                     expected = expected,
                     actual = fact.wire,
                     detail = "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                        "${UnusedPolicy.FAIL.wire}）：无布纤登记（只有交叉）⇒ FAIL。$detailOf" +
+                        "${UnusedPolicy.FAIL.wire}）：不在布纤登记中 ⇒ FAIL。$detailOf" +
                         "⚠️ 这个 FAIL 是配置选择的结果，不是缺省口径" +
                         "（缺省 = ${UnusedPolicy.SKIP.wire}：只检查已在用的口，且不据此判故障）。",
                 )

@@ -13,7 +13,7 @@
  *               （PASS/FAIL/SKIPPED/DATA_MISSING + 一条 TWO_WAY 交叉）
  *   real-field  ★ 复刻内网真机只读核查的形态：`links`=0 而 `topologies`=126，两者集合重合
  *               —— "已布纤、未开通"是常态。它演示的正是"126 条误报被治好"这件事，
- *               以及 #11 的观测形态（PATCHED_NOT_CROSSED 等）
+ *               以及 #11 在新口径下的两个取值（在登记里 ⇒ IN_REGISTRY；不在 ⇒ NOT_IN_REGISTRY）
  *   alarms      sample + 一条**构造**的告警（真机当前无告警）：给将来的 #7 与 UI 告警面板留东西
  *
  * ⚠️ 数据来源一律**如实**（real-field 直接照 §1.3/§1.4 的实测值构造，见 RealFieldScenario），

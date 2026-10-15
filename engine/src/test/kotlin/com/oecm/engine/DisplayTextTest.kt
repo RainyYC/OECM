@@ -121,7 +121,12 @@ class DisplayTextTest {
         val statuses = listOf(
             CheckResult("3", "PORT-1-1-1", CheckStatus.PASS, expected = "!= -60.0 dBm", actual = "5.4 dBm"),
             CheckResult("3", "PORT-1-1-2", CheckStatus.FAIL, expected = "!= -60.0 dBm", actual = "-60.0 dBm", detail = "布纤登记=在登记中"),
-            CheckResult("11", "PORT-1-1-3", CheckStatus.OBSERVED, actual = "UNPATCHED", detail = "未布纤、也无交叉"),
+            // ⚠️ #11 的观测取值在用户裁决后只剩两个（IN_REGISTRY / NOT_IN_REGISTRY）：
+            //    旧的五个复合形态（PATCHED_* / UNPATCHED*）已随「只按本项自己的数据源判」删除。
+            //    两条都要有——OBSERVED 是"在布纤登记里"（在范围内，仅观测），
+            //    SKIPPED_UNUSED 是"不在登记里"（范围跳过；取值同样是 NOT_IN_REGISTRY）。
+            CheckResult("11", "PORT-1-1-1", CheckStatus.OBSERVED, actual = "IN_REGISTRY", detail = "有布纤登记（在 topologies 中）：已在用"),
+            CheckResult("11", "PORT-1-1-3", CheckStatus.SKIPPED_UNUSED, actual = "NOT_IN_REGISTRY", detail = "不在布纤登记中 ⇒ 真·空口，本项范围不覆盖它"),
             CheckResult("3", "PORT-1-11-ST1", CheckStatus.SKIPPED_ROLE, detail = "配置声明本项对该口不适用"),
             CheckResult("4", "PORT-1-1-255", CheckStatus.SKIPPED_IDLE_CROSS, detail = "交叉活跃 → 跳过无光判据"),
             CheckResult("9", "PORT-1-1-4", CheckStatus.PENDING_CONVERGENCE, detail = "交叉作业后的收敛过渡期"),
@@ -141,7 +146,15 @@ class DisplayTextTest {
 
         // ① 每条结果的展示字段
         val allResults = report.reports.flatMap { it.results }
-        assertTrue(allResults.size >= 7, "夹具应当产出全部 8 种状态里的多数：${allResults.size}")
+        // ⚠️ 8 种 = `CheckStatus` 里除 DISABLED 之外的全部取值（DISABLED 只由"配置关闭"产生，
+        //    不该出现在结果里）。原先夹具只摆了 7 种（那时 #11 的"没登记"档还是 OBSERVED），
+        //    本笔按用户裁决补上 SKIPPED_UNUSED —— 少任何一种状态的文案，这条守卫就漏一块，
+        //    故这里从"多数"改成**全覆盖**断言。
+        val covered = allResults.map { it.status }.toSet()
+        assertEquals(
+            CheckStatus.entries.toSet() - CheckStatus.DISABLED, covered,
+            "夹具应覆盖全部 8 种可出现的状态（少一种就漏一块文案）：$covered",
+        )
         val bad = DisplayText.violationsOf(allResults)
         assertTrue(bad.isEmpty(), "结果里的展示字段含记号：$bad")
 

@@ -2,17 +2,23 @@
  * OECM — plugin-checkitem (test)
  * 检查项 11（TKP1OMC 光口使用）的判定断言
  *
- * ⚠️ 本组要钉四件容易被"看起来合理"的写法搞砸的事：
+ * ⚠️ 本组要钉五件容易被"看起来合理"的写法搞砸的事：
  *  ① **数据源是 topologies 而不是 links**：后者判"在不在交叉里"，会让极性选择的爆炸半径
  *     失真 126 倍（现场 links=0 而 topologies=126）。旧 kind 必须被**明确拒绝**；
- *  ② **两个独立事实都进观测**：布纤登记（topologies）× 交叉（links）——
- *     "**已布纤但无交叉**"（现场形态）与"未布纤"在处置上完全不同，必须分得开；
- *  ③ ★★ **范围（用户裁决）**：只检查**已在用的口**（在 topologies **或** links 中）；
- *     "真·空口"逐条落 `SKIPPED_UNUSED`（**范围跳过**，可见、不消失），三个口径取值（skip 缺省 / observe / fail）
- *     都由 `rule.when_unused` 控制；`observe`/`fail` 是**旧缺省**，显式写了就与过去完全一致；
+ *  ② ★★★ **单源（用户裁决）**：本项**只读** `topologies` 这一个数据源 —— `links` 与
+ *     `components` 连"观测维度"都不是。这条不靠注释钉、靠**行为**钉：两份**只差 crossLinks**
+ *     的快照必须产出**逐字相等**的 `List<CheckResult>`（连 detail 一起比）；
+ *  ③ ★★ **范围（用户裁决，本笔收窄）**：只检查**已在用**的口，而"已在用"现在**只有一个含义**
+ *     —— 在 topologies（布纤登记）中。旧 R15 口径里的"**或** 有交叉"已按本笔裁决删除：
+ *     "真·空口"逐条落 `SKIPPED_UNUSED`（**范围跳过**，可见、不消失），三个口径取值
+ *     （skip 缺省 / observe / fail）都由 `rule.when_unused` 控制；`observe`/`fail` 是**旧缺省**，
+ *     显式写了就与过去完全一致；
  *  ④ **空 topologies 表**在任何口径下都要给出**明确结论**，而不是崩或消失；
- *  ⑤ ★ **UNPATCHED_BUT_CROSSED 必须在范围内**：它是"没登记却有交叉"的**矛盾形态**，
- *     一刀切成"没登记就跳过"会把最像真故障的信号一起跳掉。
+ *  ⑤ ★★★ **旧形态 `UNPATCHED_BUT_CROSSED` 被删除是本笔的【目的】，不是漏掉的**：
+ *     "没登记却有交叉"曾是 R15 特意留在范围内、理由是"最像真故障"的那条信号；用户裁决
+ *     「只按对应巡检项的数据来源采集数据后直接工作」⇒ links 不参与判定，它现在就是"未使用"、
+ *     缺省落 `SKIPPED_UNUSED`。**这是刻意的口径变更，不许"修"回去**（见
+ *     `crossed without registration is skipped now`）。
  */
 package com.oecm.checkitem
 
@@ -20,6 +26,7 @@ import com.oecm.southbound.model.CheckStatus
 import com.oecm.southbound.model.LinkState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -31,6 +38,10 @@ class PortUsageCheckTest {
     private fun bySubject(results: List<com.oecm.southbound.model.CheckResult>) =
         results.associateBy { it.subject }
 
+    /** 结论的"形状"：`(subject, status, actual, expected)` —— detail 之外的那部分。 */
+    private fun shape(results: List<com.oecm.southbound.model.CheckResult>) =
+        results.map { listOf(it.subject, it.status.name, it.actual, it.expected) }
+
     private fun smallSnapshot(links: List<com.oecm.southbound.model.CrossLink>) =
         UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2"), UsageFx.port("PORT-1-1-3")), links)
 
@@ -39,32 +50,77 @@ class PortUsageCheckTest {
     inner class Judging {
 
         @Test
-        @DisplayName("★ 在布纤登记中 → OBSERVED + PATCHED_NOT_CROSSED（现场 126 口的形态）")
-        fun `patched but not crossed`() {
+        @DisplayName("★ 在布纤登记中 → OBSERVED + IN_REGISTRY（现场 126 口的形态）")
+        fun `in registry is observed`() {
             val snapshot = UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1")), fiber = listOf("PORT-1-1-1"))
             val r = bySubject(runPortUsage(snapshot, CfgUsage.check11())).getValue("PORT-1-1-1")
 
-            assertEquals(CheckStatus.OBSERVED, r.status)
-            assertEquals("PATCHED_NOT_CROSSED", r.actual, "已布纤、无交叉 —— 这正是现场形态：${r.detail}")
-            assertTrue(r.detail!!.contains("未开通业务"), "要写清它的运维含义：${r.detail}")
-        }
-
-        @Test
-        @DisplayName("★ 已布纤且已有交叉 → PATCHED_AND_CROSSED（两个事实都报）")
-        fun `patched and crossed`() {
-            val snapshot = UsageFx.snapshot(
-                listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2")),
-                links = listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")),
-                fiber = listOf("PORT-1-1-1", "PORT-1-1-2"),
+            assertEquals(CheckStatus.OBSERVED, r.status, "在册也只是观测事实（本项不判 PASS/FAIL）：${r.detail}")
+            assertEquals("IN_REGISTRY", r.actual, "有布纤登记 = 已在用 —— 这是本项**唯一**的事实：${r.detail}")
+            assertEquals(
+                "在布纤登记（topologies）中", r.expected,
+                "expected 要写清判据来源就是 topologies：${r.expected}",
             )
-            val r = bySubject(runPortUsage(snapshot, CfgUsage.check11())).getValue("PORT-1-1-1")
-            assertEquals("PATCHED_AND_CROSSED", r.actual, r.detail!!)
-            assertTrue(r.detail!!.contains("正常在用"), r.detail!!)
+            assertTrue(r.detail!!.contains("已在用"), "要写清它的运维含义：${r.detail}")
+            assertTrue(r.detail!!.contains("布纤登记 1 条"), "detail 要交代登记条数（本项唯一的账）：${r.detail}")
         }
 
         @Test
-        @DisplayName("★★ 未布纤、无交叉 → 真·空口：**缺省不检查**（SKIPPED_UNUSED，逐条可见）")
-        fun `unpatched is skipped by default`() {
+        @DisplayName("★★★ 单源铁证：两份快照只差 `crossLinks` ⇒ 整份 List<CheckResult> 必须逐字相等")
+        fun `crossLinks cannot change any verdict`() {
+            // 夹具刻意同时压住"另外两个集合"：
+            //   · links：只有 linked 那份有（其中一端正是 PORT-1-1-1）；
+            //   · components：PORT-1-1-1 **一直**没有组件（它只在布纤登记里）。
+            val components = listOf(UsageFx.port("PORT-1-1-2"), UsageFx.port("PORT-1-1-3"))
+            val fiber = listOf("PORT-1-1-1", "PORT-1-1-2")
+            val quiet = UsageFx.snapshot(components, fiber = fiber)
+            val linked = UsageFx.snapshot(
+                components,
+                links = listOf(
+                    Fx.twoWay("PORT-1-1-1", "PORT-1-1-3", LinkState.LINK_UP, LinkState.LINK_DOWN),
+                    Fx.oneWay("PORT-1-1-3", "PORT-1-1-2"),
+                ),
+                fiber = fiber,
+            )
+
+            // 夹具自证：两份快照**只差**在交叉上（否则这条用例什么也没证）
+            assertTrue(quiet.crossLinks.isEmpty(), "对照组必须没有交叉")
+            assertEquals(2, linked.crossLinks.size, "实验组必须有交叉：${linked.crossLinks}")
+            assertEquals(quiet.components, linked.components, "两份快照的组件必须相同")
+            assertEquals(quiet.topologies, linked.topologies, "两份快照的布纤登记必须相同")
+            assertTrue(linked.topology("PORT-1-1-1") != null, "PORT-1-1-1 在登记里")
+            assertNull(linked.component("PORT-1-1-1"), "PORT-1-1-1 一直不在 components 里（登记里有、组件树里没有）")
+
+            // ★ 整份结果逐字相等（**连 detail 一起比**）：detail 里若还印 links/components 的条数，
+            //   这一条立刻变红 —— 这是"本项只读一个数据源"的行为化断言，不是注释。
+            listOf(null, "skip", "observe", "fail").forEach { policy ->
+                val cfg = CfgUsage.check11(whenUnused = policy)
+                assertEquals(
+                    runPortUsage(quiet, cfg), runPortUsage(linked, cfg),
+                    "when_unused=${policy ?: "(不写该键)"}：交叉不许改变任何一条结论（含 detail）",
+                )
+            }
+            // 四元组形态单独再比一遍（读起来直白：subject/status/actual/expected 全同）
+            assertEquals(
+                shape(runPortUsage(quiet, CfgUsage.check11())),
+                shape(runPortUsage(linked, CfgUsage.check11())),
+                "单源：结论的形状与 crossLinks 无关",
+            )
+            // 交叉里的那个在册口：仍然只是"在用"（旧口径这里是 PATCHED_AND_CROSSED —— 复合形态已删）
+            val linkedResults = bySubject(runPortUsage(linked, CfgUsage.check11()))
+            assertEquals(
+                CheckStatus.OBSERVED, linkedResults.getValue("PORT-1-1-1").status,
+                "有交叉不妨碍它只是在用：${linkedResults.getValue("PORT-1-1-1").detail}",
+            )
+            assertEquals(
+                "IN_REGISTRY", linkedResults.getValue("PORT-1-1-1").actual,
+                "形态名里不许再出现 CROSSED（本项看不见 links）：${linkedResults.getValue("PORT-1-1-1").actual}",
+            )
+        }
+
+        @Test
+        @DisplayName("★★ 不在布纤登记中 → 真·空口：**缺省不检查**（SKIPPED_UNUSED，逐条可见）")
+        fun `unregistered is skipped by default`() {
             val snapshot = UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1")))
             val r = bySubject(runPortUsage(snapshot, CfgUsage.check11())).getValue("PORT-1-1-1")
 
@@ -80,27 +136,36 @@ class PortUsageCheckTest {
             assertTrue(r.detail!!.contains("范围跳过") || r.detail!!.contains("范围不覆盖"), "要说清这是**范围**跳过：${r.detail}")
             assertTrue(r.detail!!.contains("规划问题"), "不要读成「不适用」（R15：未使用也不天然意味着不适用）：${r.detail}")
             assertTrue(r.detail!!.contains("不是通过"), "跳过是结论，不是通过（§15 红线 3）：${r.detail}")
-            // ⚠️ 空口**不给** actual：它没有被观测成一个形态（观测只在范围内的口上做）
-            assertEquals(null, r.actual, "跳过的口不该冒充一个观测形态：${r.actual}")
+            assertTrue(
+                r.detail!!.contains("不在布纤登记（topologies）中"),
+                "要说清它在范围外的**唯一**理由：布纤登记里没有它：${r.detail}",
+            )
+            // ⚠️ 空口**不给** actual / expected：它没有被观测成一个形态（观测只在范围内的口上做）
+            assertNull(r.actual, "跳过的口不该冒充一个观测形态：${r.actual}")
+            assertNull(r.expected, "跳过的口连 expected 都不给（它没进入判据）：${r.expected}")
         }
 
         @Test
         @DisplayName("★ 旧口径 `when_unused=observe`：空口也报观测值（显式写了键 ⇒ 行为与过去一致）")
-        fun `unpatched under observe`() {
+        fun `unregistered under observe`() {
             val snapshot = UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1")))
             val r = bySubject(runPortUsage(snapshot, CfgUsage.check11(whenUnused = "observe"))).getValue("PORT-1-1-1")
             assertEquals(CheckStatus.OBSERVED, r.status)
-            assertEquals("UNPATCHED", r.actual, r.detail!!)
+            assertEquals(
+                "NOT_IN_REGISTRY", r.actual,
+                "旧口径下的观测值也只剩这一个（五值复合形态已整体删除）：${r.detail}",
+            )
+            assertEquals("在布纤登记（topologies）中", r.expected)
             assertTrue(r.detail!!.contains("when_unused=observe"), r.detail!!)
         }
 
         @Test
-        @DisplayName("★★★ 三条一组：空口=SKIPPED_UNUSED、角色跳过=SKIPPED_ROLE、矛盾态=在范围内")
+        @DisplayName("★★★ 三条一组：在册=OBSERVED、未使用=SKIPPED_UNUSED、角色外=SKIPPED_ROLE（分界只有一个）")
         fun `the three cases side by side`() {
             // 一份快照同时含三种对象：
-            //   · PORT-1-1-1：只在 topologies 里（在用 ⇒ 观测）
-            //   · PORT-1-1-2：只在 links 里（**矛盾态**：无登记、却有交叉 ⇒ 在用 ⇒ 观测）
-            //   · PORT-1-1-3：两者都没有（**真·空口** ⇒ 范围跳过）
+            //   · PORT-1-1-1：在 topologies 里（在用 ⇒ 观测）
+            //   · PORT-1-1-2：只在 links 里（**没有**登记 ⇒ 未使用 ⇒ 范围跳过；见专门用例）
+            //   · PORT-1-1-3：两者都没有（真·空口 ⇒ 范围跳过）
             //   另有角色收窄把 PORT-1-11-ST1 挡在外面（**角色跳过** ⇒ 仍是 SKIPPED_ROLE）
             val snapshot = UsageFx.snapshot(
                 listOf(
@@ -121,10 +186,10 @@ class PortUsageCheckTest {
                 ),
             )
 
-            // ① 空口 ⇒ 新状态（**不是** SKIPPED_ROLE）
+            // ① 在册口 ⇒ 观测（这才是"在范围内"那一档）
             assertEquals(
-                CheckStatus.SKIPPED_UNUSED, results.getValue("PORT-1-1-3").status,
-                "① 空口 = 范围跳过：${results.getValue("PORT-1-1-3").detail}",
+                CheckStatus.OBSERVED, results.getValue("PORT-1-1-1").status,
+                "① 在册 = 在范围内：${results.getValue("PORT-1-1-1").detail}",
             )
             // ② 角色跳过 ⇒ **仍是** SKIPPED_ROLE（反向对照：证明这一笔没改坏角色那条路）
             assertEquals(
@@ -135,100 +200,137 @@ class PortUsageCheckTest {
                 roleResults.getValue("PORT-1-11-ST1").detail!!.contains("where.port_role"),
                 "角色跳过的理由要仍指向角色/where：${roleResults.getValue("PORT-1-11-ST1").detail}",
             )
-            // ③ 矛盾态 ⇒ 仍在范围内（观测），不是任何跳过
+            // ③ 只在 links 里的口 ⇒ 走的是**未使用**那条路（不是观测：本项看不见 links）
             assertEquals(
-                CheckStatus.OBSERVED, results.getValue("PORT-1-1-2").status,
-                "③ 矛盾态（无登记、却有交叉）在范围内：${results.getValue("PORT-1-1-2").detail}",
+                CheckStatus.SKIPPED_UNUSED, results.getValue("PORT-1-1-2").status,
+                "③ 在 links 里 ≠ 在用：它按「未使用」处置（用户裁决，见专门用例）：${results.getValue("PORT-1-1-2").detail}",
             )
-            assertEquals("UNPATCHED_BUT_CROSSED", results.getValue("PORT-1-1-2").actual)
-            // 三者两两不同：这正是"改的是那一件事"的最小证据
+            assertEquals(
+                results.getValue("PORT-1-1-3").status, results.getValue("PORT-1-1-2").status,
+                "有交叉的口与「俩都没有」的口必须同一条路 —— 分界只有「在不在登记里」",
+            )
+            // 三者两两不同：这正是"范围的分界只有一个、跳过的原因仍分两种"的最小证据
             assertEquals(
                 3,
                 setOf(
-                    results.getValue("PORT-1-1-3").status,
+                    results.getValue("PORT-1-1-1").status,
                     roleResults.getValue("PORT-1-11-ST1").status,
                     results.getValue("PORT-1-1-2").status,
                 ).size,
-                "空口 / 角色跳过 / 矛盾态必须是三种不同的状态",
+                "在册 / 角色跳过 / 未使用必须是三种不同的状态",
             )
         }
 
         @Test
-        @DisplayName("★★ `inUse` 真值表：有登记 **或** 有交叉 ⇒ 在范围内；两者都没有 ⇒ 不在")
+        @DisplayName("★★ `inUse` 真值表：只有「在布纤登记中」⇒ 在用；**已无 crossed 入参**（反射钉死）")
         fun `in use truth table`() {
-            assertTrue(PortUsageJudge.inUse(patched = true, crossed = false), "只有布纤登记也是在用")
-            assertTrue(PortUsageJudge.inUse(patched = false, crossed = true), "★ 只有交叉也是在用（交叉就是使用）")
-            assertTrue(PortUsageJudge.inUse(patched = true, crossed = true))
-            assertFalse(PortUsageJudge.inUse(patched = false, crossed = false), "两者都没有 = 真·空口")
+            // ① 真值表：唯一入参 inRegistry
+            assertTrue(PortUsageJudge.inUse(inRegistry = true), "在布纤登记中 = 已在用 ⇒ 检查")
+            assertFalse(PortUsageJudge.inUse(inRegistry = false), "不在登记中 = 真·空口 ⇒ 跳过")
+
+            // ② ★ 旧签名 inUse(patched, crossed) 已删除。上面的调用点能编译，只说明"当前只有一个入参"；
+            //    若有人加回 `crossed: Boolean = false`，调用点**照样编译**（缺省值）——所以这一条
+            //    必须在**运行期**用反射钉住：inUse 有且只有一个 Boolean 入参。
+            //    （这就是"删掉 crossed 输入"的真断言：不靠注释，也不只靠调用点。）
+            val inUseMethods = PortUsageJudge::class.java.methods.filter { it.name == "inUse" }
+            assertEquals(1, inUseMethods.size, "inUse 不许有重载：${inUseMethods.map { it.toGenericString() }}")
+            val only = inUseMethods.single()
+            assertEquals(1, only.parameterCount, "inUse 只许有一个入参（inRegistry）：${only.toGenericString()}")
+            assertEquals(
+                Boolean::class.javaPrimitiveType, only.parameterTypes.single(),
+                "inUse 的唯一入参必须是 Boolean —— 若它变成两个 Boolean，说明 crossed/patched 又回来了：" +
+                    only.toGenericString(),
+            )
+
+            // ③ 复合形态"整体删除"同样用**枚举只有两个取值**钉住（而不是一句注释）：
+            assertEquals(
+                listOf("IN_REGISTRY", "NOT_IN_REGISTRY"), UsageFact.entries.map { it.wire },
+                "PATCHED_*/UNPATCHED* 那些「两个源说法不同」的形态已按用户裁决整体删除",
+            )
+            assertEquals(UsageFact.IN_REGISTRY, UsageFact.of(inRegistry = true))
+            assertEquals(UsageFact.NOT_IN_REGISTRY, UsageFact.of(inRegistry = false))
         }
 
         @Test
-        @DisplayName("★★★ 未布纤却有交叉 → UNPATCHED_BUT_CROSSED：**在范围内**（只记录，不判）——绝不许被跳过")
-        fun `unpatched but crossed stays in scope`() {
+        @DisplayName("★★★ 有交叉、**没有**登记 ⇒ 现在落 SKIPPED_UNUSED（**用户刻意改的口径**，不是漏掉）")
+        fun `crossed without registration is skipped now`() {
+            // ⚠️⚠️ 这条钉的是**用户裁决造成的刻意口径变更**，不是本文件的疏漏：
+            //   旧口径（R15）把"没有登记、却有交叉"当成矛盾形态 `UNPATCHED_BUT_CROSSED`
+            //   **特意留在范围内**，理由是它"最像真故障"；用户裁决「只按对应巡检项的数据来源
+            //   采集数据后直接工作」⇒ links 不参与判定，这个口就是"未使用"，
+            //   缺省口径下**本项的范围不覆盖它**。
+            //   ⇒ 谁想把这条"修"回"有交叉就在范围内"，先看文件头第⑤条与上面那句裁决原文。
             val snapshot = UsageFx.snapshot(
-                // ⚠️ 第三个口是**对照**：它既无登记也无交叉 ⇒ 才是该被跳过的那个
+                // ⚠️ 第三个口是对照：它连 links 都没有 —— 两者在本项里必须待遇完全相同
                 listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2"), UsageFx.port("PORT-1-1-3")),
                 links = listOf(Fx.oneWay("PORT-1-1-1", "PORT-1-1-2")),
             )
+            assertEquals(1, snapshot.crossLinks.size, "夹具自证：这一笔确实有交叉")
             val results = bySubject(runPortUsage(snapshot, CfgUsage.check11()))
-            val r = results.getValue("PORT-1-1-1")
 
-            // ★ 这是本笔的关键：它**有交叉 ⇒ 在用**，故不能被"没登记就跳过"误伤
-            assertFalse(
-                r.status == CheckStatus.SKIPPED_ROLE || r.status == CheckStatus.SKIPPED_IDLE_CROSS ||
-                    r.status == CheckStatus.SKIPPED_UNUSED,
-                "有交叉就是在用：它必须留在范围内（这是最像真故障的那条信号）：${r.detail}",
-            )
-            assertEquals(CheckStatus.OBSERVED, r.status, "只如实记录，不判故障：${r.detail}")
-            assertEquals("UNPATCHED_BUT_CROSSED", r.actual)
-            assertTrue(r.detail!!.contains("没有文档结论"), "要说清为什么只记录：${r.detail}")
-            assertTrue(r.detail!!.contains("矛盾形态"), "要把它**当成异常形态**呈现给运维：${r.detail}")
-            assertTrue(
-                r.detail!!.contains("不会被范围收窄跳过"),
-                "要写明它为什么没被跳过（交叉 ⇒ 在用）：${r.detail}",
-            )
-
-            // ★ 交叉的**两端**都算在用（光从一端切到另一端，两头都参与了）：
-            //    尽管端口名不在 detail 的 src 位置上，它同样在 links 里
+            val crossed = results.getValue("PORT-1-1-1")
             assertEquals(
-                CheckStatus.OBSERVED, results.getValue("PORT-1-1-2").status,
-                "交叉的另一端也是在用的口（dst 端）：${results.getValue("PORT-1-1-2").detail}",
+                CheckStatus.SKIPPED_UNUSED, crossed.status,
+                "★ 旧口径这里是 OBSERVED / UNPATCHED_BUT_CROSSED；用户裁决后 links 不构成事实 ⇒ " +
+                    "未使用、缺省不检查：${crossed.detail}",
             )
-            // 对照：同一个快照里那个**真正**没在用的口（无登记、无交叉）应当被跳过
-            val empty = results.getValue("PORT-1-1-3")
+            assertNull(crossed.actual, "既然没检查，就不该给观测形态：${crossed.actual}")
             assertEquals(
-                CheckStatus.SKIPPED_UNUSED, empty.status,
-                "对照口（无登记、无交叉）才是被跳过的那个（范围跳过）：${empty.detail}",
+                CheckStatus.SKIPPED_UNUSED, results.getValue("PORT-1-1-2").status,
+                "交叉的**另一端**同样不因 links 进入范围（光从一端切到另一端，两个口在本项里都是「没用」）：" +
+                    "${results.getValue("PORT-1-1-2").detail}",
+            )
+            // 交叉那一端的结论必须与"连 links 都没有"的对照口**逐字相同**（除 subject）
+            assertEquals(
+                results.getValue("PORT-1-1-3").copy(subject = "PORT-1-1-1"), crossed,
+                "有交叉 ≠ 有身份：它与真·空口的结论必须一模一样（含 detail）",
+            )
+            // observe 口径下也一样：links 不产生任何**形态**（有交叉的那端也只是 NOT_IN_REGISTRY）
+            val observed = bySubject(runPortUsage(snapshot, CfgUsage.check11(whenUnused = "observe")))
+            assertEquals(CheckStatus.OBSERVED, observed.getValue("PORT-1-1-1").status)
+            assertEquals(
+                "NOT_IN_REGISTRY", observed.getValue("PORT-1-1-1").actual,
+                "observe 下也只有一个「未使用」形态（旧口径的 UNPATCHED_BUT_CROSSED 已删）：" +
+                    observed.getValue("PORT-1-1-1").detail,
+            )
+            assertEquals(
+                observed.getValue("PORT-1-1-3").actual, observed.getValue("PORT-1-1-1").actual,
+                "有交叉的那端与真·空口报的观测值必须相同",
             )
         }
 
         @Test
-        @DisplayName("★ 交叉让口**进入范围**，但「已布纤」这个事实仍按 topologies 记（两件事分开）")
-        fun `links widen scope but do not decide patched`() {
-            val snapshot = UsageFx.snapshot(
-                listOf(UsageFx.port("PORT-1-1-1")),
-                links = listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-1")),
-            )
-            val r = bySubject(runPortUsage(snapshot, CfgUsage.check11())).getValue("PORT-1-1-1")
-            assertEquals(
-                "UNPATCHED_BUT_CROSSED", r.actual,
-                "以 links 判「已布纤」会让爆炸半径失真 126 倍；这里必须仍按**未布纤**记：${r.detail}",
-            )
-            assertFalse(r.status == CheckStatus.SKIPPED_ROLE, "但它仍**在范围内**（有交叉 ⇒ 在用）")
-        }
-
-        @Test
-        @DisplayName("★ 悬空登记（topologies 有、components 没有）→ PATCHED_NOT_IN_COMPONENTS")
-        fun `patched but component missing`() {
+        @DisplayName("★★ 登记里有、links 没有、components 里也没有 → 仍是 OBSERVED + IN_REGISTRY（本项不需要 components）")
+        fun `registered without links or component is observed`() {
+            // ⚠️ 这条正是"components 那个事实也已整体删除"的证据：旧口径这里是
+            //   `PATCHED_NOT_IN_COMPONENTS`（悬空登记）；现在它只是一条普通的"已在用"观测。
             val snapshot = UsageFx.snapshot(
                 listOf(UsageFx.port("PORT-1-1-1")),
                 fiber = listOf("PORT-1-1-1", "PORT-9-9-9"),
             )
+            // 夹具自证：PORT-9-9-9 确实"links 里没有、components 里也没有"
+            assertTrue(snapshot.crossLinks.isEmpty(), "这一笔不该有交叉")
+            assertNull(snapshot.component("PORT-9-9-9"), "PORT-9-9-9 故意不在 components 里")
+            assertEquals(
+                listOf("PORT-9-9-9"), snapshot.topologyPortsAbsentFromComponents(),
+                "它确实是「登记里有、组件树里没有」的那个口",
+            )
+
             val results = bySubject(runPortUsage(snapshot, CfgUsage.check11()))
-            val r = results.getValue("PORT-9-9-9")
-            assertEquals("PATCHED_NOT_IN_COMPONENTS", r.actual, r.detail!!)
-            assertEquals(CheckStatus.OBSERVED, r.status, "只如实记录（t29 模型层明确：悬空登记不判异常）")
-            assertTrue(r.detail!!.contains("悬空登记") || r.detail!!.contains("设备保留了已下电板"), r.detail!!)
+            val dangling = results.getValue("PORT-9-9-9")
+            assertEquals(
+                CheckStatus.OBSERVED, dangling.status,
+                "登记里的口必须有一条观测结论（候选集并入登记口，§15 红线 3）：${dangling.detail}",
+            )
+            assertEquals(
+                "IN_REGISTRY", dangling.actual,
+                "登记里有 = 已在用 —— 与 components 里有没有**无关**：${dangling.detail}",
+            )
+            // ★ 与"components 里也有"的那个口**逐字同形**（除 subject）：components 参不参与判定，一眼可见
+            assertEquals(
+                results.getValue("PORT-1-1-1").copy(subject = "PORT-9-9-9"), dangling,
+                "有 component 的口与没有的，结论（含 detail）必须一模一样",
+            )
         }
     }
 
@@ -248,7 +350,7 @@ class PortUsageCheckTest {
             // 已布纤的口：在范围内 ⇒ 仍是观测（本项**不判**"这个口没问题"）
             val used = results.getValue("PORT-1-1-1")
             assertEquals(CheckStatus.OBSERVED, used.status, "已布纤也只是观测事实：${used.detail}")
-            assertEquals("PATCHED_NOT_CROSSED", used.actual)
+            assertEquals("IN_REGISTRY", used.actual)
             // 空口：不在范围内 ⇒ 跳过（**不是 FAIL**，也不是"没问题"）
             val unused = results.getValue("PORT-1-1-3")
             assertEquals(CheckStatus.SKIPPED_UNUSED, unused.status, "缺省是「不检查未使用的口」：${unused.detail}")
@@ -273,30 +375,40 @@ class PortUsageCheckTest {
             )
             val results = bySubject(runPortUsage(snapshot, CfgUsage.check11(whenUnused = "observe")))
             assertEquals(CheckStatus.OBSERVED, results.getValue("PORT-1-1-1").status)
+            assertEquals("IN_REGISTRY", results.getValue("PORT-1-1-1").actual)
             assertEquals(CheckStatus.OBSERVED, results.getValue("PORT-1-1-3").status)
-            assertEquals("UNPATCHED", results.getValue("PORT-1-1-3").actual)
+            assertEquals("NOT_IN_REGISTRY", results.getValue("PORT-1-1-3").actual)
             assertTrue(results.size == 3, "observe 口径下每个口都有结论（含空口）")
         }
 
         @Test
-        @DisplayName("★ 口径已定：detail 里不得再出现「未定义 / 待验」这类会误导的标注")
+        @DisplayName("★ 口径已定：detail 里不得再出现「未定义 / 待验」或**已删除的复合形态名**")
         fun `no stale pending marker`() {
             val snapshot = UsageFx.snapshot(
                 listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2")),
+                links = listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")),
                 fiber = listOf("PORT-1-1-1"),
             )
             val results = runPortUsage(snapshot, CfgUsage.check11())
+            assertEquals(2, results.size)
             results.forEach { r ->
                 assertFalse(
                     r.detail!!.contains("未定义") || r.detail!!.contains("[待验]"),
-                    "口径已裁决（R15），不该再标「未定义/待验」：${r.detail}",
+                    "口径已裁决（R15 判范围 + 本笔判数据源），不该再标「未定义/待验」：${r.detail}",
                 )
-                assertTrue(r.detail!!.contains("R15"), "要指出这个口径是哪次裁决的结果：${r.detail}")
+                assertTrue(r.detail!!.contains("R15"), "要指出范围口径是哪次裁决的结果：${r.detail}")
+                assertTrue(r.detail!!.contains("topologies"), "要指出数据源就是 topologies：${r.detail}")
+                listOf("PATCHED", "UNPATCHED", "CROSSED").forEach { gone ->
+                    assertFalse(
+                        r.detail!!.contains(gone),
+                        "已删除的复合形态名 `$gone` 不许再出现在 detail 里（本项看不见 links/components）：${r.detail}",
+                    )
+                }
             }
         }
 
         @Test
-        @DisplayName("★ 严格模式（when_unused=fail）是显式选择：已布纤 → PASS，未布纤 → FAIL")
+        @DisplayName("★ 严格模式（when_unused=fail）是显式选择：在登记中 → PASS，不在 → FAIL")
         fun `strict mode is explicit`() {
             val snapshot = UsageFx.snapshot(
                 listOf(UsageFx.port("PORT-1-1-1"), UsageFx.port("PORT-1-1-2"), UsageFx.port("PORT-1-1-3")),
@@ -304,9 +416,14 @@ class PortUsageCheckTest {
             )
             val results = bySubject(runPortUsage(snapshot, CfgUsage.check11(whenUnused = "fail")))
 
-            assertEquals(CheckStatus.PASS, results.getValue("PORT-1-1-1").status, "严格模式下「都应已布纤」⇒ 在登记中即满足判据")
+            assertEquals(
+                CheckStatus.PASS, results.getValue("PORT-1-1-1").status,
+                "严格模式下「都应已布纤」⇒ 在登记中即满足判据",
+            )
+            assertEquals("IN_REGISTRY", results.getValue("PORT-1-1-1").actual)
             val unused = results.getValue("PORT-1-1-3")
             assertEquals(CheckStatus.FAIL, unused.status)
+            assertEquals("NOT_IN_REGISTRY", unused.actual, "判 FAIL 的唯一依据就是「不在登记里」：${unused.detail}")
             assertTrue(unused.detail!!.contains("when_unused=fail"), unused.detail!!)
             assertTrue(
                 unused.detail!!.contains("配置选择"),
@@ -335,6 +452,7 @@ class PortUsageCheckTest {
                 "若两者相同，说明缺省路径偷偷走到了严格模式（正是裁决要避免的误报）",
             )
             assertFalse(byDefault.status.isVerdict, "缺省口径下空口不是判据结论")
+            assertTrue(strict.status.isVerdict, "严格模式下的 FAIL 才是判据结论")
         }
 
         @Test
@@ -345,18 +463,18 @@ class PortUsageCheckTest {
             assertTrue(results.all { it.status == CheckStatus.SKIPPED_UNUSED }, "$results")
             val detail = results.first().detail!!
             assertTrue(
-                detail.contains("布纤登记=不在") && detail.contains("topologies 0 条"),
-                "detail 要交代布纤登记为空（含条数）：$detail",
+                detail.contains("不在布纤登记（topologies）中") && detail.contains("布纤登记 0 条"),
+                "detail 要交代布纤登记为空（含条数）—— 本项只有这一本账：$detail",
             )
         }
 
         @Test
-        @DisplayName("★ 空 topologies 表 + 旧口径 observe → 全部 OBSERVED(UNPATCHED)（旧行为可复现）")
+        @DisplayName("★ 空 topologies 表 + 旧口径 observe → 全部 OBSERVED(NOT_IN_REGISTRY)（旧行为可复现）")
         fun `empty topologies under observe`() {
             val results = runPortUsage(smallSnapshot(emptyList()), CfgUsage.check11(whenUnused = "observe"))
             assertEquals(3, results.size)
             assertTrue(results.all { it.status == CheckStatus.OBSERVED }, "$results")
-            assertTrue(results.all { it.actual == "UNPATCHED" }, "$results")
+            assertTrue(results.all { it.actual == "NOT_IN_REGISTRY" }, "$results")
         }
 
         @Test
@@ -365,6 +483,7 @@ class PortUsageCheckTest {
             val results = runPortUsage(smallSnapshot(emptyList()), CfgUsage.check11(whenUnused = "fail"))
             assertEquals(3, results.size)
             assertTrue(results.all { it.status == CheckStatus.FAIL }, "$results")
+            assertTrue(results.all { it.actual == "NOT_IN_REGISTRY" }, "$results")
         }
 
         @Test
@@ -411,19 +530,19 @@ class PortUsageCheckTest {
             val results = runPortUsage(UsageFx.snapshot(UsageFx.allPorts()), CfgUsage.check11())
             assertEquals(284, results.size, "§1.3 的 284 个 PORT-* 口（§14.2 表：检查项 11 条数 284）")
             assertTrue(results.any { it.subject == "PORT-1-71-NM" }, "网管口也在候选集里（本项不排除它）")
-            // 这份快照既无布纤登记、也无交叉 ⇒ 全是真·空口 ⇒ 全部**跳过**（不是 OBSERVED）
+            // 这份快照没有任何布纤登记 ⇒ 全是真·空口 ⇒ 全部**跳过**（不是 OBSERVED）
             assertTrue(
                 results.all { it.status == CheckStatus.SKIPPED_UNUSED },
-                "既无登记又无交叉 ⇒ 不在范围内：$results",
+                "没有布纤登记 ⇒ 不在范围内（links 有无与本项无关）：$results",
             )
             assertEquals(
                 0, results.count { it.status == CheckStatus.OBSERVED },
-                "空快照下不该有任何观测值（观测只在范围内的口上做）",
+                "空登记下不该有任何观测值（观测只在范围内的口上做）",
             )
         }
 
         @Test
-        @DisplayName("★★ 范围收窄的算术：有登记的口 与 有交叉的口 各自都在范围内，其余跳过")
+        @DisplayName("★★ 范围收窄的算术：**只有**有登记的口在范围内（links 不再并进来），其余跳过")
         fun `scope narrowing arithmetic`() {
             val snapshot = UsageFx.snapshot(
                 UsageFx.allPorts(),
@@ -431,26 +550,33 @@ class PortUsageCheckTest {
                 fiber = listOf("PORT-1-1-3"),
             )
             val results = bySubject(runPortUsage(snapshot, CfgUsage.check11()))
-            // 有登记（1 个）∪ 有交叉（2 个）= 3 个在范围内
-            assertEquals(CheckStatus.OBSERVED, results.getValue("PORT-1-1-1").status, "有交叉 ⇒ 在用")
-            assertEquals(CheckStatus.OBSERVED, results.getValue("PORT-1-1-2").status, "有交叉 ⇒ 在用")
+            // 范围 = 有登记的口（1 个）。旧口径还会并进"有交叉的 2 个" ⇒ 3 个；本笔收窄成一个源。
             assertEquals(CheckStatus.OBSERVED, results.getValue("PORT-1-1-3").status, "有登记 ⇒ 在用")
+            assertEquals("IN_REGISTRY", results.getValue("PORT-1-1-3").actual)
             assertEquals(
-                3, results.values.count { it.status == CheckStatus.OBSERVED },
-                "范围内的口恰好 3 个（登记 ∪ 交叉）：${results.values.filter { it.status == CheckStatus.OBSERVED }.map { it.subject }}",
+                CheckStatus.SKIPPED_UNUSED, results.getValue("PORT-1-1-1").status,
+                "★ links 不再让口进入范围（旧口径下这里是 OBSERVED）：${results.getValue("PORT-1-1-1").detail}",
+            )
+            assertEquals(CheckStatus.SKIPPED_UNUSED, results.getValue("PORT-1-1-2").status, "交叉的另一端同理")
+            assertEquals(
+                1, results.values.count { it.status == CheckStatus.OBSERVED },
+                "范围内的口恰好 1 个（只算登记）：" +
+                    "${results.values.filter { it.status == CheckStatus.OBSERVED }.map { it.subject }}",
             )
             assertEquals(
-                281, results.values.count { it.status == CheckStatus.SKIPPED_UNUSED },
-                "其余 281 个是真·空口 ⇒ 跳过（可见，不消失）",
+                283, results.values.count { it.status == CheckStatus.SKIPPED_UNUSED },
+                "其余 283 个（**含 links 里那两个**）是真·空口 ⇒ 跳过（可见，不消失）",
             )
-            // ★ 交叉出来的那两个口在形态上是"有交叉但无登记"⇒ 矛盾形态，必须仍然是 OBSERVED
-            assertEquals("UNPATCHED_BUT_CROSSED", results.getValue("PORT-1-1-1").actual)
         }
 
         @Test
         @DisplayName("可选按角色收窄：范围外的口 → SKIPPED_ROLE，范围内的口照判")
         fun `optional role scoping`() {
-            val snapshot = UsageFx.snapshot(UsageFx.allPorts(), listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")))
+            val snapshot = UsageFx.snapshot(
+                UsageFx.allPorts(),
+                links = listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")),
+                fiber = listOf("PORT-1-1-1"),
+            )
             val results = bySubject(
                 runPortUsage(
                     snapshot,
@@ -463,12 +589,13 @@ class PortUsageCheckTest {
         }
 
         @Test
-        @DisplayName("not_applicable_ports 点名的口 → SKIPPED_ROLE")
+        @DisplayName("not_applicable_ports 点名的口 → SKIPPED_ROLE（**不是**范围跳过）")
         fun `not applicable ports are skipped`() {
             val r = bySubject(
                 runPortUsage(smallSnapshot(emptyList()), CfgUsage.check11(notApplicable = listOf("PORT-1-1-3"))),
             ).getValue("PORT-1-1-3")
             assertEquals(CheckStatus.SKIPPED_ROLE, r.status)
+            assertFalse(r.status == CheckStatus.SKIPPED_UNUSED, "点名不适用 ≠ 未使用：两种跳过的筛选必须分得开")
             assertTrue(r.detail!!.contains(CheckConfigKeys.NOT_APPLICABLE_PORTS))
         }
 

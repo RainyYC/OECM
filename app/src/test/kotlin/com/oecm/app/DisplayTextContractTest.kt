@@ -144,7 +144,9 @@ class DisplayTextContractTest {
             )
             // 对照：real-field 的 284 个光口确实跑到了（规模大的报告最容易藏记号）
             assertTrue(run.all.contains("284 条结论"), "real-field 应跑出 284 个光口：\n${run.all.takeLast(600)}")
-            assertTrue(run.all.contains("PATCHED_NOT_CROSSED"), "观测形态要看得见：\n${run.all.takeLast(600)}")
+            // ⚠️ #11 的观测取值在用户裁决后只剩两个（IN_REGISTRY / NOT_IN_REGISTRY）——
+            //    旧的五个复合取值（PATCHED_* / UNPATCHED*）已整体删除，故这里钉新词汇。
+            assertTrue(run.all.contains("· OBSERVED PORT-1-1-1：IN_REGISTRY"), "观测形态要看得见：\n${run.all.takeLast(600)}")
 
             assertPlain("CLI（real-field）", run.all)
         }

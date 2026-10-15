@@ -371,10 +371,15 @@ internal object CheckReportRenderer {
 
         CheckStatus.OBSERVED ->
             "观测值，不是结论：本项对对象做了观测并如实记下（取值由各检查项自定，" +
-                "如布纤登记 × 交叉的 PATCHED_NOT_CROSSED / UNPATCHED），" +
+                "如 #11 的 IN_REGISTRY / NOT_IN_REGISTRY），" +
                 "但未据此判故障。不得读成「通过」（不是 PASS），不得读成「故障」（不是 FAIL），" +
                 "也不得读成「跳过」（不是 SKIPPED_*：本项评估了，只是不判）。" +
-                "⚠️ 它在「已跑」的项里——与 notRun 无关。"
+                "⚠️ 它在「已跑」的项里——与 notRun 无关。" +
+                // ⚠️ 这段字面量会被渲染进 CLI 报告，而报告有运行期纯文本契约
+                //    （`DisplayTextContractTest` / engine 的 `DisplayText`）——**不许**出现
+                //    markdown 记号。强调一律用「」。（本行上次写成 `**…**`，当场被抓。）
+                "⚠️ 取值「只来自本项自己声明的那个数据源」（用户裁决）：本项不比对别的集合，" +
+                "故不会出现「两个数据源说法不同」这类取值。"
 
         CheckStatus.SKIPPED_IDLE_CROSS ->
             "没评估（交叉活跃 → 跳过空光判据）。跳过是结论，不是通过（§15 红线 3）。"
