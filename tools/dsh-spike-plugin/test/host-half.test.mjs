@@ -21,6 +21,7 @@ import {
   callUpstream,
   capabilitiesEnvelope,
   CAPABILITY,
+  CREDENTIAL_TEST_TIMEOUT_MS,
   effectiveCapabilities,
   ErrorCode,
   fetchReport,
@@ -392,6 +393,8 @@ test("注册表：设备管理面的路径都在，且**一条路径只注册一
   for (const p of [
     ROUTES.DEVICES, ROUTES.DEVICE_PROBE, ROUTES.DEVICE_CONFIRM, ROUTES.DEVICE_UNTRUST,
     ROUTES.DEVICE_CREDENTIALS, ROUTES.DEVICE_REQUESTS, ROUTES.DEVICE_APPROVE, ROUTES.DEVICE_REJECT,
+    // ★ 凭据**连接测试**（只验证、不落库）：没有这条代理，向导里的「测试连接」会 404
+    ROUTES.DEVICE_CREDENTIAL_TEST,
   ]) {
     assert.ok(paths.includes(p), "缺少路由 " + p);
   }
@@ -465,6 +468,96 @@ test("★★ 口令不进任何响应体：代理只回上游原样 JSON，且�
   assert.equal(text.includes(SECRET), false, "★ 响应体里不得出现口令");
   assert.equal(text.includes("ops-ro"), false, "★ 响应体里也不得出现 username（只回长度）");
   assert.equal(r.body.response.password_len, "20", "上游给的只有长度（照抄）");
+});
+
+test("★★ 凭据连接测试路由：只代理到 /api/devices/credentials/test，422 的 code 原样带回，且口令不上响应体", async () => {
+  const cfg = await okConfig();
+  const registered = [];
+  apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
+  const route = registered.find((r) => r.path === ROUTES.DEVICE_CREDENTIAL_TEST);
+  assert.ok(route !== undefined, "缺少凭据连接测试的代理：" + ROUTES.DEVICE_CREDENTIAL_TEST);
+
+  const SECRET = "test-only-pass-31";
+  let seen = null;
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seen = { url, method: init.method };
+    // app 侧那条路由**只验证、不落库**：422 + 稳定 code + 一句人话（口令与账号一律不回显）
+    return { status: 422, ok: false, text: async () => JSON.stringify({ error: "credential_auth_failed", message: "设备拒绝了这个用户名/口令" }) };
+  };
+  let captured = null;
+  try {
+    await route.handler(
+      { method: "POST", url: ROUTES.DEVICE_CREDENTIAL_TEST, [Symbol.asyncIterator]: async function* () { yield Buffer.from(JSON.stringify({ id: "PORT9", username: "ops-ro", password: SECRET })); } },
+      { writeHead: () => {}, end: (body) => { captured = body; } },
+    );
+  } finally {
+    globalThis.fetch = orig;
+  }
+  assert.equal(seen.method, "POST");
+  assert.match(seen.url, /\/api\/devices\/credentials\/test$/);
+  const out = JSON.parse(String(captured));
+  assert.equal(String(captured).includes(SECRET), false, "★ 测试回执里不得出现口令");
+  assert.equal(String(captured).includes("ops-ro"), false, "★ 也不得出现 username");
+  assert.equal(out.response.error, "credential_auth_failed", "四类之一的 code 必须原样带回（面板按它分开说话）");
+  assert.equal(out.ok, false, "422 不得被翻成 ok:true（否则面板会把「测不过」画成通过）");
+
+  // 只接受 POST：GET 没有请求体，放它过去等于绕过 body 校验
+  let status405 = null;
+  await route.handler({ method: "GET", url: ROUTES.DEVICE_CREDENTIAL_TEST }, { writeHead: (s) => { status405 = s; }, end: () => {} });
+  assert.equal(status405, 405, "凭据测试路由只该接受 POST");
+});
+
+/** 观察 `AbortSignal.timeout(ms)` 实际收到的毫秒数（换成记录器，再原样转发给真正的实现）。 */
+async function observeTimeouts(body) {
+  const seen = [];
+  const orig = AbortSignal.timeout;
+  AbortSignal.timeout = function (ms) { seen.push(ms); return orig.call(AbortSignal, ms); };
+  try {
+    await body(seen);
+  } finally {
+    AbortSignal.timeout = orig;
+  }
+  return seen;
+}
+
+test("★★ callUpstream 的超时**逐次可覆盖**：给了 spec.timeoutMs 就用它，没给仍用 config.timeoutMs", async () => {
+  const cfg = await okConfig(); // timeoutMs: 2000
+  const reply = { status: 200, ok: true, text: async () => "{}" };
+  const seen = await observeTimeouts(async () => {
+    await callUpstream(cfg, { method: "GET", path: "/api/devices" }, {
+      fetch: async (url, init) => { assert.ok(init.signal !== undefined, "没传超时的那一次没有 signal —— 那就没有上限"); return reply; },
+    });
+    await callUpstream(cfg, { method: "POST", path: "/api/devices/credentials/test", body: { id: "PORT9" }, timeoutMs: 20000 }, {
+      fetch: async (url, init) => { assert.ok(init.signal !== undefined, "传了超时的那一次没有 signal"); return reply; },
+    });
+  });
+  assert.deepEqual(seen, [2000, 20000], "超时取值不对（没传该用 config.timeoutMs、传了该用它），实测 " + JSON.stringify(seen));
+});
+
+test("★★ 凭据连接测试路由用自己的**设备量级**预算（不是 5s 的默认值）—— 否则用户看到的是代理超时，而不是那四类判定", async () => {
+  const cfg = await okConfig(); // timeoutMs: 2000（config 默认是 5000，见上面那条归一化用例）
+  const registered = [];
+  apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
+  const route = registered.find((r) => r.path === ROUTES.DEVICE_CREDENTIAL_TEST);
+  assert.ok(route !== undefined, "缺少凭据连接测试的代理：" + ROUTES.DEVICE_CREDENTIAL_TEST);
+
+  const orig = globalThis.fetch;
+  globalThis.fetch = async () => ({ status: 200, ok: true, text: async () => JSON.stringify({ tested: "true", stored: "false", username_len: "6", password_len: "12" }) });
+  let seen = [];
+  try {
+    seen = await observeTimeouts(async () => {
+      await route.handler(
+        { method: "POST", url: ROUTES.DEVICE_CREDENTIAL_TEST, [Symbol.asyncIterator]: async function* () { yield Buffer.from(JSON.stringify({ id: "PORT9", username: "ops-ro", password: "pw" })); } },
+        { writeHead: () => {}, end: () => {} },
+      );
+    });
+  } finally {
+    globalThis.fetch = orig;
+  }
+  assert.deepEqual(seen, [CREDENTIAL_TEST_TIMEOUT_MS], "这条路由没有用自己的预算（拿到的毫秒数：" + JSON.stringify(seen) + "）");
+  assert.ok(CREDENTIAL_TEST_TIMEOUT_MS >= 20000, "设备量级的预算不该小于 20s：后端逐步 10s（建连/KEX/认证/开 subsystem 四步），5s 会把它掐成「连不上」：" + CREDENTIAL_TEST_TIMEOUT_MS);
+  assert.ok(CREDENTIAL_TEST_TIMEOUT_MS > cfg.timeoutMs, "设备量级的预算必须大于 config.timeoutMs，否则等于没覆盖：" + CREDENTIAL_TEST_TIMEOUT_MS);
 });
 
 test("★ 删配置设备：上游 409 device_from_config 的**原话**原样带回（界面据此说清原因）", async () => {

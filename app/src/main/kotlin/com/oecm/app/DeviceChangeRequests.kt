@@ -72,6 +72,7 @@ internal class DeviceChangeRequests(
     private val store: DeviceTable,
     private val credentials: CredentialVault,
     private val trust: DeviceTrust,
+    private val credentialValidator: CredentialValidator = RealCredentialValidator,
     private val clock: Clock = Clock.systemUTC(),
     /**
      * P6：设备变更用**另一套窗口**（待批 30min / 票 10min）。
@@ -341,6 +342,16 @@ internal class DeviceChangeRequests(
                 val password = body["password"] ?: ""
                 if (username.isEmpty() || password.isEmpty()) {
                     return fail(request, by, "bad_request", mapOf("message" to "缺少 username / password"))
+                }
+                val device = store.get(id) ?: return fail(request, by, "no_device", mapOf("device" to id))
+                // ★★ 人在票上批的是"让这个发起者为该设备换凭据"，**不是**"这个口令是对的" ——
+                //    批准人看不到口令（后端只回长度），所以他批的时候**无法**判断口令对不对。
+                //    ⇒ "这份凭据现在能不能用"只能由**执行路径**自己验，且必须与录入路径
+                //    （`DeviceAdminRoutes.putCredential`）用**同一套**判定与同一个分类，
+                //    否则"手动录入能过、走审批写不进"会变成一条没人查得动的分叉。
+                //    ⚠️ 失败时票**不归还**（fail 的既有契约）：设备可能已经被碰到过，说不清。
+                (credentialValidator.validate(device, username, password) as? ValidationResult.Failed)?.let {
+                    return fail(request, by, it.kind.code, mapOf("kind" to it.kind.name))
                 }
                 val overwrite = credentials.has(id)
                 try {

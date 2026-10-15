@@ -56,6 +56,8 @@ class DeviceChangeRequestTest {
                 discoverPlugins = false,
                 env = emptyMap(),
                 sessionFactory = { device -> error("本用例不应建会话：$device") },
+                // 本用例的对象不是"验证" ⇒ 别让它去连 10.1.2.3 等 10s（见 DeviceFixtures 的说明）。
+                credentialValidator = DeviceFixtures.alwaysValidCredentials(),
             ),
         )
     }

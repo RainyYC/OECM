@@ -65,7 +65,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    故它们被收在一个显式的 data class 里，而不是散成若干可选参数——
  *    这样"生产装配没有传任何覆盖"这件事是**一眼可见**的。
  */
-data class AssemblyOverrides(
+internal data class AssemblyOverrides(
     val clock: Clock = Clock.systemUTC(),
     /** 自定义会话工厂（测试用 fake transport；生产传 null = 真实 SSH）。 */
     val sessionFactory: SessionFactory? = null,
@@ -77,6 +77,14 @@ data class AssemblyOverrides(
     val scope: CoroutineScope? = null,
     /** 环境变量视图（凭据注入用；生产传 `System.getenv()`）。 */
     val env: Map<String, String> = emptyMap(),
+    /**
+     * 凭据验证器（把口令写进凭据库**之前**先认证一次）。
+     *
+     * ⚠️ null 时用 [RealCredentialValidator]（**真去连设备**）—— 这个默认值是**安全**方向的：
+     *    忘了注入的后果是"多连一次设备"，不是"少验一次"。
+     *    测试若要避免真的建连（那会让用例依赖网络与 10s 超时），**必须**显式传一个替身。
+     */
+    val credentialValidator: CredentialValidator? = null,
 )
 
 /**
@@ -180,7 +188,7 @@ class AppRuntime internal constructor(
     companion object {
 
         /** 装配一个完整进程。任何一步失败都直接抛——"半个核心"跑起来只会更难查。 */
-        fun assemble(
+        internal fun assemble(
             config: AppConfig,
             overrides: AssemblyOverrides = AssemblyOverrides(),
         ): AppRuntime {
@@ -298,6 +306,7 @@ class AppRuntime internal constructor(
                     deviceStore = deviceStore,
                     credentialFile = credentialFile,
                     deviceTrust = deviceTrust,
+                    credentialValidator = overrides.credentialValidator ?: RealCredentialValidator,
                 ) { runtimeRef.get() ?: error("Web 触发路由被调用时 AppRuntime 仍未装配完成") }
             } catch (e: Throwable) {
                 // ⚠️ 装配后半段失败 ⇒ 把已经起来的**重资源**收回去，然后把失败抛出去。
@@ -370,6 +379,8 @@ class AppRuntime internal constructor(
             deviceStore: com.oecm.host.device.FileDeviceTable,
             credentialFile: com.oecm.host.security.FileCredentialVault,
             deviceTrust: DeviceTrust,
+            /** 凭据验证器：由装配处决定"真连设备"还是替身（见 [AssemblyOverrides]）。 */
+            credentialValidator: CredentialValidator,
             runtimeProvider: () -> AppRuntime,
         ): com.oecm.host.web.WebServer? {
             // ⚠️ companion 里没有实例的 log，故这里取同一名字的 logger（装配期的日志归 app.assemble）。
@@ -412,6 +423,8 @@ class AppRuntime internal constructor(
                 clock = clock,
                 catalog = { runtimeProvider().deviceCatalog },
                 trust = deviceTrust,
+                // ★ 生产：真去设备上认证一次；测试可注入替身（见 AssemblyOverrides 的说明）。
+                credentialValidator = credentialValidator,
             )
             // 设备变更申请（t74 切片④）：Agent 只能申请，人批准后才动设备表/凭据/信任锚。
             // ⚠️ 与巡检**同一个** ApproverIdentity 类型、同一个 ApprovalStore 类（只是窗口不同，P6）。
@@ -420,6 +433,7 @@ class AppRuntime internal constructor(
                 store = deviceStore,
                 credentials = credentialFile,
                 trust = deviceTrust,
+                credentialValidator = credentialValidator,
                 clock = clock,
                 pendingTtlMs = config.deviceApprovalPendingTtlMs,
                 ticketTtlMs = config.deviceApprovalTicketTtlMs,

@@ -8,10 +8,16 @@
  *    | 异常 | 含义 | 上层的正确动作 |
  *    |---|---|---|
  *    | [NetconfHostKeyException] | 对端身份可疑（未知主机/密钥变更/指纹不符） | **停下核对**（按中间人处置），不要重试 |
- *    | [NetconfConnectException] | 连不上（网络/凭据/subsystem 未注册） | 该设备降级，不要重试到天荒地老 |
+ *    | [NetconfAuthException] | 对端身份**已核对**，但拒绝了这个用户名/口令 | **让用户改凭据**——地址、网络、账号三件事里只有一件错了 |
+ *    | [NetconfConnectException] | 连不上（网络/端口/subsystem 未注册） | 该设备降级，不要重试到天荒地老 |
  *    | [NetconfTransportException] | 连上了但连接坏了（断开/写失败） | 重连；**写路径不得自动重放** |
  *    | [NetconfTimeoutException] | 在等回复，但超时 | 可能是设备慢，也可能是假死；写路径要按"结果未知"处理 |
  *    | [NetconfRpcErrorException] | 设备**明确拒绝**了这次 RPC | 不该重试——重复发同一个被拒的报文只是重复被拒 |
+ *
+ *    ⚠️ [NetconfAuthException] 与 [NetconfConnectException] **必须**分开（§9.7 的"输入用户名/口令"
+ *    这条用户路径直接依赖它）：两者在界面上要说**不同的话**——"口令被拒"要人去改口令，
+ *    "连不上"要人去查网络。混成一条的代价是**把一个必然可修的问题说成环境问题**，
+ *    于是用户会去重试、去查防火墙，而真相只是他少打了一个字符。
  *
  *    合并成一种的代价是：上层只能靠解析 message 字符串来区分，而那是错的源头。
  *    最容易出事的一处是"主机密钥不匹配"与"连不上"混在一起：前者要停下来查是不是被劫持，
@@ -28,6 +34,26 @@ import java.nio.file.Path
 
 /** 建连失败：TCP/SSH 握手、认证、subsystem 打开任一环节失败。 */
 class NetconfConnectException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/**
+ * ⚠️⚠️ 对端主机密钥**已经核对通过**，但它拒绝了这个用户名/口令。
+ *
+ * 为什么不并进 [NetconfConnectException]（那里原先就是这么写的）：
+ * 那个异常的信息是"我没能完成这次对话"，调用方只能靠**解析异常类名或 message 字符串**
+ * 才能猜出是不是口令问题 —— 而"靠字符串区分"正是本文件开头几行点名批评的做法
+ * （把"身份可疑"当"连不上"重试，等于反复把口令递给可疑的对端；同理，把"口令错了"
+ * 当"连不上"，等于让用户去查一个完全没坏的网络）。
+ *
+ * ★ 与 [NetconfHostKeyException] 的**顺序**很关键：本异常只在**主机密钥校验之后**才可能抛出。
+ *   即：收到本异常，可以确定"口令递给的**就是**那台已核对的设备"，
+ *   因此这条路径**不涉及中间人**，只是账号/口令不对。
+ *
+ * ⚠️ 本异常**不**继承 [NetconfConnectException]：传输层不会为它自动重连
+ *   （同一个口令重试一次还是被拒，只会把账号推向锁定策略）。
+ *
+ * ⚠️ 消息里**不得**出现口令（也不得出现口令的散列）：它会被写进审计与界面。
+ */
+class NetconfAuthException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
  * ⚠️⚠️ 对端主机密钥未通过校验——**与"连不上/超时/认证失败"是不同的事件**。

@@ -33,3 +33,4 @@ P11	人	信任核对：探指纹（不交凭据）→ 确认写入信任	app/src
 P12	运维	CLI：`check run <设备>` 跑出 12 项结论	app/src/test/kotlin/com/oecm/app/CheckRunTest.kt::★ check run 端到端：12 项每项都有交代，真实插件参与	yes
 P13	运维	独立 mock 设备（真实字段）端到端验收	app/src/test/kotlin/com/oecm/app/StandaloneMockAcceptanceTest.kt::standalone device produces a real report	yes
 P14	人	面板（浏览器）里点完一遍：加设备 / 扫描 / 看进度 / 看报告	-	no
+P15	人	加设备向导第④步：先用填的这一份凭据测通，才能写入凭据（口令错 ⇒ 拒写且库里没变）	app/src/test/kotlin/com/oecm/app/DeviceCredentialGateTest.kt::real device end to end	yes

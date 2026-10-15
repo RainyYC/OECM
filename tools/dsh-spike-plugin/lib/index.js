@@ -82,6 +82,8 @@ export const ROUTES = {
   DEVICE_UNTRUST: "/oecm/devices/trust",
   /** 写/覆盖凭据（**口令只在这一条路由上被接受**）。 */
   DEVICE_CREDENTIALS: "/oecm/devices/credentials",
+  /** ★ 凭据**连接测试**：只验证、**不落库**（上游 `POST /api/devices/credentials/test`）。 */
+  DEVICE_CREDENTIAL_TEST: "/oecm/devices/credentials/test",
   /** Agent 发起设备变更申请（读列表 / 发起）。 */
   DEVICE_REQUESTS: "/oecm/device-requests",
   /** 批准 / 拒绝设备变更申请（只有人能）。 */
@@ -417,7 +419,11 @@ export async function capabilitiesEnvelope(config, deps = {}) {
  * 往 OECM 发一次**带 Bearer** 的调用（触发 / 申请 / 待批 / 批准 / 拒绝），
  * 并把结果归一化。**令牌只在宿主进程里**，绝不进响应体。
  *
- * @param spec `{ method, path, query?, body? }`（path 必须是 [ROUTES] 里那几个上游路径）
+ * @param spec `{ method, path, query?, body?, timeoutMs? }`（path 必须是 [ROUTES] 里那几个上游路径）
+ *   ⚠️ `timeoutMs` 是**逐次覆盖**，缺省仍用 `config.timeoutMs`（默认 5000）。**只有"会去打设备"
+ *      的路由才该覆盖它**：那些路由的耗时由设备的握手/认证决定，不是本进程能定的；
+ *      而 5s 一到就掐，用户看到的是"连不上 OECM"（`API_UNREACHABLE`）——
+ *      明明是"设备慢/口令被拒"，却把人指去查网络。覆盖值必须**有名有姓**地写清来由。
  * @returns `{ status, body }`；body 形如 `{ ok, upstreamStatus, from, response }`，
  *          `response` 是**上游原样的 JSON**（含它自己的错误码 / message / detail）——
  *          面板只转述，不重写。⚠️ 与 `fetchReport` 同一条纪律：错误必须可区分。
@@ -435,7 +441,7 @@ export async function callUpstream(config, spec, deps = {}) {
 
   const url = config.apiBase + spec.path + (spec.query ? "?" + spec.query : "");
   const headers = { authorization: `Bearer ${cred.token}`, accept: "application/json" };
-  const init = { method: spec.method, headers, signal: AbortSignal.timeout(config.timeoutMs) };
+  const init = { method: spec.method, headers, signal: AbortSignal.timeout(spec.timeoutMs ?? config.timeoutMs) };
   if (spec.body !== undefined) {
     headers["content-type"] = "application/json";
     init.body = JSON.stringify(spec.body);
@@ -492,12 +498,27 @@ export const UPSTREAM = {
   DEVICE_CONFIRM: "/api/devices/trust/confirm",
   DEVICE_UNTRUST: "/api/devices/trust",
   DEVICE_CREDENTIALS: "/api/devices/credentials",
+  /** ★ 凭据连接测试（`POST`；**只验证、不落库**）。 */
+  DEVICE_CREDENTIAL_TEST: "/api/devices/credentials/test",
   DEVICE_REQUESTS: "/api/device-requests",
   DEVICE_APPROVE: "/api/device-requests/approve",
   DEVICE_REJECT: "/api/device-requests/reject",
   DEVICE_EXECUTE: "/api/device-requests/execute",
   PROGRESS: "/api/inspection/progress",
 };
+
+/**
+ * ★★ 凭据**连接测试**这条路由的预算（毫秒）—— 与 `config.timeoutMs`（默认 5000）**分开**。
+ *
+ * ⚠️ 为什么必须分开：这条路由**真的去打设备**，而设备不是本进程能定的。后端
+ *    `RealCredentialValidator` 给**每一步** 10s（TCP/SSH 建连 → KEX → 口令认证 → 开
+ *    `netconf` subsystem），一次测试是这四步串起来 ⇒ 最坏情况远超 5s。
+ *    5s 一到就掐，用户看到的是代理超时（`API_UNREACHABLE`）**而不是那四类判定** ——
+ *    于是"口令错/被中间人挡下"被读成"网络不通"，而这两件事的正确动作完全不同。
+ * ⚠️ 这个数只表示**本进程愿意等多久**，不表示设备一定会在 20s 内答复；
+ *    真超时了也仍然报 `API_UNREACHABLE`（如实说"没测成"，不猜原因）。
+ */
+export const CREDENTIAL_TEST_TIMEOUT_MS = 20000;
 
 /**
  * 读一个 JSON 请求体（有上限；超限 / 不是 JSON ⇒ 明确拒绝，不静默当空对象）。
@@ -692,6 +713,19 @@ export function apply(ctx, config) {
     const b = await bodyOrError(req);
     if (b.error) return b.error;
     return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_CREDENTIALS, body: b.value });
+  });
+
+  // ⑬b 凭据**连接测试**（上游 `POST /api/devices/credentials/test`）：
+  //    ★ 这条路由**绝不落库** —— 它把请求原样转给上游那条"只验证、不写"的路由，
+  //      本进程既不写任何存储、也不把凭据写进任何响应体或日志；
+  //      回给浏览器的只有上游的判定（200 的长度，或 422 的 code + 一句人话）。
+  //    ⚠️ 它**不回显口令**：这一点与写入那条路由同一条纪律（上游按契约也只回长度）。
+  //    ★ 预算用 CREDENTIAL_TEST_TIMEOUT_MS（设备量级），**不是** config.timeoutMs ——
+  //      理由见那个常量的注释（后端逐步 10s，一次测试串四步；5s 会把它掐成"连不上"）。
+  registerJson(ROUTES.DEVICE_CREDENTIAL_TEST, "oecm-dsh-spike: credential test proxy", ["POST"], async (req) => {
+    const b = await bodyOrError(req);
+    if (b.error) return b.error;
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_CREDENTIAL_TEST, body: b.value, timeoutMs: CREDENTIAL_TEST_TIMEOUT_MS });
   });
 
   // ⑭ 设备变更申请：列表 / 单条（人）/ 发起（Agent 或人）

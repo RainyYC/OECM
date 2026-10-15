@@ -55,8 +55,11 @@ object DeviceAdminRoutes {
     /** `GET` 列设备 / `POST` 加设备 / `DELETE` 删设备（id 走查询串）。 */
     const val PATH_DEVICES: String = "/api/devices"
 
-    /** `POST` 写/覆盖凭据。 */
+    /** `POST` 写/覆盖凭据（先验证设备认证）。 */
     const val PATH_CREDENTIALS: String = "/api/devices/credentials"
+
+    /** `POST` 只验证凭据，不持久化。 */
+    const val PATH_CREDENTIAL_TEST: String = "/api/devices/credentials/test"
 
     /** `POST` 探指纹（**只握手，不认证、不改纳管状态**）。 */
     const val PATH_TRUST_PROBE: String = "/api/devices/trust/probe"
@@ -76,6 +79,7 @@ object DeviceAdminRoutes {
         "POST" to PATH_DEVICES,
         "DELETE" to PATH_DEVICES,
         "POST" to PATH_CREDENTIALS,
+        "POST" to PATH_CREDENTIAL_TEST,
         "POST" to PATH_TRUST_PROBE,
         "POST" to PATH_TRUST_CONFIRM,
         "DELETE" to PATH_TRUST,
@@ -91,11 +95,14 @@ object DeviceAdminRoutes {
         catalog: () -> DeviceCatalog,
         /** ★ 由**装配处**注入（它带着"取指纹用的空信任库"这个机制）⇒ 没有默认值。 */
         trust: DeviceTrust,
+        /** ★ 由**装配处**注入（它带着"这台设备已确认的锚"这个前提）⇒ 没有默认值。 */
+        credentialValidator: CredentialValidator,
     ): WebServer {
         server.register("GET", PATH_DEVICES) { r -> list(r, config, catalog(), credentials) }
         server.register("POST", PATH_DEVICES) { r -> add(r, config, store, runtimeProvider, clock) }
         server.register("DELETE", PATH_DEVICES) { r -> delete(r, config, store, credentials, runtimeProvider, clock) }
-        server.register("POST", PATH_CREDENTIALS) { r -> putCredential(r, config, store, credentials, runtimeProvider, clock) }
+        server.register("POST", PATH_CREDENTIALS) { r -> putCredential(r, config, store, credentials, runtimeProvider, clock, credentialValidator) }
+        server.register("POST", PATH_CREDENTIAL_TEST) { r -> testCredential(r, store, runtimeProvider, clock, credentialValidator) }
         server.register("POST", PATH_TRUST_PROBE) { r -> probe(r, config, store, trust, runtimeProvider, clock) }
         server.register("POST", PATH_TRUST_CONFIRM) { r -> confirm(r, config, store, trust, runtimeProvider, clock) }
         server.register("DELETE", PATH_TRUST) { r -> revoke(r, config, store, trust, runtimeProvider, clock) }
@@ -279,6 +286,7 @@ object DeviceAdminRoutes {
         credentials: CredentialVault,
         runtimeProvider: () -> AppRuntime,
         clock: Clock,
+        validator: CredentialValidator,
     ): WebResponse {
         capability(request.caller, ApiCapability.DEVICE_CREDENTIAL_WRITE)?.let { return it }
         val fields = parseBody(request) ?: return badBody()
@@ -290,9 +298,16 @@ object DeviceAdminRoutes {
             return badField("缺少 id / username / password")
         }
         if (id.any { it.isISOControl() } || username.any { it.isISOControl() }) return badField("字段含控制字符")
-        if (store.get(id) == null) {
+        val device = store.get(id)
+        if (device == null) {
             audit(runtimeProvider(), clock, request.caller, "device.credential.write", "failed:no_device", "device" to id)
             return noDevice()
+        }
+        // ★★ 先验证、后落库：**这份凭据必须现在就能用**（用户要求"测试成功可通才能继续"）。
+        //    没有这一步时，字段非空就回 200 ⇒ 界面说"已写入"，而错误推迟到下次巡检才发作，
+        //    那时现场的人会去查设备/网络/插件，唯独不会怀疑那次已经回 200 的写入。
+        (validator.validate(device, username, password) as? ValidationResult.Failed)?.let {
+            return validationFailed(runtimeProvider(), clock, request.caller, "device.credential.write", id, it.kind)
         }
         val overwrite = credentials.has(id)
         return try {
@@ -322,9 +337,81 @@ object DeviceAdminRoutes {
         }
     }
 
-    // ========================================================================
-    // 信任流：probe / confirm / revoke（切片③）
-    // ========================================================================
+    /**
+     * `POST /api/devices/credentials/test` —— **只验证，不落库**。
+     *
+     * 与 [putCredential] 的区别只有"写不写库"：验证逻辑与失败分类**完全共用**
+     * （否则向导里"测试通过"与写入时的判定会各自漂移，而症状是
+     * "测试说能通、保存却失败"，最难查的一类不一致）。
+     *
+     * ⚠️ 它存在的理由不是"让前端少写一点"：向导要在**用户按下完成之前**告诉他行不行，
+     *    而 `putCredential` 是"验证 + 写"的原子动作 —— 不能为了让前端试一次就先写进去。
+     */
+    private fun testCredential(
+        request: WebRequest,
+        store: DeviceTable,
+        runtimeProvider: () -> AppRuntime,
+        clock: Clock,
+        validator: CredentialValidator,
+    ): WebResponse {
+        capability(request.caller, ApiCapability.DEVICE_CREDENTIAL_WRITE)?.let { return it }
+        val fields = parseBody(request) ?: return badBody()
+        val id = fields["id"]?.trim().orEmpty()
+        val username = fields["username"]?.trim().orEmpty()
+        val password = fields["password"] ?: ""
+        if (id.isEmpty() || username.isEmpty() || password.isEmpty()) {
+            audit(runtimeProvider(), clock, request.caller, "device.credential.test", "failed:bad_request", "device" to id)
+            return badField("缺少 id / username / password")
+        }
+        val device = store.get(id) ?: run {
+            audit(runtimeProvider(), clock, request.caller, "device.credential.test", "failed:no_device", "device" to id)
+            return noDevice()
+        }
+        (validator.validate(device, username, password) as? ValidationResult.Failed)?.let {
+            return validationFailed(runtimeProvider(), clock, request.caller, "device.credential.test", id, it.kind)
+        }
+        // ★ 审计里**只有长度**：本接口拿到的口令比任何别的接口都更"半途"，
+        //   但录进审计的东西与写入路径**一模一样**（原文与散列都不记）。
+        audit(
+            runtimeProvider(), clock, request.caller, "device.credential.test", "ok",
+            "device" to id,
+            "username_len" to username.length.toString(),
+            "password_len" to password.length.toString(),
+        )
+        return WebResponse(
+            200,
+            body = InspectionTriggerRoutes.jsonObject(
+                "id" to id,
+                "tested" to "true",
+                "stored" to "false",
+                "username_len" to username.length.toString(),
+                "password_len" to password.length.toString(),
+            ),
+        )
+    }
+
+    /**
+     * 验证失败的**唯一出口**（两个路由共用）。
+     *
+     * ⚠️ 一律 **422**，不是 400/401：请求本身是合法的，是"这份凭据在这台设备上不成立" ——
+     *    400 会说成"你报文写错了"，401 会说成"你（调用方）没权限"，两者都会把人指错方向。
+     *
+     * ⚠️ 响应体只带该类的**稳定 code** 与一句人话（异常消息与堆栈留在服务端）：
+     *    分类信息必须在 code 上，否则界面只能显示无差别的"失败"，
+     *    而"改口令"与"停手查中间人"是两个相反的动作。
+     */
+    private fun validationFailed(
+        runtime: AppRuntime,
+        clock: Clock,
+        caller: AuthenticatedCaller,
+        action: String,
+        id: String,
+        kind: ValidationResult.Kind,
+    ): WebResponse {
+        audit(runtime, clock, caller, action, "failed:${kind.code}", "device" to id, "kind" to kind.name)
+        return WebResponse.error(422, kind.code, kind.message)
+    }
+
 
     private fun probe(
         request: WebRequest,

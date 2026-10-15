@@ -232,6 +232,9 @@ test("★★ 字段层（读·摘要映射）：`DIGEST_FIELD` 的取值必须�
 const BODY_FIELDS = {
   "POST /api/devices": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id", "host", "port"] },
   "POST /api/devices/credentials": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id", "username", "password"] },
+  // ★ 凭据**连接测试**（只验证、不落库）：与写入那条路由**同一个请求体形状**
+  //   （后端两条路由共用 parseBody + 同一套字段读取，见 DeviceAdminRoutes.testCredential）
+  "POST /api/devices/credentials/test": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id", "username", "password"] },
   "POST /api/devices/trust/probe": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id"] },
   "POST /api/devices/trust/confirm": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id", "fingerprint"] },
   "POST /api/inspection/triggers": { file: "app/src/main/kotlin/com/oecm/app/InspectionTriggerRoutes.kt", fields: ["device", "reason"] },
@@ -325,10 +328,11 @@ test("★ 类型层（进度）：数字字段是**裸数字**（不是带引号
 
 test("★ 类型层：白名单条目数钉死（新增/删除都要显式改）—— 防它慢慢变成摆设", () => {
   assert.equal(Object.keys(ROW_FIELDS).length, 4);
-  assert.equal(Object.keys(BODY_FIELDS).length, 9);
+  assert.equal(Object.keys(BODY_FIELDS).length, 10);
   assert.equal(TYPE_FACTS.length, 5);
   const rows = Object.values(ROW_FIELDS).reduce((n, s) => n + s.fields.length, 0);
   const bodies = Object.values(BODY_FIELDS).reduce((n, s) => n + s.fields.length, 0);
   assert.equal(rows, 8 + 11 + 9 + 9, "行字段白名单条目数变了（"+rows+"）");
-  assert.equal(bodies, 3 + 3 + 1 + 2 + 2 + 6 + 3 + 5 + 2, "请求体白名单条目数变了（"+bodies+"）");
+  // ⚠️ 10 条 = 9 条既有 + 「凭据连接测试」那一条（3 个字段，与写入那条同形）
+  assert.equal(bodies, 3 + 3 + 3 + 1 + 2 + 2 + 6 + 3 + 5 + 2, "请求体白名单条目数变了（"+bodies+"）");
 });

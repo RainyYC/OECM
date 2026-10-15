@@ -58,7 +58,13 @@ class DeviceAdminTest {
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
         return AppRuntime.assemble(
             config,
-            AssemblyOverrides(startWatcher = false, discoverPlugins = false, env = emptyMap()),
+            AssemblyOverrides(
+                startWatcher = false,
+                discoverPlugins = false,
+                env = emptyMap(),
+                // 本用例的对象不是"验证" ⇒ 别让它去连 10.1.2.3 等 10s（见 DeviceFixtures 的说明）。
+                credentialValidator = DeviceFixtures.alwaysValidCredentials(),
+            ),
         )
     }
 

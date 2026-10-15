@@ -33,6 +33,21 @@ internal object DeviceFixtures {
         return devicesDir(dir)
     }
 
+    /**
+     * 测试用凭据验证器：**一律通过**。
+     *
+     * ⚠️ 用它的那些用例，对象**不是**"验证"（是"口令不回显 / 审计只记长度 / 文件权限"）。
+     *    若让它们走真实验证器，每个用例都会去连一个不存在的地址并各等 10s ——
+     *    既拖慢，又把"这台机器上恰好网络可达"变成结论的一部分。
+     *    "验证本身"由 `CredentialValidationTest`（真设备）与 `DeviceCredentialGateTest`（路由）负责。
+     */
+    fun alwaysValidCredentials(): CredentialValidator =
+        CredentialValidator { _, _, _ -> ValidationResult.Success }
+
+    /** 永不通过（可指定类别）：用来钉"没验证通过就不许落库"这条。 */
+    fun rejectingCredentials(kind: ValidationResult.Kind): CredentialValidator =
+        CredentialValidator { _, _, _ -> ValidationResult.Failed(kind) }
+
     /** 放一台设备并给它在**凭据库**里配一条（`CredentialRef.Store(id)` —— 动态设备的唯一引用形态）。 */
     fun seedWithCredential(
         dir: Path,

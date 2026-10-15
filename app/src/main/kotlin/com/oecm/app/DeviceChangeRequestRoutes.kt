@@ -256,7 +256,12 @@ object DeviceChangeRequestRoutes {
         "host_key_mismatch" -> "对端指纹与已确认的锚不符（要改锚：撤销 → 重探 → 重确认）"
         "no_device" -> "设备不在纳管名单里"
         "bad_request" -> "请求内容不合法"
-        else -> "该操作未被允许（$code）"
+        // ★★ 凭据验证的四类：文案**取自** [ValidationResult.Kind] 本身，不在这里另抄一份。
+        //    抄一份的代价是"手动录入说 A、走审批说 B" —— 同一件事两种说法；而默认那句
+        //    （"该操作未被允许"）更糟：它把"这份凭据在这台设备上不成立"说成了**权限问题**，
+        //    于是人去看令牌、找管理员，而真相只是口令错了或对端身份可疑。
+        else -> ValidationResult.Kind.entries.firstOrNull { it.code == code }?.message
+            ?: "该操作未被允许（$code）"
     }
 
     private fun parseBody(request: WebRequest): Map<String, String>? {

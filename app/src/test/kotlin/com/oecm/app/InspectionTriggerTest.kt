@@ -673,6 +673,10 @@ class InspectionTriggerTest {
                 "POST /api/devices",
                 "DELETE /api/devices",
                 "POST /api/devices/credentials",
+                // 凭据**连接测试**：只验证、不落库（用户要求"测试成功可通才能继续"）。
+                // ⚠️ 它**是**写类（POST + 要 device.credential.write）—— 因为"验证一次口令"
+                //    必须先把口令发出去；把它当读类会让人以为它无害。
+                "POST /api/devices/credentials/test",
                 // t74 切片③：信任流三条（probe / confirm / revoke）
                 "POST /api/devices/trust/probe",
                 "POST /api/devices/trust/confirm",

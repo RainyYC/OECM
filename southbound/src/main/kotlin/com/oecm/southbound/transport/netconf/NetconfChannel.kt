@@ -21,6 +21,8 @@ import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.client.channel.ChannelSubsystem
 import org.apache.sshd.client.channel.ClientChannel
+import org.apache.sshd.common.SshException
+import org.apache.sshd.common.keyprovider.KeyIdentityProvider
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -73,7 +75,15 @@ internal class SshNetconfChannelFactory(
             )
             // ↓↓↓ 到这里为止，对端身份已经校验过；下面才是"把凭据交出去"。
             session.addPasswordIdentity(config.password)
-            session.auth().verify(config.connectTimeoutMillis)
+            try {
+                session.auth().verify(config.connectTimeoutMillis)
+            } catch (t: Throwable) {
+                // ★★ 认证是**独立的一步**，它的失败要就地分类（见 NetconfAuthException 的 KDoc）。
+                //    ⚠️ 必须**在这一层**判：再往外一层，MINA 的 SshException(14) 已经被
+                //    translateOrRethrow 裹成"连不上"，那时上层就只能靠解析字符串猜了 ——
+                //    而"口令被拒"与"网络不通"的界面动作完全不同（改口令 vs 查网络）。
+                throw SshHandshake.asAuthFailure(t, config.host, config.port) ?: t
+            }
 
             val channel: ChannelSubsystem = session.createSubsystemChannel("netconf")
             channel.open().verify(config.connectTimeoutMillis)
@@ -115,6 +125,22 @@ internal object SshHandshake {
         warn: (String) -> Unit = HostKeyVerifiers.defaultWarn,
     ): Pair<SshClient, HostKeyVerifier> {
         val client = SshClient.setUpDefaultClient()
+        // ★★ 【只允许"配置里那份口令"这一种身份】
+        //    `SshClient.setUpDefaultClient()` 在 `start()`（checkConfig）时发现
+        //    `keyIdentityProvider == null` 就自动装 `DefaultClientIdentitiesWatcher` ——
+        //    它读 `~/.ssh/id_*` 与 ssh-agent。而 MINA 的默认认证顺序是
+        //    `[publickey, keyboard-interactive, password]`，**publickey 排在口令前面**。
+        //
+        //    后果有两个，都是"静默"的：
+        //      ① **凭据验证会说谎**：口令打错了，但只要**运行 OECM 的这个账号**的私钥
+        //         被设备接受，认证就成功了 ⇒ 界面报"凭据可用"，而实际能用的根本不是它；
+        //      ② **绕过最小权限账号**（§9.2）：审计里记的是配置的用户名，
+        //         线上真正被认证的却是运维的个人密钥 —— 两者对不上，且没人看得出来。
+        //
+        //    ⇒ 显式置空（空 ⇒ 检查条件不成立 ⇒ 不装那个 watcher）。
+        //    这不是"关掉一个功能"：`NetconfConnectConfig` 里**本来就只有** username/password，
+        //    公钥认证从来不是一条被设计过的路径，它只是默认值带来的副作用。
+        client.keyIdentityProvider = KeyIdentityProvider.EMPTY_KEYS_PROVIDER
         // 按配置的策略校验对端公钥；拒绝的现场留在 verifier 里，由调用方转成专门异常。
         val hostKeyVerifier = HostKeyVerifiers.create(policy, host, port, warn)
         client.serverKeyVerifier = hostKeyVerifier
@@ -176,7 +202,9 @@ internal object SshHandshake {
     }
 
     /**
-     * 把失败翻译成**专门**的异常：主机密钥被拒 ⇒ [NetconfHostKeyException]；其余 ⇒ [NetconfConnectException]。
+     * 把失败翻译成**专门**的异常：
+     * 认证被拒 ⇒ [NetconfAuthException]（已在 [asAuthFailure] 里分好类，原样上抛）；
+     * 主机密钥被拒 ⇒ [NetconfHostKeyException]；其余 ⇒ [NetconfConnectException]。
      *
      * ⚠️ 返回值是 `Nothing`：调用点写 `translateOrRethrow(...)` 就等于"这里一定会抛出"，
      *    不会有人误以为"它可能正常返回"而继续往下走。
@@ -187,6 +215,10 @@ internal object SshHandshake {
         host: String,
         port: Int,
     ): Nothing {
+        // ★ 认证失败**已经**在认证那一步分好类了 —— 原样上抛，不要在这里重新裹成
+        //   "连不上"：那会把一个必然可修的问题（口令打错了）说成环境问题（网络不通），
+        //   于是用户去查防火墙，而真相只是少打了一个字符。
+        if (t is NetconfAuthException) throw t
         verifier.rejection()?.let { r ->
             throw NetconfHostKeyException(
                 host = r.host,
@@ -204,6 +236,44 @@ internal object SshHandshake {
             "连接 NETCONF 设备失败（$host:$port）：${t.javaClass.simpleName}: ${t.message}",
             t,
         )
+    }
+
+    /**
+     * `SSH_MSG_DISCONNECT` 的码 14：`NO_MORE_AUTH_METHODS_AVAILABLE`。
+     *
+     * ★ 为什么是这个码而不是"异常类名里有没有 Auth"：MINA **没有**专门的认证异常类型
+     *   （sshd-common 2.20 里只有笼统的 [SshException]）。它把"所有客户端认证方式都被对端拒了"
+     *   表达为 `new SshException(14, "No more authentication methods available")`
+     *   （见 `ClientUserAuthService.tryNext` 的字节码）。⇒ 断这个**断开码**是**结构化**判据，
+     *   断字符串才是"靠解析 message 猜"，而后者是 [NetconfErrors] 开头点名批评的做法。
+     */
+    private const val NO_MORE_AUTH_METHODS: Int = 14
+
+    /** `cause` 链的深度上限：防病态链条把这里变成死循环。 */
+    private const val MAX_CAUSE_DEPTH: Int = 8
+
+    /**
+     * 认证失败 ⇒ [NetconfAuthException]；不是认证失败 ⇒ `null`（调用方原样重抛，交给 [translateOrRethrow]）。
+     *
+     * ⚠️ 走 `cause` 链：MINA 的 future 有时把原异常再包一层。
+     */
+    fun asAuthFailure(t: Throwable, host: String, port: Int): NetconfAuthException? {
+        var cur: Throwable? = t
+        var depth = 0
+        while (cur != null && depth < MAX_CAUSE_DEPTH) {
+            if (cur is SshException && cur.disconnectCode == NO_MORE_AUTH_METHODS) {
+                return NetconfAuthException(
+                    // ⚠️ 面向运维的文本里不许出现 Markdown 记号（见 handshake 里的同类提醒）：
+                    //    强调用「」，不用星号。
+                    "设备 $host:$port 拒绝了这个用户名/口令（对端主机密钥「已」核对通过，故这条路径不涉及" +
+                        "中间人；请确认账号存在、口令正确、且该账号允许口令登录）。",
+                    t,
+                )
+            }
+            cur = cur.cause
+            depth++
+        }
+        return null
     }
 }
 

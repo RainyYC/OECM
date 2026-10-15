@@ -46,6 +46,10 @@ internal class MinaMockDevice(private val config: MockDeviceConfig) : MockDevice
 
     private val sessionCounter = AtomicInteger(0)
 
+    /** 认证观测（见 [MockDeviceHandle.publickeyAuthAttempts] 的说明：`0` 才是那条性质的证据）。 */
+    private val pubkeyAttempts = AtomicInteger(0)
+    private val passwordAttempts = AtomicInteger(0)
+
     /** 主机密钥（在 [start] 时加载/生成；指纹与路径都从这里对外报出）。 */
     private lateinit var hostKey: HostKey.Loaded
 
@@ -82,6 +86,10 @@ internal class MinaMockDevice(private val config: MockDeviceConfig) : MockDevice
 
     override val receivedHellos: List<String> get() = helloLog.toList()
 
+    override val publickeyAuthAttempts: Int get() = pubkeyAttempts.get()
+
+    override val passwordAuthAttempts: Int get() = passwordAttempts.get()
+
     override fun clearReceived() {
         rpcLog.clear()
     }
@@ -95,10 +103,15 @@ internal class MinaMockDevice(private val config: MockDeviceConfig) : MockDevice
         hostKey = HostKey.loadOrCreate(config.hostKeyPath)
         sshd.keyPairProvider = hostKey.provider
         sshd.passwordAuthenticator = PasswordAuthenticator { user, pass, _ ->
+            passwordAttempts.incrementAndGet()
             user == config.username && pass == config.password
         }
         // 只认口令：公钥路径对 mock 没有价值，关掉可减少"意外连上"的路径。
-        sshd.publickeyAuthenticator = PublickeyAuthenticator { _, _, _ -> false }
+        // ⚠️ 仍然**计数**：OECM 侧的"只用口令认证"这条性质，唯一的证据就是这里恒为 0。
+        sshd.publickeyAuthenticator = PublickeyAuthenticator { _, _, _ ->
+            pubkeyAttempts.incrementAndGet()
+            false
+        }
         sshd.subsystemFactories = listOf(NetconfSubsystemFactory(this))
         sshd.shellFactory = null // 只提供 netconf subsystem，不给 shell/exec
         sshd.commandFactory = null

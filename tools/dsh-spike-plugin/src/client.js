@@ -70,6 +70,8 @@ const ROUTES = {
   DEVICE_CONFIRM: "oecm/devices/trust/confirm",
   DEVICE_UNTRUST: "oecm/devices/trust",
   DEVICE_CREDENTIALS: "oecm/devices/credentials",
+  /** ★ 只测连接、**不落库**（上游 `POST /api/devices/credentials/test`；向导靠它决定能不能继续）。 */
+  DEVICE_CREDENTIAL_TEST: "oecm/devices/credentials/test",
   DEVICE_REQUESTS: "oecm/device-requests",
   DEVICE_APPROVE: "oecm/device-requests/approve",
   DEVICE_REJECT: "oecm/device-requests/reject",
@@ -1656,8 +1658,69 @@ function DeleteDeviceConfirm(props) {
   });
 }
 
+/** @oecm-cred-gate:begin */
+/**
+ * ★★ 凭据**连接测试**的失败分类（`POST /api/devices/credentials/test` 的四个 **422 code**）。
+ *
+ * ⚠️ 四个 code **逐字照抄后端**（`ValidationResult.Kind`，见 app 侧 `CredentialValidation`）。
+ * ★★ 四句话**必须分开**：把它们塌成一句"验证失败"会把**相反**的动作混成同一个提示 ——
+ *    · `credential_host_key_failed`：要人**停手**、带外核对（对端可能是中间人）；
+ *    · `credential_auth_failed`：对端身份已确认，要人**改口令**再试；
+ *    · `credential_no_trust_anchor`：要人**先回去做第 ② ③ 步**（OECM 拒绝把口令发给
+ *      一个身份还没确认过的对端）；
+ *    · `credential_unreachable`：**根本没验过**（网络 / 端口 / NETCONF 服务）——
+ *      不能据此认为这份凭据可用。
+ * ⚠️ 文案里不许出现 markdown 记号（本面板没有渲染器；`bundle.mjs --check` 会拦 `**`）。
+ */
+const CRED_TEST_FAIL = {
+  credential_no_trust_anchor: "这台设备还没有确认过信任锚（指纹）：OECM 拒绝把口令发给一个身份未确认的对端。请先回到第 ② ③ 步与设备控制台核对指纹，再回来测试。",
+  credential_host_key_failed: "对端的密钥与已确认的指纹不一致 —— 这可能是中间人在冒充这台设备。请停手，改用设备控制台等带外方式核对；在这里重试并不能解决它。",
+  credential_auth_failed: "对端身份已确认，但它拒绝了这个用户名/口令（认证失败）。请核对账号与权限后重新输入，再测一次。",
+  credential_unreachable: "连不上这台设备（网络 / 端口 / NETCONF 服务），所以这份凭据根本没有被验证过 —— 不能据此认为它可用。请先查通不通。",
+};
+
+/** 认得出这四个 code 之一 ⇒ 给出那一条中文解释；认不出 ⇒ null（调用方显示后端原话，不替它编原因）。 */
+function credFailReason(code) {
+  return typeof CRED_TEST_FAIL[code] === "string" ? CRED_TEST_FAIL[code] : null;
+}
+
+/**
+ * ★★ 这份凭据测试通过了吗 —— 「测试通过」记的是**版次**，不是"曾经通过"这个布尔值。
+ *
+ * ⚠️ 为什么是版次：`passedRev === credRev` 把"通过的那一份"与"现在填的这一份"绑成同一个东西。
+ *    改过用户名/口令 ⇒ `credRev` +1 ⇒ 立刻不相等 ⇒ 旧回执**自动**失效（不需要谁记得去清一个布尔位）。
+ *    （若写成 `passed: true` 那种布尔位，就得在**每一处**改动的地方记得置回 false —— 漏一处，
+ *      界面上就会出现"拿 A 测的通过，去写 B"。）
+ */
+function credTestPassed(passedRev, credRev) {
+  return passedRev === credRev;
+}
+
+/** 「完成（写入凭据）」能不能点：两个字段都非空，**且**当前这一版凭据测试通过。 */
+function canFinishCredential(cred, passedRev, credRev) {
+  return cred.username !== "" && cred.password !== "" && credTestPassed(passedRev, credRev);
+}
+
+/** 「测试连接」能不能点：两个字段都非空，且没有一次测试正在飞（请求期间不许重复点）。 */
+function canTestCredential(cred, testing) {
+  return cred.username !== "" && cred.password !== "" && testing !== true;
+}
+
+/**
+ * 取出**属于当前这一版凭据**的回执：版本对不上的（用户改过）一律当作没有 ——
+ * 既不能拿它放行「完成」，也不该把它显示成"现在这份凭据的结果"。
+ */
+function credTestOf(credTest, credRev) {
+  return credTest !== null && credTest.rev === credRev ? credTest : null;
+}
+/** @oecm-cred-gate:end */
+
 /**
  * 加设备向导（4 步）。
+ *
+ * ★★ ④ 凭据是「**先测后写**」：用户填的这一份必须先经 `POST /api/devices/credentials/test`
+ *    在**这台设备上**真的认证通过，「完成（写入凭据）」才可点；改过用户名/口令 ⇒ 那份回执作废，
+ *    必须重测。两条路由在后端**共用同一套判定**，所以不会出现"测试说能通、写入却失败"的漂移。
  *
  * ★★ 顺序是 Lead 的裁决：**① 连接信息 → ② 取指纹（probe）→ ③ 人工确认 → ④ 凭据**。
  *    "probe 在前、凭据在后"由 t73 的 `HostKeyProbe`（只做 KEX、不认证）使能 ——
@@ -1681,6 +1744,17 @@ function AddDeviceWizard(props) {
   const [manualMode, setManualMode] = React.useState(false);
   const [manual, setManual] = React.useState("");
   const [cred, setCred] = React.useState({ username: "", password: "" });
+  // ★★ 连接测试的**归属**（这一版凭据通过没通过）——用版次表示，而不是"再存一份口令去比对"：
+  //    口令在本组件里不许多留一份副本。
+  //      credRev  ：每改一次用户名/口令 +1（见 editCred）
+  //      passedRev：记「**哪一版**通过了测试」；与 credRev 不等 ⇒ 那份回执一律作废
+  //   ⚠️ 测试是**异步**的 ⇒ 回执里必须记下它自己是哪一版的（`credTest.rev`），
+  //      回来时与当时的 credRev 对不上就**不显示**（否则界面上会留下一行"通过了"，
+  //      而它描述的那份凭据已经被用户改掉了）。
+  const [credRev, setCredRev] = React.useState(0);
+  const [passedRev, setPassedRev] = React.useState(-1);
+  // 测试回执：null=还没测过；{ rev, state: "testing" | "passed" | "failed", text }
+  const [credTest, setCredTest] = React.useState(null);
   const [note, setNote] = React.useState(null);
 
   const field = function (key, label, extra) {
@@ -1696,6 +1770,17 @@ function AddDeviceWizard(props) {
       }),
       extra ? jsx("span", { key: "e", style: { color: "var(--dsw-alias-label-tertiary)" }, children: extra }) : null,
     ] });
+  };
+
+  /**
+   * 改用户名 / 口令：**同时**作废上一次测试回执。
+   *
+   * ⚠️ 没有这一步就会出现最要命的那种形态：拿 A 口令测得"通过" ⇒ 用户把口令改成 B
+   *    ⇒ 点「完成」把 B 写进去 —— 那个"通过"根本没测过 B（旧回执被当成了新凭据的通行证）。
+   */
+  const editCred = function (key, value) {
+    setCred(function (c) { const n = Object.assign({}, c); n[key] = value; return n; });
+    setCredRev(function (n) { return n + 1; });
   };
 
   const stepOne = function () {
@@ -1728,14 +1813,71 @@ function AddDeviceWizard(props) {
     });
   };
 
+  /**
+   * ★★ 「测试连接」：拿**用户刚填的这一份**凭据去设备上真的认证一次
+   *    （上游 `POST /api/devices/credentials/test`；那条路由**只验证、不落库**）。
+   *
+   * ⚠️ 为什么必须有它：写入那条路由是"验证 + 写"的原子动作 ⇒ 不能为了"先试一次"就把
+   *    一份还没确认能用的凭据写进去。测试通过之前「完成（写入凭据）」是禁用的。
+   * ⚠️ 失败按**四个 422 code** 分开说话（见 CRED_TEST_FAIL）：其中
+   *    `credential_host_key_failed` 的正确反应是**停手带外核对**，不是重试；
+   *    把它和"口令打错了"混成一句，等于把两个相反的动作指成同一个。
+   */
+  const stepTest = function () {
+    // ★ 记下这一份凭据的版次：回来时版次变了（用户改过）⇒ 这份回执不属于当前这一版
+    const rev = credRev;
+    setCredTest({ rev: rev, state: "testing", text: "正在用这一份凭据连到设备上测试（只测试：不写入、不落库）…" });
+    callJson(ROUTES.DEVICE_CREDENTIAL_TEST, { method: "POST", body: { id: form.id, username: cred.username, password: cred.password } }).then(function (r) {
+      if (!r.ok) {
+        // ★ 失败 ⇒ 连"上一次通过"也一并作废（「完成」必须回到禁用）
+        setPassedRev(-1);
+        // ⚠️ 两种错误形状分得开（沿用 callJson 的纪律）：
+        //    宿主半边自己的错误（连不上 OECM / 令牌读不到）没有 response；
+        //    上游的拒绝则带它自己的 code 与原话。
+        if (r.body.error !== undefined) {
+          setCredTest({ rev: rev, state: "failed", text: "测试没能发出去：" + describeCall(r).text });
+          return;
+        }
+        const up = r.body.response ?? {};
+        const code = typeof up.error === "string" ? up.error : "";
+        const why = credFailReason(code);
+        setCredTest({
+          rev: rev,
+          state: "failed",
+          text: (why === null
+            ? (code === "" ? "后端拒绝了这次测试，且没有给出错误码。" : "后端拒绝了这次测试，原因不在已知的四类里（error=" + code + "）。")
+            : why) + " 后端原话：" + describeCall(r).text,
+        });
+        return;
+      }
+      const up = r.body.response ?? {};
+      setPassedRev(rev);
+      setCredTest({
+        rev: rev,
+        state: "passed",
+        // ★ 成功行说清两件事：这一份**在这台设备上**认证通过、以及**口令没有被保存**
+        text: "这一份凭据已经在这台设备上认证通过；口令没有被保存（后端只回长度：username_len=" + textOf(up.username_len) + " · password_len=" + textOf(up.password_len) + "）。现在可以点「完成（写入凭据）」。",
+      });
+    });
+  };
+
   const stepFour = function () {
-    setNote({ tone: "muted", text: "正在写入凭据…" });
+    setNote({ tone: "muted", text: "正在写入凭据（后端在写入这条路由上会再验一次）…" });
     callJson(ROUTES.DEVICE_CREDENTIALS, { method: "POST", body: { id: form.id, username: cred.username, password: cred.password } }).then(function (r) {
       const d = describeCall(r);
       // ★ 提交后**立即清空**组件状态里的口令（不进任何存储）
       setCred({ username: "", password: "" });
-      if (!r.ok) { setNote(d); return; }
+      // ★ 写入这一路自己也带着验证：失败 ⇒ 那一版"测试通过"的回执一并作废（口令已清空，必须重填重测）
+      setCredRev(function (n) { return n + 1; });
+      setPassedRev(-1);
+      if (!r.ok) {
+        const up = r.body.response ?? {};
+        const why = credFailReason(typeof up.error === "string" ? up.error : "");
+        setNote({ tone: "danger", text: (why === null ? "" : why + " ") + d.text });
+        return;
+      }
       const up = r.body.response ?? {};
+      setCredTest(null);
       setNote({ tone: "ok", text: "完成：凭据已写入（后端只回长度：username_len=" + textOf(up.username_len) + " · password_len=" + textOf(up.password_len) + "）。" });
       setStep(5);
     });
@@ -1833,6 +1975,10 @@ function AddDeviceWizard(props) {
       }),
     ] });
   } else if (step === 4) {
+    // ★★ 只显示**属于当前这一版凭据**的回执（用户改过用户名/口令 ⇒ 版次变了 ⇒ 旧回执不再显示，
+    //    也不能放行「完成」）。`testing` 只用来让按钮在请求飞行期间不可重复点。
+    const testShown = credTestOf(credTest, credRev);
+    const testing = testShown !== null && testShown.state === "testing";
     body = jsxs("div", { key: "s4", children: [
       jsx("label", { key: "u", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
         jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "用户名" }),
@@ -1842,7 +1988,7 @@ function AddDeviceWizard(props) {
           type: "text",
           autoComplete: "off",
           value: cred.username,
-          onChange: function (e) { const v = e.target.value; setCred(function (c) { return { username: v, password: c.password }; }); },
+          onChange: function (e) { editCred("username", e.target.value); },
           style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
         }),
       ] }),
@@ -1854,18 +2000,38 @@ function AddDeviceWizard(props) {
           type: "password",
           autoComplete: "new-password",
           value: cred.password,
-          onChange: function (e) { const v = e.target.value; setCred(function (c) { return { username: c.username, password: v }; }); },
+          onChange: function (e) { editCred("password", e.target.value); },
           style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
         }),
       ] }),
       jsx("div", { key: "w", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)", marginBottom: "6px" }, children:
-        "⚠️ 此操作会替换该设备当前凭据：之后所有对这个设备的连接都用这个账号。" }),
-      jsx(Button, {
-        key: "n", "data-oecm-spike": "wizard-finish", variant: "outline", size: "sm",
-        disabled: cred.username === "" || cred.password === "",
-        onClick: stepFour,
-        children: "完成（写入凭据）",
-      }),
+        "⚠️ 先测后写：这份凭据必须在这台设备上测试通过，才能写入。此操作会替换该设备当前凭据：之后所有对这个设备的连接都用这个账号。" }),
+      jsxs("span", { key: "a", style: { display: "inline-flex", gap: "8px", alignItems: "center" }, children: [
+        jsx(Button, {
+          key: "t", "data-oecm-spike": "wizard-test", variant: "outline", size: "sm",
+          disabled: !canTestCredential(cred, testing),
+          onClick: stepTest,
+          children: testing ? "正在测试…" : "测试连接",
+        }),
+        jsx(Button, {
+          key: "n", "data-oecm-spike": "wizard-finish", variant: "outline", size: "sm",
+          // ★★ 只有**当前这一版**凭据测试通过才可点（判据在同文件的 canFinishCredential：
+          //    两个字段非空 **且** passedRev === credRev）⇒ 没测过 / 测挂了 / 改过了，一律禁用。
+          //    后端在写入那条路由上会再验一次 ⇒ 两道都要求"这份凭据在这台设备上真能认证"。
+          disabled: !canFinishCredential(cred, passedRev, credRev),
+          onClick: stepFour,
+          children: "完成（写入凭据）",
+        }),
+      ] }),
+      testShown !== null
+        ? jsx("div", {
+          key: "r",
+          "data-oecm-spike": "wizard-test-result",
+          "data-test-state": testShown.state,
+          style: { fontSize: "12px", marginTop: "8px", color: testShown.state === "failed" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" },
+          children: testShown.text,
+        })
+        : null,
     ] });
   } else {
     body = jsxs("div", { key: "s5", children: [
@@ -1881,7 +2047,7 @@ function AddDeviceWizard(props) {
     children: [
       jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "添加设备（" + String(Math.min(step, 4)) + "/4 步）" }),
       jsx("div", { key: "s", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
-        "① 连接信息 → ② 取指纹（只握手、不发凭据）→ ③ 人工确认（与设备控制台核对）→ ④ 凭据。任何一步失败都不会回滚前面的步骤（半途的设备是可继续、可删除的）。" }),
+        "① 连接信息 → ② 取指纹（只握手、不发凭据）→ ③ 人工确认（与设备控制台核对）→ ④ 凭据（先在这台设备上测试通过，才能写入）。任何一步失败都不会回滚前面的步骤（半途的设备是可继续、可删除的）。" }),
       body,
       note
         ? jsx("div", { key: "n", "data-oecm-spike": "wizard-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text })

@@ -659,16 +659,28 @@ F2 count 是字符串、F3 没有 capabilities 端点、F4 只认 human 令牌�
 
 ```
 ① 连接信息 → POST /oecm/devices
-② 取指纹   → POST /oecm/devices/trust/probe     （只握手、不发凭据）
-③ 人工确认 → POST /oecm/devices/trust/confirm   （勾选 + 回传**界面看到的**指纹）
-④ 凭据     → POST /oecm/devices/credentials     （type=password，提交后立即清空组件状态）
+② 取指纹   → POST /oecm/devices/trust/probe          （只握手、不发凭据）
+③ 人工确认 → POST /oecm/devices/trust/confirm        （勾选 + 回传**界面看到的**指纹）
+④ 凭据     → POST /oecm/devices/credentials/test     （[测试连接]：**只验证、不落库**）
+           → POST /oecm/devices/credentials          （[完成]：type=password，提交后立即清空组件状态）
 ```
 · ★★ **`trusted=false` 不是失败、不弹红错**：它正是"要你与设备控制台核对"的那一步 ——
   用非红措辞显示 `reason`，并给出**可粘贴进 known_hosts 的一行**。
 · ⚠️ **没有"一键接受新指纹"**：文案明确要走 撤销信任 → 重新 probe → 重新确认。
 · 手填指纹**允许**（P11），但显式标注**它比 probe 弱**，且仍需勾选确认。
 · 任何一步失败**不回滚**前面的步骤（半途的设备可继续、可删除）。
-· ⚠️ 设计文 §9.2/§4.1 写的还是"凭据在前"（那份文档早于 t73）⇒ **以本实现为准，文档待更新**。
+· ★★ **④ 是"先测后写"**（用户要求"测试成功可通才能继续"）：
+  「完成（写入凭据）」在**当前这一版**凭据测试通过之前**一直是禁用的**；
+  用户名/口令被改动 ⇒ 上一次的"通过"**作废**（既不显示也不再放行），必须重测。
+  ⚠️ 判据是**版次**（`passedRev === credRev`）而不是一个"曾经通过"的布尔位 ——
+  后者会出现"拿 A 测通、把 B 写进去"。
+· ★ 测试失败的**四类各说各的话**（`credential_no_trust_anchor` / `_host_key_failed` /
+  `_auth_failed` / `_unreachable`）：把"口令被拒"与"可能是中间人"塌成一句，
+  等于把两个**相反**的动作（改输入 vs 停手核对）指成同一个。
+· ★ 宿主半边给这条**会去打设备**的路由单独放了超时（`CREDENTIAL_TEST_TIMEOUT_MS`，20s）：
+  本插件默认的 5s 是**读类**路由的预算，用它卡这条会让"设备慢"显示成代理超时 ——
+  即把一个能修的问题说成环境问题。
+· ★ 设计文 §9.2/§4.1 已同步改成"锚在前、凭据在后"（含 ④ 的测试这一步）。
 
 ### 21.3 两条纪律（都用断言/文案钉住）
 

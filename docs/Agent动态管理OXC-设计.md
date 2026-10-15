@@ -280,8 +280,13 @@ Lead 的理解（**待用户确认**）：
    `(?i)(password|passwd|pwd|secret|token|credential|private[-_.]?key|api[-_.]?key)` ⇒ **拒绝该次写入**
    （写入口给 `400 bad_request`，启动加载给**启动失败**）。
    ⇒ "有人把口令塞进设备表"这条路被**同一条正则**堵死，不是靠新写一条。
-2. **HTTP 层只认一个口令入口**：除 `POST /api/devices/credentials` 外，**任何**路由的扁平 JSON 里
-   出现口令形状的字段名（同一条正则）⇒ `400 bad_request`，且**审计只记"字段名形状"不记值**。
+2. **HTTP 层只认两个口令入口**（★ 用户裁定"允许界面输入用户名/口令"后新增了第二个）：
+   `POST /api/devices/credentials`（**先验证、后落库**）与
+   `POST /api/devices/credentials/test`（**只验证、绝不落库**，供向导"测试成功才能继续"用）。
+   除这两条外，**任何**路由的扁平 JSON 里出现口令形状的字段名（同一条正则）⇒ `400 bad_request`，
+   且**审计只记"字段名形状"不记值**。
+   ⚠️ **两条路由必须共用同一套验证与分类**（`CredentialValidation`）——各写一份必然漂移，
+   而症状是"测试说能通、写入却失败"，是最难查的一类不一致。
 3. **响应体永不回显**：凭据路由的响应只有 `{id, key, username_len, password_len, stored:true}`
    （★ 连 `username` 都不回显 —— 它也是自由文本，且 UI 手上本来就有用户刚输入的值）。
    一条断言：任何响应体里**不出现**提交过的口令（含 base64/URL 编码形态）。
@@ -292,15 +297,24 @@ Lead 的理解（**待用户确认**）：
 
 ### 4.1 全流程（4 步 + 2 个显式动作）
 
+★ **顺序在 t73 之后变了，而且是必须变**：锚（指纹确认）**先于**凭据。
+理由见 4.3 —— 凭据现在要"先测后写"，而**测试必须把口令发出去**，
+没有一个已确认的对端身份锚，我们**拒绝**把口令发给"自称是它"的任何人。
+
 ```
 ① 填连接信息        POST /api/devices              {id,host,port,vendor,model}     ⇒ 200（表里有它了，state=PENDING_TRUST）
-② 填凭据            POST /api/devices/credentials  {id,username,password}          ⇒ 200（进凭据库，不回显）
-③ 取指纹（只握手）  POST /api/devices/trust/probe  {id}                             ⇒ 200 {algorithm,fingerprint,seenAt}
+② 取指纹（只握手）  POST /api/devices/trust/probe  {id}                             ⇒ 200 {algorithm,fingerprint,seenAt}
    ★ 界面展示指纹（完整 hex + 便于口头核对的短指纹）+ 提示"与设备控制台核对"
-④ 人工确认          POST /api/devices/trust/confirm {id,fingerprint}                ⇒ 200（写进该设备自己的锚）
+   ★ 这一步**一个字节的凭据都不发**（只做 KEX，不认证）
+③ 人工确认          POST /api/devices/trust/confirm {id,fingerprint}                ⇒ 200（写进该设备自己的锚）
    ★ confirm **必须回传界面看到的那个指纹**（防盲签，同 t65 的 digest 规则）
+④ 测试凭据          POST /api/devices/credentials/test {id,username,password}       ⇒ 200（**只验证，不落库**）
+   ★ 测通才允许走下一步（用户要求"测试成功可通才能继续"）
+⑤ 写入凭据          POST /api/devices/credentials  {id,username,password}          ⇒ 200（进凭据库，不回显）
+   ★ 这条路由**自己也验一遍**（验证不过 ⇒ 422 且不落库）：向导那道闸是体验，
+     服务端这道闸才是事实 —— 否则绕过界面直接 POST 就能把一份错的凭据写进去
                           ↓
-              （可选）撤销：DELETE /api/devices/trust?id=<id> ⇒ 200（回到 PENDING_TRUST，不删设备）
+              （可选）撤销：DELETE /api/devices/trust?id=<id> ⇒ 200（回到 PENDING_TRUST，不删设备/凭据）
 ```
 
 ### 4.2 ★ 那一步"取指纹"到底做了什么（必须定死）
@@ -326,6 +340,19 @@ Lead 的理解（**待用户确认**）：
 （例如 `probeHostKey(host, port): HostKeyFingerprint`），然后 probe 路由改调它、凭据顺序可以后置。
 ⚠️ **这是本笔发现的"必须先改代码才能做到某个说法"的地方** —— 按纪律**停在文档里报 Lead**（§11 的 P2），
 不在本笔顺手改。
+
+#### 4.3.1 后记：这个改动后来真的做了，于是顺序**反过来**了（不再是可选项）
+
+上面那段"报 Lead"的改动已经落地（`HostKeyProbe`：只做 KEX + 取指纹，**零次认证**，
+由 `HostKeyProbeTest` 在**线缆层**断言"认证回调 0 次"）⇒ 现在：
+
+- 向导/文档的顺序是 **① 连接信息 → ② probe → ③ confirm → ④ 测试凭据 → ⑤ 写入凭据**；
+- ★★ 而"先存凭据再 probe"这个旧顺序**已经不可行**了：凭据现在要"先测后写"，
+  测试必然要把口令发出去，**没有已确认的锚时我们只有一个回答** ——
+  `422 credential_no_trust_anchor`（见 6.5）。这不是保守，是 4.3 自己写的理由：
+  "不必把口令先交给一个未验证的对端"。
+- ⇒ 于是"顺序冲突"从"体验取舍"变成了**结构约束**：锚是凭据测试的前置。
+  任何把凭据步骤提前的改动都会立刻撞上这个 422（而不是安静地降级成"不校验对端"）。
 
 ### 4.4 信任锚存哪、谁写、可不可撤销
 
@@ -405,7 +432,8 @@ Lead 的理解（**待用户确认**）：
 | `POST /api/devices/trust/probe` | `device.manage` | 探指纹（**一次握手**） |
 | `POST /api/devices/trust/confirm` | `device.manage` | 确认指纹 |
 | `DELETE /api/devices/trust` | `device.manage` | 撤销信任 |
-| `POST /api/devices/credentials` | **`device.credential.write`** | 写/覆盖凭据 |
+| `POST /api/devices/credentials` | **`device.credential.write`** | 写/覆盖凭据（**先验证**） |
+| `POST /api/devices/credentials/test` | **`device.credential.write`** | 只验证凭据（**绝不落库**） |
 | `POST /api/device-requests` | `device.request` | Agent 发起申请 |
 | `GET /api/device-requests` | `approval.decide` | 列待批（**Agent 看不到**，同 t65） |
 | `GET /api/device-requests?id=` | **本人或 `approval.decide`** | 轮询自己那条（Agent 不瞎） |
@@ -444,7 +472,8 @@ Lead 的理解（**待用户确认**）：
 | POST | `/api/devices/trust/probe` | `device.manage` | **200** `{id,algorithm,fingerprint,short,seenAt}` | 只握手取指纹（**不改纳管状态**） |
 | POST | `/api/devices/trust/confirm` | `device.manage` | **200** `{id,trust:"CONFIRMED",fingerprint,confirmedAt}` | 写信任锚（必须回传看到的指纹） |
 | DELETE | `/api/devices/trust?id=<id>` | `device.manage` | **200** `{id,trust:"PENDING_TRUST"}` | 撤销信任（不删设备/凭据） |
-| POST | `/api/devices/credentials` | **`device.credential.write`** | **200** `{id,key,username_len,password_len,stored:true}` | 写/覆盖凭据（**不回显**） |
+| POST | `/api/devices/credentials/test` | **`device.credential.write`** | **200** `{id,tested:"true",stored:"false",username_len,password_len}`；验证不过 **422** `{error:<四类之一>,message}` | 只用这份凭据认证一次（**绝不落库**） |
+| POST | `/api/devices/credentials` | **`device.credential.write`** | **200** `{id,key,username_len,password_len,stored:true}`；验证不过 **422**（同上，**且不落库**） | 写/覆盖凭据（**不回显**；**先验证后落库**） |
 | POST | `/api/device-requests` | `device.request` | **202** `{requestId,kind,state:"PENDING",expiresAt,digest}` | Agent 发起设备变更申请 |
 | GET | `/api/device-requests` | `approval.decide` | **200** `{requests:[…],count}` | 列待批（Agent ⇒ 403） |
 | GET | `/api/device-requests?id=<id>` | 本人或 `approval.decide` | **200** `{…}` | 轮询自己那条 |
@@ -476,8 +505,11 @@ Lead 的理解（**待用户确认**）：
 ```
 
 ★ 三条处置规则（都可检查）：
-1. **口令只在** `POST /api/devices/credentials` 与 `POST /api/device-requests`（`kind=device.credential.write`）
-   两个位置被接受；**其它任何**路由的 body 里出现口令形状的**键名** ⇒ `400 bad_request`（§3.4）。
+1. **口令只在** `POST /api/devices/credentials`、`POST /api/devices/credentials/test`
+   与 `POST /api/device-requests`（`kind=device.credential.write`）**三个**位置被接受；
+   **其它任何**路由的 body 里出现口令形状的**键名** ⇒ `400 bad_request`（§3.4）。
+   ⚠️ 三条路口的审计**一律只记长度**（原文与散列都不记）——"测试"这条路拿到的口令最"半途"，
+   但它进审计的东西与写入路径**一模一样**，不因为"反正没存"就放松。
 2. 口令**不许**出现在查询串（会被日志/历史/Referer 带走）⇒ 带口令的请求一律 **POST body**。
 3. 申请体里带口令 ⇒ ★ 它的原文**同样进凭据库/内存**，但**审计只记长度**；
    ⚠️ 且**审批人看不到口令**（待批列表里只有 `id/kind/host/username_len/password_len`）——
@@ -499,6 +531,10 @@ Lead 的理解（**待用户确认**）：
 {"id":"PORT9","algorithm":"SHA256","fingerprint":"SHA256:AbCd…","short":"Ab:CD:…","seenAt":"2026-10-13T10:01:00Z"}
 // 200 POST /api/devices/credentials —— ★ 只有长度，没有任何回显
 {"id":"PORT9","key":"PORT9","username_len":"7","password_len":"12","stored":"true"}
+// 200 POST /api/devices/credentials/test —— ★ 同样只有长度；stored 明确说"没存"
+{"id":"PORT9","tested":"true","stored":"false","username_len":"7","password_len":"12"}
+// 422 凭据验证不过（四类之一；此处是"口令被拒"）
+{"error":"credential_auth_failed","message":"设备拒绝了这个用户名/口令（对端身份已核对通过）：请确认账号存在、口令正确、且该账号允许口令登录。"}
 // 409 指纹不符（口径照抄 NetconfHostKeyException 的三条处置）
 {"error":"host_key_mismatch","message":"对端指纹与已确认的锚不符：…（三条处置：①优先按已知的专线/跳板排除中间人 ②在设备控制台核对指纹 ③若确属正当变更：撤销信任→重新探指纹→重新确认。⚠️ 指纹不符时**不要**把它写进信任库）",
  "seen":"SHA256:AbCd…","anchored":"SHA256:9999…"}
@@ -511,6 +547,10 @@ Lead 的理解（**待用户确认**）：
 | **400** | `bad_request` | body 非扁平 JSON / 缺字段 / 字段超长 / id 形状非法 / **口令形状字段出现在非凭据路由** | 错误信息**不回显**口令（既有 `AppConfig` lint 同纪律） |
 | **401** | `unauthorized` | 令牌缺失/错误 | 由 `HttpApiServer` 在**路由之前**处理（本设计不介入） |
 | **403** | `missing_capability` | 令牌有效但能力不足（**Agent 打写类路由**） | body 带 `required`/`source`（不回显令牌）—— 这是"Agent 每次要审批"的**对外可见代价** |
+| **422** | `credential_no_trust_anchor` | 这台设备**还没确认过锚**就来测/写凭据 | OECM **拒绝**把口令发给身份未确认的对端；指路"先走 ② ③"（4.3.1） |
+| **422** | `credential_host_key_failed` | 对端出示的密钥与已确认的锚**不符** | ★ 处置是**停手带外核对**（可能中间人），不是重试；文案与 `host_key_mismatch` 同口径 |
+| **422** | `credential_auth_failed` | 对端（身份已核对）拒绝了这个用户名/口令 | 处置是**改账号/口令** —— 与上一行是**相反**的动作，故必须是两个码 |
+| **422** | `credential_unreachable` | 连不上设备（网络/端口/NETCONF 服务） | 含义是"这份凭据**根本没被验证过**"，不能据此认为它可用 |
 | **404** | `no_device` | 设备不在表里（**与"不存在"不分**） | 与 t64/t65 的 `unknown_device`/`no_request` 同纪律 |
 | **404** | `no_request` | 申请 id 不存在 / 不属于你 | 不区分二者 |
 | **405** | `method_not_allowed` | 路径在、方法不符 | 由 `HttpApiServer` 统一 |
@@ -661,12 +701,19 @@ Lead 的理解（**待用户确认**）：
 
 ```
 第 1 步 连接信息    id / host / port / vendor / model            → POST /api/devices
-第 2 步 凭据        username / password（type=password，提交即清空）→ POST /api/devices/credentials
-第 3 步 取指纹      [取指纹]  →  展示 SHA256:AbCd…（完整）+ Ab:CD:…（短） → POST /api/devices/trust/probe
+第 2 步 取指纹      [取指纹]  →  展示 SHA256:AbCd…（完整）+ Ab:CD:…（短） → POST /api/devices/trust/probe
                    ★ 文案必须写："这会与设备**握一次手**（不读取任何配置）。
                      请把上面的指纹与**设备控制台**显示的指纹核对一致后再继续。"
-第 4 步 确认        勾选"我已与设备控制台核对一致" → POST /api/devices/trust/confirm
+第 3 步 确认        勾选"我已与设备控制台核对一致" → POST /api/devices/trust/confirm
                    ★ 勾选框是**人的动作**的显式载体（不是装饰）；不勾选则按钮禁用
+                                 ↓
+第 4 步 凭据        [测试连接] username / password → POST /api/devices/credentials/test
+                   ★ **测通之前「完成（写入凭据）」是禁用的**（用户要求"测试成功可通才能继续"）
+                   ★ 任何一个字段被改动 ⇒ 那份"通过"的回执**作废**，必须重测
+                     （否则会出现"拿 A 测通、把 B 写进去"）
+                   ★ 失败按 **422 的四个 code 分开说话**（4.3.1/6.5）：其中
+                     `credential_host_key_failed` 的正确反应是**停手带外核对**，不是重试
+                   [完成] → POST /api/devices/credentials（**服务端会再验一遍**；不含口令回显）
 失败态              指纹不符 ⇒ **原样显示** §4.4 的三条处置 + "不要把指纹写进信任库"
 ```
 

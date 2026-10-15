@@ -126,6 +126,25 @@ interface MockDeviceHandle : AutoCloseable {
      *    协商好了"的地方，必须能从设备侧断言。
      */
     val receivedHellos: List<String> get() = emptyList()
+
+    /**
+     * 迄今收到的**公钥认证请求**次数。
+     *
+     * ⚠️ 追加项（带默认实现，不改变上面已冻结的成员）。
+     *
+     * ★ 为什么设备侧要数这个：OECM 的凭据只有一种 —— 配置里那份口令。但 MINA 客户端的
+     *   **默认**认证顺序是 `[publickey, keyboard-interactive, password]`，且
+     *   `SshClient.setUpDefaultClient()` 会读运行账号的 `~/.ssh/id_*` 与 ssh-agent。
+     *   于是有两种**静默**的错误形态：
+     *     ① 口令打错了，但运行 OECM 那个账号的私钥被设备接受 ⇒ 认证成功
+     *        ⇒ 界面上"凭据测试通过"，而通过的根本不是用户填的那份；
+     *     ② 审计里记的是配置的用户名，线上被认证的却是运维的个人密钥（绕过最小权限账号）。
+     *   两者都**看不见**，除非从设备侧数。⇒ `0` 是这条性质唯一的证据。
+     */
+    val publickeyAuthAttempts: Int get() = 0
+
+    /** 迄今收到的**口令认证请求**次数（含被拒的重试）。用途与 [publickeyAuthAttempts] 对称。 */
+    val passwordAuthAttempts: Int get() = 0
 }
 
 /**
