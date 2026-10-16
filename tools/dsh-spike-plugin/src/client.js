@@ -1251,6 +1251,16 @@ function DeviceReportScreen(props) {
    * ⚠️ 只显示后端给的字段；找不到就如实说"设备表里没有这一行"（不猜）。
    */
   const [facts, setFacts] = React.useState({ phase: "loading" });
+  /**
+   * ★★ 子标签页：设备视图此前把 8 个区块**全堆在一列**里（用户原话："仍然过于杂乱"），
+   *    于是"什么都说了、什么都找不着"。按**用途**分成四页：
+   *      状态 = 这台设备**是什么**（只读事实/信任/凭据/指纹 + 技术细节）
+   *      巡检 = **跑过什么、结论如何**（进度 + 报告全篇）
+   *      交叉管理 = 与**光口/布纤/交叉**有关的那部分结果（本轮只做"看"）
+   *      管理 = **要改什么**（待批申请 + 发起变更 + 危险操作）
+   *    ⚠️ 分页只改**呈现**：一个 `data-oecm-spike` 钩子都没删，每个区块的代码原样搬进对应页。
+   */
+  const [tab, setTab] = React.useState("status");
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [deleteNote, setDeleteNote] = React.useState(null);
   /** ★ t78：撤销信任（宿主半边早就代理了，界面此前没有入口 —— 而向导文案正好指向它） */
@@ -1434,6 +1444,19 @@ function DeviceReportScreen(props) {
   }, [nonce]);
 
   let body;
+  /**
+   * ★ 交叉管理页的内容（与报告页**同一份数据**，换一个镜头：按**光口**汇总）。
+   *
+   * ⚠️ 默认给一个**中性空态**而不是 `null`：这一页的数据**全部来自最近一次巡检**，
+   *    还没跑过巡检时它本来就该说清"为什么这里是空的、下一步做什么" ——
+   *    留一个白板会让人以为是坏了（与 `NO_REPORT` 那条同一个道理）。
+   */
+  let crossBody = jsx("div", {
+    key: "x0",
+    "data-oecm-spike": "cross-body-empty",
+    style: { display: tab === "cross" ? "block" : "none", fontSize: "12px", color: T.ink3 },
+    children: "这一页的数据来自最近一次巡检。这台设备还没有报告 —— 先在「巡检」页跑一次（右上角「重新巡检」）。",
+  });
   if (state.phase === "loading") {
     body = jsx("div", { "data-oecm-spike": "loading", style: { color: T.ink2 }, children: "正在取报告…" });
   } else if (state.phase === "error") {
@@ -1456,6 +1479,21 @@ function DeviceReportScreen(props) {
     }
     const famOf = function (k) { return family[k] ?? 0; };
     const countedResults = Object.keys(family).reduce(function (a, k) { return a + family[k]; }, 0);
+    // ★★ 交叉管理页：把结果按 **subject（光口）** 重新汇总 —— 与报告页"按检查项"是**两个镜头**。
+    //    ⚠️ 如实说清这一页今天能做什么：面板**没有**"增删交叉"的能力，因为**没有数据源** ——
+    //      `plugin-checkitem` 里根本没有"光路交叉"这个检查项，设备的 `links`（交叉集合）
+    //      也还没有任何只读路由读出来过（假设备那边已经有对应场景）。
+    //      ⇒ 所以这一页眼下只是"最近一次巡检里与光口有关的那部分结果，**按口**看"。
+    //        要真做交叉管理，先得有一条只读路由把设备的交叉连接读出来。
+    const byPort = {};
+    for (const e of entries) {
+      for (const r of (e.results ?? [])) {
+        const sub0 = String(r.subject ?? "");
+        if (sub0.slice(0, 5) !== "PORT-") continue;
+        (byPort[sub0] = byPort[sub0] ?? []).push(r);
+      }
+    }
+    const portNames = Object.keys(byPort).sort();
     const VERDICT_STATUSES = ["PASS", "FAIL"];
     const PROCESS_STATUSES = Object.keys(STATUS_STYLE).filter(function (k) { return VERDICT_STATUSES.indexOf(k) < 0; });
     /**
@@ -1491,7 +1529,38 @@ function DeviceReportScreen(props) {
     //    （用户已经看见下面的计数条了），对不上时它**是诊断**（解析漏了条目）。
     const rawCounts = "checksWithResults=" + String(counts.checksWithResults) + " · results=" + String(counts.results) + " · fail=" + String(counts.fail) + " · notRun=" + String(counts.notRun);
     const countsMismatch = String(counts.results) !== String(countedResults) || String(counts.fail) !== String(famOf("FAIL"));
-    body = jsxs("div", { key: "b", children: [
+
+    crossBody = jsxs("div", {
+      key: "x",
+      "data-oecm-spike": "cross-body",
+      style: { display: tab === "cross" ? "block" : "none" },
+      children: [
+        jsx("div", { key: "n", style: { fontSize: "12px", color: T.ink3, marginBottom: "12px" }, children:
+          "这一页是按光口看的：把最近一次巡检里与光口有关的结果按口汇总。面板目前只能看 —— " +
+          "增删交叉还没有数据源（设备那边的交叉集合还没有一条只读路由读出来）。" }),
+        portNames.length === 0
+          ? jsx("div", { key: "e", style: { fontSize: "12px", color: T.ink3 }, children: "本次报告的条目里没有以 PORT- 开头的对象。" })
+          : jsx("table", { key: "t", style: { width: "100%", borderCollapse: "collapse", fontSize: "12px" }, children: jsxs("tbody", { children:
+            portNames.map(function (pn) {
+              const rs = byPort[pn];
+              const fc = {};
+              for (const r of rs) fc[r.status] = (fc[r.status] ?? 0) + 1;
+              return jsxs("tr", { key: pn, style: { borderBottom: "1px solid " + T.line }, children: [
+                jsx("td", { style: { padding: "7px 10px", fontFamily: T.mono, whiteSpace: "nowrap" }, children: pn }),
+                jsx("td", { style: { padding: "7px 10px" }, children: jsx("span", { style: { display: "inline-flex", flexWrap: "wrap", gap: "5px" }, children:
+                  Object.keys(fc).sort().map(function (k) {
+                    return jsx(Pill, {
+                      key: k,
+                      tone: (STATUS_STYLE[k] ?? {}).tone ?? "neutral",
+                      title: String(fc[k]) + " 条 · " + String((STATUS_STYLE[k] ?? {}).suffix ?? ""),
+                      children: String(k) + " " + String(fc[k]),
+                    });
+                  }) }) }),
+              ] });
+            }) }) }),
+      ],
+    });
+    body = jsxs("div", { key: "b", style: { display: tab === "inspection" ? "block" : "none" }, children: [
       jsxs("div", {
         key: "m",
         "data-oecm-spike": "meta",
@@ -1649,13 +1718,50 @@ function DeviceReportScreen(props) {
         "data-oecm-spike": "scroll",
         style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "0 20px 20px" },
         children: jsxs("div", { children: [
+          // ── 子标签页栏 ──────────────────────────────────────────────
+          jsx("div", {
+            key: "tabs",
+            "data-oecm-spike": "tabs",
+            role: "tablist",
+            style: { display: "flex", gap: "2px", borderBottom: "1px solid " + T.line, marginBottom: "16px" },
+            children: [
+              ["status", "状态"], ["inspection", "巡检"], ["cross", "交叉管理"], ["manage", "管理"],
+            ].map(function (pair) {
+              const on = tab === pair[0];
+              return jsx("button", {
+                key: pair[0],
+                type: "button",
+                role: "tab",
+                "aria-selected": on ? "true" : "false",
+                "data-oecm-spike": "tab-" + pair[0],
+                "data-active": on ? "true" : "false",
+                onClick: function () { setTab(pair[0]); },
+                style: {
+                  appearance: "none", background: "transparent", font: "inherit", cursor: "pointer",
+                  padding: "8px 14px", marginBottom: "-1px",
+                  borderWidth: "0 0 2px 0", borderStyle: "solid",
+                  borderColor: on ? T.brand : "transparent",
+                  color: on ? T.ink : T.ink3,
+                  fontWeight: on ? 600 : 500, fontSize: "13px",
+                },
+                children: pair[1],
+              });
+            }),
+          }),
           // ★ t83 进度区（**只在专属视图**：那是"这台设备在跑什么"）
-          jsx(ProgressBlock, {
+          //   ⚠️ 切到别的页时**只隐藏、不卸载**：轮询要继续跑，跑完那个 `onSettled`
+          //      才会把报告重取一次（否则从"管理"页点「重新巡检」，报告永远不会自己出来）。
+          jsx("div", {
+            key: "pgwrap",
+            "data-oecm-spike": "progress-wrap",
+            style: { display: tab === "inspection" ? "block" : "none" },
+            children: jsx(ProgressBlock, {
             key: "pg",
             deviceId: props.deviceId,
             refetchToken: progressToken,
             // 跑完 ⇒ 报告这时才在 OECM 里生成 ⇒ 让本屏重取一次（见 ProgressBlock 里的说明）
             onSettled: function () { setNonce(function (n) { return n + 1; }); },
+            }),
           }),
           // ★ t75 设备事实（身份/信任/凭据；全是后端字段原样）+ 删除入口
           jsxs("section", {
@@ -1663,7 +1769,8 @@ function DeviceReportScreen(props) {
             "data-oecm-spike": "device-facts",
             "data-device-id": String(props.deviceId),
             "data-facts-phase": facts.phase,
-            style: { marginBottom: "12px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px" },
+            // ⚠️ 分页只改呈现：这一块**留在 DOM 里**（只是 `display:none`），钩子与内容都没动
+            style: { display: tab === "status" ? "block" : "none", marginBottom: "12px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px" },
             children: [
               jsx("div", { key: "h", style: { color: T.ink3 }, children: "已选设备（只读事实，全部来自后端设备表）" }),
               facts.phase === "ok" && facts.row === null
@@ -1730,7 +1837,7 @@ function DeviceReportScreen(props) {
           jsxs("details", {
             key: "tech",
             "data-oecm-spike": "tech-details",
-            style: { marginBottom: "12px", border: "1px solid " + T.line, borderRadius: "8px", background: T.surface },
+            style: { display: tab === "status" ? "block" : "none", marginBottom: "12px", border: "1px solid " + T.line, borderRadius: "8px", background: T.surface },
             children: [
               jsx("summary", {
                 key: "s",
@@ -1786,15 +1893,15 @@ function DeviceReportScreen(props) {
               }) })
             : null,
           // 待批区块：**只对能批准的人显示**（approval.decide）
-          canDecide
+          canDecide && tab === "manage"
             ? jsx(PendingApprovals, { key: "p", nonce: pendingNonce, onDecided: function () { setNonce(function (n) { return n + 1; }); } })
             : null,
           // ★ t75：第二类待批（设备变更申请）——同一个工作台，条目按 kind 区分
-          canDecide
+          canDecide && tab === "manage"
             ? jsx(DeviceRequestsBlock, { key: "dr", nonce: pendingNonce })
             : null,
           // ★ t78：发起/轮询/执行（**按能力**：有 device.request 才有这一块）
-          caps.capabilities.indexOf(CAP.DEVICE_REQUEST) >= 0
+          caps.capabilities.indexOf(CAP.DEVICE_REQUEST) >= 0 && tab === "manage"
             ? jsx(DeviceChangeRequestBlock, { key: "cr", caps: caps, deviceId: props.deviceId })
             : null,
           body,
@@ -1804,7 +1911,7 @@ function DeviceReportScreen(props) {
           //    · 措辞：先写后果、再给按钮，按钮**下面**还有一行小字写明连带影响。
           //    改版前「删除这台设备」就摆在页头、紧挨着「刷新(只读)」——
           //    一个**不可逆**动作与一个**只读**动作同权重相邻，是最容易点错的那种排法。
-          canManage
+          canManage && tab === "manage"
             ? jsxs("section", {
               key: "danger",
               "data-oecm-spike": "danger-zone",
@@ -1870,6 +1977,7 @@ function DeviceReportScreen(props) {
               ],
             })
             : null,
+          crossBody,
         ] }),
       }),
     ],
