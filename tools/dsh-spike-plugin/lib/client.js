@@ -1450,6 +1450,53 @@ window.__ModuleLoader__.load({
 		    const entries = report.reports ?? [];
 		    // "全部展开"只在这些项**都**展开时才成立（0 项时不算展开 —— 否则按钮文案会反）
 		    const allExpanded = entries.length > 0 && entries.every((e) => expanded.has(e.checkId));
+
+		    // ★★ 计数条（设计稿 04 的核心）：把「**结论**」与「**过程**」分开摆。
+		    //    模型里只有 PASS / FAIL 是**判据结论**，其余（观测 / 缺失 / 三类跳过 / 过渡 / 关闭）
+		    //    都**不参与判定** —— 分野本身就是这一块要传达的信息，不靠一句说明文字补。
+		    //    ⚠️ 数一数**不是**下结论：每个数字都是后端报出来的 `status` 的一次计数，
+		    //       判据仍然只属于每一项自己（纪律③）。
+		    const family = {};
+		    for (const e of entries) {
+		      for (const r of (e.results ?? [])) family[r.status] = (family[r.status] ?? 0) + 1;
+		    }
+		    const famOf = function (k) { return family[k] ?? 0; };
+		    const countedResults = Object.keys(family).reduce(function (a, k) { return a + family[k]; }, 0);
+		    const VERDICT_STATUSES = ["PASS", "FAIL"];
+		    const PROCESS_STATUSES = Object.keys(STATUS_STYLE).filter(function (k) { return VERDICT_STATUSES.indexOf(k) < 0; });
+		    /**
+		     * 一个状态族的胶囊。
+		     *
+		     * ⚠️ 印的是**后端的状态名原样**（`PASS` / `SKIPPED_UNUSED`…），不造中文别名 ——
+		     *    与下面那个 Legend 同一条纪律（"状态名一律照抄后端给的词汇表"），
+		     *    也与逐项渲染用的 `STATUS_STYLE` **同一份**色调（不另起一套）。
+		     * ⚠️ 别写字面量以外的字段：`STATUS_STYLE` 里**只有** `tone` 与 `suffix`，
+		     *    写 `label` 会静默渲染出 `undefined`（正是 t71 那族"静默写错"）。
+		     */
+		    const famPill = function (k) {
+		      if (famOf(k) === 0) return null;
+		      const st = STATUS_STYLE[k] ?? {};
+		      return jsx(Pill, {
+		        key: k,
+		        slot: "count-" + k,
+		        tone: st.tone ?? "neutral",
+		        title: String(famOf(k)) + " 条 · " + String(st.suffix ?? "（面板未登记这个状态名）"),
+		        children: String(k) + " " + String(famOf(k)),
+		      });
+		    };
+		    const famGroup = function (key, title, hint, keys) {
+		      const pills = keys.map(famPill).filter(function (x) { return x !== null; });
+		      return jsxs("div", { key: key, style: { minWidth: "260px" }, children: [
+		        jsx("div", { style: { fontSize: "11.5px", color: T.ink3, marginBottom: "6px" }, children: title }),
+		        jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" }, children:
+		          pills.length > 0 ? pills : [jsx("span", { key: "0", style: { fontSize: "12px", color: T.ink3 }, children: "（无）" })] }),
+		        jsx("div", { style: { fontSize: "11.5px", color: T.ink3, marginTop: "5px" }, children: hint }),
+		      ] });
+		    };
+		    // ⚠️ 后端给的计数**只在与我们数出来的对不上时**才显示：平时它是字段名噪声
+		    //    （用户已经看见下面的计数条了），对不上时它**是诊断**（解析漏了条目）。
+		    const rawCounts = "checksWithResults=" + String(counts.checksWithResults) + " · results=" + String(counts.results) + " · fail=" + String(counts.fail) + " · notRun=" + String(counts.notRun);
+		    const countsMismatch = String(counts.results) !== String(countedResults) || String(counts.fail) !== String(famOf("FAIL"));
 		    body = jsxs("div", { key: "b", children: [
 		      jsxs("div", {
 		        key: "m",
@@ -1462,8 +1509,20 @@ window.__ModuleLoader__.load({
 		          jsx(TimeItem, { key: "f", slot: "fetched-at", label: "本页取数", iso: state.envelope.fetchedAt, hint: relativeHint(state.envelope.fetchedAt) }),
 		        ],
 		      }),
-		      jsx("div", { key: "c", "data-oecm-spike": "counts", style: { marginBottom: "16px" }, children:
-		        "后端给的计数：" + "checksWithResults=" + String(counts.checksWithResults) + " · results=" + String(counts.results) + " · fail=" + String(counts.fail) + " · notRun=" + String(counts.notRun) }),
+		      jsxs("div", {
+		        key: "c",
+		        "data-oecm-spike": "counts",
+		        "data-counted-results": String(countedResults),
+		        style: { display: "flex", flexWrap: "wrap", gap: "20px", marginBottom: "16px", padding: "12px 14px", border: "1px solid " + T.line, borderRadius: "8px", background: T.surface },
+		        children: [
+		          famGroup("v", "结论 · 参与判定", "只有通过 / 未通过算判据结论", VERDICT_STATUSES),
+		          famGroup("p", "过程 · 不参与判定", "观测是记下的事实、跳过是没评估、缺失是没读到 —— 都不是结论", PROCESS_STATUSES),
+		          countsMismatch
+		            ? jsx("div", { key: "raw", "data-oecm-spike": "counts-raw", style: { flexBasis: "100%", fontSize: "11.5px", color: T.warnInk, fontFamily: T.mono, wordBreak: "break-all" }, children:
+		              "注意：后端给的计数与界面数出来的对不上（后端 " + String(counts.results) + " 条 / 界面 " + String(countedResults) + " 条）—— " + rawCounts })
+		            : null,
+		        ],
+		      }),
 		      jsx(Legend, { key: "l" }),
 		      jsx(NotRunSection, { key: "n", notRun: report.notRun ?? [] }),
 		      jsxs("div", { key: "r", children: [
