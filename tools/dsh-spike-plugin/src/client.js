@@ -261,13 +261,36 @@ const T = {
  *   ⇒ 描边由各自的 **ink** 派生（30% 透明度）：深浅两套主题、画布与卡片上**都有形**，
  *     而且不引入新的色值（仍然是同一个语义色）。
  */
-const PILL_PAIR = {
+const PILL_BASE = {
   ok: { ink: T.okInk, bg: T.okBg, line: "color-mix(in srgb, " + T.okInk + " 30%, transparent)" },
   warn: { ink: T.warnInk, bg: T.warnBg, line: "color-mix(in srgb, " + T.warnInk + " 30%, transparent)" },
   danger: { ink: T.dangerInk, bg: T.dangerBg, line: "color-mix(in srgb, " + T.dangerInk + " 30%, transparent)" },
   info: { ink: T.infoInk, bg: T.infoBg, line: "color-mix(in srgb, " + T.infoInk + " 30%, transparent)" },
   neutral: { ink: T.neutralInk, bg: T.neutralBg, line: "color-mix(in srgb, " + T.neutralInk + " 30%, transparent)" },
 };
+
+/**
+ * ★★ 两套**档名**必须都能解析（这是一次真实的回归，我搞坏过）。
+ *
+ * 面板里有两种档名：
+ *   · 我们自己用的短名：`ok` / `warn` / `danger` / `info` / `neutral`
+ *   · `STATUS_STYLE`（给状态用的）沿用 **DSH 原语的档名**：`success` / `warning` / `danger` / `info` / `neutral`
+ *
+ * ⚠️ 回归现场：我把图例与逐项的状态标签从 DSH 的 `Tag` 换成自己的 `Pill` 时，
+ *    **没检查这层映射** —— `success` / `warning` 不是 `PILL_PAIR` 的键，
+ *    于是 `Pill` 静默退到 `PILL_PAIR.neutral`：**`PASS` 与 `DATA_MISSING` 双双变灰**
+ *    （用户一眼看出来："通过怎么变成灰色的了"）。
+ *    ⚠️ 更值得记的是：**我上一轮的实测数据里就有它**（PASS 的描边与底色都是灰的），
+ *    我只看了 `border-width: 1px` 就宣布修好了 —— **量了却没读**。
+ *
+ * ⇒ 这里把两套名字都登记上（同一份值），并配一条网：
+ *    `test/pill-tone.test.mjs` 断言 `STATUS_STYLE` 用到的每一个 tone **都能在 `PILL_PAIR`
+ *    里解析**（否则就会静默退到 neutral）。缺一个就红。
+ */
+const PILL_PAIR = Object.assign({}, PILL_BASE, {
+  success: PILL_BASE.ok,
+  warning: PILL_BASE.warn,
+});
 
 /**
  * 状态胶囊：**一个点 + 一句文字**。
