@@ -475,6 +475,9 @@ class StatusConsumerNetTest {
                 "app/src/main/kotlin/com/oecm/app/InspectionRunner.kt" to "⌾ 计数行（数据驱动）+ 穷尽 when（由 CheckRun.kt 原样搬来）",
                 // t64 新增：触发服务只对报告做**聚合计数**（FAIL 条数），不分支状态语义。
                 "app/src/main/kotlin/com/oecm/app/InspectionTrigger.kt" to "⌾ FAIL 计数聚合（具名常量比较，不分支状态语义）",
+                // 设备总览路由：JSON 键由 entries 推导、每个状态各计一条数 ——
+                // 新增取值会自动多一个键（消费方是面板的计数行），故归 ⌾ 并配 entries 驱动的用例。
+                "app/src/main/kotlin/com/oecm/app/DeviceOverviewRoutes.kt" to "⌾ 逐状态计数 + 键由 entries 推导（DeviceOverviewTest 有 entries 驱动用例）",
             ),
             "southbound-model" to mapOf(
                 "southbound-model/src/main/kotlin/com/oecm/southbound/model/CheckResult.kt" to "⌾ isVerdict",

@@ -240,6 +240,41 @@ class DeviceOverviewTest {
         }
     }
 
+    @Test
+    @DisplayName("★★★ 每个 CheckStatus 取值都在响应里有自己的键、且一条不丢（entries 驱动）")
+    fun everyStatusIsCountedAndNamed(@TempDir dir: Path) {
+        // ⚠️ 这条是**枚举驱动**的（不写死清单）：将来加一个状态值，
+        //    若它没有自己的键、或计数把它漏掉，这里就红 —— 那正是"面板少报一类"的根因。
+        //    本文件因此被登记为 ⌾ 枚举/聚合消费者（StatusConsumerNetTest 的清单）。
+        Fixture(dir).use { f ->
+            f.addDevice("d", "SHA256:a")
+            // 每个状态各 2 条：一条太少，"计数=1"容易被巧合掩盖。
+            f.addReport("d", CheckStatus.entries.flatMap { listOf(it, it) })
+
+            val body = f.get(DeviceOverviewRoutes.PATH_DEVICE_OVERVIEW, "tok-human-0123456789").body()
+            val row = body.substringAfter("\"byDevice\":[")
+            val counts = row.substringAfter("\"counts\":{").substringBefore("}")
+
+            // ① 键的数量必须等于枚举的取值数（多一个/少一个都红）
+            val keys = counts.split(",").map { it.substringBefore(":").trim().trim('"') }.filter { it.isNotEmpty() }
+            assertEquals(
+                CheckStatus.entries.size,
+                keys.size,
+                "counts 的键数必须等于 CheckStatus 的取值数（新增状态忘了给键？）：$counts",
+            )
+            // ② 每个键的值都是 2（每个状态各摆了 2 条）
+            assertTrue(
+                counts.split(",").all { it.substringAfter(":").trim().trim('"') == "2" },
+                "每个状态各 2 条，计数必须都是 2：$counts",
+            )
+            // ③ 总条数 = 取值数 × 2（没有条目被静默丢弃）
+            assertTrue(
+                body.contains("\"results\":\"" + (CheckStatus.entries.size * 2) + "\""),
+                "结果总数必须等于各状态条数之和：$body",
+            )
+        }
+    }
+
     // ══ ② 拿不到子能力 ⇒ available=false，且**不出现任何计数**（不假装知道）════
     @Test
     @DisplayName("★★ 没有 inspection.read ⇒ inspection.available=false，且响应里**没有**任何一个巡检计数")
