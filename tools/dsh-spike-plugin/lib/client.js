@@ -1207,8 +1207,11 @@ window.__ModuleLoader__.load({
 		    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
 		    children: [
 		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "待批的巡检申请" }),
-		      jsx("div", { key: "n", style: { fontSize: "12px", color: T.ink3, marginBottom: "8px" }, children:
-		        "只列出等待批准的申请；批准会回传这一行的摘要（防盲签）。状态名与摘要都来自后端，面板不翻译、不重算。" }),
+		      jsxs("details", { key: "n", style: { marginBottom: "8px" }, children: [
+		        jsx("summary", { style: { cursor: "pointer", userSelect: "none", fontSize: "11.5px", color: T.ink3 }, children: "口径（点开看机制）" }),
+		        jsx("div", { style: { fontSize: "12px", color: T.ink3, marginTop: "5px", lineHeight: 1.7 }, children:
+		          "只列出等待批准的申请；批准会回传这一行的摘要（防盲签）。状态名与摘要都来自后端，面板不翻译、不重算。" }),
+		      ] }),
 		      // ★ 后端给的 count **只在它与列出来的条数对不上时**才显示。
 		      //   改版前它是无条件的 `后端给的计数：count=0` —— 那是把 JSON 字段名端给运维，
 		      //   而用户明明已经看见下面的列表了（0 条也已经有空态那句话）。
@@ -1668,7 +1671,14 @@ window.__ModuleLoader__.load({
 		        children: [
 		          jsxs("span", { key: "l", style: { display: "inline-flex", alignItems: "center", gap: "10px", minWidth: 0 }, children: [
 		            jsx(Button, { key: "b", "data-oecm-spike": "back", variant: "outline", size: "md", onClick: props.onBack, children: "← 设备列表" }),
-		            jsx("h1", { key: "t", "data-oecm-spike": "title", style: { margin: 0, fontSize: "16px", fontWeight: 500 }, children: "设备 " + String(props.deviceId) + " 的巡检报告" }),
+		            // ⚠️ 标题是**设备名**，不是"巡检报告" —— 这一屏有四个页（状态/巡检/交叉管理/管理），
+		            //   叫"巡检报告"既名不副实、也让人以为只有报告可看。
+		            jsx("h1", {
+		              key: "t",
+		              "data-oecm-spike": "title",
+		              style: { margin: 0, fontSize: "22px", fontWeight: 660, letterSpacing: "-.015em", lineHeight: 1.25 },
+		              children: String(props.deviceId),
+		            }),
 		          ] }),
 		          jsxs("span", { key: "b", style: { display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
 		            // ① 「刷新」：**只重新取一次**后端最近一次的巡检报告（GET，不打设备）。
@@ -1778,7 +1788,7 @@ window.__ModuleLoader__.load({
 		            // ⚠️ 分页只改呈现：这一块**留在 DOM 里**（只是 `display:none`），钩子与内容都没动
 		            style: { display: tab === "status" ? "block" : "none", marginBottom: "12px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px" },
 		            children: [
-		              jsx("div", { key: "h", style: { color: T.ink3 }, children: "已选设备（只读事实，全部来自后端设备表）" }),
+		              jsx("div", { key: "h", style: { fontSize: "11.5px", color: T.ink3, letterSpacing: ".03em" }, children: "关键事实" }),
 		              facts.phase === "ok" && facts.row === null
 		                ? jsx("div", { key: "n", "data-oecm-spike": "device-facts-missing", children: "设备表里没有这一行（它可能刚被删除）。" })
 		                : null,
@@ -1803,8 +1813,14 @@ window.__ModuleLoader__.load({
 		                  textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "k4", style: FACT_KEY, children: "指纹" }),
 		                  textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "v4", style: { fontFamily: T.mono, wordBreak: "break-all", fontSize: "11.5px" }, children: textOf(facts.row.fingerprint) + (textOf(facts.row.confirmedAt) === "" ? "" : "（确认于 " + textOf(facts.row.confirmedAt) + "）") }),
 		                  // ⚠️ 拿不到就如实说"未知"（§9.1 的纪律：不替后端推断型号）
+		                  // ⚠️ 前一句是**条件性**的（只在没确认信任锚时成立）—— 常驻显示等于
+		                  //    对着一台已确认的设备讲一件不适用的事，纯噪声。后一句（口令不回显）
+		                  //    任何状态下都成立，保留。
 		                  jsx("div", { key: "note", style: { gridColumn: "1 / -1", color: T.ink3, fontSize: "11.5px", marginTop: "2px" }, children:
-		                    "未确认信任锚时，触发巡检会被后端拒绝（409，后端会说明原因）。界面上永远看不到口令，后端也不回显。" }),
+		                    (textOf(facts.row.trust) === "CONFIRMED"
+		                      ? ""
+		                      : "未确认信任锚：触发巡检会被后端拒绝（409，后端会说明原因）。") +
+		                    "界面上永远看不到口令，后端也不回显。" }),
 		                ] })
 		                : null,
 		              facts.phase === "error"
@@ -2822,8 +2838,11 @@ window.__ModuleLoader__.load({
 		    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
 		    children: [
 		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "待批的设备变更申请" }),
-		      jsx("div", { key: "n", style: { fontSize: "12px", color: T.ink3, marginBottom: "8px" }, children:
-		        "kind 与 state 都是后端原值（device.add / device.delete / device.trust.confirm / device.credential.write）。批准要回传这一行的摘要；覆盖凭据的那一类还要手打设备 id。" }),
+		      jsxs("details", { key: "n", style: { marginBottom: "8px" }, children: [
+		        jsx("summary", { style: { cursor: "pointer", userSelect: "none", fontSize: "11.5px", color: T.ink3 }, children: "口径（点开看机制）" }),
+		        jsx("div", { style: { fontSize: "12px", color: T.ink3, marginTop: "5px", lineHeight: 1.7 }, children:
+		          "kind 与 state 都是后端原值（device.add / device.delete / device.trust.confirm / device.credential.write）。批准要回传这一行的摘要；覆盖凭据的那一类还要手打设备 id。" }),
+		      ] }),
 		      body,
 		      note
 		        ? jsx("div", { key: "s", "data-oecm-spike": "device-requests-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? T.dangerInk : T.ink2 }, children: note.text })
@@ -2943,8 +2962,11 @@ window.__ModuleLoader__.load({
 		    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
 		    children: [
 		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "发起设备变更申请" }),
-		      jsx("div", { key: "n", style: { fontSize: "12px", color: T.ink3, marginBottom: "8px" }, children:
-		        "申请不落任何变更：先由人批准，再由申请人自己领票执行（两步、两份审计）。覆盖凭据那一类，口令与用户名只在执行时才提交。" }),
+		      jsxs("details", { key: "n", style: { marginBottom: "8px" }, children: [
+		        jsx("summary", { style: { cursor: "pointer", userSelect: "none", fontSize: "11.5px", color: T.ink3 }, children: "口径（点开看机制）" }),
+		        jsx("div", { style: { fontSize: "12px", color: T.ink3, marginTop: "5px", lineHeight: 1.7 }, children:
+		          "申请不落任何变更：先由人批准，再由申请人自己领票执行（两步、两份审计）。覆盖凭据那一类，口令与用户名只在执行时才提交。" }),
+		      ] }),
 		      jsx("label", { key: "k", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
 		        jsx("span", { key: "l", style: { color: T.ink3 }, children: "变更种类（后端的 kind 原值）" }),
 		        jsx("select", {
@@ -3293,7 +3315,12 @@ window.__ModuleLoader__.load({
 		      "取进度失败：" + view.message + "（" + view.code + "）" + (view.required === "" ? "" : "—— 需要能力 " + view.required) });
 		  } else if (view.kind === "running") {
 		    body = jsxs("div", { key: "r", "data-oecm-spike": "progress-running", children: [
-		      jsx("div", { key: "1", children: "state=" + view.state + " · 已完成 " + String(view.done) + "/" + String(view.total) + (view.currentStep === "" ? "" : " · 当前步 " + view.currentStep) }),
+		      // ⚠️ 人话在前（"已完成 4/4 · 完成于 …"），原始 `state=` 那种字段名收进技术细节 ——
+		      //    与设备列表屏、事实块同一条纪律（内部标识符不进正文）。
+		      jsxs("div", { key: "1", children: [
+		        jsx("span", { key: "s", style: { fontWeight: 600 }, children: view.kind === "success" ? "上次巡检已完成" : view.kind === "failed" ? "上次巡检失败" : view.kind === "cancelled" ? "上次巡检已取消" : "正在巡检" }),
+		        jsx("span", { key: "c", style: { color: T.ink3 }, children: " · 已完成 " + String(view.done) + "/" + String(view.total) + (view.finishedAt === "" ? "" : " · 完成于 " + formatLocal(view.finishedAt)) }),
+		      ] }),
 		      bar,
 		      jsx("div", { key: "2", "data-oecm-spike": "progress-polling", style: { color: T.ink3 }, children:
 		        "每 1 秒刷新（轮询；界面上的数字最坏晚 1 秒）" }),
