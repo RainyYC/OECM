@@ -266,7 +266,20 @@ test("★★ 行为：四个 422 code 各显示各的那句话，且都不放行
       assert.equal(result.props["data-test-state"], "failed", code + " 失败了却没标成 failed");
       const text = String(result.props.children);
       assert.match(text, needle, code + " 没有给出它该有的那句话（" + why + "）：" + text);
-      assert.ok(text.includes(code), code + " 的回执里没带 code（排障要能对上后端）：" + text);
+      // ★ Phase 3（设计稿 03）之后这条断言钉的**还是同一件事**：排障时对得上后端给的那个 code。
+      //   变的只是它出现的位置 —— 内部标识符（wire 名、原始 code、`code=`）收进
+      //   「技术细节（后端原始字段）」折叠，正文里只说人话（正文那一句由上面那条 needle 钉住）。
+      //   所以：折叠里**必须**有它，正文里**不许**有它（比原来那条更强，不是更松）。
+      const fold = allStrings(find(tree, "wizard-tech-cred")).join(" ");
+      assert.ok(
+        fold.includes(code),
+        code + " 在「技术细节」折叠里也找不到 —— 那就真的没处对得上后端了：" + fold,
+      );
+      assert.doesNotMatch(
+        text,
+        new RegExp(code, "u"),
+        code + " 的原始 code 出现在正文里（它只该在技术细节折叠里）：" + text,
+      );
       assert.equal(find(tree, "wizard-finish").props.disabled, true, code + " 失败了「完成」却仍然可点 —— 上一次的通过没有被收回");
       sentences.add(text);
     });
@@ -293,7 +306,12 @@ test("★★ 行为：代理/网络故障（连不上、超时）说的必须是
     const result = find(tree, "wizard-test-result");
     const text = String(result.props.children);
     assert.match(text, /测试没能发出去/u, "代理故障没有说清「测试没能发出去」：" + text);
-    assert.match(text, /API_UNREACHABLE/u, "没有把宿主的错误码原样带出来（排障要能对上）：" + text);
+    // ★ Phase 3（设计稿 03）：宿主的那个错误码同样收进「技术细节（后端原始字段）」折叠 ——
+    //   正文里说的是人话（上面那一条），code 与 detail 留在折叠里等排障的人来对。
+    //   本断言仍然钉着同一件事（**对得上**宿主给的那个码），只是把它从正文挪到了折叠。
+    const fold = allStrings(find(tree, "wizard-tech-cred")).join(" ");
+    assert.ok(fold.includes("API_UNREACHABLE"), "没有把宿主的错误码原样带进「技术细节」（排障要能对上）：" + fold);
+    assert.doesNotMatch(text, /API_UNREACHABLE/u, "宿主的错误码出现在正文里（它只该在技术细节折叠里）：" + text);
     for (const needle of [/信任锚/u, /中间人/u, /认证失败/u, /根本没有被验证过/u]) {
       assert.doesNotMatch(text, needle, "代理故障被说成了某一条 422 判定（用户会照那句话去做错事）：" + text);
     }

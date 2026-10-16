@@ -156,6 +156,14 @@ const CAP = {
 //       深色下本来就是 9.84:1，**不动**。
 //       ⚠️ 这是一处**有意的偏离**，不是抄漏：要回到宿主的原值就把这一行改回
 //          `var(--dsw-alias-label-tertiary)`（一处，一个 token）。
+//
+//    ⑦ ★ 向导层（设计稿 03）新要的三样，全部**派生**、不新造色值：
+//       ① 状态**描边**档（`--o-*-line`，设计稿里 ok-line / danger-line 那一族）：
+//          宿主的 status 色是给**填充**用的，直接拿来描边太重（实心绿框会盖过内容）；
+//          朝面混 35% ⇒ 主题自适应的一圈浅色。⚠️ 描边是**图形**，不承担文字对比度 ——
+//          文字仍然只能用它上面那一对 ink/bg。
+//       ② `--o-ctl-inset`：输入框的内阴影。它是**光**不是**色**（设计稿里 .field .ctl
+//          的那一条），故和 `--o-sh-1` 一样留在令牌层；深色下它看不出来，也不需要。
 // ============================================================================
 const OECM_TOKEN_CSS = `
 .oecm-panel{
@@ -186,6 +194,12 @@ const OECM_TOKEN_CSS = `
   --o-neutral-bg:color-mix(in srgb,var(--dsw-alias-label-tertiary) 12%,var(--o-surface));
   --o-r-card:10px; --o-r-ctl:7px; --o-r-pill:999px;
   --o-sh-1:0 1px 2px rgba(15,19,25,.05),0 1px 3px rgba(15,19,25,.04);
+  --o-ok-line:color-mix(in srgb,var(--dsw-alias-state-success-primary) 35%,var(--o-surface));
+  --o-warn-line:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 35%,var(--o-surface));
+  --o-danger-line:color-mix(in srgb,var(--dsw-alias-state-error-primary) 35%,var(--o-surface));
+  --o-info-line:color-mix(in srgb,var(--dsw-alias-state-business-primary) 35%,var(--o-surface));
+  --o-neutral-line:var(--o-line);
+  --o-ctl-inset:inset 0 1px 2px rgba(15,19,25,.04);
   --o-mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
   --o-s1:4px; --o-s2:8px; --o-s3:12px; --o-s4:16px; --o-s5:24px; --o-s6:32px;
 }
@@ -217,6 +231,17 @@ const T = {
   dangerInk: "var(--o-danger-ink)", dangerBg: "var(--o-danger-bg)",
   infoInk: "var(--o-info-ink)", infoBg: "var(--o-info-bg)",
   neutralInk: "var(--o-neutral-ink)", neutralBg: "var(--o-neutral-bg)",
+  // ⚠️ 纯 status 色：**只给填充与图形**（图标、圆点、3px 色条、左边框），**不许**当文字色用
+  //    （它们在白底上实测只有 2.28:1，见上面 ② 的实测）。文字一律用上面那两对 ink/bg。
+  //    ⚠️ 这五个键**漏了很久**：`T.danger` 在删除确认框、危险区、进度步骤里都被引用过，
+  //       取到的是 `undefined` ⇒ 拼出来的 `"1px solid undefined"` 是非法值、整条声明被丢掉
+  //       （那几处的描边与"失败步"的颜色一直没生效）。补上它们是**修**，不是新造色。
+  ok: "var(--o-ok)", warn: "var(--o-warn)", danger: "var(--o-danger)",
+  info: "var(--o-info)", neutral: "var(--o-neutral)",
+  // ★ 向导（设计稿 03）新要的三样：状态**描边**档 / 填充上的文字 / 输入框内阴影
+  okLine: "var(--o-ok-line)", warnLine: "var(--o-warn-line)", dangerLine: "var(--o-danger-line)",
+  infoLine: "var(--o-info-line)", neutralLine: "var(--o-neutral-line)",
+  ctlInset: "var(--o-ctl-inset)",
   // 圆角 / 阴影 / 字体 / 间距
   rCard: "var(--o-r-card)", rCtl: "var(--o-r-ctl)", rPill: "var(--o-r-pill)",
   sh1: "var(--o-sh-1)",
@@ -2354,6 +2379,56 @@ function credFailReason(code) {
 }
 
 /**
+ * ★★ 四类失败各自的**语气、标题、"口令发出去了吗"与"现在该做什么"**（设计稿 03 的第 ④ 步）。
+ *
+ * ⚠️ 与 `CRED_TEST_FAIL` 是**两张表**，分工不同，都留着：
+ *    `CRED_TEST_FAIL[code]` 说的是"**发生了什么**"（既定文案，逐字照抄，用户看得懂的那一段）；
+ *    本表说的是"这一类的**语气**与**下一步**" —— 界面靠它把四类画成四张不同的脸。
+ * ⚠️ 语气（tone）不是装饰：四类的正确反应**互相矛盾** ——
+ *    · `credential_host_key_failed`：**停手**、带外核对（danger：这是唯一"别在这里重试"的一类）；
+ *    · `credential_auth_failed`：**改输入**、再测一次（warn：不是危险，是待修正）；
+ *    · `credential_no_trust_anchor`：**顺序不对**（info：回去补第 ② ③ 步即可）；
+ *    · `credential_unreachable`：**根本没验过**（neutral：这份凭据是对是错仍未知）。
+ *    把四类画成同一个颜色，就是用视觉说"这四件事是同一件" —— 而那正是本步要防的。
+ * ⚠️ 文案里不许出现 markdown 记号（本面板没有渲染器；`bundle.mjs --check` 会拦 `**`）。
+ */
+const CRED_TEST_KIND = {
+  credential_host_key_failed: {
+    tone: "danger",
+    icon: "hex",
+    title: "对端的密钥与已确认的指纹不一致",
+    meta: "口令发出去了吗：没有。身份不符就停在握手那一步，不会把口令递过去。",
+    todo: "停手 · 改用带外方式核对（不要在这里重试）",
+  },
+  credential_auth_failed: {
+    tone: "warn",
+    icon: "key",
+    title: "对端拒绝了这个用户名或口令",
+    meta: "口令发出去了吗：发出去了 —— 对端身份已经核对过，所以问题就在账号或口令上。",
+    todo: "核对账号与权限 · 改完重测",
+  },
+  credential_no_trust_anchor: {
+    tone: "info",
+    icon: "shield-alert",
+    title: "这台设备还没有确认过信任锚（指纹）",
+    meta: "口令发出去了吗：没有，连 TCP 都没有连 —— 顺序不对就到此为止。",
+    todo: "回到第 ② ③ 步：先确认指纹，再回来测试",
+  },
+  credential_unreachable: {
+    tone: "neutral",
+    icon: "plug",
+    title: "连不上这台设备",
+    meta: "口令发出去了吗：没有 —— 所以「这份凭据是对是错」现在还是未知。",
+    todo: "先查网络、端口与 NETCONF 服务，再回来测",
+  },
+};
+
+/** 认得出这四个 code 之一 ⇒ 给出那一类的语气与下一步；认不出 ⇒ null（调用方按中性处理，不猜）。 */
+function credFailKind(code) {
+  return typeof CRED_TEST_KIND[code] === "object" ? CRED_TEST_KIND[code] : null;
+}
+
+/**
  * ★★ 这份凭据测试通过了吗 —— 「测试通过」记的是**版次**，不是"曾经通过"这个布尔值。
  *
  * ⚠️ 为什么是版次：`passedRev === credRev` 把"通过的那一份"与"现在填的这一份"绑成同一个东西。
@@ -2384,8 +2459,429 @@ function credTestOf(credTest, credRev) {
 }
 /** @oecm-cred-gate:end */
 
+// ============================================================================
+// 向导的视觉原子（设计稿 03）
+//
+// ⚠️ 为什么又要一层原子：加设备向导是**四屏**（第 ④ 步还有三态与四类失败），
+//    控件 / 提示条 / 失败块各要出现好几次。同样的东西写四遍必然会漂
+//    （"同一个面在两处差 1px"就是这个文件一直在防的那类漂移）⇒ 这里只定义一次，
+//    颜色一律拼 `T.*`，形状按调用方给的档位选。
+// ============================================================================
+
+/** 四步的名字 + 一句话说明（步骤条与卡片头共用；顺序 = 真实顺序，不另排）。 */
+const WIZARD_STEPS = [
+  ["连接信息", "设备 id · 主机 · 端口"],
+  ["取指纹", "只握手，不发凭据"],
+  ["人工确认", "与设备控制台核对"],
+  ["凭据", "先测后写"],
+];
+
 /**
- * 加设备向导（4 步）。
+ * 步骤条：一格一步（设计稿 03 的 `.steps`）。
+ *
+ * ⚠️ `auto-fit + minmax` 而不是写死 4 列：内联样式写不了媒体查询，而面板的可用宽度是
+ *    "视口 − DSH 侧栏"（1440 的窗口约 1145px、1100 的窗口约 805px）⇒ 窄下去必须自己降列，
+ *    不能横向溢出（与设备总览那四张卡同一手法）。
+ * ⚠️ 取 170px 是**量出来的**（Chrome 147，面板宽度实测）：
+ *      视口 1440 → 面板 1160 → 向导 1107
+ *      视口 1120 → 面板  840 → 向导  787
+ *      视口 1050 → 面板  770 → 向导  717（侧栏还开着时的最窄档；再窄 DSH 自己把侧栏折叠）
+ *    4 列要 170×4 + 8×3 = 704 ≤ 717 ⇒ **整个真实区间都是 4 列**，不会排成 3+1
+ *    （200px 试过：1050 那一档只剩 3 列，第 4 格掉到下一行，看起来像"第 4 步在别处"）。
+ */
+const WIZ_STEPS = {
+  listStyle: "none", margin: "0 0 " + T.s4, padding: 0,
+  display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: T.s2,
+};
+
+/** 一步的盒子。色调由状态决定（当前步 / 已完成 / 未来步），在这里只放中性件。 */
+const WIZ_STEP_BOX = {
+  display: "flex", alignItems: "center", gap: T.s3, padding: T.s3,
+  background: T.surface, border: "1px solid " + T.line, borderRadius: T.rCard, boxShadow: T.sh1,
+};
+
+/** 步号圆牌（22px）。 */
+const WIZ_STEP_CHIP = {
+  flex: "none", width: "22px", height: "22px", borderRadius: T.rPill,
+  display: "flex", alignItems: "center", justifyContent: "center",
+  // ⚠️ 字色用 **ink2 而不是 ink3**：这格的底是 `surface2`（浅色下带灰），
+  //    `ink3` 落在它上面实测只有 **4.34:1**（与表头那条同一个坑，见 TH 的说明）；
+  //    `ink2` 落在同一层上是 4.86:1 ✓。
+  background: T.surface2, border: "1px solid " + T.line2, color: T.ink2,
+  fontSize: "11.5px", fontWeight: 600, fontVariantNumeric: "tabular-nums",
+};
+
+/**
+ * 两栏（设计稿 03 的 `.cols-2`）。
+ *
+ * ⚠️ 判据：内容宽 ≥ 936px（460×2 + 16 间距）才并排 —— 与设计稿"内容断点 1080 才两栏"
+ *    同向（内联样式只能写一个阈值，取的是同一个量级），窄了自动落成一列。
+ */
+const WIZ_COLS = {
+  display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(460px, 1fr))", gap: T.s4,
+};
+
+/** 卡片头（设计稿 01 的 `.card-h`）：标题 + 一句提示 + 右侧状态胶囊。 */
+const WIZ_CARD_H = {
+  display: "flex", alignItems: "center", flexWrap: "wrap", gap: T.s3,
+  padding: "14px " + T.s5, borderBottom: "1px solid " + T.line,
+};
+
+/** 卡片体（设计稿 01 的 `.card-b`）。 */
+const WIZ_CARD_B = { padding: T.s5 };
+
+/** 分栏里的小面板（设计稿 03 的 `.pane`）：比卡片深一档的底 + 自己的标题。 */
+const WIZ_PANE = {
+  padding: T.s4, background: T.surface2, border: "1px solid " + T.line, borderRadius: T.rCard, minWidth: 0,
+};
+
+/** 动作行：一条上分隔线 + 主次按钮 + 一句"这个按钮会做什么"。 */
+const WIZ_ACTIONS = {
+  display: "flex", alignItems: "center", flexWrap: "wrap", gap: T.s3,
+  marginTop: T.s5, paddingTop: T.s4, borderTop: "1px solid " + T.line,
+};
+
+/** 动作行右边那句话（设计稿 03 的 `.actions .ah`）。 */
+const WIZ_AH = { flex: "1 1 240px", minWidth: 0, fontSize: "11.5px", color: T.ink3, lineHeight: 1.6 };
+
+/** 「必填」小牌（设计稿 03 的 `.req`；色对取自胶囊那五对里的 danger 一对）。 */
+const WIZ_REQ = {
+  display: "inline-flex", alignItems: "center", height: "16px", padding: "0 " + T.s2,
+  borderRadius: T.rPill, border: "1px solid transparent",
+  background: T.dangerBg, color: T.dangerInk, fontSize: "10.5px", fontWeight: 600,
+};
+
+/** 等宽内容块（设计稿 03 的 `.fp`）：指纹、known_hosts 行都用它。 */
+const WIZ_FP = {
+  fontFamily: T.mono, fontVariantNumeric: "tabular-nums", fontSize: "12.5px", lineHeight: 1.6,
+  color: T.ink, wordBreak: "break-all",
+  padding: T.s3 + " " + T.s4, background: T.surface2, border: "1px solid " + T.line, borderRadius: T.rCtl,
+};
+
+/** 口头核对用的短形态：同一块，字更大（设计稿 03 的 `.fp.big`）。 */
+const WIZ_FP_BIG = Object.assign({}, WIZ_FP, { fontSize: "20px", fontWeight: 600, letterSpacing: ".02em" });
+
+/** 键值两列（设计稿 03 的 `.kv`）。 */
+const WIZ_KV = {
+  display: "grid", gridTemplateColumns: "auto 1fr", gap: T.s2 + " " + T.s4,
+  margin: T.s4 + " 0 0", fontSize: "12px",
+};
+
+/** 「勾选之后才出现」的那一块（设计稿 03 的 `.expand`）：虚线框 —— 它和常驻内容不是一回事。 */
+const WIZ_EXPAND = {
+  marginTop: T.s3, padding: T.s4, background: T.surface2,
+  border: "1px dashed " + T.line2, borderRadius: T.rCard,
+};
+
+/** 勾选框那一行（设计稿 03 的 `.check`）：真 checkbox + 一句标题 + 一句说明。 */
+const WIZ_CHECK = {
+  display: "flex", alignItems: "flex-start", gap: T.s3,
+  padding: T.s3 + " " + T.s4, background: T.surface,
+  border: "1px solid " + T.line, borderRadius: T.rCtl, cursor: "pointer",
+};
+
+/** 勾选框那一组的容器（行距由容器管，行自己不带 margin —— 少一处会漂的地方）。 */
+const WIZ_CHECK_GROUP = { display: "grid", gap: T.s3, marginTop: T.s3 };
+
+/** 视觉隐藏但读屏读得到（步骤条里"已完成"要有个说法，不能只有一个勾）。 */
+const WIZ_SR = {
+  position: "absolute", width: "1px", height: "1px", padding: 0, margin: "-1px",
+  overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0,
+};
+
+/**
+ * 向导里用到的几个小图标（内联 SVG）。
+ *
+ * ⚠️ 为什么不用 emoji / 图标字体：形状与颜色必须由**令牌**说了算（emoji 跟着系统字体变样，
+ *    也拿不到 `currentColor`）；而这几处图标都**承担语义**（勾 = 已完成；四类失败各一种形状）。
+ * ⚠️ 一律 `currentColor` + `aria-hidden`：颜色由外层（令牌）决定，语义由旁边的文字承担。
+ */
+const WIZ_ICON_SHAPES = {
+  check: [["path", { d: "M3.4 8.4l3.1 3.1 6.1-6.6", strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round" }]],
+  warn: [
+    ["path", { d: "M8 2.6l5.7 9.9H2.3z", strokeLinejoin: "round" }],
+    ["path", { d: "M8 6.6v3.1", strokeLinecap: "round" }],
+    ["circle", { cx: 8, cy: 11.3, r: 0.9, fill: "currentColor", stroke: "none" }],
+  ],
+  info: [
+    ["circle", { cx: 8, cy: 8, r: 6 }],
+    ["path", { d: "M8 7.2v4", strokeLinecap: "round" }],
+    ["circle", { cx: 8, cy: 5.2, r: 0.9, fill: "currentColor", stroke: "none" }],
+  ],
+  arrow: [["path", { d: "M3.2 8h9M8.6 4.4L12.2 8l-3.6 3.6", strokeWidth: "1.7", strokeLinecap: "round", strokeLinejoin: "round" }]],
+  refresh: [["path", { d: "M13.2 8a5.2 5.2 0 1 1-1.5-3.7M13.2 2.6v3.1h-3.1", strokeLinecap: "round", strokeLinejoin: "round" }]],
+  copy: [
+    ["rect", { x: 5.6, y: 5.6, width: 7.4, height: 7.4, rx: 1.6 }],
+    ["path", { d: "M10.4 5.6V4.4a1.6 1.6 0 0 0-1.6-1.6H4.4a1.6 1.6 0 0 0-1.6 1.6v4.4a1.6 1.6 0 0 0 1.6 1.6h1.2", strokeLinecap: "round" }],
+  ],
+  lock: [
+    ["rect", { x: 3.6, y: 7.2, width: 8.8, height: 6, rx: 1.6 }],
+    ["path", { d: "M5.9 7.2V5.7a2.1 2.1 0 0 1 4.2 0v1.5", strokeLinecap: "round" }],
+  ],
+  shield: [["path", { d: "M8 2.4l4.6 1.7v3.6c0 2.7-1.9 4.6-4.6 5.6-2.7-1-4.6-2.9-4.6-5.6V4.1z", strokeLinejoin: "round" }]],
+  "shield-check": [
+    ["path", { d: "M8 2.4l4.6 1.7v3.6c0 2.7-1.9 4.6-4.6 5.6-2.7-1-4.6-2.9-4.6-5.6V4.1z", strokeLinejoin: "round" }],
+    ["path", { d: "M6 7.9l1.6 1.6 2.7-3", strokeLinecap: "round", strokeLinejoin: "round" }],
+  ],
+  "shield-alert": [
+    ["path", { d: "M8 2.4l4.6 1.7v3.6c0 2.7-1.9 4.6-4.6 5.6-2.7-1-4.6-2.9-4.6-5.6V4.1z", strokeLinejoin: "round" }],
+    ["path", { d: "M8 6.4v2.8", strokeLinecap: "round" }],
+    ["circle", { cx: 8, cy: 11.2, r: 0.9, fill: "currentColor", stroke: "none" }],
+  ],
+  hex: [
+    ["path", { d: "M5.6 2.4h4.8l3.2 3.2v4.8l-3.2 3.2H5.6L2.4 10.4V5.6z", strokeLinejoin: "round" }],
+    ["path", { d: "M5.9 8h4.2", strokeWidth: "2", strokeLinecap: "round" }],
+  ],
+  key: [
+    ["circle", { cx: 5.6, cy: 8, r: 2.6 }],
+    ["path", { d: "M8.2 8h5.4M11.4 8v2.4M13.6 8v1.8", strokeLinecap: "round" }],
+  ],
+  plug: [
+    ["path", { d: "M5.6 2.4v3.2M10.4 2.4v3.2", strokeLinecap: "round" }],
+    ["path", { d: "M3.8 5.6h8.4v1.9a4.2 4.2 0 0 1-8.4 0z", strokeLinejoin: "round" }],
+    ["path", { d: "M8 11.7v1.9", strokeLinecap: "round" }],
+  ],
+};
+
+/** 一个 14px（可调）的内联图标；形状查不到就给一个空盘子（绝不抛错、也不静默画出别的形状）。 */
+function wizIcon(name, size) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const shapes = Object.prototype.hasOwnProperty.call(WIZ_ICON_SHAPES, name) ? WIZ_ICON_SHAPES[name] : [];
+  return jsxs("svg", {
+    width: size ?? 14, height: size ?? 14, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true",
+    style: { flex: "none" },
+    children: shapes.map(function (s, i) {
+      return jsx(s[0], Object.assign({ key: String(i), stroke: "currentColor", strokeWidth: "1.6" }, s[1]));
+    }),
+  });
+}
+
+/**
+ * 提示条的五个档（设计稿 03 的 `.note`）：描边 / 底 / 图标色 / 图标形状。
+ *
+ * ⚠️ 档位是**语义**不是装饰：`trusted=false` 必须落在 info（它不是失败）；
+ *    四类凭据失败必须各落一档（danger / warn / info / neutral），四档的形状也不一样。
+ * ⚠️ `icon` 与 `bar` 都用**文字档**的 ink 色，而不是纯 status 色（`--o-warn` 那一族）——
+ *    这是实测顶回来的：宿主的 status 色是给**填充**用的，`--o-warn` = #F59E0B 落在
+ *    `--o-warn-bg` 上只有 **1.9:1** ⇒ 那个 14px 的图标几乎看不见（3px 色条同理）。
+ *    换成 ink 档（同色系、朝 label-primary 混过一档）后是 4.5~5.5:1，四类的**色相仍然分得开**。
+ */
+const WIZ_NOTE_TONE = {
+  neutral: { line: T.neutralLine, bg: T.surface2, icon: T.ink2, bar: T.ink2, shape: "info" },
+  info: { line: T.infoLine, bg: T.infoBg, icon: T.infoInk, bar: T.infoInk, shape: "info" },
+  warn: { line: T.warnLine, bg: T.warnBg, icon: T.warnInk, bar: T.warnInk, shape: "warn" },
+  danger: { line: T.dangerLine, bg: T.dangerBg, icon: T.dangerInk, bar: T.dangerInk, shape: "warn" },
+  ok: { line: T.okLine, bg: T.okBg, icon: T.okInk, bar: T.okInk, shape: "check" },
+};
+
+/** 查一档提示色（认不出的档一律落中性 —— 与 Pill 同一条纪律：闭合表 + 未登记就照实说）。 */
+function wizTone(tone) {
+  return Object.prototype.hasOwnProperty.call(WIZ_NOTE_TONE, tone) ? WIZ_NOTE_TONE[tone] : WIZ_NOTE_TONE.neutral;
+}
+
+/**
+ * 提示条：**一句人话 + 一个图标**。
+ *
+ * ⚠️ 正文里的强调要用真正的 `<strong>`（本面板没有 markdown 渲染器）——
+ *    调用方直接把它放进 `children`。
+ */
+function WizNote(props) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const pair = wizTone(props.tone);
+  return jsxs("div", {
+    "data-oecm-spike": props.slot,
+    "data-tone": props.tone ?? "neutral",
+    style: {
+      display: "flex", gap: T.s3, padding: T.s3 + " " + T.s4, fontSize: "12.5px", lineHeight: 1.65,
+      color: T.ink2, background: pair.bg, border: "1px solid " + pair.line, borderRadius: T.rCtl,
+    },
+    children: [
+      jsx("span", { key: "i", "aria-hidden": "true", style: { flex: "none", marginTop: "2px", color: pair.icon }, children: wizIcon(pair.shape, 14) }),
+      jsx("span", { key: "t", style: { minWidth: 0 }, children: props.children }),
+    ],
+  });
+}
+
+/**
+ * 键值两列（设计稿 03 的 `.kv`）：左边"人话标签"、右边值。
+ *
+ * ⚠️ 值一律**原样**（后端给什么写什么）；后端没给这一项时由调用方写明"（后端没回这个字段）"
+ *    —— 不留空、也不猜（空字符串会让界面看起来"有这一项，只是没值"，那是假的）。
+ */
+function WizKv(props) {
+  const jsx = require("react/jsx-runtime").jsx;
+  const cells = [];
+  (props.rows ?? []).forEach(function (row, i) {
+    cells.push(jsx("dt", { key: "k" + String(i), style: { color: T.ink2 }, children: row[0] }));
+    cells.push(jsx("dd", {
+      key: "v" + String(i),
+      title: row[3],
+      style: {
+        margin: 0, color: T.ink2, wordBreak: "break-all",
+        fontFamily: row[2] === true ? T.mono : "inherit",
+        fontVariantNumeric: row[2] === true ? "tabular-nums" : "normal",
+      },
+      children: row[1],
+    }));
+  });
+  return jsx("dl", { "data-oecm-spike": props.slot, style: WIZ_KV, children: cells });
+}
+
+/**
+ * 控件的三种外观（正常 / 焦点 / 错误）—— 六处输入框共用这一处计算。
+ *
+ * ⚠️ 焦点环用**状态**而不是 CSS `:focus`：本文件的组件外观一律走内联样式对象
+ *    （见文件头：换一套视觉只改令牌层 + 那几个常量），内联样式够不着伪类。
+ * ⚠️ 错误态**同时**改描边与底色：光靠一行红字，人不知道说的是哪一个框。
+ */
+function wizCtlStyle(bad, focused) {
+  const line = bad ? T.danger : focused ? T.brand : T.line2;
+  return {
+    display: "block", width: "100%", boxSizing: "border-box", height: "32px", padding: "0 " + T.s3,
+    fontFamily: "inherit", fontSize: "12.5px", lineHeight: "30px",
+    color: T.ink, background: bad ? T.dangerBg : T.surface,
+    border: "1px solid " + line, borderRadius: T.rCtl, outline: "none",
+    boxShadow: focused ? "0 0 0 3px " + (bad ? T.dangerBg : T.brandBg) : T.ctlInset,
+    transition: "border-color .12s, box-shadow .12s",
+  };
+}
+
+/** 等宽控件（id / 主机 / 端口 / 指纹 / 用户名）：数字与标识符列对齐靠它。 */
+function wizCtlMono(style) {
+  return Object.assign({}, style, { fontFamily: T.mono, fontVariantNumeric: "tabular-nums" });
+}
+
+/**
+ * 标签那一行（设计稿 03 的 `.field .lb`）：名字 + 「必填」小牌 +（可选）机制说明的问号。
+ *
+ * ⚠️ 机制说明进 `HelpDot`（标题旁的问号），**操作信息留在正文** ——
+ *    这条线是上一笔刻意划的：会不会动、看的是不是旧数，属于每个人每次都要读的东西。
+ */
+function wizLabelRow(label, opts, bad) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const o = opts ?? {};
+  return jsxs("span", {
+    key: "l",
+    style: {
+      display: "flex", alignItems: "center", gap: T.s2, marginBottom: T.s2,
+      fontSize: "12px", fontWeight: 560, color: bad ? T.dangerInk : T.ink2,
+    },
+    children: [
+      jsx("span", { key: "t", children: label }),
+      o.required === true ? jsx("span", { key: "r", style: WIZ_REQ, children: "必填" }) : null,
+      o.help === undefined ? null : jsx(HelpDot, { key: "h", slot: "wizard-help-" + o.key, text: o.help }),
+    ],
+  });
+}
+
+/**
+ * 控件下面那一行：**错误优先**（危险色 + 图标 + 后端原话），否则是正常的说明。
+ *
+ * ⚠️ 错误文案必须是**后端那句话**（`fieldErrors` 里的值），不是前端另编一句"格式不对"：
+ *    id 的形状规则在后端（`DeviceTable.ID_PATTERN`），前端重写一份就是第二个真相。
+ */
+function wizHintRow(key, hint, error) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  if (error !== undefined && error !== "") {
+    return jsxs("span", {
+      key: "e",
+      "data-oecm-spike": "wizard-field-error-" + key,
+      style: { display: "flex", alignItems: "flex-start", gap: T.s2, marginTop: T.s2, fontSize: "11.5px", color: T.dangerInk, lineHeight: 1.6 },
+      children: [
+        jsx("span", { key: "i", "aria-hidden": "true", style: { flex: "none", marginTop: "2px" }, children: wizIcon("warn", 12) }),
+        jsx("span", { key: "t", children: error }),
+      ],
+    });
+  }
+  if (hint === undefined || hint === null || hint === "") return null;
+  // ⚠️ 说明文字用 **ink2**：向导的说明既有落在卡片（surface）上的、也有落在分栏小面板
+  //   （surface2）上的，而 ink3 在小面板那层只有 4.34:1。两处都用 ink2（≥4.86:1）——
+  //   一个颜色在两种底上都安全，胜过"看情况换一个色"。
+  return jsx("span", { key: "h", style: { display: "block", marginTop: T.s2, fontSize: "11.5px", color: T.ink2, lineHeight: 1.6 }, children: hint });
+}
+
+/**
+ * 后端那句话点了哪个字段名，就把红框画到哪一个上。
+ *
+ * ⚠️ 只在**后端自己那句话**里认字段名（`id` / `host` / `port`，与后端的写法逐字一致）：
+ *    它说"缺少 id 或 host"⇒ 两个框都红；说"port 必须在 1..65535"⇒ 只有端口红；
+ *    说"字段含控制字符"（没点名字）⇒ 一个框都不红，整句留在步骤说明里。
+ *    **绝不**在前端另写一份形状规则去判"这个 id 合不合法"——那是后端的活（见文件头的纪律③）。
+ */
+function wizardFieldErrors(message) {
+  const text = String(message ?? "");
+  const out = {};
+  ["id", "host", "port"].forEach(function (name) {
+    if (new RegExp("\\b" + name + "\\b").test(text)) out[name] = text;
+  });
+  return out;
+}
+
+/**
+ * 向导里那条**步骤级回执**：正文只说人话，原话另存一份给「技术细节」折叠。
+ *
+ * ⚠️ 为什么不直接把 `describeCall` 的结果上屏：它会把 `error=<code>` / `state=<原值>`
+ *    拼进同一句，而这一屏的正文**不许**出现内部标识符（Phase 2 定下的层级）——
+ *    正文留后端那句 message，`code` 与原始字段名留在折叠里，排障时照样对得上。
+ * ⚠️ tone 只有三档（muted / ok / danger）：它是**回执行**，不是提示条（提示条是 WizNote）。
+ */
+function wizNote(result, okText) {
+  if (result.body.error !== undefined) {
+    const e = result.body.error;
+    return { tone: "danger", text: String(e.message ?? "调用失败"), raw: describeCall(result).text };
+  }
+  if (!result.ok) {
+    const up = result.body.response ?? {};
+    return { tone: "danger", text: String(up.message ?? "后端拒绝了这次调用"), raw: describeCall(result).text };
+  }
+  return { tone: "ok", text: okText, raw: describeCall(result).text };
+}
+
+/**
+ * 一条**失败**（设计稿 03 的 `.fail`）：语气 + 标题 + 一句人话 + 「口令发出去了吗」+ 该做什么。
+ *
+ * ⚠️ 四类失败进来的 `kind` 各不相同（见 CRED_TEST_KIND）⇒ 左色条、标题图标、语气都不一样；
+ *    认不出的 code 落中性档，标题直说"不在已知的四类里"，**不猜它是哪一类**。
+ */
+function WizFail(props) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const kind = props.kind ?? null;
+  const pair = wizTone(kind === null ? "neutral" : kind.tone);
+  return jsxs("div", {
+    "data-oecm-spike": "wizard-fail",
+    "data-fail-kind": props.code === "" ? undefined : props.code,
+    style: {
+      display: "grid", gap: T.s2, marginTop: T.s3, padding: T.s3 + " " + T.s4,
+      border: "1px solid " + pair.line, borderLeft: "3px solid " + pair.bar,
+      borderRadius: T.rCtl, background: pair.bg,
+    },
+    children: [
+      jsxs("div", { key: "h", style: { display: "flex", alignItems: "center", gap: T.s2, fontSize: "12.5px", fontWeight: 620, color: T.ink }, children: [
+        jsx("span", { key: "i", "aria-hidden": "true", style: { color: pair.icon }, children: wizIcon(kind === null ? "warn" : kind.icon, 14) }),
+        jsx("span", { key: "t", children: kind === null ? "后端拒绝了这次测试（原因不在已知的四类里）" : kind.title }),
+      ] }),
+      jsx("p", { key: "p", style: { margin: 0, fontSize: "12px", lineHeight: 1.65, color: T.ink2 }, children: props.text }),
+      kind === null ? null : jsx("div", { key: "m", style: { fontSize: "11.5px", color: T.ink3 }, children: kind.meta }),
+      kind === null ? null : jsxs("div", { key: "a", style: { display: "flex", alignItems: "center", gap: T.s2, fontSize: "11.5px", fontWeight: 600, color: T.ink }, children: [
+        jsx("span", { key: "i", "aria-hidden": "true", style: { color: T.ink3 }, children: wizIcon("arrow", 12) }),
+        jsx("span", { key: "t", "data-oecm-spike": "wizard-fail-todo", children: kind.todo }),
+      ] }),
+    ],
+  });
+}
+
+/**
+ * 加设备向导（四步）。
+ *
+ * ★★ 重建的来由（设计稿 03）：改版前这一屏是**一个挤在一起的盒子** ——
+ *    标题写着 `添加设备（1/4 步）`，四步的说明是**一整段散文**，底下三个没有任何样式的输入框。
+ *    问题不是"不好看"，而是信息层级全错：步骤在哪、现在该填什么、按钮会做什么，三件事混成一团。
+ *    现在按设计稿分成：**步骤条 → 一屏一步 → 卡片头说清这一步 + 动作行说清这个按钮做什么**。
  *
  * ★★ ④ 凭据是「**先测后写**」：用户填的这一份必须先经 `POST /api/devices/credentials/test`
  *    在**这台设备上**真的认证通过，「完成（写入凭据）」才可点；改过用户名/口令 ⇒ 那份回执作废，
@@ -2396,8 +2892,13 @@ function credTestOf(credTest, credRev) {
  *    也就是**不必先把口令交给一个还没核对过的对端**。
  *    ⚠️ 设计文 §9.2/§4.1 写的还是"凭据在前"（它早于 t73）；**以本实现（Lead 裁决）为准**，
  *       已在 evidence 里记为"文档待更新"，不自行改文档。
- * ★ `trusted=false` **不是失败**：原因与"可粘贴进 known_hosts 的一行"都要展示给人做判断。
+ * ★ `trusted=false` **不是失败**（设计稿 03 第 ② 步）：它是"要你去核对"的那一步 ⇒ 信息色，绝不红。
+ *    ⚠️ 这一条是**操作信息**（不是机制说明）⇒ 留在正文，不进 tooltip。
  * ⚠️ **没有"一键接受新指纹"**：改锚必须走 撤销信任 → 重新 probe → 重新确认（§4.4）。
+ * ⚠️ **滚动**：本组件**自己不滚**（不设高度、不设 overflow）——它挂在设备列表屏的滚动体里，
+ *    另起一个滚动容器会变成"滚动条套滚动条"（文件头 ① 的那条 idiom，t39）。
+ * ⚠️ 内部标识符（路由、wire 名、原始 code）**只出现在**每屏的「技术细节（后端原始字段）」折叠里；
+ *    正文里说的是人话。四类失败那一块尤其如此：正文说"该做什么"，code 在折叠里等排障。
  */
 function AddDeviceWizard(props) {
   const React = require("react");
@@ -2408,7 +2909,21 @@ function AddDeviceWizard(props) {
   const [step, setStep] = React.useState(1);
   // ⚠️ 表单里**没有** vendor / model（后端设备项已无这两个字段；POST 的 payload 也不再带它们）
   const [form, setForm] = React.useState({ id: "", host: "", port: "830" });
+  /**
+   * 第 ① 步的**字段级**错误：`{ id: "后端那句话", host: …, port: … }`。
+   * ⚠️ 值是**后端的原话**（不另编），归属规则见 wizardFieldErrors。
+   */
+  const [fieldErrors, setFieldErrors] = React.useState({});
+  /** 第 ① 步这一趟被后端拒过吗（只为卡片头那个胶囊，状态要说实话）。 */
+  const [connRejected, setConnRejected] = React.useState(false);
   const [probe, setProbe] = React.useState(null);
+  /**
+   * 本页**收到**这份指纹的时刻。
+   * ⚠️ 后端**没有**回"取到时刻"这个字段（probe 的返回只有 algorithm / fingerprint / short /
+   *    trusted / reason / knownHostsLine）⇒ 界面上只能写"本页取到时刻"，不能把它写成设备的时间。
+   */
+  const [probeAt, setProbeAt] = React.useState("");
+  const [copyNote, setCopyNote] = React.useState(null);
   const [checked, setChecked] = React.useState(false);
   const [manualMode, setManualMode] = React.useState(false);
   const [manual, setManual] = React.useState("");
@@ -2422,23 +2937,21 @@ function AddDeviceWizard(props) {
   //      而它描述的那份凭据已经被用户改掉了）。
   const [credRev, setCredRev] = React.useState(0);
   const [passedRev, setPassedRev] = React.useState(-1);
-  // 测试回执：null=还没测过；{ rev, state: "testing" | "passed" | "failed", text }
+  // 测试回执：null=还没测过；{ rev, state: "testing" | "passed" | "failed", text, code, raw }
+  //   text = **人话**那一句（正文）；code / raw = 后端与宿主的原话（只进「技术细节」折叠）
   const [credTest, setCredTest] = React.useState(null);
   const [note, setNote] = React.useState(null);
+  /** 哪一格控件有焦点（焦点环：内联样式够不着 `:focus`，见 wizCtlStyle）。 */
+  const [focusKey, setFocusKey] = React.useState("");
+  /**
+   * 写动作的**同步**闸门：同一个 tick 里连点两下不会再发一次请求。
+   * ⚠️ 用 ref 而不是 state：`disabled` 要靠一次重渲染才生效，而双击的第二次点击
+   *    可能在重渲染之前就进来了（那会真的登记两次 / 确认两次）。
+   */
+  const busy = React.useRef(false);
 
-  const field = function (key, label, extra) {
-    return jsx("label", { key: key, style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
-      jsx("span", { key: "l", style: { color: T.ink3 }, children: label }),
-      jsx("input", {
-        key: "i",
-        "data-oecm-spike": "wizard-" + key,
-        type: "text",
-        value: form[key],
-        onChange: function (e) { const v = e.target.value; setForm(function (f) { const n = Object.assign({}, f); n[key] = v; return n; }); },
-        style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
-      }),
-      extra ? jsx("span", { key: "e", style: { color: T.ink3 }, children: extra }) : null,
-    ] });
+  const editForm = function (key, value) {
+    setForm(function (f) { const n = Object.assign({}, f); n[key] = value; return n; });
   };
 
   /**
@@ -2453,11 +2966,25 @@ function AddDeviceWizard(props) {
   };
 
   const stepOne = function () {
+    if (busy.current === true) return;
+    busy.current = true;
     setNote({ tone: "muted", text: "正在登记设备…" });
+    setFieldErrors({});
     callJson(ROUTES.DEVICES, { method: "POST", body: { id: form.id, host: form.host, port: form.port } }).then(function (r) {
-      const d = describeCall(r);
-      if (!r.ok) { setNote(d); return; }
-      setNote({ tone: "ok", text: "设备已登记（state=" + textOf((r.body.response ?? {}).state) + "）。下一步：取指纹（只握手，不发凭据）。" });
+      busy.current = false;
+      const n = wizNote(r, "设备已登记：对端身份待确认、凭据缺失。下一步：取指纹（只握手，不发凭据）。");
+      if (!r.ok) {
+        // ★ 归属：后端那句话点了哪个字段名，就把红框画到哪一个上（见 wizardFieldErrors）。
+        //   ⚠️ 只在**人话**里认（`n.text`），不拿 error code 去认 —— `host_key_mismatch`
+        //      这种 code 里也有 host，拿它认会把红框画到无关的框上。
+        setFieldErrors(wizardFieldErrors(n.text));
+        setConnRejected(true);
+        setNote(n);
+        return;
+      }
+      setFieldErrors({});
+      setConnRejected(false);
+      setNote(n);
       setStep(2);
     });
   };
@@ -2465,19 +2992,25 @@ function AddDeviceWizard(props) {
   const stepTwo = function () {
     setNote({ tone: "muted", text: "正在与设备握一次手取指纹（不读取任何配置、不发凭据）…" });
     callJson(ROUTES.DEVICE_PROBE, { method: "POST", body: { id: form.id } }).then(function (r) {
-      if (!r.ok) { setNote(describeCall(r)); return; }
+      if (!r.ok) { setNote(wizNote(r, "")); return; }
       setProbe(r.body.response ?? {});
-      setNote({ tone: "ok", text: "指纹已取到，请与设备控制台核对后再继续。" });
+      setProbeAt(new Date().toISOString());
+      setCopyNote(null);
+      setNote(wizNote(r, "指纹已取到，请与设备控制台核对后再继续。"));
     });
   };
 
   const stepThree = function () {
+    if (busy.current === true) return;
     const fp = manualMode ? manual.trim() : textOf(probe && probe.fingerprint);
+    busy.current = true;
     setNote({ tone: "muted", text: "正在确认信任锚…" });
-    callJson(ROUTES.DEVICE_CONFIRM, { method: "POST", body: { id: form.id, fingerprint: fp } }).then(function (r) {
-      const d = describeCall(r);
-      if (!r.ok) { setNote(d); return; }
-      setNote({ tone: "ok", text: "信任锚已确认。最后一步：填凭据（此后对该设备的连接都要求它）。" });
+    // ★ 手填指纹必须**显式声明**（`manual=true`）：后端据此决定走不走"回传必须与刚探到的一致"
+    //   那条校验，并在审计里标 `source=manual`（手填比 probe 弱，见设计文 §9.2/P11）。
+    callJson(ROUTES.DEVICE_CONFIRM, { method: "POST", body: { id: form.id, fingerprint: fp, manual: manualMode ? "true" : "false" } }).then(function (r) {
+      busy.current = false;
+      if (!r.ok) { setNote(wizNote(r, "")); return; }
+      setNote(wizNote(r, "信任锚已确认。最后一步：填凭据（此后对该设备的连接都要求它）。"));
       setStep(4);
     });
   };
@@ -2488,14 +3021,15 @@ function AddDeviceWizard(props) {
    *
    * ⚠️ 为什么必须有它：写入那条路由是"验证 + 写"的原子动作 ⇒ 不能为了"先试一次"就把
    *    一份还没确认能用的凭据写进去。测试通过之前「完成（写入凭据）」是禁用的。
-   * ⚠️ 失败按**四个 422 code** 分开说话（见 CRED_TEST_FAIL）：其中
+   * ⚠️ 失败按**四个 422 code** 分开说话（见 CRED_TEST_FAIL 与 CRED_TEST_KIND）：其中
    *    `credential_host_key_failed` 的正确反应是**停手带外核对**，不是重试；
    *    把它和"口令打错了"混成一句，等于把两个相反的动作指成同一个。
+   * ⚠️ 回执分两半：`text` 是人话（上屏），`code` / `raw` 是原话（只进「技术细节」折叠）。
    */
   const stepTest = function () {
     // ★ 记下这一份凭据的版次：回来时版次变了（用户改过）⇒ 这份回执不属于当前这一版
     const rev = credRev;
-    setCredTest({ rev: rev, state: "testing", text: "正在用这一份凭据连到设备上测试（只测试：不写入、不落库）…" });
+    setCredTest({ rev: rev, state: "testing", text: "正在用这一份凭据连到设备上测试（只测试：不写入、不落库）…", code: "", raw: "" });
     callJson(ROUTES.DEVICE_CREDENTIAL_TEST, { method: "POST", body: { id: form.id, username: cred.username, password: cred.password } }).then(function (r) {
       if (!r.ok) {
         // ★ 失败 ⇒ 连"上一次通过"也一并作废（「完成」必须回到禁用）
@@ -2504,7 +3038,16 @@ function AddDeviceWizard(props) {
         //    宿主半边自己的错误（连不上 OECM / 令牌读不到）没有 response；
         //    上游的拒绝则带它自己的 code 与原话。
         if (r.body.error !== undefined) {
-          setCredTest({ rev: rev, state: "failed", text: "测试没能发出去：" + describeCall(r).text });
+          const e = r.body.error;
+          setCredTest({
+            rev: rev,
+            state: "failed",
+            // ★ 这一条**不是**四类凭据判定里的任何一类：请求根本没到设备。
+            //   说成"口令错了"会把人指去改口令（而该查的是网络/代理）⇒ 只说"没能发出去"。
+            text: "测试没能发出去：" + String(e.message ?? "调用失败") + " —— 这一条不属于四类凭据判定（请求根本没到设备）。",
+            code: "",
+            raw: String(e.code ?? "") + (e.detail ? " · " + String(e.detail) : ""),
+          });
           return;
         }
         const up = r.body.response ?? {};
@@ -2513,9 +3056,11 @@ function AddDeviceWizard(props) {
         setCredTest({
           rev: rev,
           state: "failed",
-          text: (why === null
-            ? (code === "" ? "后端拒绝了这次测试，且没有给出错误码。" : "后端拒绝了这次测试，原因不在已知的四类里（error=" + code + "）。")
-            : why) + " 后端原话：" + describeCall(r).text,
+          text: why === null
+            ? (code === "" ? "后端拒绝了这次测试，且没有给出错误码。" : "后端拒绝了这次测试，原因不在已知的四类里。") + " 请把「技术细节」里的后端原话交给排障的人。"
+            : why,
+          code: code,
+          raw: describeCall(r).text,
         });
         return;
       }
@@ -2525,201 +3070,690 @@ function AddDeviceWizard(props) {
         rev: rev,
         state: "passed",
         // ★ 成功行说清两件事：这一份**在这台设备上**认证通过、以及**口令没有被保存**
-        text: "这一份凭据已经在这台设备上认证通过；口令没有被保存（后端只回长度：username_len=" + textOf(up.username_len) + " · password_len=" + textOf(up.password_len) + "）。现在可以点「完成（写入凭据）」。",
+        text: "这一份凭据已经在这台设备上认证通过；口令没有被保存。现在可以点「完成（写入凭据）」。",
+        code: "",
+        raw: "username_len=" + textOf(up.username_len) + " · password_len=" + textOf(up.password_len),
       });
     });
   };
 
   const stepFour = function () {
+    if (busy.current === true) return;
+    busy.current = true;
     setNote({ tone: "muted", text: "正在写入凭据（后端在写入这条路由上会再验一次）…" });
     callJson(ROUTES.DEVICE_CREDENTIALS, { method: "POST", body: { id: form.id, username: cred.username, password: cred.password } }).then(function (r) {
-      const d = describeCall(r);
+      busy.current = false;
+      const n = wizNote(r, "完成：凭据已写入（后端只回长度，不回显口令）。");
       // ★ 提交后**立即清空**组件状态里的口令（不进任何存储）
       setCred({ username: "", password: "" });
       // ★ 写入这一路自己也带着验证：失败 ⇒ 那一版"测试通过"的回执一并作废（口令已清空，必须重填重测）
-      setCredRev(function (n) { return n + 1; });
+      setCredRev(function (n2) { return n2 + 1; });
       setPassedRev(-1);
       if (!r.ok) {
         const up = r.body.response ?? {};
         const why = credFailReason(typeof up.error === "string" ? up.error : "");
-        setNote({ tone: "danger", text: (why === null ? "" : why + " ") + d.text });
+        setNote({ tone: "danger", text: (why === null ? "" : why + " ") + n.text, raw: n.raw });
         return;
       }
-      const up = r.body.response ?? {};
       setCredTest(null);
-      setNote({ tone: "ok", text: "完成：凭据已写入（后端只回长度：username_len=" + textOf(up.username_len) + " · password_len=" + textOf(up.password_len) + "）。" });
+      setNote(n);
       setStep(5);
     });
   };
 
+  /** 复制 known_hosts 那一行（剪贴板不给就**如实说**，不假装复制成功）。 */
+  const copyKnownHosts = function () {
+    const line = probe === null ? "" : textOf(probe.knownHostsLine);
+    if (line === "") return;
+    const clip = typeof navigator === "undefined" || navigator.clipboard === undefined ? null : navigator.clipboard;
+    if (clip === null) {
+      setCopyNote("这个浏览器没有把剪贴板接口交给页面 —— 请手动选中这一行复制。");
+      return;
+    }
+    clip.writeText(line).then(
+      function () { setCopyNote("已复制到剪贴板。"); },
+      function () { setCopyNote("复制失败（浏览器没放行剪贴板）—— 请手动选中这一行复制。"); },
+    );
+  };
+
+  /**
+   * 一个输入控件：钩子、焦点状态、三种外观都在这里，四处调用共用。
+   *
+   * ⚠️ 钩子是 `wizard-<key>`（拼出来的，不是写字面量）：id / host / port / username /
+   *    password / manual-fingerprint 六个 —— 与改版前**逐个同名**（测试按这些名字取控件）。
+   */
+  const input = function (key, opts) {
+    const o = opts ?? {};
+    const bad = fieldErrors[key] !== undefined;
+    const style = o.plain === true ? wizCtlStyle(bad, focusKey === key) : wizCtlMono(wizCtlStyle(bad, focusKey === key));
+    return jsx("input", {
+      "data-oecm-spike": "wizard-" + key,
+      type: o.type ?? "text",
+      value: o.value,
+      placeholder: o.placeholder,
+      autoComplete: o.autoComplete,
+      "aria-invalid": bad ? "true" : undefined,
+      onChange: o.onChange,
+      onFocus: function () { setFocusKey(key); },
+      onBlur: function () { setFocusKey(function (k) { return k === key ? "" : k; }); },
+      style: style,
+    });
+  };
+
+  /** 一格**可填**的表单（设计稿 03 的 `.field`）：标签在上、控件、说明/错误在控件下方。 */
+  const formField = function (key, label, opts) {
+    const o = opts ?? {};
+    const bad = fieldErrors[key] !== undefined;
+    return jsxs("label", {
+      key: key,
+      "data-oecm-spike": "wizard-field-" + key,
+      "data-bad": bad ? "true" : "false",
+      style: { display: "block", marginBottom: T.s4 },
+      children: [
+        wizLabelRow(label, Object.assign({ key: key }, o), bad),
+        o.control,
+        wizHintRow(key, o.hint, fieldErrors[key]),
+      ],
+    });
+  };
+
+  /** 一格**只读**的内容块（指纹那一类）：没有输入框，所以用 div 而不是 label。 */
+  const blockField = function (key, label, opts) {
+    const o = opts ?? {};
+    const bad = fieldErrors[key] !== undefined;
+    return jsxs("div", {
+      key: key,
+      "data-oecm-spike": "wizard-field-" + key,
+      style: { marginBottom: T.s4 },
+      children: [
+        wizLabelRow(label, Object.assign({ key: key }, o), bad),
+        o.control,
+        wizHintRow(key, o.hint, fieldErrors[key]),
+      ],
+    });
+  };
+
+  /**
+   * 一个勾选框行（设计稿 03 的 `.check`）：**真的** checkbox，不是一个说明文字。
+   *
+   * ⚠️ 钩子同上：`wizard-ack`（与设备控制台核对过）与 `wizard-manual-mode`（改为手填指纹）
+   *    —— 名字与改版前一致，测试就是在它们上面派发 onChange 的。
+   */
+  const checkRow = function (key, title, desc, on, onChange) {
+    return jsxs("label", {
+      key: key,
+      style: WIZ_CHECK,
+      children: [
+        jsx("input", {
+          key: "i",
+          "data-oecm-spike": "wizard-" + key,
+          type: "checkbox",
+          checked: on,
+          onChange: onChange,
+          style: { flex: "none", width: "15px", height: "15px", margin: "2px 0 0", accentColor: T.brand, cursor: "pointer" },
+        }),
+        jsxs("span", { key: "t", style: { minWidth: 0 }, children: [
+          jsx("span", { key: "t", style: { display: "block", fontSize: "12.5px", fontWeight: 560, color: T.ink }, children: title }),
+          jsx("span", { key: "d", style: { display: "block", marginTop: "4px", fontSize: "11.5px", color: T.ink3, lineHeight: 1.6 }, children: desc }),
+        ] }),
+      ],
+    });
+  };
+
+  /** 卡片头：这一步叫什么 + 一句提示 + 右端的状态胶囊。 */
+  const cardHead = function (title, hint, pillTone, pillText) {
+    return jsxs("div", {
+      key: "h",
+      style: WIZ_CARD_H,
+      children: [
+        jsx("h2", { key: "t", style: { margin: 0, fontSize: "14px", fontWeight: 620, letterSpacing: "-.005em" }, children: title }),
+        jsx("span", { key: "n", style: { fontSize: "12px", color: T.ink3 }, children: hint }),
+        jsx("div", { key: "s", style: { flex: 1 } }),
+        jsx(Pill, { key: "p", slot: "wizard-step-pill", tone: pillTone, children: pillText }),
+      ],
+    });
+  };
+
+  /** 「技术细节（后端原始字段）」：内部标识符（路由、wire 名、原始 code）只在这里出现。 */
+  const techFold = function (key, summary, rows) {
+    // ★ 上一次调用的**原话**（`error=<code>` / `state=<原值>` / 后端补的字段）挂在本步的折叠里：
+    //   正文那句是人话，排障要的那一串在这里，两样都不丢。
+    const all = note !== null && typeof note.raw === "string" && note.raw !== ""
+      ? rows.concat([["上一次调用的后端原话", note.raw]])
+      : rows;
+    return jsxs("details", {
+      key: key,
+      "data-oecm-spike": "wizard-tech-" + key,
+      style: { borderTop: "1px solid " + T.line },
+      children: [
+        jsxs("summary", {
+          key: "s",
+          style: {
+            cursor: "pointer", userSelect: "none", listStyle: "none",
+            display: "flex", alignItems: "center", gap: "7px", padding: "11px " + T.s5,
+            fontSize: "12px", color: T.ink3,
+          },
+          children: [
+            jsx("span", { key: "c", "aria-hidden": "true", style: { display: "inline-block", fontSize: "10px" }, children: "▶" }),
+            jsx("span", { key: "t", children: summary }),
+          ],
+        }),
+        jsx("div", {
+          key: "b",
+          style: { padding: "0 " + T.s5 + " " + T.s4, display: "grid", gap: "7px" },
+          children: all.map(function (r, i) {
+            return jsx(TechRow, { key: String(i), slot: "wizard-tech-row-" + key + "-" + String(i), label: r[0], value: r[1] });
+          }),
+        }),
+      ],
+    });
+  };
+
+  // ── 步骤条：4 格；已完成打勾（含读屏文字）、当前步高亮、未来步中性 ──────────
+  // ⚠️ 第 ⑤ 屏（完成）用 `5`：四步**全部**打勾、没有"当前步"。
+  //    写成 `Math.min(step, 4)` 会把第 ④ 步永远留成"当前"—— 完成屏上那看起来像"还差一步"。
+  const curStep = step >= 5 ? 5 : step;
+  const stepsEl = jsx("ol", {
+    "data-oecm-spike": "wizard-steps",
+    style: WIZ_STEPS,
+    children: WIZARD_STEPS.map(function (s, i) {
+      const n = i + 1;
+      const state = n < curStep ? "done" : n === curStep ? "cur" : "next";
+      const box = Object.assign({}, WIZ_STEP_BOX);
+      const chip = Object.assign({}, WIZ_STEP_CHIP);
+      if (state === "done") {
+        box.border = "1px solid " + T.okLine;
+        chip.background = T.okBg;
+        chip.border = "1px solid " + T.okLine;
+        chip.color = T.okInk;
+      } else if (state === "cur") {
+        box.border = "1px solid " + T.brand;
+        box.background = T.brandBg;
+        box.boxShadow = "none";
+        // ⚠️ 圆牌**不填实心 brand**：11.5px 的白字落在实心上实测只有 **4.23:1**（AA 小字要 4.5:1）。
+        //    改成"淡底 + 量过对比度的那一档字"（与已完成那格同法），当前步由**卡片**的
+        //    描边与底色承担（那两样是图形，不受文字对比度约束）。
+        chip.background = T.brandBg;
+        chip.border = "1px solid " + T.brand;
+        chip.color = T.infoInk;
+      }
+      return jsxs("li", {
+        key: String(n),
+        "data-oecm-spike": "wizard-step-" + String(n),
+        "data-state": state,
+        "aria-current": state === "cur" ? "step" : undefined,
+        style: box,
+        children: [
+          jsx("span", {
+            key: "n",
+            style: chip,
+            children: state === "done"
+              ? [wizIcon("check", 12), jsx("span", { key: "sr", style: WIZ_SR, children: "已完成" })]
+              : String(n),
+          }),
+          jsxs("span", { key: "x", style: { minWidth: 0 }, children: [
+            jsx("span", {
+              key: "t",
+              style: {
+                display: "block", fontSize: "12.5px", lineHeight: 1.3,
+                fontWeight: state === "cur" ? 640 : 560,
+                // ⚠️ 当前步用 `infoInk` 而不是 `--o-brand`：后者是**填充**色（白底实测 4.23:1），
+                //    当 12.5px 正文用会掉到 AA 线下。令牌层里没有单独的 brand-ink，而
+                //    `--o-info-ink` 与 `--o-brand` 在宿主那里**是同一个 token**
+                //    （state-business-primary），它才是量过对比度的那一档（≥4.5:1）。
+                color: state === "cur" ? T.infoInk : state === "done" ? T.ink2 : T.ink3,
+              },
+              children: s[0],
+            }),
+            jsx("span", {
+              key: "d",
+              style: { display: "block", fontSize: "11.5px", lineHeight: 1.35, color: state === "cur" ? T.infoInk : T.ink3 },
+              children: s[1],
+            }),
+          ] }),
+        ],
+      });
+    }),
+  });
+
+  // ── 四屏的正文 + 各屏的卡片 ────────────────────────────────────────────────
   let body;
+  let head;
+  let fold;
+  let doneCard = null;
+
   if (step === 1) {
+    head = cardHead(
+      "① 连接信息",
+      "NETCONF over SSH · 端口缺省 830",
+      connRejected ? "danger" : "neutral",
+      connRejected ? "登记未通过" : "未登记",
+    );
     body = jsxs("div", { key: "s1", children: [
-      field("id", "设备 id（必填；它同时是文件名，形状由后端校验）"),
-      field("host", "主机（IP 或域名）"),
-      field("port", "端口（NETCONF over SSH，缺省 830）"),
-      jsx(Button, { key: "n", "data-oecm-spike": "wizard-next-1", variant: "outline", size: "sm", onClick: stepOne, children: "下一步：取指纹" }),
+      formField("id", "设备 id", {
+        required: true,
+        help: "它同时是设备表里的文件名 —— 形状由后端校验（这里不替你判）。",
+        hint: "只允许字母、数字、下划线与连字符，长度 1 到 32。",
+        control: input("id", { value: form.id, placeholder: "OXC-161", onChange: function (e) { editForm("id", e.target.value); } }),
+      }),
+      formField("host", "主机", {
+        required: true,
+        hint: "IP 或域名都行。",
+        control: input("host", { value: form.host, placeholder: "10.20.31.161 或 oxc161.example.net", onChange: function (e) { editForm("host", e.target.value); } }),
+      }),
+      formField("port", "端口", {
+        hint: "NETCONF over SSH 的端口，缺省就是 830，不填也可以。",
+        control: input("port", { value: form.port, placeholder: "830", onChange: function (e) { editForm("port", e.target.value); } }),
+      }),
+      jsxs("div", { key: "a", style: WIZ_ACTIONS, children: [
+        jsx(Button, {
+          key: "n", "data-oecm-spike": "wizard-next-1", variant: "primary", size: "md",
+          icon: wizIcon("arrow", 14), onClick: stepOne, children: "下一步：取指纹",
+        }),
+        jsx("span", { key: "h", style: WIZ_AH, children: "下一步只做一次握手取指纹 —— 这一步不发任何凭据。" }),
+      ] }),
     ] });
+    fold = techFold("conn", "技术细节（后端原始字段）", [
+      ["接口", "POST oecm/devices（本插件的同源路由；宿主半边带 Bearer 打后端 /api/devices）"],
+      ["请求字段", "id · host · port 三个扁平字符串（port 缺省 830）"],
+      ["id 形状", "[A-Za-z0-9_-]{1,32}（它同时是 oecm-devices/<id>.properties 的文件名）"],
+      ["字段级错误的归属", "只有后端那句话点了字段名（id / host / port）才把红框画到那一个上；点不到就整句留在下面的说明里"],
+      ["登记后的状态", "state=PENDING_TRUST（信任待确认、凭据缺失）"],
+      ["本令牌能力", "device.manage · device.request"],
+    ]);
   } else if (step === 2) {
     const trusted = probe === null ? null : probe.trusted;
+    const full = probe === null ? "" : textOf(probe.fingerprint);
+    const short = probe === null ? "" : textOf(probe.short);
+    const line = probe === null ? "" : textOf(probe.knownHostsLine);
+    const reason = probe === null ? "" : textOf(probe.reason);
+    const fieldsBack = probe === null ? "" : Object.keys(probe).join(" · ");
+    head = cardHead(
+      "② 取指纹",
+      "与 ssh-keygen 同一种指纹，可直接与设备控制台对照",
+      probe === null ? "neutral" : "info",
+      probe === null ? "还没取到" : "已取到 1 次",
+    );
     body = jsxs("div", { key: "s2", children: [
-      jsx(Button, { key: "p", "data-oecm-spike": "wizard-probe", variant: "outline", size: "sm", onClick: stepTwo, children: probe === null ? "取指纹（只握手一次）" : "再取一次" }),
-      probe !== null
-        ? jsxs("div", { key: "r", "data-oecm-spike": "wizard-probe-result", "data-trusted": String(trusted), style: { marginTop: "10px", fontSize: "12px" }, children: [
-          jsx("div", { key: "f", children: "指纹（完整）：" + textOf(probe.fingerprint) }),
-
-          probe.short ? jsx("div", { key: "s", children: "短指纹（口头核对用）：" + textOf(probe.short) }) : null,
-          jsx("div", { key: "a", children: "算法：" + textOf(probe.algorithm) + " · 取到时刻：" + textOf(probe.seenAt) }),
-          // ★★ trusted=false **不是失败**（信息色，不是红错）：它正是要展示给用户做判断的那一步
-          jsx("div", {
-            key: "t",
-            "data-oecm-spike": "wizard-trusted",
-            style: { color: trusted === true ? T.ink2 : T.ink },
-            children: trusted === true
-              ? "当前策略接受这份密钥（trusted=true）。仍需与设备控制台核对后才能继续。"
-              : "当前策略不接受这份密钥（trusted=false）——这不是错误，而是要你核对的那一步。原因：" + textOf(probe.reason),
+      jsxs("div", { key: "cols", style: WIZ_COLS, children: [
+        jsxs("div", { key: "l", style: WIZ_PANE, children: [
+          jsxs("div", { key: "h", style: { display: "flex", alignItems: "center", gap: T.s2, marginBottom: T.s3, fontSize: "12px", fontWeight: 600, color: T.ink2 }, children: [
+            jsx("span", { key: "i", "aria-hidden": "true", style: { color: T.ink3 }, children: wizIcon("shield", 14) }),
+            jsx("span", { key: "t", children: "对端出示的身份" }),
+          ] }),
+          probe === null
+            ? jsx("div", { key: "e", style: { fontSize: "12.5px", color: T.ink2, lineHeight: 1.7 }, children:
+              "还没有取指纹。点下面的「取指纹（只握手一次）」：这一步只做一次密钥交换（KEX），不发任何凭据、不读任何配置。" })
+            // ⚠️ `wizard-probe-result` 与 `data-trusted` 是改版前就有的钩子（t73 那笔加的）：
+            //    它包着"这一趟 probe 到底带回了什么"（指纹 / 短形态 / 算法 / known_hosts 行）。
+            //    改版把它拆成了左右两栏，这个钩子留在**数据那一半**上 —— 名字与语义都没变。
+            : jsxs("div", { key: "d", "data-oecm-spike": "wizard-probe-result", "data-trusted": String(trusted), children: [
+              blockField("fp-full", "完整指纹", {
+                hint: "核对时对的是这一整串；下面那串只用来口头念。",
+                control: jsx("div", { "data-oecm-spike": "wizard-full-fingerprint", style: WIZ_FP, children: full === "" ? "（后端没回 fingerprint）" : full }),
+              }),
+              short === ""
+                ? null
+                : blockField("fp-short", "短形态（口头核对用）", {
+                  hint: "打电话与机房核对时念这一串，位数少、不容易念错。",
+                  control: jsx("div", { "data-oecm-spike": "wizard-short-fingerprint", style: WIZ_FP_BIG, children: short }),
+                }),
+              jsx(WizKv, {
+                key: "kv",
+                slot: "wizard-probe-facts",
+                rows: [
+                  ["算法", textOf(probe.algorithm) === "" ? "（后端没回 algorithm）" : textOf(probe.algorithm)],
+                  ["本页取到时刻", formatLocal(probeAt) === "" ? "（拿不到本页时钟）" : formatLocal(probeAt), false, formatLocalRaw(probeAt)],
+                  ["信任载体", probe.carrier === undefined ? "（后端没回这个字段）" : textOf(probe.carrier)],
+                ],
+              }),
+              line === ""
+                ? null
+                : blockField("known-hosts", "可直接粘进 known_hosts 的一行", {
+                  hint: "端口不是 22，所以主机名要写成方括号带端口的形式 —— 这一行由后端给，不必自己拼。",
+                  control: jsxs("div", { key: "c", style: { display: "flex", alignItems: "flex-start", gap: T.s2 }, children: [
+                    jsx("code", { key: "l", "data-oecm-spike": "wizard-known-hosts-line", style: Object.assign({}, WIZ_FP, { flex: "1 1 auto", minWidth: 0 }), children: line }),
+                    jsx(Button, {
+                      key: "b", "data-oecm-spike": "wizard-copy-known-hosts", variant: "outline", size: "sm",
+                      // ⚠️ `flex: none`：右边那一行可能很长（known_hosts 行本身就不换行地长），
+                      //   不给它这一条，按钮会被挤成一个字一行（实测："复/制" 竖着排）。
+                      style: { flex: "none" },
+                      icon: wizIcon("copy", 12), onClick: copyKnownHosts, children: "复制",
+                    }),
+                  ] }),
+                }),
+              copyNote === null ? null : jsx("div", { key: "cn", "data-oecm-spike": "wizard-copy-note", style: { marginTop: T.s2, fontSize: "11.5px", color: T.ink2 }, children: copyNote }),
+            ] }),
+        ] }),
+        jsxs("div", { key: "r", children: [
+          // ★★ `trusted=false` **不是失败**：它正是要你去核对的那一步 ⇒ info 档，绝不红。
+          trusted === true
+            ? jsx(WizNote, {
+              slot: "wizard-trusted", tone: "ok",
+              children: [
+                jsx("strong", { key: "b", children: "当前策略接受这份密钥（trusted=true）。" }),
+                "本机信任库里已经有这台设备的条目、且与它对得上；仍然要与设备控制台核对之后才进入第 ③ 步。",
+              ],
+            })
+            : jsx(WizNote, {
+              slot: "wizard-trusted", tone: "info",
+              children: [
+                jsx("strong", { key: "b", children: "当前策略不接受这份密钥 —— 这不是失败。" }),
+                "本机还没有关于这台设备的任何记录，所以它不会被自动接受；这恰恰是要你去核对的那一步。与设备控制台显示的指纹一致之后，才进入第 ③ 步确认。",
+              ],
+            }),
+          jsx(WizKv, {
+            key: "kv",
+            slot: "wizard-probe-verdict",
+            rows: [
+              trusted === true
+                ? ["策略接受它的原因", "本机信任库里已经有这台设备的条目"]
+                : ["没有被自动接受的原因", reason === "" ? "（后端没给原因）" : reason],
+              ["对端连得上吗", "连得上 —— 握手已经完成（这就是这份指纹的来源）"],
+              ["口令发出去了吗", "没有：这一步没有任何凭据可发"],
+            ],
           }),
-          probe.knownHostsLine
-            ? jsxs("div", { key: "k", children: [
-              jsx("div", { key: "l", children: "可直接粘贴进 known_hosts 的一行（按当前策略）：" }),
-              jsx("code", { key: "c", "data-oecm-spike": "wizard-known-hosts-line", style: { display: "block", wordBreak: "break-all", fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: textOf(probe.knownHostsLine) }),
-            ] })
-            : null,
-          probe.carrier ? jsx("div", { key: "c2", children: "信任载体：" + textOf(probe.carrier) }) : null,
-          jsx("div", { key: "h", style: { marginTop: "6px", color: T.ink2 }, children:
-            "请把上面的指纹与设备控制台显示的指纹核对一致后再继续。本向导不提供「一键接受新指纹」：要换锚必须走 撤销信任 → 重新取指纹 → 重新确认。" }),
-        ] })
-        : null,
-      probe !== null
-        ? jsx(Button, { key: "n", "data-oecm-spike": "wizard-next-2", variant: "outline", size: "sm", onClick: function () { setStep(3); }, children: "下一步：人工确认" })
-        : null,
+          jsx("div", { key: "n", style: { marginTop: T.s4 }, children: jsx(WizNote, {
+            slot: "wizard-no-override", tone: "neutral",
+            children: "本向导没有「一键接受新指纹」这个按钮：如果对端真的换了密钥，要换信任锚必须走撤销信任、重新取指纹、重新确认这三步。",
+          }) }),
+        ] }),
+      ] }),
+      jsxs("div", { key: "a", style: WIZ_ACTIONS, children: [
+        probe === null
+          ? jsx(Button, {
+            key: "p", "data-oecm-spike": "wizard-probe", variant: "primary", size: "md",
+            icon: wizIcon("shield", 14), onClick: stepTwo, children: "取指纹（只握手一次）",
+          })
+          : jsxs("span", { key: "p2", style: { display: "inline-flex", gap: T.s3, flexWrap: "wrap" }, children: [
+            jsx(Button, {
+              key: "n", "data-oecm-spike": "wizard-next-2", variant: "primary", size: "md",
+              icon: wizIcon("arrow", 14), onClick: function () { setStep(3); }, children: "下一步：人工确认",
+            }),
+            jsx(Button, {
+              key: "p", "data-oecm-spike": "wizard-probe", variant: "outline", size: "md",
+              icon: wizIcon("refresh", 14), onClick: stepTwo, children: "再取一次",
+            }),
+          ] }),
+        jsx("span", { key: "h", style: WIZ_AH, children: probe === null
+          ? "只做一次握手（KEX）：不发任何凭据、不读任何配置。"
+          : "指纹是公钥的散列，不是秘密；重复取到的应当完全一样。" }),
+      ] }),
     ] });
+    fold = techFold("probe", "技术细节（取指纹这条路的边界）", [
+      ["接口", "POST oecm/devices/trust/probe（上游 /api/devices/trust/probe）"],
+      ["本次返回的字段", fieldsBack === "" ? "（还没有取到）" : fieldsBack],
+      ["short 怎么来", "fingerprint 的前 24 个字符 + 省略号（后端 shortOf）"],
+      ["本次用的策略", "KnownHosts(oecm-devices/probe-known_hosts)：空信任库、不写任何东西 ⇒ trusted=false，reason=未知主机"],
+      ["这条路的边界", "只做 KEX；请求结构里没有用户名 / 口令字段 —— 不是「不发」，是没有可发的"],
+      ["取到时刻 / 信任载体", "后端没回这两项：正文里那个时刻是「本页收到」的时刻（面板自己的钟），不是设备给的"],
+      ["指纹算法", "与 ssh-keygen -lf 同一种（SHA256 的 base64 无填充形态）"],
+    ]);
   } else if (step === 3) {
     const fp = manualMode ? manual.trim() : textOf(probe && probe.fingerprint);
+    const canConfirm = checked && fp !== "";
+    const whyNot = !checked && fp === ""
+      ? "还没勾选「我已与设备控制台核对一致」，而且指纹是空的 —— 所以这个按钮是禁用的。"
+      : !checked
+        ? "还没勾选「我已与设备控制台核对一致」，所以这个按钮是禁用的。"
+        : fp === ""
+          ? "指纹是空的（还没取到，或者手填那一栏没填），所以这个按钮是禁用的。"
+          : "回传的就是上面展示过的这一个；对端若在两次握手之间换了密钥，后端会直接拒绝（防盲签）。";
+    head = cardHead("③ 人工确认", "不勾选，确认按钮就是禁用的", "warn", "待确认");
     body = jsxs("div", { key: "s3", children: [
-      jsxs("label", { key: "ck", style: { display: "block", fontSize: "12px" }, children: [
-        jsx("input", {
-          key: "i",
-          "data-oecm-spike": "wizard-ack",
-          type: "checkbox",
-          checked: checked,
-          onChange: function (e) { setChecked(e.target.checked); },
+      blockField("confirm-fp", "将确认的指纹（回传界面展示过的那一个）", {
+        hint: "回传的就是上面展示过的这一个。若对端在两次握手之间换了密钥，回传的与刚取到的对不上，确认会被直接拒绝 —— 这样才防得住「盲签」。",
+        control: jsx("div", {
+          "data-oecm-spike": "wizard-confirm-fingerprint",
+          style: WIZ_FP,
+          children: fp === "" ? "（还没有指纹：先回第 ② 步取一次，或勾上下面的「改为手填指纹」）" : fp,
         }),
-        jsx("span", { key: "t", children: "我已与设备控制台核对一致（这是人的动作；不勾选则按钮不可用）" }),
-      ] }),
-      jsxs("label", { key: "m", style: { display: "block", fontSize: "12px", marginTop: "8px" }, children: [
-        jsx("input", {
-          key: "i",
-          "data-oecm-spike": "wizard-manual-mode",
-          type: "checkbox",
-          checked: manualMode,
-          onChange: function (e) { setManualMode(e.target.checked); },
-        }),
-        jsx("span", { key: "t", children: "改为手填指纹（不 probe 直接确认）" }),
-      ] }),
-      manualMode
-        ? jsxs("div", { key: "mi", style: { fontSize: "12px", marginTop: "6px" }, children: [
-          jsx("div", { key: "w", "data-oecm-spike": "wizard-manual-weaker", style: { color: T.dangerInk }, children:
-            "手填指纹比 probe 弱：我们没有亲眼见过对端（这份指纹是别人告诉你的）。只有从设备控制台抄下来的情形才该用它。" }),
-          jsx("input", {
-            key: "i",
-            "data-oecm-spike": "wizard-manual-fingerprint",
-            type: "text",
-            value: manual,
-            placeholder: "SHA256:…（从设备控制台抄）",
-            onChange: function (e) { setManual(e.target.value); },
-            style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
-          }),
-        ] })
-        : null,
-      jsx("div", { key: "f", style: { fontSize: "12px", marginTop: "6px", color: T.ink3 }, children: "将确认的指纹：" + (fp === "" ? "（空）" : fp) }),
-      jsx(Button, {
-        key: "n",
-        "data-oecm-spike": "wizard-confirm",
-        variant: "outline",
-        size: "sm",
-        disabled: !checked || fp === "",
-        onClick: stepThree,
-        children: "确认信任锚（回传上面这个指纹）",
       }),
+      jsxs("div", { key: "ck", "data-oecm-spike": "wizard-checks", style: WIZ_CHECK_GROUP, children: [
+        checkRow("ack", "我已与设备控制台核对一致", "核对的是完整指纹。这一勾是人做的动作，界面只能要求它发生，不能替它发生。", checked, function (e) { setChecked(e.target.checked); }),
+        checkRow("manual-mode", "改为手填指纹（不取指纹，直接确认）", "只有「指纹是从设备控制台抄下来的」这种情形才该用它。", manualMode, function (e) { setManualMode(e.target.checked); }),
+        manualMode
+          ? jsxs("div", { key: "m", style: Object.assign({}, WIZ_EXPAND, { marginTop: 0 }), children: [
+            jsx(WizNote, {
+              slot: "wizard-manual-weaker", tone: "warn",
+              children: [
+                jsx("strong", { key: "b", children: "手填指纹比取指纹弱：" }),
+                "我们没有亲眼见过对端 —— 这份指纹是别人告诉你的。两个入口不能做得一模一样：弱的那一个必须把「弱在哪」写出来。",
+              ],
+            }),
+            jsx("div", { key: "f", style: { marginTop: T.s3 }, children: blockField("manual-fingerprint", "指纹", {
+              hint: "抄错一个字符就核对不上，所以贴进来之后仍要与设备控制台再对一遍。",
+              control: input("manual-fingerprint", {
+                value: manual, placeholder: "SHA256:…（从设备控制台抄）",
+                onChange: function (e) { setManual(e.target.value); },
+              }),
+            }) }),
+          ] })
+          : null,
+      ] }),
+      jsxs("div", { key: "a", style: WIZ_ACTIONS, children: [
+        jsx(Button, {
+          key: "c", "data-oecm-spike": "wizard-confirm", variant: "primary", size: "md",
+          icon: wizIcon("shield-check", 14), disabled: !canConfirm, onClick: stepThree,
+          children: "确认信任锚（回传上面这个指纹）",
+        }),
+        jsx(Button, {
+          key: "b", "data-oecm-spike": "wizard-back-2", variant: "ghost", size: "md",
+          onClick: function () { setStep(2); }, children: "回上一步",
+        }),
+        jsx("span", { key: "h", style: WIZ_AH, children: whyNot }),
+      ] }),
     ] });
+    fold = techFold("confirm", "技术细节（确认这一步的两种拒绝）", [
+      ["接口", "POST oecm/devices/trust/confirm（id + fingerprint；手填时另带 manual=true）"],
+      ["回传对不上", "409 fingerprint_mismatch（回传的与刚探到的不一致 ⇒ 不写）"],
+      ["与已有锚不符", "409 host_key_mismatch（不写，按中间人处置；不提供 override）"],
+      ["手填怎么标", "manual=true ⇒ 后端在审计里记 source=manual（比 probe 弱）"],
+      ["锚存在哪", "该设备自己的记录里（hostKey 那一组指纹）—— 删设备即删锚，不留孤儿行"],
+      ["按钮禁用条件", "未勾选核对，或指纹为空"],
+      ["回传的到底是什么", "就是上面那一块里展示过的那一个字符串（界面不自己拼、不自己截断）"],
+    ]);
   } else if (step === 4) {
     // ★★ 只显示**属于当前这一版凭据**的回执（用户改过用户名/口令 ⇒ 版次变了 ⇒ 旧回执不再显示，
     //    也不能放行「完成」）。`testing` 只用来让按钮在请求飞行期间不可重复点。
     const testShown = credTestOf(credTest, credRev);
     const testing = testShown !== null && testShown.state === "testing";
+    const st = testShown === null ? "none" : testShown.state;
+    const kind = st === "failed" ? credFailKind(testShown.code) : null;
+    head = cardHead(
+      "④ 凭据（先测后写）",
+      "测试只验证、不落库",
+      st === "passed" ? "ok" : st === "failed" ? "danger" : st === "testing" ? "info" : "neutral",
+      st === "passed" ? "已测通（还没写入）" : st === "failed" ? "测试未通过" : st === "testing" ? "正在测试" : "未写入",
+    );
     body = jsxs("div", { key: "s4", children: [
-      jsx("label", { key: "u", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
-        jsx("span", { key: "l", style: { color: T.ink3 }, children: "用户名" }),
-        jsx("input", {
-          key: "i",
-          "data-oecm-spike": "wizard-username",
-          type: "text",
-          autoComplete: "off",
-          value: cred.username,
-          onChange: function (e) { editCred("username", e.target.value); },
-          style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
-        }),
+      jsxs("div", { key: "cols", style: WIZ_COLS, children: [
+        jsxs("div", { key: "l", children: [
+          formField("username", "用户名", {
+            required: true,
+            hint: "写入之后，此后所有对该设备的连接都用这个账号。",
+            control: input("username", {
+              value: cred.username, autoComplete: "off",
+              onChange: function (e) { editCred("username", e.target.value); },
+            }),
+          }),
+          formField("password", "口令", {
+            required: true,
+            hint: "提交后立即从组件状态里清空；口令不进任何浏览器存储，界面上也不回显。",
+            control: input("password", {
+              type: "password", value: cred.password, autoComplete: "new-password",
+              plain: true,
+              onChange: function (e) { editCred("password", e.target.value); },
+            }),
+          }),
+        ] }),
+        jsxs("div", { key: "r", style: WIZ_PANE, children: [
+          jsxs("div", { key: "h", style: { display: "flex", alignItems: "center", gap: T.s2, marginBottom: T.s3, fontSize: "12px", fontWeight: 600, color: T.ink2 }, children: [
+            jsx("span", { key: "i", "aria-hidden": "true", style: { color: T.ink3 }, children: wizIcon("lock", 14) }),
+            jsx("span", { key: "t", children: "先测后写" }),
+          ] }),
+          jsx("div", {
+            key: "g",
+            "data-oecm-spike": "wizard-cred-guide",
+            style: { display: "grid", gap: T.s3 },
+            children: [
+              "「测试连接」只验证、不落库：它拿这一份凭据去设备上真的认证一次，什么也不写。",
+              "测试通过之后，「完成（写入凭据）」才可以点；没测通，那个按钮一直是灰的。",
+              "改动用户名或口令 ⇒ 上一次的「通过」立刻作废，必须重测。",
+              "写入之后，此后所有对该设备的连接都用这个账号；如果原来有凭据，会被这一份替换。",
+            ].map(function (text, i) {
+              return jsxs("div", { key: String(i), style: { display: "flex", gap: T.s3, alignItems: "flex-start", fontSize: "12.5px", color: T.ink2, lineHeight: 1.6 }, children: [
+                jsx("span", {
+                  key: "n",
+                  style: { flex: "none", width: "20px", height: "20px", borderRadius: T.rCtl, display: "flex", alignItems: "center", justifyContent: "center", background: T.brandBg, color: T.infoInk, fontSize: "11px", fontWeight: 600 },
+                  children: String(i + 1),
+                }),
+                jsx("span", { key: "t", style: { minWidth: 0 }, children: text }),
+              ] });
+            }),
+          }),
+        ] }),
       ] }),
-      jsx("label", { key: "p", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
-        jsx("span", { key: "l", style: { color: T.ink3 }, children: "口令（提交后立即从本组件状态里清空；不进任何浏览器存储）" }),
-        jsx("input", {
-          key: "i",
-          "data-oecm-spike": "wizard-password",
-          type: "password",
-          autoComplete: "new-password",
-          value: cred.password,
-          onChange: function (e) { editCred("password", e.target.value); },
-          style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
+      // ── 凭据三态（设计稿 03 的 `.state`）：还没测 / 测试通过 / 测试未通过 ────
+      jsxs("div", {
+        key: "st",
+        "data-oecm-spike": "wizard-cred-state",
+        "data-cred-state": st,
+        style: Object.assign({}, CARD, {
+          marginTop: T.s5, padding: T.s4, display: "flex", flexDirection: "column", gap: T.s3,
+          border: "1px solid " + (st === "passed" ? T.okLine : st === "failed" ? T.dangerLine : T.line),
         }),
-      ] }),
-      jsx("div", { key: "w", style: { fontSize: "12px", color: T.ink2, marginBottom: "6px" }, children:
-        "⚠️ 先测后写：这份凭据必须在这台设备上测试通过，才能写入。此操作会替换该设备当前凭据：之后所有对这个设备的连接都用这个账号。" }),
-      jsxs("span", { key: "a", style: { display: "inline-flex", gap: "8px", alignItems: "center" }, children: [
-        jsx(Button, {
-          key: "t", "data-oecm-spike": "wizard-test", variant: "outline", size: "sm",
-          disabled: !canTestCredential(cred, testing),
-          onClick: stepTest,
-          children: testing ? "正在测试…" : "测试连接",
-        }),
-        jsx(Button, {
-          key: "n", "data-oecm-spike": "wizard-finish", variant: "outline", size: "sm",
-          // ★★ 只有**当前这一版**凭据测试通过才可点（判据在同文件的 canFinishCredential：
-          //    两个字段非空 **且** passedRev === credRev）⇒ 没测过 / 测挂了 / 改过了，一律禁用。
-          //    后端在写入那条路由上会再验一次 ⇒ 两道都要求"这份凭据在这台设备上真能认证"。
-          disabled: !canFinishCredential(cred, passedRev, credRev),
-          onClick: stepFour,
-          children: "完成（写入凭据）",
-        }),
-      ] }),
-      testShown !== null
-        ? jsx("div", {
-          key: "r",
-          "data-oecm-spike": "wizard-test-result",
-          "data-test-state": testShown.state,
-          style: { fontSize: "12px", marginTop: "8px", color: testShown.state === "failed" ? T.dangerInk : T.ink2 },
-          children: testShown.text,
-        })
-        : null,
+        children: [
+          jsxs("div", { key: "h", style: { display: "flex", alignItems: "center", gap: T.s2, flexWrap: "wrap" }, children: [
+            jsx(Pill, {
+              key: "p", slot: "wizard-cred-pill",
+              tone: st === "passed" ? "ok" : st === "failed" ? "danger" : st === "testing" ? "info" : "neutral",
+              children: st === "passed" ? "测试通过" : st === "failed" ? "测试未通过" : st === "testing" ? "正在测试…" : "还没测试",
+            }),
+            jsx("span", { key: "s", style: { marginLeft: "auto", fontSize: "11.5px", color: T.ink3 }, children:
+              st === "passed" ? "当前这一版已在这台设备上认证通过"
+                : st === "failed" ? "上一次的「通过」已被收回" : st === "testing" ? "验证中，不写入" : "没测通就不放行" }),
+          ] }),
+          st === "none"
+            ? jsx("p", { key: "p", "data-oecm-spike": "wizard-cred-state-text", style: { margin: 0, fontSize: "12.5px", color: T.ink2 }, children:
+              "这一份凭据还没有在这台设备上验证过，所以「完成（写入凭据）」是禁用的。" })
+            : jsx("p", {
+              key: "p",
+              "data-oecm-spike": "wizard-test-result",
+              "data-test-state": testShown.state,
+              style: { margin: 0, fontSize: "12.5px", color: T.ink2 },
+              children: testShown.text,
+            }),
+          jsxs("div", { key: "a", style: { display: "flex", flexWrap: "wrap", gap: T.s2 }, children: [
+            jsx(Button, {
+              key: "t", "data-oecm-spike": "wizard-test", variant: "outline", size: "sm",
+              disabled: !canTestCredential(cred, testing),
+              onClick: stepTest,
+              children: testing ? "正在测试…" : "测试连接",
+            }),
+            jsx(Button, {
+              key: "n", "data-oecm-spike": "wizard-finish", variant: "primary", size: "sm",
+              // ★★ 只有**当前这一版**凭据测试通过才可点（判据在同文件的 canFinishCredential：
+              //    两个字段非空 **且** passedRev === credRev）⇒ 没测过 / 测挂了 / 改过了，一律禁用。
+              //    后端在写入那条路由上会再验一次 ⇒ 两道都要求"这份凭据在这台设备上真能认证"。
+              disabled: !canFinishCredential(cred, passedRev, credRev),
+              onClick: stepFour,
+              children: "完成（写入凭据）",
+            }),
+          ] }),
+          // ── 失败的**那一类**：语气、标题、"口令发出去了吗"、该做什么，四类各不相同 ──
+          st === "failed"
+            ? jsx(WizFail, { key: "f", kind: kind, code: textOf(testShown.code), text: testShown.text })
+            : null,
+          jsx("div", { key: "z", style: { marginTop: "auto", fontSize: "11.5px", color: T.ink3, lineHeight: 1.6 }, children:
+            "「测试连接」是次要动作（它只验证），「完成（写入凭据）」是主要动作（它才真的写）。" }),
+        ],
+      }),
     ] });
+    fold = techFold("cred", "技术细节（两条路由、四个错误码与放行判据）", [
+      ["测试连接", "POST oecm/devices/credentials/test（只验证，不落库）"],
+      ["完成写入", "POST oecm/devices/credentials（验证 + 写入，原子；写入这条路上会再验一次）"],
+      ["四类失败的 code", "credential_no_trust_anchor · credential_host_key_failed · credential_auth_failed · credential_unreachable（HTTP 422）"],
+      ["放行判据", "passedRev === credRev：改过用户名或口令 ⇒ 版次 +1 ⇒ 旧回执自动作废"],
+      ["通过时后端只回", "username_len · password_len（不回显口令）"],
+      ["超时预算", "每步 5s × 4 步（连接 / 密钥交换 / 认证 / 打开子系统）= 最坏 20s，与面板代理那侧的超时一致"],
+      ["本令牌能力", "device.credential.write"],
+      st === "none"
+        ? ["本次测试的下场", "（还没有测过）"]
+        : ["本次测试的后端原话", textOf(testShown.code) === "" ? textOf(testShown.raw) : "error=" + textOf(testShown.code) + "；" + textOf(testShown.raw)],
+    ]);
   } else {
-    body = jsxs("div", { key: "s5", children: [
-      jsx("div", { key: "d", "data-oecm-spike": "wizard-done", children: "向导已完成：设备已在表里、信任锚已确认、凭据已写入。" }),
-      jsx(Button, { key: "b", "data-oecm-spike": "wizard-back-to-list", variant: "outline", size: "sm", onClick: props.onDone, children: "回到设备列表" }),
-    ] });
+    // 第 ⑤ 屏（完成）：步骤条上四步全打勾，这里只留一个明确的出口。
+    head = null;
+    body = null;
+    fold = null;
+    doneCard = jsxs("section", {
+      key: "done",
+      "data-oecm-spike": "wizard-done-card",
+      style: Object.assign({}, CARD, { padding: T.s5, display: "grid", gap: T.s4 }),
+      children: [
+        jsx(WizNote, {
+          slot: "wizard-done", tone: "ok",
+          children: "向导已完成：设备已在表里、信任锚已确认、凭据已写入（后端只回长度，不回显口令）。",
+        }),
+        jsx("div", { key: "b", children: jsx(Button, {
+          "data-oecm-spike": "wizard-back-to-list", variant: "primary", size: "md",
+          onClick: props.onDone, children: "回到设备列表",
+        }) }),
+      ],
+    });
   }
+
+  // 页头那句：目标设备是谁（还没填就直说"还没填"，不摆一个空壳）
+  const addr = form.host === "" ? "" : form.host + (form.port === "" ? "" : ":" + form.port);
+  const target = form.id === "" && addr === ""
+    ? "还没填目标设备"
+    : (form.id === "" ? "（还没填设备 id）" : form.id) + (addr === "" ? "" : "（" + addr + "）");
 
   return jsxs("section", {
     "data-oecm-spike": "wizard",
     "data-wizard-step": String(step),
-    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
+    // ⚠️ 本组件**自己不滚**：它挂在设备列表屏的滚动体里（另起滚动容器 =
+    //    "滚动条套滚动条"，而 t39 定下的 idiom 是"根撑满 + 一个内部滚动体"）。
+    style: { marginBottom: T.s5, minWidth: 0 },
     children: [
-      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "添加设备（" + String(Math.min(step, 4)) + "/4 步）" }),
-      jsx("div", { key: "s", style: { fontSize: "12px", color: T.ink3, marginBottom: "8px" }, children:
-        "① 连接信息 → ② 取指纹（只握手、不发凭据）→ ③ 人工确认（与设备控制台核对）→ ④ 凭据（先在这台设备上测试通过，才能写入）。任何一步失败都不会回滚前面的步骤（半途的设备是可继续、可删除的）。" }),
-      body,
+      jsxs("div", { key: "h", style: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: T.s4, marginBottom: T.s4 }, children: [
+        jsxs("div", { key: "l", style: { minWidth: 0 }, children: [
+          jsx("h2", { key: "t", "data-oecm-spike": "wizard-title", style: { margin: 0, fontSize: "16px", fontWeight: 620, letterSpacing: "-.01em" }, children: "添加设备" }),
+          jsx("div", { key: "s", style: { marginTop: "4px", fontSize: "12.5px", color: T.ink3 }, children:
+            "四步向导 · 目标设备 " + target + " · 指纹确认排在凭据之前" }),
+        ] }),
+        jsx(Button, {
+          key: "a", "data-oecm-spike": "wizard-abandon", variant: "ghost", size: "md",
+          title: "关掉这个向导。已经登记的设备不会被删掉 —— 半途的设备可以在设备表里继续设置或删掉。",
+          onClick: props.onDone, children: "放弃这次添加",
+        }),
+      ] }),
+      stepsEl,
+      doneCard !== null
+        ? doneCard
+        : jsxs("section", {
+          key: "card",
+          style: CARD,
+          children: [
+            head,
+            jsx("div", { key: "b", "data-oecm-spike": "wizard-body", style: WIZ_CARD_B, children: body }),
+            fold,
+          ],
+        }),
+      // 「失败不回滚」是**跨四步**的那条操作信息（会不会动、能不能救）⇒ 常驻，不进 tooltip
+      jsx("div", { key: "t", style: { marginTop: T.s3, fontSize: "11.5px", color: T.ink3, lineHeight: 1.6 }, children:
+        "任何一步失败都不会回滚前面的步骤：半途的设备可以继续设置，也可以删掉。" }),
       note
-        ? jsx("div", { key: "n", "data-oecm-spike": "wizard-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? T.dangerInk : T.ink2 }, children: note.text })
+        ? jsx("div", {
+          key: "n",
+          "data-oecm-spike": "wizard-note",
+          style: {
+            marginTop: T.s3, fontSize: "12px", lineHeight: 1.6,
+            color: note.tone === "danger" ? T.dangerInk : note.tone === "ok" ? T.okInk : note.tone === "muted" ? T.ink3 : T.ink2,
+          },
+          children: note.text,
+        })
         : null,
     ],
   });
