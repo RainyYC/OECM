@@ -1578,18 +1578,8 @@ window.__ModuleLoader__.load({
 		                  children: "申请巡检",
 		                })
 		              : null,
+
 		            // ④ 「等待人工批准」是**状态**，不是按钮（t63：Agent 只能申请，批准必须由人做）。
-		            canManage
-		              ? jsx(Button, {
-		                  key: "d",
-		                  "data-oecm-spike": "delete-device",
-		                  variant: "outline",
-		                  size: "md",
-		                  title: "删设备（要确认；确认框里会逐条列出连带影响）",
-		                  onClick: function () { setConfirmDelete(true); setDeleteNote(null); },
-		                  children: "删除这台设备",
-		                })
-		              : null,
 		            !canTrigger && canRequest
 		              ? jsx("span", {
 		                  key: "w",
@@ -1648,51 +1638,10 @@ window.__ModuleLoader__.load({
 		              facts.phase === "error"
 		                ? jsx("div", { key: "e", "data-oecm-spike": "device-facts-error", style: { color: T.dangerInk }, children: "取设备表失败：" + String(facts.text) })
 		                : null,
-		              // ★ t78：撤销信任的**入口**（只有 device.manage 才有）
-		              canManage
-		                ? jsxs("div", { key: "u", style: { marginTop: "8px" }, children: [
-		                  jsx(Button, {
-		                    key: "b",
-		                    "data-oecm-spike": "untrust-device",
-		                    variant: "outline",
-		                    size: "sm",
-		                    title: "撤销信任锚：设备回到 PENDING_TRUST（不删设备、不删凭据）",
-		                    onClick: function () { setConfirmUntrust(true); setUntrustNote(null); },
-		                    children: "撤销信任",
-		                  }),
-		                  confirmUntrust
-		                    ? jsxs("div", {
-		                      key: "c",
-		                      "data-oecm-spike": "untrust-confirm",
-		                      style: { marginTop: "8px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", lineHeight: 1.7 },
-		                      children: [
-		                        jsx("div", { key: "1", children: "撤销 " + String(props.deviceId) + " 的信任锚？" }),
-		                        jsx("div", { key: "2", children: "· 该设备回到 PENDING_TRUST：此后对它的触发会被后端拒绝（409 trust_not_confirmed）" }),
-		                        jsx("div", { key: "3", children: "· 设备与凭据都不会被删除（撤销的是「我信这份密钥」，不是设备本身）" }),
-		                        jsx("div", { key: "4", children: "· 要重新信任必须走三个显式动作：撤销 → 重新取指纹 → 重新确认（没有一键接受新指纹）" }),
-		                        jsxs("span", { key: "5", style: { display: "inline-flex", gap: "8px", marginTop: "6px" }, children: [
-		                          jsx(Button, { key: "x", "data-oecm-spike": "untrust-cancel", variant: "outline", size: "sm", onClick: function () { setConfirmUntrust(false); setUntrustNote(null); }, children: "取消" }),
-		                          jsx(Button, { key: "y", "data-oecm-spike": "untrust-confirm-ok", variant: "outline", size: "sm", onClick: doUntrust, children: "确认撤销信任" }),
-		                        ] }),
-		                        untrustNote
-		                          ? jsx("div", { key: "n", "data-oecm-spike": "untrust-note", style: { marginTop: "6px", color: untrustNote.tone === "danger" ? T.dangerInk : T.ink2 }, children: untrustNote.text })
-		                          : null,
-		                      ],
-		                    })
-		                    : null,
-		                ] })
-		                : null,
+
 		            ],
 		          }),
-		          confirmDelete
-		            ? jsx(DeleteDeviceConfirm, {
-		              key: "del",
-		              deviceId: String(props.deviceId),
-		              note: deleteNote,
-		              onCancel: function () { setConfirmDelete(false); setDeleteNote(null); },
-		              onConfirm: doDeleteDevice,
-		            })
-		            : null,
+
 		          // ★★ 「静默写错」横幅（t71）：**只在真的命中时出现**。
 		          //    ⚠️ 记号在这里是**打码**的（否则横幅自己会把记号写进 DOM ⇒ 自我触发）；
 		          //       原样（含位置与上下文片段）进 console.error。
@@ -1790,6 +1739,78 @@ window.__ModuleLoader__.load({
 		            ? jsx(DeviceChangeRequestBlock, { key: "cr", caps: caps, deviceId: props.deviceId })
 		            : null,
 		          body,
+		          // ★★ 危险区（设计稿 02）：与上面的常规操作**三重分离** ——
+		          //    · 距离：32px 间距 + 一条 --o-danger 分隔线，它不在"顺手就能点到"的位置；
+		          //    · 颜色：标题用 dangerInk、卡用 danger 描边；
+		          //    · 措辞：先写后果、再给按钮，按钮**下面**还有一行小字写明连带影响。
+		          //    改版前「删除这台设备」就摆在页头、紧挨着「刷新(只读)」——
+		          //    一个**不可逆**动作与一个**只读**动作同权重相邻，是最容易点错的那种排法。
+		          canManage
+		            ? jsxs("section", {
+		              key: "danger",
+		              "data-oecm-spike": "danger-zone",
+		              style: { marginTop: "32px", paddingTop: "16px", borderTop: "1px solid " + T.danger, maxWidth: "860px" },
+		              children: [
+		                jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 620, margin: "0 0 4px", color: T.dangerInk }, children: "危险操作" }),
+		                jsx("div", { key: "n", style: { fontSize: "12px", color: T.ink3, marginBottom: "14px" }, children:
+		                  "下面两个动作会改变这台设备的纳管状态。删除不可撤销 —— 设备与凭据一起删掉；审计记录仍然保留。" }),
+		                              // ★ t78：撤销信任的**入口**（只有 device.manage 才有）
+		                              canManage
+		                                ? jsxs("div", { key: "u", style: { marginTop: "8px" }, children: [
+		                                  jsx(Button, {
+		                                    key: "b",
+		                                    "data-oecm-spike": "untrust-device",
+		                                    variant: "outline",
+		                                    size: "sm",
+		                                    title: "撤销信任锚：设备回到 PENDING_TRUST（不删设备、不删凭据）",
+		                                    onClick: function () { setConfirmUntrust(true); setUntrustNote(null); },
+		                                    children: "撤销信任",
+		                                  }),
+		                                  confirmUntrust
+		                                    ? jsxs("div", {
+		                                      key: "c",
+		                                      "data-oecm-spike": "untrust-confirm",
+		                                      style: { marginTop: "8px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", lineHeight: 1.7 },
+		                                      children: [
+		                                        jsx("div", { key: "1", children: "撤销 " + String(props.deviceId) + " 的信任锚？" }),
+		                                        jsx("div", { key: "2", children: "· 该设备回到 PENDING_TRUST：此后对它的触发会被后端拒绝（409 trust_not_confirmed）" }),
+		                                        jsx("div", { key: "3", children: "· 设备与凭据都不会被删除（撤销的是「我信这份密钥」，不是设备本身）" }),
+		                                        jsx("div", { key: "4", children: "· 要重新信任必须走三个显式动作：撤销 → 重新取指纹 → 重新确认（没有一键接受新指纹）" }),
+		                                        jsxs("span", { key: "5", style: { display: "inline-flex", gap: "8px", marginTop: "6px" }, children: [
+		                                          jsx(Button, { key: "x", "data-oecm-spike": "untrust-cancel", variant: "outline", size: "sm", onClick: function () { setConfirmUntrust(false); setUntrustNote(null); }, children: "取消" }),
+		                                          jsx(Button, { key: "y", "data-oecm-spike": "untrust-confirm-ok", variant: "outline", size: "sm", onClick: doUntrust, children: "确认撤销信任" }),
+		                                        ] }),
+		                                        untrustNote
+		                                          ? jsx("div", { key: "n", "data-oecm-spike": "untrust-note", style: { marginTop: "6px", color: untrustNote.tone === "danger" ? T.dangerInk : T.ink2 }, children: untrustNote.text })
+		                                          : null,
+		                                      ],
+		                                    })
+		                                    : null,
+		                                ] })
+		                                : null,
+		                            canManage
+		                              ? jsx(Button, {
+		                                  key: "d",
+		                                  "data-oecm-spike": "delete-device",
+		                                  variant: "outline",
+		                                  size: "md",
+		                                  title: "删设备（要确认；确认框里会逐条列出连带影响）",
+		                                  onClick: function () { setConfirmDelete(true); setDeleteNote(null); },
+		                                  children: "删除这台设备",
+		                                })
+		                              : null,
+		                          confirmDelete
+		                            ? jsx(DeleteDeviceConfirm, {
+		                              key: "del",
+		                              deviceId: String(props.deviceId),
+		                              note: deleteNote,
+		                              onCancel: function () { setConfirmDelete(false); setDeleteNote(null); },
+		                              onConfirm: doDeleteDevice,
+		                            })
+		                            : null,
+		              ],
+		            })
+		            : null,
 		        ] }),
 		      }),
 		    ],
