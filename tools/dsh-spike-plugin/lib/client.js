@@ -3223,19 +3223,63 @@ window.__ModuleLoader__.load({
 		  // ★ 只有"拿到一个数字"才可能有条：`null`/`undefined`/非数字一律没有条 ——
 		  //   这一条是结构性的（不是"记得别画"），也顺带保证 DOM 里永远不会出现 undefined。
 		  const pct = typeof view.percent === "number" && Number.isFinite(view.percent) ? view.percent : null;
+
+		  /**
+		   * ★★ 四段式进度（设计稿 02）：一次巡检就是 `SnapshotStep` 的**四个采集步骤**。
+		   *
+		   * 一根百分条说不出"现在卡在哪一步"，而排障要的**正是**这个 ——
+		   * 而且它在失败时只能不画（见 `progressView` 里 percent=null 的那条），
+		   * 于是最需要信息的时刻反而什么都没有。
+		   * ⇒ 改成四段：每段一个 bar + 自己的状态字（已返回 / 正在进行 / 待开始 / 失败）。
+		   *
+		   * ⚠️ 步名**照抄后端的 wire 名**（`SnapshotStep`：components / links / topologies / alarms），
+		   *    不翻译、不起别名（面板既有纪律）；括号里的中文只是补充说明。
+		   * ⚠️ `data-percent` 仍然**只在** percent 非 null 时出现 ——
+		   *    "失败不给卡在 99%" 那条规则一个字没动（它管的是**百分比**，不是步态）。
+		   */
+		  const STEP_DEFS = [
+		    ["components", "组件 / 光口 / 功率"],
+		    ["links", "交叉链路"],
+		    ["topologies", "拓扑登记"],
+		    ["alarms", "告警"],
+		  ];
+		  /** 一段的状态：failed > done > current > todo（后端说哪步失败就以哪步为准）。 */
+		  const stepStateOf = function (i, wire) {
+		    if (view.failedStep !== "" && view.failedStep === wire) return "failed";
+		    if (view.kind === "success") return "done";
+		    if (view.done !== null && i < view.done) return "done";
+		    if (view.kind === "running" && i === (view.done === null ? 0 : view.done)) return "current";
+		    return "todo";
+		  };
+		  const STEP_TEXT = { done: "已返回", current: "正在进行", failed: "失败", todo: "待开始" };
+		  const STEP_COLOR = { done: T.brand, current: T.brand, failed: T.danger, todo: T.surface2 };
+		  /** 有步态可画吗：正在跑 / 跑完 / 失败 / 取消 —— 这四种才知道步；loading/none/error 不画。 */
+		  const showSteps = ["running", "success", "failed", "cancelled"].indexOf(view.kind) >= 0;
 		  const bar =
-		    pct === null
+		    !showSteps
 		      ? null
-		      : jsxs("div", {
+		      : jsx("div", {
 		        key: "bar",
 		        "data-oecm-spike": "progress-bar",
-		        "data-percent": String(pct),
+		        "data-percent": pct === null ? undefined : String(pct),
 		        "data-done": String(view.done),
 		        "data-total": String(view.total),
-		        style: { height: "6px", borderRadius: "3px", background: T.surface2, overflow: "hidden", margin: "6px 0" },
-		        children: [
-		          jsx("div", { key: "f", style: { width: String(pct) + "%", height: "100%", background: T.ink2 } }),
-		        ],
+		        style: { display: "flex", gap: "10px", margin: "8px 0 2px" },
+		        children: STEP_DEFS.map(function (d, i) {
+		          const st = stepStateOf(i, d[0]);
+		          return jsxs("div", {
+		            key: d[0],
+		            "data-oecm-spike": "progress-step",
+		            "data-step": d[0],
+		            "data-step-state": st,
+		            style: { flex: "1 1 0%", minWidth: 0 },
+		            children: [
+		              jsx("div", { key: "b", style: { height: "6px", borderRadius: "3px", background: STEP_COLOR[st] } }),
+		              jsx("div", { key: "t", style: { marginTop: "5px", fontSize: "11.5px", color: st === "todo" ? T.ink3 : T.ink, fontWeight: st === "current" ? 600 : 500, fontFamily: T.mono }, children: d[0] }),
+		              jsx("div", { key: "s", style: { fontSize: "11px", color: st === "failed" ? T.dangerInk : T.ink3 }, children: STEP_TEXT[st] + "（" + d[1] + "）" }),
+		            ],
+		          });
+		        }),
 		      });
 
 		  let body;
