@@ -251,12 +251,22 @@ const T = {
 };
 
 /** 状态胶囊的五对色（键 = 语义档，**不是**状态名；状态名到档的映射在各自的闭合表里）。 */
+/**
+ * 状态胶囊的五档：**文字色 + 浅底 + 描边**，三件套成对使用（拆开就会掉对比度）。
+ *
+ * ★ 为什么必须有一条 `line`（描边）：用户实测报了「`SKIPPED_ROLE` 没有正确的标签外圆框」。
+ *   量出来的原因：`neutral` 档的浅底是 `color-mix(label-tertiary 12%, surface)`
+ *   ≈ `rgb(245,246,247)`，而画布是 `rgb(245,246,249)` —— **两者几乎同色**，
+ *   于是这一档在画布上"没有框"在视觉上等于消失（有色的几档靠 10% 的淡色调撑着才看得见）。
+ *   ⇒ 描边由各自的 **ink** 派生（30% 透明度）：深浅两套主题、画布与卡片上**都有形**，
+ *     而且不引入新的色值（仍然是同一个语义色）。
+ */
 const PILL_PAIR = {
-  ok: { ink: T.okInk, bg: T.okBg },
-  warn: { ink: T.warnInk, bg: T.warnBg },
-  danger: { ink: T.dangerInk, bg: T.dangerBg },
-  info: { ink: T.infoInk, bg: T.infoBg },
-  neutral: { ink: T.neutralInk, bg: T.neutralBg },
+  ok: { ink: T.okInk, bg: T.okBg, line: "color-mix(in srgb, " + T.okInk + " 30%, transparent)" },
+  warn: { ink: T.warnInk, bg: T.warnBg, line: "color-mix(in srgb, " + T.warnInk + " 30%, transparent)" },
+  danger: { ink: T.dangerInk, bg: T.dangerBg, line: "color-mix(in srgb, " + T.dangerInk + " 30%, transparent)" },
+  info: { ink: T.infoInk, bg: T.infoBg, line: "color-mix(in srgb, " + T.infoInk + " 30%, transparent)" },
+  neutral: { ink: T.neutralInk, bg: T.neutralBg, line: "color-mix(in srgb, " + T.neutralInk + " 30%, transparent)" },
 };
 
 /**
@@ -279,7 +289,7 @@ function Pill(props) {
     style: {
       display: "inline-flex", alignItems: "center", gap: "5px",
       height: "21px", padding: "0 8px", borderRadius: T.rPill,
-      border: "1px solid transparent", whiteSpace: "nowrap",
+      border: "1px solid " + pair.line, whiteSpace: "nowrap",
       fontSize: "11.5px", fontWeight: 560, letterSpacing: ".01em",
       color: pair.ink, background: pair.bg,
     },
@@ -668,7 +678,9 @@ function ResultRow(props) {
         key: "s",
         style: { display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap" },
         children: [
-          jsx(Tag, { key: "t", tone: style.tone, children: r.status }),
+          // ⚠️ 改用我们自己的 `Pill`（不是 DSH 原语 `Tag`）：`Tag` 的 neutral 档**无描边**，
+      //    在画布上看不见框（用户实测报的就是这个）。`Pill` 有 ink 派生的描边，两套主题都有形。
+      jsx(Pill, { key: "t", tone: style.tone, children: r.status }),
           // ⚠️ 正文只印**短标签**；那句长解释进 `title`（悬停才出现）——
           //    用户看过实际界面后的判断："这种括号太长了，影响观感，也没什么意义"。
           //    语义一个字没丢：长解释仍在 `suffix` 里，只是不再占正文。
@@ -1011,7 +1023,7 @@ function Legend() {
       jsx("div", { key: "r", style: { display: "flex", flexWrap: "wrap", gap: "12px" }, children: Object.keys(STATUS_STYLE).map((k) => {
         const st = statusStyle(k);
         return jsxs("span", { key: k, style: { display: "inline-flex", alignItems: "center", gap: "6px" }, children: [
-          jsx(Tag, { key: "g", tone: st.tone, children: k }),
+          jsx(Pill, { key: "g", tone: st.tone, children: k }),
           jsx("span", { key: "s", title: st.suffix, style: { fontSize: "12px", color: T.ink3 }, children: st.short }),
         ] });
       }) }),
