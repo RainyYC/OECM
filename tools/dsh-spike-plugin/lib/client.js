@@ -522,7 +522,7 @@ window.__ModuleLoader__.load({
 		  DISABLED: { tone: "neutral", suffix: "该检查项被配置关闭（§14 的 checks 8/9 默认关闭）—— 不是「不适用」，也不是「跳过」" },
 		};
 
-		const UNKNOWN_STYLE = { tone: "outline", suffix: "未登记的状态（后端出现了本面板未登记的名字 —— 如实显示，不猜好坏）" };
+		const UNKNOWN_STYLE = { tone: "outline", suffix: "未登记的状态（后端报出来的名字，原样显示、不猜好坏）" };
 
 		function statusStyle(status) {
 		  const known = STATUS_STYLE[status];
@@ -548,7 +548,7 @@ window.__ModuleLoader__.load({
 		function notRunDoctrine(reason) {
 		  const known = NOT_RUN_DOCTRINE[reason];
 		  if (known !== undefined) return known;
-		  return { meaning: "本面板未登记该类原因的口径（后端新增？）——如实显示原名，不猜它的含义。", owner: "先查后端模型的定义" };
+		  return { meaning: "未登记的原因（后端新增？）—— 原样显示，不猜它的含义。", owner: "先查后端模型的定义" };
 		}
 
 		/**
@@ -799,7 +799,7 @@ window.__ModuleLoader__.load({
 		    grayExtraParts.push("收敛过渡期 " + String(pendingConvergenceCount) + " 条（PENDING_CONVERGENCE —— 非异常）");
 		  }
 		  grayUnnamed.forEach((k) => {
-		    grayExtraParts.push(k + " " + String(counts[k]) + " 条（后端报出的状态名，本面板未登记）");
+		    grayExtraParts.push(k + " " + String(counts[k]) + " 条（后端报出的状态名，未登记）");
 		  });
 		  const grayExtra = grayExtraParts.length > 0 ? " · " + grayExtraParts.join(" · ") : "";
 		  // ★ 灰档里"只有跳过族"时的句子：**按族**说，不把两族概括成一句"全部不适用"
@@ -1011,7 +1011,6 @@ window.__ModuleLoader__.load({
 		    "data-oecm-spike": "legend",
 		    style: { display: "flex", flexDirection: "column", gap: "6px", marginBottom: "20px" },
 		    children: [
-		      jsx("div", { key: "t", style: { fontSize: "12px", color: T.ink3 }, children: "状态名一律照抄后端给的词汇表；颜色用 DSH 原语 Tag 的既有语义色。" }),
 		      jsx("div", { key: "r", style: { display: "flex", flexWrap: "wrap", gap: "12px" }, children: Object.keys(STATUS_STYLE).map((k) => {
 		        const st = statusStyle(k);
 		        return jsxs("span", { key: k, style: { display: "inline-flex", alignItems: "center", gap: "6px" }, children: [
@@ -1244,7 +1243,7 @@ window.__ModuleLoader__.load({
 		      //   ⚠️ 面板仍然**不换算、不对齐**（count 是字符串，面板不把它重算成数字）。
 		      list.phase === "ok" && list.count !== undefined && String(list.count) !== String(list.rows.length)
 		        ? jsx("div", { key: "c", "data-oecm-spike": "pending-count", style: { fontSize: "12px", color: T.warnInk, marginBottom: "8px" }, children:
-		          "注意：后端说 " + String(list.count) + " 条，界面只列出 " + String(list.rows.length) + " 条（count=" + String(list.count) + "，面板不换算）" })
+		          "注意：后端说 " + String(list.count) + " 条，界面只列出 " + String(list.rows.length) + " 条（count=" + String(list.count) + "）" })
 		        : null,
 		      body,
 		      note ? jsx("div", { key: "s", "data-oecm-spike": "pending-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? T.dangerInk : T.ink2 }, children: note.text }) : null,
@@ -1545,7 +1544,7 @@ window.__ModuleLoader__.load({
 		        key: k,
 		        slot: "count-" + k,
 		        tone: st.tone ?? "neutral",
-		        title: String(famOf(k)) + " 条 · " + String(st.suffix ?? "（面板未登记这个状态名）"),
+		        title: String(famOf(k)) + " 条 · " + String(st.suffix ?? "（未登记的状态名）"),
 		        children: String(k) + " " + String(famOf(k)),
 		      });
 		    };
@@ -1661,8 +1660,11 @@ window.__ModuleLoader__.load({
 		          ),
 		        }),
 		      ] }),
-		      jsx("div", { key: "d", "data-oecm-spike": "disclaimer", style: { fontSize: "12px", color: T.ink3, marginTop: "8px", paddingTop: "8px", borderTop: "1px solid " + T.line }, children:
-		        "本面板只呈现后端结论，不做判定：所有状态名与计数均来自 OECM 的只读 API，未在前端重算或改名。" }),
+		      // ⚠️ 这里原先有一句「本面板只呈现后端结论，不做判定：…未在前端重算或改名。」
+		      //    用户看过实际界面后的判断：**这类"报告性文本"不满意** —— 它是在向使用者解释
+		      //    面板自己的实现纪律（照抄词汇表、用哪个原语、不重算），而使用者要的是数据。
+		      //    ⇒ 删掉。纪律仍由**行为与测试**保证（`StatusConsumerNetTest` 的 tone 纪律等），
+		      //      不需要在界面上自我声明一遍。
 		    ] });
 		  }
 
@@ -4398,7 +4400,7 @@ window.__ModuleLoader__.load({
 		    ] });
 		  } else {
 		    body = jsx("div", { key: "o", "data-oecm-spike": "progress-other", children:
-		      "state=" + view.state + " · 已完成 " + String(view.done) + "/" + String(view.total) + "（这个状态面板没有登记，原样显示）" });
+		      "state=" + view.state + " · 已完成 " + String(view.done) + "/" + String(view.total) + "（未登记的状态值，原样显示）" });
 		  }
 
 		  return jsxs("section", {
