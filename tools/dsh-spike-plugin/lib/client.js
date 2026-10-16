@@ -482,12 +482,12 @@ window.__ModuleLoader__.load({
 		 *    绝不猜它是好是坏。
 		 */
 		const STATUS_STYLE = {
-		  PASS: { tone: "success", suffix: "通过（本次判据满足）" },
-		  FAIL: { tone: "danger", suffix: "不满足判据" },
-		  OBSERVED: { tone: "info", suffix: "观测值 · 不是结论（既不代表通过，也不代表故障）" },
-		  DATA_MISSING: { tone: "warning", suffix: "取数缺叶（本次没读到，不等于没有问题）" },
-		  SKIPPED_ROLE: { tone: "neutral", suffix: "不适用（按角色跳过：本项不评估该角色的对象）" },
-		  SKIPPED_IDLE_CROSS: { tone: "neutral", suffix: "交叉活跃时跳过哨兵检查" },
+		  PASS: { tone: "success", short: "通过", suffix: "通过（本次判据满足）" },
+		  FAIL: { tone: "danger", short: "不满足判据", suffix: "不满足判据" },
+		  OBSERVED: { tone: "info", short: "观测值 · 不是结论", suffix: "观测值 · 不是结论（既不代表通过，也不代表故障）" },
+		  DATA_MISSING: { tone: "warning", short: "没读到", suffix: "取数缺叶（本次没读到，不等于没有问题）" },
+		  SKIPPED_ROLE: { tone: "neutral", short: "角色跳过", suffix: "不适用（按角色跳过：本项不评估该角色的对象）" },
+		  SKIPPED_IDLE_CROSS: { tone: "neutral", short: "交叉活跃时跳过", suffix: "交叉活跃时跳过哨兵检查" },
 		  // ⚠️ t52 新增的状态（`CheckStatus` 序号 8，只追加）。三条纪律，改措辞时不许破：
 		  //   ① 不得着绿：它是"没评估"，不是"通过"（纪律③）；
 		  //   ② 不得暗示"不适用"：维护侧 R15 的原话是"未使用并不天然意味着 FAIL，
@@ -497,7 +497,7 @@ window.__ModuleLoader__.load({
 		  //      一个是"按角色跳过"（这个对象本项永远不管），一个是"按范围跳过"（本项只管
 		  //      范围内的对象，范围由配置口径给出）。混在一起的后果是 t52 那笔的意义
 		  //      （按角色筛选不再捞到空口）在界面上又糊回去。
-		  SKIPPED_UNUSED: { tone: "neutral", suffix: "范围跳过（本项的范围不覆盖这个对象，故不评估它；不是「不适用」——该不该被使用是规划问题，本项判不了）" },
+		  SKIPPED_UNUSED: { tone: "neutral", short: "范围跳过", suffix: "范围跳过（本项的范围不覆盖这个对象，故不评估它；不是「不适用」——该不该被使用是规划问题，本项判不了）" },
 		  // ⚠️ t58 补的两个状态：后端枚举里**早就有**，面板此前漏登记 ⇒ 落 `UNKNOWN_STYLE`
 		  //    （不猜好坏、也不会着绿，所以此前是**外观问题**，不是正确性问题）。
 		  //    文案是**后端 `CheckStatus` 的 KDoc + app 的报告口径（`CheckRun.explainStatus`）的转述**，
@@ -518,16 +518,16 @@ window.__ModuleLoader__.load({
 		  //   理由：t60 分支基于 t58 之前的 master ⇒ 它的"灰档"归属是【分支落后】造成的，
 		  //   不是独立结论；而后端**明说** `PENDING_CONVERGENCE` 非异常（§4.7）
 		  //   ⇒ 它是"**事实 · 不是结论**"那一档（同 `OBSERVED`），与"没什么可看的灰"是**不同的事实**。
-		  PENDING_CONVERGENCE: { tone: "info", suffix: "交叉作业后的收敛过渡期（OXC_EXIST），后端明说非异常（§4.7）；不是判据结论" },
-		  DISABLED: { tone: "neutral", suffix: "该检查项被配置关闭（§14 的 checks 8/9 默认关闭）—— 不是「不适用」，也不是「跳过」" },
+		  PENDING_CONVERGENCE: { tone: "info", short: "收敛过渡期", suffix: "交叉作业后的收敛过渡期（OXC_EXIST），后端明说非异常（§4.7）；不是判据结论" },
+		  DISABLED: { tone: "neutral", short: "配置关闭", suffix: "该检查项被配置关闭（§14 的 checks 8/9 默认关闭）—— 不是「不适用」，也不是「跳过」" },
 		};
 
-		const UNKNOWN_STYLE = { tone: "outline", suffix: "未登记的状态（后端报出来的名字，原样显示、不猜好坏）" };
+		const UNKNOWN_STYLE = { tone: "outline", short: "未登记的状态名", suffix: "未登记的状态（后端报出来的名字，原样显示、不猜好坏）" };
 
 		function statusStyle(status) {
 		  const known = STATUS_STYLE[status];
 		  if (known !== undefined) return known;
-		  return { tone: UNKNOWN_STYLE.tone, suffix: UNKNOWN_STYLE.suffix };
+		  return { tone: UNKNOWN_STYLE.tone, short: UNKNOWN_STYLE.short, suffix: UNKNOWN_STYLE.suffix };
 		}
 
 		/**
@@ -675,7 +675,10 @@ window.__ModuleLoader__.load({
 		        style: { display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap" },
 		        children: [
 		          jsx(Tag, { key: "t", tone: style.tone, children: r.status }),
-		          jsx("span", { key: "d", style: { fontSize: "12px", color: T.ink3 }, children: style.suffix }),
+		          // ⚠️ 正文只印**短标签**；那句长解释进 `title`（悬停才出现）——
+		          //    用户看过实际界面后的判断："这种括号太长了，影响观感，也没什么意义"。
+		          //    语义一个字没丢：长解释仍在 `suffix` 里，只是不再占正文。
+		          jsx("span", { key: "d", title: style.suffix, style: { fontSize: "12px", color: T.ink3 }, children: style.short }),
 		        ],
 		      }),
 		      jsxs("span", { key: "b", style: { minWidth: 0 }, children: [
@@ -1015,7 +1018,7 @@ window.__ModuleLoader__.load({
 		        const st = statusStyle(k);
 		        return jsxs("span", { key: k, style: { display: "inline-flex", alignItems: "center", gap: "6px" }, children: [
 		          jsx(Tag, { key: "g", tone: st.tone, children: k }),
-		          jsx("span", { key: "s", style: { fontSize: "12px", color: T.ink3 }, children: st.suffix }),
+		          jsx("span", { key: "s", title: st.suffix, style: { fontSize: "12px", color: T.ink3 }, children: st.short }),
 		        ] });
 		      }) }),
 		    ],
