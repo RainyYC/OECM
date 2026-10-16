@@ -439,6 +439,16 @@ class AppRuntime internal constructor(
                 ticketTtlMs = config.deviceApprovalTicketTtlMs,
             )
             DeviceChangeRequestRoutes.register(server, deviceRequests, config)
+            // ★ 设备总览（只读汇总）：面板首屏要的几个计数走**一次请求**，而不是逐台取报告。
+            //   数据源全是内存里已有的（设备表 / 凭据库 / ReportHub / 待批申请），不新增状态。
+            //   ⚠️ 必须注册在 deviceRequests **之后**：待批计数要从它取。
+            DeviceOverviewRoutes.register(
+                server = server,
+                store = deviceStore,
+                credentials = credentialFile,
+                reportHub = reportHub,
+                pendingRequests = { deviceRequests.listPending().size },
+            )
             // 审批链的路由（契约 §5.1 剩下的几条）：申请 / 列待批 / 单条 / 批准 / 拒绝 / 执行。
             InspectionApprovalRoutes.register(
                 server = server,
