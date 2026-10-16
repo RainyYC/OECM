@@ -98,6 +98,180 @@ window.__ModuleLoader__.load({
 		  DEVICE_REQUEST: "device.request",
 		};
 
+		// ============================================================================
+		// ★★ 视觉令牌层（Phase 1：设备列表屏）
+		//
+		// ① **跟随宿主主题，绝不写死 hex**。宿主在面板的祖先节点上给了主题解析过的
+		//    `--dsw-alias-*`（浅色实测：`bg-base=#fff`、`bg-overlay=#e9ecf2`、`label-primary=#0f1115`、
+		//    `border-l2=#0000001a`、`state-success-primary=#22c55e` …）。
+		//    面板把它们**改名**成自己的 `--o-*`，只在 `.oecm-panel` 这一层声明一次
+		//    （那个 `<style>` 由 `OecmPanel` 渲染，整个面板只注入一次），
+		//    每个屏的根都带 `class="oecm-panel"` ⇒ 宿主切浅色/深色，面板**一个字都不用改**；
+		//    面板自己也**不该有**主题开关（设计稿 01 底部那个开关是给评审看的，不是给面板的）。
+		//    ⚠️ 组件外观一律走内联样式对象（`T.*`）⇒ "换一套视觉"只改这一个常量 + 这一个对象。
+		//
+		// ② ⚠️ **状态色为什么必须 color-mix**：宿主的 `state-*-primary` 是给**填充/图标**用的，
+		//    直接当文字色过不了对比度 —— 实测 `#22c55e` 在白底上只有 2.28:1，
+		//    而 WCAG AA 对小字（< 18.66px）的底线是 **4.5:1**。
+		//    把宿主的 status 色朝 `label-primary` 混一档 ⇒ 浅色主题里变深、深色主题里变浅
+		//    （`label-primary` 自己就是"与底色相对"的那一端）
+		//    ——**主题自适应 + 构造上就对比度安全**，而不是"挑了一组好看的深色"。
+		//
+		// ③ **百分比是量出来的，不是拍的**（Chrome 147，浅色主题；在胶囊**自己**的底色上量
+		//    `getComputedStyle` 的 `color` 与 `background-color`，按 WCAG 相对亮度公式算）：
+		//      ok      62% → 4.39:1 ✗   ⇒ 58% → 4.81:1 ✓
+		//      warn    74% → 4.00:1 ✗   ⇒ 65% → 4.81:1 ✓
+		//      info    86% → 4.54:1 ✓（保持原比例：它过关，但余量很小，故把数写在这儿）
+		//      danger  78% → 5.53:1 ✓     neutral（label-secondary 本身）→ 5.10:1 ✓
+		//    ⚠️ 方向别弄反：往**上**调百分比＝多混一点 status 色＝文字更亮＝对比度更**低**
+		//      （`#22c55e` 就是这么掉到 2.28:1 的）⇒ 修对比度只能往**下**调。
+		//    ⚠️ 胶囊底色是**不透明**的（它自己就是 status 色混 `bg-base`）⇒ 这个比值与"它背后
+		//      是什么颜色"无关，将来做行悬停换底色也不会把它拖下去。
+		//
+		// ④ ⚠️ **`--o-bg` 是本层唯一偏离规格的一处**（规格给的是 `var(--dsw-alias-bg-overlay)` 原样）。
+		//    理由是被实测顶回来的：`bg-overlay` 在宿主那里是**浮层/悬停**用的灰，不是"画布"灰 ——
+		//    宿主自己的 theme 包里写得清清楚楚（`body` 与 `body[data-ds-dark-theme]` 两块）：
+		//      浅色 `bg-overlay = neutral-bluish-150 = #e9ecf2`（当画布灰正好）
+		//      深色 `bg-overlay = neutral-bluish-700 = #61666b`（**中灰**！比深色卡片还亮）
+		//    原样用的后果（深色实测）：面板底色 #61666b 比卡片 #151517 还亮，
+		//    而**页面级**小字（页头那句副标题，`--o-ink-3 = #adb2b8`）落在它上面只有 **2.7:1**
+		//    （AA 小字要 4.5:1）—— 卡片里的字没事，页头那句直接掉出线。
+		//
+		//    ⑤ ★★ **层级方向才是关键（第二处偏离规格，同样是实测顶回来的）**：
+		//       宿主自己的**主内容框**（`pI_x6G_frame`）实测就是 `bg-base` ——
+		//         浅色 `#ffffff`、深色 `#151517`（两套主题都量过）。
+		//       而宿主的 `bg-layer-1/2/3` 在深色下**逐层变亮**（#232324 → #2c2c2e → #353638），
+		//       浅色下则全是 `#ffffff`（宿主浅色界面靠**描边**分层，不靠填色）。
+		//       ⇒ 面板必须**画布 = `bg-base`、卡片 = `bg-layer-1`**：
+		//         · 深色：画布 #151517、卡片 #232324 ⇒ 卡片**抬起来**（与浅色同向）；
+		//         · 浅色：画布与卡片都是 #ffffff ⇒ 靠描边分层，与宿主自己的浅色界面同法。
+		//       ⚠️ 上一版把画布做成 `mix(overlay 45%, base)`（深色 #373c3d）会**把方向弄反**：
+		//         深色下画布比卡片亮 ⇒ 同一个组件在浅色里"浮起"、在深色里"凹陷"。
+		//       ⇒ 用 CSS `light-dark()` 分主题取画布：它按 `color-scheme` 求值，
+		//         而 `color-scheme` 正是**宿主**设在 `<html>` 上的（实测跟随宿主切换，不是猜的）。
+		//       ⇒ 浅色仍是设计稿 01 的灰画布（#f5f6f9，白卡片浮在上面），
+		//         深色改成宿主自己的画布色 —— 两套主题的层级方向**一致**。
+		//    ⚠️ 要退回规格原样只需把 `--o-bg` 那一行改回 `var(--dsw-alias-bg-overlay)`（一处，一个 token）。
+		//
+		//    ⑥ **`--o-ink-3` 在浅色下也偏离了宿主值**（深色不动）：
+		//       宿主的 `label-tertiary = #81858c` 落在画布上实测 **3.62:1**，低于 AA 小字的 4.5:1 ——
+		//       页头副标题、统计卡标签、设备名副行、表头全都是这一档，**它们全是小字**。
+		//       这是宿主自己的三级文字色（DSH 自己的界面也这么用），照抄就是照抄它的不足；
+		//       在**我们的面板里**把可读性补上：朝 `label-primary` 混 20% ⇒ 实测 **4.76:1** ✓，
+		//       而且仍比 `--o-ink-2`（label-secondary）浅，三档的层次顺序没有被打乱。
+		//       深色下本来就是 9.84:1，**不动**。
+		//       ⚠️ 这是一处**有意的偏离**，不是抄漏：要回到宿主的原值就把这一行改回
+		//          `var(--dsw-alias-label-tertiary)`（一处，一个 token）。
+		// ============================================================================
+		const OECM_TOKEN_CSS = `
+		.oecm-panel{
+		  --o-bg:light-dark(color-mix(in srgb,var(--dsw-alias-bg-overlay) 45%,var(--dsw-alias-bg-base)),var(--dsw-alias-bg-base));
+		  --o-surface:var(--dsw-alias-bg-layer-1);
+		  --o-surface-2:light-dark(color-mix(in srgb,var(--dsw-alias-bg-layer-1) 92%,var(--dsw-alias-label-primary)),var(--dsw-alias-bg-layer-2));
+		  --o-line:var(--dsw-alias-border-l2);
+		  --o-line-2:var(--dsw-alias-border-l4);
+		  --o-ink:var(--dsw-alias-label-primary);
+		  --o-ink-2:var(--dsw-alias-label-secondary);
+		  --o-ink-3:light-dark(color-mix(in srgb,var(--dsw-alias-label-tertiary) 80%,var(--dsw-alias-label-primary)),var(--dsw-alias-label-tertiary));
+		  --o-brand:var(--dsw-alias-state-business-primary);
+		  --o-brand-bg:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,var(--o-surface));
+		  --o-ok:var(--dsw-alias-state-success-primary);
+		  --o-ok-ink:color-mix(in srgb,var(--dsw-alias-state-success-primary) 58%,var(--dsw-alias-label-primary));
+		  --o-ok-bg:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,var(--o-surface));
+		  --o-warn:var(--dsw-alias-state-warn-primary);
+		  --o-warn-ink:color-mix(in srgb,var(--dsw-alias-state-warn-label) 65%,var(--dsw-alias-label-primary));
+		  --o-warn-bg:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,var(--o-surface));
+		  --o-danger:var(--dsw-alias-state-error-primary);
+		  --o-danger-ink:color-mix(in srgb,var(--dsw-alias-state-error-primary) 78%,var(--dsw-alias-label-primary));
+		  --o-danger-bg:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,var(--o-surface));
+		  --o-info:var(--dsw-alias-state-business-primary);
+		  --o-info-ink:color-mix(in srgb,var(--dsw-alias-state-business-primary) 86%,var(--dsw-alias-label-primary));
+		  --o-info-bg:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,var(--o-surface));
+		  --o-neutral:var(--dsw-alias-state-idle-primary);
+		  --o-neutral-ink:var(--dsw-alias-label-secondary);
+		  --o-neutral-bg:color-mix(in srgb,var(--dsw-alias-label-tertiary) 12%,var(--o-surface));
+		  --o-r-card:10px; --o-r-ctl:7px; --o-r-pill:999px;
+		  --o-sh-1:0 1px 2px rgba(15,19,25,.05),0 1px 3px rgba(15,19,25,.04);
+		  --o-mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+		  --o-s1:4px; --o-s2:8px; --o-s3:12px; --o-s4:16px; --o-s5:24px; --o-s6:32px;
+		}
+		`;
+
+		/**
+		 * 内联样式用的令牌句柄（值一律是 `var(--o-*)`，**不是** hex）。
+		 *
+		 * ⚠️ 要拼进字符串就拼令牌：`"1px solid " + T.line` —— 组件里**不许**再出现颜色字面量，
+		 *    否则主题一换就会有一处对不上（而这正是这套东西存在的理由）。
+		 * ⚠️ `--o-ok` / `--o-warn` / `--o-danger` / `--o-info` / `--o-brand` 这些**纯 status 色**
+		 *    是留给**填充与图形**的（图标、圆点、插画），**不许**当文字色用（见上面 ② 的实测）。
+		 */
+		const T = {
+		  // 面 / 线 / 字
+		  bg: "var(--o-bg)",
+		  surface: "var(--o-surface)",
+		  surface2: "var(--o-surface-2)",
+		  line: "var(--o-line)",
+		  line2: "var(--o-line-2)",
+		  ink: "var(--o-ink)",
+		  ink2: "var(--o-ink-2)",
+		  ink3: "var(--o-ink-3)",
+		  brand: "var(--o-brand)",
+		  brandBg: "var(--o-brand-bg)",
+		  // 状态五档：**文字色与底色成对使用**（拆开用就会掉对比度）
+		  okInk: "var(--o-ok-ink)", okBg: "var(--o-ok-bg)",
+		  warnInk: "var(--o-warn-ink)", warnBg: "var(--o-warn-bg)",
+		  dangerInk: "var(--o-danger-ink)", dangerBg: "var(--o-danger-bg)",
+		  infoInk: "var(--o-info-ink)", infoBg: "var(--o-info-bg)",
+		  neutralInk: "var(--o-neutral-ink)", neutralBg: "var(--o-neutral-bg)",
+		  // 圆角 / 阴影 / 字体 / 间距
+		  rCard: "var(--o-r-card)", rCtl: "var(--o-r-ctl)", rPill: "var(--o-r-pill)",
+		  sh1: "var(--o-sh-1)",
+		  mono: "var(--o-mono)",
+		  s1: "var(--o-s1)", s2: "var(--o-s2)", s3: "var(--o-s3)",
+		  s4: "var(--o-s4)", s5: "var(--o-s5)", s6: "var(--o-s6)",
+		};
+
+		/** 状态胶囊的五对色（键 = 语义档，**不是**状态名；状态名到档的映射在各自的闭合表里）。 */
+		const PILL_PAIR = {
+		  ok: { ink: T.okInk, bg: T.okBg },
+		  warn: { ink: T.warnInk, bg: T.warnBg },
+		  danger: { ink: T.dangerInk, bg: T.dangerBg },
+		  info: { ink: T.infoInk, bg: T.infoBg },
+		  neutral: { ink: T.neutralInk, bg: T.neutralBg },
+		};
+
+		/**
+		 * 状态胶囊：**一个点 + 一句文字**。
+		 *
+		 * ⚠️ 色只能从 [PILL_PAIR] 里取（那是上面量过对比度的五对）；认不出的档一律落 `neutral`
+		 *    （查表走 `hasOwnProperty` —— `PILL_PAIR["constructor"]` 会命中原型上的函数，
+		 *    那会把一个函数当色对用，而且不报错）。
+		 * ⚠️ 中文标签是给人看的，**后端原值由调用方放进 `title`** —— 一个都不能丢。
+		 */
+		function Pill(props) {
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  const tone = typeof props.tone === "string" ? props.tone : "";
+		  const pair = Object.prototype.hasOwnProperty.call(PILL_PAIR, tone) ? PILL_PAIR[tone] : PILL_PAIR.neutral;
+		  return jsxs("span", {
+		    "data-oecm-spike": props.slot ?? "pill",
+		    "data-tone": props.tone ?? "neutral",
+		    title: props.title,
+		    style: {
+		      display: "inline-flex", alignItems: "center", gap: "5px",
+		      height: "21px", padding: "0 8px", borderRadius: T.rPill,
+		      border: "1px solid transparent", whiteSpace: "nowrap",
+		      fontSize: "11.5px", fontWeight: 560, letterSpacing: ".01em",
+		      color: pair.ink, background: pair.bg,
+		    },
+		    children: [
+		      // 点用 currentColor（与文字同色）⇒ 换档只改一处
+		      jsx("span", { key: "d", "aria-hidden": "true", style: { width: "6px", height: "6px", borderRadius: "50%", background: "currentColor", flex: "none" } }),
+		      jsx("span", { key: "t", children: props.children }),
+		    ],
+		  });
+		}
+
 		/**
 		 * 发一个同源 JSON 请求，并归一化成 `{ ok, status, body }`。
 		 *
@@ -1320,6 +1494,9 @@ window.__ModuleLoader__.load({
 
 		  return jsxs("div", {
 		    "data-oecm-spike": "panel-root",
+		    // ⚠️ 令牌层的挂载点：`--o-*` 只声明在 `.oecm-panel` 上（由 OecmPanel 的那个 <style> 注入）
+		    //    ⇒ 每一屏的根都必须带这个 class，否则这一屏里的 `var(--o-*)` 全是空值。
+		    className: "oecm-panel",
 		    // ⚠️ 「静默写错」网扫的**就是这棵树**的可见文本（见上面那个 effect）
 		    ref: panelRootRef,
 		    style: {
@@ -1589,47 +1766,229 @@ window.__ModuleLoader__.load({
 		  }
 		}
 
-		/** 设备行里**逐字显示**的字段（其余字段原样列在"其他字段"里，不猜含义）。 */
+		// ============================================================================
+		// 设备列表屏的视觉原子（设计稿 01）
+		//
+		// ⚠️ 卡片/表头/单元格这套常量放在**模块作用域**：它们全是令牌拼出来的，
+		//    写一次、两类屏（主表与将来的详情屏）共用；写成内联对象的话，
+		//    "同一个面在两个地方差一个 px" 这种漂移一定会发生。
+		// ============================================================================
+
+		/** 卡片（设计稿 01 的 `.card`）：面 + 1px 线 + 10px 圆角 + 一层极浅阴影。 */
+		const CARD = {
+		  background: T.surface,
+		  border: "1px solid " + T.line,
+		  borderRadius: T.rCard,
+		  boxShadow: T.sh1,
+		};
+
+		/** 表头格：11px、字距略开、全大写风格的中文标签，底色比面深一档。 */
+		/**
+		 * 表头。
+		 *
+		 * ⚠️ 文字色用 `ink2` 而**不是** `ink3`：表头底下那层 `surface2`（浅色 #ebebec）本身有灰，
+		 *    三级文字色落在它上面只剩约 **4.3:1**（AA 小字要 4.5:1）；二级色落在同一层上是 **4.86:1** ✓。
+		 *    表头本来就是"标签"这一档，用二级色在语义上也更贴 —— 不是为了凑数字换的。
+		 */
+		const TH = {
+		  position: "sticky", top: 0, zIndex: 1,
+		  background: T.surface2, color: T.ink2,
+		  fontSize: "11px", fontWeight: 600, letterSpacing: ".06em",
+		  textAlign: "left", padding: "9px 16px",
+		  borderBottom: "1px solid " + T.line, whiteSpace: "nowrap",
+		};
+
+		/** 单元格：竖向居中，行间一条 1px 分隔线（最后一行的线由调用方去掉）。 */
+		const TD = {
+		  padding: "11px 16px",
+		  borderBottom: "1px solid " + T.line,
+		  verticalAlign: "middle",
+		};
+
+		/** 最后一行的单元格（设计稿 01 的 `tbody tr:last-child td{border-bottom:0}`；内联样式写不了伪类）。 */
+		const TD_LAST = Object.assign({}, TD, { borderBottom: "0" });
+
+		/**
+		 * 概览卡（设计稿 01 的 `.stat`）。
+		 *
+		 * ⚠️ 两档字号都是设计稿里定死的：**数字 30px/640**、**文字值 20px**（`small`）。
+		 *    数字一律 `tabular-nums` —— 等宽数字，计数刷新时不会左右跳。
+		 * ⚠️ `ink` 只在"这个数本身有结论"时才换色（如未通过数用 `--o-danger-ink`）；
+		 *    换色**不改含义**，同一个数在任何颜色下都是后端给的字段。
+		 */
+		function StatCard(props) {
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  return jsxs("div", {
+		    "data-oecm-spike": props.slot,
+		    style: Object.assign({}, CARD, { padding: "16px 24px 15px", minWidth: 0 }),
+		    children: [
+		      jsx("div", { key: "k", style: { fontSize: "11.5px", color: T.ink3, letterSpacing: ".03em" }, children: props.label }),
+		      jsxs("div", {
+		        key: "v",
+		        title: props.title,
+		        style: {
+		          marginTop: "5px", fontWeight: 640, letterSpacing: "-.03em", lineHeight: 1.15,
+		          fontVariantNumeric: "tabular-nums", color: props.ink ?? T.ink,
+		          fontSize: props.small ? "20px" : "30px",
+		          paddingTop: props.small ? "8px" : 0,
+		        },
+		        children: [
+		          props.value,
+		          props.unit === undefined ? null : jsx("span", { key: "u", style: { fontSize: "14px", fontWeight: 520, color: T.ink3, marginLeft: "3px", letterSpacing: 0 }, children: props.unit }),
+		        ],
+		      }),
+		      // ⚠️ `textWrap: balance`：266px 宽的卡里，这行字会折出**孤字**（实测「4 项未跑」的
+		      //    「跑」单独掉到第二行）。手工截字是按下葫芦起瓢 —— 让浏览器自己平衡两行。
+		      jsx("div", { key: "d", style: { fontSize: "11.5px", color: T.ink3, marginTop: "2px", textWrap: "balance" }, children: props.detail }),
+		    ],
+		  });
+		}
+
+		/** 设备行里**逐字显示**的字段（其余字段原样列进「技术细节」，不猜含义）。 */
 		const DEVICE_KNOWN_FIELDS = ["id", "trust", "credential", "host", "port", "fingerprint", "createdBy", "createdAt"];
 
-		/** 一行设备。⚠️ 整行可点 ⇒ 进专属视图（§9.1）。 */
+		/** 后端给了、但设备行不认识的字段 —— **原样**列出来（不猜含义、也不悄悄丢掉）。 */
+		function deviceExtraFields(d) {
+		  const row = d ?? {};
+		  return Object.keys(row)
+		    .filter(function (k) { return DEVICE_KNOWN_FIELDS.indexOf(k) < 0; })
+		    .map(function (k) { return k + "=" + textOf(row[k]); })
+		    .join(" · ");
+		}
+
+		/**
+		 * 设备状态的**闭合表**（键 = 后端给的字符串，一个字都不改）。
+		 *
+		 * ⚠️ 为什么主表用中文标签、原值收进「技术细节」：设备列表是运维看的第一屏（设计稿 01），
+		 *    而 `CONFIRMED` / `PENDING_TRUST` / `PRESENT` / `MISSING` 是**内部标识符**。
+		 *    但**认不出的**值一律**原样显示**、着中性色，绝不猜它是好是坏
+		 *    （与 `STATUS_STYLE` 同一条纪律：闭合词汇表 + 未登记就照实说）。
+		 * ⚠️ 这不是"翻译后丢掉原值"：中文标签只出现在这一处，`title`、`data-device-*`
+		 *    与「技术细节」里**始终带着后端原值**，随时能对上。
+		 * ⚠️ 档位也不是随手给的：`PENDING_TRUST`（对端身份还没核对）用警告色、**绝不着绿**；
+		 *    `MISSING`（凭据缺失）用中性灰、**绝不用红**（"没有"不是"坏了"）。
+		 */
+		const DEVICE_STATE_LABEL = {
+		  trust: {
+		    CONFIRMED: { text: "已确认信任", tone: "ok" },
+		    PENDING_TRUST: { text: "待确认", tone: "warn" },
+		  },
+		  credential: {
+		    PRESENT: { text: "已配置", tone: "ok" },
+		    MISSING: { text: "缺失", tone: "neutral" },
+		  },
+		};
+
+		/**
+		 * 一个设备状态值 → `{ text, tone, raw }`。
+		 *
+		 * ⚠️ 用 `hasOwnProperty` 查表：`table["constructor"]` 这种名字会命中原型上的东西
+		 *    （那会把一个**函数**渲染到界面上，而且不报错）—— 未登记就是未登记。
+		 */
+		function deviceState(kind, value) {
+		  const raw = textOf(value);
+		  const table = DEVICE_STATE_LABEL[kind];
+		  const known = Object.prototype.hasOwnProperty.call(table, raw) ? table[raw] : null;
+		  if (known !== null) return { text: known.text, tone: known.tone, raw: raw };
+		  // 未登记（后端新增/改了枚举名）：**照实显示原名**，中性色 —— 不猜好坏、也绝不着绿
+		  return { text: raw === "" ? "（后端没给这个字段）" : raw, tone: "neutral", raw: raw };
+		}
+
+		/** 一行设备（`<tr>`）。⚠️ 整行可点 ⇒ 进专属视图（§9.1）。 */
 		function DeviceRow(props) {
+		  const React = require("react");
 		  const jsxs = require("react/jsx-runtime").jsxs;
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const d = props.device ?? {};
-		  const extra = Object.keys(d).filter(function (k) { return DEVICE_KNOWN_FIELDS.indexOf(k) < 0; });
-		  return jsxs("div", {
+		  const trust = deviceState("trust", d.trust);
+		  const credential = deviceState("credential", d.credential);
+		  const [hover, setHover] = React.useState(false);
+		  const open = function () { props.onOpen(textOf(d.id)); };
+		  // 副行：**谁加的、什么时候**（两个都是后端字段，不猜别的含义）；都空就不渲染这一行
+		  const sub = [textOf(d.createdBy), formatLocal(d.createdAt)]
+		    .filter(function (s) { return s !== ""; })
+		    .join(" · ");
+		  const addr = textOf(d.host) + (textOf(d.port) === "" ? "" : ":" + textOf(d.port));
+		  // ⚠️ 这里**不再有** vendor / model（后端设备项已经没有这两个字段；
+		  //    "删掉字段"绝不能做成"显示空字符串" —— 那一栏干脆不出现）
+		  const last = props.lastInspection ?? null;
+		  const mine = last !== null && last.device !== "" && last.device === textOf(d.id);
+		  const lastSub = mine
+		    ? [last.rel, last.notRun > 0 ? String(last.notRun) + " 项未跑" : ""]
+		      .filter(function (s) { return s !== ""; })
+		      .join(" · ")
+		    : "";
+		  // 最后一行的下线（内联样式够不着 `:last-child`，只能由调用方告诉这一行"你是最后一行"）
+		  const cell = props.lastRow === true ? TD_LAST : TD;
+
+		  return jsxs("tr", {
 		    "data-oecm-spike": "device-row",
 		    "data-device-id": textOf(d.id),
-		    "data-device-trust": textOf(d.trust),
+		    "data-device-trust": trust.raw,
+		    "data-device-credential": credential.raw,
 		    role: "button",
 		    tabIndex: 0,
 		    title: "点这一行进它的专属视图",
-		    onClick: function () { props.onOpen(textOf(d.id)); },
+		    onClick: open,
+		    // role=button 就得能用键盘按（Enter / 空格），否则它只是"看起来像按钮"
+		    onKeyDown: function (e) {
+		      if (e.key === "Enter" || e.key === " ") {
+		        e.preventDefault();
+		        open();
+		      }
+		    },
+		    onMouseEnter: function () { setHover(true); },
+		    onMouseLeave: function () { setHover(false); },
 		    style: {
-		      display: "grid",
-		      gridTemplateColumns: "minmax(120px, 1fr) 2fr",
-		      gap: "12px",
-		      padding: "8px 0",
-		      borderTop: "1px solid var(--dsw-alias-border-l2)",
 		      cursor: "pointer",
+		      // 悬停只换底色（设计稿 01 的 `tr.clickable:hover`）：
+		      // ⚠️ 刻意**不**把设备名改成 brand 蓝 —— `--o-brand` 在白底实测 4.23:1，
+		      //    当 13px 正文用会掉到 AA 线下（要改色得先有一个够深的品牌文字色）。
+		      background: hover ? T.surface2 : "transparent",
+		      transition: "background .1s",
 		    },
 		    children: [
-		      jsxs("span", { key: "l", style: { display: "inline-flex", gap: "8px", flexWrap: "wrap", alignItems: "baseline" }, children: [
-		        jsx("code", { key: "id", style: { fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: textOf(d.id) }),
-		        // ★ 状态名**原样**（不翻译成中文状态名）
-		        jsx("span", { key: "t", "data-oecm-spike": "device-trust", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)" }, children: textOf(d.trust) }),
+		      jsxs("td", { key: "n", style: cell, children: [
+		        jsx("div", { key: "id", style: { fontWeight: 600, fontSize: "13px", letterSpacing: "-.005em", color: T.ink }, children: textOf(d.id) }),
+		        sub === "" ? null : jsx("div", { key: "s", style: { fontSize: "11.5px", color: T.ink3, marginTop: "2px" }, children: sub }),
 		      ] }),
-		      jsxs("span", { key: "r", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)", minWidth: 0 }, children: [
-		        // ⚠️ 这里**不再有** vendor / model（后端设备项已经没有这两个字段；
-		        //    "删掉字段"绝不能做成"显示空字符串" —— 那一栏干脆不出现）
-		        textOf(d.host) + (textOf(d.port) === "" ? "" : ":" + textOf(d.port)) +
-		          (textOf(d.credential) === "" ? "" : " · 凭据=" + textOf(d.credential)),
-		        extra.length > 0
-		          ? jsx("div", { key: "x", style: { color: "var(--dsw-alias-label-tertiary)" }, children:
-		            "其他字段（原样）：" + extra.map(function (k) { return k + "=" + textOf(d[k]); }).join(" · ") })
-		          : null,
-		      ] }),
+		      jsx("td", { key: "a", style: Object.assign({}, cell, { fontSize: "12.5px", color: T.ink2, fontFamily: T.mono, fontVariantNumeric: "tabular-nums" }), children: addr === "" ? "—" : addr }),
+		      jsx("td", { key: "t", style: cell, children:
+		        jsx(Pill, { slot: "device-trust", tone: trust.tone, title: "后端原值：trust=" + trust.raw, children: trust.text }) }),
+		      jsx("td", { key: "c", style: cell, children:
+		        jsx(Pill, { slot: "device-credential", tone: credential.tone, title: "后端原值：credential=" + credential.raw, children: credential.text }) }),
+		      mine
+		        ? jsxs("td", { key: "i", style: cell, children: [
+		          jsx(Pill, {
+		            slot: "device-last-inspection",
+		            tone: last.fails > 0 ? "danger" : "ok",
+		            title: "这一份报告（设备 " + last.device + "）的后端计数：fail=" + String(last.fails),
+		            children: String(last.fails) + " 处未通过",
+		          }),
+		          lastSub === "" ? null : jsx("div", { key: "s", style: { fontSize: "11.5px", color: T.ink3, marginTop: "3px" }, children: lastSub }),
+		        ] })
+		        : jsx("td", { key: "i", style: Object.assign({}, cell, { fontSize: "12.5px", color: T.ink3 }), title: props.lastInspectionTitle, children: "—" }),
+		      jsx("td", { key: "x", "aria-hidden": "true", style: Object.assign({}, cell, { color: T.ink3, textAlign: "right", width: "28px" }), children: "›" }),
+		    ],
+		  });
+		}
+
+		/**
+		 * 「技术细节（后端原始字段）」里的一行：左边中文标签、右边**等宽**原值。
+		 *
+		 * ⚠️ 这一块是**排障**看的：内部标识符（wire 名、原始枚举值、指纹、路由）只在这里出现，
+		 *    主表里一个都不留 —— 但**一个都没删**，只是收进了一次点击之后。
+		 */
+		function TechRow(props) {
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  return jsxs("div", {
+		    "data-oecm-spike": props.slot,
+		    style: { display: "grid", gridTemplateColumns: "150px 1fr", gap: T.s3, fontSize: "12px", alignItems: "baseline" },
+		    children: [
+		      jsx("span", { key: "k", style: { color: T.ink3 }, children: props.label }),
+		      jsx("span", { key: "v", style: { fontFamily: T.mono, fontSize: "11.5px", color: T.ink2, wordBreak: "break-all", fontVariantNumeric: "tabular-nums" }, children: props.value }),
 		    ],
 		  });
 		}
@@ -2637,7 +2996,53 @@ window.__ModuleLoader__.load({
 		  });
 		}
 
-		/** 设备列表屏（面板的入口）。 */
+		/** 后端给的计数**只读一次**成数字：只为了"要不要换色 / 要不要显示"这一个判断，不改写、不重算。 */
+		function countOf(value) {
+		  if (value === null || value === undefined || value === "") return null;
+		  const n = Number(value);
+		  return Number.isFinite(n) ? n : null;
+		}
+
+		/** 申请状态里"等待批准"的那一个 wire 名（后端 `RequestState.PENDING`，逐字照抄）。 */
+		const PENDING_STATE = "PENDING";
+
+		/**
+		 * 数一下**等待批准**的申请有几条（`state=PENDING`）。
+		 *
+		 * ⚠️ 这是一次**计数**，不是判定：`PENDING` 是后端 `RequestState` 的 wire 名，
+		 *    面板不翻译、不重算，也**不**把 `APPROVED`（票已批、还没执行）算成"待批"。
+		 * ⚠️ 数不出来就返回 `null`（某一行没给 `state`，或后端改了枚举名）—— 调用方据此显示
+		 *    "取不到"，**绝不**把它当成 0：0 是"没有待批申请"，与"数不出来"处置完全相反。
+		 */
+		function pendingCount(raw) {
+		  const rows = parseRequestList(raw);
+		  const states = rows.map(function (r) { return textOf((r ?? {}).state); });
+		  if (states.some(function (s) { return s === ""; })) return null;
+		  let n = 0;
+		  states.forEach(function (s) { if (s === PENDING_STATE) n += 1; });
+		  return n;
+		}
+
+		/**
+		 * 设备列表屏（面板的入口）—— 设计稿 01 的落地。
+		 *
+		 * 这一屏只回答三个问题（设计稿的原话："首屏先回答三个问题：有多少 / 有没有问题 / 什么时候看的"）：
+		 *   ① 纳管了几台（其中几台对端身份已确认）—— 数的是后端那一份设备表；
+		 *   ② 最近一份报告怎么说（未通过几条）—— 印的是后端 `counts` 里的**原值**，面板不汇总、不评级；
+		 *   ③ 待批申请几条 —— 数的是两份申请列表里 `state=PENDING` 的行。
+		 *
+		 * ⚠️ 纪律③（不替后端判定）在这一屏的具体落法：
+		 *    · 「结论」卡印的是后端 `counts.fail`，**不是**"健康度"；它变红只是因为那个数 > 0；
+		 *    · 行里的「最近巡检」列**只对报告里那台设备**有值 —— 契约里没有"按设备取报告"的路由，
+		 *      也没有"一次取全部设备结论"的路由，所以宁可显示「—」并写清原因，
+		 *      也不拿别人的报告冒充它的（与设备视图里那句据实提示同源）；
+		 *    · 设备行的顺序**就是后端给的顺序**（本屏不排序、不筛选、不去重）。
+		 *    · 内部标识符（能力清单、`count=`、原始枚举值、指纹、路由）全部收进「技术细节」折叠，
+		 *      主表里只剩人看得懂的东西 —— 但**一个字段都没删**，只是收进一次点击之后。
+		 *
+		 * ⚠️ 布局（t39 的 idiom，**不许**改成整页滚动）：根撑满宿主给的固定高度，
+		 *    滚动体是里面那个 `flex: 1 1 0%; min-height: 0; overflow-y: auto`。
+		 */
 		function DeviceListScreen(props) {
 		  const React = require("react");
 		  const jsxs = require("react/jsx-runtime").jsxs;
@@ -2647,10 +3052,16 @@ window.__ModuleLoader__.load({
 		  const canManage = caps.capabilities.indexOf(CAP.DEVICE_MANAGE) >= 0;
 
 		  const [list, setList] = React.useState({ phase: "loading" });
+		  const [report, setReport] = React.useState({ phase: "loading" });
+		  const [pending, setPending] = React.useState({ phase: "loading" });
+		  const [nonce, setNonce] = React.useState(0);
 		  const [wizard, setWizard] = React.useState(false);
 		  const [deleting, setDeleting] = React.useState(null);
 		  const [deleteNote, setDeleteNote] = React.useState(null);
+		  const [techOpen, setTechOpen] = React.useState(false);
+		  const [techHover, setTechHover] = React.useState(false);
 
+		  /** 设备表（写操作之后要能单独重取）。 */
 		  const reload = React.useCallback(function () {
 		    setList({ phase: "loading" });
 		    callJson(ROUTES.DEVICES).then(function (r) {
@@ -2662,7 +3073,41 @@ window.__ModuleLoader__.load({
 		      setList({ phase: "ok", rows: parseRequestList(up.devices), count: up.count });
 		    });
 		  }, []);
-		  React.useEffect(function () { reload(); }, [reload]);
+
+		  /**
+		   * 首屏那几张卡要的另外三份**只读**数据（都不打设备、不写任何东西）：
+		   *   · 最近一份报告：`GET /oecm/inspection-report` **不带 device** ⇒ 后端给"最近收到的那份"；
+		   *   · 两份申请的待批计数：巡检申请 + 设备变更（各自数 `state=PENDING` 的行）。
+		   * ⚠️ 三份都是**只读 GET**；失败就如实说失败，绝不用 0 / 空串糊过去。
+		   */
+		  const reloadSummary = React.useCallback(function () {
+		    setReport({ phase: "loading" });
+		    callJson(ROUTES.REPORT).then(function (r) {
+		      if (r.body.error !== undefined) {
+		        setReport({ phase: "error", text: String(r.body.error.message), code: String(r.body.error.code) });
+		        return;
+		      }
+		      setReport({ phase: "ok", report: r.body.report ?? {} });
+		    });
+		    setPending({ phase: "loading" });
+		    Promise.all([callJson(ROUTES.REQUESTS), callJson(ROUTES.DEVICE_REQUESTS)]).then(function (rs) {
+		      const bad = rs[0].body.error ?? rs[1].body.error ?? null;
+		      if (bad !== null) {
+		        setPending({ phase: "error", text: String(bad.message) + "（" + String(bad.code) + "）" });
+		        return;
+		      }
+		      setPending({
+		        phase: "ok",
+		        inspection: pendingCount((rs[0].body.response ?? {}).requests),
+		        deviceChange: pendingCount((rs[1].body.response ?? {}).requests),
+		      });
+		    });
+		  }, []);
+
+		  // ⚠️ 两个 effect 都挂在 `nonce` 上：卡片头的「刷新」只 `setNonce(n => n+1)`，
+		  //    重取的永远是**同样这三份只读数据**（不触发巡检、不打设备）。
+		  React.useEffect(function () { reload(); }, [reload, nonce]);
+		  React.useEffect(function () { reloadSummary(); }, [reloadSummary, nonce]);
 
 		  const doDelete = function (id) {
 		    setDeleteNote({ tone: "muted", text: "正在删除 " + id + " …" });
@@ -2673,54 +3118,308 @@ window.__ModuleLoader__.load({
 		    });
 		  };
 
-		  let body;
+		  // ── 取到的数据（下面每个数字都是后端字段或它的一次计数）──────────────────
+		  const rows = list.phase === "ok" ? list.rows : [];
+		  const trustIs = function (value) {
+		    return function (d) { return textOf((d ?? {}).trust) === value; };
+		  };
+		  const confirmed = rows.filter(trustIs("CONFIRMED")).length;
+		  const waiting = rows.filter(trustIs("PENDING_TRUST")).length;
+		  const otherTrust = rows.length - confirmed - waiting;
+
+		  const rep = report.phase === "ok" ? (report.report ?? {}) : null;
+		  const repCounts = rep === null ? null : (rep.counts ?? null);
+		  const repFail = repCounts === null ? null : countOf(repCounts.fail);
+		  const repNotRun = repCounts === null ? null : countOf(repCounts.notRun);
+		  const repResults = repCounts === null ? null : countOf(repCounts.results);
+		  const repChecks = repCounts === null ? null : countOf(repCounts.checksWithResults);
+		  const repDevice = rep === null ? "" : textOf(rep.device);
+		  const repRel = rep === null ? "" : (relativeHint(rep.receivedAt) || formatLocal(rep.receivedAt));
+		  const reportText = report.phase === "error" ? report.text : "";
+		  // 行里的「最近巡检」列：**只有**报告里那台设备能拿到值（见上面的纪律③）
+		  const lastInspection = (rep !== null && repDevice !== "" && repFail !== null)
+		    ? { device: repDevice, fails: repFail, notRun: repNotRun ?? 0, rel: repRel }
+		    : null;
+		  const lastTitle = repDevice === ""
+		    ? "本屏还没有取到任何巡检报告"
+		    : "本屏只取『最近一份报告』（设备 " + repDevice + "）：这一台要进它的专属视图看结论";
+
+		  const pendingTotal = pending.phase === "ok" && pending.inspection !== null && pending.deviceChange !== null
+		    ? pending.inspection + pending.deviceChange
+		    : null;
+
+		  // ── 折叠里的原始值（内部标识符只在这里出现）────────────────────────────
+		  const capsText = caps.phase === "ok"
+		    ? caps.capabilities.join(" · ")
+		    : caps.phase === "loading" ? "正在读取本令牌的能力…" : "取不到本令牌的能力（" + String(caps.text) + "）";
+		  const rawStates = rows.length === 0
+		    ? "（还没有设备）"
+		    : rows.map(function (d) {
+		      return textOf((d ?? {}).id) + "：trust=" + textOf((d ?? {}).trust) + " / credential=" + textOf((d ?? {}).credential);
+		    }).join("；");
+		  const fingerprints = rows
+		    .map(function (d) { return textOf((d ?? {}).id) + "：" + textOf((d ?? {}).fingerprint); })
+		    .filter(function (s) { return s.slice(s.indexOf("：") + 1) !== ""; })
+		    .join("；");
+		  const extras = rows
+		    .map(function (d) {
+		      const e = deviceExtraFields(d);
+		      return e === "" ? "" : textOf((d ?? {}).id) + "：" + e;
+		    })
+		    .filter(function (s) { return s !== ""; })
+		    .join("；");
+		  const reportSource = "GET oecm/inspection-report（不带 device ⇒ 后端给『最近收到的那份』）" +
+		    "；契约里没有按设备取报告的路由 ⇒ 行里的「最近巡检」只对报告里那台设备有值" +
+		    (reportText === "" ? "" : "；本次取数：" + report.code + " " + reportText);
+
+		  // ── 四张概览卡 ──────────────────────────────────────────────────────────
+		  const devicesDetail = list.phase === "loading"
+		    ? "正在取设备列表…"
+		    : list.phase === "error"
+		      ? "取不到设备表（详情见设备清单卡）"
+		      : [
+		        String(confirmed) + " 台已确认信任",
+		        String(waiting) + " 台待确认",
+		        otherTrust > 0 ? String(otherTrust) + " 台未登记的状态" : "",
+		      ].filter(function (s) { return s !== ""; }).join(" · ");
+
+		  const lastDetail = report.phase === "ok"
+		    ? [
+		      repDevice === "" ? "" : "设备 " + repDevice,
+		      repResults === null ? "" : "共 " + String(repResults) + " 条结果",
+		    ].filter(function (s) { return s !== ""; }).join(" · ") || "报告里没有计数"
+		    : report.phase === "loading" ? "正在取最近一份报告…" : reportText;
+
+		  const verdictDetail = repCounts === null
+		    ? (report.phase === "loading" ? "正在取最近一份报告…" : (reportText === "" ? "后端没给计数（报告里没有 counts）" : reportText))
+		    : [
+		      repChecks === null ? "" : String(repChecks) + " 个检查项有结果",
+		      repResults === null ? "" : String(repResults) + " 条结果",
+		      repNotRun === null ? "" : String(repNotRun) + " 项未跑",
+		    ].filter(function (s) { return s !== ""; }).join(" · ");
+
+		  const pendingDetail = pending.phase === "loading"
+		    ? "正在取待批申请…"
+		    : pending.phase === "error"
+		      ? pending.text
+		      : pendingTotal === null
+		        ? "取不到待批计数（后端没给 state）"
+		        : pendingTotal === 0
+		          ? "没有等待批准的申请"
+		          : "巡检申请 " + String(pending.inspection) + " 条 · 设备变更 " + String(pending.deviceChange) + " 条";
+
+		  const stats = jsxs("section", {
+		    key: "stats",
+		    "data-oecm-spike": "overview-stats",
+		    // ⚠️ `auto-fit` 而不是写死的 4 列：设计稿里窄屏要塌成 2 列，而内联样式写不了 media query
+		    //    —— 这条规则在 1160px 的面板宽度下正好是 4 列，窄下去自动变 2 列。
+		    style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: T.s4, marginBottom: T.s5 },
+		    children: [
+		      // 首屏第一张卡的数字用 brand 色（设计稿的 `.stat.lead .v`）：30px/640 属于"大字"，
+		      // 实测 `--o-brand` 在白底 4.23:1 ≥ 大字底线 3:1；⚠️ 这个色**不能**用到小字上。
+		      jsx(StatCard, { key: "d", slot: "stat-devices", label: "纳管设备", value: list.phase === "ok" ? String(rows.length) : "…", unit: "台", ink: T.brand, detail: devicesDetail }),
+		      jsx(StatCard, {
+		        key: "l", slot: "stat-last-inspection", label: "最近一次巡检", small: true,
+		        value: report.phase === "ok" ? (repRel === "" ? "—" : repRel) : report.phase === "loading" ? "…" : "—",
+		        title: report.phase === "ok" ? formatLocalRaw(rep.receivedAt) : undefined,
+		        detail: lastDetail,
+		      }),
+		      jsx(StatCard, {
+		        key: "v", slot: "stat-verdict", label: "结论", small: true,
+		        // ⚠️ 只有"未通过数 > 0"才用危险色；`fail=0` 不是"通过"的结论，只是这个计数为 0
+		        ink: repFail !== null && repFail > 0 ? T.dangerInk : T.ink,
+		        value: repFail === null ? "—" : String(repFail) + " 处未通过",
+		        detail: verdictDetail,
+		      }),
+		      jsx(StatCard, {
+		        key: "p", slot: "stat-pending", label: "待批申请",
+		        value: pendingTotal === null ? "—" : String(pendingTotal), unit: "条",
+		        detail: pendingDetail,
+		      }),
+		    ],
+		  });
+
+		  // ── 设备清单卡 ──────────────────────────────────────────────────────────
+		  const head = jsx("thead", {
+		    key: "h",
+		    children: jsxs("tr", {
+		      children: [
+		        jsx("th", { key: "n", style: TH, children: "设备" }),
+		        jsx("th", { key: "a", style: TH, children: "地址" }),
+		        jsx("th", { key: "t", style: TH, children: "对端身份" }),
+		        jsx("th", { key: "c", style: TH, children: "凭据" }),
+		        jsx("th", { key: "i", style: TH, children: "最近巡检" }),
+		        jsx("th", { key: "x", "aria-label": "打开设备视图", style: Object.assign({}, TH, { width: "44px" }) }),
+		      ],
+		    }),
+		  });
+
+		  let listBody;
 		  if (list.phase === "loading") {
-		    body = jsx("div", { "data-oecm-spike": "devices-loading", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "正在取设备列表…" });
+		    listBody = jsx("div", { "data-oecm-spike": "devices-loading", style: { padding: "20px 24px", color: T.ink3, fontSize: "12.5px" }, children: "正在取设备列表…" });
 		  } else if (list.phase === "error") {
-		    body = jsx("div", { "data-oecm-spike": "devices-error", style: { color: "var(--dsw-alias-state-error-primary)" }, children: "取设备列表失败：" + list.text });
-		  } else if (list.rows.length === 0) {
-		    body = jsx("div", { "data-oecm-spike": "devices-empty", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "设备表是空的。" });
+		    listBody = jsx("div", { "data-oecm-spike": "devices-error", style: { padding: "20px 24px", color: T.dangerInk, fontSize: "12.5px" }, children: "取设备列表失败：" + list.text });
+		  } else if (rows.length === 0) {
+		    // ⚠️ 空态**不是错误**：新装机时它就是首屏，所以用中性插画 + 说明，**绝不用红**。
+		    listBody = jsxs("div", {
+		      "data-oecm-spike": "devices-empty",
+		      style: { display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", padding: "46px 24px 50px", gap: T.s3 },
+		      children: [
+		        jsxs("svg", {
+		          key: "i", width: 76, height: 52, viewBox: "0 0 76 52", fill: "none", "aria-hidden": "true",
+		          style: { opacity: 0.9 },
+		          children: [
+		            jsx("rect", { key: "1", x: "6.5", y: "12.5", width: "63", height: "30", rx: "4", style: { stroke: T.line2 }, strokeWidth: "1.6" }),
+		            jsx("rect", { key: "2", x: "14", y: "20", width: "14", height: "2.6", rx: "1.3", style: { fill: T.line2 } }),
+		            jsx("rect", { key: "3", x: "14", y: "27", width: "30", height: "2.6", rx: "1.3", style: { fill: T.line2 } }),
+		            jsx("rect", { key: "4", x: "14", y: "34", width: "22", height: "2.6", rx: "1.3", style: { fill: T.line2 } }),
+		            jsx("circle", { key: "5", cx: "60", cy: "26", r: "6", style: { stroke: T.brand }, strokeWidth: "1.8" }),
+		            jsx("path", { key: "6", d: "M60 22.6v6.8M56.6 26h6.8", style: { stroke: T.brand }, strokeWidth: "1.8", strokeLinecap: "round" }),
+		          ],
+		        }),
+		        jsx("div", { key: "t", style: { fontSize: "14.5px", fontWeight: 600 }, children: "还没有纳管任何设备" }),
+		        jsx("p", { key: "p", style: { margin: 0, fontSize: "12.5px", color: T.ink3, maxWidth: "430px", lineHeight: 1.7 }, children:
+		          "添加一台设备需要四步：填连接信息 → 取指纹（只握手、不发凭据）→ 与设备控制台核对后确认 → 用真实凭据测试连接，测试通过才写入。任何一步失败都不会回滚前面的步骤。" }),
+		        canManage
+		          ? jsx(Button, { key: "b", "data-oecm-spike": "add-first-device", variant: "primary", size: "md", onClick: function () { setWizard(true); }, children: "添加第一台设备" })
+		          : null,
+		      ],
+		    });
 		  } else {
-		    body = jsxs("div", { "data-oecm-spike": "devices-list", children: list.rows.map(function (d, i) {
-		      return jsx(DeviceRow, { key: textOf(d.id) + "#" + String(i), device: d, onOpen: props.onOpen });
-		    }) });
+		    listBody = jsxs("table", {
+		      "data-oecm-spike": "devices-list",
+		      style: { width: "100%", borderCollapse: "separate", borderSpacing: 0 },
+		      children: [
+		        head,
+		        jsx("tbody", {
+		          children: rows.map(function (d, i) {
+		            return jsx(DeviceRow, {
+		              key: textOf((d ?? {}).id) + "#" + String(i),
+		              device: d,
+		              onOpen: props.onOpen,
+		              lastInspection: lastInspection,
+		              lastInspectionTitle: lastTitle,
+		              lastRow: i === rows.length - 1,
+		            });
+		          }),
+		        }),
+		      ],
+		    });
 		  }
+
+		  const techBody = jsxs("div", {
+		    key: "b",
+		    "data-oecm-spike": "tech-body",
+		    style: { padding: "0 24px 16px", display: "grid", gap: "7px" },
+		    children: [
+		      jsx(TechRow, { key: "s", slot: "tech-source", label: "设备表来源", value: "GET oecm/devices（本插件的同源路由；宿主半边带 Bearer 打后端 /api/devices，只读）" }),
+		      jsx(TechRow, { key: "c", slot: "devices-count", label: "计数", value: list.phase !== "ok" ? "（还没取到）" : (list.count === undefined || list.count === null ? "（后端没给 count）" : "count=" + textOf(list.count)) }),
+		      jsx(TechRow, { key: "k", slot: "capabilities", label: "本令牌能力", value: capsText }),
+		      jsx(TechRow, { key: "o", slot: "tech-token-source", label: "令牌来源", value: caps.phase === "ok" ? String(caps.source) + " · " + String(caps.userId) : "（还没取到）" }),
+		      jsx(TechRow, { key: "r", slot: "tech-raw", label: "原始状态值", value: rawStates }),
+		      fingerprints === "" ? null : jsx(TechRow, { key: "f", slot: "tech-fingerprint", label: "指纹", value: fingerprints }),
+		      extras === "" ? null : jsx(TechRow, { key: "e", slot: "tech-extra", label: "其他字段（原样）", value: extras }),
+		      jsx(TechRow, { key: "p", slot: "tech-report", label: "报告来源", value: reportSource }),
+		    ],
+		  });
+
+		  const techFold = jsxs("details", {
+		    key: "tech",
+		    "data-oecm-spike": "tech-details",
+		    open: techOpen,
+		    onToggle: function (e) { setTechOpen(e.target.open); },
+		    style: { borderTop: "1px solid " + T.line },
+		    children: [
+		      jsxs("summary", {
+		        key: "s",
+		        style: {
+		          cursor: "pointer", userSelect: "none",
+		          // `display:flex` + `list-style:none` 一起用才把浏览器默认那个三角去掉
+		          // （`::-webkit-details-marker` 是伪元素，内联样式够不着）
+		          display: "flex", alignItems: "center", gap: "7px", listStyle: "none",
+		          padding: "11px 24px", fontSize: "12px",
+		          color: techHover ? T.ink2 : T.ink3,
+		          background: techHover ? T.surface2 : "transparent",
+		        },
+		        onMouseEnter: function () { setTechHover(true); },
+		        onMouseLeave: function () { setTechHover(false); },
+		        children: [
+		          jsx("span", { key: "c", "aria-hidden": "true", style: { display: "inline-block", fontSize: "10px", transform: techOpen ? "rotate(90deg)" : "none", transition: "transform .15s" }, children: "▶" }),
+		          jsx("span", { key: "t", children: "技术细节（后端原始字段）" }),
+		        ],
+		      }),
+		      techBody,
+		    ],
+		  });
 
 		  return jsx("div", {
 		    "data-oecm-spike": "panel-root",
-		    style: { height: "100%", minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)", fontFamily: "var(--dsw-font-family, system-ui, sans-serif)", fontSize: "14px", lineHeight: 1.5, boxSizing: "border-box" },
-		    children: jsxs("div", { style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "16px 20px 20px" }, children: [
-		      jsxs("header", { key: "h", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: "8px" }, children: [
-		        jsx("h1", { key: "t", "data-oecm-spike": "title", style: { margin: 0, fontSize: "16px", fontWeight: 500 }, children: "OECM 设备" }),
-		        // 「＋ 添加设备」只在有 device.manage 时出现（按钮不骗人）
+		    // ⚠️ 令牌层挂在这个 class 上（见文件上方的 `.oecm-panel`）：**每个屏的根都要带它**，
+		    //    否则那一屏里的 `var(--o-*)` 全是空值（会静默退化成"没有颜色"）。
+		    className: "oecm-panel",
+		    style: { height: "100%", minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", background: T.bg, color: T.ink, fontFamily: "var(--dsw-font-family, system-ui, sans-serif)", fontSize: "14px", lineHeight: 1.5, boxSizing: "border-box" },
+		    children: jsxs("div", { style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "24px 24px 32px" }, children: [
+		      // ── 页头：标题 + 一句"这是什么"，主按钮在右（设计稿 01 的 .lede）──
+		      jsxs("div", { key: "lede", style: { display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: T.s5, marginBottom: T.s5 }, children: [
+		        jsxs("div", { key: "l", style: { minWidth: 0 }, children: [
+		          jsx("div", { key: "t", "data-oecm-spike": "title", style: { fontSize: "22px", fontWeight: 660, letterSpacing: "-.015em", lineHeight: 1.25 }, children: "设备" }),
+		          jsx("div", { key: "s", style: { color: T.ink3, fontSize: "12.5px", marginTop: "5px" }, children:
+		            "纳管的光交叉设备 · 共 " + (list.phase === "ok" ? String(rows.length) : "…") + " 台" }),
+		        ] }),
+		        // 「添加设备」只在有 device.manage 时出现（按钮不骗人）
 		        canManage
-		          ? jsx(Button, { key: "a", "data-oecm-spike": "add-device", variant: "outline", size: "md", onClick: function () { setWizard(true); }, children: "＋ 添加设备" })
+		          ? jsx(Button, {
+		            key: "a",
+		            "data-oecm-spike": "add-device",
+		            variant: "primary",
+		            size: "md",
+		            icon: jsx("svg", { width: 14, height: 14, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true", children:
+		              jsx("path", { d: "M8 3.2v9.6M3.2 8h9.6", style: { stroke: "currentColor" }, strokeWidth: "1.7", strokeLinecap: "round" }) }),
+		            onClick: function () { setWizard(true); },
+		            children: "添加设备",
+		          })
 		          : null,
 		      ] }),
-		      // 能力行（如实显示；取不到就说取不到）
-		      jsx("div", { key: "c", "data-oecm-spike": "capabilities", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
-		        caps.phase === "ok"
-		          ? "本令牌能力（后端判定）：" + caps.capabilities.join(" · ") + "（来源 " + String(caps.source) + " · " + String(caps.userId) + "）"
-		          : caps.phase === "loading" ? "正在读取本令牌的能力…" : "取不到本令牌的能力（" + String(caps.text) + "）" }),
+		      // 向导（t75 的四步）就地展开：它是"当前这件事"，所以放在最上面
 		      wizard && canManage
 		        ? jsx(AddDeviceWizard, { key: "w", onDone: function () { setWizard(false); reload(); } })
 		        : null,
-		      jsx("div", { key: "l", "data-oecm-spike": "devices-count", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "4px" }, children:
-		        list.phase === "ok" ? "后端给的计数：count=" + textOf(list.count) : "" }),
-		      body,
-		      deleting !== null
-		        ? jsx(DeleteDeviceConfirm, {
-		          key: "d",
-		          deviceId: deleting,
-		          note: deleteNote,
-		          onCancel: function () { setDeleting(null); setDeleteNote(null); },
-		          onConfirm: function () { doDelete(deleting); },
-		        })
-		        : null,
-		      // 删除入口：只有 device.manage 才显示（点行是"进专属视图"，删除必须在专属视图里显式发起）
-		      props.selectedForDelete
-		        ? jsx("div", { key: "e", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: "（在设备专属视图里点「删除这台设备」以发起删除）" })
-		        : null,
+		      stats,
+		      jsxs("section", {
+		        key: "card",
+		        style: CARD,
+		        children: [
+		          jsxs("div", { key: "h", style: { display: "flex", alignItems: "center", gap: T.s3, padding: "14px 24px", borderBottom: "1px solid " + T.line }, children: [
+		            jsx("h2", { key: "t", style: { margin: 0, fontSize: "14px", fontWeight: 620, letterSpacing: "-.005em" }, children: "设备清单" }),
+		            // ⚠️ 不写「按状态排序」：本屏**不排序**，行序就是后端给的序
+		            jsx("span", { key: "hint", style: { fontSize: "12px", color: T.ink3 }, children: "点任意一行进入设备视图" }),
+		            jsx("div", { key: "sp", style: { flex: 1 } }),
+		            jsx(Button, {
+		              key: "r",
+		              "data-oecm-spike": "refresh-all",
+		              variant: "ghost",
+		              size: "sm",
+		              title: "重新读一遍：设备表 / 最近一份报告 / 待批申请（都是只读 GET，不打设备）",
+		              onClick: function () { setNonce(function (n) { return n + 1; }); },
+		              children: "刷新",
+		            }),
+		          ] }),
+		          listBody,
+		          techFold,
+		          deleting !== null
+		            ? jsx("div", { key: "d", style: { padding: "0 24px 16px" }, children: jsx(DeleteDeviceConfirm, {
+		              deviceId: deleting,
+		              note: deleteNote,
+		              onCancel: function () { setDeleting(null); setDeleteNote(null); },
+		              onConfirm: function () { doDelete(deleting); },
+		            }) })
+		            : null,
+		          // 删除入口：只有 device.manage 才显示（点行是"进专属视图"，删除必须在专属视图里显式发起）
+		          props.selectedForDelete
+		            ? jsx("div", { key: "e", style: { padding: "0 24px 16px", fontSize: "12px", color: T.ink3 }, children: "（在设备专属视图里点「删除这台设备」以发起删除）" })
+		            : null,
+		        ],
+		      }),
 		    ] }),
 		  });
 		}
@@ -2759,16 +3458,32 @@ window.__ModuleLoader__.load({
 		    };
 		  }, []);
 
-		  if (screen.kind === "device") {
-		    return require("react/jsx-runtime").jsx(DeviceReportScreen, {
+		  // 当前这一屏（两屏各自渲染自己的根，都带 `class="oecm-panel"`）
+		  const screenEl = screen.kind === "device"
+		    ? require("react/jsx-runtime").jsx(DeviceReportScreen, {
+		      key: "screen",
 		      caps: caps,
 		      deviceId: screen.id,
 		      onBack: function () { setScreen({ kind: "devices" }); },
+		    })
+		    : require("react/jsx-runtime").jsx(DeviceListScreen, {
+		      key: "screen",
+		      caps: caps,
+		      onOpen: function (id) { setScreen({ kind: "device", id: id }); },
 		    });
-		  }
-		  return require("react/jsx-runtime").jsx(DeviceListScreen, {
-		    caps: caps,
-		    onOpen: function (id) { setScreen({ kind: "device", id: id }); },
+
+		  /**
+		   * ⚠️ **令牌层只注入一次**（整个面板一个 `<style>`，不随切屏重建）：
+		   *    内容是**模块常量** `OECM_TOKEN_CSS`（没有任何用户数据）⇒ 用 `children` 直接放文本，
+		   *    不碰 `dangerouslySetInnerHTML`。
+		   * ⚠️ 它**不是** panel-root 的后代（是兄弟节点）：`<style>` 放哪儿都生效，
+		   *    而 panel-root 那棵树的可见文本会被 t71 那张网逐字扫 —— CSS 源码没必要进那张网。
+		   */
+		  return require("react/jsx-runtime").jsxs(require("react").Fragment, {
+		    children: [
+		      require("react/jsx-runtime").jsx("style", { key: "tokens", children: OECM_TOKEN_CSS }),
+		      screenEl,
+		    ],
 		  });
 		}
 
