@@ -557,9 +557,9 @@ window.__ModuleLoader__.load({
 		    "data-oecm-spike": props.slot,
 		    style: { display: "inline-flex", alignItems: "baseline", gap: "6px" },
 		    children: [
-		      jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: props.label }),
-		      jsx("span", { key: "v", title: formatLocalRaw(props.iso), style: { color: "var(--dsw-alias-label-secondary)" }, children: formatLocal(props.iso) }),
-		      props.hint ? jsx("span", { key: "h", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "（" + props.hint + "）" }) : null,
+		      jsx("span", { key: "l", style: { color: T.ink3 }, children: props.label }),
+		      jsx("span", { key: "v", title: formatLocalRaw(props.iso), style: { color: T.ink2 }, children: formatLocal(props.iso) }),
+		      props.hint ? jsx("span", { key: "h", style: { color: T.ink3 }, children: "（" + props.hint + "）" }) : null,
 		    ],
 		  });
 		}
@@ -641,7 +641,7 @@ window.__ModuleLoader__.load({
 		      gridTemplateColumns: "minmax(170px, 240px) 1fr",
 		      gap: "12px",
 		      padding: "8px 0",
-		      borderTop: "1px solid var(--dsw-alias-border-l2)",
+		      borderTop: "1px solid " + T.line,
 		      alignItems: "start",
 		    },
 		    children: [
@@ -650,16 +650,16 @@ window.__ModuleLoader__.load({
 		        style: { display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap" },
 		        children: [
 		          jsx(Tag, { key: "t", tone: style.tone, children: r.status }),
-		          jsx("span", { key: "d", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: style.suffix }),
+		          jsx("span", { key: "d", style: { fontSize: "12px", color: T.ink3 }, children: style.suffix }),
 		        ],
 		      }),
 		      jsxs("span", { key: "b", style: { minWidth: 0 }, children: [
 		        jsx("code", { key: "sub", "data-oecm-spike": "subject", style: { fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: r.subject }),
 		        r.detail !== null && r.detail !== undefined
-		          ? jsx("div", { key: "d", "data-oecm-spike": "detail", style: { color: "var(--dsw-alias-label-secondary)", marginTop: "2px" }, children: withEmphasis(r.detail) })
+		          ? jsx("div", { key: "d", "data-oecm-spike": "detail", style: { color: T.ink2, marginTop: "2px" }, children: withEmphasis(r.detail) })
 		          : null,
 		        (r.expected !== null && r.expected !== undefined) || (r.actual !== null && r.actual !== undefined)
-		          ? jsx("div", { key: "e", style: { color: "var(--dsw-alias-label-tertiary)", fontSize: "12px", marginTop: "2px" }, children: ["expected=", withEmphasis(r.expected), "  actual=", withEmphasis(r.actual)] })
+		          ? jsx("div", { key: "e", style: { color: T.ink3, fontSize: "12px", marginTop: "2px" }, children: ["expected=", withEmphasis(r.expected), "  actual=", withEmphasis(r.actual)] })
 		          : null,
 		      ] }),
 		    ],
@@ -880,7 +880,7 @@ window.__ModuleLoader__.load({
 		    style:
 		      marker.kind === "info"
 		        // 主题的**语义 token**（与原语 Tag 的 info tone 同一个），不是自造 hex
-		        ? { display: "inline-flex", alignItems: "center", color: "var(--dsw-alias-state-business-primary)" }
+		        ? { display: "inline-flex", alignItems: "center", color: T.infoInk }
 		        : { display: "inline-flex", alignItems: "center" },
 		    children: markerChild,
 		  });
@@ -889,7 +889,7 @@ window.__ModuleLoader__.load({
 		  const headerContent = jsxs("span", {
 		    key: "hdr",
 		    "data-oecm-spike": "check-counts",
-		    style: { display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "12px", color: "var(--dsw-alias-label-secondary)" },
+		    style: { display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "12px", color: T.ink2 },
 		    children: [
 		      jsx("span", { key: "n", children: "结论 " + String(entry.results.length) + " 条 · " + order.map((k) => k + "=" + String(counts[k])).join(" · ") }),
 		      failCount > 0
@@ -897,7 +897,7 @@ window.__ModuleLoader__.load({
 		        : null,
 		      props.open
 		        ? null
-		        : jsx("span", { key: "c", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "（展开看 " + String(entry.results.length) + " 条）" }),
+		        : jsx("span", { key: "c", style: { color: T.ink3 }, children: "（展开看 " + String(entry.results.length) + " 条）" }),
 		    ],
 		  });
 
@@ -921,7 +921,7 @@ window.__ModuleLoader__.load({
 		      className: "oecm-check-row",
 		      children: jsx("div", {
 		        "data-oecm-spike": "check-body",
-		        style: { paddingLeft: "4px", borderTop: "1px solid var(--dsw-alias-border-l2)" },
+		        style: { paddingLeft: "4px", borderTop: "1px solid " + T.line },
 		        children: entry.results.map((r, i) => jsx(ResultRow, { key: String(i), result: r })),
 		      }),
 		    }),
@@ -945,9 +945,9 @@ window.__ModuleLoader__.load({
 		  return jsxs("section", {
 		    "data-oecm-spike": "not-run-section",
 		    style: {
-		      border: "1px dashed var(--dsw-alias-border-l3)",
+		      border: "1px dashed " + T.line2,
 		      borderRadius: "var(--dsw-radius-md, 8px)",
-		      background: "var(--dsw-alias-bg-layer-1)",
+		      background: T.surface,
 		      padding: "12px 16px",
 		      marginBottom: "20px",
 		    },
@@ -957,7 +957,7 @@ window.__ModuleLoader__.load({
 		        "未跑 " + n + " 项：这些项",
 		        jsx("strong", { key: "s", children: "没有结论" }),
 		      ] }),
-		      jsx("div", { key: "w", "data-oecm-spike": "not-run-warning", style: { color: "var(--dsw-alias-state-warn-label)", marginBottom: "8px" }, children:
+		      jsx("div", { key: "w", "data-oecm-spike": "not-run-warning", style: { color: T.warnInk, marginBottom: "8px" }, children:
 		        "未跑 " + n + " 项没有结论，这不等于设备健康。请按下面四类口径逐类处理。" }),
 		      jsx("ul", { key: "l", style: { margin: 0, paddingLeft: "18px" }, children: notRun.map((item, i) => {
 		        const doc = notRunDoctrine(item.reason);
@@ -966,10 +966,10 @@ window.__ModuleLoader__.load({
 		            jsx("strong", { key: "i", children: "检查项 " + item.checkId }),
 		            jsx("span", { key: "r", "data-oecm-spike": "not-run-reason", style: { marginLeft: "6px" }, children: item.reason }),
 		          ] }),
-		          jsx("div", { key: "c", "data-oecm-spike": "not-run-meaning", style: { color: "var(--dsw-alias-label-secondary)" }, children: withEmphasis(doc.meaning) }),
-		          jsx("div", { key: "d", "data-oecm-spike": "not-run-owner", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: "该谁处理：" + doc.owner }),
+		          jsx("div", { key: "c", "data-oecm-spike": "not-run-meaning", style: { color: T.ink2 }, children: withEmphasis(doc.meaning) }),
+		          jsx("div", { key: "d", "data-oecm-spike": "not-run-owner", style: { fontSize: "12px", color: T.ink3 }, children: "该谁处理：" + doc.owner }),
 		          item.detail !== null && item.detail !== undefined
-		            ? jsx("div", { key: "e", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: withEmphasis(item.detail) })
+		            ? jsx("div", { key: "e", style: { fontSize: "12px", color: T.ink3 }, children: withEmphasis(item.detail) })
 		            : null,
 		        ] });
 		      }) }),
@@ -986,12 +986,12 @@ window.__ModuleLoader__.load({
 		    "data-oecm-spike": "legend",
 		    style: { display: "flex", flexDirection: "column", gap: "6px", marginBottom: "20px" },
 		    children: [
-		      jsx("div", { key: "t", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: "状态名一律照抄后端给的词汇表；颜色用 DSH 原语 Tag 的既有语义色。" }),
+		      jsx("div", { key: "t", style: { fontSize: "12px", color: T.ink3 }, children: "状态名一律照抄后端给的词汇表；颜色用 DSH 原语 Tag 的既有语义色。" }),
 		      jsx("div", { key: "r", style: { display: "flex", flexWrap: "wrap", gap: "12px" }, children: Object.keys(STATUS_STYLE).map((k) => {
 		        const st = statusStyle(k);
 		        return jsxs("span", { key: k, style: { display: "inline-flex", alignItems: "center", gap: "6px" }, children: [
 		          jsx(Tag, { key: "g", tone: st.tone, children: k }),
-		          jsx("span", { key: "s", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children: st.suffix }),
+		          jsx("span", { key: "s", style: { fontSize: "12px", color: T.ink3 }, children: st.suffix }),
 		        ] });
 		      }) }),
 		    ],
@@ -999,32 +999,46 @@ window.__ModuleLoader__.load({
 		}
 
 		/** 错误态：把宿主半边给的**结构化错误码**如实呈现（含"不是网络问题"的区分）。 */
+		/**
+		 * ★★ 哪些 code **其实不是错误**（用户看到的第一眼不该是红的）。
+		 *
+		 * ⚠️ `NO_REPORT`：OECM 起过一次、但还没跑过巡检 —— 这是**全新安装的正常状态**。
+		 *    改版前它被画成红框 + 错误码，还教人去敲 CLI（`check run` / `serve --check`）。
+		 *    两个后果：① 运维被训练成"忽略红色"，真出故障时颜色已经用掉了；
+		 *              ② 界面把自己的活推给用户 —— 这台设备的「重新巡检」就在右上角。
+		 *    ⚠️ 后端/host 半边的契约**一个字没动**（`NO_REPORT` 这个 code 照旧，
+		 *       上游那句 `check run` 的 detail 照旧原样显示在下面）—— 改的只是**呈现**。
+		 */
+		const NON_ERROR_CODES = ["NO_REPORT"];
+
 		function ErrorView(props) {
 		  const jsxs = require("react/jsx-runtime").jsxs;
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const e = props.error;
+		  const neutral = NON_ERROR_CODES.indexOf(e.code) >= 0;
 		  const hint = {
 		    API_UNREACHABLE: "这一类是连不上：OECM 没起、端口不对、或 apiBase 写错。",
 		    AUTH_REJECTED: "这一类是鉴权：令牌无效或过期（与网络不通是两回事，别去查网络）。",
-		    NO_REPORT: "这一类是还没跑过巡检：去 OECM 那边执行一次 check run（或 serve --check）。",
+		    // ★ 界面里能做的事放第一句；CLI 那条留在下面（它是上游 detail 的原话，排障要看）
+		    NO_REPORT: "这台设备还没有巡检报告 —— 点右上角「重新巡检」跑一次（只有申请权限时用「申请巡检」，由人批准后执行）。",
 		    TOKEN_UNREADABLE: "这一类是令牌文件读不到：确认 OECM 起过一次、路径正确、权限可读。",
 		    UPSTREAM_ERROR: "这一类是上游返回了非预期响应：看 detail 里的原文。",
 		  }[e.code];
 		  return jsxs("div", {
 		    "data-oecm-spike": "error",
 		    "data-error-code": e.code,
+		    "data-tone": neutral ? "neutral" : "error",
 		    style: {
-		      border: "1px solid var(--dsw-alias-state-error-primary)",
+		      border: "1px solid " + (neutral ? T.line : T.danger),
 		      borderRadius: "var(--dsw-radius-md, 8px)",
-		      background: "var(--dsw-alias-bg-layer-1)",
+		      background: T.surface,
 		      padding: "12px 16px",
 		      maxWidth: "760px",
 		    },
 		    children: [
-		      jsx("div", { key: "m", "data-oecm-spike": "error-message", style: { fontWeight: 500, color: "var(--dsw-alias-state-error-primary)" }, children: e.message }),
-		      jsx("div", { key: "c", style: { fontFamily: "var(--dsw-font-family-mono, monospace)", fontSize: "12px", color: "var(--dsw-alias-label-secondary)", margin: "6px 0" }, children: "code = " + e.code }),
-		      hint !== undefined ? jsx("div", { key: "h", style: { color: "var(--dsw-alias-label-secondary)" }, children: hint }) : null,
-		      e.detail !== undefined && e.detail !== null ? jsx("div", { key: "d", "data-oecm-spike": "error-detail", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginTop: "6px" }, children: withEmphasis(e.detail) }) : null,
+		      jsx("div", { key: "m", "data-oecm-spike": "error-message", style: { fontWeight: 500, color: neutral ? T.ink : T.dangerInk }, children: e.message }),
+		      hint !== undefined ? jsx("div", { key: "h", style: { color: T.ink2 }, children: hint }) : null,
+		      e.detail !== undefined && e.detail !== null ? jsx("div", { key: "d", "data-oecm-spike": "error-detail", style: { fontSize: "12px", color: T.ink3, marginTop: "6px" }, children: withEmphasis(e.detail) }) : null,
 		    ],
 		  });
 		}
@@ -1152,18 +1166,18 @@ window.__ModuleLoader__.load({
 
 		  let body;
 		  if (list.phase === "loading") {
-		    body = jsx("div", { "data-oecm-spike": "pending-loading", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "正在取待批申请…" });
+		    body = jsx("div", { "data-oecm-spike": "pending-loading", style: { color: T.ink3 }, children: "正在取待批申请…" });
 		  } else if (list.phase === "error") {
-		    body = jsx("div", { "data-oecm-spike": "pending-error", style: { color: "var(--dsw-alias-state-error-primary)" }, children: "取待批申请失败：" + list.text });
+		    body = jsx("div", { "data-oecm-spike": "pending-error", style: { color: T.dangerInk }, children: "取待批申请失败：" + list.text });
 		  } else if (list.rows.length === 0) {
-		    body = jsx("div", { "data-oecm-spike": "pending-empty", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "没有待批申请。" });
+		    body = jsx("div", { "data-oecm-spike": "pending-empty", style: { color: T.ink3 }, children: "没有待批申请。" });
 		  } else {
 		    body = jsxs("div", { "data-oecm-spike": "pending-list", children: list.rows.map(function (r) {
 		      return jsxs("div", {
 		        key: r.id,
 		        "data-oecm-spike": "pending-row",
 		        "data-request-id": r.id,
-		        style: { borderTop: "1px solid var(--dsw-alias-border-l2)", padding: "8px 0", display: "grid", gridTemplateColumns: "1fr auto", gap: "12px", alignItems: "start" },
+		        style: { borderTop: "1px solid " + T.line, padding: "8px 0", display: "grid", gridTemplateColumns: "1fr auto", gap: "12px", alignItems: "start" },
 		        children: [
 		          jsxs("span", { key: "f", style: { minWidth: 0 }, children: [
 		            jsxs("div", { key: "1", style: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }, children: [
@@ -1171,11 +1185,11 @@ window.__ModuleLoader__.load({
 		              // ⚠️ 状态名照抄后端（另一套词汇，不翻译）
 		              jsx("span", { key: "s", "data-oecm-spike": "pending-state", children: String(r.state) }),
 		            ] }),
-		            jsx("div", { key: "2", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)" }, children:
+		            jsx("div", { key: "2", style: { fontSize: "12px", color: T.ink2 }, children:
 		              "申请人 " + String(r.requestedBy) + "（来源 " + String(r.requestedSource) + "） · 申请于 " + formatLocal(r.requestedAt) + " · 到期 " + formatLocal(r.expiresAt) }),
 		            r.reason ? jsx("div", { key: "3", style: { fontSize: "12px" }, children: "理由：" + withEmphasis(String(r.reason)) }) : null,
 		            // ★★ 摘要**原样显示**；批准时回传的就是这一串（同一个字段，不截断、不重算）
-		            jsx("div", { key: "4", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", wordBreak: "break-all" }, children:
+		            jsx("div", { key: "4", style: { fontSize: "12px", color: T.ink3, wordBreak: "break-all" }, children:
 		              // ★ t79：显示与回传**同源**（都走 approveDigestOf）
 		              "摘要（批准时原样回传这一串，防盲签）：" + approveDigestOf("inspection", r) }),
 		          ] }),
@@ -1190,18 +1204,23 @@ window.__ModuleLoader__.load({
 
 		  return jsxs("section", {
 		    "data-oecm-spike": "pending",
-		    style: { marginBottom: "20px", padding: "12px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px" },
+		    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
 		    children: [
 		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "待批的巡检申请" }),
-		      jsx("div", { key: "n", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
+		      jsx("div", { key: "n", style: { fontSize: "12px", color: T.ink3, marginBottom: "8px" }, children:
 		        "只列出等待批准的申请；批准会回传这一行的摘要（防盲签）。状态名与摘要都来自后端，面板不翻译、不重算。" }),
-		      // ⚠️ 后端给的 count **原样显示**（它目前是字符串；面板不把它换算成数字、也不与行数对齐）
-		      list.phase === "ok" && list.count !== undefined
-		        ? jsx("div", { key: "c", "data-oecm-spike": "pending-count", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
-		          "后端给的计数：count=" + String(list.count) })
+		      // ★ 后端给的 count **只在它与列出来的条数对不上时**才显示。
+		      //   改版前它是无条件的 `后端给的计数：count=0` —— 那是把 JSON 字段名端给运维，
+		      //   而用户明明已经看见下面的列表了（0 条也已经有空态那句话）。
+		      //   ⚠️ 但对不上的时候它**是诊断**（后端说 N 条、界面只列出 M 条 ⇒ 解析漏了行），
+		      //      那种情况必须看得见，故这时它照样出现，而且写明"对不上"。
+		      //   ⚠️ 面板仍然**不换算、不对齐**（count 是字符串，面板不把它重算成数字）。
+		      list.phase === "ok" && list.count !== undefined && String(list.count) !== String(list.rows.length)
+		        ? jsx("div", { key: "c", "data-oecm-spike": "pending-count", style: { fontSize: "12px", color: T.warnInk, marginBottom: "8px" }, children:
+		          "注意：后端说 " + String(list.count) + " 条，界面只列出 " + String(list.rows.length) + " 条（count=" + String(list.count) + "，面板不换算）" })
 		        : null,
 		      body,
-		      note ? jsx("div", { key: "s", "data-oecm-spike": "pending-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text }) : null,
+		      note ? jsx("div", { key: "s", "data-oecm-spike": "pending-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? T.dangerInk : T.ink2 }, children: note.text }) : null,
 		    ],
 		  });
 		}
@@ -1422,7 +1441,7 @@ window.__ModuleLoader__.load({
 
 		  let body;
 		  if (state.phase === "loading") {
-		    body = jsx("div", { "data-oecm-spike": "loading", style: { color: "var(--dsw-alias-label-secondary)" }, children: "正在取报告…" });
+		    body = jsx("div", { "data-oecm-spike": "loading", style: { color: T.ink2 }, children: "正在取报告…" });
 		  } else if (state.phase === "error") {
 		    body = jsx(ErrorView, { error: state.error });
 		  } else {
@@ -1437,7 +1456,7 @@ window.__ModuleLoader__.load({
 		        "data-oecm-spike": "meta",
 		        style: { display: "flex", flexWrap: "wrap", gap: "4px 16px", fontSize: "12px", marginBottom: "12px" },
 		        children: [
-		          jsx("span", { key: "d", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "设备 " + String(report.device) }),
+		          jsx("span", { key: "d", style: { color: T.ink3 }, children: "设备 " + String(report.device) }),
 		          jsx(TimeItem, { key: "s", slot: "started-at", label: "巡检开始", iso: report.startedAt }),
 		          jsx(TimeItem, { key: "r", slot: "received-at", label: "OECM 收到", iso: report.receivedAt }),
 		          jsx(TimeItem, { key: "f", slot: "fetched-at", label: "本页取数", iso: state.envelope.fetchedAt, hint: relativeHint(state.envelope.fetchedAt) }),
@@ -1468,7 +1487,7 @@ window.__ModuleLoader__.load({
 		              },
 		              children: allExpanded ? "全部折叠" : "全部展开",
 		            }),
-		            jsx("span", { key: "t", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" }, children:
+		            jsx("span", { key: "t", style: { fontSize: "12px", color: T.ink3 }, children:
 		              "默认折叠：先看全貌，再按需展开。展开状态在「刷新」后保留（换设备才重置）。" }),
 		          ],
 		        }),
@@ -1487,7 +1506,7 @@ window.__ModuleLoader__.load({
 		          ),
 		        }),
 		      ] }),
-		      jsx("div", { key: "d", "data-oecm-spike": "disclaimer", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginTop: "8px", paddingTop: "8px", borderTop: "1px solid var(--dsw-alias-border-l2)" }, children:
+		      jsx("div", { key: "d", "data-oecm-spike": "disclaimer", style: { fontSize: "12px", color: T.ink3, marginTop: "8px", paddingTop: "8px", borderTop: "1px solid " + T.line }, children:
 		        "本面板只呈现后端结论，不做判定：所有状态名与计数均来自 OECM 的只读 API，未在前端重算或改名。" }),
 		    ] });
 		  }
@@ -1506,8 +1525,8 @@ window.__ModuleLoader__.load({
 		      display: "flex",
 		      flexDirection: "column",
 		      overflow: "hidden",
-		      background: "var(--dsw-alias-bg-base)",
-		      color: "var(--dsw-alias-label-primary)",
+		      background: T.bg,
+		      color: T.ink,
 		      fontFamily: "var(--dsw-font-family, system-ui, sans-serif)",
 		      fontSize: "14px",
 		      lineHeight: 1.5,
@@ -1575,7 +1594,7 @@ window.__ModuleLoader__.load({
 		              ? jsx("span", {
 		                  key: "w",
 		                  "data-oecm-spike": "waiting-approval",
-		                  style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)" },
+		                  style: { fontSize: "12px", color: T.ink3 },
 		                  children: "等待人工批准（申请不执行任何动作）",
 		                })
 		              : null,
@@ -1595,24 +1614,39 @@ window.__ModuleLoader__.load({
 		            "data-oecm-spike": "device-facts",
 		            "data-device-id": String(props.deviceId),
 		            "data-facts-phase": facts.phase,
-		            style: { marginBottom: "12px", padding: "10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px", fontSize: "12px" },
+		            style: { marginBottom: "12px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px" },
 		            children: [
-		              jsx("div", { key: "h", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "已选设备（只读事实，全部来自后端设备表）" }),
+		              jsx("div", { key: "h", style: { color: T.ink3 }, children: "已选设备（只读事实，全部来自后端设备表）" }),
 		              facts.phase === "ok" && facts.row === null
 		                ? jsx("div", { key: "n", "data-oecm-spike": "device-facts-missing", children: "设备表里没有这一行（它可能刚被删除）。" })
 		                : null,
 		              facts.phase === "ok" && facts.row !== null
-		                ? jsxs("div", { key: "r", children: [
-		                  jsx("div", { key: "1", children: "id=" + textOf(facts.row.id) + " · trust=" + textOf(facts.row.trust) + " · credential=" + textOf(facts.row.credential) }),
-		                  jsx("div", { key: "2", children: "连接：" + textOf(facts.row.host) + (textOf(facts.row.port) === "" ? "" : ":" + textOf(facts.row.port)) }),
-		                  textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "3", children: "指纹：" + textOf(facts.row.fingerprint) + (textOf(facts.row.confirmedAt) === "" ? "" : "（确认于 " + textOf(facts.row.confirmedAt) + "）") }),
+		                ? jsxs("div", { key: "r", style: FACT_GRID, children: [
+		                  // ★ 与设备列表屏同一条纪律：**正文用中文标签，原始枚举值收进折叠**
+		                  //   （`trust=CONFIRMED` 那种原值在下面那个 details 里，随时能对上）
+		                  jsx("div", { key: "k1", style: FACT_KEY, children: "对端身份" }),
+		                  jsx("div", { key: "v1", children: jsx(Pill, {
+		                    slot: "device-trust",
+		                    tone: textOf(facts.row.trust) === "CONFIRMED" ? "ok" : "warn",
+		                    children: textOf(facts.row.trust) === "CONFIRMED" ? "已确认信任" : "待确认信任",
+		                  }) }),
+		                  jsx("div", { key: "k2", style: FACT_KEY, children: "凭据" }),
+		                  jsx("div", { key: "v2", children: jsx(Pill, {
+		                    slot: "device-credential",
+		                    tone: textOf(facts.row.credential) === "PRESENT" ? "ok" : "neutral",
+		                    children: textOf(facts.row.credential) === "PRESENT" ? "已配置" : "缺失",
+		                  }) }),
+		                  jsx("div", { key: "k3", style: FACT_KEY, children: "地址" }),
+		                  jsx("div", { key: "v3", style: { fontFamily: T.mono, fontVariantNumeric: "tabular-nums" }, children: textOf(facts.row.host) + (textOf(facts.row.port) === "" ? "" : ":" + textOf(facts.row.port)) }),
+		                  textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "k4", style: FACT_KEY, children: "指纹" }),
+		                  textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "v4", style: { fontFamily: T.mono, wordBreak: "break-all", fontSize: "11.5px" }, children: textOf(facts.row.fingerprint) + (textOf(facts.row.confirmedAt) === "" ? "" : "（确认于 " + textOf(facts.row.confirmedAt) + "）") }),
 		                  // ⚠️ 拿不到就如实说"未知"（§9.1 的纪律：不替后端推断型号）
-		                  jsx("div", { key: "4", style: { color: "var(--dsw-alias-label-tertiary)" }, children:
-		                    "信任状态 " + textOf(facts.row.trust) + "：未确认信任锚时触发会被后端拒绝（409 trust_not_confirmed，后端会说明）。凭据状态 " + textOf(facts.row.credential) + "：界面上永远看不到口令（后端也不回显）。" }),
+		                  jsx("div", { key: "note", style: { gridColumn: "1 / -1", color: T.ink3, fontSize: "11.5px", marginTop: "2px" }, children:
+		                    "未确认信任锚时，触发巡检会被后端拒绝（409，后端会说明原因）。界面上永远看不到口令，后端也不回显。" }),
 		                ] })
 		                : null,
 		              facts.phase === "error"
-		                ? jsx("div", { key: "e", "data-oecm-spike": "device-facts-error", style: { color: "var(--dsw-alias-state-error-primary)" }, children: "取设备表失败：" + String(facts.text) })
+		                ? jsx("div", { key: "e", "data-oecm-spike": "device-facts-error", style: { color: T.dangerInk }, children: "取设备表失败：" + String(facts.text) })
 		                : null,
 		              // ★ t78：撤销信任的**入口**（只有 device.manage 才有）
 		              canManage
@@ -1630,7 +1664,7 @@ window.__ModuleLoader__.load({
 		                    ? jsxs("div", {
 		                      key: "c",
 		                      "data-oecm-spike": "untrust-confirm",
-		                      style: { marginTop: "8px", padding: "10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px", lineHeight: 1.7 },
+		                      style: { marginTop: "8px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", lineHeight: 1.7 },
 		                      children: [
 		                        jsx("div", { key: "1", children: "撤销 " + String(props.deviceId) + " 的信任锚？" }),
 		                        jsx("div", { key: "2", children: "· 该设备回到 PENDING_TRUST：此后对它的触发会被后端拒绝（409 trust_not_confirmed）" }),
@@ -1641,7 +1675,7 @@ window.__ModuleLoader__.load({
 		                          jsx(Button, { key: "y", "data-oecm-spike": "untrust-confirm-ok", variant: "outline", size: "sm", onClick: doUntrust, children: "确认撤销信任" }),
 		                        ] }),
 		                        untrustNote
-		                          ? jsx("div", { key: "n", "data-oecm-spike": "untrust-note", style: { marginTop: "6px", color: untrustNote.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: untrustNote.text })
+		                          ? jsx("div", { key: "n", "data-oecm-spike": "untrust-note", style: { marginTop: "6px", color: untrustNote.tone === "danger" ? T.dangerInk : T.ink2 }, children: untrustNote.text })
 		                          : null,
 		                      ],
 		                    })
@@ -1671,8 +1705,8 @@ window.__ModuleLoader__.load({
 		                  marginBottom: "12px",
 		                  padding: "8px 10px",
 		                  borderRadius: "6px",
-		                  border: "1px solid var(--dsw-alias-state-error-primary)",
-		                  color: "var(--dsw-alias-state-error-primary)",
+		                  border: "1px solid " + T.danger,
+		                  color: T.dangerInk,
 		                  fontSize: "12px",
 		                },
 		                children:
@@ -1681,17 +1715,45 @@ window.__ModuleLoader__.load({
 		                  " —— 详情与上下文片段见浏览器控制台（console.error）。这不是后端的数据问题，是本面板的渲染缺陷。",
 		              })
 		            : null,
-		          // ⚠️ 能力信息**如实显示**（含"取不到"这一种）：按钮为什么多/少，用户能自己看见原因
-		          jsx("div", {
-		            key: "cap",
+		          // ★ 技术细节折叠：**内部标识符只在点开之后出现**（与设备列表屏同一条纪律）。
+		          //   改版前这条能力串摆在正文第一行、`trust=CONFIRMED` 那行也散在正文里 ——
+		          //   它们是排障才看的东西，而首屏最贵的位置该留给"这台设备怎么了"。
+		          //   ⚠️ 一个都没删：点开就是**后端原值**，随时能对上。
+		          jsxs("details", {
+		            key: "tech",
+		            "data-oecm-spike": "tech-details",
+		            style: { marginBottom: "12px", border: "1px solid " + T.line, borderRadius: "8px", background: T.surface },
+		            children: [
+		              jsx("summary", {
+		                key: "s",
+		                style: { cursor: "pointer", userSelect: "none", listStyle: "none", padding: "9px 14px", fontSize: "12px", color: T.ink3 },
+		                children: "技术细节（后端原始字段）",
+		              }),
+		              jsxs("div", {
+		                key: "b",
+		                style: { padding: "0 14px 12px", display: "grid", gap: "7px" },
+		                children: [
+		                  // ⚠️ 能力信息**如实显示**（含"取不到"这一种）：按钮为什么多/少，用户能自己看见原因 ——
+		                  //    ★ 但它是**排障**才看的东西（一串 wire 名），故收进折叠：正文里不占位置。
+		                  jsx("div", {
+		                    key: "cap",
 		            "data-oecm-spike": "capabilities",
 		            "data-cap-count": String(caps.capabilities.length),
-		            style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" },
-		            children: caps.phase === "ok"
-		              ? "本令牌能力（后端判定）：" + caps.capabilities.join(" · ") + "（来源 " + String(caps.source) + " · " + String(caps.userId) + "）"
-		              : caps.phase === "loading"
-		                ? "正在读取本令牌的能力…"
-		                : "取不到本令牌的能力（" + String(caps.text) + "）⇒ 触发类按钮一律不显示",
+		            style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" },
+		                    children: caps.phase === "ok"
+		                      ? "本令牌能力（后端判定）：" + caps.capabilities.join(" · ") + "（来源 " + String(caps.source) + " · " + String(caps.userId) + "）"
+		                      : caps.phase === "loading"
+		                        ? "正在读取本令牌的能力…"
+		                        : "取不到本令牌的能力（" + String(caps.text) + "）⇒ 触发类按钮一律不显示",
+		                  }),
+		                  // 设备表那一行的**原始值**：正文里是中文标签，这里是可以对账的原值
+		                  facts.phase === "ok" && facts.row !== null
+		                    ? jsx("div", { key: "raw", style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" }, children:
+		                      "id=" + textOf(facts.row.id) + " · trust=" + textOf(facts.row.trust) + " · credential=" + textOf(facts.row.credential) })
+		                    : null,
+		                ],
+		              }),
+		            ],
 		          }),
 		          // 动作结果（触发/申请）：**后端原话** + 失败时后端自己的 code
 		          action
@@ -1699,7 +1761,7 @@ window.__ModuleLoader__.load({
 		                key: "act",
 		                "data-oecm-spike": "action-note",
 		                "data-action-tone": action.tone,
-		                style: { fontSize: "12px", marginBottom: "12px", color: action.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" },
+		                style: { fontSize: "12px", marginBottom: "12px", color: action.tone === "danger" ? T.dangerInk : T.ink2 },
 		                children: action.text,
 		              })
 		            : null,
@@ -1712,7 +1774,7 @@ window.__ModuleLoader__.load({
 		                value: reason,
 		                placeholder: "申请理由（可选，后端上限 200 字）",
 		                onChange: function (e) { setReason(e.target.value); },
-		                style: { width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		                style: { width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
 		              }) })
 		            : null,
 		          // 待批区块：**只对能批准的人显示**（approval.decide）
@@ -1975,6 +2037,16 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * 设备事实的「字段 → 值」两列网格（设计稿 02 的关键事实）。
+		 *
+		 * ⚠️ 为什么不再用一句话把所有字段串起来（改版前就是那样）：串起来之后
+		 *    `id=… · trust=CONFIRMED · credential=PRESENT` 是一堵墙 ——
+		 *    看不出哪个是字段名，也没法一眼找到"凭据到底有没有"。
+		 */
+		const FACT_GRID = { display: "grid", gridTemplateColumns: "88px 1fr", gap: "6px 12px", alignItems: "center", marginTop: "8px" };
+		const FACT_KEY = { color: T.ink3 };
+
+		/**
 		 * 「技术细节（后端原始字段）」里的一行：左边中文标签、右边**等宽**原值。
 		 *
 		 * ⚠️ 这一块是**排障**看的：内部标识符（wire 名、原始枚举值、指纹、路由）只在这里出现，
@@ -2002,7 +2074,7 @@ window.__ModuleLoader__.load({
 		  return jsxs("section", {
 		    "data-oecm-spike": "delete-confirm",
 		    "data-device-id": id,
-		    style: { marginTop: "12px", padding: "12px", border: "1px solid var(--dsw-alias-state-error-primary)", borderRadius: "8px" },
+		    style: { marginTop: "12px", padding: "12px", border: "1px solid " + T.danger, borderRadius: "8px" },
 		    children: [
 		      jsx("h3", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 6px" }, children: "删除设备 " + id + "？" }),
 		      jsx("div", { key: "b", style: { fontSize: "12px", lineHeight: 1.7 }, children: [
@@ -2013,7 +2085,7 @@ window.__ModuleLoader__.load({
 		        jsx("div", { key: "5", children: "· 历史审计保留（不随删除消失）" }),
 		      ] }),
 		      props.note
-		        ? jsx("div", { key: "n", "data-oecm-spike": "delete-note", style: { fontSize: "12px", marginTop: "8px", color: "var(--dsw-alias-label-secondary)" }, children: textOf(props.note.text) })
+		        ? jsx("div", { key: "n", "data-oecm-spike": "delete-note", style: { fontSize: "12px", marginTop: "8px", color: T.ink2 }, children: textOf(props.note.text) })
 		        : null,
 		      jsxs("span", { key: "a", style: { display: "inline-flex", gap: "8px", marginTop: "10px" }, children: [
 		        jsx(Button, { key: "c", "data-oecm-spike": "delete-cancel", variant: "outline", size: "sm", onClick: props.onCancel, children: "取消" }),
@@ -2124,16 +2196,16 @@ window.__ModuleLoader__.load({
 
 		  const field = function (key, label, extra) {
 		    return jsx("label", { key: key, style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
-		      jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: label }),
+		      jsx("span", { key: "l", style: { color: T.ink3 }, children: label }),
 		      jsx("input", {
 		        key: "i",
 		        "data-oecm-spike": "wizard-" + key,
 		        type: "text",
 		        value: form[key],
 		        onChange: function (e) { const v = e.target.value; setForm(function (f) { const n = Object.assign({}, f); n[key] = v; return n; }); },
-		        style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		        style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
 		      }),
-		      extra ? jsx("span", { key: "e", style: { color: "var(--dsw-alias-label-tertiary)" }, children: extra }) : null,
+		      extra ? jsx("span", { key: "e", style: { color: T.ink3 }, children: extra }) : null,
 		    ] });
 		  };
 
@@ -2270,7 +2342,7 @@ window.__ModuleLoader__.load({
 		          jsx("div", {
 		            key: "t",
 		            "data-oecm-spike": "wizard-trusted",
-		            style: { color: trusted === true ? "var(--dsw-alias-label-secondary)" : "var(--dsw-alias-label-primary)" },
+		            style: { color: trusted === true ? T.ink2 : T.ink },
 		            children: trusted === true
 		              ? "当前策略接受这份密钥（trusted=true）。仍需与设备控制台核对后才能继续。"
 		              : "当前策略不接受这份密钥（trusted=false）——这不是错误，而是要你核对的那一步。原因：" + textOf(probe.reason),
@@ -2282,7 +2354,7 @@ window.__ModuleLoader__.load({
 		            ] })
 		            : null,
 		          probe.carrier ? jsx("div", { key: "c2", children: "信任载体：" + textOf(probe.carrier) }) : null,
-		          jsx("div", { key: "h", style: { marginTop: "6px", color: "var(--dsw-alias-label-secondary)" }, children:
+		          jsx("div", { key: "h", style: { marginTop: "6px", color: T.ink2 }, children:
 		            "请把上面的指纹与设备控制台显示的指纹核对一致后再继续。本向导不提供「一键接受新指纹」：要换锚必须走 撤销信任 → 重新取指纹 → 重新确认。" }),
 		        ] })
 		        : null,
@@ -2315,7 +2387,7 @@ window.__ModuleLoader__.load({
 		      ] }),
 		      manualMode
 		        ? jsxs("div", { key: "mi", style: { fontSize: "12px", marginTop: "6px" }, children: [
-		          jsx("div", { key: "w", "data-oecm-spike": "wizard-manual-weaker", style: { color: "var(--dsw-alias-state-error-primary)" }, children:
+		          jsx("div", { key: "w", "data-oecm-spike": "wizard-manual-weaker", style: { color: T.dangerInk }, children:
 		            "手填指纹比 probe 弱：我们没有亲眼见过对端（这份指纹是别人告诉你的）。只有从设备控制台抄下来的情形才该用它。" }),
 		          jsx("input", {
 		            key: "i",
@@ -2324,11 +2396,11 @@ window.__ModuleLoader__.load({
 		            value: manual,
 		            placeholder: "SHA256:…（从设备控制台抄）",
 		            onChange: function (e) { setManual(e.target.value); },
-		            style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		            style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
 		          }),
 		        ] })
 		        : null,
-		      jsx("div", { key: "f", style: { fontSize: "12px", marginTop: "6px", color: "var(--dsw-alias-label-tertiary)" }, children: "将确认的指纹：" + (fp === "" ? "（空）" : fp) }),
+		      jsx("div", { key: "f", style: { fontSize: "12px", marginTop: "6px", color: T.ink3 }, children: "将确认的指纹：" + (fp === "" ? "（空）" : fp) }),
 		      jsx(Button, {
 		        key: "n",
 		        "data-oecm-spike": "wizard-confirm",
@@ -2346,7 +2418,7 @@ window.__ModuleLoader__.load({
 		    const testing = testShown !== null && testShown.state === "testing";
 		    body = jsxs("div", { key: "s4", children: [
 		      jsx("label", { key: "u", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
-		        jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "用户名" }),
+		        jsx("span", { key: "l", style: { color: T.ink3 }, children: "用户名" }),
 		        jsx("input", {
 		          key: "i",
 		          "data-oecm-spike": "wizard-username",
@@ -2354,11 +2426,11 @@ window.__ModuleLoader__.load({
 		          autoComplete: "off",
 		          value: cred.username,
 		          onChange: function (e) { editCred("username", e.target.value); },
-		          style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		          style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
 		        }),
 		      ] }),
 		      jsx("label", { key: "p", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
-		        jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "口令（提交后立即从本组件状态里清空；不进任何浏览器存储）" }),
+		        jsx("span", { key: "l", style: { color: T.ink3 }, children: "口令（提交后立即从本组件状态里清空；不进任何浏览器存储）" }),
 		        jsx("input", {
 		          key: "i",
 		          "data-oecm-spike": "wizard-password",
@@ -2366,10 +2438,10 @@ window.__ModuleLoader__.load({
 		          autoComplete: "new-password",
 		          value: cred.password,
 		          onChange: function (e) { editCred("password", e.target.value); },
-		          style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		          style: { display: "block", width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
 		        }),
 		      ] }),
-		      jsx("div", { key: "w", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)", marginBottom: "6px" }, children:
+		      jsx("div", { key: "w", style: { fontSize: "12px", color: T.ink2, marginBottom: "6px" }, children:
 		        "⚠️ 先测后写：这份凭据必须在这台设备上测试通过，才能写入。此操作会替换该设备当前凭据：之后所有对这个设备的连接都用这个账号。" }),
 		      jsxs("span", { key: "a", style: { display: "inline-flex", gap: "8px", alignItems: "center" }, children: [
 		        jsx(Button, {
@@ -2393,7 +2465,7 @@ window.__ModuleLoader__.load({
 		          key: "r",
 		          "data-oecm-spike": "wizard-test-result",
 		          "data-test-state": testShown.state,
-		          style: { fontSize: "12px", marginTop: "8px", color: testShown.state === "failed" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" },
+		          style: { fontSize: "12px", marginTop: "8px", color: testShown.state === "failed" ? T.dangerInk : T.ink2 },
 		          children: testShown.text,
 		        })
 		        : null,
@@ -2408,14 +2480,14 @@ window.__ModuleLoader__.load({
 		  return jsxs("section", {
 		    "data-oecm-spike": "wizard",
 		    "data-wizard-step": String(step),
-		    style: { marginBottom: "20px", padding: "12px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px" },
+		    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
 		    children: [
 		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "添加设备（" + String(Math.min(step, 4)) + "/4 步）" }),
-		      jsx("div", { key: "s", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
+		      jsx("div", { key: "s", style: { fontSize: "12px", color: T.ink3, marginBottom: "8px" }, children:
 		        "① 连接信息 → ② 取指纹（只握手、不发凭据）→ ③ 人工确认（与设备控制台核对）→ ④ 凭据（先在这台设备上测试通过，才能写入）。任何一步失败都不会回滚前面的步骤（半途的设备是可继续、可删除的）。" }),
 		      body,
 		      note
-		        ? jsx("div", { key: "n", "data-oecm-spike": "wizard-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text })
+		        ? jsx("div", { key: "n", "data-oecm-spike": "wizard-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? T.dangerInk : T.ink2 }, children: note.text })
 		        : null,
 		    ],
 		  });
@@ -2478,11 +2550,11 @@ window.__ModuleLoader__.load({
 
 		  let body;
 		  if (list.phase === "loading") {
-		    body = jsx("div", { "data-oecm-spike": "device-requests-loading", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "正在取设备变更申请…" });
+		    body = jsx("div", { "data-oecm-spike": "device-requests-loading", style: { color: T.ink3 }, children: "正在取设备变更申请…" });
 		  } else if (list.phase === "unavailable") {
-		    body = jsx("div", { "data-oecm-spike": "device-requests-unavailable", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "取不到设备变更申请（后端这条路由还没就绪或本令牌没有权限）：" + String(list.text) });
+		    body = jsx("div", { "data-oecm-spike": "device-requests-unavailable", style: { color: T.ink3 }, children: "取不到设备变更申请（后端这条路由还没就绪或本令牌没有权限）：" + String(list.text) });
 		  } else if (list.rows.length === 0) {
-		    body = jsx("div", { "data-oecm-spike": "device-requests-empty", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "没有待批的设备变更申请。" });
+		    body = jsx("div", { "data-oecm-spike": "device-requests-empty", style: { color: T.ink3 }, children: "没有待批的设备变更申请。" });
 		  } else {
 		    body = jsx("div", { "data-oecm-spike": "device-requests-list", children: list.rows.map(function (r, i) {
 		      const kind = textOf(r.kind);
@@ -2493,7 +2565,7 @@ window.__ModuleLoader__.load({
 		        key: textOf(r.id) + "#" + String(i),
 		        "data-oecm-spike": "device-request-row",
 		        "data-request-kind": kind,
-		        style: { borderTop: "1px solid var(--dsw-alias-border-l2)", padding: "8px 0", display: "grid", gridTemplateColumns: "1fr auto", gap: "12px" },
+		        style: { borderTop: "1px solid " + T.line, padding: "8px 0", display: "grid", gridTemplateColumns: "1fr auto", gap: "12px" },
 		        children: [
 		          jsxs("span", { key: "f", style: { minWidth: 0 }, children: [
 		            jsxs("div", { key: "1", style: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "baseline" }, children: [
@@ -2502,10 +2574,10 @@ window.__ModuleLoader__.load({
 		              jsx("code", { key: "d", style: { fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: textOf(r.device) }),
 		              jsx("span", { key: "s", "data-oecm-spike": "device-request-state", children: textOf(r.state) }),
 		            ] }),
-		            jsx("div", { key: "2", style: { fontSize: "12px", color: "var(--dsw-alias-label-secondary)" }, children:
+		            jsx("div", { key: "2", style: { fontSize: "12px", color: T.ink2 }, children:
 		              "发起者 " + textOf(r.requestedBy) + "（来源 " + textOf(r.requestedSource) + "） · 到期 " + formatLocal(r.expiresAt) }),
 		            textOf(r.reason) === "" ? null : jsx("div", { key: "3", style: { fontSize: "12px" }, children: "理由：" + withEmphasis(textOf(r.reason)) }),
-		            jsx("div", { key: "4", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", wordBreak: "break-all" }, children:
+		            jsx("div", { key: "4", style: { fontSize: "12px", color: T.ink3, wordBreak: "break-all" }, children:
 		              // ★ t79：这一行**必须**显示摘要（批准要回传它）—— 与回传**同源**
 		              "摘要（批准时原样回传这一串，防盲签）：" + approveDigestOf("deviceChange", r) }),
 		            // ★★ approverNote（t78 硬要求）：**后端给的那一句，逐字显示、不改写、不缩短**。
@@ -2517,21 +2589,21 @@ window.__ModuleLoader__.load({
 		              : jsx("div", {
 		                key: "5a",
 		                "data-oecm-spike": "device-request-approver-note",
-		                style: { marginTop: "4px", color: "var(--dsw-alias-label-primary)", whiteSpace: "pre-wrap" },
+		                style: { marginTop: "4px", color: T.ink, whiteSpace: "pre-wrap" },
 		                children: textOf(r.approverNote),
 		              }),
 		            // 挑战（覆盖凭据那一类才要）：**手打设备 id**
 		            isCred
 		              ? jsxs("div", { key: "5", style: { fontSize: "12px", marginTop: "4px" }, children: [
 		                jsxs("div", { key: "b", style: { marginTop: "4px" }, children: [
-		                  jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "挑战：手打该设备 id 才能批准（" + textOf(r.device) + "）" }),
+		                  jsx("span", { key: "l", style: { color: T.ink3 }, children: "挑战：手打该设备 id 才能批准（" + textOf(r.device) + "）" }),
 		                  jsx("input", {
 		                    key: "i",
 		                    "data-oecm-spike": "credential-challenge",
 		                    type: "text",
 		                    value: typed,
 		                    onChange: function (e) { const v = e.target.value; const k = textOf(r.id); setChallenge(function (c) { const n = Object.assign({}, c); n[k] = v; return n; }); },
-		                    style: { display: "block", width: "240px", boxSizing: "border-box", padding: "4px 6px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		                    style: { display: "block", width: "240px", boxSizing: "border-box", padding: "4px 6px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
 		                  }),
 		                ] }),
 		              ] })
@@ -2553,14 +2625,14 @@ window.__ModuleLoader__.load({
 
 		  return jsxs("section", {
 		    "data-oecm-spike": "device-requests",
-		    style: { marginBottom: "20px", padding: "12px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px" },
+		    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
 		    children: [
 		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "待批的设备变更申请" }),
-		      jsx("div", { key: "n", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
+		      jsx("div", { key: "n", style: { fontSize: "12px", color: T.ink3, marginBottom: "8px" }, children:
 		        "kind 与 state 都是后端原值（device.add / device.delete / device.trust.confirm / device.credential.write）。批准要回传这一行的摘要；覆盖凭据的那一类还要手打设备 id。" }),
 		      body,
 		      note
-		        ? jsx("div", { key: "s", "data-oecm-spike": "device-requests-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text })
+		        ? jsx("div", { key: "s", "data-oecm-spike": "device-requests-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? T.dangerInk : T.ink2 }, children: note.text })
 		        : null,
 		    ],
 		  });
@@ -2611,7 +2683,7 @@ window.__ModuleLoader__.load({
 		      value: value,
 		      placeholder: o.placeholder ?? "",
 		      onChange: function (e) { onChange(e.target.value); },
-		      style: { display: "block", width: o.width ?? "100%", boxSizing: "border-box", padding: "5px 7px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		      style: { display: "block", width: o.width ?? "100%", boxSizing: "border-box", padding: "5px 7px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
 		    });
 		  };
 
@@ -2674,37 +2746,37 @@ window.__ModuleLoader__.load({
 
 		  return jsxs("section", {
 		    "data-oecm-spike": "change-request",
-		    style: { marginBottom: "20px", padding: "12px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px" },
+		    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
 		    children: [
 		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "发起设备变更申请" }),
-		      jsx("div", { key: "n", style: { fontSize: "12px", color: "var(--dsw-alias-label-tertiary)", marginBottom: "8px" }, children:
+		      jsx("div", { key: "n", style: { fontSize: "12px", color: T.ink3, marginBottom: "8px" }, children:
 		        "申请不落任何变更：先由人批准，再由申请人自己领票执行（两步、两份审计）。覆盖凭据那一类，口令与用户名只在执行时才提交。" }),
 		      jsx("label", { key: "k", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
-		        jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "变更种类（后端的 kind 原值）" }),
+		        jsx("span", { key: "l", style: { color: T.ink3 }, children: "变更种类（后端的 kind 原值）" }),
 		        jsx("select", {
 		          key: "i",
 		          "data-oecm-spike": "change-request-kind",
 		          value: kind,
 		          onChange: function (e) { setKind(e.target.value); },
-		          style: { display: "block", padding: "5px 7px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--dsw-alias-border-l2)", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)" },
+		          style: { display: "block", padding: "5px 7px", marginTop: "2px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
 		          children: KINDS.map(function (k) { return jsx("option", { key: k, value: k, children: k }); }),
 		        }),
 		      ] }),
 		      jsx("label", { key: "d", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
-		        jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "设备 id" }),
+		        jsx("span", { key: "l", style: { color: T.ink3 }, children: "设备 id" }),
 		        input("device", device, setDevice),
 		      ] }),
 		      kind === "device.add"
 		        ? jsxs("div", { key: "add", children: [
-		          jsx("label", { key: "h", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "host" }), input("host", payload.host, function (v) { setPayload(function (p) { return Object.assign({}, p, { host: v }); }); })] }),
-		          jsx("label", { key: "p", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "port" }), input("port", payload.port, function (v) { setPayload(function (p) { return Object.assign({}, p, { port: v }); }); })] }),
+		          jsx("label", { key: "h", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: T.ink3 }, children: "host" }), input("host", payload.host, function (v) { setPayload(function (p) { return Object.assign({}, p, { host: v }); }); })] }),
+		          jsx("label", { key: "p", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: T.ink3 }, children: "port" }), input("port", payload.port, function (v) { setPayload(function (p) { return Object.assign({}, p, { port: v }); }); })] }),
 		        ] })
 		        : null,
 		      kind === "device.trust.confirm"
-		        ? jsx("label", { key: "fp", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "指纹（申请里写定的那个；执行时必须原样回传）" }), input("fingerprint", payload.fingerprint, function (v) { setPayload(function (p) { return Object.assign({}, p, { fingerprint: v }); }); })] })
+		        ? jsx("label", { key: "fp", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: T.ink3 }, children: "指纹（申请里写定的那个；执行时必须原样回传）" }), input("fingerprint", payload.fingerprint, function (v) { setPayload(function (p) { return Object.assign({}, p, { fingerprint: v }); }); })] })
 		        : null,
 		      jsx("label", { key: "r", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
-		        jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "理由（可选，后端上限 200 字）" }),
+		        jsx("span", { key: "l", style: { color: T.ink3 }, children: "理由（可选，后端上限 200 字）" }),
 		        input("reason", reason, setReason),
 		      ] }),
 		      jsx(Button, {
@@ -2718,7 +2790,7 @@ window.__ModuleLoader__.load({
 		        ? jsxs("div", { key: "w", "data-oecm-spike": "change-request-created", style: { marginTop: "10px", fontSize: "12px" }, children: [
 		          jsx("div", { key: "1", children: "申请 id：" + textOf(created.id) + " · kind：" + textOf(created.kind) + " · 状态：" + textOf(created.state) }),
 		          jsx("div", { key: "2", children: "到期：" + formatLocal(created.expiresAt) + "（到期后这条申请就失效了）" }),
-		          jsx("div", { key: "3", "data-oecm-spike": "change-request-waiting", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "等待人工批准（申请本身不执行任何动作）" }),
+		          jsx("div", { key: "3", "data-oecm-spike": "change-request-waiting", style: { color: T.ink3 }, children: "等待人工批准（申请本身不执行任何动作）" }),
 		          jsxs("span", { key: "4", style: { display: "inline-flex", gap: "8px", marginTop: "6px", flexWrap: "wrap" }, children: [
 		            jsx(Button, { key: "p", "data-oecm-spike": "change-request-poll", variant: "outline", size: "sm", onClick: poll, children: "查这条申请" }),
 		            approved && isRequester
@@ -2726,19 +2798,19 @@ window.__ModuleLoader__.load({
 		              : null,
 		          ] }),
 		          approved && !isRequester
-		            ? jsx("div", { key: "5", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "这条申请不是你发起的，你执行不了（只有申请人本人能领票）。" })
+		            ? jsx("div", { key: "5", style: { color: T.ink3 }, children: "这条申请不是你发起的，你执行不了（只有申请人本人能领票）。" })
 		            : null,
 		          execOpen && approved && isRequester
-		            ? jsxs("div", { key: "x", "data-oecm-spike": "change-request-execute-form", style: { marginTop: "8px", paddingTop: "8px", borderTop: "1px solid var(--dsw-alias-border-l2)" }, children: [
+		            ? jsxs("div", { key: "x", "data-oecm-spike": "change-request-execute-form", style: { marginTop: "8px", paddingTop: "8px", borderTop: "1px solid " + T.line }, children: [
 		              kind === "device.credential.write"
 		                ? jsxs("div", { key: "c", children: [
-		                  jsx("label", { key: "1", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "挑战：手打设备 id（后端要 confirm）" }), input("exec-confirm", exec.confirm, function (v) { setExec(function (e) { return Object.assign({}, e, { confirm: v }); }); })] }),
-		                  jsx("label", { key: "2", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "用户名（执行时才提交）" }), input("exec-username", exec.username, function (v) { setExec(function (e) { return Object.assign({}, e, { username: v }); }); })] }),
-		                  jsx("label", { key: "3", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "口令（执行时才提交；提交后立即清空）" }), input("exec-password", exec.password, function (v) { setExec(function (e) { return Object.assign({}, e, { password: v }); }); }, { password: true })] }),
+		                  jsx("label", { key: "1", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: T.ink3 }, children: "挑战：手打设备 id（后端要 confirm）" }), input("exec-confirm", exec.confirm, function (v) { setExec(function (e) { return Object.assign({}, e, { confirm: v }); }); })] }),
+		                  jsx("label", { key: "2", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: T.ink3 }, children: "用户名（执行时才提交）" }), input("exec-username", exec.username, function (v) { setExec(function (e) { return Object.assign({}, e, { username: v }); }); })] }),
+		                  jsx("label", { key: "3", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: T.ink3 }, children: "口令（执行时才提交；提交后立即清空）" }), input("exec-password", exec.password, function (v) { setExec(function (e) { return Object.assign({}, e, { password: v }); }); }, { password: true })] }),
 		                ] })
 		                : null,
 		              kind === "device.trust.confirm"
-		                ? jsx("label", { key: "f", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "指纹（必须与申请里写的完全一致）" }), input("exec-fingerprint", exec.fingerprint, function (v) { setExec(function (e) { return Object.assign({}, e, { fingerprint: v }); }); })] })
+		                ? jsx("label", { key: "f", style: { display: "block", fontSize: "12px" }, children: [jsx("span", { key: "l", style: { color: T.ink3 }, children: "指纹（必须与申请里写的完全一致）" }), input("exec-fingerprint", exec.fingerprint, function (v) { setExec(function (e) { return Object.assign({}, e, { fingerprint: v }); }); })] })
 		                : null,
 		              jsx(Button, { key: "go", "data-oecm-spike": "change-request-execute-ok", variant: "outline", size: "sm", onClick: doExecute, children: "确认执行" }),
 		            ] })
@@ -2746,7 +2818,7 @@ window.__ModuleLoader__.load({
 		        ] })
 		        : null,
 		      note
-		        ? jsx("div", { key: "n2", "data-oecm-spike": "change-request-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: note.text })
+		        ? jsx("div", { key: "n2", "data-oecm-spike": "change-request-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? T.dangerInk : T.ink2 }, children: note.text })
 		        : null,
 		    ],
 		  });
@@ -2946,26 +3018,26 @@ window.__ModuleLoader__.load({
 		        "data-percent": String(pct),
 		        "data-done": String(view.done),
 		        "data-total": String(view.total),
-		        style: { height: "6px", borderRadius: "3px", background: "var(--dsw-alias-bg-l2, rgba(0,0,0,0.08))", overflow: "hidden", margin: "6px 0" },
+		        style: { height: "6px", borderRadius: "3px", background: T.surface2, overflow: "hidden", margin: "6px 0" },
 		        children: [
-		          jsx("div", { key: "f", style: { width: String(pct) + "%", height: "100%", background: "var(--dsw-alias-label-secondary)" } }),
+		          jsx("div", { key: "f", style: { width: String(pct) + "%", height: "100%", background: T.ink2 } }),
 		        ],
 		      });
 
 		  let body;
 		  if (view.kind === "loading") {
-		    body = jsx("div", { "data-oecm-spike": "progress-loading", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "正在取进度…" });
+		    body = jsx("div", { "data-oecm-spike": "progress-loading", style: { color: T.ink3 }, children: "正在取进度…" });
 		  } else if (view.kind === "none") {
 		    // ★★ 404 no_progress ⇒ **没在跑**：这里**没有 bar 元素**（不是 0% 的条）
 		    body = jsx("div", { "data-oecm-spike": "progress-none", children: "当前没有在跑的巡检（后端 404 no_progress：它自己写着「这不是「进度 0%」」）。" });
 		  } else if (view.kind === "error") {
-		    body = jsx("div", { "data-oecm-spike": "progress-error", style: { color: "var(--dsw-alias-state-error-primary)" }, children:
+		    body = jsx("div", { "data-oecm-spike": "progress-error", style: { color: T.dangerInk }, children:
 		      "取进度失败：" + view.message + "（" + view.code + "）" + (view.required === "" ? "" : "—— 需要能力 " + view.required) });
 		  } else if (view.kind === "running") {
 		    body = jsxs("div", { key: "r", "data-oecm-spike": "progress-running", children: [
 		      jsx("div", { key: "1", children: "state=" + view.state + " · 已完成 " + String(view.done) + "/" + String(view.total) + (view.currentStep === "" ? "" : " · 当前步 " + view.currentStep) }),
 		      bar,
-		      jsx("div", { key: "2", "data-oecm-spike": "progress-polling", style: { color: "var(--dsw-alias-label-tertiary)" }, children:
+		      jsx("div", { key: "2", "data-oecm-spike": "progress-polling", style: { color: T.ink3 }, children:
 		        "每 1 秒刷新（轮询；界面上的数字最坏晚 1 秒）" }),
 		    ] });
 		  } else if (view.kind === "success") {
@@ -2977,7 +3049,7 @@ window.__ModuleLoader__.load({
 		    // ★★ 失败**不画条**（percent 是 null ⇒ 上面那个 bar 压根没构造）：显示失败在哪一步 + 后端的话
 		    body = jsxs("div", { key: "f", "data-oecm-spike": "progress-failed", children: [
 		      jsx("div", { key: "1", children: "state=" + view.state + " · 未完成 " + String(view.done) + "/" + String(view.total) + (view.failedStep === "" ? "" : " · 失败在 " + view.failedStep) }),
-		      view.message === "" ? null : jsx("div", { key: "2", "data-oecm-spike": "progress-failed-message", style: { color: "var(--dsw-alias-state-error-primary)" }, children: withEmphasis(view.message) }),
+		      view.message === "" ? null : jsx("div", { key: "2", "data-oecm-spike": "progress-failed-message", style: { color: T.dangerInk }, children: withEmphasis(view.message) }),
 		    ] });
 		  } else {
 		    body = jsx("div", { key: "o", "data-oecm-spike": "progress-other", children:
@@ -2988,9 +3060,9 @@ window.__ModuleLoader__.load({
 		    "data-oecm-spike": "progress",
 		    "data-progress-kind": view.kind,
 		    "data-progress-ticks": String(ticks),
-		    style: { marginBottom: "12px", padding: "10px", border: "1px solid var(--dsw-alias-border-l2)", borderRadius: "8px", fontSize: "12px" },
+		    style: { marginBottom: "12px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px" },
 		    children: [
-		      jsx("div", { key: "h", style: { color: "var(--dsw-alias-label-tertiary)" }, children: "这台设备的巡检进度（每次现读后端，不缓存）" }),
+		      jsx("div", { key: "h", style: { color: T.ink3 }, children: "这台设备的巡检进度（每次现读后端，不缓存）" }),
 		      body,
 		    ],
 		  });
