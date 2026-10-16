@@ -1206,12 +1206,11 @@ window.__ModuleLoader__.load({
 		    "data-oecm-spike": "pending",
 		    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
 		    children: [
-		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "待批的巡检申请" }),
-		      jsxs("details", { key: "n", style: { marginBottom: "8px" }, children: [
-		        jsx("summary", { style: { cursor: "pointer", userSelect: "none", fontSize: "11.5px", color: T.ink3 }, children: "口径（点开看机制）" }),
-		        jsx("div", { style: { fontSize: "12px", color: T.ink3, marginTop: "5px", lineHeight: 1.7 }, children:
-		          "只列出等待批准的申请；批准会回传这一行的摘要（防盲签）。状态名与摘要都来自后端，面板不翻译、不重算。" }),
+		      jsxs("h2", { key: "h", style: { fontSize: "14px", fontWeight: 620, margin: "0 0 4px" }, children: [
+		        "待批的巡检申请",
+		        jsx(HelpDot, { slot: "help-pending-approvals", text: "只有能批准的人看得到；批准要回传这一行的摘要（防盲签），状态名与摘要都来自后端。" }),
 		      ] }),
+
 		      // ★ 后端给的 count **只在它与列出来的条数对不上时**才显示。
 		      //   改版前它是无条件的 `后端给的计数：count=0` —— 那是把 JSON 字段名端给运维，
 		      //   而用户明明已经看见下面的列表了（0 条也已经有空态那句话）。
@@ -1939,9 +1938,10 @@ window.__ModuleLoader__.load({
 		              "data-oecm-spike": "danger-zone",
 		              style: { marginTop: "32px", paddingTop: "16px", borderTop: "1px solid " + T.danger, maxWidth: "860px" },
 		              children: [
-		                jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 620, margin: "0 0 4px", color: T.dangerInk }, children: "危险操作" }),
-		                jsx("div", { key: "n", style: { fontSize: "12px", color: T.ink3, marginBottom: "14px" }, children:
-		                  "下面两个动作会改变这台设备的纳管状态。删除不可撤销 —— 设备与凭据一起删掉；审计记录仍然保留。" }),
+		                jsxs("h2", { key: "h", style: { fontSize: "14px", fontWeight: 620, margin: "0 0 14px", color: T.dangerInk }, children: [
+		                  "危险操作",
+		                  jsx(HelpDot, { slot: "help-danger", text: "这两个动作会改变纳管状态；删除不可撤销（设备与凭据一起删，审计记录保留）。" }),
+		                ] }),
 		                              // ★ t78：撤销信任的**入口**（只有 device.manage 才有）
 		                              canManage
 		                                ? jsxs("div", { key: "u", style: { marginTop: "8px" }, children: [
@@ -2243,6 +2243,34 @@ window.__ModuleLoader__.load({
 		        : jsx("td", { key: "i", style: Object.assign({}, cell, { fontSize: "12.5px", color: T.ink3 }), title: props.lastInspectionTitle, children: "—" }),
 		      jsx("td", { key: "x", "aria-hidden": "true", style: Object.assign({}, cell, { color: T.ink3, textAlign: "right", width: "28px" }), children: "›" }),
 		    ],
+		  });
+		}
+
+		/**
+		 * 标题旁的小问号：hover 出**一句**说明。
+		 *
+		 * ⚠️ 为什么不是一个可展开的「口径」块（我先做成了那个，用户否掉了）：
+		 *    用户看过实际界面后的判断 —— "与其用可展开的口径，不如用一个问号放在面板标题后面，
+		 *    hover 时用 tooltip 进行简短的介绍"。理由很实在：机制说明**不是**日常要读的东西，
+		 *    常驻占正文（管理页四个块四段 prose）会把数据淹掉；
+		 *    折叠起来虽然省了正文，但那一行"点开看机制"本身仍然占位、仍然要多点一次。
+		 * ⚠️ `title` 只放**一句**：原生 tooltip 不做换行排版，长段落根本读不了
+		 *    （把整段机制说明塞进 title 等于既没显示好、又丢了可读性）。
+		 *    更长的说明留在**代码注释**里 —— 它本来就该在那儿，正文不必承担这个职责。
+		 */
+		function HelpDot(props) {
+		  const jsx = require("react/jsx-runtime").jsx;
+		  return jsx("span", {
+		    "data-oecm-spike": props.slot ?? "help-dot",
+		    title: props.text,
+		    "aria-label": props.text,
+		    style: {
+		      display: "inline-flex", alignItems: "center", justifyContent: "center",
+		      width: "14px", height: "14px", marginLeft: "6px", borderRadius: "50%",
+		      border: "1px solid " + T.line2, color: T.ink3, background: T.surface,
+		      fontSize: "10px", fontWeight: 700, lineHeight: 1, cursor: "help", verticalAlign: "middle",
+		    },
+		    children: "?",
 		  });
 		}
 
@@ -2837,12 +2865,11 @@ window.__ModuleLoader__.load({
 		    "data-oecm-spike": "device-requests",
 		    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
 		    children: [
-		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "待批的设备变更申请" }),
-		      jsxs("details", { key: "n", style: { marginBottom: "8px" }, children: [
-		        jsx("summary", { style: { cursor: "pointer", userSelect: "none", fontSize: "11.5px", color: T.ink3 }, children: "口径（点开看机制）" }),
-		        jsx("div", { style: { fontSize: "12px", color: T.ink3, marginTop: "5px", lineHeight: 1.7 }, children:
-		          "kind 与 state 都是后端原值（device.add / device.delete / device.trust.confirm / device.credential.write）。批准要回传这一行的摘要；覆盖凭据的那一类还要手打设备 id。" }),
+		      jsxs("h2", { key: "h", style: { fontSize: "14px", fontWeight: 620, margin: "0 0 4px" }, children: [
+		        "待批的设备变更申请",
+		        jsx(HelpDot, { slot: "help-device-requests", text: "kind 与 state 是后端原值；批准要回传这一行的摘要，覆盖凭据的那一类还要手打设备 id。" }),
 		      ] }),
+
 		      body,
 		      note
 		        ? jsx("div", { key: "s", "data-oecm-spike": "device-requests-note", style: { fontSize: "12px", marginTop: "8px", color: note.tone === "danger" ? T.dangerInk : T.ink2 }, children: note.text })
@@ -2961,12 +2988,11 @@ window.__ModuleLoader__.load({
 		    "data-oecm-spike": "change-request",
 		    style: { marginBottom: "20px", padding: "12px", border: "1px solid " + T.line, borderRadius: "8px" },
 		    children: [
-		      jsx("h2", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 4px" }, children: "发起设备变更申请" }),
-		      jsxs("details", { key: "n", style: { marginBottom: "8px" }, children: [
-		        jsx("summary", { style: { cursor: "pointer", userSelect: "none", fontSize: "11.5px", color: T.ink3 }, children: "口径（点开看机制）" }),
-		        jsx("div", { style: { fontSize: "12px", color: T.ink3, marginTop: "5px", lineHeight: 1.7 }, children:
-		          "申请不落任何变更：先由人批准，再由申请人自己领票执行（两步、两份审计）。覆盖凭据那一类，口令与用户名只在执行时才提交。" }),
+		      jsxs("h2", { key: "h", style: { fontSize: "14px", fontWeight: 620, margin: "0 0 4px" }, children: [
+		        "发起设备变更申请",
+		        jsx(HelpDot, { slot: "help-change-request", text: "申请不落任何变更：先由人批准，再由申请人领票执行（两步、两份审计）。口令只在执行时才提交。" }),
 		      ] }),
+
 		      jsx("label", { key: "k", style: { display: "block", fontSize: "12px", marginBottom: "6px" }, children: [
 		        jsx("span", { key: "l", style: { color: T.ink3 }, children: "变更种类（后端的 kind 原值）" }),
 		        jsx("select", {
@@ -3347,7 +3373,13 @@ window.__ModuleLoader__.load({
 		    "data-progress-ticks": String(ticks),
 		    style: { marginBottom: "12px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px" },
 		    children: [
-		      jsx("div", { key: "h", style: { color: T.ink3 }, children: "这台设备的巡检进度（每次现读后端，不缓存）" }),
+		      // ⚠️ 这一行**不动**：括号里那两句是**操作信息**，不是机制说明 ——
+		      //    「每次现读后端，不缓存」说明它不会给你看旧数，「每 1 秒刷新」说明它自己会动。
+		      //    我一度把它挪进问号的 tooltip，被 `progress-wire.test.mjs` 那条措辞网拦下了：
+		      //    那两句是 t81 特意定死的（此前写的是"后端快照"，会让人以为不会动）——
+		      //    把它们藏进 tooltip 等于把"这页是活的"这件事藏起来，那是**倒退**。
+		      //    ⇒ 问号只用于**机制说明**（下面几个块的"为什么这样设计"），不用于操作信息。
+		      jsx("div", { key: "h", style: { fontSize: "12px", color: T.ink3 }, children: "这台设备的巡检进度（每次现读后端，不缓存 · 每 1 秒刷新）" }),
 		      body,
 		    ],
 		  });
