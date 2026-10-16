@@ -146,3 +146,53 @@ test("★ ④ 措辞：标题不再说「快照」（它会让人以为不会动
   assert.ok(source.includes("每次现读后端，不缓存"), "应当改成「每次现读后端，不缓存」");
   assert.ok(source.includes("每 1 秒刷新"), "t81 定死的「每 1 秒刷新」必须保留");
 });
+
+// ===========================================================================
+// ★★ 2026-10-16：进度到终态 ⇒ 报告必须**自动**重取
+//
+// 真实的故障现场（用户实测）：点「重新巡检」，进度区写着
+//     `state=SUCCESS · 已完成 4/4`
+// 而下面报告区那句还是
+//     「还没有巡检报告」
+// —— 因为**报告是跑完才在 OECM 里生成的**，而面板只在挂载/刷新时取报告。
+// 用户得**手动点一次「刷新(只读)」**才看得见刚跑出来的报告。中间那段时间界面**自相矛盾**。
+//
+// ⚠️ 这条网盯的是**调用**（"少了一次调用"就是这条 bug 的形态）：
+//    ① ProgressBlock 必须在终态**通知外面**；
+//    ② 那个出口必须被父组件接上，且接的动作是**重取报告**（bump nonce）。
+//    只写其中一半都等于没修（正是这条 bug 反复出现的原因）。
+// ===========================================================================
+
+test("★★ 静态接线：进度到终态必须通知外面（删掉这个出口 ⇒ 报告永远要手动刷新）", () => {
+  const i = source.indexOf("function ProgressBlock(props) {");
+  assert.ok(i >= 0, "找不到 ProgressBlock");
+  const body = source.slice(i, source.indexOf("\nfunction ", i + 10) >= 0 ? source.indexOf("\nfunction ", i + 10) : undefined);
+  assert.ok(
+    body.includes("props.onSettled"),
+    "★ ProgressBlock 里没有 `props.onSettled` —— 报告区不会知道巡检已经跑完，\n" +
+      "  界面会自相矛盾（进度 SUCCESS / 报告却说「还没有巡检报告」）。\n实际：\n" + body.slice(0, 400),
+  );
+  assert.ok(
+    /settledRef/.test(body),
+    "★ 终态通知必须**只发一次**（用 ref 记住）—— 否则「重取 ⇒ 重渲染 ⇒ 再通知」会自激。\n实际：\n" + body.slice(0, 400),
+  );
+});
+
+test("★★ 静态接线：父组件把 onSettled 接成**重取报告**（bump nonce），而不是别的动作", () => {
+  const i = source.indexOf("jsx(ProgressBlock, {");
+  assert.ok(i >= 0, "找不到 ProgressBlock 的调用点");
+  const call = source.slice(i, source.indexOf("}),", i));
+  assert.ok(
+    /onSettled:/.test(call),
+    "★ 调用点没有传 `onSettled` —— 出口定义了但没人接，等于没修：\n" + call,
+  );
+  assert.ok(
+    /setNonce\(/.test(call),
+    "★ `onSettled` 必须接成**重取报告**（bump nonce）；接成别的动作（比如再 bump 进度）会自激：\n" + call,
+  );
+  // 反面对照：不许把它接到进度自己的 token 上（那会变成"进度触发进度"的环）
+  assert.ok(
+    !/setProgressToken\(/.test(call),
+    "★ `onSettled` 不许接到进度自己的 token 上 —— 那是自激环：\n" + call,
+  );
+});

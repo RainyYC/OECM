@@ -1591,7 +1591,13 @@ function DeviceReportScreen(props) {
         style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "0 20px 20px" },
         children: jsxs("div", { children: [
           // ★ t83 进度区（**只在专属视图**：那是"这台设备在跑什么"）
-          jsx(ProgressBlock, { key: "pg", deviceId: props.deviceId, refetchToken: progressToken }),
+          jsx(ProgressBlock, {
+            key: "pg",
+            deviceId: props.deviceId,
+            refetchToken: progressToken,
+            // 跑完 ⇒ 报告这时才在 OECM 里生成 ⇒ 让本屏重取一次（见 ProgressBlock 里的说明）
+            onSettled: function () { setNonce(function (n) { return n + 1; }); },
+          }),
           // ★ t75 设备事实（身份/信任/凭据；全是后端字段原样）+ 删除入口
           jsxs("section", {
             key: "facts",
@@ -2977,6 +2983,26 @@ function ProgressBlock(props) {
   const jsx = require("react/jsx-runtime").jsx;
 
   const [view, setView] = React.useState({ kind: "loading" });
+
+  /**
+   * ★★ 跑到**终态**时通知外面一次（用户实测到的一次自相矛盾）。
+   *
+   * ⚠️ 真实的故障现场：点「重新巡检」→ 进度区写着 `state=SUCCESS · 已完成 4/4`，
+   *    而下面报告区那句还是「还没有巡检报告」—— 因为**报告是跑完才在 OECM 里生成的**，
+   *    而面板只在挂载/刷新时取报告。用户得**手动点一次「刷新(只读)」**才看得见刚跑出来的报告。
+   *    ⇒ 终态时让外面重取一次报告。
+   * ⚠️ 每种终态**只通知一次**（ref 记住），否则"重取 ⇒ 重渲染 ⇒ 再通知"会自激。
+   * ⚠️ 与既有接线纪律不冲突：`shouldPoll` 的语义、触发成功才重取进度、刷新不动进度，
+   *    一条都没动 —— 这里只是**多了一条出口**（进度 → 报告）。
+   */
+  const settledRef = React.useRef(null);
+  React.useEffect(function () {
+    const terminal = ["success", "failed", "cancelled"].indexOf(view.kind) >= 0;
+    if (!terminal) { settledRef.current = null; return; }
+    if (settledRef.current === view.kind) return;
+    settledRef.current = view.kind;
+    if (typeof props.onSettled === "function") props.onSettled();
+  }, [view.kind]);
   const [ticks, setTicks] = React.useState(0);
   /** ★ t87：触发成功后的有界宽限（见下面 `progressShouldPoll` 的说明）。 */
   const [forcePoll, setForcePoll] = React.useState(false);
