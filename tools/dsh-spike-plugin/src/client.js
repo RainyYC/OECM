@@ -299,6 +299,11 @@ const PILL_PAIR = Object.assign({}, PILL_BASE, {
  *    （查表走 `hasOwnProperty` —— `PILL_PAIR["constructor"]` 会命中原型上的函数，
  *    那会把一个函数当色对用，而且不报错）。
  * ⚠️ 中文标签是给人看的，**后端原值由调用方放进 `title`** —— 一个都不能丢。
+ *
+ * ★ 可选 `glyph`：把前面那颗"点"换成**有形状**的标记（勾 / 叉 / 信息圈 / 减号圈…，
+ *   见 `STATUS_GLYPH`）。**只给逐条结论那一行用**：那一行要求"形状 + 颜色 + 措辞"
+ *   三样一起区分状态，不能只靠颜色（设计稿 04；色盲可达性）。
+ *   计数胶囊与图例仍用默认的点（同一屏里不要把同一状态画成两种图形语法）。
  */
 function Pill(props) {
   const jsxs = require("react/jsx-runtime").jsxs;
@@ -318,7 +323,9 @@ function Pill(props) {
     },
     children: [
       // 点用 currentColor（与文字同色）⇒ 换档只改一处
-      jsx("span", { key: "d", "aria-hidden": "true", style: { width: "6px", height: "6px", borderRadius: "50%", background: "currentColor", flex: "none" } }),
+      props.glyph
+        ? jsx(StatusGlyph, { key: "d", kind: props.glyph })
+        : jsx("span", { key: "d", "aria-hidden": "true", style: { width: "6px", height: "6px", borderRadius: "50%", background: "currentColor", flex: "none" } }),
       jsx("span", { key: "t", children: props.children }),
     ],
   });
@@ -557,26 +564,240 @@ function statusStyle(status) {
   return { tone: UNKNOWN_STYLE.tone, short: UNKNOWN_STYLE.short, suffix: UNKNOWN_STYLE.suffix };
 }
 
+// ============================================================================
+// ★★ 逐条结论的**形状**（设计稿 04：色盲可达性）
+//
+// 只靠颜色区分状态是不合格的（红绿难分的用户看不出「未通过」与「通过」）。
+// 所以每一族状态还有一颗固定的**图形**，与胶囊文字一起出现：
+//   通过 = 勾 · 未通过 = 叉 · 观测值 = 信息圈 · 缺失 = 警告三角 ·
+//   跳过 = 减号圈 · 收敛过渡 = 时钟 · 配置关闭 = 斜杠圈 · 未登记 = 问号圈
+//
+// ⚠️ 图形只按**状态名**取，绝不按"后果/严重级别"取：
+//    `OBSERVED` 绝不能画成勾（那就等于把它读成通过了，纪律②）；
+//    `SKIPPED_*` 也不能画成勾或叉（它们是"没评估"，不是结论）。
+// ⚠️ 查表必须走 `hasOwnProperty`：`STATUS_GLYPH["constructor"]` 会命中原型上的函数，
+//    那会把一个函数当成图形名传下去、而且不报错（与 `PILL_PAIR` 同一个坑）。
+// ⚠️ 未登记的状态名 → `help`（问号圈），**不猜好坏**。
+// ============================================================================
+const STATUS_GLYPH = {
+  PASS: "check",
+  FAIL: "cross",
+  OBSERVED: "info",
+  DATA_MISSING: "warn",
+  SKIPPED_ROLE: "minus",
+  SKIPPED_IDLE_CROSS: "minus",
+  SKIPPED_UNUSED: "minus",
+  PENDING_CONVERGENCE: "clock",
+  DISABLED: "slash",
+};
+
+function statusGlyphKind(status) {
+  return Object.prototype.hasOwnProperty.call(STATUS_GLYPH, status) ? STATUS_GLYPH[status] : "help";
+}
+
+/**
+ * 一颗**有形状、无颜色字面量**的状态标记（`currentColor` 取外层胶囊的 ink）。
+ *
+ * ⚠️ 只画在 16×16 的 viewBox 里、按 `size` 缩放：这样它在 11px 的胶囊里也认得出，
+ *    而且与 `Pill` 的高度（21px）不打架。
+ */
+function StatusGlyph(props) {
+  const jsx = require("react/jsx-runtime").jsx;
+  const kind = typeof props.kind === "string" ? props.kind : "help";
+  const size = typeof props.size === "number" ? props.size : 11;
+  const base = {
+    width: size, height: size, viewBox: "0 0 16 16", fill: "none",
+    "aria-hidden": "true", focusable: "false",
+    style: { flex: "none", display: "block" },
+  };
+  const stroke = { stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round", strokeLinejoin: "round" };
+  const circle = function (key) {
+    return jsx("circle", { key: key, cx: 8, cy: 8, r: 5.6, stroke: "currentColor", strokeWidth: 1.5 });
+  };
+  const dot = function (key, cy) {
+    return jsx("circle", { key: key, cx: 8, cy: cy, r: 0.85, fill: "currentColor" });
+  };
+  if (kind === "check") {
+    return jsx("svg", Object.assign({}, base, { children: jsx("path", Object.assign({ d: "M3.4 8.4l3 3 6.2-7" }, stroke)) }));
+  }
+  if (kind === "cross") {
+    return jsx("svg", Object.assign({}, base, { children: jsx("path", Object.assign({ d: "M4.6 4.6l6.8 6.8M11.4 4.6l-6.8 6.8" }, stroke)) }));
+  }
+  if (kind === "info") {
+    return jsx("svg", Object.assign({}, base, { children: [circle("c"), jsx("path", Object.assign({ key: "s", d: "M8 7.3v3.9" }, stroke)), dot("d", 5.1)] }));
+  }
+  if (kind === "warn") {
+    return jsx("svg", Object.assign({}, base, { children: [
+      jsx("path", Object.assign({ key: "t", d: "M8 2.4l5.5 10.1H2.5z" }, stroke)),
+      jsx("path", Object.assign({ key: "s", d: "M8 6.6v3.1" }, stroke)),
+      dot("d", 11.9),
+    ] }));
+  }
+  if (kind === "minus") {
+    return jsx("svg", Object.assign({}, base, { children: [circle("c"), jsx("path", Object.assign({ key: "s", d: "M5.4 8h5.2" }, stroke))] }));
+  }
+  if (kind === "clock") {
+    return jsx("svg", Object.assign({}, base, { children: [circle("c"), jsx("path", Object.assign({ key: "s", d: "M8 4.9V8l2.1 1.4" }, stroke))] }));
+  }
+  if (kind === "slash") {
+    return jsx("svg", Object.assign({}, base, { children: [circle("c"), jsx("path", Object.assign({ key: "s", d: "M4.7 4.7l6.6 6.6" }, stroke))] }));
+  }
+  // help（未登记的状态名）
+  return jsx("svg", Object.assign({}, base, { children: [
+    circle("c"),
+    jsx("path", Object.assign({ key: "s", d: "M6.2 6.3a1.9 1.9 0 1 1 2.5 1.8c-.5.2-.7.5-.7 1v.3" }, stroke)),
+    dot("d", 11.7),
+  ] }));
+}
+
+/**
+ * 状态**档名 → 图形色**（纯 status 色：只给圆点/左边框这类图形，**不当文字色**）。
+ *
+ * ⚠️ 两套档名都要能解析（`success`/`warning` 是原语 `Tag` 的档名，`ok`/`warn` 是我们自己的）：
+ *    解析不出来就退回 `neutral` —— 与 `Pill` 的兜底同一条规矩。
+ */
+const TONE_GRAPHIC = {
+  ok: T.ok, success: T.ok,
+  warn: T.warn, warning: T.warn,
+  danger: T.danger,
+  info: T.info,
+  neutral: T.neutral,
+};
+
+function toneGraphic(tone) {
+  return Object.prototype.hasOwnProperty.call(TONE_GRAPHIC, tone) ? TONE_GRAPHIC[tone] : T.neutral;
+}
+
 /**
  * `notRun` 四类原因的**处置口径**：什么意思 + 该谁去处理。
  *
  * ⚠️ 键必须与后端 `InspectionReport.NotRunReason` 的 wire 名逐字一致；
  *    未登记的原因**照样显示原名**并提示"本面板未登记其口径"，绝不猜。
- * ⚠️ 这份表是**后端 KDoc 的转述**，存在与后端漂移的风险——
- *    已上报：理想做法是让 API 把 `meaning`/`owner` 一起给出来。
+ * ⚠️ 这份表只是**兜底**：引擎已经把 `meaning` / `owner` 做成了数据（`NotRunReason` 的字段，
+ *    声明为"唯一事实来源"）—— 报告 JSON 里就带着它们，**优先用后端那份**（见 `notRunText`）。
+ *    本表用于后端没给这两个字段的情形（老报告/字段缺失），所以它必须与后端同义，
+ *    不能自己加判断（"这是缺陷"这类话只在后端这么说时才说）。
+ * ⚠️ `short` 是**正文里**的短标签（一行一个未跑行要用）：后端 reason 是内部枚举，
+ *    正文不显示原始枚举名（那条原始值在 `title` 与「技术细节」里）。
  */
 const NOT_RUN_DOCTRINE = {
-  DISABLED_BY_CONFIG: { meaning: "运维自己的选择：配置里该检查项 enabled=false（§2 的 #8/#9 写路径默认如此）。", owner: "运维（要跑就改配置）" },
-  NO_IMPLEMENTATION: { meaning: "没有插件提供这一项：待补齐实现。在补上之前本项没有任何结论，不能当成通过。", owner: "开发（补插件）" },
-  FAILED: { meaning: "执行中抛异常（只影响这一项，被隔离）。这是缺陷。", owner: "开发（按 detail 里的异常类型与消息定位）" },
-  SKIPPED_BY_ITEM: { meaning: "检查项自己判定「本设备不适用」。这是有信息量的结论，不是失败。", owner: "若与预期不符 → 查该检查项的取数范围（运维+开发）" },
+  DISABLED_BY_CONFIG: { short: "配置关闭", meaning: "运维自己的选择：配置里该检查项 enabled=false（§2 的 #8/#9 写路径默认如此）。", owner: "运维（要跑就改配置）" },
+  NO_IMPLEMENTATION: { short: "没有实现", meaning: "没有插件提供这一项：待补齐实现。在补上之前本项没有任何结论，不能当成通过。", owner: "开发（补插件）" },
+  FAILED: { short: "执行失败", meaning: "执行中抛异常（只影响这一项，被隔离）。", owner: "开发（按 detail 里的异常类型与消息定位）" },
+  SKIPPED_BY_ITEM: { short: "本设备不适用", meaning: "检查项自己判定「本设备不适用」。这是有信息量的结论，不是失败。", owner: "若与预期不符 → 查该检查项的取数范围（运维+开发）" },
 };
 
 function notRunDoctrine(reason) {
   const known = NOT_RUN_DOCTRINE[reason];
   if (known !== undefined) return known;
-  return { meaning: "未登记的原因（后端新增？）—— 原样显示，不猜它的含义。", owner: "先查后端模型的定义" };
+  return { short: "未登记原因", meaning: "未登记的原因（后端新增？）—— 原样显示，不猜它的含义。", owner: "先查后端模型的定义" };
 }
+
+/**
+ * 未跑项的**展示文本**：**优先用后端给的那一份**。
+ *
+ * 引擎的 `NotRunReason` 把"含义 + 该谁处理"做成了数据（注释里写明是**唯一事实来源**），
+ * 报告 JSON 因此带着 `meaning` / `owner`。面板再转述一份就会漂移
+ * （`NOT_RUN_DOCTRINE` 正是那种转述）⇒ 有后端字段就用后端的，
+ * 没有才退回本地表。**两边都不猜**：只显示，不追加判断。
+ */
+function notRunText(item) {
+  const doc = notRunDoctrine(item.reason);
+  const pick = function (v, fallback) { return typeof v === "string" && v.trim() !== "" ? v : fallback; };
+  return { short: doc.short, meaning: pick(item.meaning, doc.meaning), owner: pick(item.owner, doc.owner) };
+}
+
+// ============================================================================
+// ★★ 报告正文的「逐项清单」：筛选族与排序（设计稿 04）
+//
+// 设计稿 04 把 12 个检查项从"一堵墙"改成"一行一项、点开看逐条"：
+//   ① 折叠态：编号 + 名称 + **各状态的计数**（每个数字都是后端 `status` 的一次计数）；
+//   ② 展开态：逐条 subject / 期望 / 实际 / 说明；
+//   ③ 顶部筛选项：全部 / 仅未通过 / 观测 / 跳过 / 缺失 —— **只决定哪些行显示**，
+//      不动任何计数、不动任何状态（关掉 JS 时默认全部显示）。
+//
+// ⚠️ 筛选族是**呈现分堆**，不是给状态改名：每个族的成员都逐字是后端状态名，
+//    胶囊上印的仍是后端原名。族的**数字**是该族放行多少**行**（与点下去看到的行数一致），
+//    它不对任何一行下结论。
+// ⚠️ 「观测」**不属于「通过」**：它单独一族、单独着色（info/蓝）——
+//    这是纪律②的守门点（`OBSERVED` 不得被读成通过）。
+// ============================================================================
+const CHECK_FILTERS = [
+  { key: "all", label: "全部", keys: [], title: "全部检查项（含本次未跑的项）" },
+  { key: "fail", label: "仅未通过", keys: ["FAIL"], title: "只显示含 FAIL 的检查项" },
+  { key: "observed", label: "观测", keys: ["OBSERVED"], title: "只显示含 OBSERVED 的检查项（观测值不是结论）" },
+  { key: "skipped", label: "跳过", keys: ["SKIPPED_ROLE", "SKIPPED_IDLE_CROSS", "SKIPPED_UNUSED"], title: "只显示含跳过类状态（SKIPPED_ROLE / SKIPPED_IDLE_CROSS / SKIPPED_UNUSED）的检查项" },
+  { key: "missing", label: "缺失", keys: ["DATA_MISSING"], title: "只显示含 DATA_MISSING 的检查项（该读到的叶子没读到）" },
+];
+
+/**
+ * 一个检查项**落进哪些筛选族**（只数后端报出来的 `status`，不推导任何东西）。
+ *
+ * ⚠️ `pass` 不是筛选项（顶部没有"仅通过"），但它仍是这一行的一个**事实**，
+ *    所以照样写进 `data-families`（排障/量测要看得出"这一项确实报了 PASS"）。
+ */
+function checkFamilies(counts) {
+  const out = [];
+  if ((counts.PASS ?? 0) > 0) out.push("pass");
+  for (const f of CHECK_FILTERS) {
+    if (f.key === "all") continue;
+    if (f.keys.some(function (k) { return (counts[k] ?? 0) > 0; })) out.push(f.key);
+  }
+  return out;
+}
+
+/** 筛选项是否放行这一行（`all` 放行一切）。 */
+function filterMatches(filter, families) {
+  if (filter === "all") return true;
+  return families.indexOf(filter) >= 0;
+}
+
+/**
+ * 折叠行里计数胶囊的**排列顺序**（只有呈现顺序，不改任何数值）。
+ * 与设计稿 04 的列顺序一致：结论两档在前，然后过程各档。
+ * **未登记的状态名排在最后、按字母序** —— 一个都不吞。
+ */
+const STATUS_ORDER = [
+  "PASS", "FAIL", "OBSERVED", "DATA_MISSING",
+  "SKIPPED_ROLE", "SKIPPED_IDLE_CROSS", "SKIPPED_UNUSED",
+  "PENDING_CONVERGENCE", "DISABLED",
+];
+
+/** 这一行要印哪些状态（只印**后端真的报了**的；0 条的不占位置）。 */
+function orderedStatuses(counts) {
+  const known = STATUS_ORDER.filter(function (k) { return (counts[k] ?? 0) > 0; });
+  const extra = Object.keys(counts)
+    .filter(function (k) { return STATUS_ORDER.indexOf(k) < 0; })
+    .sort();
+  return known.concat(extra);
+}
+
+/**
+ * 检查项按**编号**排序（设计稿："按编号"）。编号是字符串（"1"…"12"）——
+ * 纯字典序会把 "10" 排到 "2" 前面，故数字串按数值比，其余按字典序。
+ * ⚠️ 这只是**呈现顺序**：不动任何一项的内容与计数。
+ */
+function compareCheckId(a, b) {
+  const na = Number(a);
+  const nb = Number(b);
+  const aNum = String(a).trim() !== "" && !Number.isNaN(na);
+  const bNum = String(b).trim() !== "" && !Number.isNaN(nb);
+  if (aNum && bNum) return na - nb;
+  if (aNum) return -1;
+  if (bNum) return 1;
+  return String(a).localeCompare(String(b));
+}
+
+/**
+ * 面板的**状态词汇表**（原始状态名 → 本页短标签）：给「技术细节」那一行用。
+ *
+ * ⚠️ 这张表由 `STATUS_STYLE` **现算**：后端新增状态、面板补登记之后它自动跟上，
+ *    不需要再手抄一遍（手抄的那份会漂移 —— 这正是要防的）。
+ */
+function statusVocabulary() {
+  return Object.keys(STATUS_STYLE).map(function (k) { return k + "=" + statusStyle(k).short; }).join(" · ");
+}
+
 
 /**
  * ISO 时间 → **给人看的本地时间**（到秒）；**返回字符串**。
@@ -678,80 +899,206 @@ function OecmIcon(props) {
   });
 }
 
-/** 一条结论。⚠️ 只呈现后端给的字段，不判断"这算不算问题"。 */
+/**
+ * 一条结论（展开态的一行）：**状态 / 对象 / 期望 / 实际 / 说明**（设计稿 04 的 `ent`）。
+ *
+ * ⚠️ 只呈现后端给的字段，不判断"这算不算问题"。
+ * ★ 状态**三样同时区分**（设计稿 04 的要求，不能只靠颜色）：
+ *   ① 形状：胶囊前那颗 11px 的图形（勾 / 叉 / 信息圈 / 减号圈…，见 `STATUS_GLYPH`）；
+ *   ② 颜色：胶囊与左侧那道 2px 竖条（色从 `STATUS_STYLE.tone` 来，**不新造配色**）；
+ *   ③ 措辞：胶囊里印**后端状态名原样**，旁边一句 `STATUS_STYLE.short`
+ *      （长解释只在 `title` —— 那是改版后定下的分工，语义一个字没丢）。
+ * ⚠️ 左边那道竖条是**图形**，故用纯 status 色（`T.ok` / `T.danger`…）；
+ *    文字色一律走 ink 对（纯 status 色当文字会掉到 AA 以下，见文件头 ②）。
+ * ⚠️ `expected=` / `actual=` 那种 JSON 字段名式的写法不进正文：正文用「期望 / 实际」，
+ *    值仍是后端原值（一个都没删）。两个都能为空 —— 空的就不画那一格，不补"未知"。
+ */
 function ResultRow(props) {
   const jsxs = require("react/jsx-runtime").jsxs;
   const jsx = require("react/jsx-runtime").jsx;
-  const Tag = require(PRIMITIVES).Tag;
   const r = props.result;
   const style = statusStyle(r.status);
+  const hasExpected = r.expected !== null && r.expected !== undefined;
+  const hasActual = r.actual !== null && r.actual !== undefined;
+  const kv = function (key, label, value) {
+    return jsxs("span", { key: key, style: { minWidth: 0 }, children: [
+      jsx("b", { key: "k", style: { color: T.ink3, fontWeight: 520, marginRight: "4px" }, children: label }),
+      jsx("span", { key: "v", style: { fontFamily: T.mono, overflowWrap: "anywhere" }, children: withEmphasis(value) }),
+    ] });
+  };
   return jsxs("div", {
     "data-oecm-spike": "result",
     "data-status": r.status,
     style: {
       display: "grid",
-      gridTemplateColumns: "minmax(170px, 240px) 1fr",
-      gap: "12px",
-      padding: "8px 0",
-      borderTop: "1px solid " + T.line,
+      gridTemplateColumns: "minmax(126px, 158px) minmax(104px, 168px) minmax(0, 1fr)",
+      gap: "4px 16px",
       alignItems: "start",
+      padding: "10px 8px 10px 12px",
+      // 第一条不画上边线：它的上面就是展开区的分隔线（画两条会在 8px 内出现两道线）
+      borderTop: props.first ? "0" : "1px solid " + T.line,
+      borderLeft: "2px solid " + toneGraphic(style.tone),
     },
     children: [
       jsxs("span", {
         key: "s",
-        style: { display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap" },
+        style: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "4px", minWidth: 0 },
         children: [
-          // ⚠️ 改用我们自己的 `Pill`（不是 DSH 原语 `Tag`）：`Tag` 的 neutral 档**无描边**，
-      //    在画布上看不见框（用户实测报的就是这个）。`Pill` 有 ink 派生的描边，两套主题都有形。
-      jsx(Pill, { key: "t", tone: style.tone, children: r.status }),
-          // ⚠️ 正文只印**短标签**；那句长解释进 `title`（悬停才出现）——
-          //    用户看过实际界面后的判断："这种括号太长了，影响观感，也没什么意义"。
-          //    语义一个字没丢：长解释仍在 `suffix` 里，只是不再占正文。
-          jsx("span", { key: "d", title: style.suffix, style: { fontSize: "12px", color: T.ink3 }, children: style.short }),
+          // ⚠️ 用我们自己的 `Pill`（不是 DSH 原语 `Tag`）：`Tag` 的 neutral 档**无描边**，
+          //    在画布上看不见框（用户实测报的就是这个）。`Pill` 有 ink 派生的描边，两套主题都有形。
+          jsx(Pill, { key: "t", tone: style.tone, glyph: statusGlyphKind(r.status), title: style.suffix, children: r.status }),
+          jsx("span", {
+            key: "d", title: style.suffix,
+            style: { fontSize: "10.5px", color: T.ink3, lineHeight: 1.35, overflowWrap: "anywhere" },
+            children: style.short,
+          }),
         ],
       }),
-      jsxs("span", { key: "b", style: { minWidth: 0 }, children: [
-        jsx("code", { key: "sub", "data-oecm-spike": "subject", style: { fontFamily: "var(--dsw-font-family-mono, monospace)" }, children: r.subject }),
-        r.detail !== null && r.detail !== undefined
-          ? jsx("div", { key: "d", "data-oecm-spike": "detail", style: { color: T.ink2, marginTop: "2px" }, children: withEmphasis(r.detail) })
-          : null,
-        (r.expected !== null && r.expected !== undefined) || (r.actual !== null && r.actual !== undefined)
-          ? jsx("div", { key: "e", style: { color: T.ink3, fontSize: "12px", marginTop: "2px" }, children: ["expected=", withEmphasis(r.expected), "  actual=", withEmphasis(r.actual)] })
-          : null,
-      ] }),
+      jsx("code", {
+        key: "sub",
+        "data-oecm-spike": "subject",
+        style: { fontFamily: T.mono, fontSize: "12.5px", color: T.ink, overflowWrap: "anywhere", lineHeight: 1.45 },
+        children: r.subject,
+      }),
+      jsxs("span", {
+        key: "fx",
+        style: { display: "flex", gap: "16px", flexWrap: "wrap", fontSize: "12.5px", minWidth: 0, color: T.ink, lineHeight: 1.6 },
+        children: [
+          hasExpected ? kv("e", "期望", r.expected) : null,
+          hasActual ? kv("a", "实际", r.actual) : null,
+        ],
+      }),
+      r.detail !== null && r.detail !== undefined
+        ? jsx("p", {
+          key: "why",
+          "data-oecm-spike": "detail",
+          style: { gridColumn: "2 / -1", margin: 0, fontSize: "12.5px", color: T.ink2, overflowWrap: "anywhere", lineHeight: 1.6 },
+          children: withEmphasis(r.detail),
+        })
+        : null,
     ],
   });
 }
 
 /**
- * 一个检查项的**可折叠区块**（t41）：默认折叠，标题行信息完整，逐条结论在展开后才渲染。
+ * 清单里的**一行**（原生 `<details>`）：折叠态一行、展开态是它自己的 body。
  *
- * ⚠️ 折叠原语用的是 DSH 自己的 `DisclosureRow`（**不是**自己造的视觉）：
- *    它给到 `role="button"` + `tabIndex=0` + `aria-expanded` + **Enter/Space** 切换
- *    （见原语实现：`expandOnRowClick` ⇒ 这一套都挂上）。
- *    ⚠️ 它**不透传 `aria-controls`**（props 里没有属性透传渠道）—— 全局那个按钮才有
- *       （`Button` 会把 `...rest` 透传下去）。这是如实记录，不是我漏了。
+ * 检查项与「未跑项」共用这一层 —— 两行的几何完全一致（编号列、名称列、右侧计数列
+ * 竖着对得齐），这正是"12 项不是一堵墙"的前提。
+ *
+ * ⚠️ `open` 是**受控**的：面板按 checkId 记展开集合（刷新后保留、换设备才重置）。
+ *    `onToggle` 只在"用户真的改了"时回报（见 `CheckItem` 上方的说明）。
+ * ⚠️ `hidden` 只用于筛选项：**不删除**任何一行（筛掉的行仍在 DOM 里，`data-families`
+ *    也还在）—— 计数与状态从来不由筛选项改写。
+ */
+function ReportRow(props) {
+  const React = require("react");
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  // 悬停底色：原生 `<summary>` 的 :hover 没有内联写法（与设备页那个 details 同法）。
+  const [hover, setHover] = React.useState(false);
+  return jsxs("details", {
+    "data-oecm-spike": "check",
+    "data-check-id": props.checkId,
+    "data-kind": props.kind,
+    // 筛选项只认这个属性：族来自后端 status 的计数（不重算、不改名）
+    "data-families": props.families,
+    "data-expanded": props.expanded ? "true" : "false",
+    open: props.expanded,
+    hidden: props.hidden === true,
+    onToggle: function (e) {
+      // ⚠️ 只在**与受控值不一致**时回报：`open` 是受控的，回报后 setState 会让 React
+      //    再写一次属性 ⇒ toggle 事件还会来一次，不判等就无限来回。
+      const now = e.currentTarget.open === true;
+      if (now !== props.expanded) props.onOpenChange(props.checkId, now);
+    },
+    style: { borderBottom: "1px solid " + T.line },
+    children: [
+      jsxs("summary", {
+        key: "s",
+        // 新钩子（只有本版有）：量测/测试用它，避免按文本命中的是旧实现
+        "data-oecm-spike": "report-item",
+        "aria-expanded": props.expanded ? "true" : "false",
+        onMouseEnter: function () { setHover(true); },
+        onMouseLeave: function () { setHover(false); },
+        style: {
+          // `display:flex` 与 `listStyle:none` 一起用才把浏览器默认那个三角去掉
+          // （`::-webkit-details-marker` 是伪元素，内联样式够不着）
+          display: "flex", alignItems: "center", gap: "10px",
+          padding: "9px 14px", minHeight: "44px", boxSizing: "border-box",
+          listStyle: "none", cursor: "pointer",
+          background: hover ? T.surface2 : "transparent",
+          transition: "background .1s",
+        },
+        children: [
+          props.icon,
+          jsx("span", {
+            key: "no",
+            style: { fontFamily: T.mono, fontVariantNumeric: "tabular-nums", fontSize: "12.5px", color: T.ink3, minWidth: "20px", textAlign: "right", flex: "none" },
+            children: props.checkId,
+          }),
+          jsx("span", {
+            key: "nm",
+            style: { flex: "1 1 auto", minWidth: 0, fontWeight: 600, fontSize: "13.5px", letterSpacing: "-.005em", color: T.ink, overflowWrap: "anywhere" },
+            children: props.name,
+          }),
+          jsx("span", {
+            key: "cnt",
+            "data-oecm-spike": "check-counts",
+            style: { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "6px", flexWrap: "wrap", flex: "0 0 auto", maxWidth: "60%" },
+            children: props.countPills,
+          }),
+          jsx("span", {
+            key: "cv",
+            "aria-hidden": "true",
+            style: { flex: "none", color: T.ink3, fontSize: "10px", transform: props.expanded ? "rotate(90deg)" : "none", transition: "transform .15s" },
+            children: "▶",
+          }),
+        ],
+      }),
+      // ⚠️ 折叠时**不渲染**结论行（原生 `<details>` 本身也会把内容留在 DOM 里，
+      //    若不判 open，1727 条结论在折叠态也会全部进 DOM —— README §15.7 的性能语义
+      //    "省下的不只是高度" 就丢了）。
+      props.expanded
+        ? jsx("div", {
+          key: "b",
+          "data-oecm-spike": "check-body",
+          style: { padding: "4px 14px 14px 14px", background: T.surface2, borderTop: "1px solid " + T.line },
+          children: props.children,
+        })
+        : null,
+    ],
+  });
+}
+
+/**
+ * 一个检查项的**可折叠行**（设计稿 04：一行一项）：默认折叠，折叠态一行说清
+ * 「编号 + 名称 + 各状态计数」，展开后才渲染逐条结论。
+ *
+ * ⚠️ 折叠原语是**原生 `<details>` / `<summary>`**（本文件「技术细节」那一块早就用它，
+ *    设计稿 04 也是这个写法）：键盘可聚焦、Enter/Space 切换、读屏有展开态 ——
+ *    不需要再自绘一个 button 视觉，也不会出现"点得动但键盘按不动"的两套行为。
+ *    ⚠️ 展开状态**仍由面板受控**（按 checkId 记在 `expanded` 里）——
+ *      「全部展开/折叠」按钮与「刷新后保留」那两条语义才成立。
+ *    ⚠️ 不传 `aria-controls`：`summary` 与它自己的 `details` 的控制关系是结构自带的；
+ *      全局那个按钮仍有 `aria-controls`（`Button` 会把 `...rest` 透传下去）。
  *
  * ⚠️ 纪律不变：折叠只是**呈现方式**。状态名、计数、结论一个字都没动；
- *    标题行里的每个数字仍是后端 JSON 的字段或它的一次计数。
+ *    折叠行里的每个数字仍是后端 JSON 的字段或它的一次计数。
  *
  * @param props.entry 后端给的 `{checkId, name, results[]}`
  * @param props.open 是否展开（**受控**：状态由面板持有，才能在"刷新"后保留）
- * @param props.onToggle 切换回调（面板侧按 checkId 记）
+ * @param props.onOpenChange `(checkId, open)` 回调（面板侧按 checkId 记）
  */
 function CheckItem(props) {
-  const React = require("react");
-  // ⚠️ `DisclosureRow` 是 `memo` 的（浅比较）：回调必须**稳定**，否则每渲染一次都要重建子树。
-  //    面板给的 `onToggle` 是 useCallback 稳定的；这里再按 checkId 绑一次。
-  const onToggle = React.useCallback(function () { props.onToggle(props.checkId); }, [props.onToggle, props.checkId]);
   const jsxs = require("react/jsx-runtime").jsxs;
   const jsx = require("react/jsx-runtime").jsx;
   const primitives = require(PRIMITIVES);
   const entry = props.entry;
+  const results = entry.results ?? [];
 
   const counts = {};
-  for (const r of entry.results) counts[r.status] = (counts[r.status] ?? 0) + 1;
-  const order = Object.keys(counts).sort();
+  for (const r of results) counts[r.status] = (counts[r.status] ?? 0) + 1;
 
   /**
    * 标题行的状态标记：**按后端报的计数走一条优先级阶梯**（判据是"后端到底报了什么"）。
@@ -942,46 +1289,37 @@ function CheckItem(props) {
     children: markerChild,
   });
 
-  // 标题行（折叠/展开**都**显示 —— keepContentWhenOpen 的效果，见原语实现）
-  const headerContent = jsxs("span", {
-    key: "hdr",
-    "data-oecm-spike": "check-counts",
-    style: { display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "12px", color: T.ink2 },
-    children: [
-      jsx("span", { key: "n", children: "结论 " + String(entry.results.length) + " 条 · " + order.map((k) => k + "=" + String(counts[k])).join(" · ") }),
-      failCount > 0
-        ? jsx(primitives.Tag, { key: "f", tone: "danger", children: "FAIL " + String(failCount) }, "fail")
-        : null,
-      props.open
-        ? null
-        : jsx("span", { key: "c", style: { color: T.ink3 }, children: "（展开看 " + String(entry.results.length) + " 条）" }),
-    ],
+  // ── 折叠态的一行：编号 + 名称 + 各状态的**计数胶囊** ────────────────────────
+  //    ⚠️ 胶囊上印**后端状态名原样**（`PASS` / `SKIPPED_ROLE`），不造中文别名；
+  //       短标签与长解释留在 `title`（`STATUS_STYLE` 的 `.short` / `.suffix` 分工不变）。
+  //    ⚠️ 每个数字都是后端 `status` 的一次计数（0 条的状态不占位置）。
+  const countPills = orderedStatuses(counts).map(function (k) {
+    const st = statusStyle(k);
+    return jsx(Pill, {
+      key: k,
+      slot: "report-count-" + k,
+      tone: st.tone,
+      title: String(counts[k]) + " 条 · " + st.short + "（" + st.suffix + "）",
+      children: k + " " + String(counts[k]),
+    });
   });
 
   const name = entry.name ?? "";
-  const title = name === "" ? "检查项 " + entry.checkId : "检查项 " + entry.checkId + " · " + name;
+  const nameText = name === "" ? "检查项 " + entry.checkId : name;
 
-  return jsx("div", {
-    "data-oecm-spike": "check",
-    "data-check-id": entry.checkId,
-    "data-expanded": props.open ? "true" : "false",
-    style: { marginBottom: "12px" },
-    children: jsx(primitives.DisclosureRow, {
-      icon: icon,
-      title: title,
-      open: props.open,
-      expandable: true,
-      expandOnRowClick: true, // ⇒ role=button + tabIndex + aria-expanded + Enter/Space
-      keepContentWhenOpen: true, // ⇒ 计数/FAIL 标签在展开后仍留在标题行上
-      onToggle: onToggle,
-      collapsedContent: headerContent,
-      className: "oecm-check-row",
-      children: jsx("div", {
-        "data-oecm-spike": "check-body",
-        style: { paddingLeft: "4px", borderTop: "1px solid " + T.line },
-        children: entry.results.map((r, i) => jsx(ResultRow, { key: String(i), result: r })),
-      }),
-    }),
+  return jsx(ReportRow, {
+    checkId: entry.checkId,
+    kind: "results",
+    families: checkFamilies(counts).join(" "),
+    expanded: props.open,
+    hidden: props.hidden,
+    onOpenChange: props.onOpenChange,
+    icon: icon,
+    name: nameText,
+    countPills: countPills,
+    // ⚠️ 折叠时连元素都不建（`ReportRow` 那边也不会挂 body）—— 与旧实现"折叠时不渲染
+    //    结论行"同一条性能语义（README §15.7）。
+    children: props.open ? results.map((r, i) => jsx(ResultRow, { key: String(i), result: r, first: i === 0 })) : null,
   });
 }
 
@@ -989,67 +1327,212 @@ function CheckItem(props) {
 const CheckItemMemo = require("react").memo(CheckItem);
 
 /**
- * 未跑项：**不是绿色、不是"已完成"**，而是明确的"没有结论"。
+ * 一个**未跑**的检查项（设计稿 04：未跑项也是清单里的一行，不另起一块）。
+ *
+ * 折叠态只写「未跑 · 原因短标签」；展开态给后端给的含义、该谁处理与明细。
+ * ⚠️ 未跑**不是**通过、也不是未通过：一律中性灰 + **虚线**圆点（`data-dot-state="none"`），
+ *    不允许着绿（纪律②；`.dot.none` 在设计稿里就是虚线圈）。
+ * ⚠️ 正文只印**中文短标签**；后端原始 `reason` 枚举进 `title` 与「技术细节」——
+ *    内部标识符不进正文，但也**没有被删掉**。
+ * ⚠️ `meaning` / `owner` **优先用后端给的那一份**（引擎把它们做成了数据，
+ *    是"唯一事实来源"）；本地表只在字段缺失时兜底（见 `notRunText`）。
+ */
+function NotRunRow(props) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const item = props.item;
+  const text = notRunText(item);
+  const reasonRaw = String(item.reason ?? "");
+  const checkId = item.checkId;
+  const name = item.name ?? "";
+  return jsx(ReportRow, {
+    checkId: checkId,
+    kind: "notrun",
+    families: "notrun",
+    expanded: props.open,
+    hidden: props.hidden,
+    onOpenChange: props.onOpenChange,
+    icon: jsx("span", {
+      "data-oecm-spike": "check-dot",
+      "data-dot-state": "none",
+      role: "img",
+      "aria-label": "本次未跑（没有结论）",
+      title: "本次未跑（没有结论）",
+      style: { display: "inline-flex", alignItems: "center", flex: "none" },
+      children: jsx("span", {
+        "aria-hidden": "true",
+        style: { width: "10px", height: "10px", borderRadius: "50%", border: "1px dashed " + T.ink3, display: "block", boxSizing: "border-box" },
+      }),
+    }),
+    name: name === "" ? "检查项 " + checkId : name,
+    countPills: jsx(Pill, {
+      slot: "report-notrun",
+      tone: "neutral",
+      title: "后端原值：reason=" + reasonRaw,
+      children: "未跑 · " + text.short,
+    }),
+    children: jsxs("div", {
+      "data-oecm-spike": "not-run-item",
+      "data-reason": reasonRaw,
+      style: { display: "grid", gap: "8px", paddingLeft: "12px", borderLeft: "2px solid " + T.line2 },
+      children: [
+        jsx("div", { key: "h", "data-oecm-spike": "report-notrun-reason", style: { fontWeight: 600, fontSize: "13px", color: T.ink2 }, children: "未跑 · " + text.short }),
+        jsx("p", { key: "m", "data-oecm-spike": "not-run-meaning", style: { margin: 0, fontSize: "12.5px", color: T.ink2, lineHeight: 1.6 }, children: withEmphasis(text.meaning) }),
+        jsx("p", { key: "o", "data-oecm-spike": "not-run-owner", style: { margin: 0, fontSize: "12.5px", color: T.ink3 }, children: "该谁处理：" + text.owner }),
+        item.detail !== null && item.detail !== undefined
+          ? jsx("p", { key: "d", style: { margin: 0, fontSize: "12px", color: T.ink3, lineHeight: 1.6 }, children: withEmphasis(item.detail) })
+          : null,
+      ],
+    }),
+  });
+}
+
+/**
+ * 未跑项的**汇总条**：只放"有多少项、它们没有结论、未跑不等于设备健康"这一句。
  * ⚠️ 强调用真正的 `<strong>` 元素 —— 本面板没有 markdown 渲染器，
  *    字符串里写 `**` 只会把记号原样显示给用户（t39 修的就是这个）。
+ * ⚠️ 逐项内容在清单里那几行的展开态（`NotRunRow`）：这一条不与它们重复第二遍。
  */
 function NotRunSection(props) {
   const jsxs = require("react/jsx-runtime").jsxs;
   const jsx = require("react/jsx-runtime").jsx;
-  const notRun = props.notRun;
+  const notRun = props.notRun ?? [];
   if (notRun.length === 0) return null;
   const n = String(notRun.length);
-  return jsxs("section", {
+  return jsxs("div", {
     "data-oecm-spike": "not-run-section",
     style: {
+      display: "flex", alignItems: "center", gap: "8px 14px", flexWrap: "wrap",
       border: "1px dashed " + T.line2,
-      borderRadius: "var(--dsw-radius-md, 8px)",
+      borderRadius: "8px",
       background: T.surface,
-      padding: "12px 16px",
-      marginBottom: "20px",
+      padding: "9px 12px",
+      marginBottom: "12px",
+      fontSize: "12px",
     },
     children: [
-      jsxs("div", { key: "t", "data-oecm-spike": "not-run-headline", style: { fontWeight: 500, marginBottom: "4px" }, children: [
-        jsx("span", { key: "g", "aria-hidden": "true", children: "⊘ " }),
+      jsxs("span", { key: "t", "data-oecm-spike": "not-run-headline", style: { fontWeight: 600, color: T.ink2 }, children: [
         "未跑 " + n + " 项：这些项",
         jsx("strong", { key: "s", children: "没有结论" }),
       ] }),
-      jsx("div", { key: "w", "data-oecm-spike": "not-run-warning", style: { color: T.warnInk, marginBottom: "8px" }, children:
-        "未跑 " + n + " 项没有结论，这不等于设备健康。请按下面四类口径逐类处理。" }),
-      jsx("ul", { key: "l", style: { margin: 0, paddingLeft: "18px" }, children: notRun.map((item, i) => {
-        const doc = notRunDoctrine(item.reason);
-        return jsxs("li", { key: String(i), "data-oecm-spike": "not-run-item", "data-reason": item.reason, style: { marginBottom: "8px" }, children: [
-          jsxs("div", { key: "a", children: [
-            jsx("strong", { key: "i", children: "检查项 " + item.checkId }),
-            jsx("span", { key: "r", "data-oecm-spike": "not-run-reason", style: { marginLeft: "6px" }, children: item.reason }),
-          ] }),
-          jsx("div", { key: "c", "data-oecm-spike": "not-run-meaning", style: { color: T.ink2 }, children: withEmphasis(doc.meaning) }),
-          jsx("div", { key: "d", "data-oecm-spike": "not-run-owner", style: { fontSize: "12px", color: T.ink3 }, children: "该谁处理：" + doc.owner }),
-          item.detail !== null && item.detail !== undefined
-            ? jsx("div", { key: "e", style: { fontSize: "12px", color: T.ink3 }, children: withEmphasis(item.detail) })
-            : null,
-        ] });
-      }) }),
+      jsx("span", { key: "w", "data-oecm-spike": "not-run-warning", style: { color: T.warnInk }, children:
+        "未跑不等于设备健康 —— 在下面清单里展开那一行，看每一项的原因与该谁处理。" }),
     ],
   });
 }
 
-/** 状态图例：把"观测值不是通过"写在明面上（色板用原语 Tag 的既有语义）。 */
+/**
+ * 状态点的**图例**（设计稿 04 的图例就是这几档）：颜色之外还有**形状**（虚线＝未跑），
+ * 所以不是"只靠颜色"。
+ *
+ * ⚠️ 这里只解释**状态点**，不再把 9 个原始状态名铺一遍：那张"原名 → 短标签"的对照
+ *    移到了「技术细节（后端原始字段）」（见 `ReportTech`）—— 正文不承担词汇表，
+ *    但**一个字都没删**。
+ */
 function Legend() {
   const jsxs = require("react/jsx-runtime").jsxs;
   const jsx = require("react/jsx-runtime").jsx;
-  const Tag = require(PRIMITIVES).Tag;
-  return jsxs("div", {
+  const items = [
+    { key: "fail", tone: T.danger, label: "有未通过结论" },
+    { key: "warn", tone: T.warn, label: "有缺失（该读到的没读到），且无未通过" },
+    { key: "ok", tone: T.ok, label: "有通过结论（无未通过、无缺失）" },
+    { key: "info", tone: T.info, label: "只有观测值 —— 没有结论，所以不是绿" },
+    { key: "idle", tone: T.neutral, label: "只有跳过或配置关闭 —— 没有结论" },
+    { key: "none", dashed: true, label: "本次未跑" },
+  ];
+  return jsx("div", {
     "data-oecm-spike": "legend",
-    style: { display: "flex", flexDirection: "column", gap: "6px", marginBottom: "20px" },
+    style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 16px", marginBottom: "14px", fontSize: "11.5px", color: T.ink3 },
+    children: items.map(function (it) {
+      return jsxs("span", {
+        key: it.key,
+        "data-oecm-spike": "report-legend-" + it.key,
+        style: { display: "inline-flex", alignItems: "center", gap: "6px", whiteSpace: "nowrap" },
+        children: [
+          jsx("span", {
+            key: "i",
+            "aria-hidden": "true",
+            style: {
+              width: "10px", height: "10px", borderRadius: "50%", flex: "none", boxSizing: "border-box",
+              background: it.dashed ? "transparent" : it.tone,
+              border: it.dashed ? "1px dashed " + T.ink3 : "none",
+            },
+          }),
+          jsx("span", { key: "t", children: it.label }),
+        ],
+      });
+    }),
+  });
+}
+
+/**
+ * 报告正文的「技术细节（后端原始字段）」折叠块。
+ *
+ * ⚠️ 正文里不出现内部标识符（原始枚举、JSON 字段名、wire 名）—— 它们全在这里，
+ *    一个都没删：排障时点一下就能与后端原值对上（与设备页同一条纪律）。
+ * ⚠️ 这里还放**原始状态名 → 本页短标签**的对照（旧版 `Legend` 的那份对照没丢）：
+ *    正文里的胶囊印的是后端原名，这张表让人对得上"这个名字在本页是什么意思"。
+ *    对照表由 `STATUS_STYLE` **现算** ⇒ 后端新增状态、面板补登记后自动跟上。
+ */
+function ReportTech(props) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const report = props.report ?? {};
+  const counts = props.counts ?? {};
+  const notRun = props.notRun ?? [];
+  const entries = props.entries ?? [];
+  const raw = function (v) { return String(v ?? ""); };
+  const rows = [
+    jsx(TechRow, {
+      key: "id",
+      slot: "report-tech-id",
+      label: "报告标识",
+      value: "device=" + raw(report.device) + " · startedAt=" + raw(report.startedAt) + " · receivedAt=" + raw(report.receivedAt),
+    }),
+    jsx(TechRow, {
+      key: "counts",
+      slot: "report-tech-counts",
+      label: "计数（原始）",
+      value: "checksWithResults=" + raw(counts.checksWithResults) + " · results=" + raw(counts.results) +
+        " · fail=" + raw(counts.fail) + " · notRun=" + raw(counts.notRun),
+    }),
+    jsx(TechRow, {
+      key: "rows",
+      slot: "report-tech-rows",
+      label: "逐项行",
+      value: String(entries.length + notRun.length) + " 行（有结果 " + String(entries.length) + " · 未跑 " + String(notRun.length) + "）",
+    }),
+    jsx(TechRow, { key: "voc", slot: "report-tech-status", label: "原始状态名", value: statusVocabulary() }),
+  ];
+  notRun.forEach(function (n, i) {
+    rows.push(jsx(TechRow, {
+      key: "nr" + String(i),
+      slot: "report-tech-notrun-" + String(i),
+      label: "未跑项 " + String(n.checkId),
+      value: jsxs("span", { children: [
+        jsx("span", { key: "r", "data-oecm-spike": "not-run-reason", children: raw(n.reason) }),
+        jsx("span", { key: "t", children: " —— " + notRunText(n).short }),
+      ] }),
+    }));
+  });
+  return jsxs("details", {
+    "data-oecm-spike": "report-tech",
+    style: { borderTop: "1px solid " + T.line },
     children: [
-      jsx("div", { key: "r", style: { display: "flex", flexWrap: "wrap", gap: "12px" }, children: Object.keys(STATUS_STYLE).map((k) => {
-        const st = statusStyle(k);
-        return jsxs("span", { key: k, style: { display: "inline-flex", alignItems: "center", gap: "6px" }, children: [
-          jsx(Pill, { key: "g", tone: st.tone, children: k }),
-          jsx("span", { key: "s", title: st.suffix, style: { fontSize: "12px", color: T.ink3 }, children: st.short }),
-        ] });
-      }) }),
+      jsxs("summary", {
+        key: "s",
+        style: { cursor: "pointer", userSelect: "none", display: "flex", alignItems: "center", gap: "7px", listStyle: "none", padding: "11px 14px", fontSize: "12px", color: T.ink3 },
+        children: [
+          jsx("span", { key: "c", "aria-hidden": "true", style: { display: "inline-block", fontSize: "10px" }, children: "▶" }),
+          jsx("span", { key: "t", children: "技术细节（后端原始字段）" }),
+        ],
+      }),
+      jsx("div", {
+        key: "b",
+        "data-oecm-spike": "report-tech-body",
+        style: { padding: "0 14px 14px", display: "grid", gap: "7px" },
+        children: rows,
+      }),
     ],
   });
 }
@@ -1450,7 +1933,7 @@ function DeviceReportScreen(props) {
   }, [reason]);
 
   /**
-   * 折叠状态：**按 checkId 记**，由面板持有（`DisclosureRow` 是受控组件）。
+   * 折叠状态：**按 checkId 记**，由面板持有（`<details open>` 是受控的）。
    *
    * ★ 为什么要放在这里、而不是放在取数 effect 里：
    *   "刷新"只改 `nonce` ⇒ 取数 effect 重跑并 `setState(...)`，
@@ -1458,14 +1941,20 @@ function DeviceReportScreen(props) {
    *   ⚠️ 唯一的重置时机是**设备变了**（`report.device` 与上一次不同）：
    *      换了设备就是换了一个上下文，沿用上一台的展开集合没有意义
    *      （同一台设备重跑巡检 —— device 不变 —— **不重置**，这正是用户要的）。
+   *   ⚠️ 「未跑项」也在同一个集合里（它们也是清单里的一行，`checkId` 不会重）。
    */
   const [expanded, setExpanded] = React.useState(function () { return new Set(); });
+  /**
+   * 筛选项（设计稿 04）：**只决定哪些行显示**，不动任何计数、不动任何状态。
+   * 与展开集合同一套纪律：刷新保留，换设备重置。
+   */
+  const [filter, setFilter] = React.useState("all");
   const deviceRef = React.useRef(null);
-  const toggleOne = React.useCallback(function (checkId) {
+  const setOneOpen = React.useCallback(function (checkId, open) {
     setExpanded(function (prev) {
       const next = new Set(prev);
-      if (next.has(checkId)) next.delete(checkId);
-      else next.add(checkId);
+      if (open) next.add(checkId);
+      else next.delete(checkId);
       return next;
     });
   }, []);
@@ -1485,10 +1974,11 @@ function DeviceReportScreen(props) {
         if (body === null) {
           setState({ phase: "error", error: { code: "UPSTREAM_ERROR", message: "本插件的宿主路由没有返回 JSON", detail: "HTTP " + String(res.status) } });
         } else if (body.ok === true) {
-          // ⚠️ 只在**换了设备**时清空折叠状态（见 expanded 的注释）；同设备重跑不清。
+          // ⚠️ 只在**换了设备**时清空折叠状态与筛选项（见 expanded 的注释）；同设备重跑不清。
           const device = body.report ? String(body.report.device) : null;
           if (deviceRef.current !== null && device !== deviceRef.current) {
             setExpanded(new Set());
+            setFilter("all");
           }
           deviceRef.current = device;
           setState({ phase: "ok", envelope: body });
@@ -1529,8 +2019,60 @@ function DeviceReportScreen(props) {
     const report = state.envelope.report;
     const counts = report.counts ?? {};
     const entries = report.reports ?? [];
-    // "全部展开"只在这些项**都**展开时才成立（0 项时不算展开 —— 否则按钮文案会反）
-    const allExpanded = entries.length > 0 && entries.every((e) => expanded.has(e.checkId));
+    const notRun = report.notRun ?? [];
+
+    // ★★ 设计稿 04：**一行一项**的清单（有结果的项 + 未跑的项都在里面）。
+    //    ⚠️ 这里只做**呈现上的合并与排序**：每行仍是后端给的那一项，
+    //       `checkId` / `name` / `results` / `reason` / `meaning` / `owner` 一个字段都没改写。
+    //    ⚠️ 排序 = "按编号"（设计稿的原话）：编号是字符串，`compareCheckId` 按数值比；
+    //       未跑项与有结果的项**一起排**（设计稿的 item 8 就是未跑项夹在中间）。
+    const resultRows = entries.map(function (e) {
+      const c = {};
+      for (const r of (e.results ?? [])) c[r.status] = (c[r.status] ?? 0) + 1;
+      return { kind: "results", id: String(e.checkId), entry: e, families: checkFamilies(c) };
+    });
+    const notRunRows = notRun.map(function (n) {
+      // 未跑项只落进 `notrun` 这一族：它没有结果，**不能**被算进任何状态族。
+      return { kind: "notrun", id: String(n.checkId), item: n, families: ["notrun"] };
+    });
+    const rows = resultRows.concat(notRunRows).sort(function (a, b) {
+      return compareCheckId(a.id, b.id);
+    });
+    const visibleRows = rows.filter(function (row) { return filterMatches(filter, row.families); });
+    const shownCount = visibleRows.length;
+    const hiddenOf = function (row) { return !filterMatches(filter, row.families); };
+    // "全部展开"只在这些行**都**展开时才成立（0 行时不算展开 —— 否则按钮文案会反）
+    const allExpanded = rows.length > 0 && rows.every(function (row) { return expanded.has(row.id); });
+
+    /** 顶部筛选项：**只决定哪些行显示**；数字 = 该族会显示多少**行**（与点下去看到的行数一致）。 */
+    const chips = CHECK_FILTERS.map(function (f) {
+      const n = rows.filter(function (row) { return filterMatches(f.key, row.families); }).length;
+      const on = filter === f.key;
+      return jsxs("button", {
+        key: f.key,
+        type: "button",
+        // 新钩子（只有本版有）：浏览器量测按它点，不会命中旧实现
+        "data-oecm-spike": "report-chip-" + f.key,
+        "data-filter": f.key,
+        "data-count": String(n),
+        "aria-pressed": on ? "true" : "false",
+        title: f.title,
+        onClick: function () { setFilter(f.key); },
+        style: {
+          appearance: "none", font: "inherit", cursor: "pointer",
+          display: "inline-flex", alignItems: "center", gap: "6px",
+          height: "27px", padding: "0 10px", borderRadius: T.rPill,
+          border: "1px solid " + (on ? T.brand : T.line2),
+          background: on ? T.brandBg : T.surface,
+          color: on ? T.ink : T.ink2,
+          fontSize: "12px", fontWeight: on ? 600 : 500,
+        },
+        children: [
+          jsx("span", { key: "l", children: f.label }),
+          jsx("span", { key: "n", style: { fontFamily: T.mono, fontVariantNumeric: "tabular-nums", fontSize: "11.5px", opacity: on ? 1 : 0.8 }, children: String(n) }),
+        ],
+      });
+    });
 
     // ★★ 计数条（设计稿 04 的核心）：把「**结论**」与「**过程**」分开摆。
     //    模型里只有 PASS / FAIL 是**判据结论**，其余（观测 / 缺失 / 三类跳过 / 过渡 / 关闭）
@@ -1651,47 +2193,92 @@ function DeviceReportScreen(props) {
         ],
       }),
       jsx(Legend, { key: "l" }),
-      jsx(NotRunSection, { key: "n", notRun: report.notRun ?? [] }),
-      jsxs("div", { key: "r", children: [
-        jsx("h2", { key: "h", style: { fontSize: "16px", fontWeight: 500, margin: "0 0 4px" }, children: "逐项结论（" + String(entries.length) + " 项有结果）" }),
-        jsxs("div", {
-          key: "ctl",
-          style: { display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap", margin: "8px 0 12px" },
-          children: [
-            jsx(Button, {
-              key: "all",
-              "data-oecm-spike": "toggle-all",
-              variant: "outline",
-              size: "sm",
-              // ⚠️ `Button` 会把 `...rest` 透传下去 ⇒ 这才是 `aria-controls` 能挂上的地方
-              "aria-controls": "oecm-checks",
-              "aria-expanded": allExpanded ? "true" : "false",
-              onClick: function () {
-                // 语义：**覆盖式** —— 按一次把**所有**项设成同一个目标状态，
-                // 因此它会覆盖单项的手工选择；之后单项仍可自由开关（见 README §15）。
-                setExpanded(allExpanded ? new Set() : new Set(entries.map((e) => e.checkId)));
-              },
-              children: allExpanded ? "全部折叠" : "全部展开",
+      jsx(NotRunSection, { key: "n", notRun: notRun }),
+      // ★★ 逐项清单（设计稿 04）：**一个卡片 = 表头（标题 + 全部展开 + 筛选项）+ 一行一项 + 空态 + 技术细节**。
+      //    ⚠️ 这里没有一句"本面板如何实现"的文本：机制说明归 HelpDot / 注释，
+      //       正文只放数据与操作性文案。
+      jsxs("section", {
+        key: "r",
+        "data-oecm-spike": "report-checks",
+        style: { border: "1px solid " + T.line, borderRadius: "8px", background: T.surface },
+        children: [
+          jsxs("div", {
+            key: "h",
+            style: { display: "flex", alignItems: "center", gap: "10px 12px", flexWrap: "wrap", padding: "12px 14px", borderBottom: "1px solid " + T.line },
+            children: [
+              jsx("h2", { key: "t", style: { fontSize: "14px", fontWeight: 620, letterSpacing: "-.005em", margin: 0 }, children: String(rows.length) + " 个检查项" }),
+              // ⚠️ 两处数字**单位不同**：上面计数条数的是「结论条数」，筛选项数的是「检查项数」。
+              //    这句话是**口径**（数据含义），不是面板实现说明 —— 故按既有裁决放进小问号的 title，
+              //    不占正文（用户明确否掉过常驻的机制说明段落）。
+              jsx(HelpDot, {
+                key: "hd",
+                slot: "report-help",
+                text: "筛选项上的数字是「含这一类的检查项数」（点下去会显示这么多行）；上方计数条上的数字是「结论条数」。",
+              }),
+              jsx("span", { key: "hint", style: { fontSize: "12px", color: T.ink3, fontWeight: 400 }, children: "按编号 · 点一行展开逐条判据" }),
+              jsx("div", { key: "sp", style: { flex: 1 } }),
+              jsx(Button, {
+                key: "all",
+                "data-oecm-spike": "toggle-all",
+                variant: "outline",
+                size: "sm",
+                // ⚠️ `Button` 会把 `...rest` 透传下去 ⇒ 这才是 `aria-controls` 能挂上的地方
+                "aria-controls": "oecm-checks",
+                "aria-expanded": allExpanded ? "true" : "false",
+                onClick: function () {
+                  // 语义：**覆盖式** —— 按一次把**所有行**设成同一个目标状态，
+                  // 因此它会覆盖单项的手工选择；之后单项仍可自由开关（见 README §15）。
+                  setExpanded(allExpanded ? new Set() : new Set(rows.map(function (row) { return row.id; })));
+                },
+                children: allExpanded ? "全部折叠" : "全部展开",
+              }),
+              jsx("div", {
+                key: "chips",
+                "data-oecm-spike": "report-chips",
+                role: "group",
+                "aria-label": "筛选检查项",
+                style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" },
+                children: chips,
+              }),
+            ],
+          }),
+          jsx("div", {
+            key: "list",
+            id: "oecm-checks",
+            "data-oecm-spike": "checks",
+            children: rows.map(function (row) {
+              if (row.kind === "notrun") {
+                return jsx(NotRunRow, {
+                  key: "nr-" + row.id,
+                  item: row.item,
+                  open: expanded.has(row.id),
+                  hidden: hiddenOf(row),
+                  onOpenChange: setOneOpen,
+                });
+              }
+              return jsx(CheckItemMemo, {
+                key: "ck-" + row.id,
+                checkId: row.entry.checkId,
+                entry: row.entry,
+                open: expanded.has(row.id),
+                hidden: hiddenOf(row),
+                onOpenChange: setOneOpen,
+              });
             }),
-            jsx("span", { key: "t", style: { fontSize: "12px", color: T.ink3 }, children:
-              "默认折叠：先看全貌，再按需展开。展开状态在「刷新」后保留（换设备才重置）。" }),
-          ],
-        }),
-        jsx("div", {
-          key: "list",
-          id: "oecm-checks",
-          "data-oecm-spike": "checks",
-          children: entries.map((entry) =>
-            jsx(CheckItemMemo, {
-              key: entry.checkId,
-              checkId: entry.checkId,
-              entry: entry,
-              open: expanded.has(entry.checkId),
-              onToggle: toggleOne,
-            }),
-          ),
-        }),
-      ] }),
+          }),
+          jsx("div", {
+            key: "empty",
+            "data-oecm-spike": "report-empty",
+            style: {
+              display: shownCount === 0 ? "flex" : "none",
+              alignItems: "center", justifyContent: "center", gap: "8px",
+              padding: "24px", fontSize: "12.5px", color: T.ink3,
+            },
+            children: "本次没有这一类的检查项 —— 空不等于异常，它只说明这一类这次没出现。",
+          }),
+          jsx(ReportTech, { key: "tech", report: report, counts: counts, entries: entries, notRun: notRun }),
+        ],
+      }),
       // ⚠️ 这里原先有一句「本面板只呈现后端结论，不做判定：…未在前端重算或改名。」
       //    用户看过实际界面后的判断：**这类"报告性文本"不满意** —— 它是在向使用者解释
       //    面板自己的实现纪律（照抄词汇表、用哪个原语、不重算），而使用者要的是数据。
