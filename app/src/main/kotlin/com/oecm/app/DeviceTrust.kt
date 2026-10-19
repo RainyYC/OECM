@@ -84,6 +84,28 @@ internal class DeviceTrust(
 
     fun lastProbeOf(id: String): ProbeRecord? = synchronized(lock) { lastProbe[id] }
 
+    /**
+     * 取一次指纹（[probe] 与 [probeHost] 的**唯一** KEX 实现）。
+     *
+     * ★ 为什么抽出来：两条路的失败分类必须**同口径**（连不上/握手失败都是 `Unreachable`），
+     *   各写一份 try/catch 迟早会一边多一句、一边少一句。
+     *
+     * @param onPresented 拿到对端出示的密钥后、返回之前要做的事（id 版用它记忆"最近一次 probe"）。
+     *        ⚠️ 刻意放在 try **里面**：原实现连这一步的异常都归为 `Unreachable`，行为不随重构改变。
+     */
+    private fun kex(
+        host: String,
+        port: Int,
+        policy: HostKeyPolicy,
+        onPresented: (HostKeyPresentation) -> Unit = {},
+    ): ProbeOutcome = try {
+        val presented = probeFn(host, port, policy)
+        onPresented(presented)
+        ProbeOutcome.Ok(presented)
+    } catch (t: Throwable) {
+        ProbeOutcome.Unreachable("${t.javaClass.simpleName}: ${t.message ?: "(无详情)"}")
+    }
+
     /** 探一次指纹。★ **不写锚、不改纳管状态**。 */
     fun probe(store: DeviceTable, id: String): ProbeOutcome {
         val device = store.get(id) ?: return ProbeOutcome.NotFound
@@ -96,14 +118,25 @@ internal class DeviceTrust(
             // 空信任库：不会写、也不会接受任何东西 —— 只负责把「对端出示了什么」带回来
             probeAnchor.policy()
         }
-        return try {
-            val presented = probeFn(device.host, device.port, policy)
+        return kex(device.host, device.port, policy) { presented ->
             remember(id, ProbeRecord(presented.fingerprint, presented.trusted, Instant.now(clock)))
-            ProbeOutcome.Ok(presented)
-        } catch (t: Throwable) {
-            ProbeOutcome.Unreachable("${t.javaClass.simpleName}: ${t.message ?: "(无详情)"}")
         }
     }
+
+    /**
+     * **无设备**的取指纹（向导的第一步：设备还不存在时先看对端出示了什么）。
+     *
+     * 与 [probe] 的差别刻意只有三条：
+     *  ① **不读、不写设备表**（本函数连 [DeviceTable] 参数都没有）；
+     *  ② 没有锚可比 ⇒ 用**空信任库**策略（与"有设备但没锚"那一支完全一样，
+     *     于是 `trusted=false` 不是失败，而是"给人判断"的输入）；
+     *  ③ **不记忆**最近一次 probe（没有设备 id 可记；之后的 `confirm` 也不会用到它）。
+     *
+     * ⚠️ 调用方必须**先**校验 host/port：非法值若漏进来，KEX 请求的 `require`
+     *    会变成 `Unreachable`（502），而那是**报文错误**（400）—— 分类会错。
+     */
+    fun probeHost(host: String, port: Int): ProbeOutcome =
+        kex(host, port, probeAnchor.policy())
 
     /**
      * 确认信任锚。

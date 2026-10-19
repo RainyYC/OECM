@@ -3,14 +3,19 @@
  * 设备与凭据的管理端点（t74 切片①/②/⑤ 的**第一条竖线**）
  *
  * ============================================================================
- * 【本片落的是哪四条（其余进后续切片）】
+ * 【本文件的端点（能力 → 路径）】
  *
- *   GET    /api/devices                （device.read）   列设备（配置 + 动态表）
- *   POST   /api/devices                （device.manage） 加设备（**独占创建**在 FileDeviceTable 里）
- *   DELETE /api/devices?id=<id>        （device.manage） 删设备（**连带删凭据**）
- *   POST   /api/devices/credentials    （device.credential.write） 写/覆盖凭据
+ *   GET    /api/devices                     （device.read）   列设备（设备表 + 动态信息）
+ *   POST   /api/devices                     （device.manage） 加设备（**独占创建**在 FileDeviceTable 里）
+ *   DELETE /api/devices?id=<id>             （device.manage） 删设备（**连带删凭据**）
+ *   POST   /api/devices/credentials         （device.credential.write） 写/覆盖凭据
+ *   POST   /api/devices/credentials/test    （device.credential.write） 只验证凭据，不落库
+ *   POST   /api/devices/trust/probe         （device.manage） 探指纹（**按 id**：设备必须已在表里）
+ *   POST   /api/devices/trust/probe-host    （device.manage） 探指纹（**无设备**：host:port 直连，不碰设备表）
+ *   POST   /api/devices/trust/confirm       （device.manage） 确认信任锚（必须回传界面看到的那个指纹）
+ *   DELETE /api/devices/trust?id=<id>       （device.manage） 撤销信任（回到 PENDING_TRUST）
  *
- *  ★ 还没做：`trust/probe|confirm|revoke`（切片③）与 `device-requests`（切片④）。
+ *  ★ 设备变更申请（`device-requests`，切片④）在 DeviceChangeRequestRoutes.kt。
  *
  * ============================================================================
  * 【口令的三条处置（其余两条在别的层）】
@@ -64,6 +69,14 @@ object DeviceAdminRoutes {
     /** `POST` 探指纹（**只握手，不认证、不改纳管状态**）。 */
     const val PATH_TRUST_PROBE: String = "/api/devices/trust/probe"
 
+    /**
+     * `POST` 探指纹，**不需要设备存在**（向导第一步用：还没建记录就先核对对端指纹）。
+     *
+     * ★ 与 [PATH_TRUST_PROBE] 的区别只有"从哪取 host/port"：那个查设备表，这个直接收报文。
+     *   KEX 与失败口径是**同一份**（见 [DeviceTrust.probeHost]）。
+     */
+    const val PATH_TRUST_PROBE_HOST: String = "/api/devices/trust/probe-host"
+
     /** `POST` 确认信任锚（**必须回传界面看到的那个指纹**）。 */
     const val PATH_TRUST_CONFIRM: String = "/api/devices/trust/confirm"
 
@@ -81,6 +94,7 @@ object DeviceAdminRoutes {
         "POST" to PATH_CREDENTIALS,
         "POST" to PATH_CREDENTIAL_TEST,
         "POST" to PATH_TRUST_PROBE,
+        "POST" to PATH_TRUST_PROBE_HOST,
         "POST" to PATH_TRUST_CONFIRM,
         "DELETE" to PATH_TRUST,
     )
@@ -104,6 +118,7 @@ object DeviceAdminRoutes {
         server.register("POST", PATH_CREDENTIALS) { r -> putCredential(r, config, store, credentials, runtimeProvider, clock, credentialValidator) }
         server.register("POST", PATH_CREDENTIAL_TEST) { r -> testCredential(r, store, runtimeProvider, clock, credentialValidator) }
         server.register("POST", PATH_TRUST_PROBE) { r -> probe(r, config, store, trust, runtimeProvider, clock) }
+        server.register("POST", PATH_TRUST_PROBE_HOST) { r -> probeHost(r, trust, runtimeProvider, clock) }
         server.register("POST", PATH_TRUST_CONFIRM) { r -> confirm(r, config, store, trust, runtimeProvider, clock) }
         server.register("DELETE", PATH_TRUST) { r -> revoke(r, config, store, trust, runtimeProvider, clock) }
         return server
@@ -467,6 +482,99 @@ object DeviceAdminRoutes {
                         "fingerprint" to p.fingerprint,
                         "short" to shortOf(p.fingerprint),
                         // ★ 把"策略接受了吗"如实交出去：false 是给人核对用的，不是错误。
+                        "trusted" to p.trusted.toString(),
+                        "reason" to (p.reason ?: ""),
+                        "knownHostsLine" to (p.knownHostsLine ?: ""),
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * `POST /api/devices/trust/probe-host` —— **无设备**探指纹（向导第一步）。
+     *
+     * ★ 它存在的理由（产品缺陷，不是"多一个接口"）：id 版 [probe] 必须先有设备记录
+     *   ⇒ 向导一开始就得建一台 `PENDING_TRUST` 设备；用户中途放弃就留下一台幽灵设备。
+     *   把创建推到**最后一步**，就必须能在"设备还不存在"时看指纹
+     *   ⇒ 本路由只做 KEX，**不读、不写设备表**。
+     *
+     * ⚠️ 能力与 id 版**完全同一个**（`device.manage`）：它同样是对一台设备发起一次连接，
+     *    不该因为"还没写进表"就降一档。
+     *
+     * ⚠️ 响应字段与 id 版**同形**（把 `id` 换成 `host`/`port`，其余一致），界面两侧共用一套渲染。
+     *    失败口径也照抄 id 版：连不上/握手失败 ⇒ **502**（设备侧的问题，不是我们的 500），
+     *    异常类名/消息只进审计，**不进响应**。
+     */
+    private fun probeHost(
+        request: WebRequest,
+        trust: DeviceTrust,
+        runtimeProvider: () -> AppRuntime,
+        clock: Clock,
+    ): WebResponse {
+        capability(request.caller, ApiCapability.DEVICE_MANAGE)?.let { return it }
+        val fields = parseBody(request) ?: return badBody()
+        val host = fields["host"]?.trim().orEmpty()
+        val rawPort = fields["port"]?.trim().orEmpty()
+        val port = rawPort.toIntOrNull()
+        if (host.isEmpty() || port == null || host.any { it.isISOControl() } || port !in 1..65535) {
+            // ★ 失败也留痕（与 id 版一致）；此时设备还不存在，目标就记报文里的 host:port。
+            audit(
+                runtimeProvider(), clock, request.caller, "device.trust.probe_host", "failed:bad_request",
+                "target" to "$host:$rawPort",
+            )
+            return badField(
+                when {
+                    host.isEmpty() -> "缺少 host"
+                    rawPort.isEmpty() -> "缺少 port"
+                    host.any { it.isISOControl() } -> "字段含控制字符"
+                    else -> "port 必须是数字且在 1..65535"
+                },
+            )
+        }
+        val target = "$host:$port"
+        return when (val outcome = trust.probeHost(host, port)) {
+            is ProbeOutcome.NotFound -> {
+                // ⚠️ 本路由不查设备表 ⇒ 走不到这一支（sealed 类型要求穷尽，不是兜底）。
+                noDevice()
+            }
+            is ProbeOutcome.Unreachable -> {
+                // ⚠️ 与 id 版同口径：**设备侧的问题** ⇒ 502；完整原因只进审计（运维查得到）。
+                audit(
+                    runtimeProvider(), clock, request.caller, "device.trust.probe_host", "failed:unreachable",
+                    "target" to target, "reason" to outcome.reason,
+                )
+                WebResponse(
+                    502,
+                    InspectionTriggerRoutes.jsonBody(
+                        "probe_failed",
+                        "取指纹失败：对端连不上或握手失败（细节见服务端日志与审计）",
+                        "target" to target,
+                    ),
+                )
+            }
+            is ProbeOutcome.Ok -> {
+                val p = outcome.presentation
+                // ★ 没有锚可比 ⇒ `trusted=false` 是常态；它**不是失败**（正是给人判断的输入）。
+                audit(
+                    runtimeProvider(), clock, request.caller, "device.trust.probe_host",
+                    if (p.trusted) "ok" else "ok:untrusted",
+                    "target" to target,
+                    // ★ 指纹是**公钥散列**（不是秘密）⇒ 可以进审计。
+                    "fingerprint" to p.fingerprint,
+                    "trusted" to p.trusted.toString(),
+                    "reason" to (p.reason ?: ""),
+                )
+                WebResponse(
+                    200,
+                    body = InspectionTriggerRoutes.jsonObject(
+                        // ⚠️ 没有 id（设备还不存在）：目标的标识就是报文的 host:port，
+                        //    与审计里的 `target` 是同一串。
+                        "host" to host,
+                        "port" to port.toString(),
+                        "algorithm" to "SHA256",
+                        "fingerprint" to p.fingerprint,
+                        "short" to shortOf(p.fingerprint),
                         "trusted" to p.trusted.toString(),
                         "reason" to (p.reason ?: ""),
                         "knownHostsLine" to (p.knownHostsLine ?: ""),

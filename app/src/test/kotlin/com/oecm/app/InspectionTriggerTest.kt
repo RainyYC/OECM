@@ -679,6 +679,8 @@ class InspectionTriggerTest {
                 "POST /api/devices/credentials/test",
                 // t74 切片③：信任流三条（probe / confirm / revoke）
                 "POST /api/devices/trust/probe",
+                // 无设备的取指纹（向导第一步：设备还不存在时先核对对端指纹；不写设备表）
+                "POST /api/devices/trust/probe-host",
                 "POST /api/devices/trust/confirm",
                 "DELETE /api/devices/trust",
                 // t74 切片④：设备变更申请的写路径（申请/批准/拒绝/执行）

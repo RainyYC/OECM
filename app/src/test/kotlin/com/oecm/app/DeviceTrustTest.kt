@@ -328,7 +328,7 @@ class DeviceTrustTest {
     }
 
     @Test
-    @DisplayName("★ Agent 打三条信任路由 ⇒ 403；配置设备 ⇒ 409 device_from_config；未知 ⇒ 404")
+    @DisplayName("★ Agent 打四条信任路由 ⇒ 403；未知 ⇒ 404")
     fun `capability and status codes`(@TempDir dir: Path) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
@@ -338,6 +338,8 @@ class DeviceTrustTest {
             call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, human, """{"id":"MOCK1","host":"127.0.0.1","port":"830"}""")
             for ((method, path, body) in listOf(
                 Triple("POST", DeviceAdminRoutes.PATH_TRUST_PROBE, """{"id":"MOCK1"}"""),
+                // 无设备的 probe-host：能力必须与 id 版**同一个**（device.manage），不因"还没建记录"降档
+                Triple("POST", DeviceAdminRoutes.PATH_TRUST_PROBE_HOST, """{"host":"127.0.0.1","port":"830"}"""),
                 Triple("POST", DeviceAdminRoutes.PATH_TRUST_CONFIRM, """{"id":"MOCK1","fingerprint":"SHA256:x","manual":"true"}"""),
                 Triple("DELETE", DeviceAdminRoutes.PATH_TRUST + "?id=MOCK1", null),
             )) {
@@ -345,6 +347,12 @@ class DeviceTrustTest {
                 assertEquals(403, res.statusCode(), "$method $path 必须要求 device.manage：${res.body()}")
                 assertTrue(res.body().contains("device.manage"), res.body())
             }
+            // ★ 被拒的 probe-host 不得连设备、也不得落设备（同 id 版：403 发生在读报文之前）
+            assertTrue(
+                runtime.audit.snapshot().none { it.action == "device.trust.probe_host" },
+                "403 不该留下 probe_host 审计（它连报文都没读）：" +
+                    "${runtime.audit.snapshot().filter { it.action == "device.trust.probe_host" }}",
+            )
             // ⚠️ 行为变了（t80）：原来还有一组"配置设备 ⇒ 409 device_from_config"的断言。
             //    配置设备这条路径整体删除 ⇒ 那组断言的前提消失（不是措辞变了）。
             // 未知设备 ⇒ 404（不泄露存在性）
@@ -372,6 +380,131 @@ class DeviceTrustTest {
             assertTrue(res.body().contains("probe_failed"), res.body())
             assertFalse(res.body().contains("Exception"), "不得把异常类型名抛给客户端：${res.body()}")
             assertTrue(runtime.audit.snapshot().any { it.action == "device.trust.probe" && it.result == "failed:unreachable" })
+        } finally {
+            runtime.close()
+        }
+    }
+
+    // ========================================================================
+    // 四、★ 无设备的 probe-host（向导第一步：设备还不存在就要能看指纹）
+    //
+    // 它修的是产品缺陷：id 版 probe 必须先建设备 ⇒ 用户放弃向导会留下一台
+    // PENDING_TRUST 幽灵设备。本路由只做 KEX，**不读、不写设备表**。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★★ 无设备 probe-host：200、指纹与 KEX 源一致、**设备表没有任何变化**（不需要设备存在）")
+    fun `host probe needs no device`(@TempDir dir: Path) {
+        val device = startMockDevice(MockScenarios.of("real-field").config(port = 0, hostKeyPath = dir.resolve("hk.ser")))
+        try {
+            val runtime = assemble(dir)
+            val port = runtime.webApi!!.port
+            val human = tokenOf(runtime.config.web.authFile, "human")
+            try {
+                val tableDir = dir.resolve("oecm-devices")
+                val before = FileDeviceTable.readOnly(tableDir).list().map { it.id to it.host }
+                assertEquals(emptyList<Pair<String, String>>(), before, "前置条件：设备表里一台设备都没有")
+
+                val res = call(
+                    port, "POST", DeviceAdminRoutes.PATH_TRUST_PROBE_HOST, human,
+                    """{"host":"127.0.0.1","port":"${device.port}"}""",
+                )
+                assertEquals(200, res.statusCode(), res.body())
+                assertEquals(
+                    device.hostKeyFingerprint,
+                    field(res.body(), "fingerprint"),
+                    "探到的必须是 KEX 源出示的那把钥匙：${res.body()}",
+                )
+                assertTrue(field(res.body(), "short").isNotEmpty(), "要给人一个便于口头核对的短形态：${res.body()}")
+                assertEquals("127.0.0.1", field(res.body(), "host"), res.body())
+                assertEquals(device.port.toString(), field(res.body(), "port"), res.body())
+
+                // ★★ 设备表**原样**：不新增、不修改（否则"最后一步才建设备"这条产品决定就失效了）
+                assertEquals(
+                    before,
+                    FileDeviceTable.readOnly(tableDir).list().map { it.id to it.host },
+                    "★ 无设备的 probe 不得动设备表（放弃向导不该留下任何记录）",
+                )
+                val deviceFiles = Files.list(tableDir).use { s -> s.toList().map { it.fileName.toString() } }
+                    .filter { it.endsWith(FileDeviceTable.FILE_SUFFIX) }
+                assertTrue(deviceFiles.isEmpty(), "★ 设备表目录里不得多出任何设备文件：$deviceFiles")
+
+                // ★ 审计：一次调用一条，target 是 host:port（不是设备 id）；指纹可以记
+                val rec = runtime.audit.snapshot().single { it.action == "device.trust.probe_host" }
+                assertEquals("ok:untrusted", rec.result, "没有锚 ⇒ trusted=false（不是失败）：${rec.result}")
+                assertEquals("127.0.0.1:${device.port}", rec.detail["target"])
+                assertFalse(rec.detail.containsKey("device"), "★ 不能记成设备 id（这台设备还不存在）：${rec.detail}")
+                assertEquals(device.hostKeyFingerprint, rec.detail["fingerprint"], "指纹可以进审计（公钥散列不是秘密）")
+            } finally {
+                runtime.close()
+            }
+        } finally {
+            runCatching { device.close() }
+        }
+    }
+
+    @Test
+    @DisplayName("★ 无设备 probe-host：缺/空 host 或 port、端口非数字/越界 ⇒ 400；失败也留痕，且不建设备")
+    fun `host probe bad fields are 400`(@TempDir dir: Path) {
+        val runtime = assemble(dir)
+        val port = runtime.webApi!!.port
+        val human = tokenOf(runtime.config.web.authFile, "human")
+        try {
+            val badBodies = listOf(
+                """{"port":"830"}""",
+                """{"host":"   ","port":"830"}""",
+                """{"host":"127.0.0.1"}""",
+                """{"host":"127.0.0.1","port":""}""",
+                """{"host":"127.0.0.1","port":"abc"}""",
+                """{"host":"127.0.0.1","port":"0"}""",
+                """{"host":"127.0.0.1","port":"65536"}""",
+            )
+            badBodies.forEach { body ->
+                val res = call(port, "POST", DeviceAdminRoutes.PATH_TRUST_PROBE_HOST, human, body)
+                assertEquals(400, res.statusCode(), "报文 $body 必须 400：${res.body()}")
+                assertTrue(res.body().contains("bad_request"), res.body())
+            }
+            // ★ "一次调用一条审计"：字段错误也要留痕（否则向导里"探不了"没人查得到）
+            val recs = runtime.audit.snapshot().filter { it.action == "device.trust.probe_host" }
+            assertEquals(badBodies.size, recs.size, "每次调用一条审计：${recs.map { it.result }}")
+            assertTrue(recs.all { it.result == "failed:bad_request" }, "${recs.map { it.result }}")
+            // ★ 报文错误不得建连接、更不得建设备
+            assertEquals(
+                0,
+                FileDeviceTable.readOnly(dir.resolve("oecm-devices")).list().size,
+                "400 不得建设备",
+            )
+        } finally {
+            runtime.close()
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 无设备 probe-host：对端无人应答 ⇒ 502 probe_failed，响应里**没有**库名/类名（细节只进审计）")
+    fun `host probe unreachable is 502`(@TempDir dir: Path) {
+        val runtime = assemble(dir)
+        val port = runtime.webApi!!.port
+        val human = tokenOf(runtime.config.web.authFile, "human")
+        try {
+            // 127.0.0.1:1 基本不可能有人监听，且连接会立刻被拒
+            val res = call(
+                port, "POST", DeviceAdminRoutes.PATH_TRUST_PROBE_HOST, human,
+                """{"host":"127.0.0.1","port":"1"}""",
+            )
+            assertEquals(502, res.statusCode(), "设备侧的问题 ⇒ 502（不是 500）：${res.body()}")
+            assertTrue(res.body().contains("probe_failed"), res.body())
+            assertTrue(res.body().contains("取指纹失败"), "客户端只给一句人话：${res.body()}")
+            listOf("Exception", "java.", "com.oecm", "Netconf", "mina", "sshj").forEach { leak ->
+                assertFalse(
+                    res.body().contains(leak, ignoreCase = true),
+                    "★ 响应不得泄露库名/类名（$leak）：${res.body()}",
+                )
+            }
+            // ★ 完整原因进审计（运维查得到）——这是"细节不进响应"的配套，不是可选项
+            val rec = runtime.audit.snapshot().single { it.action == "device.trust.probe_host" }
+            assertEquals("failed:unreachable", rec.result)
+            assertEquals("127.0.0.1:1", rec.detail["target"])
+            assertTrue((rec.detail["reason"] ?: "").isNotEmpty(), "★ 失败细节必须进审计：${rec.detail}")
         } finally {
             runtime.close()
         }
