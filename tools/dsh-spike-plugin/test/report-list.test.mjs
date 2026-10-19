@@ -358,12 +358,24 @@ test("★★★ 报告正文的 `data-oecm-spike` 钩子一个都没删（几个
     "legend", "not-run-section", "not-run-headline", "not-run-warning",
     "not-run-item", "not-run-reason", "not-run-meaning", "not-run-owner",
     "counts", "counts-raw", "meta", "started-at", "received-at", "fetched-at",
-    "toggle-all", "checks", "panel-root", "loading", "cross-body", "cross-body-empty",
+    "toggle-all", "checks", "panel-root", "loading",
   ];
   for (const name of required) {
     assert.ok(
       source.includes('"data-oecm-spike": "' + name + '"') || source.includes('slot: "' + name + '"'),
       "钩子被删/改名了：" + name,
+    );
+  }
+  // ★★ 本版把「交叉管理」页从界面上**移除**了：它没有数据源 —— `plugin-checkitem` 里
+  //   没有"光路交叉"这个检查项，设备的交叉集合也没有任何只读路由读出来。那一页原先
+  //   在报告屏里的两个容器钩子（cross-body / cross-body-empty）随它一起消失。
+  //   ⇒ 这条断言**反过来钉**：它们必须不再出现（否则就是那一页又被挂回来了）。
+  //   这不是放宽：原来钉"那一页存在"，现在钉"那一页不存在"，同一个意图的另一半。
+  for (const name of ["cross-body", "cross-body-empty"]) {
+    assert.equal(
+      source.includes('"data-oecm-spike": "' + name + '"'),
+      false,
+      "「交叉管理」页已移除（没有数据源），但它的钩子又出现了：" + name,
     );
   }
   // 动态拼出来的那几个：前缀必须在
@@ -376,6 +388,9 @@ test("★★★ 报告正文的 `data-oecm-spike` 钩子一个都没删（几个
     "report-tech-id", "report-tech-counts", "report-tech-rows", "report-tech-status"]) {
     assert.ok(source.includes('"' + name + '"'), "新钩子不见了：" + name);
   }
+  // ★ 报告正文的容器钩子（本版新加，page- 前缀）：报告页与「巡检」页签复用同一份正文，
+  //   浏览器量测按它确认"量的是复用后的那一份"。
+  assert.ok(source.includes('"page-report-pane"'), "报告正文容器钩子不见了：page-report-pane");
   // 两个口径（结论条数 vs 检查项数）必须有一句可查的说明，否则 5 与 2 会被读成矛盾
   assert.ok(source.includes("含这一类的检查项数"), "筛选项/计数条的单位说明被删了");
 });

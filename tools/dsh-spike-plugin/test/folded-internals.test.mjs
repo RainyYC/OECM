@@ -75,8 +75,12 @@ const FOLDED_ONLY = [
   "capsText",
   // `trust=CONFIRMED · credential=PRESENT` 这类原始枚举值
   "rawStates",
-  // 「报告来源」那句路由说明（`GET oecm/inspection-report…`）
-  "reportSource",
+  // ★ 本版把「报告来源」那一句从清单页移走了：清单页现在**只列设备**（不再取报告 ——
+  //   报告属于设备页的结论摘要与「巡检」页签），所以 `reportSource` 这个值在源码里
+  //   连同它的声明一起消失，不是"被挪到正文里"。为了不减少这张网的条目数，换成
+  //   同一块折叠里新增的「创建者与创建时间」原值：它同样是"排障才看、正文不许占位"的值。
+  //   创建者/创建时间（原样）
+  "createdRaw",
   // 除已知字段外的其余字段（原样列出，不猜含义）
   "extras",
   // 指纹原值

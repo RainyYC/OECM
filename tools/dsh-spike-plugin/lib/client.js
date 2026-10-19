@@ -205,9 +205,239 @@ window.__ModuleLoader__.load({
 		  --o-danger-line:color-mix(in srgb,var(--dsw-alias-state-error-primary) 35%,var(--o-surface));
 		  --o-info-line:color-mix(in srgb,var(--dsw-alias-state-business-primary) 35%,var(--o-surface));
 		  --o-neutral-line:var(--o-line);
+		  /* ★ 抽屉的遮罩：两套主题都要压暗背景（浅色用深墨，深色用深画布）。
+		     用 light-dark() 分主题取，仍然只由令牌派生 —— 布局层里没有一个颜色字面量。 */
+		  --o-scrim:light-dark(color-mix(in srgb,var(--dsw-alias-label-primary) 32%,transparent),color-mix(in srgb,var(--dsw-alias-bg-base) 72%,transparent));
 		  --o-ctl-inset:inset 0 1px 2px rgba(15,19,25,.04);
 		  --o-mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
 		  --o-s1:4px; --o-s2:8px; --o-s3:12px; --o-s4:16px; --o-s5:24px; --o-s6:32px;
+		}
+		`;
+
+		/**
+		 * ★★ 布局层（这一版新增）：**页面骨架 + 一个断点**。
+		 *
+		 * 【为什么必须有这一层】
+		 *   上一版所有外观都是内联 style。内联样式能表达颜色/间距/字号，**表达不了媒体查询** ——
+		 *   于是"窄屏时两列塌成一列"这类布局要求根本写不出来（当时靠 `auto-fit` 在计数卡上
+		 *   打了补丁，但页面级的排布仍然固定）。这就是那一层的天花板。
+		 *   ⇒ 加一个真正的 CSS 层：**结构**（页面、页头、滚动体、两列网格、抽屉）在这里，
+		 *     **颜色**仍然只从令牌层取（`var(--o-*)`）—— 这一层里**没有一个颜色字面量**，
+		 *     所以浅色/深色主题切换时它一个字都不用改。
+		 *
+		 * 【滚动 idiom（t39）没有变】
+		 *   `.oecm-page` = 撑满槽位 + `overflow:hidden`；
+		 *   `.oecm-page-body` = 唯一的内部滚动体（`flex:1 1 0%; min-height:0; overflow-y:auto`）。
+		 *   `min-height:0` 是关键：flex 子项默认 `min-height:auto`，不写它内容会把滚动体顶大。
+		 *   抽屉打开时给滚动体加 `--locked`（`overflow:hidden`）⇒ 同一时刻仍然**只有一个**
+		 *   滚动体（抽屉自己的 body），不会出现两条滚动条同时动。
+		 *
+		 * 【断点】
+		 *   `.oecm-grid-2` 在 ≥900px 是两列、窄于 900px 塌成一列；页头在窄屏换行、抽屉占满宽。
+		 *   断点按**面板/内容区宽度**生效（媒体查询测的是视口，而面板本身就在视口内；
+		 *   浏览器实测的前后宽度记在本次交付的证据里）。
+		 */
+		const OECM_LAYOUT_CSS = `
+		.oecm-page{
+		  position:relative;
+		  height:100%;
+		  min-height:0;
+		  display:flex;
+		  flex-direction:column;
+		  overflow:hidden;
+		  background:var(--o-bg);
+		  color:var(--o-ink);
+		  font-family:var(--dsw-font-family,system-ui,sans-serif);
+		  font-size:14px;
+		  line-height:1.5;
+		  box-sizing:border-box;
+		}
+		.oecm-page *{box-sizing:border-box}
+		.oecm-page-head{
+		  flex:0 0 auto;
+		  display:flex;
+		  align-items:center;
+		  gap:var(--o-s3);
+		  padding:14px 20px 12px;
+		  border-bottom:1px solid var(--o-line);
+		  background:var(--o-surface);
+		}
+		.oecm-head-main{
+		  display:flex;
+		  align-items:baseline;
+		  gap:var(--o-s3);
+		  min-width:0;
+		  flex:1 1 auto;
+		  flex-wrap:wrap;
+		}
+		.oecm-page-title{
+		  margin:0;
+		  font-size:22px;
+		  font-weight:660;
+		  letter-spacing:-.015em;
+		  line-height:1.25;
+		  white-space:nowrap;
+		}
+		.oecm-page-sub{
+		  color:var(--o-ink-3);
+		  font-size:12.5px;
+		  line-height:1.6;
+		}
+		.oecm-page-actions{
+		  display:flex;
+		  align-items:center;
+		  gap:var(--o-s2);
+		  flex-wrap:wrap;
+		  margin-left:auto;
+		}
+		.oecm-page-body{
+		  flex:1 1 0%;
+		  min-height:0;
+		  overflow-y:auto;
+		  padding:16px 20px 28px;
+		}
+		.oecm-page-body--locked{overflow:hidden}
+		.oecm-stack{display:flex;flex-direction:column;gap:var(--o-s4);min-width:0}
+		.oecm-grid-2{
+		  display:grid;
+		  grid-template-columns:repeat(2,minmax(0,1fr));
+		  gap:var(--o-s4);
+		  align-items:start;
+		}
+		.oecm-actions{display:flex;align-items:center;gap:var(--o-s2);flex-wrap:wrap}
+		.oecm-card{
+		  background:var(--o-surface);
+		  border:1px solid var(--o-line);
+		  border-radius:var(--o-r-card);
+		  box-shadow:var(--o-sh-1);
+		  padding:14px 16px;
+		  min-width:0;
+		}
+		.oecm-section-head{
+		  display:flex;
+		  align-items:center;
+		  gap:var(--o-s3);
+		  flex-wrap:wrap;
+		  margin-bottom:var(--o-s3);
+		}
+		.oecm-section-title{
+		  margin:0;
+		  font-size:14px;
+		  font-weight:620;
+		  letter-spacing:-.005em;
+		}
+		.oecm-muted{color:var(--o-ink-3);font-size:12.5px;line-height:1.65}
+		.oecm-pill-row{display:flex;flex-wrap:wrap;gap:6px}
+		.oecm-note-warn{
+		  margin-bottom:var(--o-s3);
+		  padding:8px 10px;
+		  border-radius:var(--o-r-ctl);
+		  border:1px solid var(--o-warn-line);
+		  background:var(--o-warn-bg);
+		  color:var(--o-warn-ink);
+		  font-size:12px;
+		  line-height:1.6;
+		}
+		.oecm-fail-first{display:flex;flex-direction:column;gap:var(--o-s2);min-width:0}
+		.oecm-fail-head{display:flex;align-items:center;gap:var(--o-s2);flex-wrap:wrap}
+		.oecm-fail-list{display:flex;flex-direction:column;gap:6px}
+		.oecm-fail-item{
+		  display:flex;
+		  align-items:center;
+		  gap:var(--o-s2);
+		  padding:7px 9px;
+		  border-radius:var(--o-r-ctl);
+		  border:1px solid var(--o-danger-line);
+		  background:var(--o-danger-bg);
+		  min-width:0;
+		}
+		.oecm-check-id{
+		  font-family:var(--o-mono);
+		  font-size:11.5px;
+		  color:var(--o-ink-3);
+		  white-space:nowrap;
+		}
+		.oecm-fail-name{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
+		.oecm-tabbar{
+		  display:flex;
+		  gap:2px;
+		  border-bottom:1px solid var(--o-line);
+		}
+		.oecm-tab{
+		  appearance:none;
+		  background:transparent;
+		  font:inherit;
+		  cursor:pointer;
+		  padding:8px 14px;
+		  margin-bottom:-1px;
+		  border-width:0 0 2px 0;
+		  border-style:solid;
+		  border-color:transparent;
+		  color:var(--o-ink-3);
+		  font-weight:500;
+		  font-size:13px;
+		}
+		.oecm-tab[data-active="true"]{
+		  border-bottom-color:var(--o-brand);
+		  color:var(--o-ink);
+		  font-weight:600;
+		}
+		.oecm-details{
+		  border:1px solid var(--o-line);
+		  border-radius:var(--o-r-card);
+		  background:var(--o-surface);
+		  min-width:0;
+		}
+		.oecm-details-summary{
+		  cursor:pointer;
+		  user-select:none;
+		  list-style:none;
+		  padding:9px 14px;
+		  font-size:12px;
+		  color:var(--o-ink-3);
+		}
+		.oecm-scrim{
+		  position:absolute;
+		  inset:0;
+		  z-index:20;
+		  display:flex;
+		  justify-content:flex-end;
+		  background:var(--o-scrim);
+		}
+		.oecm-sheet{
+		  width:min(560px,100%);
+		  height:100%;
+		  display:flex;
+		  flex-direction:column;
+		  min-height:0;
+		  background:var(--o-surface);
+		  border-left:1px solid var(--o-line);
+		}
+		.oecm-sheet-head{
+		  flex:0 0 auto;
+		  display:flex;
+		  align-items:center;
+		  gap:var(--o-s3);
+		  padding:14px 16px;
+		  border-bottom:1px solid var(--o-line);
+		}
+		.oecm-sheet-title{margin:0;font-size:15px;font-weight:620}
+		.oecm-sheet-body{
+		  flex:1 1 0%;
+		  min-height:0;
+		  overflow-y:auto;
+		  padding:16px;
+		  display:flex;
+		  flex-direction:column;
+		  gap:var(--o-s4);
+		}
+		@media (max-width:900px){
+		  .oecm-grid-2{grid-template-columns:minmax(0,1fr)}
+		  .oecm-page-head{flex-wrap:wrap;align-items:flex-start}
+		  .oecm-page-actions{margin-left:0;width:100%}
+		  .oecm-page-title{font-size:19px}
+		  .oecm-page-body{padding:12px 12px 24px}
+		  .oecm-sheet{width:100%;border-left:0}
 		}
 		`;
 
@@ -1788,13 +2018,330 @@ window.__ModuleLoader__.load({
 		 *    根 `height:100%; min-height:0; display:flex; flex-direction:column`
 		 *    滚动体 `flex:1 1 0%; min-height:0; overflow-y:auto`。
 		 */
-		function DeviceReportScreen(props) {
+		// ============================================================================
+		// ★★ 设备页（view.name = "device"）与报告页（view.name = "report"）
+		//
+		// 【这一版改的是信息架构，不是配色】
+		//
+		// 旧形状：一台设备**一页四个页签** —— 状态 / 巡检 / 交叉管理 / 管理。
+		// 它把**状态**当成了**页**：设备"是什么"、巡检"跑过什么"、"要对它做什么"
+		// 是三件不同层级的东西，并排成四个页签之后，每个进来找"这台设备要不要我处理"
+		// 的人都得先扫过三个与他无关的页签；而 12 项的报告挤在页签里的 600px 高度中。
+		//
+		// 新形状：
+		//   · 设备页只有两个页签：**设备**（是什么 + 巡检结论摘要，未通过排在最前）
+		//     与**巡检**（计数条 + 筛选项 + 逐项清单）；
+		//   · **管理**不再是页签 —— 它是"要对这台设备做什么"的动作区，
+		//     从页头的「管理操作」打开右侧抽屉（不占正文、不与两个页签平级）；
+		//   · **报告**有了自己的一页（完整报告），从设备页的「查看完整报告」进入，
+		//     12 项不再被页头与页签压在一个矮视口里。
+		//
+		// 唯一真源：`OecmPanel` 的 `view = { name, deviceId?, tab? }`。
+		//   ⚠️ 本组件按 `props.mode` 渲染 device / report 两种版式；两个视图用的是
+		//      **同一个组件实例**（React 按类型复用）⇒ 从"摘要"点进"完整报告"再回来，
+		//      报告数据、展开集合、筛选项都还在（不会重新取数、不会把用户展开的项收回去）。
+		// ============================================================================
+
+		// ============================================================================
+		// ★★ 「交叉管理」为什么从界面上移除（不是藏起来，是不再渲染）
+		//
+		//  它**没有数据源**：
+		//    · `plugin-checkitem` 的检查项里没有"光路交叉"这一项；
+		//    · 设备的交叉集合（那一组 `links`）也没有任何**只读**路由把它读出来 —
+		//      假设备那边有对应场景，但契约里没有对应的读接口。
+		//  上一版那一页只能把结果里 `subject` 以 `PORT-` 开头的行按口重排 —— 那是
+		//  "巡检结果按口看"，不是"交叉管理"。把它挂在「交叉管理」这个名下，等于
+		//  承诺了一个界面做不到的事（用户会以为能在这里增删交叉）。
+		//
+		//  ⚠️ 移除 = 不渲染 + 不为它编内容。它的两个容器钩子（cross-body / cross-body-empty）
+		//     随之消失；`test/report-list.test.mjs` 里那两条从"必须存在"改成了
+		//     "必须不存在"（见那里的注释）。
+		//  ★ 什么会让它回来：先有一条**只读**路由把设备的交叉连接读出来
+		//     （例如 `GET /api/devices/{id}/links`），并在 `plugin-checkitem` 里落一个
+		//     对应的检查项。在那之前，这一页不出现。
+		// ============================================================================
+
+		/**
+		 * 巡检报告正文：阶段 4 那一套**原样复用**。
+		 *
+		 * 里面用到的 `CheckItem` / `NotRunRow` / `NotRunSection` / `Legend` / `ReportTech` / `Pill`
+		 * 全部是阶段 4 的实现，一个字没改；这一层只是把"取数结果 + 展开集合 + 筛选项"
+		 * 接到它们身上，好让「巡检」页签与完整报告页各用一次（不必抄两遍）。
+		 *
+		 * ⚠️ `filter` / `expanded` 由设备页持有并传进来：**两个入口共享同一份视图状态**。
+		 *    在页签里筛到「仅未通过」，点进完整报告还是那一屏 —— 那是同一份数据的两个出口，
+		 *    不是一个新页面从头再来。
+		 */
+		function ReportPane(props) {
 		  const React = require("react");
 		  const jsxs = require("react/jsx-runtime").jsxs;
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const Button = require(PRIMITIVES).Button;
-		  // ★ t75：能力由**路由器**问一次（所有屏幕共用），这里只用不算
+		  const state = props.state;
+		  // ⚠️ 这两个名字是**接线点**（测试按它们切片）：筛选项点了改 `filter`，
+		  //    行按 `hidden` 处理 —— 隐藏，不是删除（筛掉的行仍在 DOM 里）。
+		  const setFilter = props.onFilter;
+		  const expanded = props.expanded;
+		  const setOneOpen = props.onToggle;
+		  const setExpanded = props.onSetExpanded;
+		  const filter = props.filter;
+
+		  if (state.phase === "loading") {
+		    return jsx("div", { "data-oecm-spike": "loading", style: { color: T.ink2 }, children: "正在取报告…" });
+		  }
+		  if (state.phase === "error") {
+		    return jsx(ErrorView, { error: state.error });
+		  }
+
+		  const report = state.envelope.report;
+		  const counts = report.counts ?? {};
+		  const entries = report.reports ?? [];
+		  const notRun = report.notRun ?? [];
+
+		  // ★★ 设计稿 04：**一行一项**的清单（有结果的项 + 未跑的项都在里面）。
+		  //    ⚠️ 这里只做**呈现上的合并与排序**：每行仍是后端给的那一项，
+		  //       `checkId` / `name` / `results` / `reason` / `meaning` / `owner` 一个字段都没改写。
+		  //    ⚠️ 排序 = "按编号"（设计稿的原话）：编号是字符串，`compareCheckId` 按数值比；
+		  //       未跑项与有结果的项**一起排**（设计稿的 item 8 就是未跑项夹在中间）。
+		  const resultRows = entries.map(function (e) {
+		    const c = {};
+		    for (const r of (e.results ?? [])) c[r.status] = (c[r.status] ?? 0) + 1;
+		    return { kind: "results", id: String(e.checkId), entry: e, families: checkFamilies(c) };
+		  });
+		  const notRunRows = notRun.map(function (n) {
+		    // 未跑项只落进 `notrun` 这一族：它没有结果，**不能**被算进任何状态族。
+		    return { kind: "notrun", id: String(n.checkId), item: n, families: ["notrun"] };
+		  });
+		  const rows = resultRows.concat(notRunRows).sort(function (a, b) {
+		    return compareCheckId(a.id, b.id);
+		  });
+		  const visibleRows = rows.filter(function (row) { return filterMatches(filter, row.families); });
+		  const shownCount = visibleRows.length;
+		  const hiddenOf = function (row) { return !filterMatches(filter, row.families); };
+		  // "全部展开"只在这些行**都**展开时才成立（0 行时不算展开 —— 否则按钮文案会反）
+		  const allExpanded = rows.length > 0 && rows.every(function (row) { return expanded.has(row.id); });
+
+		  /** 顶部筛选项：**只决定哪些行显示**；数字 = 该族会显示多少**行**（与点下去看到的行数一致）。 */
+		  const chips = CHECK_FILTERS.map(function (f) {
+		    const n = rows.filter(function (row) { return filterMatches(f.key, row.families); }).length;
+		    const on = filter === f.key;
+		    return jsxs("button", {
+		      key: f.key,
+		      type: "button",
+		      // 新钩子（只有本版有）：浏览器量测按它点，不会命中旧实现
+		      "data-oecm-spike": "report-chip-" + f.key,
+		      "data-filter": f.key,
+		      "data-count": String(n),
+		      "aria-pressed": on ? "true" : "false",
+		      title: f.title,
+		      onClick: function () { setFilter(f.key); },
+		      style: {
+		        appearance: "none", font: "inherit", cursor: "pointer",
+		        display: "inline-flex", alignItems: "center", gap: "6px",
+		        height: "27px", padding: "0 10px", borderRadius: T.rPill,
+		        border: "1px solid " + (on ? T.brand : T.line2),
+		        background: on ? T.brandBg : T.surface,
+		        color: on ? T.ink : T.ink2,
+		        fontSize: "12px", fontWeight: on ? 600 : 500,
+		      },
+		      children: [
+		        jsx("span", { key: "l", children: f.label }),
+		        jsx("span", { key: "n", style: { fontFamily: T.mono, fontVariantNumeric: "tabular-nums", fontSize: "11.5px", opacity: on ? 1 : 0.8 }, children: String(n) }),
+		      ],
+		    });
+		  });
+
+		  // ★★ 计数条（设计稿 04 的核心）：把「**结论**」与「**过程**」分开摆。
+		  //    模型里只有 PASS / FAIL 是**判据结论**，其余（观测 / 缺失 / 三类跳过 / 过渡 / 关闭）
+		  //    都**不参与判定** —— 分野本身就是这一块要传达的信息，不靠一句说明文字补。
+		  //    ⚠️ 数一数**不是**下结论：每个数字都是后端报出来的 `status` 的一次计数，
+		  //       判据仍然只属于每一项自己（纪律③）。
+		  const family = {};
+		  for (const e of entries) {
+		    for (const r of (e.results ?? [])) family[r.status] = (family[r.status] ?? 0) + 1;
+		  }
+		  const famOf = function (k) { return family[k] ?? 0; };
+		  const countedResults = Object.keys(family).reduce(function (a, k) { return a + family[k]; }, 0);
+		  const VERDICT_STATUSES = ["PASS", "FAIL"];
+		  const PROCESS_STATUSES = Object.keys(STATUS_STYLE).filter(function (k) { return VERDICT_STATUSES.indexOf(k) < 0; });
+		  /**
+		   * 一个状态族的胶囊。
+		   *
+		   * ⚠️ 印的是**后端的状态名原样**（`PASS` / `SKIPPED_UNUSED`…），不造中文别名 ——
+		   *    与下面那个 Legend 同一条纪律（"状态名一律照抄后端给的词汇表"），
+		   *    也与逐项渲染用的 `STATUS_STYLE` **同一份**色调（不另起一套）。
+		   * ⚠️ 别写字面量以外的字段：`STATUS_STYLE` 里**只有** `tone` 与 `suffix`，
+		   *    写 `label` 会静默渲染出 `undefined`（正是 t71 那族"静默写错"）。
+		   */
+		  const famPill = function (k) {
+		    if (famOf(k) === 0) return null;
+		    const st = STATUS_STYLE[k] ?? {};
+		    return jsx(Pill, {
+		      key: k,
+		      slot: "count-" + k,
+		      tone: st.tone ?? "neutral",
+		      title: String(famOf(k)) + " 条 · " + String(st.suffix ?? "（未登记的状态名）"),
+		      children: String(k) + " " + String(famOf(k)),
+		    });
+		  };
+		  const famGroup = function (key, title, hint, keys) {
+		    const pills = keys.map(famPill).filter(function (x) { return x !== null; });
+		    return jsxs("div", { key: key, style: { minWidth: "260px" }, children: [
+		      jsx("div", { style: { fontSize: "11.5px", color: T.ink3, marginBottom: "6px" }, children: title }),
+		      jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" }, children:
+		        pills.length > 0 ? pills : [jsx("span", { key: "0", style: { fontSize: "12px", color: T.ink3 }, children: "（无）" })] }),
+		      jsx("div", { style: { fontSize: "11.5px", color: T.ink3, marginTop: "5px" }, children: hint }),
+		    ] });
+		  };
+		  // ⚠️ 后端给的计数**只在与我们数出来的对不上时**才显示：平时它是字段名噪声
+		  //    （用户已经看见下面的计数条了），对不上时它**是诊断**（解析漏了条目）。
+		  const rawCounts = "checksWithResults=" + String(counts.checksWithResults) + " · results=" + String(counts.results) + " · fail=" + String(counts.fail) + " · notRun=" + String(counts.notRun);
+		  const countsMismatch = String(counts.results) !== String(countedResults) || String(counts.fail) !== String(famOf("FAIL"));
+
+		  return jsxs("div", { "data-oecm-spike": "page-report-pane", className: "oecm-stack", children: [
+		    jsxs("div", {
+		      key: "m",
+		      "data-oecm-spike": "meta",
+		      style: { display: "flex", flexWrap: "wrap", gap: "4px 16px", fontSize: "12px" },
+		      children: [
+		        jsx("span", { key: "d", style: { color: T.ink3 }, children: "设备 " + String(report.device) }),
+		        jsx(TimeItem, { key: "s", slot: "started-at", label: "巡检开始", iso: report.startedAt }),
+		        jsx(TimeItem, { key: "r", slot: "received-at", label: "OECM 收到", iso: report.receivedAt }),
+		        jsx(TimeItem, { key: "f", slot: "fetched-at", label: "本页取数", iso: state.envelope.fetchedAt, hint: relativeHint(state.envelope.fetchedAt) }),
+		      ],
+		    }),
+		    jsxs("div", {
+		      key: "c",
+		      "data-oecm-spike": "counts",
+		      "data-counted-results": String(countedResults),
+		      style: { display: "flex", flexWrap: "wrap", gap: "20px", padding: "12px 14px", border: "1px solid " + T.line, borderRadius: "8px", background: T.surface },
+		      children: [
+		        famGroup("v", "结论 · 参与判定", "只有通过 / 未通过算判据结论", VERDICT_STATUSES),
+		        famGroup("p", "过程 · 不参与判定", "观测是记下的事实、跳过是没评估、缺失是没读到 —— 都不是结论", PROCESS_STATUSES),
+		        countsMismatch
+		          ? jsx("div", { key: "raw", "data-oecm-spike": "counts-raw", style: { flexBasis: "100%", fontSize: "11.5px", color: T.warnInk, fontFamily: T.mono, wordBreak: "break-all" }, children:
+		            "注意：后端给的计数与界面数出来的对不上（后端 " + String(counts.results) + " 条 / 界面 " + String(countedResults) + " 条）—— " + rawCounts })
+		          : null,
+		      ],
+		    }),
+		    jsx(Legend, { key: "l" }),
+		    jsx(NotRunSection, { key: "n", notRun: notRun }),
+		    // ★★ 逐项清单（设计稿 04）：**一个卡片 = 表头（标题 + 全部展开 + 筛选项）+ 一行一项 + 空态 + 技术细节**。
+		    //    ⚠️ 这里没有一句"本面板如何实现"的文本：机制说明归 HelpDot / 注释，
+		    //       正文只放数据与操作性文案。
+		    jsxs("section", {
+		      key: "r",
+		      "data-oecm-spike": "report-checks",
+		      style: { border: "1px solid " + T.line, borderRadius: "8px", background: T.surface },
+		      children: [
+		        jsxs("div", {
+		          key: "h",
+		          style: { display: "flex", alignItems: "center", gap: "10px 12px", flexWrap: "wrap", padding: "12px 14px", borderBottom: "1px solid " + T.line },
+		          children: [
+		            jsx("h2", { key: "t", style: { fontSize: "14px", fontWeight: 620, letterSpacing: "-.005em", margin: 0 }, children: String(rows.length) + " 个检查项" }),
+		            // ⚠️ 两处数字**单位不同**：上面计数条数的是「结论条数」，筛选项数的是「检查项数」。
+		            //    这句话是**口径**（数据含义），不是面板实现说明 —— 故按既有裁决放进小问号的 title，
+		            //    不占正文（用户明确否掉过常驻的机制说明段落）。
+		            jsx(HelpDot, {
+		              key: "hd",
+		              slot: "report-help",
+		              text: "筛选项上的数字是「含这一类的检查项数」（点下去会显示这么多行）；上方计数条上的数字是「结论条数」。",
+		            }),
+		            jsx("span", { key: "hint", style: { fontSize: "12px", color: T.ink3, fontWeight: 400 }, children: "按编号 · 点一行展开逐条判据" }),
+		            jsx("div", { key: "sp", style: { flex: 1 } }),
+		            jsx(Button, {
+		              key: "all",
+		              "data-oecm-spike": "toggle-all",
+		              variant: "outline",
+		              size: "sm",
+		              // ⚠️ `Button` 会把 `...rest` 透传下去 ⇒ 这才是 `aria-controls` 能挂上的地方
+		              "aria-controls": "oecm-checks",
+		              "aria-expanded": allExpanded ? "true" : "false",
+		              onClick: function () {
+		                // 语义：**覆盖式** —— 按一次把**所有行**设成同一个目标状态，
+		                // 因此它会覆盖单项的手工选择；之后单项仍可自由开关（见 README §15）。
+		                setExpanded(allExpanded ? new Set() : new Set(rows.map(function (row) { return row.id; })));
+		              },
+		              children: allExpanded ? "全部折叠" : "全部展开",
+		            }),
+		            jsx("div", {
+		              key: "chips",
+		              "data-oecm-spike": "report-chips",
+		              role: "group",
+		              "aria-label": "筛选检查项",
+		              style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" },
+		              children: chips,
+		            }),
+		          ],
+		        }),
+		        jsx("div", {
+		          key: "list",
+		          id: "oecm-checks",
+		          "data-oecm-spike": "checks",
+		          children: rows.map(function (row) {
+		            if (row.kind === "notrun") {
+		              return jsx(NotRunRow, {
+		                key: "nr-" + row.id,
+		                item: row.item,
+		                open: expanded.has(row.id),
+		                hidden: hiddenOf(row),
+		                onOpenChange: setOneOpen,
+		              });
+		            }
+		            return jsx(CheckItemMemo, {
+		              key: "ck-" + row.id,
+		              checkId: row.entry.checkId,
+		              entry: row.entry,
+		              open: expanded.has(row.id),
+		              hidden: hiddenOf(row),
+		              onOpenChange: setOneOpen,
+		            });
+		          }),
+		        }),
+		        jsx("div", {
+		          key: "empty",
+		          "data-oecm-spike": "report-empty",
+		          style: {
+		            display: shownCount === 0 ? "flex" : "none",
+		            alignItems: "center", justifyContent: "center", gap: "8px",
+		            padding: "24px", fontSize: "12.5px", color: T.ink3,
+		          },
+		          children: "本次没有这一类的检查项 —— 空不等于异常，它只说明这一类这次没出现。",
+		        }),
+		        jsx(ReportTech, { key: "tech", report: report, counts: counts, entries: entries, notRun: notRun }),
+		      ],
+		    }),
+		    // ⚠️ 这里原先有一句「本面板只呈现后端结论，不做判定：…未在前端重算或改名。」
+		    //    用户看过实际界面后的判断：**这类"报告性文本"不满意** —— 它是在向使用者解释
+		    //    面板自己的实现纪律（照抄词汇表、用哪个原语、不重算），而使用者要的是数据。
+		    //    ⇒ 删掉。纪律仍由**行为与测试**保证（StatusConsumerNetTest 的 tone 纪律等），
+		    //      不需要在界面上自我声明一遍。
+		  ] });
+		}
+
+		/**
+		 * 设备页 / 报告页。
+		 *
+		 * ⚠️ 两个视图共用本组件（`props.mode`）⇒ 设备页里取到的报告、展开集合、筛选项
+		 *    在"设备 → 完整报告 → 返回设备"之间**不重建**。
+		 */
+		function DeviceScreen(props) {
+		  const React = require("react");
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  const Button = require(PRIMITIVES).Button;
+		  // ★ 能力由**路由器**问一次（所有屏幕共用），这里只用不算
 		  const caps = props.caps;
+		  const deviceId = String(props.deviceId);
+		  const mode = props.mode === "report" ? "report" : "device";
+		  const tab = props.tab === "inspection" ? "inspection" : "device";
+		  const canManage = caps.capabilities.indexOf(CAP.DEVICE_MANAGE) >= 0;
+		  const canTrigger = caps.capabilities.includes(CAP.TRIGGER);
+		  const canRequest = caps.capabilities.includes(CAP.REQUEST);
+		  const canDecide = caps.capabilities.includes(CAP.DECIDE);
+		  const canDeviceRequest = caps.capabilities.indexOf(CAP.DEVICE_REQUEST) >= 0;
+		  /** 管理动作区里是否**至少有一件事**可做（没有就不给按钮 —— 按钮不骗人）。 */
+		  const canManageArea = canManage || canDecide || canDeviceRequest;
 
 		  const [state, setState] = React.useState({ phase: "loading" });
 		  const [nonce, setNonce] = React.useState(0);
@@ -1805,21 +2352,20 @@ window.__ModuleLoader__.load({
 		   */
 		  const [facts, setFacts] = React.useState({ phase: "loading" });
 		  /**
-		   * ★★ 子标签页：设备视图此前把 8 个区块**全堆在一列**里（用户原话："仍然过于杂乱"），
-		   *    于是"什么都说了、什么都找不着"。按**用途**分成四页：
-		   *      状态 = 这台设备**是什么**（只读事实/信任/凭据/指纹 + 技术细节）
-		   *      巡检 = **跑过什么、结论如何**（进度 + 报告全篇）
-		   *      交叉管理 = 与**光口/布纤/交叉**有关的那部分结果（本轮只做"看"）
-		   *      管理 = **要改什么**（待批申请 + 发起变更 + 危险操作）
-		   *    ⚠️ 分页只改**呈现**：一个 `data-oecm-spike` 钩子都没删，每个区块的代码原样搬进对应页。
+		   * 管理动作区（右侧抽屉）：**不是页签**。
+		   *
+		   * ⚠️ 旧形状里它是四页签中的第四个 —— 于是"看这台设备是什么"的人，
+		   *    永远先看见一个与自己无关的"管理"；而"要对它做什么"的人，
+		   *    又得先穿过"状态/巡检/交叉管理"三页。两者不是同级的东西。
+		   * ⇒ 改成从页头「管理操作」按需打开的抽屉：**可到达、不常驻**，
+		   *    打开时页面主体锁滚（同一时刻只有抽屉这一个滚动体）。
 		   */
-		  const [tab, setTab] = React.useState("status");
+		  const [manageOpen, setManageOpen] = React.useState(false);
 		  const [confirmDelete, setConfirmDelete] = React.useState(false);
 		  const [deleteNote, setDeleteNote] = React.useState(null);
 		  /** ★ t78：撤销信任（宿主半边早就代理了，界面此前没有入口 —— 而向导文案正好指向它） */
 		  const [confirmUntrust, setConfirmUntrust] = React.useState(false);
 		  const [untrustNote, setUntrustNote] = React.useState(null);
-		  const canManage = caps.capabilities.indexOf(CAP.DEVICE_MANAGE) >= 0;
 
 		  const loadFacts = React.useCallback(function () {
 		    setFacts({ phase: "loading" });
@@ -1828,17 +2374,17 @@ window.__ModuleLoader__.load({
 		        setFacts({ phase: "error", text: String(r.body.error.message) + "（" + String(r.body.error.code) + "）" });
 		        return;
 		      }
-		      const rows = parseRequestList((r.body.response ?? {}).devices);
-		      const hit = rows.filter(function (d) { return textOf(d.id) === String(props.deviceId); })[0] ?? null;
+		      const listRows = parseRequestList((r.body.response ?? {}).devices);
+		      const hit = listRows.filter(function (d) { return textOf(d.id) === deviceId; })[0] ?? null;
 		      setFacts({ phase: "ok", row: hit });
 		    });
-		  }, [props.deviceId]);
+		  }, [deviceId]);
 		  React.useEffect(function () { loadFacts(); }, [loadFacts]);
 
 		  /** 撤销信任：`DELETE /api/devices/trust?id=` ⇒ 回 `PENDING_TRUST`（不删设备、不删凭据）。 */
 		  const doUntrust = function () {
 		    setUntrustNote({ tone: "muted", text: "正在撤销信任…" });
-		    callJson(ROUTES.DEVICE_UNTRUST + "?id=" + encodeURIComponent(String(props.deviceId)), { method: "DELETE" }).then(function (r) {
+		    callJson(ROUTES.DEVICE_UNTRUST + "?id=" + encodeURIComponent(deviceId), { method: "DELETE" }).then(function (r) {
 		      const d = describeCall(r);
 		      setUntrustNote(d);
 		      if (r.ok) { setConfirmUntrust(false); loadFacts(); }
@@ -1846,8 +2392,8 @@ window.__ModuleLoader__.load({
 		  };
 
 		  const doDeleteDevice = function () {
-		    setDeleteNote({ tone: "muted", text: "正在删除 " + String(props.deviceId) + " …" });
-		    callJson(ROUTES.DEVICES + "?id=" + encodeURIComponent(String(props.deviceId)), { method: "DELETE" }).then(function (r) {
+		    setDeleteNote({ tone: "muted", text: "正在删除 " + deviceId + " …" });
+		    callJson(ROUTES.DEVICES + "?id=" + encodeURIComponent(deviceId), { method: "DELETE" }).then(function (r) {
 		      const d = describeCall(r);
 		      setDeleteNote(d);
 		      if (r.ok) { setConfirmDelete(false); if (props.onBack) props.onBack(); }
@@ -1868,10 +2414,6 @@ window.__ModuleLoader__.load({
 		   * 只有 `doTrigger` 的成功分支会 bump 它。
 		   */
 		  const [progressToken, setProgressToken] = React.useState(0);
-
-		  const canTrigger = caps.capabilities.includes(CAP.TRIGGER);
-		  const canRequest = caps.capabilities.includes(CAP.REQUEST);
-		  const canDecide = caps.capabilities.includes(CAP.DECIDE);
 
 		  /**
 		   * ★★ 「静默写错」网在**运行期**的挂点（t71）：每次渲染完之后，把整棵面板的可见文本
@@ -1898,6 +2440,8 @@ window.__ModuleLoader__.load({
 		      return { sig: sig, hits: hits };
 		    });
 		  });
+
+		  const deviceRef = React.useRef(null);
 
 		  /** 「重新巡检」：POST 触发（**会打设备**），成功后顺手刷新一次报告。 */
 		  const doTrigger = React.useCallback(function () {
@@ -1955,7 +2499,6 @@ window.__ModuleLoader__.load({
 		   * 与展开集合同一套纪律：刷新保留，换设备重置。
 		   */
 		  const [filter, setFilter] = React.useState("all");
-		  const deviceRef = React.useRef(null);
 		  const setOneOpen = React.useCallback(function (checkId, open) {
 		    setExpanded(function (prev) {
 		      const next = new Set(prev);
@@ -2003,337 +2546,432 @@ window.__ModuleLoader__.load({
 		    };
 		  }, [nonce]);
 
-		  let body;
+		  // 抽屉打开时按 Esc 关闭（与点击遮罩关闭同一条出口）
+		  React.useEffect(function () {
+		    if (!manageOpen) return undefined;
+		    const onKey = function (e) {
+		      if (e.key === "Escape") setManageOpen(false);
+		    };
+		    window.addEventListener("keydown", onKey);
+		    return function () { window.removeEventListener("keydown", onKey); };
+		  }, [manageOpen]);
+
+		  // ── 报告数据（摘要与完整报告用的是**同一次取数**）──────────────────────
+		  const rep = state.phase === "ok" ? (state.envelope.report ?? {}) : null;
+		  const repDevice = rep === null ? "" : textOf(rep.device);
+		  const repReceived = rep === null ? "" : textOf(rep.receivedAt);
 		  /**
-		   * ★ 交叉管理页的内容（与报告页**同一份数据**，换一个镜头：按**光口**汇总）。
-		   *
-		   * ⚠️ 默认给一个**中性空态**而不是 `null`：这一页的数据**全部来自最近一次巡检**，
-		   *    还没跑过巡检时它本来就该说清"为什么这里是空的、下一步做什么" ——
-		   *    留一个白板会让人以为是坏了（与 `NO_REPORT` 那条同一个道理）。
+		   * 按**后端报出来的 status** 逐个数（不是重算判据）：这些数字只用于摘要里的
+		   * "哪一项有 FAIL / 其余状态各多少条"，判定仍然只属于报告里每一条结果自己。
 		   */
-		  let crossBody = jsx("div", {
-		    key: "x0",
-		    "data-oecm-spike": "cross-body-empty",
-		    style: { display: tab === "cross" ? "block" : "none", fontSize: "12px", color: T.ink3 },
-		    children: "这一页的数据来自最近一次巡检。这台设备还没有报告 —— 先在「巡检」页跑一次（右上角「重新巡检」）。",
-		  });
-		  if (state.phase === "loading") {
-		    body = jsx("div", { "data-oecm-spike": "loading", style: { color: T.ink2 }, children: "正在取报告…" });
-		  } else if (state.phase === "error") {
-		    body = jsx(ErrorView, { error: state.error });
-		  } else {
-		    const report = state.envelope.report;
-		    const counts = report.counts ?? {};
-		    const entries = report.reports ?? [];
-		    const notRun = report.notRun ?? [];
-
-		    // ★★ 设计稿 04：**一行一项**的清单（有结果的项 + 未跑的项都在里面）。
-		    //    ⚠️ 这里只做**呈现上的合并与排序**：每行仍是后端给的那一项，
-		    //       `checkId` / `name` / `results` / `reason` / `meaning` / `owner` 一个字段都没改写。
-		    //    ⚠️ 排序 = "按编号"（设计稿的原话）：编号是字符串，`compareCheckId` 按数值比；
-		    //       未跑项与有结果的项**一起排**（设计稿的 item 8 就是未跑项夹在中间）。
-		    const resultRows = entries.map(function (e) {
-		      const c = {};
-		      for (const r of (e.results ?? [])) c[r.status] = (c[r.status] ?? 0) + 1;
-		      return { kind: "results", id: String(e.checkId), entry: e, families: checkFamilies(c) };
-		    });
-		    const notRunRows = notRun.map(function (n) {
-		      // 未跑项只落进 `notrun` 这一族：它没有结果，**不能**被算进任何状态族。
-		      return { kind: "notrun", id: String(n.checkId), item: n, families: ["notrun"] };
-		    });
-		    const rows = resultRows.concat(notRunRows).sort(function (a, b) {
-		      return compareCheckId(a.id, b.id);
-		    });
-		    const visibleRows = rows.filter(function (row) { return filterMatches(filter, row.families); });
-		    const shownCount = visibleRows.length;
-		    const hiddenOf = function (row) { return !filterMatches(filter, row.families); };
-		    // "全部展开"只在这些行**都**展开时才成立（0 行时不算展开 —— 否则按钮文案会反）
-		    const allExpanded = rows.length > 0 && rows.every(function (row) { return expanded.has(row.id); });
-
-		    /** 顶部筛选项：**只决定哪些行显示**；数字 = 该族会显示多少**行**（与点下去看到的行数一致）。 */
-		    const chips = CHECK_FILTERS.map(function (f) {
-		      const n = rows.filter(function (row) { return filterMatches(f.key, row.families); }).length;
-		      const on = filter === f.key;
-		      return jsxs("button", {
-		        key: f.key,
-		        type: "button",
-		        // 新钩子（只有本版有）：浏览器量测按它点，不会命中旧实现
-		        "data-oecm-spike": "report-chip-" + f.key,
-		        "data-filter": f.key,
-		        "data-count": String(n),
-		        "aria-pressed": on ? "true" : "false",
-		        title: f.title,
-		        onClick: function () { setFilter(f.key); },
-		        style: {
-		          appearance: "none", font: "inherit", cursor: "pointer",
-		          display: "inline-flex", alignItems: "center", gap: "6px",
-		          height: "27px", padding: "0 10px", borderRadius: T.rPill,
-		          border: "1px solid " + (on ? T.brand : T.line2),
-		          background: on ? T.brandBg : T.surface,
-		          color: on ? T.ink : T.ink2,
-		          fontSize: "12px", fontWeight: on ? 600 : 500,
-		        },
-		        children: [
-		          jsx("span", { key: "l", children: f.label }),
-		          jsx("span", { key: "n", style: { fontFamily: T.mono, fontVariantNumeric: "tabular-nums", fontSize: "11.5px", opacity: on ? 1 : 0.8 }, children: String(n) }),
-		        ],
-		      });
-		    });
-
-		    // ★★ 计数条（设计稿 04 的核心）：把「**结论**」与「**过程**」分开摆。
-		    //    模型里只有 PASS / FAIL 是**判据结论**，其余（观测 / 缺失 / 三类跳过 / 过渡 / 关闭）
-		    //    都**不参与判定** —— 分野本身就是这一块要传达的信息，不靠一句说明文字补。
-		    //    ⚠️ 数一数**不是**下结论：每个数字都是后端报出来的 `status` 的一次计数，
-		    //       判据仍然只属于每一项自己（纪律③）。
-		    const family = {};
-		    for (const e of entries) {
-		      for (const r of (e.results ?? [])) family[r.status] = (family[r.status] ?? 0) + 1;
+		  const statusCount = {};
+		  if (rep !== null) {
+		    for (const e of (rep.reports ?? [])) {
+		      for (const r of (e.results ?? [])) statusCount[r.status] = (statusCount[r.status] ?? 0) + 1;
 		    }
-		    const famOf = function (k) { return family[k] ?? 0; };
-		    const countedResults = Object.keys(family).reduce(function (a, k) { return a + family[k]; }, 0);
-		    // ★★ 交叉管理页：把结果按 **subject（光口）** 重新汇总 —— 与报告页"按检查项"是**两个镜头**。
-		    //    ⚠️ 如实说清这一页今天能做什么：面板**没有**"增删交叉"的能力，因为**没有数据源** ——
-		    //      `plugin-checkitem` 里根本没有"光路交叉"这个检查项，设备的 `links`（交叉集合）
-		    //      也还没有任何只读路由读出来过（假设备那边已经有对应场景）。
-		    //      ⇒ 所以这一页眼下只是"最近一次巡检里与光口有关的那部分结果，**按口**看"。
-		    //        要真做交叉管理，先得有一条只读路由把设备的交叉连接读出来。
-		    const byPort = {};
-		    for (const e of entries) {
-		      for (const r of (e.results ?? [])) {
-		        const sub0 = String(r.subject ?? "");
-		        if (sub0.slice(0, 5) !== "PORT-") continue;
-		        (byPort[sub0] = byPort[sub0] ?? []).push(r);
-		      }
-		    }
-		    const portNames = Object.keys(byPort).sort();
-		    const VERDICT_STATUSES = ["PASS", "FAIL"];
-		    const PROCESS_STATUSES = Object.keys(STATUS_STYLE).filter(function (k) { return VERDICT_STATUSES.indexOf(k) < 0; });
-		    /**
-		     * 一个状态族的胶囊。
-		     *
-		     * ⚠️ 印的是**后端的状态名原样**（`PASS` / `SKIPPED_UNUSED`…），不造中文别名 ——
-		     *    与下面那个 Legend 同一条纪律（"状态名一律照抄后端给的词汇表"），
-		     *    也与逐项渲染用的 `STATUS_STYLE` **同一份**色调（不另起一套）。
-		     * ⚠️ 别写字面量以外的字段：`STATUS_STYLE` 里**只有** `tone` 与 `suffix`，
-		     *    写 `label` 会静默渲染出 `undefined`（正是 t71 那族"静默写错"）。
-		     */
-		    const famPill = function (k) {
-		      if (famOf(k) === 0) return null;
-		      const st = STATUS_STYLE[k] ?? {};
-		      return jsx(Pill, {
-		        key: k,
-		        slot: "count-" + k,
-		        tone: st.tone ?? "neutral",
-		        title: String(famOf(k)) + " 条 · " + String(st.suffix ?? "（未登记的状态名）"),
-		        children: String(k) + " " + String(famOf(k)),
-		      });
-		    };
-		    const famGroup = function (key, title, hint, keys) {
-		      const pills = keys.map(famPill).filter(function (x) { return x !== null; });
-		      return jsxs("div", { key: key, style: { minWidth: "260px" }, children: [
-		        jsx("div", { style: { fontSize: "11.5px", color: T.ink3, marginBottom: "6px" }, children: title }),
-		        jsxs("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" }, children:
-		          pills.length > 0 ? pills : [jsx("span", { key: "0", style: { fontSize: "12px", color: T.ink3 }, children: "（无）" })] }),
-		        jsx("div", { style: { fontSize: "11.5px", color: T.ink3, marginTop: "5px" }, children: hint }),
-		      ] });
-		    };
-		    // ⚠️ 后端给的计数**只在与我们数出来的对不上时**才显示：平时它是字段名噪声
-		    //    （用户已经看见下面的计数条了），对不上时它**是诊断**（解析漏了条目）。
-		    const rawCounts = "checksWithResults=" + String(counts.checksWithResults) + " · results=" + String(counts.results) + " · fail=" + String(counts.fail) + " · notRun=" + String(counts.notRun);
-		    const countsMismatch = String(counts.results) !== String(countedResults) || String(counts.fail) !== String(famOf("FAIL"));
-
-		    crossBody = jsxs("div", {
-		      key: "x",
-		      "data-oecm-spike": "cross-body",
-		      style: { display: tab === "cross" ? "block" : "none" },
-		      children: [
-		        jsx("div", { key: "n", style: { fontSize: "12px", color: T.ink3, marginBottom: "12px" }, children:
-		          "这一页是按光口看的：把最近一次巡检里与光口有关的结果按口汇总。面板目前只能看 —— " +
-		          "增删交叉还没有数据源（设备那边的交叉集合还没有一条只读路由读出来）。" }),
-		        portNames.length === 0
-		          ? jsx("div", { key: "e", style: { fontSize: "12px", color: T.ink3 }, children: "本次报告的条目里没有以 PORT- 开头的对象。" })
-		          : jsx("table", { key: "t", style: { width: "100%", borderCollapse: "collapse", fontSize: "12px" }, children: jsxs("tbody", { children:
-		            portNames.map(function (pn) {
-		              const rs = byPort[pn];
-		              const fc = {};
-		              for (const r of rs) fc[r.status] = (fc[r.status] ?? 0) + 1;
-		              return jsxs("tr", { key: pn, style: { borderBottom: "1px solid " + T.line }, children: [
-		                jsx("td", { style: { padding: "7px 10px", fontFamily: T.mono, whiteSpace: "nowrap" }, children: pn }),
-		                jsx("td", { style: { padding: "7px 10px" }, children: jsx("span", { style: { display: "inline-flex", flexWrap: "wrap", gap: "5px" }, children:
-		                  Object.keys(fc).sort().map(function (k) {
-		                    return jsx(Pill, {
-		                      key: k,
-		                      tone: (STATUS_STYLE[k] ?? {}).tone ?? "neutral",
-		                      title: String(fc[k]) + " 条 · " + String((STATUS_STYLE[k] ?? {}).suffix ?? ""),
-		                      children: String(k) + " " + String(fc[k]),
-		                    });
-		                  }) }) }),
-		              ] });
-		            }) }) }),
-		      ],
-		    });
-		    body = jsxs("div", { key: "b", style: { display: tab === "inspection" ? "block" : "none" }, children: [
-		      jsxs("div", {
-		        key: "m",
-		        "data-oecm-spike": "meta",
-		        style: { display: "flex", flexWrap: "wrap", gap: "4px 16px", fontSize: "12px", marginBottom: "12px" },
-		        children: [
-		          jsx("span", { key: "d", style: { color: T.ink3 }, children: "设备 " + String(report.device) }),
-		          jsx(TimeItem, { key: "s", slot: "started-at", label: "巡检开始", iso: report.startedAt }),
-		          jsx(TimeItem, { key: "r", slot: "received-at", label: "OECM 收到", iso: report.receivedAt }),
-		          jsx(TimeItem, { key: "f", slot: "fetched-at", label: "本页取数", iso: state.envelope.fetchedAt, hint: relativeHint(state.envelope.fetchedAt) }),
-		        ],
-		      }),
-		      jsxs("div", {
-		        key: "c",
-		        "data-oecm-spike": "counts",
-		        "data-counted-results": String(countedResults),
-		        style: { display: "flex", flexWrap: "wrap", gap: "20px", marginBottom: "16px", padding: "12px 14px", border: "1px solid " + T.line, borderRadius: "8px", background: T.surface },
-		        children: [
-		          famGroup("v", "结论 · 参与判定", "只有通过 / 未通过算判据结论", VERDICT_STATUSES),
-		          famGroup("p", "过程 · 不参与判定", "观测是记下的事实、跳过是没评估、缺失是没读到 —— 都不是结论", PROCESS_STATUSES),
-		          countsMismatch
-		            ? jsx("div", { key: "raw", "data-oecm-spike": "counts-raw", style: { flexBasis: "100%", fontSize: "11.5px", color: T.warnInk, fontFamily: T.mono, wordBreak: "break-all" }, children:
-		              "注意：后端给的计数与界面数出来的对不上（后端 " + String(counts.results) + " 条 / 界面 " + String(countedResults) + " 条）—— " + rawCounts })
-		            : null,
-		        ],
-		      }),
-		      jsx(Legend, { key: "l" }),
-		      jsx(NotRunSection, { key: "n", notRun: notRun }),
-		      // ★★ 逐项清单（设计稿 04）：**一个卡片 = 表头（标题 + 全部展开 + 筛选项）+ 一行一项 + 空态 + 技术细节**。
-		      //    ⚠️ 这里没有一句"本面板如何实现"的文本：机制说明归 HelpDot / 注释，
-		      //       正文只放数据与操作性文案。
-		      jsxs("section", {
-		        key: "r",
-		        "data-oecm-spike": "report-checks",
-		        style: { border: "1px solid " + T.line, borderRadius: "8px", background: T.surface },
-		        children: [
-		          jsxs("div", {
-		            key: "h",
-		            style: { display: "flex", alignItems: "center", gap: "10px 12px", flexWrap: "wrap", padding: "12px 14px", borderBottom: "1px solid " + T.line },
-		            children: [
-		              jsx("h2", { key: "t", style: { fontSize: "14px", fontWeight: 620, letterSpacing: "-.005em", margin: 0 }, children: String(rows.length) + " 个检查项" }),
-		              // ⚠️ 两处数字**单位不同**：上面计数条数的是「结论条数」，筛选项数的是「检查项数」。
-		              //    这句话是**口径**（数据含义），不是面板实现说明 —— 故按既有裁决放进小问号的 title，
-		              //    不占正文（用户明确否掉过常驻的机制说明段落）。
-		              jsx(HelpDot, {
-		                key: "hd",
-		                slot: "report-help",
-		                text: "筛选项上的数字是「含这一类的检查项数」（点下去会显示这么多行）；上方计数条上的数字是「结论条数」。",
-		              }),
-		              jsx("span", { key: "hint", style: { fontSize: "12px", color: T.ink3, fontWeight: 400 }, children: "按编号 · 点一行展开逐条判据" }),
-		              jsx("div", { key: "sp", style: { flex: 1 } }),
-		              jsx(Button, {
-		                key: "all",
-		                "data-oecm-spike": "toggle-all",
-		                variant: "outline",
-		                size: "sm",
-		                // ⚠️ `Button` 会把 `...rest` 透传下去 ⇒ 这才是 `aria-controls` 能挂上的地方
-		                "aria-controls": "oecm-checks",
-		                "aria-expanded": allExpanded ? "true" : "false",
-		                onClick: function () {
-		                  // 语义：**覆盖式** —— 按一次把**所有行**设成同一个目标状态，
-		                  // 因此它会覆盖单项的手工选择；之后单项仍可自由开关（见 README §15）。
-		                  setExpanded(allExpanded ? new Set() : new Set(rows.map(function (row) { return row.id; })));
-		                },
-		                children: allExpanded ? "全部折叠" : "全部展开",
-		              }),
-		              jsx("div", {
-		                key: "chips",
-		                "data-oecm-spike": "report-chips",
-		                role: "group",
-		                "aria-label": "筛选检查项",
-		                style: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" },
-		                children: chips,
-		              }),
-		            ],
-		          }),
-		          jsx("div", {
-		            key: "list",
-		            id: "oecm-checks",
-		            "data-oecm-spike": "checks",
-		            children: rows.map(function (row) {
-		              if (row.kind === "notrun") {
-		                return jsx(NotRunRow, {
-		                  key: "nr-" + row.id,
-		                  item: row.item,
-		                  open: expanded.has(row.id),
-		                  hidden: hiddenOf(row),
-		                  onOpenChange: setOneOpen,
-		                });
-		              }
-		              return jsx(CheckItemMemo, {
-		                key: "ck-" + row.id,
-		                checkId: row.entry.checkId,
-		                entry: row.entry,
-		                open: expanded.has(row.id),
-		                hidden: hiddenOf(row),
-		                onOpenChange: setOneOpen,
-		              });
-		            }),
-		          }),
-		          jsx("div", {
-		            key: "empty",
-		            "data-oecm-spike": "report-empty",
-		            style: {
-		              display: shownCount === 0 ? "flex" : "none",
-		              alignItems: "center", justifyContent: "center", gap: "8px",
-		              padding: "24px", fontSize: "12.5px", color: T.ink3,
-		            },
-		            children: "本次没有这一类的检查项 —— 空不等于异常，它只说明这一类这次没出现。",
-		          }),
-		          jsx(ReportTech, { key: "tech", report: report, counts: counts, entries: entries, notRun: notRun }),
-		        ],
-		      }),
-		      // ⚠️ 这里原先有一句「本面板只呈现后端结论，不做判定：…未在前端重算或改名。」
-		      //    用户看过实际界面后的判断：**这类"报告性文本"不满意** —— 它是在向使用者解释
-		      //    面板自己的实现纪律（照抄词汇表、用哪个原语、不重算），而使用者要的是数据。
-		      //    ⇒ 删掉。纪律仍由**行为与测试**保证（`StatusConsumerNetTest` 的 tone 纪律等），
-		      //      不需要在界面上自我声明一遍。
-		    ] });
 		  }
+		  const failCount = statusCount.FAIL ?? 0;
+		  const failItems = rep === null
+		    ? []
+		    : (rep.reports ?? []).map(function (e) {
+		      const rs = (e.results ?? []).filter(function (r) { return r.status === "FAIL"; });
+		      return { entry: e, count: rs.length };
+		    }).filter(function (x) { return x.count > 0; });
+		  const otherStatuses = orderedStatuses(statusCount).filter(function (k) { return k !== "FAIL"; });
+		  const notRunCount = rep === null ? 0 : (rep.notRun ?? []).length;
+		  const reportIsOtherDevice = rep !== null && repDevice !== "" && repDevice !== deviceId;
 
-		  return jsxs("div", {
-		    "data-oecm-spike": "panel-root",
-		    // ⚠️ 令牌层的挂载点：`--o-*` 只声明在 `.oecm-panel` 上（由 OecmPanel 的那个 <style> 注入）
-		    //    ⇒ 每一屏的根都必须带这个 class，否则这一屏里的 `var(--o-*)` 全是空值。
-		    className: "oecm-panel",
-		    // ⚠️ 「静默写错」网扫的**就是这棵树**的可见文本（见上面那个 effect）
-		    ref: panelRootRef,
-		    style: {
-		      // ⚠️ 撑满槽位给的固定高度区域，把滚动交给下面的滚动体（见文件头 ①）
-		      height: "100%",
-		      minHeight: 0,
-		      display: "flex",
-		      flexDirection: "column",
-		      overflow: "hidden",
-		      background: T.bg,
-		      color: T.ink,
-		      fontFamily: "var(--dsw-font-family, system-ui, sans-serif)",
-		      fontSize: "14px",
-		      lineHeight: 1.5,
-		      boxSizing: "border-box",
-		    },
+		  // ── 「设备」页签：结论摘要（未通过在最前）＋ 关键事实 ────────────────────
+		  const verdictFail = jsxs("div", {
+		    key: "fail",
+		    "data-oecm-spike": "page-verdict-fail",
+		    className: "oecm-fail-first",
 		    children: [
-		      jsxs("header", {
-		        key: "h",
-		        "data-oecm-spike": "header",
-		        style: { flex: "0 0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", padding: "16px 20px 8px" },
+		      jsxs("div", { key: "h", className: "oecm-fail-head", children: [
+		        jsx("span", { key: "t", style: { fontSize: "13px", fontWeight: 620 }, children: "未通过" }),
+		        jsx(Pill, {
+		          key: "c",
+		          slot: "page-verdict-count",
+		          tone: "danger",
+		          title: "本次报告里 status=FAIL 的结果条数（后端的状态名原样，未重算）",
+		          children: "FAIL " + String(failCount),
+		        }),
+		      ] }),
+		      rep === null
+		        ? jsx("div", { key: "0", className: "oecm-muted", children:
+		          state.phase === "loading" ? "正在取最近一份报告…" : "取不到最近一份报告 —— 完整报告页里会显示后端的原话。" })
+		        : failItems.length === 0
+		        ? jsx("div", { key: "0", className: "oecm-muted", children: "这份报告里没有 FAIL 结果。" })
+		        : jsx("div", { key: "l", className: "oecm-fail-list", children:
+		          failItems.map(function (x) {
+		            return jsxs("div", {
+		              key: "f-" + String(x.entry.checkId),
+		              "data-oecm-spike": "page-verdict-fail-item",
+		              "data-check-id": String(x.entry.checkId),
+		              className: "oecm-fail-item",
+		              children: [
+		                jsx("span", { key: "id", className: "oecm-check-id", children: "#" + String(x.entry.checkId) }),
+		                jsx("span", { key: "n", className: "oecm-fail-name", children: textOf(x.entry.name) }),
+		                jsx(Pill, {
+		                  key: "p",
+		                  tone: "danger",
+		                  title: (STATUS_STYLE.FAIL ?? {}).suffix ?? "不满足判据",
+		                  children: "FAIL " + String(x.count),
+		                }),
+		              ],
+		            });
+		          }) }),
+		    ],
+		  });
+
+		  const verdictRest = jsxs("section", {
+		    key: "rest",
+		    "data-oecm-spike": "page-verdict-rest",
+		    className: "oecm-card",
+		    children: [
+		      jsxs("div", { key: "h", className: "oecm-section-head", children: [
+		        jsx("h2", { key: "t", className: "oecm-section-title", children: "其余结果" }),
+		      ] }),
+		      rep === null
+		        ? jsx("div", { key: "0", className: "oecm-muted", children:
+		          state.phase === "loading" ? "正在取最近一份报告…" : "取不到最近一份报告。" })
+		        : otherStatuses.length === 0
+		        ? jsx("div", { key: "0", className: "oecm-muted", children: "这份报告里没有未通过以外的结果。" })
+		        : jsx("div", { key: "p", className: "oecm-pill-row", children:
+		          otherStatuses.map(function (k) {
+		            const st = statusStyle(k);
+		            return jsx(Pill, {
+		              key: k,
+		              tone: st.tone,
+		              title: String(statusCount[k]) + " 条 · " + st.suffix,
+		              children: String(k) + " " + String(statusCount[k]),
+		            });
+		          }) }),
+		      rep === null
+		        ? null
+		        : jsx("div", { key: "n", className: "oecm-muted", style: { marginTop: "8px" }, children:
+		          "本次未跑 " + String(notRunCount) + " 项（原因与责任人见「巡检」页签的未跑区）。" }),
+		    ],
+		  });
+
+		  const factsHead = jsxs("div", { key: "h", className: "oecm-section-head", children: [
+		    jsx("h2", { key: "t", className: "oecm-section-title", children: "关键事实" }),
+		  ] });
+
+		  const factsBody = jsxs("section", {
+		    key: "facts",
+		    "data-oecm-spike": "device-facts",
+		    "data-device-id": deviceId,
+		    "data-facts-phase": facts.phase,
+		    className: "oecm-card",
+		    children: [
+		      factsHead,
+		      facts.phase === "ok" && facts.row === null
+		        ? jsx("div", { key: "n", "data-oecm-spike": "device-facts-missing", className: "oecm-muted", children: "设备表里没有这一行（它可能刚被删除）。" })
+		        : null,
+		      facts.phase === "ok" && facts.row !== null
+		        ? jsxs("div", { key: "r", style: FACT_GRID, children: [
+		          // ★ 与设备列表屏同一条纪律：**正文用中文标签，原始枚举值收进折叠**
+		          //   （`trust=CONFIRMED` 那种原值在下面那个 details 里，随时能对上）
+		          jsx("div", { key: "k1", style: FACT_KEY, children: "对端身份" }),
+		          jsx("div", { key: "v1", children: jsx(Pill, {
+		            slot: "device-trust",
+		            tone: textOf(facts.row.trust) === "CONFIRMED" ? "ok" : "warn",
+		            children: textOf(facts.row.trust) === "CONFIRMED" ? "已确认信任" : "待确认信任",
+		          }) }),
+		          jsx("div", { key: "k2", style: FACT_KEY, children: "凭据" }),
+		          jsx("div", { key: "v2", children: jsx(Pill, {
+		            slot: "device-credential",
+		            tone: textOf(facts.row.credential) === "PRESENT" ? "ok" : "neutral",
+		            children: textOf(facts.row.credential) === "PRESENT" ? "已配置" : "缺失",
+		          }) }),
+		          jsx("div", { key: "k3", style: FACT_KEY, children: "地址" }),
+		          jsx("div", { key: "v3", style: { fontFamily: T.mono, fontVariantNumeric: "tabular-nums" }, children: textOf(facts.row.host) + (textOf(facts.row.port) === "" ? "" : ":" + textOf(facts.row.port)) }),
+		          textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "k4", style: FACT_KEY, children: "指纹" }),
+		          textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "v4", style: { fontFamily: T.mono, wordBreak: "break-all", fontSize: "11.5px" }, children: textOf(facts.row.fingerprint) + (textOf(facts.row.confirmedAt) === "" ? "" : "（确认于 " + textOf(facts.row.confirmedAt) + "）") }),
+		          // ⚠️ 拿不到就如实说"未知"（§9.1 的纪律：不替后端推断型号）
+		          // ⚠️ 前一句是**条件性**的（只在没确认信任锚时成立）—— 常驻显示等于
+		          //    对着一台已确认的设备讲一件不适用的事，纯噪声。后一句（口令不回显）
+		          //    任何状态下都成立，保留。
+		          jsx("div", { key: "note", style: { gridColumn: "1 / -1", color: T.ink3, fontSize: "11.5px", marginTop: "2px" }, children:
+		            (textOf(facts.row.trust) === "CONFIRMED"
+		              ? ""
+		              : "未确认信任锚：触发巡检会被后端拒绝（409，后端会说明原因）。") +
+		            "界面上永远看不到口令，后端也不回显。" }),
+		        ] })
+		        : null,
+		      facts.phase === "error"
+		        ? jsx("div", { key: "e", "data-oecm-spike": "device-facts-error", style: { color: T.dangerInk }, children: "取设备表失败：" + String(facts.text) })
+		        : null,
+		    ],
+		  });
+
+		  // ★ 技术细节折叠：**内部标识符只在点开之后出现**（与设备列表屏同一条纪律）。
+		  //   改版前这条能力串摆在正文第一行、`trust=CONFIRMED` 那行也散在正文里 ——
+		  //   它们是排障才看的东西，而首屏最贵的位置该留给"这台设备怎么了"。
+		  //   ⚠️ 一个都没删：点开就是**后端原值**，随时能对上。
+		  // ⚠️ 变量名刻意不叫 `techFold`：那个名字是**设备清单**那张"内部标识符只许在折叠里"的
+		  //    网用来夹区间的终点锚点（`const techFold = jsxs(...)`）。同名会让锚点指到本屏。
+		  const deviceTechFold = jsxs("details", {
+		    key: "tech",
+		    "data-oecm-spike": "tech-details",
+		    className: "oecm-details",
+		    children: [
+		      jsx("summary", {
+		        key: "s",
+		        className: "oecm-details-summary",
+		        children: "技术细节（后端原始字段）",
+		      }),
+		      jsxs("div", {
+		        key: "b",
+		        style: { padding: "0 14px 12px", display: "grid", gap: "7px" },
 		        children: [
-		          jsxs("span", { key: "l", style: { display: "inline-flex", alignItems: "center", gap: "10px", minWidth: 0 }, children: [
-		            jsx(Button, { key: "b", "data-oecm-spike": "back", variant: "outline", size: "md", onClick: props.onBack, children: "← 设备列表" }),
-		            // ⚠️ 标题是**设备名**，不是"巡检报告" —— 这一屏有四个页（状态/巡检/交叉管理/管理），
-		            //   叫"巡检报告"既名不副实、也让人以为只有报告可看。
-		            jsx("h1", {
-		              key: "t",
-		              "data-oecm-spike": "title",
-		              style: { margin: 0, fontSize: "22px", fontWeight: 660, letterSpacing: "-.015em", lineHeight: 1.25 },
-		              children: String(props.deviceId),
+		          // ⚠️ 能力信息**如实显示**（含"取不到"这一种）：按钮为什么多/少，用户能自己看见原因 ——
+		          //    ★ 但它是**排障**才看的东西（一串 wire 名），故收进折叠：正文里不占位置。
+		          jsx("div", {
+		            key: "cap",
+		            "data-oecm-spike": "capabilities",
+		            "data-cap-count": String(caps.capabilities.length),
+		            style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" },
+		            children: caps.phase === "ok"
+		              ? "本令牌能力（后端判定）：" + caps.capabilities.join(" · ") + "（来源 " + String(caps.source) + " · " + String(caps.userId) + "）"
+		              : caps.phase === "loading"
+		                ? "正在读取本令牌的能力…"
+		                : "取不到本令牌的能力（" + String(caps.text) + "）⇒ 触发类按钮一律不显示",
+		          }),
+		          // 设备表那一行的**原始值**：正文里是中文标签，这里是可以对账的原值
+		          facts.phase === "ok" && facts.row !== null
+		            ? jsx("div", { key: "raw", style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" }, children:
+		              "id=" + textOf(facts.row.id) + " · trust=" + textOf(facts.row.trust) + " · credential=" + textOf(facts.row.credential) })
+		            : null,
+		          // ★ 报告来源那句在**清单页**改版前就在「技术细节」里；清单页不再取报告之后，
+		          //   它跟着报告一起搬到设备页的这块折叠里 —— 收起来，但一个字都没删。
+		          jsx("div", {
+		            key: "rs",
+		            "data-oecm-spike": "page-tech-report-source",
+		            style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" },
+		            children: "GET oecm/inspection-report（不带 device ⇒ 后端给『最近收到的那份』）" +
+		              "；契约里没有按设备取报告的路由 ⇒ 结论摘要与完整报告都可能不是本台设备的报告",
+		          }),
+		        ],
+		      }),
+		    ],
+		  });
+
+		  const silentWrongBanner = silentWrong
+		    ? jsx("div", {
+		        key: "sw",
+		        "data-oecm-spike": "silent-wrong",
+		        "data-silent-wrong-count": String(silentWrong.hits.length),
+		        style: {
+		          marginBottom: "12px",
+		          padding: "8px 10px",
+		          borderRadius: "6px",
+		          border: "1px solid " + T.danger,
+		          color: T.dangerInk,
+		          fontSize: "12px",
+		        },
+		        children:
+		          "⚠️ 面板渲染文本里出现了静默写错的记号（" + String(silentWrong.hits.length) + " 处）：" +
+		          silentWrong.hits.map(function (h) { return maskToken(h.token); }).join("、") +
+		          " —— 详情与上下文片段见浏览器控制台（console.error）。这不是后端的数据问题，是本面板的渲染缺陷。",
+		      })
+		    : null;
+
+		  const actionNote = action
+		    ? jsx("div", {
+		        key: "act",
+		        "data-oecm-spike": "action-note",
+		        "data-action-tone": action.tone,
+		        style: { fontSize: "12px", marginBottom: "12px", color: action.tone === "danger" ? T.dangerInk : T.ink2 },
+		        children: action.text,
+		      })
+		    : null;
+
+		  // 申请理由（只在 Agent 形态显示；**可选**，校验由后端做）
+		  const reasonInput = !canTrigger && canRequest
+		    ? jsx("div", { key: "why", style: { marginBottom: "12px" }, children:
+		      jsx("input", {
+		        "data-oecm-spike": "request-reason",
+		        type: "text",
+		        value: reason,
+		        placeholder: "申请理由（可选，后端上限 200 字）",
+		        onChange: function (e) { setReason(e.target.value); },
+		        style: { width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
+		      }) })
+		    : null;
+
+		  const reportPane = jsx(ReportPane, {
+		    key: "report",
+		    state: state,
+		    filter: filter,
+		    onFilter: setFilter,
+		    expanded: expanded,
+		    onToggle: setOneOpen,
+		    onSetExpanded: setExpanded,
+		  });
+
+		  const tabsBar = jsxs("div", {
+		    key: "tabs",
+		    "data-oecm-spike": "tabs",
+		    role: "tablist",
+		    className: "oecm-tabbar",
+		    children: [["device", "设备"], ["inspection", "巡检"]].map(function (pair) {
+		      const on = tab === pair[0];
+		      return jsx("button", {
+		        key: pair[0],
+		        type: "button",
+		        role: "tab",
+		        "aria-selected": on ? "true" : "false",
+		        // 「巡检」页签沿用旧钩子（那个元素还在）；「设备」是本版新钩子 ⇒ 用 page- 前缀
+		        // （量测/测试按它切片时不会命中旧实现里的四个页签）。
+		        "data-oecm-spike": pair[0] === "inspection" ? "tab-inspection" : "page-tab-device",
+		        "data-active": on ? "true" : "false",
+		        className: "oecm-tab",
+		        onClick: function () { props.onTab(pair[0]); },
+		        children: pair[1],
+		      });
+		    }),
+		  });
+
+		  // ── 设备页的「设备」页签：结论摘要（FAIL 在最前）→ 其余结果 + 关键事实 → 技术细节 ──
+		  const deviceTab = mode !== "device" || tab !== "device" ? null : jsxs("div", {
+		    key: "devtab",
+		    "data-oecm-spike": "page-device",
+		    className: "oecm-stack",
+		    children: [
+		      jsxs("section", {
+		        key: "verdict",
+		        "data-oecm-spike": "page-verdict",
+		        "data-verdict-phase": state.phase,
+		        "data-fail-count": String(failCount),
+		        className: "oecm-card",
+		        children: [
+		          jsxs("div", { key: "h", className: "oecm-section-head", children: [
+		            jsx("h2", { key: "t", className: "oecm-section-title", children: "巡检结论" }),
+		            jsx("span", { key: "s", className: "oecm-page-sub", children:
+		              rep === null
+		                ? (state.phase === "loading" ? "正在取最近一份报告…" : "取不到最近一份报告")
+		                : "设备 " + repDevice + (repReceived === "" ? "" : " · OECM 收到 " + formatLocal(repReceived)) }),
+		            jsx("div", { key: "sp", style: { flex: 1 } }),
+		            jsx(Button, {
+		              key: "r",
+		              "data-oecm-spike": "nav-report",
+		              variant: "outline",
+		              size: "sm",
+		              title: "打开完整报告页：计数条、筛选项与逐项判据",
+		              onClick: props.onOpenReport,
+		              children: "查看完整报告",
 		            }),
 		          ] }),
-		          jsxs("span", { key: "b", style: { display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }, children: [
+		          // ⚠️ 这份报告**可能是别台设备**的：契约里没有"按设备取报告"的路由，
+		          //    后端只给最近收到的那一份。如实写出来，不让它冒充本台的结论。
+		          reportIsOtherDevice
+		            ? jsx("div", { key: "o", className: "oecm-note-warn", children:
+		              "后端只给「最近收到的一份报告」，它是设备 " + repDevice + " 的 —— 本台设备可能还没有自己的报告。" })
+		            : null,
+		          // FAIL 块在**结构上**排第一（不靠颜色）：即使 0 条，它也占据第一块，
+		          // 让"这台设备要不要我现在处理"在第一屏就有答案。
+		          verdictFail,
+		        ],
+		      }),
+		      jsxs("div", { key: "g", className: "oecm-grid-2", "data-oecm-spike": "page-grid-2", children: [
+		        verdictRest,
+		        factsBody,
+		      ] }),
+		      deviceTechFold,
+		    ],
+		  });
+
+		  const inspectionTab = mode !== "device" || tab !== "inspection" ? null : jsx("div", {
+		    key: "inspectiontab",
+		    "data-oecm-spike": "page-inspection",
+		    className: "oecm-stack",
+		    children: [reportPane],
+		  });
+
+		  /**
+		   * 进度区**只在「巡检」页签里显示**，但**不随页签卸载**：
+		   * 轮询要继续跑，跑完那个 `onSettled` 才会把报告重取一次
+		   * （否则从「设备」页签点「重新巡检」，报告永远不会自己出来）。
+		   * ⚠️ 与旧版同一条接线（`refetchToken: progressToken`）—— 只换了它挂在哪一层。
+		   */
+		  const progressWrap = mode !== "device" ? null : jsx("div", {
+		    key: "pw",
+		    "data-oecm-spike": "progress-wrap",
+		    style: { display: tab === "inspection" ? "block" : "none" },
+		    children: jsx(ProgressBlock, {
+		      key: "pg",
+		      deviceId: props.deviceId,
+		      refetchToken: progressToken,
+		      // 跑完 ⇒ 报告这时才在 OECM 里生成 ⇒ 让本屏重取一次（见 ProgressBlock 里的说明）
+		      onSettled: function () { setNonce(function (n) { return n + 1; }); },
+		    }),
+		  });
+
+		  // ── 报告页：完整报告自己占一页（不再被页头 + 页签压在一个矮视口里）────────
+		  //    ⚠️ 页头只写"设备 X"；报告自己的元信息（巡检开始 / OECM 收到 / 本页取数）与
+		  //       「N 个检查项」都在阶段 4 的正文里，这里不另起一行数字 —— 两处'检查项数'口径
+		  //       不同（一份报告里"有结果的项"与"含未跑的项"不是一个数），并排会被读成矛盾。
+		  const reportPage = mode !== "report" ? null : jsx("div", {
+		    key: "reportpage",
+		    "data-oecm-spike": "page-report",
+		    className: "oecm-stack",
+		    children: reportPane,
+		  });
+
+		  const isReport = mode === "report";
+
+		  const head = isReport
+		    ? jsxs("header", {
+		        key: "head",
+		        "data-oecm-spike": "header",
+		        className: "oecm-page-head",
+		        children: [
+		          jsx(Button, {
+		            key: "b",
+		            "data-oecm-spike": "nav-back-device",
+		            variant: "outline",
+		            size: "md",
+		            onClick: props.onBack,
+		            children: "← 返回设备",
+		          }),
+		          jsxs("div", { key: "m", className: "oecm-head-main", children: [
+		            jsx("h1", { key: "t", "data-oecm-spike": "title", className: "oecm-page-title", children: "巡检报告" }),
+		            jsx("span", { key: "s", className: "oecm-page-sub", children: "设备 " + deviceId }),
+		          ] }),
+		          jsx("div", { key: "a", className: "oecm-page-actions oecm-actions", children:
+		            jsx(Button, {
+		              key: "f",
+		              "data-oecm-spike": "refresh",
+		              variant: "outline",
+		              size: "md",
+		              title: "重新取一次后端最近一次的巡检报告（只读，不打设备）",
+		              onClick: function () { setNonce(function (n) { return n + 1; }); },
+		              children: "刷新(只读)",
+		            }) }),
+		        ],
+		      })
+		    : jsxs("header", {
+		        key: "head",
+		        "data-oecm-spike": "header",
+		        className: "oecm-page-head",
+		        children: [
+		          jsx(Button, {
+		            key: "b",
+		            "data-oecm-spike": "back",
+		            variant: "outline",
+		            size: "md",
+		            onClick: props.onBack,
+		            children: "← 设备清单",
+		          }),
+		          jsxs("div", { key: "m", className: "oecm-head-main", children: [
+		            jsx("h1", { key: "t", "data-oecm-spike": "title", className: "oecm-page-title", children: deviceId }),
+		            jsx("span", { key: "s", className: "oecm-page-sub", children: "光交叉设备" }),
+		          ] }),
+		          jsxs("div", { key: "a", className: "oecm-page-actions oecm-actions", children: [
 		            // ① 「刷新」：**只重新取一次**后端最近一次的巡检报告（GET，不打设备）。
-		            //    旧名字叫「重新取一次」——它会让人以为"这个按钮打了设备"，故改名（t69）。
+		            //    旧名字叫「重新取一次」—— 它会让人以为"这个按钮打了设备"，故改名（t69）。
 		            jsx(Button, {
 		              key: "f",
 		              "data-oecm-spike": "refresh",
@@ -2367,7 +3005,6 @@ window.__ModuleLoader__.load({
 		                  children: "申请巡检",
 		                })
 		              : null,
-
 		            // ④ 「等待人工批准」是**状态**，不是按钮（t63：Agent 只能申请，批准必须由人做）。
 		            !canTrigger && canRequest
 		              ? jsx("span", {
@@ -2377,283 +3014,162 @@ window.__ModuleLoader__.load({
 		                  children: "等待人工批准（申请不执行任何动作）",
 		                })
 		              : null,
+		            // ⑤ 「管理操作」：动作区入口（**不是页签**）。没有可做的事就不显示。
+		            canManageArea
+		              ? jsx(Button, {
+		                  key: "m",
+		                  "data-oecm-spike": "nav-manage",
+		                  variant: "outline",
+		                  size: "md",
+		                  title: "打开管理操作：待批申请、变更申请与危险操作",
+		                  onClick: function () { setManageOpen(true); },
+		                  children: "管理操作",
+		                })
+		              : null,
 		          ] }),
 		        ],
-		      }),
-		      jsx("div", {
-		        key: "s",
-		        "data-oecm-spike": "scroll",
-		        style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "0 20px 20px" },
-		        children: jsxs("div", { children: [
-		          // ── 子标签页栏 ──────────────────────────────────────────────
-		          jsx("div", {
-		            key: "tabs",
-		            "data-oecm-spike": "tabs",
-		            role: "tablist",
-		            style: { display: "flex", gap: "2px", borderBottom: "1px solid " + T.line, marginBottom: "16px" },
-		            children: [
-		              ["status", "状态"], ["inspection", "巡检"], ["cross", "交叉管理"], ["manage", "管理"],
-		            ].map(function (pair) {
-		              const on = tab === pair[0];
-		              return jsx("button", {
-		                key: pair[0],
-		                type: "button",
-		                role: "tab",
-		                "aria-selected": on ? "true" : "false",
-		                "data-oecm-spike": "tab-" + pair[0],
-		                "data-active": on ? "true" : "false",
-		                onClick: function () { setTab(pair[0]); },
-		                style: {
-		                  appearance: "none", background: "transparent", font: "inherit", cursor: "pointer",
-		                  padding: "8px 14px", marginBottom: "-1px",
-		                  borderWidth: "0 0 2px 0", borderStyle: "solid",
-		                  borderColor: on ? T.brand : "transparent",
-		                  color: on ? T.ink : T.ink3,
-		                  fontWeight: on ? 600 : 500, fontSize: "13px",
-		                },
-		                children: pair[1],
-		              });
-		            }),
-		          }),
-		          // ★ t83 进度区（**只在专属视图**：那是"这台设备在跑什么"）
-		          //   ⚠️ 切到别的页时**只隐藏、不卸载**：轮询要继续跑，跑完那个 `onSettled`
-		          //      才会把报告重取一次（否则从"管理"页点「重新巡检」，报告永远不会自己出来）。
-		          jsx("div", {
-		            key: "pgwrap",
-		            "data-oecm-spike": "progress-wrap",
-		            style: { display: tab === "inspection" ? "block" : "none" },
-		            children: jsx(ProgressBlock, {
-		            key: "pg",
-		            deviceId: props.deviceId,
-		            refetchToken: progressToken,
-		            // 跑完 ⇒ 报告这时才在 OECM 里生成 ⇒ 让本屏重取一次（见 ProgressBlock 里的说明）
-		            onSettled: function () { setNonce(function (n) { return n + 1; }); },
-		            }),
-		          }),
-		          // ★ t75 设备事实（身份/信任/凭据；全是后端字段原样）+ 删除入口
-		          jsxs("section", {
-		            key: "facts",
-		            "data-oecm-spike": "device-facts",
-		            "data-device-id": String(props.deviceId),
-		            "data-facts-phase": facts.phase,
-		            // ⚠️ 分页只改呈现：这一块**留在 DOM 里**（只是 `display:none`），钩子与内容都没动
-		            style: { display: tab === "status" ? "block" : "none", marginBottom: "12px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px" },
-		            children: [
-		              jsx("div", { key: "h", style: { fontSize: "11.5px", color: T.ink3, letterSpacing: ".03em" }, children: "关键事实" }),
-		              facts.phase === "ok" && facts.row === null
-		                ? jsx("div", { key: "n", "data-oecm-spike": "device-facts-missing", children: "设备表里没有这一行（它可能刚被删除）。" })
-		                : null,
-		              facts.phase === "ok" && facts.row !== null
-		                ? jsxs("div", { key: "r", style: FACT_GRID, children: [
-		                  // ★ 与设备列表屏同一条纪律：**正文用中文标签，原始枚举值收进折叠**
-		                  //   （`trust=CONFIRMED` 那种原值在下面那个 details 里，随时能对上）
-		                  jsx("div", { key: "k1", style: FACT_KEY, children: "对端身份" }),
-		                  jsx("div", { key: "v1", children: jsx(Pill, {
-		                    slot: "device-trust",
-		                    tone: textOf(facts.row.trust) === "CONFIRMED" ? "ok" : "warn",
-		                    children: textOf(facts.row.trust) === "CONFIRMED" ? "已确认信任" : "待确认信任",
-		                  }) }),
-		                  jsx("div", { key: "k2", style: FACT_KEY, children: "凭据" }),
-		                  jsx("div", { key: "v2", children: jsx(Pill, {
-		                    slot: "device-credential",
-		                    tone: textOf(facts.row.credential) === "PRESENT" ? "ok" : "neutral",
-		                    children: textOf(facts.row.credential) === "PRESENT" ? "已配置" : "缺失",
-		                  }) }),
-		                  jsx("div", { key: "k3", style: FACT_KEY, children: "地址" }),
-		                  jsx("div", { key: "v3", style: { fontFamily: T.mono, fontVariantNumeric: "tabular-nums" }, children: textOf(facts.row.host) + (textOf(facts.row.port) === "" ? "" : ":" + textOf(facts.row.port)) }),
-		                  textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "k4", style: FACT_KEY, children: "指纹" }),
-		                  textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "v4", style: { fontFamily: T.mono, wordBreak: "break-all", fontSize: "11.5px" }, children: textOf(facts.row.fingerprint) + (textOf(facts.row.confirmedAt) === "" ? "" : "（确认于 " + textOf(facts.row.confirmedAt) + "）") }),
-		                  // ⚠️ 拿不到就如实说"未知"（§9.1 的纪律：不替后端推断型号）
-		                  // ⚠️ 前一句是**条件性**的（只在没确认信任锚时成立）—— 常驻显示等于
-		                  //    对着一台已确认的设备讲一件不适用的事，纯噪声。后一句（口令不回显）
-		                  //    任何状态下都成立，保留。
-		                  jsx("div", { key: "note", style: { gridColumn: "1 / -1", color: T.ink3, fontSize: "11.5px", marginTop: "2px" }, children:
-		                    (textOf(facts.row.trust) === "CONFIRMED"
-		                      ? ""
-		                      : "未确认信任锚：触发巡检会被后端拒绝（409，后端会说明原因）。") +
-		                    "界面上永远看不到口令，后端也不回显。" }),
-		                ] })
-		                : null,
-		              facts.phase === "error"
-		                ? jsx("div", { key: "e", "data-oecm-spike": "device-facts-error", style: { color: T.dangerInk }, children: "取设备表失败：" + String(facts.text) })
-		                : null,
+		      });
 
-		            ],
-		          }),
+		  const pageBodyClass = "oecm-page-body" + (manageOpen ? " oecm-page-body--locked" : "");
 
-		          // ★★ 「静默写错」横幅（t71）：**只在真的命中时出现**。
-		          //    ⚠️ 记号在这里是**打码**的（否则横幅自己会把记号写进 DOM ⇒ 自我触发）；
-		          //       原样（含位置与上下文片段）进 console.error。
-		          silentWrong
-		            ? jsx("div", {
-		                key: "sw",
-		                "data-oecm-spike": "silent-wrong",
-		                "data-silent-wrong-count": String(silentWrong.hits.length),
-		                style: {
-		                  marginBottom: "12px",
-		                  padding: "8px 10px",
-		                  borderRadius: "6px",
-		                  border: "1px solid " + T.danger,
-		                  color: T.dangerInk,
-		                  fontSize: "12px",
-		                },
-		                children:
-		                  "⚠️ 面板渲染文本里出现了静默写错的记号（" + String(silentWrong.hits.length) + " 处）：" +
-		                  silentWrong.hits.map(function (h) { return maskToken(h.token); }).join("、") +
-		                  " —— 详情与上下文片段见浏览器控制台（console.error）。这不是后端的数据问题，是本面板的渲染缺陷。",
-		              })
-		            : null,
-		          // ★ 技术细节折叠：**内部标识符只在点开之后出现**（与设备列表屏同一条纪律）。
-		          //   改版前这条能力串摆在正文第一行、`trust=CONFIRMED` 那行也散在正文里 ——
-		          //   它们是排障才看的东西，而首屏最贵的位置该留给"这台设备怎么了"。
-		          //   ⚠️ 一个都没删：点开就是**后端原值**，随时能对上。
-		          jsxs("details", {
-		            key: "tech",
-		            "data-oecm-spike": "tech-details",
-		            style: { display: tab === "status" ? "block" : "none", marginBottom: "12px", border: "1px solid " + T.line, borderRadius: "8px", background: T.surface },
-		            children: [
-		              jsx("summary", {
-		                key: "s",
-		                style: { cursor: "pointer", userSelect: "none", listStyle: "none", padding: "9px 14px", fontSize: "12px", color: T.ink3 },
-		                children: "技术细节（后端原始字段）",
-		              }),
-		              jsxs("div", {
-		                key: "b",
-		                style: { padding: "0 14px 12px", display: "grid", gap: "7px" },
-		                children: [
-		                  // ⚠️ 能力信息**如实显示**（含"取不到"这一种）：按钮为什么多/少，用户能自己看见原因 ——
-		                  //    ★ 但它是**排障**才看的东西（一串 wire 名），故收进折叠：正文里不占位置。
-		                  jsx("div", {
-		                    key: "cap",
-		            "data-oecm-spike": "capabilities",
-		            "data-cap-count": String(caps.capabilities.length),
-		            style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" },
-		                    children: caps.phase === "ok"
-		                      ? "本令牌能力（后端判定）：" + caps.capabilities.join(" · ") + "（来源 " + String(caps.source) + " · " + String(caps.userId) + "）"
-		                      : caps.phase === "loading"
-		                        ? "正在读取本令牌的能力…"
-		                        : "取不到本令牌的能力（" + String(caps.text) + "）⇒ 触发类按钮一律不显示",
-		                  }),
-		                  // 设备表那一行的**原始值**：正文里是中文标签，这里是可以对账的原值
-		                  facts.phase === "ok" && facts.row !== null
-		                    ? jsx("div", { key: "raw", style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" }, children:
-		                      "id=" + textOf(facts.row.id) + " · trust=" + textOf(facts.row.trust) + " · credential=" + textOf(facts.row.credential) })
-		                    : null,
-		                ],
-		              }),
-		            ],
+		  // ── 管理抽屉（右侧 sheet）：待批 / 变更 / 危险区 ─────────────────────────
+		  const manageSheet = !manageOpen ? null : jsxs("div", {
+		    key: "sheet",
+		    className: "oecm-scrim",
+		    "data-oecm-spike": "sheet-scrim",
+		    onClick: function (e) { if (e.target === e.currentTarget) setManageOpen(false); },
+		    children: jsxs("aside", {
+		      className: "oecm-sheet",
+		      "data-oecm-spike": "sheet-manage",
+		      role: "dialog",
+		      "aria-modal": "true",
+		      "aria-label": "管理操作",
+		      onClick: function (e) { e.stopPropagation(); },
+		      children: [
+		        jsxs("header", { key: "h", className: "oecm-sheet-head", children: [
+		          jsx(Button, {
+		            key: "b",
+		            "data-oecm-spike": "sheet-back",
+		            variant: "outline",
+		            size: "sm",
+		            onClick: function () { setManageOpen(false); },
+		            children: "← 返回设备",
 		          }),
-		          // 动作结果（触发/申请）：**后端原话** + 失败时后端自己的 code
-		          action
-		            ? jsx("div", {
-		                key: "act",
-		                "data-oecm-spike": "action-note",
-		                "data-action-tone": action.tone,
-		                style: { fontSize: "12px", marginBottom: "12px", color: action.tone === "danger" ? T.dangerInk : T.ink2 },
-		                children: action.text,
-		              })
-		            : null,
-		          // 申请理由（只在 Agent 形态显示；**可选**，校验由后端做）
-		          !canTrigger && canRequest
-		            ? jsx("div", { key: "why", style: { marginBottom: "12px" }, children:
-		              jsx("input", {
-		                "data-oecm-spike": "request-reason",
-		                type: "text",
-		                value: reason,
-		                placeholder: "申请理由（可选，后端上限 200 字）",
-		                onChange: function (e) { setReason(e.target.value); },
-		                style: { width: "100%", boxSizing: "border-box", padding: "6px 8px", fontSize: "12px", borderRadius: "6px", border: "1px solid " + T.line, background: T.surface, color: T.ink },
-		              }) })
-		            : null,
+		          jsx("h2", { key: "t", className: "oecm-sheet-title", children: "管理操作" }),
+		        ] }),
+		        jsxs("div", { key: "b", className: "oecm-sheet-body", "data-oecm-spike": "sheet-body", children: [
 		          // 待批区块：**只对能批准的人显示**（approval.decide）
-		          canDecide && tab === "manage"
+		          canDecide
 		            ? jsx(PendingApprovals, { key: "p", nonce: pendingNonce, onDecided: function () { setNonce(function (n) { return n + 1; }); } })
 		            : null,
 		          // ★ t75：第二类待批（设备变更申请）——同一个工作台，条目按 kind 区分
-		          canDecide && tab === "manage"
+		          canDecide
 		            ? jsx(DeviceRequestsBlock, { key: "dr", nonce: pendingNonce })
 		            : null,
 		          // ★ t78：发起/轮询/执行（**按能力**：有 device.request 才有这一块）
-		          caps.capabilities.indexOf(CAP.DEVICE_REQUEST) >= 0 && tab === "manage"
+		          canDeviceRequest
 		            ? jsx(DeviceChangeRequestBlock, { key: "cr", caps: caps, deviceId: props.deviceId })
 		            : null,
-		          body,
 		          // ★★ 危险区（设计稿 02）：与上面的常规操作**三重分离** ——
 		          //    · 距离：32px 间距 + 一条 --o-danger 分隔线，它不在"顺手就能点到"的位置；
 		          //    · 颜色：标题用 dangerInk、卡用 danger 描边；
 		          //    · 措辞：先写后果、再给按钮，按钮**下面**还有一行小字写明连带影响。
 		          //    改版前「删除这台设备」就摆在页头、紧挨着「刷新(只读)」——
 		          //    一个**不可逆**动作与一个**只读**动作同权重相邻，是最容易点错的那种排法。
-		          canManage && tab === "manage"
+		          canManage
 		            ? jsxs("section", {
 		              key: "danger",
 		              "data-oecm-spike": "danger-zone",
-		              style: { marginTop: "32px", paddingTop: "16px", borderTop: "1px solid " + T.danger, maxWidth: "860px" },
+		              style: { marginTop: "32px", paddingTop: "16px", borderTop: "1px solid " + T.danger },
 		              children: [
 		                jsxs("h2", { key: "h", style: { fontSize: "14px", fontWeight: 620, margin: "0 0 14px", color: T.dangerInk }, children: [
 		                  "危险操作",
 		                  jsx(HelpDot, { slot: "help-danger", text: "这两个动作会改变纳管状态；删除不可撤销（设备与凭据一起删，审计记录保留）。" }),
 		                ] }),
-		                              // ★ t78：撤销信任的**入口**（只有 device.manage 才有）
-		                              canManage
-		                                ? jsxs("div", { key: "u", style: { marginTop: "8px" }, children: [
-		                                  jsx(Button, {
-		                                    key: "b",
-		                                    "data-oecm-spike": "untrust-device",
-		                                    variant: "outline",
-		                                    size: "sm",
-		                                    title: "撤销信任锚：设备回到 PENDING_TRUST（不删设备、不删凭据）",
-		                                    onClick: function () { setConfirmUntrust(true); setUntrustNote(null); },
-		                                    children: "撤销信任",
-		                                  }),
-		                                  confirmUntrust
-		                                    ? jsxs("div", {
-		                                      key: "c",
-		                                      "data-oecm-spike": "untrust-confirm",
-		                                      style: { marginTop: "8px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", lineHeight: 1.7 },
-		                                      children: [
-		                                        jsx("div", { key: "1", children: "撤销 " + String(props.deviceId) + " 的信任锚？" }),
-		                                        jsx("div", { key: "2", children: "· 该设备回到 PENDING_TRUST：此后对它的触发会被后端拒绝（409 trust_not_confirmed）" }),
-		                                        jsx("div", { key: "3", children: "· 设备与凭据都不会被删除（撤销的是「我信这份密钥」，不是设备本身）" }),
-		                                        jsx("div", { key: "4", children: "· 要重新信任必须走三个显式动作：撤销 → 重新取指纹 → 重新确认（没有一键接受新指纹）" }),
-		                                        jsxs("span", { key: "5", style: { display: "inline-flex", gap: "8px", marginTop: "6px" }, children: [
-		                                          jsx(Button, { key: "x", "data-oecm-spike": "untrust-cancel", variant: "outline", size: "sm", onClick: function () { setConfirmUntrust(false); setUntrustNote(null); }, children: "取消" }),
-		                                          jsx(Button, { key: "y", "data-oecm-spike": "untrust-confirm-ok", variant: "outline", size: "sm", onClick: doUntrust, children: "确认撤销信任" }),
-		                                        ] }),
-		                                        untrustNote
-		                                          ? jsx("div", { key: "n", "data-oecm-spike": "untrust-note", style: { marginTop: "6px", color: untrustNote.tone === "danger" ? T.dangerInk : T.ink2 }, children: untrustNote.text })
-		                                          : null,
-		                                      ],
-		                                    })
-		                                    : null,
-		                                ] })
-		                                : null,
-		                            canManage
-		                              ? jsx(Button, {
-		                                  key: "d",
-		                                  "data-oecm-spike": "delete-device",
-		                                  variant: "outline",
-		                                  size: "md",
-		                                  title: "删设备（要确认；确认框里会逐条列出连带影响）",
-		                                  onClick: function () { setConfirmDelete(true); setDeleteNote(null); },
-		                                  children: "删除这台设备",
-		                                })
-		                              : null,
-		                          confirmDelete
-		                            ? jsx(DeleteDeviceConfirm, {
-		                              key: "del",
-		                              deviceId: String(props.deviceId),
-		                              note: deleteNote,
-		                              onCancel: function () { setConfirmDelete(false); setDeleteNote(null); },
-		                              onConfirm: doDeleteDevice,
-		                            })
-		                            : null,
+		                // ★ t78：撤销信任的**入口**（只有 device.manage 才有）
+		                jsxs("div", { key: "u", style: { marginTop: "8px" }, children: [
+		                  jsx(Button, {
+		                    key: "b",
+		                    "data-oecm-spike": "untrust-device",
+		                    variant: "outline",
+		                    size: "sm",
+		                    title: "撤销信任锚：设备回到 PENDING_TRUST（不删设备、不删凭据）",
+		                    onClick: function () { setConfirmUntrust(true); setUntrustNote(null); },
+		                    children: "撤销信任",
+		                  }),
+		                  confirmUntrust
+		                    ? jsxs("div", {
+		                      key: "c",
+		                      "data-oecm-spike": "untrust-confirm",
+		                      style: { marginTop: "8px", padding: "10px", border: "1px solid " + T.line, borderRadius: "8px", lineHeight: 1.7 },
+		                      children: [
+		                        jsx("div", { key: "1", children: "撤销 " + deviceId + " 的信任锚？" }),
+		                        jsx("div", { key: "2", children: "· 该设备回到 PENDING_TRUST：此后对它的触发会被后端拒绝（409 trust_not_confirmed）" }),
+		                        jsx("div", { key: "3", children: "· 设备与凭据都不会被删除（撤销的是「我信这份密钥」，不是设备本身）" }),
+		                        jsx("div", { key: "4", children: "· 要重新信任必须走三个显式动作：撤销 → 重新取指纹 → 重新确认（没有一键接受新指纹）" }),
+		                        jsxs("span", { key: "5", style: { display: "inline-flex", gap: "8px", marginTop: "6px" }, children: [
+		                          jsx(Button, { key: "x", "data-oecm-spike": "untrust-cancel", variant: "outline", size: "sm", onClick: function () { setConfirmUntrust(false); setUntrustNote(null); }, children: "取消" }),
+		                          jsx(Button, { key: "y", "data-oecm-spike": "untrust-confirm-ok", variant: "outline", size: "sm", onClick: doUntrust, children: "确认撤销信任" }),
+		                        ] }),
+		                        untrustNote
+		                          ? jsx("div", { key: "n", "data-oecm-spike": "untrust-note", style: { marginTop: "6px", color: untrustNote.tone === "danger" ? T.dangerInk : T.ink2 }, children: untrustNote.text })
+		                          : null,
+		                      ],
+		                    })
+		                    : null,
+		                ] }),
+		                jsx(Button, {
+		                  key: "d",
+		                  "data-oecm-spike": "delete-device",
+		                  variant: "outline",
+		                  size: "md",
+		                  title: "删设备（要确认；确认框里会逐条列出连带影响）",
+		                  onClick: function () { setConfirmDelete(true); setDeleteNote(null); },
+		                  children: "删除这台设备",
+		                }),
+		                confirmDelete
+		                  ? jsx(DeleteDeviceConfirm, {
+		                    key: "del",
+		                    deviceId: deviceId,
+		                    note: deleteNote,
+		                    onCancel: function () { setConfirmDelete(false); setDeleteNote(null); },
+		                    onConfirm: doDeleteDevice,
+		                  })
+		                  : null,
 		              ],
 		            })
 		            : null,
-		          crossBody,
 		        ] }),
-		      }),
+		      ],
+		    }),
+		  });
+
+		  return jsxs("div", {
+		    "data-oecm-spike": "panel-root",
+		    // ⚠️ 令牌层的挂载点：`--o-*` 只声明在 `.oecm-panel` 上（由 OecmPanel 的那个 <style> 注入）
+		    //    ⇒ 每一屏的根都必须带这个 class，否则这一屏里的 `var(--o-*)` 全是空值。
+		    className: "oecm-page oecm-panel",
+		    // 视图名在这里落成属性：浏览器量测/排障一眼能看出现在在哪一屏（单一真源是 OecmPanel 的 view）
+		    "data-view": mode,
+		    "data-device-id": deviceId,
+		    // ⚠️ 「静默写错」网扫的**就是这棵树**的可见文本（见上面那个 effect）
+		    ref: panelRootRef,
+		    children: [
+		      head,
+		      jsxs("div", { key: "body", className: pageBodyClass, "data-oecm-spike": "scroll", children: [
+		        silentWrongBanner,
+		        actionNote,
+		        reasonInput,
+		        isReport
+		          ? reportPage
+		          : jsxs("div", { key: "dev", "data-oecm-spike": "page-device-body", className: "oecm-stack", children: [
+		            tabsBar,
+		            progressWrap,
+		            deviceTab,
+		            inspectionTab,
+		          ] }),
+		      ] }),
+		      manageSheet,
 		    ],
 		  });
 		}
@@ -2732,43 +3248,6 @@ window.__ModuleLoader__.load({
 		/** 最后一行的单元格（设计稿 01 的 `tbody tr:last-child td{border-bottom:0}`；内联样式写不了伪类）。 */
 		const TD_LAST = Object.assign({}, TD, { borderBottom: "0" });
 
-		/**
-		 * 概览卡（设计稿 01 的 `.stat`）。
-		 *
-		 * ⚠️ 两档字号都是设计稿里定死的：**数字 30px/640**、**文字值 20px**（`small`）。
-		 *    数字一律 `tabular-nums` —— 等宽数字，计数刷新时不会左右跳。
-		 * ⚠️ `ink` 只在"这个数本身有结论"时才换色（如未通过数用 `--o-danger-ink`）；
-		 *    换色**不改含义**，同一个数在任何颜色下都是后端给的字段。
-		 */
-		function StatCard(props) {
-		  const jsxs = require("react/jsx-runtime").jsxs;
-		  const jsx = require("react/jsx-runtime").jsx;
-		  return jsxs("div", {
-		    "data-oecm-spike": props.slot,
-		    style: Object.assign({}, CARD, { padding: "16px 24px 15px", minWidth: 0 }),
-		    children: [
-		      jsx("div", { key: "k", style: { fontSize: "11.5px", color: T.ink3, letterSpacing: ".03em" }, children: props.label }),
-		      jsxs("div", {
-		        key: "v",
-		        title: props.title,
-		        style: {
-		          marginTop: "5px", fontWeight: 640, letterSpacing: "-.03em", lineHeight: 1.15,
-		          fontVariantNumeric: "tabular-nums", color: props.ink ?? T.ink,
-		          fontSize: props.small ? "20px" : "30px",
-		          paddingTop: props.small ? "8px" : 0,
-		        },
-		        children: [
-		          props.value,
-		          props.unit === undefined ? null : jsx("span", { key: "u", style: { fontSize: "14px", fontWeight: 520, color: T.ink3, marginLeft: "3px", letterSpacing: 0 }, children: props.unit }),
-		        ],
-		      }),
-		      // ⚠️ `textWrap: balance`：266px 宽的卡里，这行字会折出**孤字**（实测「4 项未跑」的
-		      //    「跑」单独掉到第二行）。手工截字是按下葫芦起瓢 —— 让浏览器自己平衡两行。
-		      jsx("div", { key: "d", style: { fontSize: "11.5px", color: T.ink3, marginTop: "2px", textWrap: "balance" }, children: props.detail }),
-		    ],
-		  });
-		}
-
 		/** 设备行里**逐字显示**的字段（其余字段原样列进「技术细节」，不猜含义）。 */
 		const DEVICE_KNOWN_FIELDS = ["id", "trust", "credential", "host", "port", "fingerprint", "createdBy", "createdAt"];
 
@@ -2836,13 +3315,10 @@ window.__ModuleLoader__.load({
 		  const addr = textOf(d.host) + (textOf(d.port) === "" ? "" : ":" + textOf(d.port));
 		  // ⚠️ 这里**不再有** vendor / model（后端设备项已经没有这两个字段；
 		  //    "删掉字段"绝不能做成"显示空字符串" —— 那一栏干脆不出现）
-		  const last = props.lastInspection ?? null;
-		  const mine = last !== null && last.device !== "" && last.device === textOf(d.id);
-		  const lastSub = mine
-		    ? [last.rel, last.notRun > 0 ? String(last.notRun) + " 项未跑" : ""]
-		      .filter(function (s) { return s !== ""; })
-		      .join(" · ")
-		    : "";
+		  // ⚠️ 「最近巡检」那一列在本版**从清单里拿掉**：设备清单是"所有设备"的视角，
+		  //    而报告接口只给**最近一份**（一台设备）的报告 —— 那一列只对一台有值，
+		  //    对其它所有设备都是「—」。它现在属于设备页（「设备」页签的结论摘要与「巡检」页签）。
+		  //    接口一旦有"按设备取报告"的路由，这一列可以按设备各自的值加回来。
 		  // 最后一行的下线（内联样式够不着 `:last-child`，只能由调用方告诉这一行"你是最后一行"）
 		  const cell = props.lastRow === true ? TD_LAST : TD;
 
@@ -2853,7 +3329,7 @@ window.__ModuleLoader__.load({
 		    "data-device-credential": credential.raw,
 		    role: "button",
 		    tabIndex: 0,
-		    title: "点这一行进它的专属视图",
+		    title: "点这一行进它的设备页",
 		    onClick: open,
 		    // role=button 就得能用键盘按（Enter / 空格），否则它只是"看起来像按钮"
 		    onKeyDown: function (e) {
@@ -2882,17 +3358,6 @@ window.__ModuleLoader__.load({
 		        jsx(Pill, { slot: "device-trust", tone: trust.tone, title: "后端原值：trust=" + trust.raw, children: trust.text }) }),
 		      jsx("td", { key: "c", style: cell, children:
 		        jsx(Pill, { slot: "device-credential", tone: credential.tone, title: "后端原值：credential=" + credential.raw, children: credential.text }) }),
-		      mine
-		        ? jsxs("td", { key: "i", style: cell, children: [
-		          jsx(Pill, {
-		            slot: "device-last-inspection",
-		            tone: last.fails > 0 ? "danger" : "ok",
-		            title: "这一份报告（设备 " + last.device + "）的后端计数：fail=" + String(last.fails),
-		            children: String(last.fails) + " 处未通过",
-		          }),
-		          lastSub === "" ? null : jsx("div", { key: "s", style: { fontSize: "11.5px", color: T.ink3, marginTop: "3px" }, children: lastSub }),
-		        ] })
-		        : jsx("td", { key: "i", style: Object.assign({}, cell, { fontSize: "12.5px", color: T.ink3 }), title: props.lastInspectionTitle, children: "—" }),
 		      jsx("td", { key: "x", "aria-hidden": "true", style: Object.assign({}, cell, { color: T.ink3, textAlign: "right", width: "28px" }), children: "›" }),
 		    ],
 		  });
@@ -5093,6 +5558,23 @@ window.__ModuleLoader__.load({
 		 * ⚠️ 布局（t39 的 idiom，**不许**改成整页滚动）：根撑满宿主给的固定高度，
 		 *    滚动体是里面那个 `flex: 1 1 0%; min-height: 0; overflow-y: auto`。
 		 */
+		/**
+		 * 设备清单（view.name = "list"，面板的根屏）。
+		 *
+		 * 【这一版为什么把"概览卡"拿掉了】
+		 *   上一版在清单上面摆了四张大卡（纳管设备 / 最近一次巡检 / 结论 / 待批申请）。
+		 *   用户的原话是「设备总览……不太喜欢」——那四张卡的问题是**它们不是清单的一部分**：
+		 *     · 「最近一次巡检」「结论」是**一台设备**的事，而清单是**所有设备**的事；
+		 *       那两张卡只能显示"最近一份报告"里那台设备，摆在清单顶上等于用一台的数字
+		 *       冒充全局结论（而且报告是哪台的，得点进设备才看得清）；
+		 *     · 「待批申请」是**管理动作区**的事，现在从设备页的「管理操作」进入；
+		 *     · 剩下真正属于清单的只有设备台数 —— 那它就是页头那句副标题。
+		 *   ⇒ 清单页只做一件事：**列出设备、点进去**。添加设备也不再在这页展开，
+		 *     而是它自己的页面（`view.name = "add"`）—— 那一页由 AddDevicePage 承载。
+		 *
+		 * ⚠️ 本屏是面板的根：它没有上级，所以没有返回入口；其余每一屏都有
+		 *   **带名字的**返回（「← 设备清单」/「← 返回设备」），不是光秃秃一个箭头。
+		 */
 		function DeviceListScreen(props) {
 		  const React = require("react");
 		  const jsxs = require("react/jsx-runtime").jsxs;
@@ -5102,12 +5584,7 @@ window.__ModuleLoader__.load({
 		  const canManage = caps.capabilities.indexOf(CAP.DEVICE_MANAGE) >= 0;
 
 		  const [list, setList] = React.useState({ phase: "loading" });
-		  const [report, setReport] = React.useState({ phase: "loading" });
-		  const [pending, setPending] = React.useState({ phase: "loading" });
 		  const [nonce, setNonce] = React.useState(0);
-		  const [wizard, setWizard] = React.useState(false);
-		  const [deleting, setDeleting] = React.useState(null);
-		  const [deleteNote, setDeleteNote] = React.useState(null);
 		  const [techOpen, setTechOpen] = React.useState(false);
 		  const [techHover, setTechHover] = React.useState(false);
 
@@ -5124,49 +5601,8 @@ window.__ModuleLoader__.load({
 		    });
 		  }, []);
 
-		  /**
-		   * 首屏那几张卡要的另外三份**只读**数据（都不打设备、不写任何东西）：
-		   *   · 最近一份报告：`GET /oecm/inspection-report` **不带 device** ⇒ 后端给"最近收到的那份"；
-		   *   · 两份申请的待批计数：巡检申请 + 设备变更（各自数 `state=PENDING` 的行）。
-		   * ⚠️ 三份都是**只读 GET**；失败就如实说失败，绝不用 0 / 空串糊过去。
-		   */
-		  const reloadSummary = React.useCallback(function () {
-		    setReport({ phase: "loading" });
-		    callJson(ROUTES.REPORT).then(function (r) {
-		      if (r.body.error !== undefined) {
-		        setReport({ phase: "error", text: String(r.body.error.message), code: String(r.body.error.code) });
-		        return;
-		      }
-		      setReport({ phase: "ok", report: r.body.report ?? {} });
-		    });
-		    setPending({ phase: "loading" });
-		    Promise.all([callJson(ROUTES.REQUESTS), callJson(ROUTES.DEVICE_REQUESTS)]).then(function (rs) {
-		      const bad = rs[0].body.error ?? rs[1].body.error ?? null;
-		      if (bad !== null) {
-		        setPending({ phase: "error", text: String(bad.message) + "（" + String(bad.code) + "）" });
-		        return;
-		      }
-		      setPending({
-		        phase: "ok",
-		        inspection: pendingCount((rs[0].body.response ?? {}).requests),
-		        deviceChange: pendingCount((rs[1].body.response ?? {}).requests),
-		      });
-		    });
-		  }, []);
-
-		  // ⚠️ 两个 effect 都挂在 `nonce` 上：卡片头的「刷新」只 `setNonce(n => n+1)`，
-		  //    重取的永远是**同样这三份只读数据**（不触发巡检、不打设备）。
+		  // ⚠️ 只挂 `nonce`：卡片头的「刷新」只 `setNonce(n => n+1)`，重取的永远是**这一份只读数据**。
 		  React.useEffect(function () { reload(); }, [reload, nonce]);
-		  React.useEffect(function () { reloadSummary(); }, [reloadSummary, nonce]);
-
-		  const doDelete = function (id) {
-		    setDeleteNote({ tone: "muted", text: "正在删除 " + id + " …" });
-		    callJson(ROUTES.DEVICES + "?id=" + encodeURIComponent(id), { method: "DELETE" }).then(function (r) {
-		      const d = describeCall(r);
-		      setDeleteNote(d);
-		      if (r.ok) { setDeleting(null); reload(); }
-		    });
-		  };
 
 		  // ── 取到的数据（下面每个数字都是后端字段或它的一次计数）──────────────────
 		  const rows = list.phase === "ok" ? list.rows : [];
@@ -5177,26 +5613,13 @@ window.__ModuleLoader__.load({
 		  const waiting = rows.filter(trustIs("PENDING_TRUST")).length;
 		  const otherTrust = rows.length - confirmed - waiting;
 
-		  const rep = report.phase === "ok" ? (report.report ?? {}) : null;
-		  const repCounts = rep === null ? null : (rep.counts ?? null);
-		  const repFail = repCounts === null ? null : countOf(repCounts.fail);
-		  const repNotRun = repCounts === null ? null : countOf(repCounts.notRun);
-		  const repResults = repCounts === null ? null : countOf(repCounts.results);
-		  const repChecks = repCounts === null ? null : countOf(repCounts.checksWithResults);
-		  const repDevice = rep === null ? "" : textOf(rep.device);
-		  const repRel = rep === null ? "" : (relativeHint(rep.receivedAt) || formatLocal(rep.receivedAt));
-		  const reportText = report.phase === "error" ? report.text : "";
-		  // 行里的「最近巡检」列：**只有**报告里那台设备能拿到值（见上面的纪律③）
-		  const lastInspection = (rep !== null && repDevice !== "" && repFail !== null)
-		    ? { device: repDevice, fails: repFail, notRun: repNotRun ?? 0, rel: repRel }
-		    : null;
-		  const lastTitle = repDevice === ""
-		    ? "本屏还没有取到任何巡检报告"
-		    : "本屏只取『最近一份报告』（设备 " + repDevice + "）：这一台要进它的专属视图看结论";
-
-		  const pendingTotal = pending.phase === "ok" && pending.inspection !== null && pending.deviceChange !== null
-		    ? pending.inspection + pending.deviceChange
-		    : null;
+		  const subline = list.phase === "ok"
+		    ? "纳管的光交叉设备 · 共 " + String(rows.length) + " 台" +
+		      (rows.length === 0 ? "" : " · 已确认 " + String(confirmed) + " · 待确认 " + String(waiting) +
+		        (otherTrust > 0 ? " · 未登记状态 " + String(otherTrust) : ""))
+		    : list.phase === "loading"
+		      ? "正在取设备列表…"
+		      : "取不到设备列表";
 
 		  // ── 折叠里的原始值（内部标识符只在这里出现）────────────────────────────
 		  const capsText = caps.phase === "ok"
@@ -5218,76 +5641,11 @@ window.__ModuleLoader__.load({
 		    })
 		    .filter(function (s) { return s !== ""; })
 		    .join("；");
-		  const reportSource = "GET oecm/inspection-report（不带 device ⇒ 后端给『最近收到的那份』）" +
-		    "；契约里没有按设备取报告的路由 ⇒ 行里的「最近巡检」只对报告里那台设备有值" +
-		    (reportText === "" ? "" : "；本次取数：" + report.code + " " + reportText);
-
-		  // ── 四张概览卡 ──────────────────────────────────────────────────────────
-		  const devicesDetail = list.phase === "loading"
-		    ? "正在取设备列表…"
-		    : list.phase === "error"
-		      ? "取不到设备表（详情见设备清单卡）"
-		      : [
-		        String(confirmed) + " 台已确认信任",
-		        String(waiting) + " 台待确认",
-		        otherTrust > 0 ? String(otherTrust) + " 台未登记的状态" : "",
-		      ].filter(function (s) { return s !== ""; }).join(" · ");
-
-		  const lastDetail = report.phase === "ok"
-		    ? [
-		      repDevice === "" ? "" : "设备 " + repDevice,
-		      repResults === null ? "" : "共 " + String(repResults) + " 条结果",
-		    ].filter(function (s) { return s !== ""; }).join(" · ") || "报告里没有计数"
-		    : report.phase === "loading" ? "正在取最近一份报告…" : reportText;
-
-		  const verdictDetail = repCounts === null
-		    ? (report.phase === "loading" ? "正在取最近一份报告…" : (reportText === "" ? "后端没给计数（报告里没有 counts）" : reportText))
-		    : [
-		      repChecks === null ? "" : String(repChecks) + " 个检查项有结果",
-		      repResults === null ? "" : String(repResults) + " 条结果",
-		      repNotRun === null ? "" : String(repNotRun) + " 项未跑",
-		    ].filter(function (s) { return s !== ""; }).join(" · ");
-
-		  const pendingDetail = pending.phase === "loading"
-		    ? "正在取待批申请…"
-		    : pending.phase === "error"
-		      ? pending.text
-		      : pendingTotal === null
-		        ? "取不到待批计数（后端没给 state）"
-		        : pendingTotal === 0
-		          ? "没有等待批准的申请"
-		          : "巡检申请 " + String(pending.inspection) + " 条 · 设备变更 " + String(pending.deviceChange) + " 条";
-
-		  const stats = jsxs("section", {
-		    key: "stats",
-		    "data-oecm-spike": "overview-stats",
-		    // ⚠️ `auto-fit` 而不是写死的 4 列：设计稿里窄屏要塌成 2 列，而内联样式写不了 media query
-		    //    —— 这条规则在 1160px 的面板宽度下正好是 4 列，窄下去自动变 2 列。
-		    style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: T.s4, marginBottom: T.s5 },
-		    children: [
-		      // 首屏第一张卡的数字用 brand 色（设计稿的 `.stat.lead .v`）：30px/640 属于"大字"，
-		      // 实测 `--o-brand` 在白底 4.23:1 ≥ 大字底线 3:1；⚠️ 这个色**不能**用到小字上。
-		      jsx(StatCard, { key: "d", slot: "stat-devices", label: "纳管设备", value: list.phase === "ok" ? String(rows.length) : "…", unit: "台", ink: T.brand, detail: devicesDetail }),
-		      jsx(StatCard, {
-		        key: "l", slot: "stat-last-inspection", label: "最近一次巡检", small: true,
-		        value: report.phase === "ok" ? (repRel === "" ? "—" : repRel) : report.phase === "loading" ? "…" : "—",
-		        title: report.phase === "ok" ? formatLocalRaw(rep.receivedAt) : undefined,
-		        detail: lastDetail,
-		      }),
-		      jsx(StatCard, {
-		        key: "v", slot: "stat-verdict", label: "结论", small: true,
-		        // ⚠️ 只有"未通过数 > 0"才用危险色；`fail=0` 不是"通过"的结论，只是这个计数为 0
-		        ink: repFail !== null && repFail > 0 ? T.dangerInk : T.ink,
-		        value: repFail === null ? "—" : String(repFail) + " 处未通过",
-		        detail: verdictDetail,
-		      }),
-		      jsx(StatCard, {
-		        key: "p", slot: "stat-pending", label: "待批申请",
-		        value: pendingTotal === null ? "—" : String(pendingTotal), unit: "条",
-		        detail: pendingDetail,
-		      }),
-		    ],
-		  });
+		  const createdRaw = rows.length === 0
+		    ? "（还没有设备）"
+		    : rows.map(function (d) {
+		      return textOf((d ?? {}).id) + "：createdBy=" + textOf((d ?? {}).createdBy) + " / createdAt=" + textOf((d ?? {}).createdAt);
+		    }).join("；");
 
 		  // ── 设备清单卡 ──────────────────────────────────────────────────────────
 		  const head = jsx("thead", {
@@ -5298,10 +5656,9 @@ window.__ModuleLoader__.load({
 		        jsx("th", { key: "a", style: TH, children: "地址" }),
 		        jsx("th", { key: "t", style: TH, children: "对端身份" }),
 		        jsx("th", { key: "c", style: TH, children: "凭据" }),
-		        jsx("th", { key: "i", style: TH, children: "最近巡检" }),
-		        jsx("th", { key: "x", "aria-label": "打开设备视图", style: Object.assign({}, TH, { width: "44px" }) }),
+		        jsx("th", { key: "x", "aria-label": "打开设备页", style: Object.assign({}, TH, { width: "44px" }) }),
 		      ],
-		    }),
+		      }),
 		  });
 
 		  let listBody;
@@ -5331,7 +5688,7 @@ window.__ModuleLoader__.load({
 		        jsx("p", { key: "p", style: { margin: 0, fontSize: "12.5px", color: T.ink3, maxWidth: "430px", lineHeight: 1.7 }, children:
 		          "添加一台设备需要四步：填连接信息 → 取指纹（只握手、不发凭据）→ 与设备控制台核对后确认 → 用真实凭据测试连接，测试通过才写入。任何一步失败都不会回滚前面的步骤。" }),
 		        canManage
-		          ? jsx(Button, { key: "b", "data-oecm-spike": "add-first-device", variant: "primary", size: "md", onClick: function () { setWizard(true); }, children: "添加第一台设备" })
+		          ? jsx(Button, { key: "b", "data-oecm-spike": "add-first-device", variant: "primary", size: "md", onClick: props.onAdd, children: "添加第一台设备" })
 		          : null,
 		      ],
 		    });
@@ -5347,8 +5704,6 @@ window.__ModuleLoader__.load({
 		              key: textOf((d ?? {}).id) + "#" + String(i),
 		              device: d,
 		              onOpen: props.onOpen,
-		              lastInspection: lastInspection,
-		              lastInspectionTitle: lastTitle,
 		              lastRow: i === rows.length - 1,
 		            });
 		          }),
@@ -5369,7 +5724,7 @@ window.__ModuleLoader__.load({
 		      jsx(TechRow, { key: "r", slot: "tech-raw", label: "原始状态值", value: rawStates }),
 		      fingerprints === "" ? null : jsx(TechRow, { key: "f", slot: "tech-fingerprint", label: "指纹", value: fingerprints }),
 		      extras === "" ? null : jsx(TechRow, { key: "e", slot: "tech-extra", label: "其他字段（原样）", value: extras }),
-		      jsx(TechRow, { key: "p", slot: "tech-report", label: "报告来源", value: reportSource }),
+		      jsx(TechRow, { key: "t", slot: "page-tech-created", label: "创建者与创建时间", value: createdRaw }),
 		    ],
 		  });
 
@@ -5402,90 +5757,156 @@ window.__ModuleLoader__.load({
 		    ],
 		  });
 
-		  return jsx("div", {
+		  const card = jsxs("section", {
+		    key: "card",
+		    "data-oecm-spike": "page-list",
+		    className: "oecm-card",
+		    children: [
+		      jsxs("div", { key: "h", className: "oecm-section-head", style: { padding: "14px 24px", borderBottom: "1px solid " + T.line }, children: [
+		        jsx("h2", { key: "t", className: "oecm-section-title", children: "设备清单" }),
+		        // ⚠️ 不写「按状态排序」：本屏**不排序**，行序就是后端给的序
+		        jsx("span", { key: "hint", className: "oecm-muted", children: "点任意一行进入设备页" }),
+		      ] }),
+		      listBody,
+		      techFold,
+		    ],
+		  });
+
+		  return jsxs("div", {
 		    "data-oecm-spike": "panel-root",
 		    // ⚠️ 令牌层挂在这个 class 上（见文件上方的 `.oecm-panel`）：**每个屏的根都要带它**，
 		    //    否则那一屏里的 `var(--o-*)` 全是空值（会静默退化成"没有颜色"）。
-		    className: "oecm-panel",
-		    style: { height: "100%", minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", background: T.bg, color: T.ink, fontFamily: "var(--dsw-font-family, system-ui, sans-serif)", fontSize: "14px", lineHeight: 1.5, boxSizing: "border-box" },
-		    children: jsxs("div", { style: { flex: "1 1 0%", minHeight: 0, overflowY: "auto", padding: "24px 24px 32px" }, children: [
-		      // ── 页头：标题 + 一句"这是什么"，主按钮在右（设计稿 01 的 .lede）──
-		      jsxs("div", { key: "lede", style: { display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: T.s5, marginBottom: T.s5 }, children: [
-		        jsxs("div", { key: "l", style: { minWidth: 0 }, children: [
-		          jsx("div", { key: "t", "data-oecm-spike": "title", style: { fontSize: "22px", fontWeight: 660, letterSpacing: "-.015em", lineHeight: 1.25 }, children: "设备" }),
-		          jsx("div", { key: "s", style: { color: T.ink3, fontSize: "12.5px", marginTop: "5px" }, children:
-		            "纳管的光交叉设备 · 共 " + (list.phase === "ok" ? String(rows.length) : "…") + " 台" }),
+		    className: "oecm-page oecm-panel",
+		    "data-view": "list",
+		    children: [
+		      jsxs("header", {
+		      key: "head",
+		      "data-oecm-spike": "header",
+		      className: "oecm-page-head",
+		      children: [
+		        jsxs("div", { key: "m", className: "oecm-head-main", children: [
+		          jsx("h1", { key: "t", "data-oecm-spike": "title", className: "oecm-page-title", children: "设备" }),
+		          jsx("span", { key: "s", "data-oecm-spike": "page-list-subline", className: "oecm-page-sub", children: subline }),
 		        ] }),
-		        // 「添加设备」只在有 device.manage 时出现（按钮不骗人）
-		        canManage
-		          ? jsx(Button, {
-		            key: "a",
-		            "data-oecm-spike": "add-device",
-		            variant: "primary",
+		        jsxs("div", { key: "a", className: "oecm-page-actions oecm-actions", children: [
+		          jsx(Button, {
+		            key: "r",
+		            "data-oecm-spike": "refresh-all",
+		            variant: "ghost",
 		            size: "md",
-		            icon: jsx("svg", { width: 14, height: 14, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true", children:
-		              jsx("path", { d: "M8 3.2v9.6M3.2 8h9.6", style: { stroke: "currentColor" }, strokeWidth: "1.7", strokeLinecap: "round" }) }),
-		            onClick: function () { setWizard(true); },
-		            children: "添加设备",
-		          })
-		          : null,
-		      ] }),
-		      // 向导（t75 的四步）就地展开：它是"当前这件事"，所以放在最上面
-		      wizard && canManage
-		        ? jsx(AddDeviceWizard, { key: "w", onDone: function () { setWizard(false); reload(); } })
-		        : null,
-		      stats,
-		      jsxs("section", {
-		        key: "card",
-		        style: CARD,
-		        children: [
-		          jsxs("div", { key: "h", style: { display: "flex", alignItems: "center", gap: T.s3, padding: "14px 24px", borderBottom: "1px solid " + T.line }, children: [
-		            jsx("h2", { key: "t", style: { margin: 0, fontSize: "14px", fontWeight: 620, letterSpacing: "-.005em" }, children: "设备清单" }),
-		            // ⚠️ 不写「按状态排序」：本屏**不排序**，行序就是后端给的序
-		            jsx("span", { key: "hint", style: { fontSize: "12px", color: T.ink3 }, children: "点任意一行进入设备视图" }),
-		            jsx("div", { key: "sp", style: { flex: 1 } }),
-		            jsx(Button, {
-		              key: "r",
-		              "data-oecm-spike": "refresh-all",
-		              variant: "ghost",
-		              size: "sm",
-		              title: "重新读一遍：设备表 / 最近一份报告 / 待批申请（都是只读 GET，不打设备）",
-		              onClick: function () { setNonce(function (n) { return n + 1; }); },
-		              children: "刷新",
-		            }),
-		          ] }),
-		          listBody,
-		          techFold,
-		          deleting !== null
-		            ? jsx("div", { key: "d", style: { padding: "0 24px 16px" }, children: jsx(DeleteDeviceConfirm, {
-		              deviceId: deleting,
-		              note: deleteNote,
-		              onCancel: function () { setDeleting(null); setDeleteNote(null); },
-		              onConfirm: function () { doDelete(deleting); },
-		            }) })
+		            title: "重新读一遍设备表（只读 GET，不打设备）",
+		            onClick: function () { setNonce(function (n) { return n + 1; }); },
+		            children: "刷新",
+		          }),
+		          // 「添加设备」只在有 device.manage 时出现（按钮不骗人）。它进的是**独立页面**，
+		          // 不在本页展开任何表单 —— 这是本版 IA 改动的起点。
+		          canManage
+		            ? jsx(Button, {
+		              key: "a",
+		              "data-oecm-spike": "add-device",
+		              variant: "primary",
+		              size: "md",
+		              icon: jsx("svg", { width: 14, height: 14, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true", children:
+		                jsx("path", { d: "M8 3.2v9.6M3.2 8h9.6", style: { stroke: "currentColor" }, strokeWidth: "1.7", strokeLinecap: "round" }) }),
+		              onClick: props.onAdd,
+		              children: "添加设备",
+		            })
 		            : null,
-		          // 删除入口：只有 device.manage 才显示（点行是"进专属视图"，删除必须在专属视图里显式发起）
-		          props.selectedForDelete
-		            ? jsx("div", { key: "e", style: { padding: "0 24px 16px", fontSize: "12px", color: T.ink3 }, children: "（在设备专属视图里点「删除这台设备」以发起删除）" })
-		            : null,
-		        ],
-		      }),
-		    ] }),
+		        ] }),
+		      ],
+		    }),
+		      // 清单页的滚动体就是这一个（t39 的 idiom：根撑满 + 一个内部滚动体）
+		      jsx("div", { key: "body", className: "oecm-page-body", "data-oecm-spike": "scroll", children: card }),
+		    ],
 		  });
 		}
 
 		/**
-		 * ★ t75 路由器：面板的入口现在是**设备列表**，点某台进它的**专属视图**。
+		 * 添加设备页（view.name = "add"）：**独立的一页**，占满整个内容区。
 		 *
-		 * ⚠️ 能力（"我是谁、我能做什么"）**只在这里问一次**，两个屏幕共用 ——
-		 *    这样切屏不会各问一遍、也不会出现"两个屏幕对能力的理解不一致"。
-		 * ⚠️ 两个屏幕各自渲染自己的根（都带 `data-oecm-spike="panel-root"`）：t71 的
-		 *    「静默写错」网扫的就是这棵树 ⇒ 任何一屏的可见文本都在网里。
+		 * 【为什么它必须是独立页面】
+		 *   用户原话：「添加设备居然是在原页面顶部进行的，他应该有个独立页面。」
+		 *   上一版把向导展开在**设备清单的顶部**：清单页于是同时是"看设备的地方"与
+		 *   "填四步表单的地方"，滚到一半既不知道自己在哪一步，也看不到清单。
+		 *   ⇒ 本版给它自己的一屏，页头只有一件事：**带名字地**回到设备清单。
+		 *
+		 * ⚠️ 向导的内部一个字没改：四步指示、信任锚那一步（`trusted=false` 是**信息**、
+		 *    不是错误）、人工确认勾选、以及「先测后写」的凭据闸门（四类失败原样）全在
+		 *    `AddDeviceWizard` 里；本组件只是把它的落点从"清单顶部"换成了"一整页"。
+		 * ⚠️ 它自己的滚动体同样是**一个**（`.oecm-page-body`）：向导不自带滚动。
+		 */
+		function AddDevicePage(props) {
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  const Button = require(PRIMITIVES).Button;
+		  return jsxs("div", {
+		    "data-oecm-spike": "panel-root",
+		    className: "oecm-page oecm-panel",
+		    "data-view": "add",
+		    children: [
+		      jsxs("header", {
+		        key: "head",
+		        "data-oecm-spike": "header",
+		        className: "oecm-page-head",
+		        children: [
+		          // ★ 带名字的返回：不是光秃秃一个 ←，而是「回到哪一屏」
+		          jsx(Button, {
+		            key: "b",
+		            "data-oecm-spike": "nav-back-list",
+		            variant: "outline",
+		            size: "md",
+		            onClick: props.onBack,
+		            children: "← 设备清单",
+		          }),
+		          jsxs("div", { key: "m", className: "oecm-head-main", children: [
+		            jsx("h1", { key: "t", "data-oecm-spike": "title", className: "oecm-page-title", children: "添加设备" }),
+		            jsx("span", { key: "s", className: "oecm-page-sub", children: "四步向导" }),
+		          ] }),
+		        ],
+		      }),
+		      jsx("div", {
+		        key: "body",
+		        className: "oecm-page-body",
+		        "data-oecm-spike": "scroll",
+		        children: jsx("div", {
+		          "data-oecm-spike": "page-add",
+		          style: { minWidth: 0 },
+		          children: jsx(AddDeviceWizard, { onDone: props.onBack }),
+		        }),
+		      }),
+		    ],
+		  });
+		}
+
+		/**
+		 * ★ 路由器：面板的**唯一真源**是一个视图状态 `view = { name, deviceId?, tab? }`。
+		 *
+		 *   view.name = "list"    设备清单（根屏，没有返回）
+		 *            = "add"     添加设备（独立一页）
+		 *            = "device"  设备页（两个页签：设备 / 巡检）
+		 *            = "report"  完整报告（独立一页）
+		 *
+		 * 为什么不再用一堆 boolean（`wizard` / `reportOpen` / `tab`）：
+		 *   它们是**并列**的，天然允许"添加表单与设备页同时开着"这种不存在的状态，
+		 *   而真正决定"现在在哪一屏"的那一个变量反而要靠别人推。换成一个枚举 +
+		 *   `go`/`back` 之后，**任何时刻只有一屏**这件事由类型（这里是值的形状）保证。
+		 *
+		 * `back()` 的落点是**写名的**（不是"上一屏"的栈）：
+		 *   report → device（同一个设备、同一个页签）
+		 *   device / add → list
+		 * 这个层级只有两层，所以不引入历史栈 —— 栈会让人能"返回到一个已经不存在的设备页"。
+		 *
+		 * ⚠️ 能力（"我是谁、我能做什么"）**只在这里问一次**，所有屏幕共用 ——
+		 *    这样切屏不会各问一遍、也不会出现"两屏对能力的理解不一致"。
+		 * ⚠️ 每个屏幕各自渲染自己的根（都带 `data-oecm-spike="panel-root"` 与 `class="oecm-panel"`）：
+		 *    t71 的「静默写错」网扫的就是这棵树 ⇒ 任何一屏的可见文本都在网里。
 		 */
 		function OecmPanel() {
 		  const React = require("react");
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
 		  const [caps, setCaps] = React.useState({ phase: "loading", capabilities: [] });
-		  const [screen, setScreen] = React.useState({ kind: "devices" });
+		  const [view, setView] = React.useState({ name: "list" });
 
 		  React.useEffect(function () {
 		    let alive = true;
@@ -5508,31 +5929,74 @@ window.__ModuleLoader__.load({
 		    };
 		  }, []);
 
-		  // 当前这一屏（两屏各自渲染自己的根，都带 `class="oecm-panel"`）
-		  const screenEl = screen.kind === "device"
-		    ? require("react/jsx-runtime").jsx(DeviceReportScreen, {
-		      key: "screen",
-		      caps: caps,
-		      deviceId: screen.id,
-		      onBack: function () { setScreen({ kind: "devices" }); },
-		    })
-		    : require("react/jsx-runtime").jsx(DeviceListScreen, {
-		      key: "screen",
-		      caps: caps,
-		      onOpen: function (id) { setScreen({ kind: "device", id: id }); },
+		  /** 去哪里（唯一的写入口）。 */
+		  const go = React.useCallback(function (next) { setView(next); }, []);
+
+		  /** 返回：落点由**当前视图**决定（两级，写死的名字，不猜历史）。 */
+		  const back = React.useCallback(function () {
+		    setView(function (v) {
+		      if (v.name === "report") {
+		        return { name: "device", deviceId: v.deviceId, tab: v.tab === "inspection" ? "inspection" : "device" };
+		      }
+		      return { name: "list" };
 		    });
+		  }, []);
+
+		  /** 设备页里的页签切换（页签也属于视图状态：切页签不改数据，只改 view）。 */
+		  const goTab = React.useCallback(function (tab) {
+		    setView(function (v) {
+		      if (v.name !== "device") return v;
+		      return { name: "device", deviceId: v.deviceId, tab: tab === "inspection" ? "inspection" : "device" };
+		    });
+		  }, []);
+
+		  /** 从设备页打开完整报告（带上同一个设备与页签，返回时回到原处）。 */
+		  const goReport = React.useCallback(function () {
+		    setView(function (v) {
+		      if (v.name !== "device") return v;
+		      return { name: "report", deviceId: v.deviceId, tab: v.tab };
+		    });
+		  }, []);
+
+		  let screen;
+		  if (view.name === "add") {
+		    screen = jsx(AddDevicePage, { key: "screen", onBack: back });
+		  } else if (view.name === "device" || view.name === "report") {
+		    // ⚠️ device 与 report 用**同一个组件类型**、同一个 key ⇒ React 复用实例：
+		    //    报告数据 / 展开集合 / 筛选项在两者之间不重建（见 DeviceScreen 的说明）。
+		    screen = jsx(DeviceScreen, {
+		      key: "screen",
+		      caps: caps,
+		      deviceId: view.deviceId,
+		      mode: view.name,
+		      tab: view.tab,
+		      onBack: back,
+		      onTab: goTab,
+		      onOpenReport: goReport,
+		    });
+		  } else {
+		    screen = jsx(DeviceListScreen, {
+		      key: "screen",
+		      caps: caps,
+		      onOpen: function (id) { go({ name: "device", deviceId: id, tab: "device" }); },
+		      onAdd: function () { go({ name: "add" }); },
+		    });
+		  }
 
 		  /**
-		   * ⚠️ **令牌层只注入一次**（整个面板一个 `<style>`，不随切屏重建）：
-		   *    内容是**模块常量** `OECM_TOKEN_CSS`（没有任何用户数据）⇒ 用 `children` 直接放文本，
+		   * ⚠️ **两层 <style> 都只注入一次**（整个面板，不随切屏重建）：
+		   *    · 令牌层：`OECM_TOKEN_CSS`，把宿主的 `--dsw-alias-*` 改名为 `--o-*`；
+		   *    · 布局层：`OECM_LAYOUT_CSS`，页面骨架与那个**断点**（内联样式写不了媒体查询）。
+		   *    内容是**模块常量**（没有任何用户数据）⇒ 用 `children` 直接放文本，
 		   *    不碰 `dangerouslySetInnerHTML`。
-		   * ⚠️ 它**不是** panel-root 的后代（是兄弟节点）：`<style>` 放哪儿都生效，
+		   * ⚠️ 它们**不是** panel-root 的后代（是兄弟节点）：`<style>` 放哪儿都生效，
 		   *    而 panel-root 那棵树的可见文本会被 t71 那张网逐字扫 —— CSS 源码没必要进那张网。
 		   */
-		  return require("react/jsx-runtime").jsxs(require("react").Fragment, {
+		  return jsxs(require("react").Fragment, {
 		    children: [
-		      require("react/jsx-runtime").jsx("style", { key: "tokens", children: OECM_TOKEN_CSS }),
-		      screenEl,
+		      jsx("style", { key: "tokens", children: OECM_TOKEN_CSS }),
+		      jsx("style", { key: "layout", children: OECM_LAYOUT_CSS }),
+		      screen,
 		    ],
 		  });
 		}
