@@ -41,10 +41,21 @@ function jsx(type, props, key) {
  *
  * ⚠️ 作者态源码就是随包发出去的那份（`lib/client.js` 由它逐字复现）⇒ 这里跑的
  *    不是"抄一遍的实现"，而是本体。
+ * ★ `useEffect` 是**真的会跑**的：向导进入第 ② 步时靠它自动取指纹，
+ *   所以这一层必须把 effect 排进队列、在提交之后执行，并在它 setState 之后再渲染一轮
+ *   （直到没有新的 effect）—— 否则"自动取指纹"在这张网里根本不会发生。
  */
 function loadWizard() {
   let hooks = [];
   let cursor = 0;
+  /** 本轮渲染新登记 / 依赖变了的 effect 槽位（按 hook 下标）。 */
+  let pending = [];
+  const sameDeps = function (a, b) {
+    if (a === undefined || b === undefined) return false;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!Object.is(a[i], b[i])) return false;
+    return true;
+  };
   const React = {
     useState: function (init) {
       const i = cursor++;
@@ -52,7 +63,14 @@ function loadWizard() {
       return [hooks[i], function (next) { hooks[i] = typeof next === "function" ? next(hooks[i]) : next; }];
     },
     useRef: function (init) { const i = cursor++; if (!(i in hooks)) hooks[i] = { current: init }; return hooks[i]; },
-    useEffect: function () {},
+    useEffect: function (fn, deps) {
+      const i = cursor++;
+      const prev = hooks[i];
+      if (prev === undefined || !sameDeps(prev.deps, deps)) {
+        hooks[i] = { deps: deps ?? [], fn: fn };
+        pending.push(i);
+      }
+    },
     useCallback: function (f) { return f; },
     useMemo: function (f) { return f(); },
     // 顶层有一处 `require("react").memo(CheckItem)`（折叠项包一层）——替身直接原样返回即可
@@ -76,8 +94,22 @@ function loadWizard() {
   return {
     AddDeviceWizard: mod.AddDeviceWizard,
     ROUTES: mod.ROUTES,
-    /** 重渲一次（迷你 React 的整棵渲染 = 再调用一次组件函数）。 */
-    render: function (props) { cursor = 0; return mod.AddDeviceWizard(props ?? {}); },
+    /**
+     * 重渲一次（迷你 React 的整棵渲染 = 再调用一次组件函数）。
+     * ⚠️ effect 在"提交"之后跑；它 setState 就再渲染一轮 —— 直到没有新 effect。
+     *    这样 `render()` 返回的树是"effect 跑过之后"的那一棵（自动取指纹的忙态/结果都在里面）。
+     */
+    render: function (props) {
+      for (let guard = 0; guard < 50; guard += 1) {
+        cursor = 0;
+        pending = [];
+        const tree = mod.AddDeviceWizard(props ?? {});
+        if (pending.length === 0) return tree;
+        const run = pending;
+        for (const i of run) hooks[i].fn();
+      }
+      throw new Error("effect 没有收敛：渲染 50 轮之后仍有新 effect（一直在 setState？）");
+    },
   };
 }
 
@@ -94,6 +126,18 @@ function find(node, name) {
   const all = findAll(node, name);
   assert.ok(all.length > 0, "渲染树里找不到 data-oecm-spike=" + name + "（属性被改名/那一格被删了？）");
   return all[0];
+}
+/**
+ * 按 `slot` 找**子组件元素**（WizNote / HelpDot 这类：迷你 React 不渲染它们，
+ * 所以它们身上还没有 `data-oecm-spike`；slot 是喂给它们的那个值）。
+ */
+function findBySlot(node, slot, out) {
+  const acc = out ?? [];
+  if (node === null || node === undefined || typeof node !== "object") return acc;
+  if (Array.isArray(node)) { for (const child of node) findBySlot(child, slot, acc); return acc; }
+  if (node.props && node.props.slot === slot) acc.push(node);
+  if (node.props && node.props.children !== undefined) findBySlot(node.props.children, slot, acc);
+  return acc;
 }
 /** 树里所有对象属性中的字符串（用来证明口令**没有**上屏）。 */
 function allStrings(node, out) {
@@ -122,7 +166,7 @@ function fetchStub(routes) {
 const ok = (response) => ({ status: 200, body: { ok: true, upstreamStatus: 200, from: "stub", response: response } });
 const fail = (status, response) => ({ status: status, body: { ok: false, upstreamStatus: status, from: "stub", response: response } });
 
-/** ① 连接信息 / ② 取指纹 / ③ 人工确认 三条都成功时的上游回执。 */
+/** ① 连接信息 / ② 指纹（自动取 + 确认）两条都成功时的上游回执。 */
 function baseRoutes() {
   return {
     "oecm/devices": ok({ id: "PORT9", state: "PENDING_TRUST" }),
@@ -138,8 +182,17 @@ function baseRoutes() {
 
 const flush = () => new Promise(function (resolve) { setTimeout(resolve, 0); });
 
-/** 把向导从第 ① 步推到第 ④ 步（每一步都点按钮、等回执、重渲）。 */
-async function driveToStep4(h) {
+/** 取指纹那条路由被调用了几次（"进入第 ② 步自动取指纹恰好一次"就靠它计数）。 */
+function probeCalls(stub) {
+  return stub.seen.filter((s) => s.path === "oecm/devices/trust/probe").length;
+}
+
+/**
+ * 把向导从第 ① 步推到第 ③ 步（每一步都点按钮、等回执、重渲）。
+ * ★ 第 ② 步**没有**"取指纹"按钮了：进入这一页时 effect 自动发一次请求，
+ *   所以这里只 `render()`（effect 会跑）再 `flush()` 等回执 —— 不点任何探针按钮。
+ */
+async function driveToStep3(h) {
   let tree = h.render();
   find(tree, "wizard-id").props.onChange({ target: { value: "PORT9" } });
   find(tree, "wizard-host").props.onChange({ target: { value: "10.1.2.9" } });
@@ -147,23 +200,20 @@ async function driveToStep4(h) {
   tree = h.render();
   find(tree, "wizard-next-1").props.onClick();
   await flush();
-  tree = h.render();
+  tree = h.render(); // 进入第 ② 步：这一下 render 里的 effect 会自动取指纹（发出请求）
   assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "2", "第 ① 步没有走到第 ② 步（设备登记失败？）");
-  find(tree, "wizard-probe").props.onClick();
-  await flush();
-  tree = h.render();
-  find(tree, "wizard-next-2").props.onClick();
+  await flush(); // 等指纹回来
   tree = h.render();
   find(tree, "wizard-ack").props.onChange({ target: { checked: true } });
   tree = h.render();
-  find(tree, "wizard-confirm").props.onClick();
+  find(tree, "wizard-next-2").props.onClick(); // 同一页上确认并继续
   await flush();
   tree = h.render();
-  assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "4", "第 ③ 步没有走到第 ④ 步（信任锚确认失败？）");
+  assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "3", "第 ② 步没有走到第 ③ 步（信任锚确认失败？）");
   return tree;
 }
 
-/** 在第 ④ 步填一份凭据（两个字段各触发一次 onChange，就像人在打字）。 */
+/** 在第 ③ 步填一份凭据（两个字段各触发一次 onChange，就像人在打字）。 */
 function typeCredential(h, tree, username, password) {
   find(tree, "wizard-username").props.onChange({ target: { value: username } });
   find(tree, "wizard-password").props.onChange({ target: { value: password } });
@@ -187,7 +237,7 @@ test("★★ 行为：测试通过之前「完成（写入凭据）」是禁用�
   routes["oecm/devices/credentials/test"] = ok({ id: "PORT9", tested: "true", stored: "false", username_len: "6", password_len: "12" });
   await withFetch(routes, async () => {
     const h = loadWizard();
-    let tree = await driveToStep4(h);
+    let tree = await driveToStep3(h);
     tree = typeCredential(h, tree, "ops-ro", "pw-123456");
     assert.equal(find(tree, "wizard-finish").props.disabled, true, "还没测过，「完成」就可点 —— 一份没验证过的凭据会被写进去");
     assert.equal(find(tree, "wizard-test").props.disabled, false, "字段齐了却点不了「测试连接」");
@@ -208,7 +258,7 @@ test("★★ 行为：通过之后改用户名或口令 ⇒ 回执作废、「�
   routes["oecm/devices/credentials/test"] = ok({ id: "PORT9", tested: "true", stored: "false", username_len: "6", password_len: "12" });
   await withFetch(routes, async () => {
     const h = loadWizard();
-    let tree = await driveToStep4(h);
+    let tree = await driveToStep3(h);
     tree = typeCredential(h, tree, "ops-ro", "pw-123456");
     find(tree, "wizard-test").props.onClick();
     await flush();
@@ -251,7 +301,7 @@ test("★★ 行为：四个 422 code 各显示各的那句话，且都不放行
     routes["oecm/devices/credentials/test"] = () => response;
     await withFetch(routes, async () => {
       const h = loadWizard();
-      let tree = await driveToStep4(h);
+      let tree = await driveToStep3(h);
       tree = typeCredential(h, tree, "ops-ro", "pw-123456");
       find(tree, "wizard-test").props.onClick();
       await flush();
@@ -298,7 +348,7 @@ test("★★ 行为：代理/网络故障（连不上、超时）说的必须是
   };
   await withFetch(routes, async () => {
     const h = loadWizard();
-    let tree = await driveToStep4(h);
+    let tree = await driveToStep3(h);
     tree = typeCredential(h, tree, "ops-ro", "pw-123456");
     find(tree, "wizard-test").props.onClick();
     await flush();
@@ -326,7 +376,7 @@ test("★★ 行为：通过之后点「完成」才真的写入；请求体是�
   routes["oecm/devices/credentials/test"] = ok({ id: "PORT9", tested: "true", stored: "false", username_len: "6", password_len: String(SECRET.length) });
   await withFetch(routes, async (stub) => {
     const h = loadWizard();
-    let tree = await driveToStep4(h);
+    let tree = await driveToStep3(h);
     tree = typeCredential(h, tree, "ops-ro", SECRET);
     find(tree, "wizard-test").props.onClick();
     await flush();
@@ -336,7 +386,7 @@ test("★★ 行为：通过之后点「完成」才真的写入；请求体是�
     find(tree, "wizard-finish").props.onClick();
     await flush();
     tree = h.render();
-    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "5", "写入成功之后没有进第 ⑤ 步（完成屏）");
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "4", "写入成功之后没有进第 ④ 步（完成屏）");
 
     // ★ 两条路由的请求体都是**扁平三字段**（非扁平体后端一律 400）
     const testCall = stub.seen.find((s) => s.path === "oecm/devices/credentials/test");
@@ -348,3 +398,240 @@ test("★★ 行为：通过之后点「完成」才真的写入；请求体是�
     assert.equal(texts.some((t) => t.includes(SECRET)), false, "提交之后口令仍然出现在渲染树里：" + JSON.stringify(texts.filter((t) => t.includes(SECRET))));
   });
 });
+
+// ===========================================================================
+// ★★ 三步流程（产品要求：上一步 / 第②步只显示完整指纹 / 合并取指纹与确认 + 自动取一次）
+//
+// 这一组钉的是**交互行为**，不是写法：
+//   · 第 ① 步没有上一步；第 ② ③ 步有；
+//   · 上一步回来时连接输入还在；再往前不会重新登记、也不会重新取指纹；
+//   · 进入第 ② 步自动取指纹**恰好一次**（用 fetch 替身计数，不靠"看起来像"）；
+//   · 第 ② 步正文里只有完整指纹 + 核对勾选（短形态 / 算法 / known_hosts / 复制按钮都不在）；
+//   · 改过连接输入 ⇒ 旧指纹作废（旧指纹绝不能被拿去确认新输入）；
+//   · 没勾核对 ⇒「下一步」禁用。
+// ===========================================================================
+
+/** 某条路由被调用了几次。 */
+function callsTo(stub, path) {
+  return stub.seen.filter((s) => s.path === path).length;
+}
+
+test("★★★ 行为：第①步没有上一步，第②③步有；上一步不丢输入，再往前不重复登记/不重复取指纹；第②步只有完整指纹", async () => {
+  const routes = baseRoutes();
+  await withFetch(routes, async (stub) => {
+    const h = loadWizard();
+    let tree = h.render();
+    // ① 第一步没有上一步
+    assert.equal(findAll(tree, "wiz-back").length, 0, "第 ① 步不该有上一步（它前面是页面级的「← 设备清单」）");
+
+    find(tree, "wizard-id").props.onChange({ target: { value: "PORT9" } });
+    find(tree, "wizard-host").props.onChange({ target: { value: "10.1.2.9" } });
+    find(tree, "wizard-port").props.onChange({ target: { value: "830" } });
+    tree = h.render();
+    find(tree, "wizard-next-1").props.onClick();
+    await flush();
+    tree = h.render(); // 进入第 ② 步：这一下 render 里的 effect 自动取指纹
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "2", "第 ① 步没有走到第 ② 步（设备登记失败？）");
+    assert.equal(findAll(tree, "wiz-probe-busy").length, 1, "刚进第 ② 步时没有就地忙态（取指纹在飞）");
+    await flush();
+    tree = h.render();
+    assert.equal(probeCalls(stub), 1, "进入第 ② 步应当只自动取一次指纹");
+
+    // ★ 重渲染不能再发一次（这是 effect 的 ref 闸门）
+    h.render();
+    h.render();
+    assert.equal(probeCalls(stub), 1, "重渲染又发了一次取指纹 —— 自动取指纹必须恰好一次");
+
+    // ★ 这一页只有完整指纹：短形态 / 算法 / known_hosts / 复制按钮 / 解释性 prose 都不在
+    assert.equal(
+      String(find(tree, "wizard-full-fingerprint").props.children),
+      "SHA256:AbCdEfGh",
+      "展示的不是后端给的那一整串指纹",
+    );
+    for (const gone of [
+      "wizard-short-fingerprint",
+      "wizard-known-hosts-line",
+      "wizard-copy-known-hosts",
+      "wizard-probe-facts",
+      "wizard-trusted",
+      "wizard-probe-verdict",
+      "wizard-no-override",
+      "wizard-confirm-fingerprint",
+      "wizard-manual-mode",
+      "wizard-manual-fingerprint",
+      "wizard-probe",
+    ]) {
+      assert.equal(findAll(tree, gone).length, 0, "第 ② 步还留着已经删掉的东西：" + gone);
+    }
+    const bodyText = allStrings(find(tree, "wizard-body")).join(" ");
+    for (const value of ["ssh-ed25519", "Ab:CD", "AAA", "known_hosts", "复制"]) {
+      assert.equal(bodyText.includes(value), false, "第 ② 步正文里还有不该出现的东西：" + value + "；正文 = " + bodyText);
+    }
+
+    // ★ 防盲签：没勾核对 ⇒ 下一步禁用；勾了才可点（勾选就在指纹下方）
+    assert.equal(find(tree, "wizard-next-2").props.disabled, true, "没勾「与设备控制台核对过」，「下一步」却能点");
+    const ackText = allStrings(find(tree, "wizard-checks")).join(" ");
+    assert.match(ackText, /设备控制台/u, "核对勾选的标签没有点明「与设备控制台核对」：" + ackText);
+    find(tree, "wizard-ack").props.onChange({ target: { checked: true } });
+    tree = h.render();
+    assert.equal(find(tree, "wizard-next-2").props.disabled, false, "勾了核对，「下一步」还是禁用");
+
+    // ★ 上一步：回第 ① 步，输入一个都不丢
+    find(tree, "wiz-back").props.onClick();
+    tree = h.render();
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "1", "第 ② 步的上一步没有回到第 ① 步");
+    assert.equal(find(tree, "wizard-id").props.value, "PORT9", "上一步回来后设备 id 丢了");
+    assert.equal(find(tree, "wizard-host").props.value, "10.1.2.9", "上一步回来后主机丢了");
+    assert.equal(find(tree, "wizard-port").props.value, "830", "上一步回来后端口丢了");
+
+    // ★ 再往前：输入没变 ⇒ 不再登记一次，也不再取一次指纹；指纹还在
+    find(tree, "wizard-next-1").props.onClick();
+    await flush();
+    tree = h.render();
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "2", "第 ① 步没有回到第 ② 步");
+    assert.equal(callsTo(stub, "oecm/devices"), 1, "输入没变却又登记了一次设备（后端会对已存在的 id 回 409）");
+    assert.equal(probeCalls(stub), 1, "输入没变却又自动取了一次指纹");
+    assert.equal(
+      String(find(tree, "wizard-full-fingerprint").props.children),
+      "SHA256:AbCdEfGh",
+      "回到第 ② 步时已经取到的指纹不见了",
+    );
+    assert.equal(find(tree, "wizard-next-2").props.disabled, false, "回来之后勾选丢了（已经核对过的那一次被清空）");
+
+    // ★ 第 ③ 步：有上一步；确认请求体只有 id + fingerprint（manual 已删除）
+    find(tree, "wizard-next-2").props.onClick();
+    await flush();
+    tree = h.render();
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "3", "第 ② 步没有走到第 ③ 步（确认失败？）");
+    assert.equal(findAll(tree, "wiz-back").length, 1, "第 ③ 步没有上一步");
+    const confirmCall = stub.seen.find((s) => s.path === "oecm/devices/trust/confirm");
+    assert.deepEqual(
+      JSON.parse(confirmCall.body),
+      { id: "PORT9", fingerprint: "SHA256:AbCdEfGh" },
+      "确认请求体应当只有 {id, fingerprint}（手填的 manual 已随退路删除）",
+    );
+
+    // ★ 第 ③ 步上一步：回第 ② 步，指纹仍在（不重新取）
+    find(tree, "wiz-back").props.onClick();
+    tree = h.render();
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "2", "第 ③ 步的上一步没有回到第 ② 步");
+    assert.equal(
+      String(find(tree, "wizard-full-fingerprint").props.children),
+      "SHA256:AbCdEfGh",
+      "从第 ③ 步回第 ② 步，指纹不见了",
+    );
+    assert.equal(probeCalls(stub), 1, "从第 ③ 步回第 ② 步又自动取了一次指纹");
+  });
+});
+
+test("★★★ 行为：取到指纹后改连接输入 ⇒ 旧指纹作废；新输入会重新自动取一次（旧指纹绝不能被确认）", async () => {
+  let probeNo = 0;
+  const routes = baseRoutes();
+  routes["oecm/devices/trust/probe"] = () => {
+    probeNo += 1;
+    return ok({
+      id: "PORT9",
+      algorithm: "ssh-ed25519",
+      fingerprint: probeNo === 1 ? "SHA256:FIRST" : "SHA256:SECOND",
+      short: "SH" + String(probeNo),
+      trusted: false,
+      knownHostsLine: "KH-" + String(probeNo),
+    });
+  };
+  await withFetch(routes, async (stub) => {
+    const h = loadWizard();
+    let tree = h.render();
+    find(tree, "wizard-id").props.onChange({ target: { value: "PORT9" } });
+    find(tree, "wizard-host").props.onChange({ target: { value: "10.1.2.9" } });
+    find(tree, "wizard-port").props.onChange({ target: { value: "830" } });
+    tree = h.render();
+    find(tree, "wizard-next-1").props.onClick();
+    await flush();
+    tree = h.render();
+    await flush();
+    tree = h.render();
+    assert.equal(String(find(tree, "wizard-full-fingerprint").props.children), "SHA256:FIRST", "前置条件：第一次指纹不对");
+
+    // 回第 ① 步，**改主机** ⇒ 旧指纹必须作废
+    find(tree, "wiz-back").props.onClick();
+    tree = h.render();
+    find(tree, "wizard-host").props.onChange({ target: { value: "10.9.9.9" } });
+    tree = h.render();
+    find(tree, "wizard-next-1").props.onClick();
+    await flush();
+    tree = h.render(); // 新输入：自动取指纹在飞
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "2", "改了主机之后没有回到第 ② 步");
+    assert.equal(findAll(tree, "wizard-full-fingerprint").length, 0, "旧指纹还挂在新输入上（此刻第二份指纹还没回来）");
+    assert.equal(find(tree, "wizard-next-2").props.disabled, true, "没有指纹时「下一步」却能点");
+    await flush();
+    tree = h.render();
+    assert.equal(probeCalls(stub), 2, "改了输入之后应当为新输入重新自动取一次指纹");
+    assert.equal(String(find(tree, "wizard-full-fingerprint").props.children), "SHA256:SECOND", "新输入显示的不是新取到的指纹");
+    assert.equal(find(tree, "wizard-next-2").props.disabled, true, "换了输入之后，旧的「核对过」仍然在放行");
+
+    // 确认回传的必须是**新**指纹（旧指纹不可能被确认）
+    find(tree, "wizard-ack").props.onChange({ target: { checked: true } });
+    tree = h.render();
+    find(tree, "wizard-next-2").props.onClick();
+    await flush();
+    const confirmCall = stub.seen.find((s) => s.path === "oecm/devices/trust/confirm");
+    assert.deepEqual(
+      JSON.parse(confirmCall.body),
+      { id: "PORT9", fingerprint: "SHA256:SECOND" },
+      "确认回传的不是新取到的指纹（旧指纹被用来确认新输入）",
+    );
+  });
+});
+
+test("★★ 行为：取指纹失败只显示后端那句话 +「重新取指纹」；手填退路不存在", async () => {
+  const routes = baseRoutes();
+  const BACKEND = "连不上 127.10.0.11:8300（这是后端自己的原话）";
+  let attempts = 0;
+  routes["oecm/devices/trust/probe"] = () => {
+    attempts += 1;
+    if (attempts === 1) return fail(502, { error: "probe_unreachable", message: BACKEND });
+    return ok({ id: "PORT9", algorithm: "ssh-ed25519", fingerprint: "SHA256:Retried", trusted: false });
+  };
+  await withFetch(routes, async (stub) => {
+    const h = loadWizard();
+    let tree = h.render();
+    find(tree, "wizard-id").props.onChange({ target: { value: "PORT9" } });
+    find(tree, "wizard-host").props.onChange({ target: { value: "10.1.2.9" } });
+    find(tree, "wizard-port").props.onChange({ target: { value: "830" } });
+    tree = h.render();
+    find(tree, "wizard-next-1").props.onClick();
+    await flush();
+    tree = h.render();
+    await flush();
+    tree = h.render();
+    assert.equal(probeCalls(stub), 1, "进入第 ② 步应当自动取一次指纹");
+
+    // ★ 失败：正文就是后端那句话（逐字，不另编诊断）
+    //   ⚠️ `wiz-probe-error` 是 WizNote 的 slot（它要由 WizNote 自己渲染成 data 钩子）；
+    //      迷你 React 不渲染子组件，所以这里按 slot 找到那个元素、只断言它的 children。
+    const errorNode = findBySlot(tree, "wiz-probe-error")[0];
+    assert.ok(errorNode, "失败时没有把后端那句话放进 wiz-probe-error");
+    assert.equal(String(errorNode.props.children), BACKEND, "失败正文不是后端原话（被前端改写/翻译了）：" + String(errorNode.props.children));
+    assert.equal(findAll(tree, "wizard-full-fingerprint").length, 0, "失败时还显示着一份指纹");
+    assert.equal(find(tree, "wizard-next-2").props.disabled, true, "失败时「下一步」却能点");
+    assert.equal(findAll(tree, "wiz-probe-retry").length, 1, "失败时没有「重新取指纹」");
+    // 原始 code 只在折叠里，正文里没有
+    const fold = allStrings(find(tree, "wizard-tech-probe")).join(" ");
+    assert.ok(fold.includes("probe_unreachable"), "原始错误码没有进「技术细节」折叠（排障对不上）：" + fold);
+    assert.doesNotMatch(allStrings(find(tree, "wizard-body")).join(" "), /probe_unreachable/u, "原始错误码出现在正文里（它只该在折叠里）");
+    // 手填退路：一个钩子都不在
+    for (const gone of ["wizard-manual-mode", "wizard-manual-fingerprint", "wizard-manual-weaker", "wizard-confirm", "wizard-confirm-fingerprint"]) {
+      assert.equal(findAll(tree, gone).length, 0, "手填指纹退路已经删除，源码里不该再有：" + gone);
+    }
+
+    // ★ 重新取指纹：再发一次，成功后显示新指纹
+    find(tree, "wiz-probe-retry").props.onClick();
+    await flush();
+    tree = h.render();
+    assert.equal(probeCalls(stub), 2, "「重新取指纹」没有真的再取一次");
+    assert.equal(String(find(tree, "wizard-full-fingerprint").props.children), "SHA256:Retried", "重试成功后没有显示新指纹");
+    assert.equal(findAll(tree, "wiz-probe-failed").length, 0, "重试成功后失败提示还挂着");
+  });
+});
+
+// ===========================================================================

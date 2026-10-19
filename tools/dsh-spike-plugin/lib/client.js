@@ -3458,14 +3458,14 @@ window.__ModuleLoader__.load({
 		 * ★★ 四句话**必须分开**：把它们塌成一句"验证失败"会把**相反**的动作混成同一个提示 ——
 		 *    · `credential_host_key_failed`：要人**停手**、带外核对（对端可能是中间人）；
 		 *    · `credential_auth_failed`：对端身份已确认，要人**改口令**再试；
-		 *    · `credential_no_trust_anchor`：要人**先回去做第 ② ③ 步**（OECM 拒绝把口令发给
+		 *    · `credential_no_trust_anchor`：要人**先回去做第 ② 步**（OECM 拒绝把口令发给
 		 *      一个身份还没确认过的对端）；
 		 *    · `credential_unreachable`：**根本没验过**（网络 / 端口 / NETCONF 服务）——
 		 *      不能据此认为这份凭据可用。
 		 * ⚠️ 文案里不许出现 markdown 记号（本面板没有渲染器；`bundle.mjs --check` 会拦 `**`）。
 		 */
 		const CRED_TEST_FAIL = {
-		  credential_no_trust_anchor: "这台设备还没有确认过信任锚（指纹）：OECM 拒绝把口令发给一个身份未确认的对端。请先回到第 ② ③ 步与设备控制台核对指纹，再回来测试。",
+		  credential_no_trust_anchor: "这台设备还没有确认过信任锚（指纹）：OECM 拒绝把口令发给一个身份未确认的对端。请先回到第 ② 步与设备控制台核对指纹，再回来测试。",
 		  credential_host_key_failed: "对端的密钥与已确认的指纹不一致 —— 这可能是中间人在冒充这台设备。请停手，改用设备控制台等带外方式核对；在这里重试并不能解决它。",
 		  credential_auth_failed: "对端身份已确认，但它拒绝了这个用户名/口令（认证失败）。请核对账号与权限后重新输入，再测一次。",
 		  credential_unreachable: "连不上这台设备（网络 / 端口 / NETCONF 服务），所以这份凭据根本没有被验证过 —— 不能据此认为它可用。请先查通不通。",
@@ -3485,7 +3485,7 @@ window.__ModuleLoader__.load({
 		 * ⚠️ 语气（tone）不是装饰：四类的正确反应**互相矛盾** ——
 		 *    · `credential_host_key_failed`：**停手**、带外核对（danger：这是唯一"别在这里重试"的一类）；
 		 *    · `credential_auth_failed`：**改输入**、再测一次（warn：不是危险，是待修正）；
-		 *    · `credential_no_trust_anchor`：**顺序不对**（info：回去补第 ② ③ 步即可）；
+		 *    · `credential_no_trust_anchor`：**顺序不对**（info：回去补第 ② 步即可）；
 		 *    · `credential_unreachable`：**根本没验过**（neutral：这份凭据是对是错仍未知）。
 		 *    把四类画成同一个颜色，就是用视觉说"这四件事是同一件" —— 而那正是本步要防的。
 		 * ⚠️ 文案里不许出现 markdown 记号（本面板没有渲染器；`bundle.mjs --check` 会拦 `**`）。
@@ -3510,7 +3510,7 @@ window.__ModuleLoader__.load({
 		    icon: "shield-alert",
 		    title: "这台设备还没有确认过信任锚（指纹）",
 		    meta: "口令发出去了吗：没有，连 TCP 都没有连 —— 顺序不对就到此为止。",
-		    todo: "回到第 ② ③ 步：先确认指纹，再回来测试",
+		    todo: "回到第 ② 步：先确认指纹，再回来测试",
 		  },
 		  credential_unreachable: {
 		    tone: "neutral",
@@ -3560,32 +3560,30 @@ window.__ModuleLoader__.load({
 		// ============================================================================
 		// 向导的视觉原子（设计稿 03）
 		//
-		// ⚠️ 为什么又要一层原子：加设备向导是**四屏**（第 ④ 步还有三态与四类失败），
+		// ⚠️ 为什么又要一层原子：加设备向导是**三屏**（第 ③ 步还有三态与四类失败），
 		//    控件 / 提示条 / 失败块各要出现好几次。同样的东西写四遍必然会漂
 		//    （"同一个面在两处差 1px"就是这个文件一直在防的那类漂移）⇒ 这里只定义一次，
 		//    颜色一律拼 `T.*`，形状按调用方给的档位选。
 		// ============================================================================
 
-		/** 四步的名字 + 一句话说明（步骤条与卡片头共用；顺序 = 真实顺序，不另排）。 */
+		/** 三步的名字 + 一句话说明（步骤条与卡片头共用；顺序 = 真实顺序，不另排）。 */
 		const WIZARD_STEPS = [
 		  ["连接信息", "设备 id · 主机 · 端口"],
-		  ["取指纹", "只握手，不发凭据"],
-		  ["人工确认", "与设备控制台核对"],
+		  ["指纹", "自动取 · 与设备控制台核对"],
 		  ["凭据", "先测后写"],
 		];
 
 		/**
 		 * 步骤条：一格一步（设计稿 03 的 `.steps`）。
 		 *
-		 * ⚠️ `auto-fit + minmax` 而不是写死 4 列：内联样式写不了媒体查询，而面板的可用宽度是
+		 * ⚠️ `auto-fit + minmax` 而不是写死列数：内联样式写不了媒体查询，而面板的可用宽度是
 		 *    "视口 − DSH 侧栏"（1440 的窗口约 1145px、1100 的窗口约 805px）⇒ 窄下去必须自己降列，
 		 *    不能横向溢出（与设备总览那四张卡同一手法）。
 		 * ⚠️ 取 170px 是**量出来的**（Chrome 147，面板宽度实测）：
 		 *      视口 1440 → 面板 1160 → 向导 1107
 		 *      视口 1120 → 面板  840 → 向导  787
 		 *      视口 1050 → 面板  770 → 向导  717（侧栏还开着时的最窄档；再窄 DSH 自己把侧栏折叠）
-		 *    4 列要 170×4 + 8×3 = 704 ≤ 717 ⇒ **整个真实区间都是 4 列**，不会排成 3+1
-		 *    （200px 试过：1050 那一档只剩 3 列，第 4 格掉到下一行，看起来像"第 4 步在别处"）。
+		 *    3 列要 170×3 + 8×2 = 526 ≤ 717 ⇒ **整个真实区间都是 3 列**，不会排成 2+1。
 		 */
 		const WIZ_STEPS = {
 		  listStyle: "none", margin: "0 0 " + T.s4, padding: 0,
@@ -3649,26 +3647,31 @@ window.__ModuleLoader__.load({
 		  background: T.dangerBg, color: T.dangerInk, fontSize: "10.5px", fontWeight: 600,
 		};
 
-		/** 等宽内容块（设计稿 03 的 `.fp`）：指纹、known_hosts 行都用它。 */
-		const WIZ_FP = {
-		  fontFamily: T.mono, fontVariantNumeric: "tabular-nums", fontSize: "12.5px", lineHeight: 1.6,
-		  color: T.ink, wordBreak: "break-all",
-		  padding: T.s3 + " " + T.s4, background: T.surface2, border: "1px solid " + T.line, borderRadius: T.rCtl,
+		/**
+		 * 完整指纹（第 ② 步的**焦点**）：等宽、可选中、换行而不是截断。
+		 *
+		 * ⚠️ 字号取 18px / 行高 1.7：这一页只有这一个要读、要核对的东西 —— 把版面给它。
+		 * ⚠️ `userSelect: "text"`：人可以直接选中复制去与设备控制台对照。
+		 * ⚠️ `wordBreak: "break-all"` + `overflowWrap: "anywhere"`：长串必须折行 ——
+		 *    截断会让"看到的"与"回传的"不是同一个东西（防盲签的前提是看到的就是那个字符串）。
+		 */
+		const WIZ_FP_FOCUS = {
+		  fontFamily: T.mono, fontVariantNumeric: "tabular-nums",
+		  fontSize: "18px", lineHeight: 1.7, letterSpacing: ".01em",
+		  color: T.ink, userSelect: "text", wordBreak: "break-all", overflowWrap: "anywhere",
+		  padding: T.s5, background: T.surface2, border: "1px solid " + T.line, borderRadius: T.rCard,
 		};
 
-		/** 口头核对用的短形态：同一块，字更大（设计稿 03 的 `.fp.big`）。 */
-		const WIZ_FP_BIG = Object.assign({}, WIZ_FP, { fontSize: "20px", fontWeight: 600, letterSpacing: ".02em" });
+		/** 取指纹的忙态：就地一行、中性色（它不是错误，也不是进度条）。 */
+		const WIZ_PROBE_BUSY = {
+		  padding: T.s5, background: T.surface2, border: "1px solid " + T.line, borderRadius: T.rCard,
+		  fontSize: "12.5px", color: T.ink2,
+		};
 
 		/** 键值两列（设计稿 03 的 `.kv`）。 */
 		const WIZ_KV = {
 		  display: "grid", gridTemplateColumns: "auto 1fr", gap: T.s2 + " " + T.s4,
 		  margin: T.s4 + " 0 0", fontSize: "12px",
-		};
-
-		/** 「勾选之后才出现」的那一块（设计稿 03 的 `.expand`）：虚线框 —— 它和常驻内容不是一回事。 */
-		const WIZ_EXPAND = {
-		  marginTop: T.s3, padding: T.s4, background: T.surface2,
-		  border: "1px dashed " + T.line2, borderRadius: T.rCard,
 		};
 
 		/** 勾选框那一行（设计稿 03 的 `.check`）：真 checkbox + 一句标题 + 一句说明。 */
@@ -3708,10 +3711,6 @@ window.__ModuleLoader__.load({
 		  ],
 		  arrow: [["path", { d: "M3.2 8h9M8.6 4.4L12.2 8l-3.6 3.6", strokeWidth: "1.7", strokeLinecap: "round", strokeLinejoin: "round" }]],
 		  refresh: [["path", { d: "M13.2 8a5.2 5.2 0 1 1-1.5-3.7M13.2 2.6v3.1h-3.1", strokeLinecap: "round", strokeLinejoin: "round" }]],
-		  copy: [
-		    ["rect", { x: 5.6, y: 5.6, width: 7.4, height: 7.4, rx: 1.6 }],
-		    ["path", { d: "M10.4 5.6V4.4a1.6 1.6 0 0 0-1.6-1.6H4.4a1.6 1.6 0 0 0-1.6 1.6v4.4a1.6 1.6 0 0 0 1.6 1.6h1.2", strokeLinecap: "round" }],
-		  ],
 		  lock: [
 		    ["rect", { x: 3.6, y: 7.2, width: 8.8, height: 6, rx: 1.6 }],
 		    ["path", { d: "M5.9 7.2V5.7a2.1 2.1 0 0 1 4.2 0v1.5", strokeLinecap: "round" }],
@@ -3974,29 +3973,31 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 加设备向导（四步）。
+		 * 加设备向导（三步）。
 		 *
-		 * ★★ 重建的来由（设计稿 03）：改版前这一屏是**一个挤在一起的盒子** ——
-		 *    标题写着 `添加设备（1/4 步）`，四步的说明是**一整段散文**，底下三个没有任何样式的输入框。
-		 *    问题不是"不好看"，而是信息层级全错：步骤在哪、现在该填什么、按钮会做什么，三件事混成一团。
-		 *    现在按设计稿分成：**步骤条 → 一屏一步 → 卡片头说清这一步 + 动作行说清这个按钮做什么**。
-		 *
-		 * ★★ ④ 凭据是「**先测后写**」：用户填的这一份必须先经 `POST /api/devices/credentials/test`
-		 *    在**这台设备上**真的认证通过，「完成（写入凭据）」才可点；改过用户名/口令 ⇒ 那份回执作废，
-		 *    必须重测。两条路由在后端**共用同一套判定**，所以不会出现"测试说能通、写入却失败"的漂移。
-		 *
-		 * ★★ 顺序是 Lead 的裁决：**① 连接信息 → ② 取指纹（probe）→ ③ 人工确认 → ④ 凭据**。
+		 * ★★ 三步：**① 连接信息 → ② 指纹（自动取 + 人工核对确认）→ ③ 凭据（先测后写）**。
+		 *    ② 把原来的"取指纹"与"人工确认"合成**一页**：进入这一页时**自动**取一次指纹，
+		 *    全页只显示**完整指纹**；与设备控制台核对过的勾选就在指纹下方，勾上之前下一步禁用。
 		 *    "probe 在前、凭据在后"由 t73 的 `HostKeyProbe`（只做 KEX、不认证）使能 ——
 		 *    也就是**不必先把口令交给一个还没核对过的对端**。
 		 *    ⚠️ 设计文 §9.2/§4.1 写的还是"凭据在前"（它早于 t73）；**以本实现（Lead 裁决）为准**，
 		 *       已在 evidence 里记为"文档待更新"，不自行改文档。
-		 * ★ `trusted=false` **不是失败**（设计稿 03 第 ② 步）：它是"要你去核对"的那一步 ⇒ 信息色，绝不红。
-		 *    ⚠️ 这一条是**操作信息**（不是机制说明）⇒ 留在正文，不进 tooltip。
+		 * ★★ 上一步（②③）：回退时**不丢已经填过的连接信息**，也不丢已经取到的指纹；
+		 *    再往前时若连接输入没变，不会重新登记设备、也不会重新取指纹。
+		 * ★★ ③ 凭据是「**先测后写**」：用户填的这一份必须先经 `POST /api/devices/credentials/test`
+		 *    在**这台设备上**真的认证通过，「完成（写入凭据）」才可点；改过用户名/口令 ⇒ 那份回执作废，
+		 *    必须重测。两条路由在后端**共用同一套判定**，所以不会出现"测试说能通、写入却失败"的漂移。
+		 * ★★ **取指纹失败**：正文只放后端自己那句话（逐字，不另编诊断）+「重新取指纹」；
+		 *    原来的"手填指纹"退路已按产品要求**删除**（连同 `manual=true` 的处理）。
+		 * ★★ **输入变了 ⇒ 旧指纹作废**：id / host / port 任一改动，已经取到的指纹与勾选立刻清空
+		 *    （旧指纹绝不能被拿去确认新输入）；见 `editForm` 里的注释。
 		 * ⚠️ **没有"一键接受新指纹"**：改锚必须走 撤销信任 → 重新 probe → 重新确认（§4.4）。
-		 * ⚠️ **滚动**：本组件**自己不滚**（不设高度、不设 overflow）——它挂在设备列表屏的滚动体里，
+		 * ⚠️ **滚动**：本组件**自己不滚**（不设高度、不设 overflow）——它挂在添加设备页的唯一滚动体里，
 		 *    另起一个滚动容器会变成"滚动条套滚动条"（文件头 ① 的那条 idiom，t39）。
 		 * ⚠️ 内部标识符（路由、wire 名、原始 code）**只出现在**每屏的「技术细节（后端原始字段）」折叠里；
 		 *    正文里说的是人话。四类失败那一块尤其如此：正文说"该做什么"，code 在折叠里等排障。
+		 * ⚠️ **自动取指纹只发一次**：`probedFor` 记下"已经为哪一组连接输入取过"，
+		 *    重渲染 / 回到本步 / 前后切换都不会再自动发第二次（见下面的 useEffect）。
 		 */
 		function AddDeviceWizard(props) {
 		  const React = require("react");
@@ -4014,17 +4015,24 @@ window.__ModuleLoader__.load({
 		  const [fieldErrors, setFieldErrors] = React.useState({});
 		  /** 第 ① 步这一趟被后端拒过吗（只为卡片头那个胶囊，状态要说实话）。 */
 		  const [connRejected, setConnRejected] = React.useState(false);
+		  /**
+		   * 已经成功登记的那一组连接输入（`{ id, host, port }`）；还没登记过就是 null。
+		   * ⚠️ 它让「上一步 → 下一步」在输入没变时**不重复登记**：`POST /api/devices` 对已存在的 id
+		   *    会回 409 `device_exists`，而用户只是回看了一眼第 ① 步 —— 那不是失败。
+		   */
+		  const [registered, setRegistered] = React.useState(null);
+		  /** 取到的指纹（后端 probe 的 response 原样）。null = 还没取到。 */
 		  const [probe, setProbe] = React.useState(null);
 		  /**
-		   * 本页**收到**这份指纹的时刻。
-		   * ⚠️ 后端**没有**回"取到时刻"这个字段（probe 的返回只有 algorithm / fingerprint / short /
-		   *    trusted / reason / knownHostsLine）⇒ 界面上只能写"本页取到时刻"，不能把它写成设备的时间。
+		   * 取指纹失败时**后端那句话**（逐字）；null = 没有失败。
+		   * ⚠️ 正文只显示这一句，不另编诊断。原始 code / 字段另存 `probeRaw`，只进「技术细节」折叠。
 		   */
-		  const [probeAt, setProbeAt] = React.useState("");
-		  const [copyNote, setCopyNote] = React.useState(null);
+		  const [probeError, setProbeError] = React.useState(null);
+		  /** 上一次取指纹的后端原话（`error=<code>` 那一串），只进折叠。 */
+		  const [probeRaw, setProbeRaw] = React.useState("");
+		  /** 正在取指纹（就地忙态；同时用来挡住并发触发）。 */
+		  const [probing, setProbing] = React.useState(false);
 		  const [checked, setChecked] = React.useState(false);
-		  const [manualMode, setManualMode] = React.useState(false);
-		  const [manual, setManual] = React.useState("");
 		  const [cred, setCred] = React.useState({ username: "", password: "" });
 		  // ★★ 连接测试的**归属**（这一版凭据通过没通过）——用版次表示，而不是"再存一份口令去比对"：
 		  //    口令在本组件里不许多留一份副本。
@@ -4047,9 +4055,42 @@ window.__ModuleLoader__.load({
 		   *    可能在重渲染之前就进来了（那会真的登记两次 / 确认两次）。
 		   */
 		  const busy = React.useRef(false);
+		  /**
+		   * 已经为**哪一组连接输入**自动取过指纹（签名 = id + host + port）。
+		   * ⚠️ 这是"自动取指纹只发一次"的唯一闸门：重渲染不会发、来回切步也不会发；
+		   *    只有 id/host/port 变了（`editForm` 清空它）才会为新的输入再自动发一次。
+		   */
+		  const probedFor = React.useRef("");
+		  /**
+		   * 取指纹请求的**递增值**：输入一变就 +1。
+		   * ⚠️ 请求是异步的 —— 旧输入的那一份回来时，若 `probeSeq` 已经变了，就**丢弃**它：
+		   *    否则界面会把"旧对端的指纹"挂到"新输入"上，而那个指纹从没为新的输入取过。
+		   */
+		  const probeSeq = React.useRef(0);
+		  /** 同步闸门：同一个 tick 里重复触发（双击 / effect 重跑）不会再发一次取指纹。 */
+		  const probingNow = React.useRef(false);
+
+		  /** 一组连接输入的签名（自动取指纹的闸门按它比）。 */
+		  const inputSig = function (f) {
+		    return f.id + "\u0000" + f.host + "\u0000" + f.port;
+		  };
 
 		  const editForm = function (key, value) {
 		    setForm(function (f) { const n = Object.assign({}, f); n[key] = value; return n; });
+		    if (key === "id" || key === "host" || key === "port") {
+		      // ★★ 连接输入变了 ⇒ 已经取到的指纹**立刻作废**（连同"与设备控制台核对过"的勾选）。
+		      //    理由很硬：那份指纹是从**旧的** id/host/port 那台对端取来的；留着它，用户就能拿
+		      //    旧指纹去确认新输入 —— 而那正是防盲签要拦住的形态。
+		      //    正在飞的请求也一并作废（`probeSeq`）：它回来时描述的是旧输入，不能显示在新输入上。
+		      probeSeq.current += 1;
+		      probingNow.current = false;
+		      probedFor.current = "";
+		      setProbe(null);
+		      setProbeError(null);
+		      setProbeRaw("");
+		      setProbing(false);
+		      setChecked(false);
+		    }
 		  };
 
 		  /**
@@ -4065,12 +4106,19 @@ window.__ModuleLoader__.load({
 
 		  const stepOne = function () {
 		    if (busy.current === true) return;
+		    // ★ 上一步回到第 ① 步、但连接输入一个都没改 ⇒ 设备已经在设备表里了，**不再登记一次**。
+		    //   后端对已存在的 id 回 409 device_exists；那会把"只是回去看了一眼"变成一条假失败。
+		    if (registered !== null && registered.id === form.id && registered.host === form.host && registered.port === form.port) {
+		      setNote(null);
+		      setStep(2);
+		      return;
+		    }
 		    busy.current = true;
 		    setNote({ tone: "muted", text: "正在登记设备…" });
 		    setFieldErrors({});
 		    callJson(ROUTES.DEVICES, { method: "POST", body: { id: form.id, host: form.host, port: form.port } }).then(function (r) {
 		      busy.current = false;
-		      const n = wizNote(r, "设备已登记：对端身份待确认、凭据缺失。下一步：取指纹（只握手，不发凭据）。");
+		      const n = wizNote(r, "设备已登记：对端身份待确认、凭据缺失。下一步：自动取指纹（只握手，不发凭据）。");
 		      if (!r.ok) {
 		        // ★ 归属：后端那句话点了哪个字段名，就把红框画到哪一个上（见 wizardFieldErrors）。
 		        //   ⚠️ 只在**人话**里认（`n.text`），不拿 error code 去认 —— `host_key_mismatch`
@@ -4082,34 +4130,81 @@ window.__ModuleLoader__.load({
 		      }
 		      setFieldErrors({});
 		      setConnRejected(false);
-		      setNote(n);
+		      // 进入第 ② 步时页面上**只留指纹**：登记成功那句话不带到下一屏（它是第 ① 步的回执）。
+		      setNote(null);
+		      setRegistered({ id: form.id, host: form.host, port: form.port });
 		      setStep(2);
 		    });
 		  };
 
-		  const stepTwo = function () {
-		    setNote({ tone: "muted", text: "正在与设备握一次手取指纹（不读取任何配置、不发凭据）…" });
+		  /**
+		   * 取一次指纹（**自动触发**与「重新取指纹」共用这一条路）。
+		   *
+		   * ⚠️ 一进来就把 `probedFor` 写成当前输入的签名：它同时挡住并发与重渲染 ——
+		   *    effect 依赖的是 step + 三个输入，签名没变就什么都不发。
+		   * ⚠️ 失败只把**后端那句话**放进 `probeError`（正文）与 `probeRaw`（折叠）：
+		   *    前端不替它解释"为什么失败"。
+		   */
+		  const runProbe = function () {
+		    if (probingNow.current === true) return;
+		    probingNow.current = true;
+		    const seq = probeSeq.current + 1;
+		    probeSeq.current = seq;
+		    probedFor.current = inputSig(form);
+		    setProbing(true);
+		    setProbeError(null);
+		    setProbeRaw("");
+		    // ★ 重新取的时候先把旧指纹撤下：不能一边转圈一边还显示上一份可确认的指纹。
+		    setProbe(null);
+		    setChecked(false);
 		    callJson(ROUTES.DEVICE_PROBE, { method: "POST", body: { id: form.id } }).then(function (r) {
-		      if (!r.ok) { setNote(wizNote(r, "")); return; }
+		      // ★ 输入在这一趟飞行途中变了 ⇒ 这份回执属于旧输入，直接丢弃（见 editForm 的注释）。
+		      if (probeSeq.current !== seq) return;
+		      probingNow.current = false;
+		      setProbing(false);
+		      if (!r.ok) {
+		        const n = wizNote(r, "");
+		        setProbeError(n.text);
+		        setProbeRaw(n.raw);
+		        return;
+		      }
 		      setProbe(r.body.response ?? {});
-		      setProbeAt(new Date().toISOString());
-		      setCopyNote(null);
-		      setNote(wizNote(r, "指纹已取到，请与设备控制台核对后再继续。"));
 		    });
 		  };
 
-		  const stepThree = function () {
+		  /**
+		   * ★★ 进入第 ② 步 ⇒ 自动取指纹，**恰好一次**。
+		   *
+		   * 闸门是 `probedFor`（不是 step 本身）：effect 的依赖是 step + id/host/port，
+		   * 重渲染、回到第 ② 步（输入没变）都不会再发；只有输入改了（`editForm` 清空签名）
+		   * 才会为新的输入再自动发一次。
+		   */
+		  React.useEffect(function () {
+		    if (step !== 2) return;
+		    if (probedFor.current === inputSig(form)) return;
+		    runProbe();
+		  }, [step, form.id, form.host, form.port]);
+
+		  /**
+		   * 第 ② 步的「下一步」：把界面上展示的完整指纹回传给后端确认，然后进凭据。
+		   * ⚠️ 指纹只从 `probe` 取（手填退路已删）⇒ 回传的永远是后端刚给的那一个。
+		   */
+		  const stepConfirm = function () {
 		    if (busy.current === true) return;
-		    const fp = manualMode ? manual.trim() : textOf(probe && probe.fingerprint);
+		    const fp = textOf(probe && probe.fingerprint);
+		    if (fp === "") return;
 		    busy.current = true;
 		    setNote({ tone: "muted", text: "正在确认信任锚…" });
-		    // ★ 手填指纹必须**显式声明**（`manual=true`）：后端据此决定走不走"回传必须与刚探到的一致"
-		    //   那条校验，并在审计里标 `source=manual`（手填比 probe 弱，见设计文 §9.2/P11）。
-		    callJson(ROUTES.DEVICE_CONFIRM, { method: "POST", body: { id: form.id, fingerprint: fp, manual: manualMode ? "true" : "false" } }).then(function (r) {
+		    callJson(ROUTES.DEVICE_CONFIRM, { method: "POST", body: { id: form.id, fingerprint: fp } }).then(function (r) {
 		      busy.current = false;
-		      if (!r.ok) { setNote(wizNote(r, "")); return; }
-		      setNote(wizNote(r, "信任锚已确认。最后一步：填凭据（此后对该设备的连接都要求它）。"));
-		      setStep(4);
+		      const n = wizNote(r, "信任锚已确认。最后一步：填凭据（此后对该设备的连接都要求它）。");
+		      if (!r.ok) {
+		        // 确认失败（回传对不上 / 与已有锚不符）⇒ 后端原话留在这一步，不把失败带到下一屏。
+		        setNote(n);
+		        return;
+		      }
+		      setNote(null);
+		      setStep(3);
 		    });
 		  };
 
@@ -4175,7 +4270,7 @@ window.__ModuleLoader__.load({
 		    });
 		  };
 
-		  const stepFour = function () {
+		  const stepWrite = function () {
 		    if (busy.current === true) return;
 		    busy.current = true;
 		    setNote({ tone: "muted", text: "正在写入凭据（后端在写入这条路由上会再验一次）…" });
@@ -4195,30 +4290,16 @@ window.__ModuleLoader__.load({
 		      }
 		      setCredTest(null);
 		      setNote(n);
-		      setStep(5);
+		      setStep(4);
 		    });
-		  };
-
-		  /** 复制 known_hosts 那一行（剪贴板不给就**如实说**，不假装复制成功）。 */
-		  const copyKnownHosts = function () {
-		    const line = probe === null ? "" : textOf(probe.knownHostsLine);
-		    if (line === "") return;
-		    const clip = typeof navigator === "undefined" || navigator.clipboard === undefined ? null : navigator.clipboard;
-		    if (clip === null) {
-		      setCopyNote("这个浏览器没有把剪贴板接口交给页面 —— 请手动选中这一行复制。");
-		      return;
-		    }
-		    clip.writeText(line).then(
-		      function () { setCopyNote("已复制到剪贴板。"); },
-		      function () { setCopyNote("复制失败（浏览器没放行剪贴板）—— 请手动选中这一行复制。"); },
-		    );
 		  };
 
 		  /**
 		   * 一个输入控件：钩子、焦点状态、三种外观都在这里，四处调用共用。
 		   *
 		   * ⚠️ 钩子是 `wizard-<key>`（拼出来的，不是写字面量）：id / host / port / username /
-		   *    password / manual-fingerprint 六个 —— 与改版前**逐个同名**（测试按这些名字取控件）。
+		   *    password 五个 —— 与改版前**逐个同名**（测试按这些名字取控件）。
+		   *    "手填指纹"那一格已随退路一起删除（不再有 manual-fingerprint）。
 		   */
 		  const input = function (key, opts) {
 		    const o = opts ?? {};
@@ -4255,27 +4336,12 @@ window.__ModuleLoader__.load({
 		    });
 		  };
 
-		  /** 一格**只读**的内容块（指纹那一类）：没有输入框，所以用 div 而不是 label。 */
-		  const blockField = function (key, label, opts) {
-		    const o = opts ?? {};
-		    const bad = fieldErrors[key] !== undefined;
-		    return jsxs("div", {
-		      key: key,
-		      "data-oecm-spike": "wizard-field-" + key,
-		      style: { marginBottom: T.s4 },
-		      children: [
-		        wizLabelRow(label, Object.assign({ key: key }, o), bad),
-		        o.control,
-		        wizHintRow(key, o.hint, fieldErrors[key]),
-		      ],
-		    });
-		  };
-
 		  /**
 		   * 一个勾选框行（设计稿 03 的 `.check`）：**真的** checkbox，不是一个说明文字。
 		   *
-		   * ⚠️ 钩子同上：`wizard-ack`（与设备控制台核对过）与 `wizard-manual-mode`（改为手填指纹）
-		   *    —— 名字与改版前一致，测试就是在它们上面派发 onChange 的。
+		   * ⚠️ 钩子：`wizard-ack`（与设备控制台核对过）—— 名字与改版前一致，测试在它上面派发 onChange。
+		   *    "改为手填指纹"那一行（`wizard-manual-mode`）已随退路一起删除。
+		   * ⚠️ `desc` 可以省略（第 ② 步只留这一句标题 —— 这一屏不摆解释性散文）。
 		   */
 		  const checkRow = function (key, title, desc, on, onChange) {
 		    return jsxs("label", {
@@ -4292,22 +4358,22 @@ window.__ModuleLoader__.load({
 		        }),
 		        jsxs("span", { key: "t", style: { minWidth: 0 }, children: [
 		          jsx("span", { key: "t", style: { display: "block", fontSize: "12.5px", fontWeight: 560, color: T.ink }, children: title }),
-		          jsx("span", { key: "d", style: { display: "block", marginTop: "4px", fontSize: "11.5px", color: T.ink3, lineHeight: 1.6 }, children: desc }),
+		          desc === undefined || desc === "" ? null : jsx("span", { key: "d", style: { display: "block", marginTop: "4px", fontSize: "11.5px", color: T.ink3, lineHeight: 1.6 }, children: desc }),
 		        ] }),
 		      ],
 		    });
 		  };
 
-		  /** 卡片头：这一步叫什么 + 一句提示 + 右端的状态胶囊。 */
+		  /** 卡片头：这一步叫什么 + 一句提示 + 右端的状态胶囊（提示与胶囊都可以省掉）。 */
 		  const cardHead = function (title, hint, pillTone, pillText) {
 		    return jsxs("div", {
 		      key: "h",
 		      style: WIZ_CARD_H,
 		      children: [
 		        jsx("h2", { key: "t", style: { margin: 0, fontSize: "14px", fontWeight: 620, letterSpacing: "-.005em" }, children: title }),
-		        jsx("span", { key: "n", style: { fontSize: "12px", color: T.ink3 }, children: hint }),
+		        hint === "" ? null : jsx("span", { key: "n", style: { fontSize: "12px", color: T.ink3 }, children: hint }),
 		        jsx("div", { key: "s", style: { flex: 1 } }),
-		        jsx(Pill, { key: "p", slot: "wizard-step-pill", tone: pillTone, children: pillText }),
+		        pillText === "" ? null : jsx(Pill, { key: "p", slot: "wizard-step-pill", tone: pillTone, children: pillText }),
 		      ],
 		    });
 		  };
@@ -4347,10 +4413,10 @@ window.__ModuleLoader__.load({
 		    });
 		  };
 
-		  // ── 步骤条：4 格；已完成打勾（含读屏文字）、当前步高亮、未来步中性 ──────────
-		  // ⚠️ 第 ⑤ 屏（完成）用 `5`：四步**全部**打勾、没有"当前步"。
-		  //    写成 `Math.min(step, 4)` 会把第 ④ 步永远留成"当前"—— 完成屏上那看起来像"还差一步"。
-		  const curStep = step >= 5 ? 5 : step;
+		  // ── 步骤条：3 格；已完成打勾（含读屏文字）、当前步高亮、未来步中性 ──────────
+		  // ⚠️ 第 ④ 屏（完成）用 `4`：三步**全部**打勾、没有"当前步"。
+		  //    写成 `Math.min(step, 3)` 会把第 ③ 步永远留成"当前"—— 完成屏上那看起来像"还差一步"。
+		  const curStep = step >= 4 ? 4 : step;
 		  const stepsEl = jsx("ol", {
 		    "data-oecm-spike": "wizard-steps",
 		    style: WIZ_STEPS,
@@ -4460,198 +4526,97 @@ window.__ModuleLoader__.load({
 		      ["本令牌能力", "device.manage · device.request"],
 		    ]);
 		  } else if (step === 2) {
-		    const trusted = probe === null ? null : probe.trusted;
 		    const full = probe === null ? "" : textOf(probe.fingerprint);
-		    const short = probe === null ? "" : textOf(probe.short);
-		    const line = probe === null ? "" : textOf(probe.knownHostsLine);
-		    const reason = probe === null ? "" : textOf(probe.reason);
-		    const fieldsBack = probe === null ? "" : Object.keys(probe).join(" · ");
+		    // ★ 忙态在"指纹还没回来"时就显示：effect 在这一屏提交之后才触发，中间不能闪一屏空白。
+		    const waiting = probing === true || (probe === null && probeError === null);
+		    // ⚠️ `wizard-probe-result` / `data-trusted` 是改版前就有的钩子：它仍然包着
+		    //    "这一趟 probe 带回了什么"，只是里面现在**只**放完整指纹（这一页只显示指纹）。
 		    head = cardHead(
-		      "② 取指纹",
-		      "与 ssh-keygen 同一种指纹，可直接与设备控制台对照",
-		      probe === null ? "neutral" : "info",
-		      probe === null ? "还没取到" : "已取到 1 次",
+		      "② 指纹",
+		      "",
+		      "neutral",
+		      waiting ? "正在取指纹" : probe !== null && full !== "" ? "已取到" : "没有取到",
 		    );
 		    body = jsxs("div", { key: "s2", children: [
-		      jsxs("div", { key: "cols", style: WIZ_COLS, children: [
-		        jsxs("div", { key: "l", style: WIZ_PANE, children: [
-		          jsxs("div", { key: "h", style: { display: "flex", alignItems: "center", gap: T.s2, marginBottom: T.s3, fontSize: "12px", fontWeight: 600, color: T.ink2 }, children: [
-		            jsx("span", { key: "i", "aria-hidden": "true", style: { color: T.ink3 }, children: wizIcon("shield", 14) }),
-		            jsx("span", { key: "t", children: "对端出示的身份" }),
-		          ] }),
-		          probe === null
-		            ? jsx("div", { key: "e", style: { fontSize: "12.5px", color: T.ink2, lineHeight: 1.7 }, children:
-		              "还没有取指纹。点下面的「取指纹（只握手一次）」：这一步只做一次密钥交换（KEX），不发任何凭据、不读任何配置。" })
-		            // ⚠️ `wizard-probe-result` 与 `data-trusted` 是改版前就有的钩子（t73 那笔加的）：
-		            //    它包着"这一趟 probe 到底带回了什么"（指纹 / 短形态 / 算法 / known_hosts 行）。
-		            //    改版把它拆成了左右两栏，这个钩子留在**数据那一半**上 —— 名字与语义都没变。
-		            : jsxs("div", { key: "d", "data-oecm-spike": "wizard-probe-result", "data-trusted": String(trusted), children: [
-		              blockField("fp-full", "完整指纹", {
-		                hint: "核对时对的是这一整串；下面那串只用来口头念。",
-		                control: jsx("div", { "data-oecm-spike": "wizard-full-fingerprint", style: WIZ_FP, children: full === "" ? "（后端没回 fingerprint）" : full }),
-		              }),
-		              short === ""
-		                ? null
-		                : blockField("fp-short", "短形态（口头核对用）", {
-		                  hint: "打电话与机房核对时念这一串，位数少、不容易念错。",
-		                  control: jsx("div", { "data-oecm-spike": "wizard-short-fingerprint", style: WIZ_FP_BIG, children: short }),
-		                }),
-		              jsx(WizKv, {
-		                key: "kv",
-		                slot: "wizard-probe-facts",
-		                rows: [
-		                  ["算法", textOf(probe.algorithm) === "" ? "（后端没回 algorithm）" : textOf(probe.algorithm)],
-		                  ["本页取到时刻", formatLocal(probeAt) === "" ? "（拿不到本页时钟）" : formatLocal(probeAt), false, formatLocalRaw(probeAt)],
-		                  ["信任载体", probe.carrier === undefined ? "（后端没回这个字段）" : textOf(probe.carrier)],
-		                ],
-		              }),
-		              line === ""
-		                ? null
-		                : blockField("known-hosts", "可直接粘进 known_hosts 的一行", {
-		                  hint: "端口不是 22，所以主机名要写成方括号带端口的形式 —— 这一行由后端给，不必自己拼。",
-		                  control: jsxs("div", { key: "c", style: { display: "flex", alignItems: "flex-start", gap: T.s2 }, children: [
-		                    jsx("code", { key: "l", "data-oecm-spike": "wizard-known-hosts-line", style: Object.assign({}, WIZ_FP, { flex: "1 1 auto", minWidth: 0 }), children: line }),
-		                    jsx(Button, {
-		                      key: "b", "data-oecm-spike": "wizard-copy-known-hosts", variant: "outline", size: "sm",
-		                      // ⚠️ `flex: none`：右边那一行可能很长（known_hosts 行本身就不换行地长），
-		                      //   不给它这一条，按钮会被挤成一个字一行（实测："复/制" 竖着排）。
-		                      style: { flex: "none" },
-		                      icon: wizIcon("copy", 12), onClick: copyKnownHosts, children: "复制",
-		                    }),
-		                  ] }),
-		                }),
-		              copyNote === null ? null : jsx("div", { key: "cn", "data-oecm-spike": "wizard-copy-note", style: { marginTop: T.s2, fontSize: "11.5px", color: T.ink2 }, children: copyNote }),
-		            ] }),
-		        ] }),
-		        jsxs("div", { key: "r", children: [
-		          // ★★ `trusted=false` **不是失败**：它正是要你去核对的那一步 ⇒ info 档，绝不红。
-		          trusted === true
-		            ? jsx(WizNote, {
-		              slot: "wizard-trusted", tone: "ok",
-		              children: [
-		                jsx("strong", { key: "b", children: "当前策略接受这份密钥（trusted=true）。" }),
-		                "本机信任库里已经有这台设备的条目、且与它对得上；仍然要与设备控制台核对之后才进入第 ③ 步。",
-		              ],
-		            })
-		            : jsx(WizNote, {
-		              slot: "wizard-trusted", tone: "info",
-		              children: [
-		                jsx("strong", { key: "b", children: "当前策略不接受这份密钥 —— 这不是失败。" }),
-		                "本机还没有关于这台设备的任何记录，所以它不会被自动接受；这恰恰是要你去核对的那一步。与设备控制台显示的指纹一致之后，才进入第 ③ 步确认。",
-		              ],
+		      probe !== null && full !== ""
+		        ? jsx("div", {
+		          key: "d",
+		          "data-oecm-spike": "wizard-probe-result",
+		          "data-trusted": String(probe.trusted),
+		          style: { marginBottom: T.s4 },
+		          children: jsx("div", {
+		            "data-oecm-spike": "wizard-field-fp-full",
+		            children: jsx("code", {
+		              "data-oecm-spike": "wizard-full-fingerprint",
+		              style: WIZ_FP_FOCUS,
+		              children: full,
 		            }),
-		          jsx(WizKv, {
-		            key: "kv",
-		            slot: "wizard-probe-verdict",
-		            rows: [
-		              trusted === true
-		                ? ["策略接受它的原因", "本机信任库里已经有这台设备的条目"]
-		                : ["没有被自动接受的原因", reason === "" ? "（后端没给原因）" : reason],
-		              ["对端连得上吗", "连得上 —— 握手已经完成（这就是这份指纹的来源）"],
-		              ["口令发出去了吗", "没有：这一步没有任何凭据可发"],
-		            ],
 		          }),
-		          jsx("div", { key: "n", style: { marginTop: T.s4 }, children: jsx(WizNote, {
-		            slot: "wizard-no-override", tone: "neutral",
-		            children: "本向导没有「一键接受新指纹」这个按钮：如果对端真的换了密钥，要换信任锚必须走撤销信任、重新取指纹、重新确认这三步。",
-		          }) }),
-		        ] }),
-		      ] }),
-		      jsxs("div", { key: "a", style: WIZ_ACTIONS, children: [
-		        probe === null
-		          ? jsx(Button, {
-		            key: "p", "data-oecm-spike": "wizard-probe", variant: "primary", size: "md",
-		            icon: wizIcon("shield", 14), onClick: stepTwo, children: "取指纹（只握手一次）",
-		          })
-		          : jsxs("span", { key: "p2", style: { display: "inline-flex", gap: T.s3, flexWrap: "wrap" }, children: [
-		            jsx(Button, {
-		              key: "n", "data-oecm-spike": "wizard-next-2", variant: "primary", size: "md",
-		              icon: wizIcon("arrow", 14), onClick: function () { setStep(3); }, children: "下一步：人工确认",
-		            }),
-		            jsx(Button, {
-		              key: "p", "data-oecm-spike": "wizard-probe", variant: "outline", size: "md",
-		              icon: wizIcon("refresh", 14), onClick: stepTwo, children: "再取一次",
-		            }),
-		          ] }),
-		        jsx("span", { key: "h", style: WIZ_AH, children: probe === null
-		          ? "只做一次握手（KEX）：不发任何凭据、不读任何配置。"
-		          : "指纹是公钥的散列，不是秘密；重复取到的应当完全一样。" }),
-		      ] }),
-		    ] });
-		    fold = techFold("probe", "技术细节（取指纹这条路的边界）", [
-		      ["接口", "POST oecm/devices/trust/probe（上游 /api/devices/trust/probe）"],
-		      ["本次返回的字段", fieldsBack === "" ? "（还没有取到）" : fieldsBack],
-		      ["short 怎么来", "fingerprint 的前 24 个字符 + 省略号（后端 shortOf）"],
-		      ["本次用的策略", "KnownHosts(oecm-devices/probe-known_hosts)：空信任库、不写任何东西 ⇒ trusted=false，reason=未知主机"],
-		      ["这条路的边界", "只做 KEX；请求结构里没有用户名 / 口令字段 —— 不是「不发」，是没有可发的"],
-		      ["取到时刻 / 信任载体", "后端没回这两项：正文里那个时刻是「本页收到」的时刻（面板自己的钟），不是设备给的"],
-		      ["指纹算法", "与 ssh-keygen -lf 同一种（SHA256 的 base64 无填充形态）"],
-		    ]);
-		  } else if (step === 3) {
-		    const fp = manualMode ? manual.trim() : textOf(probe && probe.fingerprint);
-		    const canConfirm = checked && fp !== "";
-		    const whyNot = !checked && fp === ""
-		      ? "还没勾选「我已与设备控制台核对一致」，而且指纹是空的 —— 所以这个按钮是禁用的。"
-		      : !checked
-		        ? "还没勾选「我已与设备控制台核对一致」，所以这个按钮是禁用的。"
-		        : fp === ""
-		          ? "指纹是空的（还没取到，或者手填那一栏没填），所以这个按钮是禁用的。"
-		          : "回传的就是上面展示过的这一个；对端若在两次握手之间换了密钥，后端会直接拒绝（防盲签）。";
-		    head = cardHead("③ 人工确认", "不勾选，确认按钮就是禁用的", "warn", "待确认");
-		    body = jsxs("div", { key: "s3", children: [
-		      blockField("confirm-fp", "将确认的指纹（回传界面展示过的那一个）", {
-		        hint: "回传的就是上面展示过的这一个。若对端在两次握手之间换了密钥，回传的与刚取到的对不上，确认会被直接拒绝 —— 这样才防得住「盲签」。",
-		        control: jsx("div", {
-		          "data-oecm-spike": "wizard-confirm-fingerprint",
-		          style: WIZ_FP,
-		          children: fp === "" ? "（还没有指纹：先回第 ② 步取一次，或勾上下面的「改为手填指纹」）" : fp,
-		        }),
-		      }),
-		      jsxs("div", { key: "ck", "data-oecm-spike": "wizard-checks", style: WIZ_CHECK_GROUP, children: [
-		        checkRow("ack", "我已与设备控制台核对一致", "核对的是完整指纹。这一勾是人做的动作，界面只能要求它发生，不能替它发生。", checked, function (e) { setChecked(e.target.checked); }),
-		        checkRow("manual-mode", "改为手填指纹（不取指纹，直接确认）", "只有「指纹是从设备控制台抄下来的」这种情形才该用它。", manualMode, function (e) { setManualMode(e.target.checked); }),
-		        manualMode
-		          ? jsxs("div", { key: "m", style: Object.assign({}, WIZ_EXPAND, { marginTop: 0 }), children: [
-		            jsx(WizNote, {
-		              slot: "wizard-manual-weaker", tone: "warn",
-		              children: [
-		                jsx("strong", { key: "b", children: "手填指纹比取指纹弱：" }),
-		                "我们没有亲眼见过对端 —— 这份指纹是别人告诉你的。两个入口不能做得一模一样：弱的那一个必须把「弱在哪」写出来。",
-		              ],
-		            }),
-		            jsx("div", { key: "f", style: { marginTop: T.s3 }, children: blockField("manual-fingerprint", "指纹", {
-		              hint: "抄错一个字符就核对不上，所以贴进来之后仍要与设备控制台再对一遍。",
-		              control: input("manual-fingerprint", {
-		                value: manual, placeholder: "SHA256:…（从设备控制台抄）",
-		                onChange: function (e) { setManual(e.target.value); },
-		              }),
+		        })
+		        : null,
+		      // 忙态：就地、最小 —— 只有一句"正在取指纹…"。
+		      waiting
+		        ? jsx("div", { key: "b", "data-oecm-spike": "wiz-probe-busy", style: WIZ_PROBE_BUSY, children: "正在取指纹…" })
+		        : null,
+		      // 失败：后端自己那句话（逐字，不另编诊断）+「重新取指纹」。
+		      probeError !== null
+		        ? jsxs("div", {
+		          key: "e", "data-oecm-spike": "wiz-probe-failed", style: { display: "grid", gap: T.s3 },
+		          children: [
+		            jsx(WizNote, { slot: "wiz-probe-error", tone: "danger", children: probeError }),
+		            jsx("div", { key: "r", children: jsx(Button, {
+		              "data-oecm-spike": "wiz-probe-retry", variant: "outline", size: "md",
+		              icon: wizIcon("refresh", 14), onClick: runProbe, children: "重新取指纹",
 		            }) }),
-		          ] })
-		          : null,
-		      ] }),
+		          ],
+		        })
+		        : null,
+		      // 后端没回 fingerprint（不是失败，但这一屏没有可核对的东西）⇒ 只能重取。
+		      probe !== null && full === ""
+		        ? jsxs("div", {
+		          key: "m", "data-oecm-spike": "wiz-probe-missing", style: { display: "grid", gap: T.s3 },
+		          children: [
+		            jsx("div", { key: "t", style: { fontSize: "12.5px", color: T.ink2, lineHeight: 1.7 }, children: "后端没有返回完整指纹。" }),
+		            jsx("div", { key: "r", children: jsx(Button, {
+		              "data-oecm-spike": "wiz-probe-retry", variant: "outline", size: "md",
+		              icon: wizIcon("refresh", 14), onClick: runProbe, children: "重新取指纹",
+		            }) }),
+		          ],
+		        })
+		        : null,
+		      // ★ 确认就在指纹下方（同一页、紧挨着它所指的是那一个字符串）：勾上之前「下一步」禁用。
+		      probe !== null && full !== ""
+		        ? jsx("div", { key: "ck", "data-oecm-spike": "wizard-checks", style: WIZ_CHECK_GROUP, children:
+		          checkRow("ack", "我已与设备控制台核对过这个完整指纹", "", checked, function (e) { setChecked(e.target.checked); })
+		        })
+		        : null,
 		      jsxs("div", { key: "a", style: WIZ_ACTIONS, children: [
 		        jsx(Button, {
-		          key: "c", "data-oecm-spike": "wizard-confirm", variant: "primary", size: "md",
-		          icon: wizIcon("shield-check", 14), disabled: !canConfirm, onClick: stepThree,
-		          children: "确认信任锚（回传上面这个指纹）",
+		          key: "b", "data-oecm-spike": "wiz-back", variant: "ghost", size: "md",
+		          onClick: function () { setStep(1); }, children: "← 上一步",
 		        }),
 		        jsx(Button, {
-		          key: "b", "data-oecm-spike": "wizard-back-2", variant: "ghost", size: "md",
-		          onClick: function () { setStep(2); }, children: "回上一步",
+		          key: "n", "data-oecm-spike": "wizard-next-2", variant: "primary", size: "md",
+		          icon: wizIcon("arrow", 14),
+		          // ★ 防盲签：没勾"与设备控制台核对过"、或者根本没有指纹 ⇒ 点不动。
+		          disabled: !(checked === true && probe !== null && full !== "" && probing !== true),
+		          onClick: stepConfirm, children: "下一步：填写凭据",
 		        }),
-		        jsx("span", { key: "h", style: WIZ_AH, children: whyNot }),
 		      ] }),
 		    ] });
-		    fold = techFold("confirm", "技术细节（确认这一步的两种拒绝）", [
-		      ["接口", "POST oecm/devices/trust/confirm（id + fingerprint；手填时另带 manual=true）"],
+		    const probeRows = [
+		      ["取指纹接口", "POST oecm/devices/trust/probe（上游 /api/devices/trust/probe）"],
+		      ["本次返回的字段", probe === null ? "（还没有取到）" : Object.keys(probe).join(" · ")],
+		      ["确认接口", "POST oecm/devices/trust/confirm（id + fingerprint；回传的就是上面展示的那一个字符串）"],
 		      ["回传对不上", "409 fingerprint_mismatch（回传的与刚探到的不一致 ⇒ 不写）"],
 		      ["与已有锚不符", "409 host_key_mismatch（不写，按中间人处置；不提供 override）"],
-		      ["手填怎么标", "manual=true ⇒ 后端在审计里记 source=manual（比 probe 弱）"],
 		      ["锚存在哪", "该设备自己的记录里（hostKey 那一组指纹）—— 删设备即删锚，不留孤儿行"],
-		      ["按钮禁用条件", "未勾选核对，或指纹为空"],
-		      ["回传的到底是什么", "就是上面那一块里展示过的那一个字符串（界面不自己拼、不自己截断）"],
-		    ]);
-		  } else if (step === 4) {
+		      ["这条路的边界", "取指纹只做 KEX；请求结构里没有用户名 / 口令字段 —— 不是「不发」，是没有可发的"],
+		      ["指纹算法", "与 ssh-keygen -lf 同一种（SHA256 的 base64 无填充形态）"],
+		    ];
+		    if (probeRaw !== "") probeRows.push(["上一次取指纹的后端原话", probeRaw]);
+		    fold = techFold("probe", "技术细节（后端原始字段）", probeRows);
+		  } else if (step === 3) {
 		    // ★★ 只显示**属于当前这一版凭据**的回执（用户改过用户名/口令 ⇒ 版次变了 ⇒ 旧回执不再显示，
 		    //    也不能放行「完成」）。`testing` 只用来让按钮在请求飞行期间不可重复点。
 		    const testShown = credTestOf(credTest, credRev);
@@ -4659,12 +4624,12 @@ window.__ModuleLoader__.load({
 		    const st = testShown === null ? "none" : testShown.state;
 		    const kind = st === "failed" ? credFailKind(testShown.code) : null;
 		    head = cardHead(
-		      "④ 凭据（先测后写）",
+		      "③ 凭据（先测后写）",
 		      "测试只验证、不落库",
 		      st === "passed" ? "ok" : st === "failed" ? "danger" : st === "testing" ? "info" : "neutral",
 		      st === "passed" ? "已测通（还没写入）" : st === "failed" ? "测试未通过" : st === "testing" ? "正在测试" : "未写入",
 		    );
-		    body = jsxs("div", { key: "s4", children: [
+		    body = jsxs("div", { key: "s3", children: [
 		      jsxs("div", { key: "cols", style: WIZ_COLS, children: [
 		        jsxs("div", { key: "l", children: [
 		          formField("username", "用户名", {
@@ -4755,7 +4720,7 @@ window.__ModuleLoader__.load({
 		              //    两个字段非空 **且** passedRev === credRev）⇒ 没测过 / 测挂了 / 改过了，一律禁用。
 		              //    后端在写入那条路由上会再验一次 ⇒ 两道都要求"这份凭据在这台设备上真能认证"。
 		              disabled: !canFinishCredential(cred, passedRev, credRev),
-		              onClick: stepFour,
+		              onClick: stepWrite,
 		              children: "完成（写入凭据）",
 		            }),
 		          ] }),
@@ -4767,6 +4732,10 @@ window.__ModuleLoader__.load({
 		            "「测试连接」是次要动作（它只验证），「完成（写入凭据）」是主要动作（它才真的写）。" }),
 		        ],
 		      }),
+		      jsx("div", { key: "back", style: { display: "flex", marginTop: T.s4 }, children: jsx(Button, {
+		        "data-oecm-spike": "wiz-back", variant: "ghost", size: "md",
+		        onClick: function () { setStep(2); }, children: "← 上一步",
+		      }) }),
 		    ] });
 		    fold = techFold("cred", "技术细节（两条路由、四个错误码与放行判据）", [
 		      ["测试连接", "POST oecm/devices/credentials/test（只验证，不落库）"],
@@ -4781,7 +4750,7 @@ window.__ModuleLoader__.load({
 		        : ["本次测试的后端原话", textOf(testShown.code) === "" ? textOf(testShown.raw) : "error=" + textOf(testShown.code) + "；" + textOf(testShown.raw)],
 		    ]);
 		  } else {
-		    // 第 ⑤ 屏（完成）：步骤条上四步全打勾，这里只留一个明确的出口。
+		    // 第 ④ 屏（完成）：步骤条上三步全打勾，这里只留一个明确的出口。
 		    head = null;
 		    body = null;
 		    fold = null;
@@ -4802,6 +4771,19 @@ window.__ModuleLoader__.load({
 		    });
 		  }
 
+		  /**
+		   * 把"这一页已经填过东西"报给宿主页：它决定「← 设备清单」要不要先确认一次。
+		   * ⚠️ 完成屏（step 4）不算脏 —— 那时没有可丢弃的内容，出口应当直接走。
+		   * ⚠️ 端口默认是 "830"：只改过它才算填过（否则一打开这一页就被当成脏的）。
+		   */
+		  const dirty = step < 4 && (
+		    form.id !== "" || form.host !== "" || form.port !== "830" ||
+		    probe !== null || checked === true || cred.username !== "" || cred.password !== ""
+		  );
+		  React.useEffect(function () {
+		    if (typeof props.onDirty === "function") props.onDirty(dirty);
+		  }, [dirty]);
+
 		  // 页头那句：目标设备是谁（还没填就直说"还没填"，不摆一个空壳）
 		  const addr = form.host === "" ? "" : form.host + (form.port === "" ? "" : ":" + form.port);
 		  const target = form.id === "" && addr === ""
@@ -4811,7 +4793,7 @@ window.__ModuleLoader__.load({
 		  return jsxs("section", {
 		    "data-oecm-spike": "wizard",
 		    "data-wizard-step": String(step),
-		    // ⚠️ 本组件**自己不滚**：它挂在设备列表屏的滚动体里（另起滚动容器 =
+		    // ⚠️ 本组件**自己不滚**：它挂在添加设备页的唯一滚动体里（另起滚动容器 =
 		    //    "滚动条套滚动条"，而 t39 定下的 idiom 是"根撑满 + 一个内部滚动体"）。
 		    style: { marginBottom: T.s5, minWidth: 0 },
 		    children: [
@@ -4819,7 +4801,7 @@ window.__ModuleLoader__.load({
 		        jsxs("div", { key: "l", style: { minWidth: 0 }, children: [
 		          jsx("h2", { key: "t", "data-oecm-spike": "wizard-title", style: { margin: 0, fontSize: "16px", fontWeight: 620, letterSpacing: "-.01em" }, children: "添加设备" }),
 		          jsx("div", { key: "s", style: { marginTop: "4px", fontSize: "12.5px", color: T.ink3 }, children:
-		            "四步向导 · 目标设备 " + target + " · 指纹确认排在凭据之前" }),
+		            "三步向导 · 目标设备 " + target + " · 指纹确认排在凭据之前" }),
 		        ] }),
 		        jsx(Button, {
 		          key: "a", "data-oecm-spike": "wizard-abandon", variant: "ghost", size: "md",
@@ -4839,7 +4821,7 @@ window.__ModuleLoader__.load({
 		            fold,
 		          ],
 		        }),
-		      // 「失败不回滚」是**跨四步**的那条操作信息（会不会动、能不能救）⇒ 常驻，不进 tooltip
+		      // 「失败不回滚」是**跨三步**的那条操作信息（会不会动、能不能救）⇒ 常驻，不进 tooltip
 		      jsx("div", { key: "t", style: { marginTop: T.s3, fontSize: "11.5px", color: T.ink3, lineHeight: 1.6 }, children:
 		        "任何一步失败都不会回滚前面的步骤：半途的设备可以继续设置，也可以删掉。" }),
 		      note
@@ -5686,7 +5668,7 @@ window.__ModuleLoader__.load({
 		        }),
 		        jsx("div", { key: "t", style: { fontSize: "14.5px", fontWeight: 600 }, children: "还没有纳管任何设备" }),
 		        jsx("p", { key: "p", style: { margin: 0, fontSize: "12.5px", color: T.ink3, maxWidth: "430px", lineHeight: 1.7 }, children:
-		          "添加一台设备需要四步：填连接信息 → 取指纹（只握手、不发凭据）→ 与设备控制台核对后确认 → 用真实凭据测试连接，测试通过才写入。任何一步失败都不会回滚前面的步骤。" }),
+		          "添加一台设备需要三步：填连接信息 → 取指纹并核对确认（进入这一页会自动取一次指纹）→ 用真实凭据测试连接，测试通过才写入。任何一步失败都不会回滚前面的步骤。" }),
 		        canManage
 		          ? jsx(Button, { key: "b", "data-oecm-spike": "add-first-device", variant: "primary", size: "md", onClick: props.onAdd, children: "添加第一台设备" })
 		          : null,
@@ -5827,18 +5809,53 @@ window.__ModuleLoader__.load({
 		 * 【为什么它必须是独立页面】
 		 *   用户原话：「添加设备居然是在原页面顶部进行的，他应该有个独立页面。」
 		 *   上一版把向导展开在**设备清单的顶部**：清单页于是同时是"看设备的地方"与
-		 *   "填四步表单的地方"，滚到一半既不知道自己在哪一步，也看不到清单。
+		 *   "填表单的地方"，滚到一半既不知道自己在哪一步，也看不到清单。
 		 *   ⇒ 本版给它自己的一屏，页头只有一件事：**带名字地**回到设备清单。
 		 *
-		 * ⚠️ 向导的内部一个字没改：四步指示、信任锚那一步（`trusted=false` 是**信息**、
-		 *    不是错误）、人工确认勾选、以及「先测后写」的凭据闸门（四类失败原样）全在
-		 *    `AddDeviceWizard` 里；本组件只是把它的落点从"清单顶部"换成了"一整页"。
-		 * ⚠️ 它自己的滚动体同样是**一个**（`.oecm-page-body`）：向导不自带滚动。
+		 * ★★ **离开这一页会丢东西时要先问一次**：向导把"有没有已经填过的东西"报上来
+		 *   （`onDirty`）；页头的「← 设备清单」与向导自己的「放弃这次添加」都走 `requestLeave` ——
+		 *   脏的时候先展开一条内联确认（不弹原生对话框），点「继续填写」就留在原地。
+		 *   ⚠️ 只用**一次**确认：用户点了「放弃并返回设备清单」就直接走，不再问第二遍。
+		 * ⚠️ 「先测后写」的凭据闸门（四类失败原样）、指纹与勾选全在 `AddDeviceWizard` 里；
+		 *    本组件只负责这一页的骨架与那个离开确认。
+		 * ⚠️ 它自己的滚动体是**一个**（`.oecm-page-body`）：向导不自带滚动（t39 的 idiom）。
 		 */
 		function AddDevicePage(props) {
+		  const React = require("react");
 		  const jsxs = require("react/jsx-runtime").jsxs;
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const Button = require(PRIMITIVES).Button;
+		  /** 向导报上来的脏状态（填过 / 取过指纹 / 勾过）。 */
+		  const [dirty, setDirty] = React.useState(false);
+		  /** 已经展开离开确认了吗（再点一次才真的走）。 */
+		  const [leaveAsk, setLeaveAsk] = React.useState(false);
+		  const requestLeave = React.useCallback(function () {
+		    if (dirty === true) { setLeaveAsk(true); return; }
+		    props.onBack();
+		  }, [dirty, props.onBack]);
+		  const confirmBar = leaveAsk === true
+		    ? jsx("div", {
+		      "data-oecm-spike": "wiz-leave-confirm",
+		      style: {
+		        display: "flex", alignItems: "center", flexWrap: "wrap", gap: T.s3,
+		        marginBottom: T.s4, padding: T.s3 + " " + T.s4,
+		        background: T.warnBg, border: "1px solid " + T.warnLine, borderRadius: T.rCard,
+		        fontSize: "12.5px", color: T.ink2, lineHeight: 1.6,
+		      },
+		      children: [
+		        jsx("span", { key: "t", style: { flex: "1 1 260px", minWidth: 0 }, children:
+		          "离开这一页会丢掉已经填写的内容和已经取到的指纹。" }),
+		        jsx(Button, {
+		          key: "c", "data-oecm-spike": "wiz-leave-cancel", variant: "outline", size: "md",
+		          onClick: function () { setLeaveAsk(false); }, children: "继续填写",
+		        }),
+		        jsx(Button, {
+		          key: "y", "data-oecm-spike": "wiz-leave-go", variant: "primary", size: "md",
+		          onClick: props.onBack, children: "放弃并返回设备清单",
+		        }),
+		      ],
+		    })
+		    : null;
 		  return jsxs("div", {
 		    "data-oecm-spike": "panel-root",
 		    className: "oecm-page oecm-panel",
@@ -5855,12 +5872,12 @@ window.__ModuleLoader__.load({
 		            "data-oecm-spike": "nav-back-list",
 		            variant: "outline",
 		            size: "md",
-		            onClick: props.onBack,
+		            onClick: requestLeave,
 		            children: "← 设备清单",
 		          }),
 		          jsxs("div", { key: "m", className: "oecm-head-main", children: [
 		            jsx("h1", { key: "t", "data-oecm-spike": "title", className: "oecm-page-title", children: "添加设备" }),
-		            jsx("span", { key: "s", className: "oecm-page-sub", children: "四步向导" }),
+		            jsx("span", { key: "s", className: "oecm-page-sub", children: "三步向导" }),
 		          ] }),
 		        ],
 		      }),
@@ -5868,10 +5885,13 @@ window.__ModuleLoader__.load({
 		        key: "body",
 		        className: "oecm-page-body",
 		        "data-oecm-spike": "scroll",
-		        children: jsx("div", {
+		        children: jsxs("div", {
 		          "data-oecm-spike": "page-add",
 		          style: { minWidth: 0 },
-		          children: jsx(AddDeviceWizard, { onDone: props.onBack }),
+		          children: [
+		            confirmBar,
+		            jsx(AddDeviceWizard, { key: "wiz", onDone: requestLeave, onDirty: setDirty }),
+		          ],
 		        }),
 		      }),
 		    ],

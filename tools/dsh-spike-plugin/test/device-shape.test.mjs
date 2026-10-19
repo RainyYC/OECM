@@ -141,7 +141,7 @@ test("★★ 「完成（写入凭据）」必须挂在测试回执上：没测�
   const t = spikeSlice("wizard-test", 'children: testing ? "正在测试…" : "测试连接"');
   assert.match(t, /onClick: stepTest/u, "「测试连接」没接上测试动作：" + t);
   assert.match(t, /disabled: !canTestCredential\(cred, testing\)/u, "「测试连接」的 disabled 没走闸门（空字段/请求飞行期间应当禁用）：" + t);
-  assert.match(source, /const testing = testShown !== null && testShown\.state === "testing"/u, "step 4 里没有算出 testing（disabled 引用到未定义的名字）");
+  assert.match(source, /const testing = testShown !== null && testShown\.state === "testing"/u, "第 ③ 步里没有算出 testing（disabled 引用到未定义的名字）");
 });
 
 test("★★ 闸门的行为（跑真源码，不是看写法）：只有当前这一版通过才放行「完成」", () => {
@@ -248,4 +248,102 @@ test("★ 测试回执的展示与口令纪律：成功行说清「认证通过 
   assert.ok(source.includes('setCred({ username: "", password: "" })'), "提交后没有清空组件状态里的口令");
   assert.equal(/(?:localStorage|sessionStorage)\s*\.|document\.cookie\s*=/u.test(source), false, "面板里出现了浏览器存储 API（口令纪律：只 useState）");
   assert.equal(/textOf\(cred\.password\)|children:[^\n]*cred\.password/u.test(source), false, "口令被渲染进了 children（它只该出现在 value 绑定与请求体里）");
+});
+
+// ===========================================================================
+// ★★ 「手填指纹」退路已按产品要求删除（取指纹与人工确认合并成一页、进入即自动取一次）
+//
+// 这一条是**反向**断言：删除的东西不许被悄悄加回来。
+// 原来的流程里，"手填指纹"是一条**更弱**的入口（没有亲眼见过对端）——
+// 现在产品要求第 ② 步只有"自动取 + 与设备控制台核对"，那扇门就得真的关上：
+//   · 没有 `wizard-manual-mode` 勾选、没有 `wizard-manual-fingerprint` 输入框；
+//   · 确认请求体里没有 `manual` 标志（只剩 id + fingerprint）。
+// ⚠️ 删断言不是"松"：以前没有任何网钉这条退路的**存在**（它只是被行为测试顺带用到）；
+//    现在钉的是"它不存在"，而且钉在源码与请求体两处 —— 比原来更强。
+// ===========================================================================
+test("★★ 手填指纹退路已删除：没有 manual 相关钩子，确认请求体只剩 id + fingerprint", () => {
+  for (const gone of [
+    '"wizard-manual-mode"',
+    '"wizard-manual-fingerprint"',
+    '"wizard-manual-weaker"',
+    '"manual-fingerprint"',
+    "manualMode",
+    "manual: ",
+  ]) {
+    assert.equal(source.includes(gone), false, "手填指纹退路已经删除，源码里不该再有：" + gone);
+  }
+  // ★ 确认请求体：只有 {id, fingerprint}（旧代码还带 manual: "true" / "false"）
+  assert.equal(
+    /callJson\(ROUTES\.DEVICE_CONFIRM, \{ method: "POST", body: \{ id: form\.id, fingerprint: fp \} \}\)/.test(source),
+    true,
+    "确认请求体应当是 {id, fingerprint}（手填的 manual 标志已删除）",
+  );
+  // 旧的分步编号文案也一并清掉（指纹确认现在与取指纹同在第二步）
+  assert.equal(source.includes("第 ② ③ 步"), false, "文案里还写着旧的「第 ② ③ 步」（指纹确认已并入第 ② 步）");
+});
+
+
+// ===========================================================================
+// ★ 离开添加页：脏的时候先问一次（产品要求：填过东西再走要警告一次）
+//
+// 这里是**静态**绊线（行为在真浏览器里验过）：页头的「← 设备清单」与向导自己的
+// 「放弃这次添加」必须走同一个 `requestLeave`；它只有在 `dirty` 时才展开内联确认条。
+// 防的形态很具体：有人把页头按钮改回 `props.onBack`，于是填了一半点返回**直接丢**。
+// ===========================================================================
+test("★ 离开添加页会先确认一次：页头返回与「放弃这次添加」都走 requestLeave，脏时才展开确认条", () => {
+  // requestLeave 是 `const requestLeave = React.useCallback(function () { … }, [dirty, props.onBack])`
+  const start = source.indexOf("const requestLeave = React.useCallback(function () {");
+  assert.ok(start >= 0, "面板里找不到 requestLeave（离开确认的唯一入口没了）");
+  const end = source.indexOf("}, [dirty, props.onBack]);", start);
+  assert.ok(end > start, "requestLeave 的结尾标记找不到（改写法时这段网要一起看）");
+  const body = source.slice(start, end);
+  assert.match(body, /if \(dirty === true\) \{ setLeaveAsk\(true\); return; \}/u, "requestLeave 在脏的时候没有先展开确认：" + body);
+  assert.match(body, /props\.onBack\(\)/u, "requestLeave 在不脏的时候没有真的返回：" + body);
+  // 页头那个「← 设备清单」不能再直连 props.onBack（那会绕过确认）
+  const headerSlice = spikeSlice("nav-back-list", "children: \"← 设备清单\"");
+  assert.match(headerSlice, /onClick: requestLeave/u, "页头的「← 设备清单」没有走 requestLeave（填了一半点返回会直接丢）：" + headerSlice);
+  // 向导的「放弃这次添加」与脏状态上报也必须接上
+  assert.match(
+    source,
+    /jsx\(AddDeviceWizard, \{ key: "wiz", onDone: requestLeave, onDirty: setDirty \}\)/u,
+    "向导没有把「放弃」接到 requestLeave / 没有把脏状态报给这一页",
+  );
+  for (const hook of ['"wiz-leave-confirm"', '"wiz-leave-cancel"', '"wiz-leave-go"']) {
+    assert.ok(source.includes(hook), "离开确认条少了 " + hook + "（用户只能二选一：继续填写 / 放弃）");
+  }
+});
+
+// ===========================================================================
+// ★★ 第 ② 步的"唯一焦点"：完整指纹必须可选中、换行、不截断
+//
+// 产品原话：「取指纹只需要显示完整指纹即可，这一页其他所有内容都不需要」。
+// 这一条钉住的是那个**显示方式**（行为测试钉住"只有它"，这里钉住"它读得对"）：
+//   · 等宽（SHA256:… 的冒号与斜杠要对齐）；
+//   · 可选中（人要把整串复制去和设备控制台比）；
+//   · 换行而不是截断（截断会让"看到的"和"回传的"不是同一个字符串 —— 防盲签的前提）。
+// 同时反向钉住：旧的短形态 / known_hosts / 复制按钮 / 算法行 / 业务提示**都不许回来**。
+// ===========================================================================
+test("★★ 第②步只显示完整指纹：可选中、换行、不截断；旧的短形态/known_hosts/复制按钮都不在", () => {
+  const m = source.match(/const WIZ_FP_FOCUS = \{([\s\S]*?)\n\};/);
+  assert.ok(m !== null, "找不到 WIZ_FP_FOCUS（第②步的完整指纹样式被改名/删了？）");
+  const body = m[1];
+  assert.match(body, /fontFamily: T\.mono/u, "完整指纹不是等宽字体（SHA256 串会对不齐）：" + body);
+  assert.match(body, /userSelect: "text"/u, "完整指纹不可选中（人无法复制去核对）：" + body);
+  assert.match(body, /wordBreak: "break-all"/u, "完整指纹不折行（长串会被裁掉）：" + body);
+  assert.match(body, /overflowWrap: "anywhere"/u, "完整指纹不折行（overflow-wrap 缺失）：" + body);
+  assert.doesNotMatch(body, /textOverflow|ellipsis|nowrap/u, "完整指纹被写成截断/不换行：" + body);
+  assert.match(body, /fontSize: "18px"/u, "完整指纹没有占到这一页的焦点字号：" + body);
+  for (const gone of [
+    '"wizard-short-fingerprint"',
+    '"wizard-known-hosts-line"',
+    '"wizard-copy-known-hosts"',
+    '"wizard-copy-note"',
+    '"wizard-probe-facts"',
+    '"wizard-trusted"',
+    '"wizard-probe-verdict"',
+    '"wizard-no-override"',
+    '"wizard-confirm-fingerprint"',
+  ]) {
+    assert.equal(source.includes(gone), false, "第②步已经精简为只显示完整指纹，源码里不该再有：" + gone);
+  }
 });
