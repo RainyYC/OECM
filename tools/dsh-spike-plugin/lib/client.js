@@ -2691,13 +2691,14 @@ window.__ModuleLoader__.load({
 		          textOf(facts.row.fingerprint) === "" ? null : jsx("div", { key: "v4", style: { fontFamily: T.mono, wordBreak: "break-all", fontSize: "11.5px" }, children: textOf(facts.row.fingerprint) + (textOf(facts.row.confirmedAt) === "" ? "" : "（确认于 " + textOf(facts.row.confirmedAt) + "）") }),
 		          // ⚠️ 拿不到就如实说"未知"（§9.1 的纪律：不替后端推断型号）
 		          // ⚠️ 前一句是**条件性**的（只在没确认信任锚时成立）—— 常驻显示等于
-		          //    对着一台已确认的设备讲一件不适用的事，纯噪声。后一句（口令不回显）
-		          //    任何状态下都成立，保留。
+		          //    对着一台已确认的设备讲一件不适用的事，纯噪声。
+		          // ⚠️ 下面这句「界面上永远看不到口令，后端也不回显。」已删（用户："这不是在说废话吗"）——
+		          //    界面上根本没有口令输入框，等于把用户看得见的事实又复述一遍。
+		          //    「未确认信任锚」那半句是**条件性**的、真的会发生，保留。
 		          jsx("div", { key: "note", style: { gridColumn: "1 / -1", color: T.ink3, fontSize: "11.5px", marginTop: "2px" }, children:
-		            (textOf(facts.row.trust) === "CONFIRMED"
+		            textOf(facts.row.trust) === "CONFIRMED"
 		              ? ""
-		              : "未确认信任锚：触发巡检会被后端拒绝（409，后端会说明原因）。") +
-		            "界面上永远看不到口令，后端也不回显。" }),
+		              : "未确认信任锚：触发巡检会被后端拒绝（409，后端会说明原因）。" }),
 		        ] })
 		        : null,
 		      facts.phase === "error"
