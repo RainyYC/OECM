@@ -4276,7 +4276,7 @@ window.__ModuleLoader__.load({
 		    setNote({ tone: "muted", text: "正在写入凭据（后端在写入这条路由上会再验一次）…" });
 		    callJson(ROUTES.DEVICE_CREDENTIALS, { method: "POST", body: { id: form.id, username: cred.username, password: cred.password } }).then(function (r) {
 		      busy.current = false;
-		      const n = wizNote(r, "完成：凭据已写入（后端只回长度，不回显口令）。");
+		      const n = wizNote(r, "完成：凭据已写入。");
 		      // ★ 提交后**立即清空**组件状态里的口令（不进任何存储）
 		      setCred({ username: "", password: "" });
 		      // ★ 写入这一路自己也带着验证：失败 ⇒ 那一版"测试通过"的回执一并作废（口令已清空，必须重填重测）
@@ -4642,7 +4642,7 @@ window.__ModuleLoader__.load({
 		          }),
 		          formField("password", "口令", {
 		            required: true,
-		            hint: "提交后立即从组件状态里清空；口令不进任何浏览器存储，界面上也不回显。",
+		            hint: "提交后立即从组件状态里清空。",
 		            control: input("password", {
 		              type: "password", value: cred.password, autoComplete: "new-password",
 		              plain: true,
@@ -4742,7 +4742,7 @@ window.__ModuleLoader__.load({
 		      ["完成写入", "POST oecm/devices/credentials（验证 + 写入，原子；写入这条路上会再验一次）"],
 		      ["四类失败的 code", "credential_no_trust_anchor · credential_host_key_failed · credential_auth_failed · credential_unreachable（HTTP 422）"],
 		      ["放行判据", "passedRev === credRev：改过用户名或口令 ⇒ 版次 +1 ⇒ 旧回执自动作废"],
-		      ["通过时后端只回", "username_len · password_len（不回显口令）"],
+		      ["通过时后端只回", "username_len · password_len"],
 		      ["超时预算", "每步 5s × 4 步（连接 / 密钥交换 / 认证 / 打开子系统）= 最坏 20s，与面板代理那侧的超时一致"],
 		      ["本令牌能力", "device.credential.write"],
 		      st === "none"
@@ -4761,7 +4761,7 @@ window.__ModuleLoader__.load({
 		      children: [
 		        jsx(WizNote, {
 		          slot: "wizard-done", tone: "ok",
-		          children: "向导已完成：设备已在表里、信任锚已确认、凭据已写入（后端只回长度，不回显口令）。",
+		          children: "向导已完成：设备已在表里、信任锚已确认、凭据已写入。",
 		        }),
 		        jsx("div", { key: "b", children: jsx(Button, {
 		          "data-oecm-spike": "wizard-back-to-list", variant: "primary", size: "md",
