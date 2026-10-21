@@ -469,6 +469,22 @@ class InspectionTriggerTest {
             // ★ 这就是喂给 InspectionRunner.inspect 的那一个默认工厂的实现体 —— **不是第二条路**。
             ("app/src/main/kotlin/com/oecm/app/CheckRun.kt") to
                 "默认 transportFactory 的实现体（InspectionRunner.inspect 用它建唯一那条传输）",
+            // ★ 新增条目（t5 补登记，t2 的 `GET /api/devices/cross-links` 漏登记导致本断言在 HEAD 上红）。
+            //   ⚠️ 它是**生产**取数路径（真的会连设备），不是 demo 豁免 —— 故理由必须能被复核：
+            //     · 建传输之前必须先过 `InspectionPreflight.check(id, …)`，它就是触发/审批路由用的那份
+            //       准入判定（内部即 `DeviceRegistry.decide`：档案存在 → 信任锚已配置 → 凭据可取）；
+            //     · 工厂拿到的三个入参是 `PreflightResult.Ok` 里那份 `ConnectDecision.Allowed`
+            //       （profile + credential + hostKey）—— 被拒时函数在到达工厂前就 return 了，
+            //       所以没有"绕过判定拿到凭据"的形态；
+            //     · 生产装配（AppRuntime 调 register）**不传** transportFactory ⇒ 用默认实现，
+            //       而默认实现就是 CheckRun.kt 里的 `CheckRunCommand.buildTransport`（上面那一条）；
+            //       可注入点只为测试存在（假设备/假传输），不是第二条生产路。
+            //   ⇒ 复核时看两处即可：本文件第 ③ 步的 `when (…PreflightResult…)`，以及
+            //      AppRuntime 里 register(...) 的实参表（没有 transportFactory）。
+            ("app/src/main/kotlin/com/oecm/app/DeviceCrossLinksRoutes.kt") to
+                "交叉连接只读路由：建传输前先过 InspectionPreflight.check（档案→信任锚→凭据，" +
+                    "即 DeviceRegistry.decide），工厂入参只来自 PreflightResult.Ok 带出的 ConnectDecision.Allowed；" +
+                    "生产装配不传 transportFactory（默认走 CheckRunCommand.buildTransport），注入点仅测试用",
             // ★ 豁免：演示/模拟路径 —— 报错文本里写着"若这是开发/演示环境，请显式使用 InsecureAcceptAnyHostKey"。
             ("app/src/main/kotlin/com/oecm/app/Adapters.kt") to
                 "豁免：模拟/演示适配器（无真机路径），不参与巡检取数；删了会弄坏无设备验收",
