@@ -6,21 +6,29 @@
  * 【本文件的端点（能力 → 路径）】
  *
  *   GET    /api/devices                     （device.read）   列设备（设备表 + 动态信息）
- *   POST   /api/devices                     （device.manage） 加设备（**独占创建**在 FileDeviceTable 里）
+ *   POST   /api/devices                     （device.manage） 加设备（**独占创建**在 FileDeviceTable 里；
+ *                                                             可带 `hostKey` ⇒ 同时立信任锚 ⇒ CONFIRMED）
  *   DELETE /api/devices?id=<id>             （device.manage） 删设备（**连带删凭据**）
  *   POST   /api/devices/credentials         （device.credential.write） 写/覆盖凭据
  *   POST   /api/devices/credentials/test    （device.credential.write） 只验证凭据，不落库
+ *   POST   /api/devices/credentials/test-host （device.credential.write）只验证凭据，**不读不写设备表**
  *   POST   /api/devices/trust/probe         （device.manage） 探指纹（**按 id**：设备必须已在表里）
  *   POST   /api/devices/trust/probe-host    （device.manage） 探指纹（**无设备**：host:port 直连，不碰设备表）
  *   POST   /api/devices/trust/confirm       （device.manage） 确认信任锚（必须回传界面看到的那个指纹）
  *   DELETE /api/devices/trust?id=<id>       （device.manage） 撤销信任（回到 PENDING_TRUST）
+ *
+ *  ★ `POST /api/devices` 带 `hostKey`（= `trust/probe-host` 返回的 `fingerprint`）时，
+ *    设备**落库即 CONFIRMED**：面板向导"最后一步才建设备"要求"建设备 + 立锚"是**一次**写入
+ *    （拆成两步时，中途失败会留下一台持久化的 PENDING_TRUST 幽灵设备）。
+ *    不带 `hostKey` ⇒ 行为与以前**完全一致**（PENDING_TRUST，之后走 confirm）。
  *
  *  ★ 设备变更申请（`device-requests`，切片④）在 DeviceChangeRequestRoutes.kt。
  *
  * ============================================================================
  * 【口令的三条处置（其余两条在别的层）】
  *
- *  ① 只认**一个**入口：本文件的 `POST /api/devices/credentials`（设备变更申请那条在切片④）；
+ *  ① 读口令的入口有三条（写 / 按 id 测试 / 无设备测试），但**落库的只有一个**：
+ *     本文件的 `POST /api/devices/credentials`（设备变更申请那条在切片④）；
  *     ⇒ 另一条可能的"误投"路径是 `POST /api/devices`（有人把 password 混在加设备里）——
  *     本文件在那里**主动拒**（口令形状的键 ⇒ 400），而不是靠"设备表不认那个键"兜底。
  *  ② **不许进查询串**：口令只从 POST body 读（查询串会进日志/历史/Referer）。
@@ -28,8 +36,9 @@
  *     ★ 连 `username` 都不回显（它也是自由文本，而 UI 手上本来就有用户刚输入的值）。
  *
  * ============================================================================
- * 【审计（切片⑥ 的一部分）】四个事件各留痕、**失败也留痕**、**自由文本只记长度**：
- * `device.add` / `device.delete` / `device.credential.write`（`username_len`、`password_len`）。
+ * 【审计（切片⑥ 的一部分）】事件各留痕、**失败也留痕**、**自由文本只记长度**：
+ * `device.add` / `device.delete` / `device.credential.write` / `device.credential.test` /
+ * `device.credential.test_host`（只记 `username_len`、`password_len`；无设备路由的目标记 `host:port`）。
  * ★ **口令的散列也不记**（短口令可爆破，且散列本身会变成"口令的指纹"）；指纹**可以**记。
  * ============================================================================
  */
@@ -40,6 +49,7 @@ import com.oecm.host.audit.AuditRecord
 import com.oecm.host.audit.Subject
 import com.oecm.host.device.CredentialRef
 import com.oecm.host.device.DeviceCreateResult
+import com.oecm.host.device.DeviceRecord
 import com.oecm.host.device.DeviceTable
 import com.oecm.host.device.FileDeviceTable
 import com.oecm.host.security.CredentialFieldLint
@@ -51,6 +61,7 @@ import com.oecm.host.web.AuthenticatedCaller
 import com.oecm.host.web.WebRequest
 import com.oecm.host.web.WebResponse
 import com.oecm.host.web.WebServer
+import com.oecm.southbound.transport.netconf.HostKeyFingerprint
 import java.time.Clock
 import java.time.Instant
 
@@ -65,6 +76,15 @@ object DeviceAdminRoutes {
 
     /** `POST` 只验证凭据，不持久化。 */
     const val PATH_CREDENTIAL_TEST: String = "/api/devices/credentials/test"
+
+    /**
+     * `POST` **无设备**的凭据验证：报文是 `host`/`port`/`username`/`password`（可选 `hostKey`）。
+     *
+     * ★ 存在的理由与 [PATH_TRUST_PROBE_HOST] 同族：面板向导是"**最后一步才建设备**"，
+     *   而 [PATH_CREDENTIAL_TEST] 要求设备已在表里 ⇒ 不先建设备就永远测不了。
+     *   本路由**不读、不写设备表**，只复用同一套验证实现（见 [testCredentialHost]）。
+     */
+    const val PATH_CREDENTIAL_TEST_HOST: String = "/api/devices/credentials/test-host"
 
     /** `POST` 探指纹（**只握手，不认证、不改纳管状态**）。 */
     const val PATH_TRUST_PROBE: String = "/api/devices/trust/probe"
@@ -93,6 +113,7 @@ object DeviceAdminRoutes {
         "DELETE" to PATH_DEVICES,
         "POST" to PATH_CREDENTIALS,
         "POST" to PATH_CREDENTIAL_TEST,
+        "POST" to PATH_CREDENTIAL_TEST_HOST,
         "POST" to PATH_TRUST_PROBE,
         "POST" to PATH_TRUST_PROBE_HOST,
         "POST" to PATH_TRUST_CONFIRM,
@@ -117,6 +138,7 @@ object DeviceAdminRoutes {
         server.register("DELETE", PATH_DEVICES) { r -> delete(r, config, store, credentials, runtimeProvider, clock) }
         server.register("POST", PATH_CREDENTIALS) { r -> putCredential(r, config, store, credentials, runtimeProvider, clock, credentialValidator) }
         server.register("POST", PATH_CREDENTIAL_TEST) { r -> testCredential(r, store, runtimeProvider, clock, credentialValidator) }
+        server.register("POST", PATH_CREDENTIAL_TEST_HOST) { r -> testCredentialHost(r, runtimeProvider, clock, credentialValidator) }
         server.register("POST", PATH_TRUST_PROBE) { r -> probe(r, config, store, trust, runtimeProvider, clock) }
         server.register("POST", PATH_TRUST_PROBE_HOST) { r -> probeHost(r, trust, runtimeProvider, clock) }
         server.register("POST", PATH_TRUST_CONFIRM) { r -> confirm(r, config, store, trust, runtimeProvider, clock) }
@@ -179,6 +201,23 @@ object DeviceAdminRoutes {
     // POST /api/devices
     // ========================================================================
 
+    /**
+     * `POST /api/devices` —— 加设备；可带 `hostKey` ⇒ **同一次写入**同时立信任锚。
+     *
+     * ★ 为什么允许把"建设备 + 立信任锚"合成一次（面板向导的硬约束）：
+     *   向导是"最后一步才建设备"。若拆成 add(PENDING_TRUST) → trust/confirm，任一步失败
+     *   （用户关页面、网络断）都会在**已持久化**的设备表里留下一台幽灵设备，而"补一步再确认"
+     *   对调用方是不可见的。⇒ 一次写入：要么"设备 + 锚"都在，要么都不在。
+     *
+     * ⚠️ 它**绕过**了 `device.trust.confirm` 那条审计：本次没有"最近一次 probe"可回传比对
+     *   （probe-host 没有设备 id 可记）。替代证据在本次 `device.add` 的 detail 里（`trust`）；
+     *   若调用方先走过 `trust/probe-host`，那条审计里已有同一个指纹。
+     *   能力要求仍是 `device.manage`（与 confirm **同一个**，且 agent 的上限不含它）⇒ 没有多开权限。
+     *
+     * ⚠️ `hostKey` 的值必须**已经过人工核对**（面板在向导第②步做过）；后端只能校验**形状**，
+     *   不能替调用方重新建立"这个指纹属于这台设备"的信任 —— 那正是 probe→confirm 的职责。
+     *   ⚠️ 形状不合法 ⇒ **400 且不落库**（绝不静默降级成 PENDING_TRUST：那会让用户以为锚已立）。
+     */
     private fun add(
         request: WebRequest,
         config: AppConfig,
@@ -205,6 +244,21 @@ object DeviceAdminRoutes {
         if (id.any { it.isISOControl() } || host.any { it.isISOControl() }) return badField("字段含控制字符")
         if (port !in 1..65535) return badField("port 必须在 1..65535")
 
+        // `hostKey` 是面板的字段名（= probe-host 返回的 fingerprint）；`fingerprint` 是旧名。
+        // ⚠️ 两个都给时 `hostKey` 优先（与 inspection-report 的 `id`/`device` 同一约定）。
+        val rawHostKey = fields["hostKey"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fields["fingerprint"]?.trim()?.takeIf { it.isNotEmpty() }
+        val hostKey = rawHostKey?.let { raw ->
+            if (!HostKeyFingerprint.isValid(raw)) {
+                audit(runtimeProvider(), clock, request.caller, "device.add", "failed:bad_request", "device" to id)
+                return badField(
+                    "hostKey 不是合法的 SHA-256 指纹（形如 SHA256:<base64>，与 ssh-keygen -lf 同形）",
+                )
+            }
+            // 统一落成 probe 输出那种规范形态（有无前缀/padding 都接受，库里只有一种写法）。
+            "SHA256:" + HostKeyFingerprint.normalize(raw)
+        }
+
         val res = try {
             store.create(
                 id = id,
@@ -212,7 +266,7 @@ object DeviceAdminRoutes {
                 port = port,
                 // ⚠️ 手填指纹是允许的（P11），但它**比 probe 弱**（我们没亲眼见过对端）——
                 //    这一点在文档/界面上标注；这里只把它如实落盘。
-                fingerprint = fields["fingerprint"]?.trim()?.takeIf { it.isNotEmpty() },
+                fingerprint = hostKey,
                 createdBy = request.caller.userId,
             )
         } catch (e: IllegalArgumentException) {
@@ -232,7 +286,13 @@ object DeviceAdminRoutes {
                 )
             }
             is DeviceCreateResult.Created -> {
-                audit(runtimeProvider(), clock, request.caller, "device.add", "ok", "device" to id)
+                // ★ 组合动作的**信任结果**必须留痕：否则审计里只看到"加了设备"，
+                //   看不出它是不是同时立了锚 —— 而那是安全语义的差别（见本函数 KDoc）。
+                audit(
+                    runtimeProvider(), clock, request.caller, "device.add", "ok",
+                    "device" to id,
+                    "trust" to if (res.device.trustConfirmed) "CONFIRMED" else "PENDING_TRUST",
+                )
                 WebResponse(
                     200,
                     body = InspectionTriggerRoutes.jsonObject(
@@ -406,7 +466,121 @@ object DeviceAdminRoutes {
     }
 
     /**
-     * 验证失败的**唯一出口**（两个路由共用）。
+     * `POST /api/devices/credentials/test-host` —— **无设备**的凭据验证（只验证，不落库，不碰设备表）。
+     *
+     * ★ 存在的理由：面板向导是"**最后一步才建设备**"，而 [testCredential] 内部是
+     *   `store.get(id) ?: noDevice()` ⇒ 设备还不存在时永远测不了，"没测通不许完成"的闸门就打不开。
+     *   本路由把身份从"设备 id"换成报文里的 `host`/`port`（与 [probeHost] 同族），
+     *   **既不读也不写设备表** —— 它连 [DeviceTable] 参数都没有。
+     *
+     * ★ **不复制握手/认证逻辑**：仍调用装配处注入的同一个 [CredentialValidator]
+     *   （`RealCredentialValidator` 内部就是 [com.oecm.southbound.transport.netconf.NetconfCredentialProbe]）。
+     *   只是把报文里的事实拼成一条**临时** [DeviceRecord] 交给它 —— 那条记录**永远不进设备表**。
+     *   ⇒ "测试说能通、写入却失败"这类漂移不会出现（两条路由共用同一套判定）。
+     *
+     * ★ `hostKey`（可选）= `trust/probe-host` 返回的 `fingerprint`：
+     *   · 给了 ⇒ 带锚验证（对端身份不符 ⇒ 422 `credential_host_key_failed`，按中间人处置）；
+     *   · 没给 ⇒ [ValidationResult.Kind.NO_ANCHOR]（422）—— **一个字节都不发**。
+     *     这与既有写入/测试路径的立场相同：没核对过对端身份就把口令递出去，正是中间人要的。
+     *
+     * ★ 状态码与 [testCredential] 只有一条刻意的差异：**不可达/握手失败 ⇒ 502**
+     *   （与 probe 两条路由同口径："设备侧的问题"不是调用方的报文错，也不是我们的 bug）；
+     *   其余三类仍是 422 + 既有 code。响应体只给 code + 一句人话，异常细节只进审计。
+     *
+     * ★ 审计一条 `device.credential.test_host`：目标记 `host:port`；口令与**用户名原文**都不记
+     *   （用户名也是自由文本 —— 既有可能夹口令，也可能含账号），只记两者长度。
+     */
+    private fun testCredentialHost(
+        request: WebRequest,
+        runtimeProvider: () -> AppRuntime,
+        clock: Clock,
+        validator: CredentialValidator,
+    ): WebResponse {
+        capability(request.caller, ApiCapability.DEVICE_CREDENTIAL_WRITE)?.let { return it }
+        val fields = parseBody(request) ?: return badBody()
+        val host = fields["host"]?.trim().orEmpty()
+        val rawPort = fields["port"]?.trim().orEmpty()
+        val port = rawPort.toIntOrNull()
+        val username = fields["username"]?.trim().orEmpty()
+        val password = fields["password"] ?: ""
+        val target = "$host:$rawPort"
+
+        val problem = when {
+            host.isEmpty() -> "缺少 host"
+            rawPort.isEmpty() -> "缺少 port"
+            port == null || port !in 1..65535 -> "port 必须是数字且在 1..65535"
+            username.isEmpty() -> "缺少 username"
+            password.isEmpty() -> "缺少 password"
+            host.any { it.isISOControl() } || username.any { it.isISOControl() } -> "字段含控制字符"
+            else -> null
+        }
+        if (problem != null) {
+            // ★ 失败也留痕（与 id 版一致）；此时设备还不存在，目标就记报文里的 host:port。
+            audit(
+                runtimeProvider(), clock, request.caller, "device.credential.test_host", "failed:bad_request",
+                "target" to target,
+            )
+            return badField(problem)
+        }
+        // 防御性收窄（problem 已排除 null）；不让类型系统之外的意外变成 500。
+        val safePort = port ?: return badField("port 必须是数字且在 1..65535")
+        val safeTarget = "$host:$safePort"
+
+        // 形状校验与 add 的 hostKey **同一个 helper**（HostKeyFingerprint.normalize 是两边共用的规范化规则）。
+        val hostKey = fields["hostKey"]?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            if (!HostKeyFingerprint.isValid(raw)) {
+                audit(
+                    runtimeProvider(), clock, request.caller, "device.credential.test_host", "failed:bad_request",
+                    "target" to safeTarget,
+                )
+                return badField(
+                    "hostKey 不是合法的 SHA-256 指纹（形如 SHA256:<base64>，与 ssh-keygen -lf 同形）",
+                )
+            }
+            "SHA256:" + HostKeyFingerprint.normalize(raw)
+        }
+
+        // ★ 只为复用同一个 validator 而拼的**临时**记录：本路由没有 store，它不可能进设备表。
+        val probeRecord = DeviceRecord(
+            id = "test-host",
+            host = host,
+            port = safePort,
+            fingerprint = hostKey,
+            createdAt = Instant.now(clock),
+            createdBy = request.caller.userId,
+        )
+        (validator.validate(probeRecord, username, password) as? ValidationResult.Failed)?.let { failed ->
+            val kind = failed.kind
+            val status = if (kind == ValidationResult.Kind.CONNECTIVITY) 502 else 422
+            audit(
+                runtimeProvider(), clock, request.caller, "device.credential.test_host",
+                "failed:${kind.code}", "target" to safeTarget, "kind" to kind.name,
+            )
+            return WebResponse.error(status, kind.code, kind.message)
+        }
+        // ★ 审计里**只有长度**：口令与 username 原文都不进审计（理由见本函数 KDoc）。
+        audit(
+            runtimeProvider(), clock, request.caller, "device.credential.test_host", "ok",
+            "target" to safeTarget,
+            "username_len" to username.length.toString(),
+            "password_len" to password.length.toString(),
+        )
+        return WebResponse(
+            200,
+            body = InspectionTriggerRoutes.jsonObject(
+                // ⚠️ 没有 id（设备还不存在）：目标标识就是报文的 host:port，与审计里的 target 同一串。
+                "host" to host,
+                "port" to safePort.toString(),
+                "tested" to "true",
+                "stored" to "false",
+                "username_len" to username.length.toString(),
+                "password_len" to password.length.toString(),
+            ),
+        )
+    }
+
+    /**
+     * 验证失败的**唯一出口**（写入 / 按设备 id 测试这两条路由共用）。
      *
      * ⚠️ 一律 **422**，不是 400/401：请求本身是合法的，是"这份凭据在这台设备上不成立" ——
      *    400 会说成"你报文写错了"，401 会说成"你（调用方）没权限"，两者都会把人指错方向。

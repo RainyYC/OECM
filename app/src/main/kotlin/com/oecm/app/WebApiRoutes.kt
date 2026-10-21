@@ -3,6 +3,16 @@
  * 只读 HTTP 面的路由（**业务内容在 app，鉴权与审计在 host**）
  *
  * ============================================================================
+ * 【本文件的端点（能力 → 路径）】
+ *
+ *   GET /api/inspection-report                    （inspection.read）最近**收到**的那份报告
+ *   GET /api/inspection-report?id=<deviceId>      （inspection.read）该设备最近一次的报告
+ *
+ *   ★ 不带 `id` ⇒ 行为与加这个参数之前**不变**（仍然是最近收到的那份）。
+ *   ★ `id` 的旧别名 `device` 保留（已发布的面板/脚本还在用）；两个都给时 `id` 优先。
+ *   ★ 某台设备在 [ReportHub] 里没有报告 ⇒ 404 + 既有 `no_report` code。
+ *
+ * ============================================================================
  * 【为什么路由在 app 而不在 host】
  *
  * host **不依赖 engine**，也就看不到 `InspectionReport`；而"报告长什么样、
@@ -48,7 +58,19 @@ object WebApiRoutes {
     /** 巡检报告（只读、幂等）。 */
     const val PATH_INSPECTION_REPORT: String = "/api/inspection-report"
 
-    /** 查询参数：只取某台设备（缺省 = 最近收到的那份）。 */
+    /**
+     * 查询参数：只取某台设备（缺省 = 最近收到的那份）。
+     *
+     * ★ 契约名是 `id`（面板按 `?id=<deviceId>` 写）；设备 id 不是秘密，查询串可以接受。
+     */
+    const val QUERY_ID: String = "id"
+
+    /**
+     * 查询参数 `id` 的**旧别名**（`?device=`）。
+     *
+     * ⚠️ 保留而不是改名：已经发布的面板/脚本在用 `device`，把同一含义改名会让它们
+     *    静默变成"最近一份"。只新增 `id`，旧写法继续工作；两个都给时 `id` 优先。
+     */
     const val QUERY_DEVICE: String = "device"
 
     /**
@@ -76,7 +98,9 @@ object WebApiRoutes {
                     """{"error":"missing_capability","message":"该令牌没有 ${capability.wire} 能力","required":${WebResponse.quote(capability.wire)},"source":${WebResponse.quote(request.caller.source.wire)}}""",
                 )
             }
-            val requestedDevice = request.query[QUERY_DEVICE]?.trim()?.takeIf { it.isNotEmpty() }
+            // `id` 是契约名；`device` 是旧别名（见常量 KDoc）。空串按"没给"处理 ⇒ 落回最近一份。
+            val requestedDevice = request.query[QUERY_ID]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: request.query[QUERY_DEVICE]?.trim()?.takeIf { it.isNotEmpty() }
             if (requestedDevice != null) {
                 val stored = hub.byDevice(requestedDevice)
                     ?: return@register missing(requestedDevice, hub)
@@ -96,6 +120,12 @@ object WebApiRoutes {
      *    而这两件事的处置完全相反（前者去跑一次巡检，后者才叫正常）。
      * ⚠️ 时态措辞也刻意说清："**本次启动以来**还没有跑过巡检" —— 报告不落盘，
      *    重启后旧报告不会冒充最近一次（见 [ReportHub] 的文件头）。
+     *
+     * ★ **"设备 id 不存在"与"这台设备还没有报告"刻意给出同一个 404 `no_report`**：
+     *   本路由的唯一事实来源是 [ReportHub]，而它只记得"收到过报告的设备"——
+     *   "设备在纳管表里但没跑过"与"id 打错"在这里**不可区分**。要区分就得在路由里再接
+     *   一份设备表，那会让只读面多一个数据源，也把"哪些设备存在"泄露给任何持
+     *   `inspection.read` 的令牌。故两者响应相同，提示里列出已知设备 id，让调用方自己核对。
      */
     private fun missing(requestedDevice: String?, hub: ReportHub): WebResponse {
         val known = hub.deviceIds()

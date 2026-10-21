@@ -46,6 +46,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -109,6 +110,28 @@ class WebApiTest {
         Files.readAllLines(authFile)
             .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith(source) }
             .trim().split(Regex("\\s+"))[0]
+
+    /**
+     * 预写一份 **4 列**令牌文件：一条被收窄到只剩 `inspection.request` 的人令牌 + 一条普通令牌。
+     *
+     * ⚠️ 权限必须是 0600：过宽会被**拒启动**（§9.2，令牌文件是"读到就能冒充人"的凭据）。
+     * ⚠️ 必须在 `assembleWithWeb` **之前**落盘，`ApiTokenFile.loadOrCreate` 才会读它而不是新生成。
+     */
+    private fun writeNarrowedAuthFile(dir: Path) {
+        val authFile = dir.resolve("api-auth.tsv")
+        Files.createFile(
+            authFile,
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+        )
+        Files.writeString(
+            authFile,
+            listOf(
+                "# 测试：读报告要求 inspection.read（能力只能收窄来源上限）",
+                "tok-readonly-0123456789 readonly human inspection.request",
+                "tok-operator-0123456789 operator human",
+            ).joinToString("\n") + "\n",
+        )
+    }
 
     /** 把文本转成"出现在 JSON 字符串里的形态"（用于断言包含关系，与 host 的 quote 规则一致）。 */
     private fun esc(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"")
@@ -291,6 +314,156 @@ class WebApiTest {
         }
     }
 
+    // ========================================================================
+    // 二·b、按设备取报告（契约名 `?id=`）
+    //
+    // ⚠️ 既有 `?device=`（上面的用例）**保留**：它是已发布面板/脚本在用的旧别名。
+    //    本节钉的是新契约名 `?id=`，以及"不带 id 时行为不变"这条回归边界。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★ `?id=` 命中：200，body 里的设备就是请求的那台（不是碰巧最近一份）")
+    fun reportByIdReturnsRequestedDeviceEvenIfAnotherIsNewer(@TempDir dir: Path) {
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            runtime.reportHub.put(report("OXC-A"))
+            runtime.reportHub.put(report("OXC-B")) // B 是最近收到的一份
+            val token = tokenOf(runtime.config.web.authFile, "human")
+            val port = runtime.webApi!!.port
+
+            val res = get(port, "${WebApiRoutes.PATH_INSPECTION_REPORT}?id=OXC-A", token)
+            assertEquals(200, res.statusCode(), res.body())
+            assertTrue(
+                res.body().contains("\"device\":\"OXC-A\""),
+                "body 里的设备必须是被请求的那台（不是最近一份）：${res.body()}",
+            )
+            assertFalse(
+                res.body().contains("\"device\":\"OXC-B\""),
+                "按设备取报告不得把最近一份塞进来：${res.body()}",
+            )
+
+            // ★ 旧别名仍然可用；两个都给时 `id` 优先（否则"迁移期"会变成随实现碰运气）。
+            val both = get(port, "${WebApiRoutes.PATH_INSPECTION_REPORT}?id=OXC-A&device=OXC-B", token)
+            assertEquals(200, both.statusCode(), both.body())
+            assertTrue(both.body().contains("\"device\":\"OXC-A\""), "`id` 必须优先于旧别名：${both.body()}")
+
+            assertEquals(0, sessions.get(), "按设备读报告同样不得建会话")
+        }
+    }
+
+    @Test
+    @DisplayName("★ `?id=` 设备没有报告 ⇒ 404 + **既有的** `no_report` code（不新造错误码）")
+    fun reportByIdWithNoStoredReportIs404NoReport(@TempDir dir: Path) {
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            runtime.reportHub.put(report("OXC-1"))
+            val token = tokenOf(runtime.config.web.authFile, "human")
+            val port = runtime.webApi!!.port
+
+            val miss = get(port, "${WebApiRoutes.PATH_INSPECTION_REPORT}?id=OXC-9", token)
+            assertEquals(404, miss.statusCode(), miss.body())
+            assertTrue(
+                miss.body().contains("\"error\":\"no_report\""),
+                "必须复用既有的 no_report code（不是新错误码）：${miss.body()}",
+            )
+            assertTrue(miss.body().contains("OXC-9"), "说清是哪台设备没有报告：${miss.body()}")
+            assertTrue(miss.body().contains("OXC-1"), "列出已知设备，运维才知道该查什么：${miss.body()}")
+            assertEquals(0, sessions.get())
+        }
+    }
+
+    @Test
+    @DisplayName("★ 不带 `?id=` ⇒ 仍是最近收到的那份（既有行为逐字不变，防静默回归）")
+    fun reportWithoutIdStillServesLatestReport(@TempDir dir: Path) {
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            runtime.reportHub.put(report("OXC-A"))
+            runtime.reportHub.put(report("OXC-B")) // 最近一份
+            val token = tokenOf(runtime.config.web.authFile, "human")
+            val port = runtime.webApi!!.port
+
+            val bare = get(port, WebApiRoutes.PATH_INSPECTION_REPORT, token)
+            assertEquals(200, bare.statusCode(), bare.body())
+            assertTrue(bare.body().contains("\"device\":\"OXC-B\""), "不带 id 必须给最近收到的那份：${bare.body()}")
+
+            // ★ 与既有渲染器**逐字**一致：不带 id 的那条路没有被"按设备"的过滤逻辑改写。
+            assertEquals(
+                WebApiRoutes.renderReportJson(runtime.reportHub.latest()!!),
+                bare.body(),
+                "不带 id 的响应必须仍由既有渲染路径产生（字段/顺序/形状都不变）",
+            )
+            // 既有期望的字段一个都不能少（与上面 publishedReportIsServedAsJson 同一组事实）。
+            assertTrue(bare.body().contains("\"checkId\":\"3\""), bare.body())
+            assertTrue(bare.body().contains("\"status\":\"FAIL\""), bare.body())
+            assertTrue(bare.body().contains("\"reason\":\"DISABLED_BY_CONFIG\""), bare.body())
+            assertTrue(bare.body().contains("\"fail\":1"), bare.body())
+
+            // 同一台设备：带 id 与不带 id 的响应必须相同（证明两条路复用同一个渲染/数据形状）。
+            val byId = get(port, "${WebApiRoutes.PATH_INSPECTION_REPORT}?id=OXC-B", token)
+            assertEquals(bare.body(), byId.body(), "`?id=<最近那台>` 应与不带 id 的响应相同")
+            assertEquals(0, sessions.get())
+        }
+    }
+
+    @Test
+    @DisplayName("★ `?id=` 也要求 inspection.read：缺能力 ⇒ 与既有路由**逐字相同**的 403")
+    fun reportByIdRequiresTheSameCapability(@TempDir dir: Path) {
+        writeNarrowedAuthFile(dir)
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            runtime.reportHub.put(report("OXC-1")) // 报告存在：证明 403 是能力闸，不是"没有报告"
+            val port = runtime.webApi!!.port
+            val narrow = "tok-readonly-0123456789"
+
+            val bare = get(port, WebApiRoutes.PATH_INSPECTION_REPORT, narrow)
+            val byId = get(port, "${WebApiRoutes.PATH_INSPECTION_REPORT}?id=OXC-1", narrow)
+
+            assertEquals(403, bare.statusCode(), bare.body())
+            assertEquals(403, byId.statusCode(), byId.body())
+            assertEquals(
+                bare.body(),
+                byId.body(),
+                "按设备取报告必须复用同一条能力拒绝（同一个 code/required/source，不是另一套 body）",
+            )
+            assertTrue(byId.body().contains("missing_capability"), byId.body())
+            assertTrue(byId.body().contains("inspection.read"), "要点明缺哪个能力：${byId.body()}")
+            assertEquals(0, sessions.get())
+
+            // ★ 反向对照：普通 3 列令牌（取来源上限）照旧能按设备读，403 不是"新路径一律拒"。
+            val normal = tokenOf(runtime.config.web.authFile, "human")
+            val ok = get(port, "${WebApiRoutes.PATH_INSPECTION_REPORT}?id=OXC-1", normal)
+            assertEquals(200, ok.statusCode(), ok.body())
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 两台设备各自的报告：`?id=` 各取各的（这就是本次改动的目的）")
+    fun twoDevicesGetTheirOwnReports(@TempDir dir: Path) {
+        val (runtime, sessions) = assembleWithWeb(dir)
+        runtime.use {
+            val first = report("OXC-A")
+            val second = report("OXC-B").copy(startedAt = Instant.parse("2024-06-02T00:00:00Z"))
+            runtime.reportHub.put(first)
+            runtime.reportHub.put(second)
+            val token = tokenOf(runtime.config.web.authFile, "human")
+            val port = runtime.webApi!!.port
+
+            val a = get(port, "${WebApiRoutes.PATH_INSPECTION_REPORT}?id=OXC-A", token)
+            val b = get(port, "${WebApiRoutes.PATH_INSPECTION_REPORT}?id=OXC-B", token)
+
+            assertEquals(200, a.statusCode(), a.body())
+            assertEquals(200, b.statusCode(), b.body())
+            // 设备身份 + 该份报告自己的 startedAt：只断言状态码会把"两台都拿到同一份"放过去。
+            assertTrue(a.body().contains("\"device\":\"OXC-A\""), a.body())
+            assertTrue(a.body().contains("\"startedAt\":\"2024-06-01T00:00:00Z\""), a.body())
+            assertFalse(a.body().contains("OXC-B"), "A 的响应不得混入 B 的内容：${a.body()}")
+            assertTrue(b.body().contains("\"device\":\"OXC-B\""), b.body())
+            assertTrue(b.body().contains("\"startedAt\":\"2024-06-02T00:00:00Z\""), b.body())
+            assertFalse(b.body().contains("OXC-A"), "B 的响应不得混入 A 的内容：${b.body()}")
+            assertTrue(a.body() != b.body(), "两台设备的报告必须不同（否则这条用例没有区分力）")
+            assertEquals(0, sessions.get())
+        }
+    }
     @Test
     @DisplayName("★ 幂等：同一请求打两次结果一致（只读路由不得有副作用）")
     fun routeIsIdempotent(@TempDir dir: Path) {

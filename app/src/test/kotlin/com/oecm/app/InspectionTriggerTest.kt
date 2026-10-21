@@ -677,6 +677,9 @@ class InspectionTriggerTest {
                 // ⚠️ 它**是**写类（POST + 要 device.credential.write）—— 因为"验证一次口令"
                 //    必须先把口令发出去；把它当读类会让人以为它无害。
                 "POST /api/devices/credentials/test",
+                // 凭据**无设备**测试（向导"最后一步才建设备"的闸门：设备还不存在时先测凭据）。
+                // ⚠️ 同样是写类：要 device.credential.write，且会把口令发给报文里的 host:port。
+                "POST /api/devices/credentials/test-host",
                 // t74 切片③：信任流三条（probe / confirm / revoke）
                 "POST /api/devices/trust/probe",
                 // 无设备的取指纹（向导第一步：设备还不存在时先核对对端指纹；不写设备表）

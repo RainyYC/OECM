@@ -173,6 +173,30 @@ object HostKeyFingerprint {
     }
 
     /**
+     * 这串文本是不是一份**形状正确**的 SHA-256 指纹（`SHA256:` 前缀与 base64 padding 可有可无）。
+     *
+     * ★ 判据与 [normalize]/[matchesAny] **同一条规范化规则**：先按它们的方式规范化，
+     *   再看规范化结果能否解出 **32 字节**（SHA-256 的输出长度；`ssh-keygen -lf` 的指纹恰好如此）。
+     *   ⇒ 录入校验与连接时比对用的是同一套"指纹长什么样"的知识，不另写一套正则。
+     *
+     * ⚠️ 它只判**形状**，不判"这是不是对端那把钥匙" —— 后者只能靠 probe/confirm 的比对。
+     * ⚠️ 必须用**标准** base64 解码器：OpenSSH 指纹用标准字母表（可能含 `+`/`/`），不是 base64url。
+     */
+    fun isValid(raw: String): Boolean {
+        val normalized = normalize(raw)
+        if (normalized.isEmpty()) return false
+        return try {
+            Base64.getDecoder().decode(normalized).size == SHA256_BYTES
+        } catch (_: IllegalArgumentException) {
+            // 不是合法 base64（或含 URL-safe 字母表）⇒ 形状不合法，**不抛**。
+            false
+        }
+    }
+
+    /** SHA-256 的输出字节数（规范化后的指纹 base64 解码应得这么多字节）。 */
+    private const val SHA256_BYTES: Int = 32
+
+    /**
      * 生成**可直接粘进 known_hosts**的一行（运维按错误信息照抄即可）。
      *
      * ⚠️ 端口非 22 时必须用 `[host]:port` 形式（OpenSSH 约定），

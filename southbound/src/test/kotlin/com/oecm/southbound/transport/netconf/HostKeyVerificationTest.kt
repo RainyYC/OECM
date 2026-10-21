@@ -100,6 +100,22 @@ class HostKeyVerificationTest {
     }
 
     @Test
+    fun `isValid 只判形状：有无前缀都行，长度与字母表不对就拒绝`() {
+        val fp = realPublicKeySshKeygenFingerprint
+        val bare = fp.removePrefix("SHA256:")
+        assertTrue(HostKeyFingerprint.isValid(fp), "probe 输出的指纹必须被判为合法")
+        assertTrue(HostKeyFingerprint.isValid(bare), "没前缀也应接受（与 normalize 同一条规则）")
+        assertTrue(HostKeyFingerprint.isValid("sha256:$bare="), "大小写与 = 填充不应影响形状判定")
+        assertFalse(HostKeyFingerprint.isValid(""), "空串不合法")
+        assertFalse(HostKeyFingerprint.isValid("SHA256:"), "只有前缀不合法")
+        assertFalse(HostKeyFingerprint.isValid("SHA256:AAAA"), "解出来不是 32 字节 ⇒ 不合法")
+        assertFalse(
+            HostKeyFingerprint.isValid("SHA256:" + "A".repeat(42) + "-"),
+            "含 URL-safe 字母表（`-`/`_`）不算合法：我们的指纹输出是标准 base64",
+        )
+    }
+
+    @Test
     fun `known_hosts 行按 OpenSSH 约定拼写——非 22 端口要用方括号`() {
         assertEquals(
             "[10.0.0.9]:830 ${PublicKeyEntry.toString(realPublicKey)}",
