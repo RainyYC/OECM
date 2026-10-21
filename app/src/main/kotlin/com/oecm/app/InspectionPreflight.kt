@@ -25,7 +25,17 @@ import com.oecm.host.device.DeviceRegistry
 /** 预检结果。 */
 internal sealed interface PreflightResult {
 
-    data object Ok : PreflightResult
+    /**
+     * 可以碰这台设备，且**带着闸门给出的那份准入结论**。
+     *
+     * ★ 为什么把 [allowed] 一起带出来（而不是只回一个"OK"）：调用方要在预检之后建传输，
+     *   而建传输要的正是（档案 + 凭据 + 信任锚）这一份 [ConnectDecision.Allowed]。
+     *   若预检只回"OK"、调用方再自己 `DeviceRegistry.decide` 一次，就等于**两处判定同一件事**
+     *   —— 两份判定必然在某次改动后分叉（这一次是通过的、那一次没过），
+     *   症状是"预检说可以、真连时却说不行"，而两者都自称走的是同一条闸。
+     *   ⇒ 判定只做**一次**，结论一路带下去。
+     */
+    data class Ok(val allowed: ConnectDecision.Allowed) : PreflightResult
 
     /**
      * 这台设备现在不能被碰（对客户端一律 404 `unknown_device`）。
@@ -67,7 +77,9 @@ internal object InspectionPreflight {
                 } else {
                     PreflightResult.UnknownDevice("unknown_device:${decision.reason}")
                 }
-            is ConnectDecision.Allowed -> PreflightResult.Ok
+            // ★ 准入结论原样带出（见 [PreflightResult.Ok] 的 KDoc）：调用方建传输要它，
+            //   且**不允许**再自己判一次。
+            is ConnectDecision.Allowed -> PreflightResult.Ok(decision)
         }
     }
 }

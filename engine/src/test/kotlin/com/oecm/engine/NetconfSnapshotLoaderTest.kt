@@ -27,6 +27,7 @@ import com.oecm.mockdevice.startMockDevice
 import com.oecm.plugin.Reply
 import com.oecm.plugin.Rpc
 import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.CrossMode
 import com.oecm.southbound.model.LinkState
 import com.oecm.southbound.parse.ComponentsParseResult
 import com.oecm.southbound.parse.NetconfXmlParser
@@ -200,6 +201,120 @@ class NetconfSnapshotLoaderTest {
                 transport.close()
             }
         }
+    }
+
+    // ========================================================================
+    // 一·b、只看交叉（`loadCrossLinks`）：只读路由的数据源
+    //
+    // ⚠️ 这组断言防的是"为了给一条只读路由取 links，又长出**第二套**取数逻辑"：
+    //    那第二套（filter 模板 / 解析 / "取不到"的语义）必然与巡检的分叉，
+    //    而分叉的症状是某个入口把一次取数失败报成"没有交叉"。故这里钉两件事：
+    //    ① 它发的**就是**巡检那一个 RPC（同一个 filter、**只一个**，不连带别的数据根）；
+    //    ② 取不到时抛的是**同一个**异常（同一条"不得降级"的语义）。
+    // ========================================================================
+
+    @Test
+    @DisplayName("★ 只看交叉：只发**一个** RPC（links），字段原样带出，不连带 components/topologies/alarms")
+    fun loadCrossLinksSendsExactlyOneRpc(): Unit = runBlocking {
+        startMockDevice(MockDeviceConfig(port = 0, dataXml = dataXmlWith(portCount = 2))).use { dev ->
+            val transport = transportFor(dev)
+            try {
+                val reading = NetconfSnapshotLoader(transport, clock = clock).loadCrossLinks(device)
+
+                assertEquals(1, reading.links.size, "交叉条目必须原样带出：${reading.links}")
+                val link = reading.links.single()
+                assertEquals("PORT-1-1-1", link.srcPort)
+                assertEquals("PORT-1-1-2", link.dstPort)
+                assertEquals(CrossMode.ONE_WAY, link.crossMode)
+                assertEquals(LinkState.LINK_UP, link.srcDstState)
+                assertEquals(LinkState.LINK_DOWN, link.dstSrcState, "ONE_WAY 的返向 DOWN 必须原样带出")
+                // 缺叶如实进 missingPaths（本例的 link 没有 4 个衰减叶）——不是默认值、不是 0
+                assertEquals(
+                    setOf(
+                        "PORT-1-1-1|links/link/src-dst-absolute-atten",
+                        "PORT-1-1-1|links/link/src-dst-relative-atten",
+                        "PORT-1-1-1|links/link/dst-src-absolute-atten",
+                        "PORT-1-1-1|links/link/dst-src-relative-atten",
+                    ),
+                    reading.missingPaths.map { it.value }.toSet(),
+                    "缺失叶必须能定位到具体 link（键 = list key | 叶路径）：${reading.missingPaths}",
+                )
+                assertEquals(clock.instant(), reading.takenAt, "读数时刻必须来自注入时钟（可断言）")
+
+                // ★ 只发一次，而且**就是** links 那一次
+                assertEquals(
+                    1, dev.receivedRpcs.size,
+                    "只看交叉只允许一个 RPC：${dev.receivedRpcs.map { it.take(120) }}",
+                )
+                assertTrue(dev.receivedRpcs.single().contains("<links"), "那一个 RPC 必须取 links：${dev.receivedRpcs}")
+                assertFalse(
+                    dev.receivedRpcs.single().contains("<components") ||
+                        dev.receivedRpcs.single().contains("<topologies") ||
+                        dev.receivedRpcs.single().contains("<alarms"),
+                    "不得连带取别的数据根（那会退化成'为了 links 拉一次全量'）：${dev.receivedRpcs}",
+                )
+            } finally {
+                transport.close()
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 只看交叉：取不到 ⇒ 同一个 CrossLinksUnavailableException（**不得**返回空表）")
+    fun loadCrossLinksUnavailableThrowsInsteadOfEmptyList(): Unit = runBlocking {
+        startMockDevice(
+            MockDeviceConfig(
+                port = 0,
+                dataXml = dataXmlWith(portCount = 2),
+                responses = mapOf("filter:<links/>" to rpcErrorReply("模拟：交叉数据不可用")),
+            ),
+        ).use { dev ->
+            val transport = transportFor(dev)
+            try {
+                val ex = assertThrows(CrossLinksUnavailableException::class.java) {
+                    runBlocking { NetconfSnapshotLoader(transport, clock = clock).loadCrossLinks(device) }
+                }
+                assertEquals(SnapshotStep.CROSS_LINKS, ex.step)
+                assertTrue(
+                    ex.message!!.contains("没有证据不能断言"),
+                    "拒绝说明必须写清'取不到 ≠ 无交叉'：${ex.message}",
+                )
+                assertEquals(1, dev.receivedRpcs.size, "失败就早停：不发第二次")
+            } finally {
+                transport.close()
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("★ 只看交叉：RPC 成功但没有 links 容器 = **无交叉**（空表是事实，不是'取不到'）")
+    fun loadCrossLinksEmptyIsAFactNotAFailure(): Unit = runBlocking {
+        val componentsOnly = """
+<components xmlns="http://openconfig.net/yang/platform">
+  <component><name>OCS-1-1</name></component>
+</components>
+        """.trimIndent()
+        startMockDevice(MockDeviceConfig(port = 0, dataXml = componentsOnly)).use { dev ->
+            val transport = transportFor(dev)
+            try {
+                val reading = NetconfSnapshotLoader(transport, clock = clock).loadCrossLinks(device)
+                assertTrue(reading.links.isEmpty(), "设备回答'没有交叉' ⇒ 空表（这是事实，照实给出）")
+                assertTrue(reading.missingPaths.isEmpty(), "容器缺席不在容器内记录缺失（§4.5 已实测闭合）")
+            } finally {
+                transport.close()
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("★ 只看交叉：协程取消原样抛出（与 load 同一份语义）")
+    fun loadCrossLinksCancellationIsNotWrapped(): Unit = runBlocking {
+        val cancel = CancellationException("模拟：上层取消")
+        val loader = NetconfSnapshotLoader(FakeTransport(fourReplies(), failWith = cancel), clock = clock)
+        val thrown = assertThrows(CancellationException::class.java) {
+            runBlocking { loader.loadCrossLinks(device) }
+        }
+        assertSame(cancel, thrown, "取消不是取数失败：包装它会让整体取消看起来被正常处理")
     }
 
     // ========================================================================

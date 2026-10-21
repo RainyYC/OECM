@@ -365,9 +365,13 @@ class AppRuntime internal constructor(
         /**
          * 起只读 HTTP 面（§6.1 的 host 职责之一）。
          *
-         * 装配层的三件事：令牌文件（首次生成 0600）→ 服务（回环 + 鉴权 + 审计）→ 注册只读路由。
-         * ⚠️ 路由**只有一条**：返回最近一次巡检报告。本笔不注册任何能触发设备写的路由
-         *    （用户已裁定"Agent 可写但每次单次审批"，那需要审批链，是另一笔）。
+         * 装配层的三件事：令牌文件（首次生成 0600）→ 服务（回环 + 鉴权 + 审计）→ 注册路由。
+         * ⚠️ 这里注册的路由**没有一条能写设备**：读面（报告/进度/总览/设备与凭据的读取/
+         *    交叉连接）与**申请→人批准→执行**的写路径是分开的。设备写只能经审批链落地
+         *    （`InspectionApprovalRoutes` / `DeviceChangeRequestRoutes`），本函数的清单里
+         *    没有任何一条能凭一个 GET 改动设备状态。
+         * ⚠️ 唯一会在 GET 里**打开设备会话**的是交叉连接那条（`DeviceCrossLinksRoutes`）：
+         *    它只读、但确实建链 —— 故它走与巡检同一个准入闸，能力是 `device.read`。
          */
         private fun startWebApi(
             config: AppConfig,
@@ -449,6 +453,18 @@ class AppRuntime internal constructor(
                 reportHub = reportHub,
                 pendingRequests = { deviceRequests.listPending().size },
             )
+            // ★ 设备的**交叉连接**（只读）：面板「交叉管理」页的数据源（本笔新增）。
+            //   数据来自设备本身（一次会话 + 一个 RPC），复用巡检引擎的取数实现；
+            //   ⚠️ 这是本文件里**唯一**会在一次 GET 里真的去连设备的只读路由 ——
+            //   能力仍只要求 `device.read`（判定与传输都在既有闸门之后，见该文件的头注释）。
+            DeviceCrossLinksRoutes.register(
+                server = server,
+                config = config,
+                catalog = { runtimeProvider().deviceCatalog },
+                env = env,
+                clock = clock,
+                audit = audit,
+            )
             // 审批链的路由（契约 §5.1 剩下的几条）：申请 / 列待批 / 单条 / 批准 / 拒绝 / 执行。
             InspectionApprovalRoutes.register(
                 server = server,
@@ -459,7 +475,8 @@ class AppRuntime internal constructor(
             val port = server.start()
             log.info(
                 "只读 HTTP 面已就绪：http://127.0.0.1:$port${WebApiRoutes.PATH_INSPECTION_REPORT}" +
-                    "（令牌文件 ${config.web.authFile.toAbsolutePath()}；⚠️ 本笔只有只读路由）",
+                    "（令牌文件 ${config.web.authFile.toAbsolutePath()}；" +
+                    "已注册路由=${server.registered().size} 条，见各 *Routes 的 ROUTES）",
             )
             return server
         }

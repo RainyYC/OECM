@@ -44,9 +44,6 @@
  */
 package com.oecm.app
 
-import com.oecm.host.audit.Actor
-import com.oecm.host.audit.AuditRecord
-import com.oecm.host.audit.Subject
 import com.oecm.host.device.CredentialRef
 import com.oecm.host.device.DeviceCreateResult
 import com.oecm.host.device.DeviceRecord
@@ -898,22 +895,5 @@ object DeviceAdminRoutes {
         action: String,
         result: String,
         vararg detail: Pair<String, String>,
-    ) {
-        runtime.audit.append(
-            AuditRecord(
-                at = Instant.now(clock),
-                actor = Actor(Subject.User(caller.userId)),
-                action = action,
-                result = result,
-                detail = buildMap {
-                    put("source", caller.source.wire)
-                    put("subject", caller.subjectId)
-                    put("via", "http")
-                    put("tool", "oecm-http-api")
-                    put("api", "1")
-                    detail.forEach { (k, v) -> put(k, v) }
-                },
-            ),
-        )
-    }
+    ) = HttpActionAudit.append(runtime.audit, clock, caller, action, result, *detail)
 }

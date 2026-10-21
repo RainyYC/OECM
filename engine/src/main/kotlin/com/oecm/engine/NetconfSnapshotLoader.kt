@@ -32,8 +32,10 @@ package com.oecm.engine
 
 import com.oecm.plugin.Reply
 import com.oecm.plugin.Rpc
+import com.oecm.southbound.model.CrossLink
 import com.oecm.southbound.model.DeviceRef
 import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.MissingPaths
 import com.oecm.southbound.parse.NetconfXmlParser
 import com.oecm.southbound.parse.NetconfXmlParserImpl
 import com.oecm.southbound.transport.NetconfTransport
@@ -67,6 +69,22 @@ class CrossLinksUnavailableException(
     message: String,
     cause: Throwable? = null,
 ) : SnapshotUnavailableException(SnapshotStep.CROSS_LINKS, message, cause)
+
+/**
+ * 一次「只看交叉数据」的结果（`links` 一个数据根）。
+ *
+ * ⚠️ [links] 是**空表**时它仍然是一个**事实**（"这台设备没有交叉"），前提是本次取数成功
+ *    —— §4.5 已实测闭合：`links` 容器不存在 = 无交叉，不是"取不到"。
+ *    取不到时本类型**不会**产生，而是抛 [CrossLinksUnavailableException]（见本文件的立场）。
+ *
+ * @param takenAt 读完的时刻（来自注入时钟，可断言）。
+ * @param missingPaths `links` 子树里本次未返回的叶（解析层只判存在性；判据归检查项）。
+ */
+data class CrossLinksReading(
+    val takenAt: Instant,
+    val links: List<CrossLink>,
+    val missingPaths: MissingPaths,
+)
 
 /**
  * 从真实 NETCONF 传输取快照（§2 / §1.4）。
@@ -134,6 +152,35 @@ class NetconfSnapshotLoader(
             alarms = alarms.value,
             missingPaths = components.missingPaths + links.missingPaths +
                 topologies.missingPaths + alarms.missingPaths,
+        )
+    }
+
+    /**
+     * 只看一次交叉数据（**一个** RPC；不是 [load] 的四次）。
+     *
+     * ★ 为什么这个方法在引擎里，而不是让调用方（HTTP 只读面）自己发 RPC 再解析：
+     *   交叉取数的语义 —— 用哪个 filter 模板、解析交给谁、**取不到时怎么算** ——
+     *   是本模块最重要的一条约定（见文件头）。若调用方各拼一遍，就会多出**第二份**
+     *   "这一步失败该怎么算"的实现，而两份必然在某次改动后分叉；分叉的症状是
+     *   某个入口把一次取数失败报成"没有交叉"（`ONE_WAY` 全量误报，且不报错）。
+     *   故这里复用同一个 [step]（同一份异常语义）、同一个
+     *   [InspectionFilters.of]`(CROSS_LINKS)` 模板、同一个 [NetconfXmlParser.parseCrossLinks]。
+     *
+     * ⚠️ 只发**一次** RPC：只要 links 的调用方不应为它把 `components`
+     *   （真机实测 ~652KB / ~4.6s）也拉一遍 —— 那是"取数条数固定"的另一面：
+     *   条数要可预期，且**每一条都必须是为某个判据/数据源服务的**。
+     *
+     * @throws CrossLinksUnavailableException RPC 失败（异常 / rpc-error / 畸形报文）。
+     *         **绝不**降级成空表 —— 空表是"无交叉"这个会被当作判据依据的断言。
+     */
+    suspend fun loadCrossLinks(device: DeviceRef): CrossLinksReading {
+        val parsed = step(device, SnapshotStep.CROSS_LINKS, transportFor(device)) { reply ->
+            parser.parseCrossLinks(reply.xml)
+        }
+        return CrossLinksReading(
+            takenAt = Instant.now(clock),
+            links = parsed.value,
+            missingPaths = parsed.missingPaths,
         )
     }
 
