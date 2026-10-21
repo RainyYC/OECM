@@ -81,6 +81,12 @@ const ROUTES = {
   DEVICE_REJECT: "oecm/device-requests/reject",
   /** ★ t83：某台设备的巡检进度（纯读；轮询间隔前端定）。 */
   PROGRESS: "oecm/inspection/progress",
+  /**
+   * ★ 交叉连接（「交叉」页签的数据源；`?id=`）。
+   * ⚠️ 这条**会去打设备**（现读，一次会话 + 一个 links 取数）⇒ 慢、可能取不到；
+   *    面板只在打开页签 / 点「重新读取」时打它，**不轮询**。
+   */
+  CROSS_LINKS: "oecm/devices/cross-links",
 };
 
 /** 能力 wire 名（后端 `ApiCapability`）—— 面板只看这四个字符串，**不猜"我是人还是 Agent"**。 */
@@ -2400,6 +2406,16 @@ function ReportPane(props) {
 }
 
 /**
+ * 设备页的页签取值：只认 `device` / `inspection` / `cross`，其余（含 undefined）落 `device`。
+ *
+ * ⚠️ 单一真源在这里：路由器的 `back` / `goTab` 与 `DeviceScreen` 都用它 ⇒
+ *    "从报告页返回时回到哪个页签"与"页签栏高亮哪个"不会各认一套。
+ */
+function deviceTabOf(tab) {
+  return tab === "inspection" ? "inspection" : tab === "cross" ? "cross" : "device";
+}
+
+/**
  * 设备页 / 报告页。
  *
  * ⚠️ 两个视图共用本组件（`props.mode`）⇒ 设备页里取到的报告、展开集合、筛选项
@@ -2414,12 +2430,18 @@ function DeviceScreen(props) {
   const caps = props.caps;
   const deviceId = String(props.deviceId);
   const mode = props.mode === "report" ? "report" : "device";
-  const tab = props.tab === "inspection" ? "inspection" : "device";
+  const tab = deviceTabOf(props.tab);
   const canManage = caps.capabilities.indexOf(CAP.DEVICE_MANAGE) >= 0;
   const canTrigger = caps.capabilities.includes(CAP.TRIGGER);
   const canRequest = caps.capabilities.includes(CAP.REQUEST);
   const canDecide = caps.capabilities.includes(CAP.DECIDE);
   const canDeviceRequest = caps.capabilities.indexOf(CAP.DEVICE_REQUEST) >= 0;
+  /**
+   * 「交叉」页签要不要出现：它打的那条路由要 `device.read`。
+   * ⚠️ 与「管理操作」同一条纪律（`canManage`）：**能力不够就不给入口**，别让用户点进去
+   *    才被后端的 403 拒绝。能力还没取到时按"没有"处理（与本屏其它按钮一致）。
+   */
+  const canReadDevice = caps.capabilities.indexOf(CAP.DEVICE_READ) >= 0;
   /** 管理动作区里是否**至少有一件事**可做（没有就不给按钮 —— 按钮不骗人）。 */
   const canManageArea = canManage || canDecide || canDeviceRequest;
 
@@ -2917,22 +2939,25 @@ function DeviceScreen(props) {
     "data-oecm-spike": "tabs",
     role: "tablist",
     className: "oecm-tabbar",
-    children: [["device", "设备"], ["inspection", "巡检"]].map(function (pair) {
-      const on = tab === pair[0];
-      return jsx("button", {
-        key: pair[0],
-        type: "button",
-        role: "tab",
-        "aria-selected": on ? "true" : "false",
-        // 「巡检」页签沿用旧钩子（那个元素还在）；「设备」是本版新钩子 ⇒ 用 page- 前缀
-        // （量测/测试按它切片时不会命中旧实现里的四个页签）。
-        "data-oecm-spike": pair[0] === "inspection" ? "tab-inspection" : "page-tab-device",
-        "data-active": on ? "true" : "false",
-        className: "oecm-tab",
-        onClick: function () { props.onTab(pair[0]); },
-        children: pair[1],
-      });
-    }),
+    children: [["device", "设备"], ["inspection", "巡检"]]
+      // ★「交叉」只在令牌有 `device.read` 时出现（它打的路由要那条能力；见 canReadDevice）。
+      .concat(canReadDevice ? [["cross", "交叉"]] : [])
+      .map(function (pair) {
+        const on = tab === pair[0];
+        return jsx("button", {
+          key: pair[0],
+          type: "button",
+          role: "tab",
+          "aria-selected": on ? "true" : "false",
+          // 「巡检」页签沿用旧钩子（那个元素还在）；「设备」「交叉」是本版新钩子 ⇒ 用 page- 前缀
+          // （量测/测试按它切片时不会命中旧实现里的四个页签）。
+          "data-oecm-spike": pair[0] === "inspection" ? "tab-inspection" : pair[0] === "cross" ? "page-tab-cross" : "page-tab-device",
+          "data-active": on ? "true" : "false",
+          className: "oecm-tab",
+          onClick: function () { props.onTab(pair[0]); },
+          children: pair[1],
+        });
+      }),
   });
 
   // ── 设备页的「设备」页签：结论摘要（FAIL 在最前）→ 其余结果 + 关键事实 → 技术细节 ──
@@ -3002,6 +3027,19 @@ function DeviceScreen(props) {
       // 跑完 ⇒ 报告这时才在 OECM 里生成 ⇒ 让本屏重取一次（见 ProgressBlock 里的说明）
       onSettled: function () { setNonce(function (n) { return n + 1; }); },
     }),
+  });
+
+  /**
+   * 「交叉」页签。
+   *
+   * ⚠️ **只在打开这个页签时挂载**（切走就卸载）：后端那条路由是"打开页面读一次设备"的
+   *    语义，一次一条 NETCONF 会话 ⇒ 不做常驻轮询，也不在后台偷偷读。
+   */
+  const crossTab = mode !== "device" || tab !== "cross" || !canReadDevice ? null : jsx("div", {
+    key: "crosstab",
+    "data-oecm-spike": "page-cross-wrap",
+    className: "oecm-stack",
+    children: jsx(CrossLinksTab, { key: "xl", deviceId: deviceId }),
   });
 
   // ── 报告页：完整报告自己占一页（不再被页头 + 页签压在一个矮视口里）────────
@@ -3262,6 +3300,7 @@ function DeviceScreen(props) {
             progressWrap,
             deviceTab,
             inspectionTab,
+            crossTab,
           ] }),
       ] }),
       manageSheet,
@@ -5698,6 +5737,298 @@ function ProgressBlock(props) {
   });
 }
 
+// ============================================================================
+// ★★「交叉」页签：一台设备的**交叉连接**（本页当初被删是因为**没有数据源**）
+//
+// 后端 `GET /api/devices/cross-links?id=`（`DeviceCrossLinksRoutes`）上线后它有了唯一真源：
+// **现读设备**的一次 `links` 取数（不是上次巡检的快照）。
+//
+// 四个状态必须分得开（后端用状态码替我们把它们分开了，面板不许再合并）：
+//   · 正在读         —— 现读要建一次会话（秒级；后端上限 30s）
+//   · 有交叉         —— 逐条列：端口对 / 模式 / 两个方向的状态 / 四个衰减
+//   · **没有交叉**   —— `count:0`：设备**明确**回答"没有"，这是事实，不是错误
+//   · **取不到**     —— `502 cross_links_unavailable` 等：**绝不画成空表**
+//     （空表会被读成"没有交叉"这个断言；"没证据"和"没有"是两件事）
+//
+// ⚠️ 三条不许破的细节：
+//   ① `null`（本次没读到）≠ `LINK_DOWN` ⇒ 单元格显示「未返回」；缺了哪些位置由后端
+//      `missingPaths` 给（原文只进折叠）。后端模型里那条教训是"absent 解析成 DOWN 会让
+//      ONE_WAY 业务全量误报"，面板不重犯。
+//   ② 值照抄后端词汇表：`TWO_WAY` / `LINK_UP` 是**后端的词**，面板不起中文别名（纪律④）。
+//   ③ **不轮询**：后端写明"打开页面读一次"；唯一的刷新是用户点「重新读取」。
+// ============================================================================
+
+/** @oecm-cross-links:begin */
+/** 没读到的叶：**不是** LINK_DOWN、不是 0（后端 `missingPaths` 与之一一对应）。 */
+const CROSS_UNKNOWN = "未返回";
+
+/** 一个可空字段 → 单元格文本（`null`/`undefined`/空串 ⇒ 「未返回」）。 */
+function crossCell(value) {
+  if (value === null || value === undefined) return CROSS_UNKNOWN;
+  if (typeof value === "string" && value.trim() === "") return CROSS_UNKNOWN;
+  return String(value);
+}
+
+/**
+ * 一个方向的衰减：绝对值 + 相对值（单位 dBm，后端解析层已 ÷10）。
+ * ⚠️ 数值**原样**印（不四舍五入、不重算）；缺哪个就把哪个标成「未返回」。
+ */
+function crossAttenCell(absolute, relative) {
+  const shown = function (v) { return v === null || v === undefined ? CROSS_UNKNOWN : String(v) + " dBm"; };
+  return "绝对 " + shown(absolute) + " · 相对 " + shown(relative);
+}
+
+/**
+ * 一次取数结果 → 视图状态（纯函数：渲染与测试共用**同一份**判据）。
+ *
+ * `result` 是 `callJson` 的返回 `{ ok, status, body }`：
+ *   · 成功：`body.response` 就是后端那份 JSON（`device`/`takenAt`/`count`/`links`/`missingPaths`）
+ *   · 失败：宿主半边的 `body.error{code,message,detail}`，或上游顶层 `{error:"…",message:…}`
+ * ⚠️ 失败**没有** `links` 字段（连空数组都不给）：调用方据此**不可能**把"取不到"画成空表。
+ */
+function crossLinksView(result) {
+  const body = result !== null && result !== undefined && result.body !== null && result.body !== undefined ? result.body : null;
+  const up = body !== null && body.response !== undefined && body.response !== null && typeof body.response === "object" ? body.response : null;
+  if (result !== null && result !== undefined && result.ok === true && up !== null) {
+    const links = Array.isArray(up.links) ? up.links : [];
+    // ⚠️ `count` 用后端给的那个数（缺了才退回数组长度 —— 那是同一件事的另一种算法，不是重算口径）。
+    const count = typeof up.count === "number" ? up.count : links.length;
+    return {
+      kind: count === 0 ? "empty" : "links",
+      count: count,
+      status: result.status === undefined ? 200 : result.status,
+      device: textOf(up.device),
+      takenAt: textOf(up.takenAt),
+      links: links,
+      missingPaths: Array.isArray(up.missingPaths) ? up.missingPaths.map(function (p) { return textOf(p); }) : [],
+      raw: up,
+    };
+  }
+  const status = result === null || result === undefined || result.status === undefined ? 0 : result.status;
+  // 宿主半边自己的错误：{ error: { code, message, detail } }
+  const hostError = body !== null && body.error !== null && body.error !== undefined ? body.error : null;
+  if (hostError !== null && typeof hostError === "object") {
+    return {
+      kind: "error",
+      status: status,
+      code: textOf(hostError.code),
+      message: textOf(hostError.message),
+      detail: textOf(hostError.detail),
+      raw: body,
+    };
+  }
+  // 上游（OECM）的错误：顶层 { error: "code", message, step, reason, fixHint, … }，原样带回
+  const e = up !== null ? up : (body !== null ? body : {});
+  return {
+    kind: "error",
+    status: status,
+    code: typeof e.error === "string" ? e.error : "",
+    message: textOf(e.message) !== "" ? textOf(e.message) : "取不到这台设备的交叉连接",
+    step: textOf(e.step),
+    reason: textOf(e.reason),
+    fixHint: textOf(e.fixHint),
+    required: textOf(e.required),
+    raw: e,
+  };
+}
+/** @oecm-cross-links:end */
+
+/** 「交叉」页签打的那一条同源路由（`?id=` 只带设备 id —— 宿主半边不转发任意查询串）。 */
+function crossLinksUrl(deviceId) {
+  return ROUTES.CROSS_LINKS + "?id=" + encodeURIComponent(String(deviceId));
+}
+
+/**
+ * 取数壳：**打开页签时读一次** + 用户点「重新读取」再读一次；不做轮询、不缓存。
+ *
+ * ⚠️ 卸载时 `alive=false`：现读一次可能几秒，切走之后不允许再 setState。
+ */
+function CrossLinksTab(props) {
+  const React = require("react");
+  const jsx = require("react/jsx-runtime").jsx;
+  const [result, setResult] = React.useState(null);
+  const [nonce, setNonce] = React.useState(0);
+  React.useEffect(function () {
+    let alive = true;
+    setResult(null);
+    callJson(crossLinksUrl(props.deviceId)).then(function (r) {
+      if (alive) setResult(r);
+    });
+    return function () {
+      alive = false;
+    };
+  }, [props.deviceId, nonce]);
+  return jsx(CrossLinksView, {
+    view: result === null ? { kind: "loading" } : crossLinksView(result),
+    deviceId: props.deviceId,
+    onReload: function () { setNonce(function (n) { return n + 1; }); },
+  });
+}
+
+/**
+ * 「交叉」页签的**纯渲染**（`view` 由 [crossLinksView] 给出）。
+ *
+ * ⚠️ 正文只放**数据**与**操作事实**（读数时刻 / 缺了几个叶 / 后端原话）；
+ *    路由串、字段名、`missingPaths` 原文、原始 JSON 全部收进「技术细节」折叠
+ *    （纪律③：一个都不进正文，也一个都不删）。
+ */
+function CrossLinksView(props) {
+  const React = require("react");
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const Button = require(PRIMITIVES).Button;
+  const view = props.view !== null && props.view !== undefined ? props.view : { kind: "loading" };
+  const loading = view.kind === "loading";
+  const isRows = view.kind === "links" || view.kind === "empty";
+  const columns = ["源端口", "目的端口", "交叉模式", "源→目的", "目的→源", "源→目的 衰减", "目的→源 衰减"];
+
+  const subline = loading
+    ? "正在向设备读取交叉连接（现读设备，不是上次巡检的快照）…"
+    : view.kind === "error"
+      ? "本次没读到"
+      : (textOf(view.takenAt) === "" ? String(view.count) + " 条" : "读数时刻 " + formatLocal(view.takenAt) + " · " + String(view.count) + " 条");
+
+  let body;
+  if (loading) {
+    // ⚠️ 等待态写清"为什么慢"（现读设备 / 不是快照）：这是操作事实，用户据此决定要不要等。
+    body = jsx("div", {
+      key: "b",
+      "data-oecm-spike": "cross-loading",
+      style: { padding: "20px 16px", color: T.ink3, fontSize: "12.5px" },
+      children: "正在向设备读取交叉连接（现读设备，不是上次巡检的快照）…",
+    });
+  } else if (view.kind === "error") {
+    // ⚠️ 只显示**后端原话**（message + fixHint）：面板不编诊断、不猜设备状态。
+    body = jsxs("div", {
+      key: "b",
+      "data-oecm-spike": "cross-error",
+      "data-status": String(view.status),
+      style: { padding: "14px 16px", display: "grid", gap: T.s2 },
+      children: [
+        jsx("div", { key: "m", "data-oecm-spike": "cross-error-message", style: { fontSize: "13px", color: T.dangerInk, lineHeight: 1.65 }, children: view.message }),
+        view.fixHint === "" ? null : jsx("div", { key: "f", "data-oecm-spike": "cross-error-hint", style: { fontSize: "12.5px", color: T.ink2, lineHeight: 1.65 }, children: view.fixHint }),
+      ],
+    });
+  } else if (view.kind === "empty") {
+    // ★ 空态：设备**明确**回答"没有交叉"。中性文字（不是红色、不是"未评估"）。
+    body = jsx("div", {
+      key: "b",
+      "data-oecm-spike": "cross-empty",
+      style: { padding: "22px 16px", color: T.ink3, fontSize: "12.5px" },
+      children: "这台设备当前没有交叉连接。",
+    });
+  } else {
+    body = jsxs("div", {
+      key: "b",
+      "data-oecm-spike": "cross-table-wrap",
+      children: [
+        view.missingPaths.length === 0
+          ? null
+          : jsx("div", {
+            key: "mp",
+            "data-oecm-spike": "cross-missing",
+            style: { padding: "10px 16px", fontSize: "12px", color: T.warnInk, borderBottom: "1px solid " + T.line, lineHeight: 1.6 },
+            children: "本次读数有 " + String(view.missingPaths.length) + " 个字段没有返回（表里写「未返回」的那些格子）—— 没返回不等于该方向断开。",
+          }),
+        jsxs("table", {
+          "data-oecm-spike": "cross-table",
+          style: { width: "100%", borderCollapse: "separate", borderSpacing: 0 },
+          children: [
+            jsx("thead", {
+              key: "h",
+              children: jsx("tr", {
+                children: columns.map(function (c, i) { return jsx("th", { key: "h" + String(i), style: TH, children: c }); }),
+              }),
+            }),
+            jsx("tbody", {
+              key: "b",
+              children: view.links.map(function (link, i) {
+                const row = link !== null && link !== undefined ? link : {};
+                const cell = i === view.links.length - 1 ? TD_LAST : TD;
+                const mono = Object.assign({}, cell, { fontFamily: T.mono, fontSize: "12px" });
+                return jsxs("tr", {
+                  key: "l" + String(i),
+                  "data-oecm-spike": "cross-row",
+                  "data-src-port": textOf(row.srcPort),
+                  "data-dst-port": textOf(row.dstPort),
+                  children: [
+                    jsx("td", { key: "s", style: mono, children: textOf(row.srcPort) }),
+                    jsx("td", { key: "d", style: mono, children: textOf(row.dstPort) }),
+                    jsx("td", { key: "m", style: cell, children: crossCell(row.crossMode) }),
+                    jsx("td", { key: "a", style: cell, children: crossCell(row.srcDstState) }),
+                    jsx("td", { key: "b", style: cell, children: crossCell(row.dstSrcState) }),
+                    jsx("td", { key: "c", style: cell, children: crossAttenCell(row.srcDstAbsoluteAttenDbm, row.srcDstRelativeAttenDbm) }),
+                    jsx("td", { key: "e", style: cell, children: crossAttenCell(row.dstSrcAbsoluteAttenDbm, row.dstSrcRelativeAttenDbm) }),
+                  ],
+                });
+              }),
+            }),
+          ],
+        }),
+      ],
+    });
+  }
+
+  // ── 「技术细节」：原始 JSON 与一切内部标识符都在这里（正文一个字都不留）──────
+  const raw = view.raw !== undefined && view.raw !== null ? view.raw : null;
+  const tech = raw === null ? null : jsxs("details", {
+    key: "tech",
+    "data-oecm-spike": "cross-tech",
+    className: "oecm-details",
+    children: [
+      jsx("summary", { key: "s", className: "oecm-details-summary", children: "技术细节（后端原始字段）" }),
+      jsxs("div", { key: "b", style: { padding: "0 14px 12px", display: "grid", gap: "7px" }, children: [
+        jsx(TechRow, {
+          key: "st",
+          slot: "cross-tech-status",
+          label: "本次读数",
+          value: "HTTP " + String(view.status),
+        }),
+        isRows ? null : jsx(TechRow, { key: "code", slot: "cross-tech-code", label: "error", value: view.code === "" ? "（没有 code）" : view.code }),
+        isRows ? null : jsx(TechRow, { key: "req", slot: "cross-tech-required", label: "required", value: view.required === "" ? "（没有）" : view.required }),
+        isRows ? null : jsx(TechRow, { key: "step", slot: "cross-tech-step", label: "step", value: view.step === "" ? "（没有）" : view.step }),
+        isRows ? null : jsx(TechRow, { key: "reason", slot: "cross-tech-reason", label: "reason", value: view.reason === "" ? "（没有）" : view.reason }),
+        jsx("div", {
+          key: "json",
+          "data-oecm-spike": "cross-tech-json",
+          style: { fontFamily: T.mono, fontSize: "11.5px", color: T.ink2, whiteSpace: "pre-wrap", wordBreak: "break-all", fontVariantNumeric: "tabular-nums" },
+          children: JSON.stringify(raw, null, 2),
+        }),
+      ] }),
+    ],
+  });
+
+  return jsxs("section", {
+    "data-oecm-spike": "page-cross",
+    "data-phase": view.kind,
+    "data-count": isRows ? String(view.count) : "",
+    className: "oecm-card",
+    children: [
+      jsxs("div", {
+        key: "h",
+        className: "oecm-section-head",
+        children: [
+          jsx("h2", { key: "t", className: "oecm-section-title", children: "交叉连接" }),
+          jsx("span", { key: "s", className: "oecm-page-sub", children: subline }),
+          jsx("div", { key: "sp", style: { flex: 1 } }),
+          // ⚠️ 读取中**不给**按钮：现读一次就是一条会话，不能让用户叠着发。
+          loading ? null : jsx(Button, {
+            key: "r",
+            "data-oecm-spike": "cross-reload",
+            variant: "outline",
+            size: "sm",
+            title: "重新向设备读一次交叉连接（每次都是现读，不取缓存）",
+            onClick: props.onReload,
+            children: "重新读取",
+          }),
+        ],
+      }),
+      body,
+      tech,
+    ],
+  });
+}
+
 /** 后端给的计数**只读一次**成数字：只为了"要不要换色 / 要不要显示"这一个判断，不改写、不重算。 */
 function countOf(value) {
   if (value === null || value === undefined || value === "") return null;
@@ -6160,7 +6491,7 @@ function OecmPanel() {
   const back = React.useCallback(function () {
     setView(function (v) {
       if (v.name === "report") {
-        return { name: "device", deviceId: v.deviceId, tab: v.tab === "inspection" ? "inspection" : "device" };
+        return { name: "device", deviceId: v.deviceId, tab: deviceTabOf(v.tab) };
       }
       return { name: "list" };
     });
@@ -6170,7 +6501,7 @@ function OecmPanel() {
   const goTab = React.useCallback(function (tab) {
     setView(function (v) {
       if (v.name !== "device") return v;
-      return { name: "device", deviceId: v.deviceId, tab: tab === "inspection" ? "inspection" : "device" };
+      return { name: "device", deviceId: v.deviceId, tab: deviceTabOf(tab) };
     });
   }, []);
 

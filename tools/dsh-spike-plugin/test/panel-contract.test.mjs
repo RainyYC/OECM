@@ -61,7 +61,11 @@ const codeOf = (rel) => { const c = CODE.get(rel); assert.ok(c !== undefined, "�
  *    最坏是轻微多含（反向检查里已被信封键/白名单处理）。
  */
 function fnBlock(code, name) {
-  const m = new RegExp("fun " + name + "\\s*\\(").exec(code);
+  // ⚠️ t3 起这里也认**带接收者**的扩展函数（`private fun StringBuilder.appendLink(...)`）：
+  //    交叉连接那一路的 JSON 是在 `appendLink` 里手写出去的。这条放宽**没有削弱**本网：
+  //    它仍然要求"确有这个函数"，仍然把它**自己的函数体**切出来（切不干净的话，
+  //    下面的字段存在性只会多含、不会少含；少含的那种情况依旧红）。
+  const m = new RegExp("fun (?:[A-Za-z0-9_]+\\.)?" + name + "\\s*\\(").exec(code);
   assert.ok(m !== null, "找不到函数：" + name);
   const end = code.indexOf("\n    }", m.index);
   return code.slice(m.index, end === -1 ? Math.min(code.length, m.index + 2500) : end);
@@ -167,6 +171,15 @@ const ROW_FIELDS = {
   "GET /api/inspection/progress": {
     file: "app/src/main/kotlin/com/oecm/app/InspectionProgressRoutes.kt", render: "json", append: true,
     fields: ["device", "state", "doneSteps", "totalSteps", "currentStep", "startedAt", "finishedAt", "failedStep", "message"],
+  },
+  // ★ t3：「交叉」页签读的每一条交叉（`links[i]`）—— 字段名 = `CrossLink` 模型字段名。
+  //   ⚠️ 那个 JSON 是在**扩展函数** `StringBuilder.appendLink` 里手写出去的（用 append，不是 Pair）。
+  "GET /api/devices/cross-links": {
+    file: "app/src/main/kotlin/com/oecm/app/DeviceCrossLinksRoutes.kt", render: "appendLink", append: true,
+    fields: [
+      "srcPort", "dstPort", "crossMode", "srcDstState", "dstSrcState",
+      "srcDstAbsoluteAttenDbm", "srcDstRelativeAttenDbm", "dstSrcAbsoluteAttenDbm", "dstSrcRelativeAttenDbm",
+    ],
   },
 };
 
@@ -332,12 +345,13 @@ test("★ 类型层（进度）：数字字段是**裸数字**（不是带引号
 });
 
 test("★ 类型层：白名单条目数钉死（新增/删除都要显式改）—— 防它慢慢变成摆设", () => {
-  assert.equal(Object.keys(ROW_FIELDS).length, 4);
+  assert.equal(Object.keys(ROW_FIELDS).length, 5);
   assert.equal(Object.keys(BODY_FIELDS).length, 10);
   assert.equal(TYPE_FACTS.length, 5);
   const rows = Object.values(ROW_FIELDS).reduce((n, s) => n + s.fields.length, 0);
   const bodies = Object.values(BODY_FIELDS).reduce((n, s) => n + s.fields.length, 0);
-  assert.equal(rows, 8 + 11 + 9 + 9, "行字段白名单条目数变了（"+rows+"）");
+  // ★ t3 起 = 8 + 11 + 9 + 9 + 9（第 5 组是交叉连接：端口对 2 + 模式 1 + 两个方向状态 2 + 四个衰减 4）
+  assert.equal(rows, 8 + 11 + 9 + 9 + 9, "行字段白名单条目数变了（"+rows+"）");
   // ⚠️ 10 条：设备创建（含 hostKey）/ 写凭据 / 无状态取指纹 / 无状态凭据测试 /
   //          按 id 取指纹（宿主仍代理）/ 触发 / 设备变更 3 条 / 巡检审批。
   assert.equal(bodies, 4 + 3 + 2 + 5 + 1 + 2 + 6 + 3 + 5 + 2, "请求体白名单条目数变了（"+bodies+"）");

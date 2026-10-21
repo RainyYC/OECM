@@ -106,6 +106,12 @@ export const ROUTES = {
   DEVICE_EXECUTE: "/oecm/device-requests/execute",
   /** ★ t83：某台设备的巡检进度（**纯读、立刻返回**；轮询间隔由前端定）。 */
   PROGRESS: "/oecm/inspection/progress",
+  /**
+   * ★ 某台设备的**交叉连接**（`?id=`；只读）。
+   * ⚠️ 与 [REPORT] 不是一回事：报告来自 OECM 的内存，而**这条会真的现读设备**
+   *    （一次 NETCONF 会话 + 一个 `links` RPC）⇒ 慢，且可能取不到（见 [CROSS_LINKS_TIMEOUT_MS]）。
+   */
+  CROSS_LINKS: "/oecm/devices/cross-links",
 };
 
 /**
@@ -562,6 +568,8 @@ export const UPSTREAM = {
   DEVICE_REJECT: "/api/device-requests/reject",
   DEVICE_EXECUTE: "/api/device-requests/execute",
   PROGRESS: "/api/inspection/progress",
+  /** ★ 交叉连接（`GET`，`?id=`；**现读设备**，见 [CROSS_LINKS_TIMEOUT_MS]）。 */
+  DEVICE_CROSS_LINKS: "/api/devices/cross-links",
 };
 
 /**
@@ -576,6 +584,19 @@ export const UPSTREAM = {
  *    真超时了也仍然报 `API_UNREACHABLE`（如实说"没测成"，不猜原因）。
  */
 export const CREDENTIAL_TEST_TIMEOUT_MS = 20000;
+
+/**
+ * ★★ 交叉连接这条路由的等待预算（毫秒）—— 与 `config.timeoutMs`（默认 5000）**分开**。
+ *
+ * ⚠️ 为什么：这条路由是**现读设备**（一次 NETCONF 会话 + 一个 `links` RPC），
+ *    后端自己给了 30s 上限（`DeviceCrossLinksRoutes.DEFAULT_READ_TIMEOUT_MS`）。
+ *    代理若只等 5s，用户看到的是**代理超时**（`API_UNREACHABLE`）而不是后端那句
+ *    "取不到 ≠ 没有交叉"（`cross_links_unavailable`）—— 后者才是有稳定 code 的结论。
+ * ⚠️ 必须**大于**后端的上限，否则后端的 502 永远来不到浏览器
+ *    （`test/cross-links.test.mjs` 会读后端那个常量来钉这一条，后端调大就会红）。
+ * ⚠️ 超时仍然如实报 `API_UNREACHABLE`（"没读到"），不猜设备有没有交叉。
+ */
+export const CROSS_LINKS_TIMEOUT_MS = 35000;
 
 /**
  * 读一个 JSON 请求体（有上限；超限 / 不是 JSON ⇒ 明确拒绝，不静默当空对象）。
@@ -834,6 +855,17 @@ export function apply(ctx, config) {
   //    后端那条路由是"一次调用=一次快照读"，轮询间隔由前端定）
   registerJson(ROUTES.PROGRESS, "oecm-dsh-spike: progress proxy", ["GET", "HEAD"], (req) =>
     callUpstream(cfg, { method: "GET", path: UPSTREAM.PROGRESS, query: queryOf(req, "device") }));
+
+  // ⑰ 交叉连接（`?id=` 纯读透传；**这条真的会现读设备** ⇒ 用它自己的等待预算）
+  //    ⚠️ 不轮询：后端那条路由是"打开页面读一次"的语义（每次一条会话），
+  //       面板只在挂载/用户点「重新读取」时打它。
+  registerJson(ROUTES.CROSS_LINKS, "oecm-dsh-spike: device cross-links proxy", ["GET", "HEAD"], (req) =>
+    callUpstream(cfg, {
+      method: "GET",
+      path: UPSTREAM.DEVICE_CROSS_LINKS,
+      query: queryOf(req, "id"),
+      timeoutMs: CROSS_LINKS_TIMEOUT_MS,
+    }));
 
   // ⑮ 批准 / 拒绝设备变更申请（只有人能；覆盖凭据还要回挑战 `confirm=<deviceId>`）
   for (const spec of [
