@@ -12,9 +12,11 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   apply,
@@ -32,6 +34,9 @@ import {
   ROUTES,
   SpikeConfigError,
 } from "../lib/index.js";
+
+/** 本文件所在目录（源码级反向断言要用它定位 `lib/index.js`）。 */
+const here = dirname(fileURLToPath(import.meta.url));
 
 /** 造一个只含 human 行的令牌文件（0600 语义在 OECM 侧保证，这里只管内容）。 */
 async function tokenFile(text = "TOKEN-human Human human\nTOKEN-agent Bot agent\n") {
@@ -642,10 +647,11 @@ test("★ t83：进度路由已代理（?device= 原样透传、纯读），且 
 });
 
 // ===========================================================================
-// ⑩ 按设备取报告（`?id=`）与过渡期回落
+// ⑩ 按设备取报告（`?id=`）：**一次请求、一条路径**
 //
-// 这张网要防的是**静默错人**：旧后端不认 `?id=` 时会 200 + 最近一份（不是报错），
-// 只看状态码就会把别台设备的报告当成这一台的。
+// 这一节原来钉的是"过渡期回落链"（`?id=` → 旧别名 `?device=` → 全局）。后端 `?id=` 上线后
+// 那条链成了死代码，已删；下面改成**反向断言**：那些回落路径**不该再存在**。
+// ⚠️ 它们守的仍是同一件事 —— **不许静默错人**：别台设备的报告绝不能被当成这一台的。
 // ===========================================================================
 
 /** 按顺序回放的 fetch 替身；`outcomes` 的元素与 [fakeFetch] 同形。 */
@@ -666,32 +672,41 @@ function scriptedFetch(outcomes) {
   return fn;
 }
 
-test("★★ 报告：`?id=` 命中 ⇒ 只打一次上游，URL 带 id，lookup=id", async () => {
+test("★★ 报告：`?id=` 命中 ⇒ 只打一次上游、URL 带 id，且信封里**没有** lookup（回落链已删）", async () => {
   const cfg = await okConfig();
   const fetchFn = scriptedFetch([{ status: 200, body: JSON.stringify({ device: "PORT9", reports: [], notRun: [] }) }]);
   const r = await fetchReport(cfg, { deviceId: "PORT9", fetch: fetchFn });
   assert.equal(r.status, 200);
-  assert.equal(r.body.lookup, "id", "命中新路由时必须标 lookup=id（面板据此不显示临时提示）");
-  assert.deepEqual(fetchFn.urls, ["http://127.0.0.1:3921/api/inspection-report?id=PORT9"]);
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.report.device, "PORT9");
+  assert.deepEqual(fetchFn.urls, ["http://127.0.0.1:3921/api/inspection-report?id=PORT9"], "必须只打一次、且只打 `?id=`");
+  // 反向断言：`lookup` 只服务于已删的回落链（它用来告诉面板"这份是临时取法"）。
+  assert.equal("lookup" in r.body, false, "`lookup` 还在响应信封里 —— 回落链的残留字段必须一起删掉");
 });
 
-test("★★ 旧后端忽略 `?id=`（200 + 别台设备）⇒ 回落旧别名 `?device=`，并标 lookup", async () => {
+test("★★ `?id=` 返回了别台设备 ⇒ 不回落 `?device=`、不退全局，也不把那份报告交出去", async () => {
   const cfg = await okConfig();
   const fetchFn = scriptedFetch([
     { status: 200, body: JSON.stringify({ device: "OTHER", reports: [], notRun: [] }) },
     { status: 200, body: JSON.stringify({ device: "PORT9", reports: [], notRun: [] }) },
   ]);
   const r = await fetchReport(cfg, { deviceId: "PORT9", fetch: fetchFn });
-  assert.equal(r.status, 200);
-  assert.equal(r.body.report.device, "PORT9", "回落之后必须拿到请求的那台，而不是碰巧最近一份");
-  assert.equal(r.body.lookup, "legacy-device-param");
-  assert.deepEqual(fetchFn.urls, [
-    "http://127.0.0.1:3921/api/inspection-report?id=PORT9",
-    "http://127.0.0.1:3921/api/inspection-report?device=PORT9",
-  ], "必须先 `?id=`、再旧别名；顺序反了就等于没优先用新契约");
+  // 反向断言①：旧别名 `?device=` 这条回落路径不该再被请求（留着就是死代码 + 静默错人的机会）。
+  assert.deepEqual(
+    fetchFn.urls,
+    ["http://127.0.0.1:3921/api/inspection-report?id=PORT9"],
+    "回落链还在：除 `?id=` 之外又打了别的请求",
+  );
+  assert.equal(fetchFn.urls.some((u) => u.includes("device=")), false, "还有请求在用旧别名 `?device=`");
+  // 反向断言②：别台设备的报告不得被当成本台的（旧实现会把它带回去/或退到全局后再带回去）。
+  assert.equal(r.body.ok, false, "别台设备的报告被当成这次请求的结果了");
+  assert.equal("report" in r.body, false, "响应体里不该出现 report");
+  assert.equal(r.body.error.code, ErrorCode.UPSTREAM_ERROR, "设备不符必须作为一个可区分的上游错误报出来");
+  assert.match(r.body.error.detail, /PORT9/, "detail 要点明请求的是哪台设备");
+  assert.match(r.body.error.detail, /OTHER/, "detail 要点明后端给的是哪台设备");
 });
 
-test("★★ `?id=` 明确说 no_report ⇒ 404 + NO_REPORT + lookup=id（不再回落、不拿别台顶替）", async () => {
+test("★★ `?id=` 明确说 no_report ⇒ 404 + NO_REPORT（不回落、不拿别台顶替、信封里没有 lookup）", async () => {
   const cfg = await okConfig();
   const fetchFn = scriptedFetch([
     { status: 404, body: JSON.stringify({ error: "no_report", message: "设备 PORT9 还没有报告：已知设备：OTHER。" }) },
@@ -700,36 +715,61 @@ test("★★ `?id=` 明确说 no_report ⇒ 404 + NO_REPORT + lookup=id（不再
   assert.equal(r.status, 404);
   assert.equal(r.body.ok, false);
   assert.equal(r.body.error.code, ErrorCode.NO_REPORT);
-  assert.equal(r.body.lookup, "id");
+  assert.equal("lookup" in r.body, false, "错误信封里还带着回落链的 lookup");
   assert.match(r.body.error.message, /PORT9/, "后端那句点名设备的话必须原样带回");
   assert.equal(fetchFn.urls.length, 1, "no_report 是明确结论，不该再回落/重试");
 });
 
-test("★★ 旧别名也说 no_report ⇒ 404 + NO_REPORT，但 lookup=legacy（面板要显示临时取法）", async () => {
+test("★★ 旧别名 `?device=` 的回落已不存在：`no_report` 之后也不会再打第二次", async () => {
+  // 这条原来钉"旧别名也说 no_report ⇒ lookup=legacy（面板要显示临时取法）"。
+  // 现在反向断言：回落链删掉之后，`?id=` 拿到什么都不会触发第二次请求，尤其不会有 `?device=`。
   const cfg = await okConfig();
   const fetchFn = scriptedFetch([
-    { status: 200, body: JSON.stringify({ device: "OTHER", reports: [], notRun: [] }) },
     { status: 404, body: JSON.stringify({ error: "no_report", message: "设备 PORT9 还没有报告：已知设备：OTHER。" }) },
+    { status: 200, body: JSON.stringify({ device: "PORT9", reports: [], notRun: [] }) },
   ]);
   const r = await fetchReport(cfg, { deviceId: "PORT9", fetch: fetchFn });
+  assert.equal(fetchFn.urls.length, 1, "`?id=` 说过 no_report 之后还去试旧别名 —— 那条回落链必须已经删掉");
+  assert.equal(fetchFn.urls[0].includes("?id=PORT9"), true, "唯一的请求应当是 `?id=PORT9`");
   assert.equal(r.status, 404);
   assert.equal(r.body.error.code, ErrorCode.NO_REPORT);
-  assert.equal(r.body.lookup, "legacy-device-param");
-  assert.match(r.body.error.message, /PORT9/);
+  assert.equal("lookup" in r.body, false);
 });
 
-test("★★ 两条按设备的路都不成立（400）⇒ 退到全局并标 lookup=global；设备不符由面板按空态处理", async () => {
+test("★★ `?id=` 拿到 400 ⇒ 直接报上游错误，不退到 `?device=` / 全局（只有一次请求）", async () => {
   const cfg = await okConfig();
   const fetchFn = scriptedFetch([
     { status: 400, body: JSON.stringify({ error: "bad_request", message: "未知查询参数" }) },
-    { status: 400, body: JSON.stringify({ error: "bad_request", message: "未知查询参数" }) },
+    { status: 200, body: JSON.stringify({ device: "OTHER", reports: [], notRun: [] }) },
     { status: 200, body: JSON.stringify({ device: "OTHER", reports: [], notRun: [] }) },
   ]);
   const r = await fetchReport(cfg, { deviceId: "PORT9", fetch: fetchFn });
+  assert.equal(fetchFn.urls.length, 1, "400 之后还在回落（旧别名 / 全局）—— 那条链必须已经删掉");
+  assert.equal(r.status, 502);
+  assert.equal(r.body.error.code, ErrorCode.UPSTREAM_ERROR);
+  assert.equal("report" in r.body, false, "上游 400 不得被当成一份报告");
+});
+
+test("★ 不带 `id` 时仍取全局（最近一份）：URL 不带查询串，行为与删链之前一致", async () => {
+  const cfg = await okConfig();
+  const fetchFn = scriptedFetch([{ status: 200, body: JSON.stringify({ device: "PORT1", reports: [], notRun: [] }) }]);
+  const r = await fetchReport(cfg, { fetch: fetchFn });
   assert.equal(r.status, 200);
-  assert.equal(r.body.lookup, "global", "退到全局必须显式标出来（不许静默）");
-  assert.equal(r.body.report.device, "OTHER");
-  assert.equal(fetchFn.urls.length, 3, "应当依次试 id → device → global");
+  assert.equal(r.body.report.device, "PORT1");
+  assert.deepEqual(fetchFn.urls, ["http://127.0.0.1:3921/api/inspection-report"]);
+  assert.equal("lookup" in r.body, false);
+});
+
+test("★★ 宿主半边源码里不再有回落链的残留（旧别名 `?device=` 请求 / `lookup` / 过渡期注释）", () => {
+  // 反向的源码级网：上面几条钉的是"行为"，这一条钉的是"死代码真的被删掉了，而不是留着不用"。
+  // ⚠️ 只钉**报告回落链**那一处请求：巡检进度路由（`GET /api/inspection/progress?device=`）
+  //    也合法地用 `device=` 作查询参数 —— 把它一起断言成"不许出现"就是错网。
+  const src = readFileSync(join(here, "..", "lib", "index.js"), "utf8");
+  assert.equal(src.includes('"?device=" + encodeURIComponent'), false, "还留着旧别名 `?device=` 的报告请求（回落链的死代码）");
+  assert.equal(src.includes("legacy-device-param"), false, "还留着 `legacy-device-param` 这个 lookup 取值");
+  assert.equal(src.includes("lookup"), false, "还留着 `lookup` 字段或它的字样");
+  assert.match(src, /UPSTREAM_PATH \+[\s\S]{0,120}\?id=/u, "按设备取报告的 `?id=` 不该被一起删掉");
+  assert.equal(/上线后删除|过渡期回落/u.test(src), false, "还有\"后端上线后删除\"的过渡期注释");
 });
 
 test("★★ 无状态取指纹代理：只转发到 trust/probe-host，报文原样", async () => {

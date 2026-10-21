@@ -435,7 +435,7 @@ test("★★ 报告按设备取：取数 URL 带 ?id=，且「报告不是本台
     "报告取数没有带上当前设备 id（又回到「最近收到的一份」了）",
   );
   assert.equal(source.includes("reportIsOtherDevice"), false, "「报告不是这台设备的」提示还留着（按设备取之后它不该再出现）");
-  // 后端若仍返回了别台设备（过渡期全局回落）⇒ 本屏按"没有报告"处理，绝不冒充。
+  // 后端若仍返回了别台设备 ⇒ 本屏按"没有报告"处理，绝不冒充。
   assert.match(
     source,
     /rawRepDevice !== "" && rawRepDevice !== deviceId \? null : rawRep/u,
@@ -447,8 +447,15 @@ test("★★ 报告按设备取：取数 URL 带 ?id=，且「报告不是本台
   assert.match(
     source,
     /rawReportDevice !== "" && rawReportDevice !== String\(props\.deviceId\)/u,
-    "完整报告页没有校验报告属于哪台设备（过渡期会把别台的报告整页显示出来）",
+    "完整报告页没有校验报告属于哪台设备（会把别台的报告整页显示出来）",
   );
+  // ★★ 反向断言（回落链已删，后端 `?id=` 已上线）：面板不该再有任何"临时取法"的痕迹。
+  //    ⚠️ 这几条**不是**重复：删掉回落链时最容易漏的就是面板这一半（文案、状态字段、提示块）。
+  assert.equal(source.includes("临时取法"), false, "「临时取法」提示还在 —— 那是已删回落链的产物");
+  assert.equal(source.includes("page-report-compromise"), false, "回落提示那块 WizNote 还挂着（page-report-compromise）");
+  assert.equal(source.includes("legacy-device-param"), false, "源码里还留着旧别名回落的取值 legacy-device-param");
+  assert.equal(source.includes("body.lookup"), false, "面板还在读宿主信封里的 lookup 字段（那个字段已删）");
+  assert.equal(source.includes("state.lookup"), false, "面板状态里还留着 lookup（回落链的残留）");
 });
 
 test("★★ 没有报告 ⇒ 中性空态「这台设备还没有巡检报告」+「去跑一次」，不是红色错误", () => {

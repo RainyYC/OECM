@@ -2073,7 +2073,6 @@ window.__ModuleLoader__.load({
 		 *   「刷新(只读)」只动「本页取数」；「重新巡检」会动「巡检开始」。
 		 * ★ 报告**按设备取**（`?id=`）：这一屏的摘要与完整报告都只属于当前设备；
 		 *   某台设备没有报告时显示中性空态，不拿别台设备的报告顶替（见 [ReportEmpty]）。
-		 *   ⚠️ 过渡期后端还没上线 `?id=` 时，宿主半边的回落会在正文里显式标注「临时取法」。
 		 *
 		 * ⚠️ 纪律③：本组件**只呈现**后端给的结论，**不做任何"这算不算问题"的判断**——
 		 *    不做健康度汇总、不根据 FAIL 数给结论、不推导严重级别。
@@ -2169,9 +2168,9 @@ window.__ModuleLoader__.load({
 		  const rawReport = state.envelope.report ?? {};
 		  const rawReportDevice = textOf(rawReport.device);
 		  /**
-		   * ★★ 绝不显示别台设备的报告：过渡期退回全局时，宿主可能把"最近一份"带回来。
-		   * 按设备取报告之后，这种报告**不是这台设备的** —— 宁可显示空态，也不冒充。
-		   * （宿主的 `lookup` 会在正文上方显示"临时取法"，不会静默。）
+		   * ★★ 绝不显示别台设备的报告（与宿主半边那道判据同向的**兜底**）：
+		   * 报告若不是这一台的，宁可显示空态，也不冒充。宿主半边已经会把"设备不符"报成错误；
+		   * 这里再挡一道，是为了面板与宿主版本不同步时也不会静默错人。
 		   */
 		  if (rawReportDevice !== "" && rawReportDevice !== String(props.deviceId)) {
 		    return jsx(ReportEmpty, {
@@ -2601,8 +2600,6 @@ window.__ModuleLoader__.load({
 		    setState({ phase: "loading" });
 		    // ★★ 按设备取报告：契约是 `?id=<deviceId>`。以前这里取的是"最近收到的一份"，
 		    //    于是设备页会把别台设备的报告当成这一台的（改版前要靠一句"不是本台"的提示兜底）。
-		    //    ⚠️ 过渡期：后端 `?id=` 还没上线时，宿主半边会回落（旧别名 → 全局），并在信封里
-		    //       带 `lookup`；本屏据此显示"这是临时取法"，**不静默**。
 		    fetch(ROUTE + "?id=" + encodeURIComponent(deviceId), { headers: { accept: "application/json" } })
 		      .then(async (res) => {
 		        let body = null;
@@ -2612,9 +2609,8 @@ window.__ModuleLoader__.load({
 		          body = null;
 		        }
 		        if (!alive) return;
-		        const lookup = body !== null && typeof body.lookup === "string" ? body.lookup : "id";
 		        if (body === null) {
-		          setState({ phase: "error", lookup, error: { code: "UPSTREAM_ERROR", message: "本插件的宿主路由没有返回 JSON", detail: "HTTP " + String(res.status) } });
+		          setState({ phase: "error", error: { code: "UPSTREAM_ERROR", message: "本插件的宿主路由没有返回 JSON", detail: "HTTP " + String(res.status) } });
 		        } else if (body.ok === true) {
 		          // ⚠️ 只在**换了设备**时清空折叠状态与筛选项（见 expanded 的注释）；同设备重跑不清。
 		          const device = body.report ? String(body.report.device) : null;
@@ -2623,16 +2619,16 @@ window.__ModuleLoader__.load({
 		            setFilter("all");
 		          }
 		          deviceRef.current = device;
-		          setState({ phase: "ok", lookup, envelope: body });
+		          setState({ phase: "ok", envelope: body });
 		        } else {
-		          setState({ phase: "error", lookup, error: body.error ?? { code: "UPSTREAM_ERROR", message: "未知错误形状", detail: JSON.stringify(body).slice(0, 200) } });
+		          setState({ phase: "error", error: body.error ?? { code: "UPSTREAM_ERROR", message: "未知错误形状", detail: JSON.stringify(body).slice(0, 200) } });
 		        }
 		      })
 		      .catch((e) => {
 		        if (!alive) return;
 		        // ⚠️ 这是"连本插件的宿主路由都失败"（插件没挂上/宿主没起来），
 		        //    与"宿主连不上 OECM"是**两层**，故给不同的 code。
-		        setState({ phase: "error", lookup: "id", error: { code: "PLUGIN_ROUTE_UNAVAILABLE", message: "连本插件的宿主路由失败（插件可能没挂载）", detail: String(e.message ?? e) } });
+		        setState({ phase: "error", error: { code: "PLUGIN_ROUTE_UNAVAILABLE", message: "连本插件的宿主路由失败（插件可能没挂载）", detail: String(e.message ?? e) } });
 		      });
 		    return () => {
 		      alive = false;
@@ -2656,27 +2652,13 @@ window.__ModuleLoader__.load({
 		   * ★★ 报告**只能是这台设备的**。
 		   *
 		   * 改版前取的是"最近收到的一份" ⇒ 别台设备的报告会出现在这台设备的页面上，
-		   * 只能靠一句"不是本台"的警告兜底。现在查询带上了设备 id；若后端还不支持按设备取
-		   * （过渡期回落），宿主会退到全局 —— 此时**宁可显示"还没有报告"，也不冒充**。
-		   * `lookup` 会把"这是临时取法"显示在下面，不静默。
+		   * 只能靠一句"不是本台"的警告兜底。现在查询带上了设备 id（宿主半边也会把"设备不符"
+		   * 报成错误）—— 这里再挡一道：**宁可显示"还没有报告"，也不冒充**。
 		   */
 		  const rep = rawRep !== null && rawRepDevice !== "" && rawRepDevice !== deviceId ? null : rawRep;
 		  const repDevice = rep === null ? "" : textOf(rep.device);
 		  const repReceived = rep === null ? "" : textOf(rep.receivedAt);
 		  const noReport = state.phase === "error" && state.error !== undefined && state.error !== null && state.error.code === "NO_REPORT";
-		  const lookup = typeof state.lookup === "string" ? state.lookup : "id";
-		  /**
-		   * 过渡期的**可见妥协**：只在这两种回落上出现（正常走 `?id=` 时一个字都不显示）。
-		   * ⚠️ 后端按设备取报告上线后，这段文案与宿主半边的回落一起删（见 lib/index.js 的注释）。
-		   */
-		  const compromiseText = lookup === "legacy-device-param"
-		    ? "临时取法：按设备取报告的新查询参数还没在后端生效，这一份是用旧参数查到的（设备正确）。新路由上线后这条提示会自动消失。"
-		    : lookup === "global"
-		      ? "临时取法：后端还不支持按设备取报告，这里只能拿到最近一次的报告；若它不是这台设备的，本页按「还没有报告」显示。新路由上线后这条提示会自动消失。"
-		      : "";
-		  const compromiseNote = compromiseText === ""
-		    ? null
-		    : jsx(WizNote, { slot: "page-report-compromise", tone: "warn", children: compromiseText });
 		  /**
 		   * 按**后端报出来的 status** 逐个数（不是重算判据）：这些数字只用于摘要里的
 		   * "哪一项有 FAIL / 其余状态各多少条"，判定仍然只属于报告里每一条结果自己。
@@ -2867,14 +2849,12 @@ window.__ModuleLoader__.load({
 		            ? jsx("div", { key: "raw", style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" }, children:
 		              "id=" + textOf(facts.row.id) + " · trust=" + textOf(facts.row.trust) + " · credential=" + textOf(facts.row.credential) })
 		            : null,
-		          // ★ 报告来源：现在**按设备取**（`?id=`）。过渡期若宿主的回落生效，这里也如实
-		          //   写出本次实际用的取法（`lookup`），排障时能与宿主半边的日志对上。
+		          // ★ 报告来源：**按设备取**（`?id=`）—— 排障时能与宿主半边的日志对上。
 		          jsx("div", {
 		            key: "rs",
 		            "data-oecm-spike": "page-tech-report-source",
 		            style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" },
-		            children: "GET oecm/inspection-report?id=" + deviceId + "（宿主半边带 Bearer 打后端）" +
-		              (lookup === "id" ? "" : "；本次实际取法是 " + lookup + "（过渡期回落，后端上线后删除）"),
+		            children: "GET oecm/inspection-report?id=" + deviceId + "（宿主半边带 Bearer 打后端）",
 		          }),
 		        ],
 		      }),
@@ -2991,8 +2971,6 @@ window.__ModuleLoader__.load({
 		              children: "查看完整报告",
 		            }),
 		          ] }),
-		          // ★ 过渡期的可见妥协（后端按设备取报告上线后，这段与宿主半边的回落一起删）。
-		          compromiseNote,
 		          // FAIL 块在**结构上**排第一（不靠颜色）：即使 0 条，它也占据第一块，
 		          // 让"这台设备要不要我现在处理"在第一屏就有答案。
 		          verdictFail,
@@ -3010,7 +2988,7 @@ window.__ModuleLoader__.load({
 		    key: "inspectiontab",
 		    "data-oecm-spike": "page-inspection",
 		    className: "oecm-stack",
-		    children: [compromiseNote, reportPane],
+		    children: [reportPane],
 		  });
 
 		  /**
@@ -3040,7 +3018,7 @@ window.__ModuleLoader__.load({
 		    key: "reportpage",
 		    "data-oecm-spike": "page-report",
 		    className: "oecm-stack",
-		    children: [compromiseNote, reportPane],
+		    children: [reportPane],
 		  });
 
 		  const isReport = mode === "report";
