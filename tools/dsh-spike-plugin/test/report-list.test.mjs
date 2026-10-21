@@ -418,3 +418,53 @@ test("★ 排序：按编号（「10」排在「2」之后，不是字典序）"
   assert.equal(L.compareCheckId("a", "b") < 0, true, "非数字串退回字典序");
   assert.equal(L.compareCheckId("2", "2"), 0);
 });
+
+// ===========================================================================
+// ★★ 按设备取报告（`?id=`）：一张报告只属于一台设备
+//
+// 这一组钉的是**接线**与**空态**（浏览器里的实测另记）：
+//   · 设备页/报告页的取数是 `?id=<deviceId>`，不是"最近一份"；
+//   · 别台设备的报告**不得**被当成本台的（后端返回不符时按空态处理）；
+//   · 没有报告是中性空态 + 去跑一次，不是红色错误；
+//   · 设备清单页**不**为每一行取报告（一屏 N 台 = N 次请求）。
+// ===========================================================================
+test("★★ 报告按设备取：取数 URL 带 ?id=，且「报告不是本台的」提示已删除", () => {
+  assert.match(
+    source,
+    /fetch\(ROUTE \+ "\?id=" \+ encodeURIComponent\(deviceId\)/u,
+    "报告取数没有带上当前设备 id（又回到「最近收到的一份」了）",
+  );
+  assert.equal(source.includes("reportIsOtherDevice"), false, "「报告不是这台设备的」提示还留着（按设备取之后它不该再出现）");
+  // 后端若仍返回了别台设备（过渡期全局回落）⇒ 本屏按"没有报告"处理，绝不冒充。
+  assert.match(
+    source,
+    /rawRepDevice !== "" && rawRepDevice !== deviceId \? null : rawRep/u,
+    "报告设备与当前设备不符时没有丢弃它（会把别台的报告当成这一台的）",
+  );
+  assert.match(source, /page-tech-report-source/u, "「技术细节」里没有报告来源那一行");
+  assert.match(source, /inspection-report\?id=/u, "技术细节里的报告来源没有写 ?id=");
+  // ★ 完整报告页（ReportPane）也要有同一道护栏：它直接读 envelope.report，不能绕过设备比对。
+  assert.match(
+    source,
+    /rawReportDevice !== "" && rawReportDevice !== String\(props\.deviceId\)/u,
+    "完整报告页没有校验报告属于哪台设备（过渡期会把别台的报告整页显示出来）",
+  );
+});
+
+test("★★ 没有报告 ⇒ 中性空态「这台设备还没有巡检报告」+「去跑一次」，不是红色错误", () => {
+  assert.match(source, /"data-oecm-spike": "page-report-empty"/u, "缺少中性空态钩子");
+  assert.ok(source.includes("这台设备还没有巡检报告"), "空态正文不是「这台设备还没有巡检报告」");
+  assert.match(source, /"data-oecm-spike": "page-report-empty-run"[\s\S]{0,200}children: props\.runLabel \?\? "去跑一次"/u, "空态里没有「去跑一次」按钮");
+  // NO_REPORT 在 ReportPane 里走空态，而不是 ErrorView 的红框分支
+  assert.match(source, /state\.error\.code === "NO_REPORT"[\s\S]{0,200}ReportEmpty/u, "NO_REPORT 没有走中性空态");
+});
+
+test("★ 设备清单页不按设备取报告：整份源码只有设备页那一处报告取数", () => {
+  const fetches = source.match(/fetch\(ROUTE/g) ?? [];
+  assert.equal(fetches.length, 1, "报告取数出现了 " + fetches.length + " 处（清单页也开始按设备取报告了？）");
+  const listStart = source.indexOf("function DeviceListScreen(props) {");
+  const listEnd = source.indexOf("function AddDevicePage(props) {");
+  assert.ok(listStart > 0 && listEnd > listStart, "找不到设备清单组件的区间");
+  const listBody = source.slice(listStart, listEnd);
+  assert.equal(listBody.includes("fetch(ROUTE"), false, "设备清单页还在取报告（一屏 N 台就是 N 次请求）");
+});

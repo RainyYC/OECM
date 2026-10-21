@@ -31,9 +31,17 @@ test("★ 设备行/事实块/向导/申请表单里**不再有** vendor 与 mod
   assert.equal(source.includes('"wizard-vendor"'), false, "向导里还有 vendor 输入框");
   assert.equal(source.includes('"wizard-model"'), false, "向导里还有 model 输入框");
   assert.equal(/\{ id: "", host: "", port: "830", vendor/.test(source), false, "向导表单状态里还有 vendor");
-  // POST /oecm/devices 的 payload 里不许再带它们
-  assert.equal(/body: \{ id: form\.id, host: form\.host, port: form\.port \}/.test(source), true, "POST 的 payload 应当是 {id,host,port}");
-  assert.equal(/body: \{ id: form\.id, host: form\.host, port: form\.port,[^}]*vendor/.test(source), false, "POST 的 payload 里还有 vendor/model");
+  // 最后一步创建时的 payload：连接信息 + hostKey（= 第②步核对过的完整指纹），仍然没有 vendor/model
+  assert.equal(
+    /body: \{ id: c\.id, host: c\.host, port: c\.port, hostKey: fp \}/.test(source),
+    true,
+    "创建请求体应当是 {id,host,port,hostKey}（hostKey 是最后一步随创建一起提交的信任锚）",
+  );
+  assert.equal(
+    /body: \{ id: c\.id, host: c\.host, port: c\.port, hostKey: fp,[^}]*vendor/.test(source),
+    false,
+    "创建请求体里还有 vendor/model",
+  );
 });
 
 test("★ `source` 也一并去掉：没有 device-source 那一格、事实块里也没有 source=", () => {
@@ -88,7 +96,8 @@ test("★ 已知字段表跟着后端走：没有 vendor/model/source，且有 c
 /** 源码里某个函数的函数体（花括号配对，跳过字符串；两种写法都认：`const f = function (` 与 `function f(`）。 */
 function constFnBody(name) {
   const start = source.indexOf("const " + name + " = function (");
-  const decl = start >= 0 ? start : source.indexOf("function " + name + "(");
+  const asyncStart = source.indexOf("const " + name + " = async function (");
+  const decl = start >= 0 ? start : asyncStart >= 0 ? asyncStart : source.indexOf("function " + name + "(");
   assert.ok(decl >= 0, "面板里找不到函数 " + name);
   const open = source.indexOf("{", decl);
   let depth = 0;
@@ -222,17 +231,20 @@ test("★★ 四个 422 code 各有各的中文解释（不许塌成一句无差
   assert.match(source, /typeof up\.error === "string" \? up\.error : ""/u, "没有从响应体的 error 字段取 code");
 });
 
-test("★★ 测试路由三处一致：面板 ROUTES / 宿主 UPSTREAM / 请求体形状", () => {
-  assert.equal(ROUTES.DEVICE_CREDENTIAL_TEST, "/oecm/devices/credentials/test", "宿主半边没登记这条本地路由（浏览器会 404）");
-  assert.equal(UPSTREAM.DEVICE_CREDENTIAL_TEST, "/api/devices/credentials/test", "宿主半边没有这条上游路径");
+test("★★ 无状态测试路由三处一致：面板 ROUTES / 宿主 UPSTREAM / 请求体形状", () => {
+  // ★ 为什么用无状态那条：设备要到「完成」才创建，按 id 的测试路由要求设备已在表里，
+  //   用它会把向导卡死（404 no_device）或逼前端偷偷先建设备。
+  assert.equal(ROUTES.DEVICE_CREDENTIAL_TEST_HOST, "/oecm/devices/credentials/test-host", "宿主半边没登记这条本地路由（浏览器会 404）");
+  assert.equal(UPSTREAM.DEVICE_CREDENTIAL_TEST_HOST, "/api/devices/credentials/test-host", "宿主半边没有这条上游路径");
   assert.ok(
-    source.includes('DEVICE_CREDENTIAL_TEST: "oecm/devices/credentials/test"'),
+    source.includes('DEVICE_CREDENTIAL_TEST_HOST: "oecm/devices/credentials/test-host"'),
     "面板 ROUTES 表里没有这条本地路径（两边必须逐字一致）",
   );
-  assert.equal(
-    /callJson\(ROUTES\.DEVICE_CREDENTIAL_TEST, \{ method: "POST", body: \{ id: form\.id, username: cred\.username, password: cred\.password \} \}\)/u.test(source),
-    true,
-    "「测试连接」必须 POST 扁平的 {id, username, password} 到测试路由（非扁平体后端一律 400）",
+  // ★ hostKey 必须一起发：无状态测试没有设备记录里的锚，后端要靠它才肯把口令发给对端。
+  assert.match(
+    source,
+    /callJson\(ROUTES\.DEVICE_CREDENTIAL_TEST_HOST, \{[\s\S]*?body: \{[^}]*host: c\.host,[^}]*port: c\.port,[^}]*hostKey: textOf\(probe && probe\.fingerprint\),[^}]*username: cred\.username,[^}]*password: cred\.password,[^}]*\},[\s\S]*?\}\)/u,
+    "「测试连接」没有把 host/port/hostKey/凭据作为扁平对象 POST 到无状态测试路由",
   );
 });
 
@@ -261,7 +273,7 @@ test("★ 测试回执的展示与口令纪律：成功行说清「认证通过 
 // ⚠️ 删断言不是"松"：以前没有任何网钉这条退路的**存在**（它只是被行为测试顺带用到）；
 //    现在钉的是"它不存在"，而且钉在源码与请求体两处 —— 比原来更强。
 // ===========================================================================
-test("★★ 手填指纹退路已删除：没有 manual 相关钩子，确认请求体只剩 id + fingerprint", () => {
+test("★★ 手填指纹退路已删除：没有 manual 相关钩子；指纹改为随创建提交（hostKey）", () => {
   for (const gone of [
     '"wizard-manual-mode"',
     '"wizard-manual-fingerprint"',
@@ -272,11 +284,12 @@ test("★★ 手填指纹退路已删除：没有 manual 相关钩子，确认�
   ]) {
     assert.equal(source.includes(gone), false, "手填指纹退路已经删除，源码里不该再有：" + gone);
   }
-  // ★ 确认请求体：只有 {id, fingerprint}（旧代码还带 manual: "true" / "false"）
+  // ★ 不再有单独的确认请求（设备还不存在）：指纹随最后一步的 hostKey 一起提交。
+  assert.equal(source.includes("callJson(ROUTES.DEVICE_CONFIRM"), false, "还在发单独的 trust/confirm（设备还不存在，确认应随创建提交）");
   assert.equal(
-    /callJson\(ROUTES\.DEVICE_CONFIRM, \{ method: "POST", body: \{ id: form\.id, fingerprint: fp \} \}\)/.test(source),
+    /body: \{ id: c\.id, host: c\.host, port: c\.port, hostKey: fp \}/.test(source),
     true,
-    "确认请求体应当是 {id, fingerprint}（手填的 manual 标志已删除）",
+    "创建请求体里没有 hostKey（手填退路删了，但探到的指纹必须随创建提交）",
   );
   // 旧的分步编号文案也一并清掉（指纹确认现在与取指纹同在第二步）
   assert.equal(source.includes("第 ② ③ 步"), false, "文案里还写着旧的「第 ② ③ 步」（指纹确认已并入第 ② 步）");
@@ -346,4 +359,52 @@ test("★★ 第②步只显示完整指纹：可选中、换行、不截断；�
   ]) {
     assert.equal(source.includes(gone), false, "第②步已经精简为只显示完整指纹，源码里不该再有：" + gone);
   }
+});
+
+// ===========================================================================
+// ★★ 加设备流程：**最后一步才写设备表**（产品缺陷：半途放弃会留下 PENDING_TRUST 残骸）
+//
+// 这里钉的是**请求发在哪一步**（行为测试在 credential-gate-ui.test.mjs 里）：
+//   · 第 ① 步只做本地校验，一个请求都不发；
+//   · 第 ② 步用无状态的 probe-host（设备还不存在）；
+//   · 只有「完成」那一段才 POST /api/devices（带 hostKey），写凭据失败要 DELETE 补偿。
+// ===========================================================================
+test("★★ 第①步不发请求：stepOne 里没有 callJson / 没有 POST /oecm/devices", () => {
+  const body = constFnBody("stepOne");
+  assert.doesNotMatch(body, /callJson\(/u, "第①步发了请求（设备要到最后一步才创建）：" + body);
+  assert.doesNotMatch(body, /ROUTES\.DEVICES/u, "第①步还在打设备表路由：" + body);
+  assert.match(body, /connectionErrors\(c\)/u, "第①步没有走本地校验：" + body);
+  assert.match(body, /setStep\(2\)/u, "第①步本地校验通过后没有进第②步：" + body);
+});
+
+test("★★ 第②步用无状态 probe-host：报文是 host/port，不是设备 id", () => {
+  const body = constFnBody("runProbe");
+  assert.match(body, /ROUTES\.DEVICE_PROBE_HOST/u, "第②步没有打无状态取指纹路由：" + body);
+  assert.match(body, /body: \{ host: c\.host, port: c\.port \}/u, "取指纹报文不是 {host, port}：" + body);
+  assert.doesNotMatch(body, /ROUTES\.DEVICE_PROBE\b|body: \{ id: form\.id \}/u, "还在打按设备 id 的取指纹路由：" + body);
+});
+
+test("★★★ 完成时才创建设备：先 POST（带 hostKey），写凭据失败/DELETE 补偿都在 stepWrite 里", () => {
+  const body = constFnBody("stepWrite");
+  assert.match(body, /ROUTES\.DEVICES/u, "stepWrite 没有创建设备：" + body);
+  assert.match(body, /body: \{ id: c\.id, host: c\.host, port: c\.port, hostKey: fp \}/u, "创建请求体没有 hostKey：" + body);
+  assert.match(body, /ROUTES\.DEVICE_CREDENTIALS/u, "stepWrite 没有写凭据：" + body);
+  assert.match(body, /method: "DELETE"/u, "凭据写失败时没有 DELETE 补偿：" + body);
+  assert.match(body, /encodeURIComponent\(c\.id\)/u, "DELETE 没有带要撤销的那个设备 id：" + body);
+  assert.match(body, /status === 409/u, "没有把 409 device_exists 单独处理（不重试、停在本步）：" + body);
+  assert.match(body, /PENDING_TRUST/u, "没有处理「创建回来的状态不是 CONFIRMED」这一种（会留下半台设备）：" + body);
+  // 顺序：创建 → 凭据 →（失败才）删除
+  const iCreate = body.indexOf("ROUTES.DEVICES");
+  const iCred = body.indexOf("ROUTES.DEVICE_CREDENTIALS");
+  const iDelete = body.lastIndexOf('method: "DELETE"');
+  assert.ok(iCreate > 0 && iCred > iCreate, "凭据写入不在创建之后（顺序反了）");
+  assert.ok(iDelete > iCred, "补偿删除不在凭据写入之后");
+  // 两条失败路径都要能撤销：①创建回来是 PENDING_TRUST（不写凭据，直接删）；②凭据写入失败（删）。
+  assert.ok((body.match(/method: "DELETE"/g) ?? []).length >= 2, "只有一条补偿路径（创建非 CONFIRMED / 凭据写失败 都要能撤销）");
+});
+
+test("★ 第①步的本地校验与后端同一套规则（id 形状 / 端口范围），不另造第二套", () => {
+  const body = constFnBody("connectionErrors");
+  assert.match(body, /\[A-Za-z0-9_-\]\{1,32\}/u, "本地 id 形状规则与后端 DeviceTable.ID_PATTERN 不一致：" + body);
+  assert.match(body, /65535/u, "本地端口范围没有上界：" + body);
 });

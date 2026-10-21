@@ -132,7 +132,7 @@ test("上游 404 ⇒ NO_REPORT（口径：还没跑过巡检）", async () => {
   const r = await fetchReport(await okConfig(), { fetch: fakeFetch({ status: 404 }) });
   assert.equal(r.status, 404);
   assert.equal(r.body.error.code, ErrorCode.NO_REPORT);
-  assert.match(r.body.error.detail, /check run/);
+  assert.match(r.body.error.detail, /巡检/);
 });
 
 test("上游 401/403 ⇒ AUTH_REJECTED（与'网络不通'分开）", async () => {
@@ -391,10 +391,12 @@ test("注册表：设备管理面的路径都在，且**一条路径只注册一
   apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
   const paths = registered.map((r) => r.path);
   for (const p of [
-    ROUTES.DEVICES, ROUTES.DEVICE_PROBE, ROUTES.DEVICE_CONFIRM, ROUTES.DEVICE_UNTRUST,
+    ROUTES.DEVICES, ROUTES.DEVICE_PROBE, ROUTES.DEVICE_PROBE_HOST, ROUTES.DEVICE_CONFIRM, ROUTES.DEVICE_UNTRUST,
     ROUTES.DEVICE_CREDENTIALS, ROUTES.DEVICE_REQUESTS, ROUTES.DEVICE_APPROVE, ROUTES.DEVICE_REJECT,
     // ★ 凭据**连接测试**（只验证、不落库）：没有这条代理，向导里的「测试连接」会 404
     ROUTES.DEVICE_CREDENTIAL_TEST,
+    // ★ 无状态版（设备还不存在）：加设备向导"创建之前先测凭据"靠它
+    ROUTES.DEVICE_CREDENTIAL_TEST_HOST,
   ]) {
     assert.ok(paths.includes(p), "缺少路由 " + p);
   }
@@ -637,4 +639,156 @@ test("★ t83：进度路由已代理（?device= 原样透传、纯读），且 
   assert.equal(r.status, 404);
   assert.equal(r.body.ok, false);
   assert.equal(r.body.response.error, "no_progress");
+});
+
+// ===========================================================================
+// ⑩ 按设备取报告（`?id=`）与过渡期回落
+//
+// 这张网要防的是**静默错人**：旧后端不认 `?id=` 时会 200 + 最近一份（不是报错），
+// 只看状态码就会把别台设备的报告当成这一台的。
+// ===========================================================================
+
+/** 按顺序回放的 fetch 替身；`outcomes` 的元素与 [fakeFetch] 同形。 */
+function scriptedFetch(outcomes) {
+  const urls = [];
+  const fn = async (url) => {
+    urls.push(String(url));
+    const i = urls.length - 1;
+    const outcome = outcomes[Math.min(i, outcomes.length - 1)];
+    if (outcome.throws !== undefined) throw outcome.throws;
+    return {
+      status: outcome.status,
+      ok: outcome.status >= 200 && outcome.status < 300,
+      text: async () => outcome.body ?? "",
+    };
+  };
+  fn.urls = urls;
+  return fn;
+}
+
+test("★★ 报告：`?id=` 命中 ⇒ 只打一次上游，URL 带 id，lookup=id", async () => {
+  const cfg = await okConfig();
+  const fetchFn = scriptedFetch([{ status: 200, body: JSON.stringify({ device: "PORT9", reports: [], notRun: [] }) }]);
+  const r = await fetchReport(cfg, { deviceId: "PORT9", fetch: fetchFn });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.lookup, "id", "命中新路由时必须标 lookup=id（面板据此不显示临时提示）");
+  assert.deepEqual(fetchFn.urls, ["http://127.0.0.1:3921/api/inspection-report?id=PORT9"]);
+});
+
+test("★★ 旧后端忽略 `?id=`（200 + 别台设备）⇒ 回落旧别名 `?device=`，并标 lookup", async () => {
+  const cfg = await okConfig();
+  const fetchFn = scriptedFetch([
+    { status: 200, body: JSON.stringify({ device: "OTHER", reports: [], notRun: [] }) },
+    { status: 200, body: JSON.stringify({ device: "PORT9", reports: [], notRun: [] }) },
+  ]);
+  const r = await fetchReport(cfg, { deviceId: "PORT9", fetch: fetchFn });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.report.device, "PORT9", "回落之后必须拿到请求的那台，而不是碰巧最近一份");
+  assert.equal(r.body.lookup, "legacy-device-param");
+  assert.deepEqual(fetchFn.urls, [
+    "http://127.0.0.1:3921/api/inspection-report?id=PORT9",
+    "http://127.0.0.1:3921/api/inspection-report?device=PORT9",
+  ], "必须先 `?id=`、再旧别名；顺序反了就等于没优先用新契约");
+});
+
+test("★★ `?id=` 明确说 no_report ⇒ 404 + NO_REPORT + lookup=id（不再回落、不拿别台顶替）", async () => {
+  const cfg = await okConfig();
+  const fetchFn = scriptedFetch([
+    { status: 404, body: JSON.stringify({ error: "no_report", message: "设备 PORT9 还没有报告：已知设备：OTHER。" }) },
+  ]);
+  const r = await fetchReport(cfg, { deviceId: "PORT9", fetch: fetchFn });
+  assert.equal(r.status, 404);
+  assert.equal(r.body.ok, false);
+  assert.equal(r.body.error.code, ErrorCode.NO_REPORT);
+  assert.equal(r.body.lookup, "id");
+  assert.match(r.body.error.message, /PORT9/, "后端那句点名设备的话必须原样带回");
+  assert.equal(fetchFn.urls.length, 1, "no_report 是明确结论，不该再回落/重试");
+});
+
+test("★★ 旧别名也说 no_report ⇒ 404 + NO_REPORT，但 lookup=legacy（面板要显示临时取法）", async () => {
+  const cfg = await okConfig();
+  const fetchFn = scriptedFetch([
+    { status: 200, body: JSON.stringify({ device: "OTHER", reports: [], notRun: [] }) },
+    { status: 404, body: JSON.stringify({ error: "no_report", message: "设备 PORT9 还没有报告：已知设备：OTHER。" }) },
+  ]);
+  const r = await fetchReport(cfg, { deviceId: "PORT9", fetch: fetchFn });
+  assert.equal(r.status, 404);
+  assert.equal(r.body.error.code, ErrorCode.NO_REPORT);
+  assert.equal(r.body.lookup, "legacy-device-param");
+  assert.match(r.body.error.message, /PORT9/);
+});
+
+test("★★ 两条按设备的路都不成立（400）⇒ 退到全局并标 lookup=global；设备不符由面板按空态处理", async () => {
+  const cfg = await okConfig();
+  const fetchFn = scriptedFetch([
+    { status: 400, body: JSON.stringify({ error: "bad_request", message: "未知查询参数" }) },
+    { status: 400, body: JSON.stringify({ error: "bad_request", message: "未知查询参数" }) },
+    { status: 200, body: JSON.stringify({ device: "OTHER", reports: [], notRun: [] }) },
+  ]);
+  const r = await fetchReport(cfg, { deviceId: "PORT9", fetch: fetchFn });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.lookup, "global", "退到全局必须显式标出来（不许静默）");
+  assert.equal(r.body.report.device, "OTHER");
+  assert.equal(fetchFn.urls.length, 3, "应当依次试 id → device → global");
+});
+
+test("★★ 无状态取指纹代理：只转发到 trust/probe-host，报文原样", async () => {
+  const cfg = await okConfig();
+  const registered = [];
+  apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
+  const route = registered.find((r) => r.path === ROUTES.DEVICE_PROBE_HOST);
+  assert.ok(route !== undefined, "缺少无状态取指纹的代理：" + ROUTES.DEVICE_PROBE_HOST);
+  let seen = null;
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seen = { url, method: init.method, body: JSON.parse(init.body) };
+    return { status: 200, ok: true, text: async () => JSON.stringify({ host: "10.1.2.9", port: "830", fingerprint: "SHA256:AbCdEfGh", trusted: false }) };
+  };
+  let captured = null;
+  try {
+    await route.handler(
+      { method: "POST", url: ROUTES.DEVICE_PROBE_HOST, [Symbol.asyncIterator]: async function* () { yield Buffer.from(JSON.stringify({ host: "10.1.2.9", port: "830" })); } },
+      { writeHead: () => {}, end: (b) => { captured = b; } },
+    );
+  } finally {
+    globalThis.fetch = orig;
+  }
+  assert.equal(seen.method, "POST");
+  assert.match(seen.url, /\/api\/devices\/trust\/probe-host$/);
+  assert.deepEqual(seen.body, { host: "10.1.2.9", port: "830" });
+  assert.equal(String(captured).includes("SHA256:AbCdEfGh"), true, "指纹原样带回");
+});
+
+test("★★ 无状态凭据测试代理：只转发到 credentials/test-host，口令不进响应体、预算仍是设备量级", async () => {
+  const cfg = await okConfig();
+  const registered = [];
+  apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: cfg.apiBase, tokenFile: cfg.tokenFile });
+  const route = registered.find((r) => r.path === ROUTES.DEVICE_CREDENTIAL_TEST_HOST);
+  assert.ok(route !== undefined, "缺少无状态凭据测试的代理：" + ROUTES.DEVICE_CREDENTIAL_TEST_HOST);
+  const SECRET = "test-only-pass-77";
+  let seen = null;
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seen = { url, method: init.method, body: JSON.parse(init.body) };
+    return { status: 200, ok: true, text: async () => JSON.stringify({ host: "10.1.2.9", port: "830", tested: "true", stored: "false", username_len: "6", password_len: "17" }) };
+  };
+  let captured = null;
+  let timeouts = [];
+  const origTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = function (ms) { timeouts.push(ms); return origTimeout.call(AbortSignal, ms); };
+  try {
+    await route.handler(
+      { method: "POST", url: ROUTES.DEVICE_CREDENTIAL_TEST_HOST, [Symbol.asyncIterator]: async function* () { yield Buffer.from(JSON.stringify({ host: "10.1.2.9", port: "830", hostKey: "SHA256:AbCdEfGh", username: "ops-ro", password: SECRET })); } },
+      { writeHead: () => {}, end: (b) => { captured = b; } },
+    );
+  } finally {
+    globalThis.fetch = orig;
+    AbortSignal.timeout = origTimeout;
+  }
+  assert.equal(seen.method, "POST");
+  assert.match(seen.url, /\/api\/devices\/credentials\/test-host$/);
+  assert.equal(seen.body.hostKey, "SHA256:AbCdEfGh", "hostKey 必须原样转发（无状态测试靠它验对端身份）");
+  assert.equal(String(captured).includes(SECRET), false, "★ 测试回执里不得出现口令");
+  assert.equal(String(captured).includes("ops-ro"), false, "★ 也不得出现 username");
+  assert.deepEqual(timeouts, [CREDENTIAL_TEST_TIMEOUT_MS], "无状态测试也要用设备量级预算");
 });

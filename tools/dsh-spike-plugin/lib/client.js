@@ -73,11 +73,15 @@ window.__ModuleLoader__.load({
 		  // ★ t75 设备管理面（本地路径与上游同形；宿主半边再加 Bearer）
 		  DEVICES: "oecm/devices",
 		  DEVICE_PROBE: "oecm/devices/trust/probe",
+		  /** ★ 无状态取指纹（设备还不存在）：向导第 ② 步用这个，不碰设备表。 */
+		  DEVICE_PROBE_HOST: "oecm/devices/trust/probe-host",
 		  DEVICE_CONFIRM: "oecm/devices/trust/confirm",
 		  DEVICE_UNTRUST: "oecm/devices/trust",
 		  DEVICE_CREDENTIALS: "oecm/devices/credentials",
 		  /** ★ 只测连接、**不落库**（上游 `POST /api/devices/credentials/test`；向导靠它决定能不能继续）。 */
 		  DEVICE_CREDENTIAL_TEST: "oecm/devices/credentials/test",
+		  /** ★ 无状态测连接（设备还不存在）：向导第 ③ 步用这个，报文是 host/port。 */
+		  DEVICE_CREDENTIAL_TEST_HOST: "oecm/devices/credentials/test-host",
 		  DEVICE_REQUESTS: "oecm/device-requests",
 		  DEVICE_APPROVE: "oecm/device-requests/approve",
 		  DEVICE_REJECT: "oecm/device-requests/reject",
@@ -1786,6 +1790,66 @@ window.__ModuleLoader__.load({
 		 */
 		const NON_ERROR_CODES = ["NO_REPORT"];
 
+		/**
+		 * **这台设备还没有报告**时的中性空态（不是错误）。
+		 *
+		 * ★ 为什么它必须是"这台设备"的：报告按设备取（`?id=`）之后，"没有报告"就是一个
+		 *   **明确结论** —— 不能拿最近收到的另一台设备的报告来填这一格（那正是改版前的形态）。
+		 * ★ 中性 = 不报警：从没跑过巡检是**正常状态**，处置是"去跑一次"，不是"排障"。
+		 * ⚠️ 后端原话（它点明了是哪台设备、已知设备有哪些）与错误码都收进折叠：
+		 *    正文只留"这台设备还没有巡检报告"这一句 + 那个动作。
+		 */
+		function ReportEmpty(props) {
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  const Button = require(PRIMITIVES).Button;
+		  const e = props.error ?? {};
+		  const run = typeof props.onRun === "function" ? props.onRun : null;
+		  return jsxs("div", {
+		    "data-oecm-spike": "page-report-empty",
+		    style: {
+		      display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center",
+		      gap: T.s3, padding: T.s5, background: T.surface,
+		      border: "1px solid " + T.line, borderRadius: T.rCard,
+		    },
+		    children: [
+		      jsx("div", { key: "t", style: { fontSize: "14.5px", fontWeight: 600, color: T.ink }, children: "这台设备还没有巡检报告" }),
+		      jsx("div", { key: "h", style: { fontSize: "12.5px", color: T.ink3, lineHeight: 1.7, maxWidth: "480px" }, children:
+		        run === null
+		          ? "需要有人为这台设备跑一次巡检，报告才会出现在这里。"
+		          : props.runLabel === "申请巡检"
+		            ? "先发起一次巡检申请，批准执行之后报告会出现在这里。"
+		            : "跑一次巡检之后，报告会出现在这里。" }),
+		      run === null ? null : jsx(Button, {
+		        key: "b",
+		        "data-oecm-spike": "page-report-empty-run",
+		        variant: "primary",
+		        size: "md",
+		        onClick: run,
+		        children: props.runLabel ?? "去跑一次",
+		      }),
+		      jsxs("details", {
+		        key: "tech",
+		        "data-oecm-spike": "page-report-empty-tech",
+		        className: "oecm-details",
+		        style: { marginTop: T.s2, width: "100%", maxWidth: "560px", textAlign: "left" },
+		        children: [
+		          jsx("summary", { key: "s", className: "oecm-details-summary", children: "技术细节（后端原始字段）" }),
+		          jsxs("div", {
+		            key: "b",
+		            style: { padding: "0 14px 12px", display: "grid", gap: "7px" },
+		            children: [
+		              jsx(TechRow, { key: "m", slot: "page-report-empty-message", label: "后端原话", value: textOf(e.message) }),
+		              jsx(TechRow, { key: "d", slot: "page-report-empty-detail", label: "补充", value: textOf(e.detail) }),
+		              jsx(TechRow, { key: "c", slot: "page-report-empty-code", label: "错误码", value: textOf(e.code) }),
+		            ],
+		          }),
+		        ],
+		      }),
+		    ],
+		  });
+		}
+
 		function ErrorView(props) {
 		  const jsxs = require("react/jsx-runtime").jsxs;
 		  const jsx = require("react/jsx-runtime").jsx;
@@ -2007,9 +2071,9 @@ window.__ModuleLoader__.load({
 		 *
 		 * ★ t64 的两个按钮与三个时间戳在这里**一字不改**（只是它属于某一台设备）：
 		 *   「刷新(只读)」只动「本页取数」；「重新巡检」会动「巡检开始」。
-		 * ⚠️ 已知边界（如实标注、不替后端判定）：契约里**没有**"按设备取报告"的路由
-		 *   （`GET /api/inspection-report` 是"最近一次"）⇒ 若这份报告不是当前设备的，
-		 *   页面**据实提示**（比较 `report.device` 与选中的 id），而不是把别人的报告当它的。
+		 * ★ 报告**按设备取**（`?id=`）：这一屏的摘要与完整报告都只属于当前设备；
+		 *   某台设备没有报告时显示中性空态，不拿别台设备的报告顶替（见 [ReportEmpty]）。
+		 *   ⚠️ 过渡期后端还没上线 `?id=` 时，宿主半边的回落会在正文里显式标注「临时取法」。
 		 *
 		 * ⚠️ 纪律③：本组件**只呈现**后端给的结论，**不做任何"这算不算问题"的判断**——
 		 *    不做健康度汇总、不根据 FAIL 数给结论、不推导严重级别。
@@ -2090,10 +2154,33 @@ window.__ModuleLoader__.load({
 		    return jsx("div", { "data-oecm-spike": "loading", style: { color: T.ink2 }, children: "正在取报告…" });
 		  }
 		  if (state.phase === "error") {
+		    // ★ "这台设备还没有报告"是**明确结论**，不是取数失败 ⇒ 中性空态 + 去跑一次，
+		    //   不把它画成红色错误，也不拿别台设备最近那份报告来顶替。
+		    if (state.error !== undefined && state.error !== null && state.error.code === "NO_REPORT") {
+		      return jsx(ReportEmpty, {
+		        error: state.error,
+		        onRun: props.onRunInspection,
+		        runLabel: props.runLabel,
+		      });
+		    }
 		    return jsx(ErrorView, { error: state.error });
 		  }
 
-		  const report = state.envelope.report;
+		  const rawReport = state.envelope.report ?? {};
+		  const rawReportDevice = textOf(rawReport.device);
+		  /**
+		   * ★★ 绝不显示别台设备的报告：过渡期退回全局时，宿主可能把"最近一份"带回来。
+		   * 按设备取报告之后，这种报告**不是这台设备的** —— 宁可显示空态，也不冒充。
+		   * （宿主的 `lookup` 会在正文上方显示"临时取法"，不会静默。）
+		   */
+		  if (rawReportDevice !== "" && rawReportDevice !== String(props.deviceId)) {
+		    return jsx(ReportEmpty, {
+		      error: { code: "NO_REPORT", message: "这台设备还没有巡检报告" },
+		      onRun: props.onRunInspection,
+		      runLabel: props.runLabel,
+		    });
+		  }
+		  const report = rawReport;
 		  const counts = report.counts ?? {};
 		  const entries = report.reports ?? [];
 		  const notRun = report.notRun ?? [];
@@ -2445,7 +2532,7 @@ window.__ModuleLoader__.load({
 
 		  /** 「重新巡检」：POST 触发（**会打设备**），成功后顺手刷新一次报告。 */
 		  const doTrigger = React.useCallback(function () {
-		    // ★ t75：专属视图里触发的是**选中的那台**（报告可能是别台的 ⇒ 不能用它当目标）
+		    // ★ 专属视图里触发的是**选中的那台**（报告按设备取，但触发目标仍只看选中的 id）
 		    const device = props.deviceId || deviceRef.current;
 		    if (!device) {
 		      setAction({ tone: "danger", text: "还不知道设备 id（报告还没取到，先刷新）" });
@@ -2466,9 +2553,10 @@ window.__ModuleLoader__.load({
 
 		  /** 「申请巡检」：POST 申请（不打设备），等待人工批准。 */
 		  const doRequest = React.useCallback(function () {
-		    const device = deviceRef.current;
+		    // ★ 报告还没取到时（例如这台设备还没有报告）也要知道目标：选中的 id 就是目标。
+		    const device = props.deviceId || deviceRef.current;
 		    if (!device) {
-		      setAction({ tone: "danger", text: "还不知道设备 id（报告还没取到，先刷新）" });
+		      setAction({ tone: "danger", text: "还不知道设备 id（先回到设备清单重新进入这一页）" });
 		      return;
 		    }
 		    const trimmed = reason.trim();
@@ -2511,7 +2599,11 @@ window.__ModuleLoader__.load({
 		  React.useEffect(() => {
 		    let alive = true;
 		    setState({ phase: "loading" });
-		    fetch(ROUTE, { headers: { accept: "application/json" } })
+		    // ★★ 按设备取报告：契约是 `?id=<deviceId>`。以前这里取的是"最近收到的一份"，
+		    //    于是设备页会把别台设备的报告当成这一台的（改版前要靠一句"不是本台"的提示兜底）。
+		    //    ⚠️ 过渡期：后端 `?id=` 还没上线时，宿主半边会回落（旧别名 → 全局），并在信封里
+		    //       带 `lookup`；本屏据此显示"这是临时取法"，**不静默**。
+		    fetch(ROUTE + "?id=" + encodeURIComponent(deviceId), { headers: { accept: "application/json" } })
 		      .then(async (res) => {
 		        let body = null;
 		        try {
@@ -2520,8 +2612,9 @@ window.__ModuleLoader__.load({
 		          body = null;
 		        }
 		        if (!alive) return;
+		        const lookup = body !== null && typeof body.lookup === "string" ? body.lookup : "id";
 		        if (body === null) {
-		          setState({ phase: "error", error: { code: "UPSTREAM_ERROR", message: "本插件的宿主路由没有返回 JSON", detail: "HTTP " + String(res.status) } });
+		          setState({ phase: "error", lookup, error: { code: "UPSTREAM_ERROR", message: "本插件的宿主路由没有返回 JSON", detail: "HTTP " + String(res.status) } });
 		        } else if (body.ok === true) {
 		          // ⚠️ 只在**换了设备**时清空折叠状态与筛选项（见 expanded 的注释）；同设备重跑不清。
 		          const device = body.report ? String(body.report.device) : null;
@@ -2530,21 +2623,21 @@ window.__ModuleLoader__.load({
 		            setFilter("all");
 		          }
 		          deviceRef.current = device;
-		          setState({ phase: "ok", envelope: body });
+		          setState({ phase: "ok", lookup, envelope: body });
 		        } else {
-		          setState({ phase: "error", error: body.error ?? { code: "UPSTREAM_ERROR", message: "未知错误形状", detail: JSON.stringify(body).slice(0, 200) } });
+		          setState({ phase: "error", lookup, error: body.error ?? { code: "UPSTREAM_ERROR", message: "未知错误形状", detail: JSON.stringify(body).slice(0, 200) } });
 		        }
 		      })
 		      .catch((e) => {
 		        if (!alive) return;
 		        // ⚠️ 这是"连本插件的宿主路由都失败"（插件没挂上/宿主没起来），
 		        //    与"宿主连不上 OECM"是**两层**，故给不同的 code。
-		        setState({ phase: "error", error: { code: "PLUGIN_ROUTE_UNAVAILABLE", message: "连本插件的宿主路由失败（插件可能没挂载）", detail: String(e.message ?? e) } });
+		        setState({ phase: "error", lookup: "id", error: { code: "PLUGIN_ROUTE_UNAVAILABLE", message: "连本插件的宿主路由失败（插件可能没挂载）", detail: String(e.message ?? e) } });
 		      });
 		    return () => {
 		      alive = false;
 		    };
-		  }, [nonce]);
+		  }, [nonce, deviceId]);
 
 		  // 抽屉打开时按 Esc 关闭（与点击遮罩关闭同一条出口）
 		  React.useEffect(function () {
@@ -2557,9 +2650,33 @@ window.__ModuleLoader__.load({
 		  }, [manageOpen]);
 
 		  // ── 报告数据（摘要与完整报告用的是**同一次取数**）──────────────────────
-		  const rep = state.phase === "ok" ? (state.envelope.report ?? {}) : null;
+		  const rawRep = state.phase === "ok" ? (state.envelope.report ?? {}) : null;
+		  const rawRepDevice = rawRep === null ? "" : textOf(rawRep.device);
+		  /**
+		   * ★★ 报告**只能是这台设备的**。
+		   *
+		   * 改版前取的是"最近收到的一份" ⇒ 别台设备的报告会出现在这台设备的页面上，
+		   * 只能靠一句"不是本台"的警告兜底。现在查询带上了设备 id；若后端还不支持按设备取
+		   * （过渡期回落），宿主会退到全局 —— 此时**宁可显示"还没有报告"，也不冒充**。
+		   * `lookup` 会把"这是临时取法"显示在下面，不静默。
+		   */
+		  const rep = rawRep !== null && rawRepDevice !== "" && rawRepDevice !== deviceId ? null : rawRep;
 		  const repDevice = rep === null ? "" : textOf(rep.device);
 		  const repReceived = rep === null ? "" : textOf(rep.receivedAt);
+		  const noReport = state.phase === "error" && state.error !== undefined && state.error !== null && state.error.code === "NO_REPORT";
+		  const lookup = typeof state.lookup === "string" ? state.lookup : "id";
+		  /**
+		   * 过渡期的**可见妥协**：只在这两种回落上出现（正常走 `?id=` 时一个字都不显示）。
+		   * ⚠️ 后端按设备取报告上线后，这段文案与宿主半边的回落一起删（见 lib/index.js 的注释）。
+		   */
+		  const compromiseText = lookup === "legacy-device-param"
+		    ? "临时取法：按设备取报告的新查询参数还没在后端生效，这一份是用旧参数查到的（设备正确）。新路由上线后这条提示会自动消失。"
+		    : lookup === "global"
+		      ? "临时取法：后端还不支持按设备取报告，这里只能拿到最近一次的报告；若它不是这台设备的，本页按「还没有报告」显示。新路由上线后这条提示会自动消失。"
+		      : "";
+		  const compromiseNote = compromiseText === ""
+		    ? null
+		    : jsx(WizNote, { slot: "page-report-compromise", tone: "warn", children: compromiseText });
 		  /**
 		   * 按**后端报出来的 status** 逐个数（不是重算判据）：这些数字只用于摘要里的
 		   * "哪一项有 FAIL / 其余状态各多少条"，判定仍然只属于报告里每一条结果自己。
@@ -2579,50 +2696,56 @@ window.__ModuleLoader__.load({
 		    }).filter(function (x) { return x.count > 0; });
 		  const otherStatuses = orderedStatuses(statusCount).filter(function (k) { return k !== "FAIL"; });
 		  const notRunCount = rep === null ? 0 : (rep.notRun ?? []).length;
-		  const reportIsOtherDevice = rep !== null && repDevice !== "" && repDevice !== deviceId;
+		  /** 摘要里"没有报告"那一句：空态、加载中、与真正的取数失败要分得开。 */
+		  const noReportSummary = state.phase === "loading"
+		    ? "正在取这台设备的巡检报告…"
+		    : noReport
+		      ? "这台设备还没有巡检报告。"
+		      : "取不到这台设备的巡检报告 —— 完整报告页里会显示后端的原话。";
 
 		  // ── 「设备」页签：结论摘要（未通过在最前）＋ 关键事实 ────────────────────
-		  const verdictFail = jsxs("div", {
-		    key: "fail",
-		    "data-oecm-spike": "page-verdict-fail",
-		    className: "oecm-fail-first",
-		    children: [
-		      jsxs("div", { key: "h", className: "oecm-fail-head", children: [
-		        jsx("span", { key: "t", style: { fontSize: "13px", fontWeight: 620 }, children: "未通过" }),
-		        jsx(Pill, {
-		          key: "c",
-		          slot: "page-verdict-count",
-		          tone: "danger",
-		          title: "本次报告里 status=FAIL 的结果条数（后端的状态名原样，未重算）",
-		          children: "FAIL " + String(failCount),
-		        }),
-		      ] }),
-		      rep === null
-		        ? jsx("div", { key: "0", className: "oecm-muted", children:
-		          state.phase === "loading" ? "正在取最近一份报告…" : "取不到最近一份报告 —— 完整报告页里会显示后端的原话。" })
-		        : failItems.length === 0
-		        ? jsx("div", { key: "0", className: "oecm-muted", children: "这份报告里没有 FAIL 结果。" })
-		        : jsx("div", { key: "l", className: "oecm-fail-list", children:
-		          failItems.map(function (x) {
-		            return jsxs("div", {
-		              key: "f-" + String(x.entry.checkId),
-		              "data-oecm-spike": "page-verdict-fail-item",
-		              "data-check-id": String(x.entry.checkId),
-		              className: "oecm-fail-item",
-		              children: [
-		                jsx("span", { key: "id", className: "oecm-check-id", children: "#" + String(x.entry.checkId) }),
-		                jsx("span", { key: "n", className: "oecm-fail-name", children: textOf(x.entry.name) }),
-		                jsx(Pill, {
-		                  key: "p",
-		                  tone: "danger",
-		                  title: (STATUS_STYLE.FAIL ?? {}).suffix ?? "不满足判据",
-		                  children: "FAIL " + String(x.count),
-		                }),
-		              ],
-		            });
-		          }) }),
-		    ],
-		  });
+		  // ★ 没有报告时**不摆 "FAIL 0"**：那个 0 不是"本次没有未通过"，而是"没有可判的东西"。
+		  //   空态就说空态；有报告时 FAIL 块照旧在**结构上**排第一（即使 0 条）。
+		  const verdictFail = rep === null
+		    ? jsx("div", { "data-oecm-spike": "page-verdict-fail", className: "oecm-muted", children: noReportSummary })
+		    : jsxs("div", {
+		      key: "fail",
+		      "data-oecm-spike": "page-verdict-fail",
+		      className: "oecm-fail-first",
+		      children: [
+		        jsxs("div", { key: "h", className: "oecm-fail-head", children: [
+		          jsx("span", { key: "t", style: { fontSize: "13px", fontWeight: 620 }, children: "未通过" }),
+		          jsx(Pill, {
+		            key: "c",
+		            slot: "page-verdict-count",
+		            tone: "danger",
+		            title: "本次报告里 status=FAIL 的结果条数（后端的状态名原样，未重算）",
+		            children: "FAIL " + String(failCount),
+		          }),
+		        ] }),
+		        failItems.length === 0
+		          ? jsx("div", { key: "0", className: "oecm-muted", children: "这份报告里没有 FAIL 结果。" })
+		          : jsx("div", { key: "l", className: "oecm-fail-list", children:
+		            failItems.map(function (x) {
+		              return jsxs("div", {
+		                key: "f-" + String(x.entry.checkId),
+		                "data-oecm-spike": "page-verdict-fail-item",
+		                "data-check-id": String(x.entry.checkId),
+		                className: "oecm-fail-item",
+		                children: [
+		                  jsx("span", { key: "id", className: "oecm-check-id", children: "#" + String(x.entry.checkId) }),
+		                  jsx("span", { key: "n", className: "oecm-fail-name", children: textOf(x.entry.name) }),
+		                  jsx(Pill, {
+		                    key: "p",
+		                    tone: "danger",
+		                    title: (STATUS_STYLE.FAIL ?? {}).suffix ?? "不满足判据",
+		                    children: "FAIL " + String(x.count),
+		                  }),
+		                ],
+		              });
+		            }) }),
+		      ],
+		    });
 
 		  const verdictRest = jsxs("section", {
 		    key: "rest",
@@ -2633,8 +2756,7 @@ window.__ModuleLoader__.load({
 		        jsx("h2", { key: "t", className: "oecm-section-title", children: "其余结果" }),
 		      ] }),
 		      rep === null
-		        ? jsx("div", { key: "0", className: "oecm-muted", children:
-		          state.phase === "loading" ? "正在取最近一份报告…" : "取不到最近一份报告。" })
+		        ? jsx("div", { key: "0", className: "oecm-muted", children: noReportSummary })
 		        : otherStatuses.length === 0
 		        ? jsx("div", { key: "0", className: "oecm-muted", children: "这份报告里没有未通过以外的结果。" })
 		        : jsx("div", { key: "p", className: "oecm-pill-row", children:
@@ -2745,14 +2867,14 @@ window.__ModuleLoader__.load({
 		            ? jsx("div", { key: "raw", style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" }, children:
 		              "id=" + textOf(facts.row.id) + " · trust=" + textOf(facts.row.trust) + " · credential=" + textOf(facts.row.credential) })
 		            : null,
-		          // ★ 报告来源那句在**清单页**改版前就在「技术细节」里；清单页不再取报告之后，
-		          //   它跟着报告一起搬到设备页的这块折叠里 —— 收起来，但一个字都没删。
+		          // ★ 报告来源：现在**按设备取**（`?id=`）。过渡期若宿主的回落生效，这里也如实
+		          //   写出本次实际用的取法（`lookup`），排障时能与宿主半边的日志对上。
 		          jsx("div", {
 		            key: "rs",
 		            "data-oecm-spike": "page-tech-report-source",
 		            style: { fontSize: "11.5px", color: T.ink3, fontFamily: T.mono, wordBreak: "break-all" },
-		            children: "GET oecm/inspection-report（不带 device ⇒ 后端给『最近收到的那份』）" +
-		              "；契约里没有按设备取报告的路由 ⇒ 结论摘要与完整报告都可能不是本台设备的报告",
+		            children: "GET oecm/inspection-report?id=" + deviceId + "（宿主半边带 Bearer 打后端）" +
+		              (lookup === "id" ? "" : "；本次实际取法是 " + lookup + "（过渡期回落，后端上线后删除）"),
 		          }),
 		        ],
 		      }),
@@ -2805,11 +2927,15 @@ window.__ModuleLoader__.load({
 		  const reportPane = jsx(ReportPane, {
 		    key: "report",
 		    state: state,
+		    deviceId: deviceId,
 		    filter: filter,
 		    onFilter: setFilter,
 		    expanded: expanded,
 		    onToggle: setOneOpen,
 		    onSetExpanded: setExpanded,
+		    // 空态里的「去跑一次」：只有真的能触发时才给按钮（否则按钮会骗人）。
+		    onRunInspection: canTrigger ? doTrigger : (canRequest ? doRequest : null),
+		    runLabel: canTrigger ? "去跑一次" : "申请巡检",
 		  });
 
 		  const tabsBar = jsxs("div", {
@@ -2852,7 +2978,7 @@ window.__ModuleLoader__.load({
 		            jsx("h2", { key: "t", className: "oecm-section-title", children: "巡检结论" }),
 		            jsx("span", { key: "s", className: "oecm-page-sub", children:
 		              rep === null
-		                ? (state.phase === "loading" ? "正在取最近一份报告…" : "取不到最近一份报告")
+		                ? (state.phase === "loading" ? "正在取这台设备的巡检报告…" : "这台设备还没有巡检报告")
 		                : "设备 " + repDevice + (repReceived === "" ? "" : " · OECM 收到 " + formatLocal(repReceived)) }),
 		            jsx("div", { key: "sp", style: { flex: 1 } }),
 		            jsx(Button, {
@@ -2865,12 +2991,8 @@ window.__ModuleLoader__.load({
 		              children: "查看完整报告",
 		            }),
 		          ] }),
-		          // ⚠️ 这份报告**可能是别台设备**的：契约里没有"按设备取报告"的路由，
-		          //    后端只给最近收到的那一份。如实写出来，不让它冒充本台的结论。
-		          reportIsOtherDevice
-		            ? jsx("div", { key: "o", className: "oecm-note-warn", children:
-		              "后端只给「最近收到的一份报告」，它是设备 " + repDevice + " 的 —— 本台设备可能还没有自己的报告。" })
-		            : null,
+		          // ★ 过渡期的可见妥协（后端按设备取报告上线后，这段与宿主半边的回落一起删）。
+		          compromiseNote,
 		          // FAIL 块在**结构上**排第一（不靠颜色）：即使 0 条，它也占据第一块，
 		          // 让"这台设备要不要我现在处理"在第一屏就有答案。
 		          verdictFail,
@@ -2888,7 +3010,7 @@ window.__ModuleLoader__.load({
 		    key: "inspectiontab",
 		    "data-oecm-spike": "page-inspection",
 		    className: "oecm-stack",
-		    children: [reportPane],
+		    children: [compromiseNote, reportPane],
 		  });
 
 		  /**
@@ -2918,7 +3040,7 @@ window.__ModuleLoader__.load({
 		    key: "reportpage",
 		    "data-oecm-spike": "page-report",
 		    className: "oecm-stack",
-		    children: reportPane,
+		    children: [compromiseNote, reportPane],
 		  });
 
 		  const isReport = mode === "report";
@@ -2947,7 +3069,7 @@ window.__ModuleLoader__.load({
 		              "data-oecm-spike": "refresh",
 		              variant: "outline",
 		              size: "md",
-		              title: "重新取一次后端最近一次的巡检报告（只读，不打设备）",
+		              title: "重新取一次这台设备的巡检报告（只读，不打设备）",
 		              onClick: function () { setNonce(function (n) { return n + 1; }); },
 		              children: "刷新(只读)",
 		            }) }),
@@ -2971,14 +3093,14 @@ window.__ModuleLoader__.load({
 		            jsx("span", { key: "s", className: "oecm-page-sub", children: "光交叉设备" }),
 		          ] }),
 		          jsxs("div", { key: "a", className: "oecm-page-actions oecm-actions", children: [
-		            // ① 「刷新」：**只重新取一次**后端最近一次的巡检报告（GET，不打设备）。
+		            // ① 「刷新」：**只重新取一次**这台设备的巡检报告（GET，不打设备）。
 		            //    旧名字叫「重新取一次」—— 它会让人以为"这个按钮打了设备"，故改名（t69）。
 		            jsx(Button, {
 		              key: "f",
 		              "data-oecm-spike": "refresh",
 		              variant: "outline",
 		              size: "md",
-		              title: "重新取一次后端最近一次的巡检报告（只读，不打设备）",
+		              title: "重新取一次这台设备的巡检报告（只读，不打设备）",
 		              onClick: function () { setNonce(function (n) { return n + 1; }); },
 		              children: "刷新(只读)",
 		            }),
@@ -3317,9 +3439,9 @@ window.__ModuleLoader__.load({
 		  // ⚠️ 这里**不再有** vendor / model（后端设备项已经没有这两个字段；
 		  //    "删掉字段"绝不能做成"显示空字符串" —— 那一栏干脆不出现）
 		  // ⚠️ 「最近巡检」那一列在本版**从清单里拿掉**：设备清单是"所有设备"的视角，
-		  //    而报告接口只给**最近一份**（一台设备）的报告 —— 那一列只对一台有值，
-		  //    对其它所有设备都是「—」。它现在属于设备页（「设备」页签的结论摘要与「巡检」页签）。
-		  //    接口一旦有"按设备取报告"的路由，这一列可以按设备各自的值加回来。
+		  //    而按设备取报告是**每台各一次**请求 —— 清单页不为每一行都去取一份报告
+		  //    （那会让一屏设备发 N 次请求，且报告只在内存里、没有批量接口）。
+		  //    它属于设备页（「设备」页签的结论摘要与「巡检」页签），每台设备各自取。
 		  // 最后一行的下线（内联样式够不着 `:last-child`，只能由调用方告诉这一行"你是最后一行"）
 		  const cell = props.lastRow === true ? TD_LAST : TD;
 
@@ -3977,22 +4099,23 @@ window.__ModuleLoader__.load({
 		 * 加设备向导（三步）。
 		 *
 		 * ★★ 三步：**① 连接信息 → ② 指纹（自动取 + 人工核对确认）→ ③ 凭据（先测后写）**。
-		 *    ② 把原来的"取指纹"与"人工确认"合成**一页**：进入这一页时**自动**取一次指纹，
-		 *    全页只显示**完整指纹**；与设备控制台核对过的勾选就在指纹下方，勾上之前下一步禁用。
-		 *    "probe 在前、凭据在后"由 t73 的 `HostKeyProbe`（只做 KEX、不认证）使能 ——
-		 *    也就是**不必先把口令交给一个还没核对过的对端**。
-		 *    ⚠️ 设计文 §9.2/§4.1 写的还是"凭据在前"（它早于 t73）；**以本实现（Lead 裁决）为准**，
-		 *       已在 evidence 里记为"文档待更新"，不自行改文档。
+		 * ★★ **整条流程里第一次写设备表发生在最后一步**（产品方要求）：
+		 *    ① 只做本地校验、不发请求；② 用**无状态** `trust/probe-host`（设备还不存在）；
+		 *    ③ 用**无状态** `credentials/test-host`。按「完成」才依次
+		 *       `POST /api/devices`（带 `hostKey` = 第 ② 步展示的完整指纹）→ 写凭据；
+		 *       写失败（或创建回来的状态不是 CONFIRMED）⇒ `DELETE /api/devices?id=` 撤销刚创建的那台。
+		 *    ⇒ 半途放弃的向导**不会**在设备表里留下一条 `PENDING_TRUST` 残骸。
 		 * ★★ 上一步（②③）：回退时**不丢已经填过的连接信息**，也不丢已经取到的指纹；
-		 *    再往前时若连接输入没变，不会重新登记设备、也不会重新取指纹。
-		 * ★★ ③ 凭据是「**先测后写**」：用户填的这一份必须先经 `POST /api/devices/credentials/test`
-		 *    在**这台设备上**真的认证通过，「完成（写入凭据）」才可点；改过用户名/口令 ⇒ 那份回执作废，
-		 *    必须重测。两条路由在后端**共用同一套判定**，所以不会出现"测试说能通、写入却失败"的漂移。
+		 *    再往前时若连接输入没变，不会重新取指纹。
+		 * ★★ ③ 凭据是「**先测后写**」：用户填的这一份必须先经 `POST /api/devices/credentials/test-host`
+		 *    在**这台设备上**真的认证通过，「完成（写入凭据）」才可点；改过用户名/口令/连接输入 ⇒
+		 *    那份回执作废，必须重测。测试与写入在后端**共用同一套判定**，不会出现"测试说能通、
+		 *    写入却失败"的漂移。
 		 * ★★ **取指纹失败**：正文只放后端自己那句话（逐字，不另编诊断）+「重新取指纹」；
 		 *    原来的"手填指纹"退路已按产品要求**删除**（连同 `manual=true` 的处理）。
-		 * ★★ **输入变了 ⇒ 旧指纹作废**：id / host / port 任一改动，已经取到的指纹与勾选立刻清空
-		 *    （旧指纹绝不能被拿去确认新输入）；见 `editForm` 里的注释。
-		 * ⚠️ **没有"一键接受新指纹"**：改锚必须走 撤销信任 → 重新 probe → 重新确认（§4.4）。
+		 * ★★ **输入变了 ⇒ 旧指纹与旧测试回执都作废**：id / host / port 任一改动，已经取到的指纹、
+		 *    勾选与凭据测试回执立刻清空（旧指纹绝不能被拿去确认新输入；旧测试也不能放行新连接）。
+		 * ⚠️ 防盲签没有松：第 ② 步展示的、最后作为 `hostKey` 提交的，都是 `probe.fingerprint` 这一个串。
 		 * ⚠️ **滚动**：本组件**自己不滚**（不设高度、不设 overflow）——它挂在添加设备页的唯一滚动体里，
 		 *    另起一个滚动容器会变成"滚动条套滚动条"（文件头 ① 的那条 idiom，t39）。
 		 * ⚠️ 内部标识符（路由、wire 名、原始 code）**只出现在**每屏的「技术细节（后端原始字段）」折叠里；
@@ -4010,18 +4133,19 @@ window.__ModuleLoader__.load({
 		  // ⚠️ 表单里**没有** vendor / model（后端设备项已无这两个字段；POST 的 payload 也不再带它们）
 		  const [form, setForm] = React.useState({ id: "", host: "", port: "830" });
 		  /**
-		   * 第 ① 步的**字段级**错误：`{ id: "后端那句话", host: …, port: … }`。
-		   * ⚠️ 值是**后端的原话**（不另编），归属规则见 wizardFieldErrors。
+		   * 第 ① 步的**字段级**错误：本地校验的结果（最后一步创建时后端点名字的那句话也放这里）。
+		   * ⚠️ 第 ① 步**没有后端调用** —— 设备要到第 ③ 步按「完成」才创建；校验规则与后端
+		   *    `DeviceTable.ID_PATTERN` / 端口范围保持同一套（这里是本地预检，不是第二个真相：
+		   *    创建时后端仍会再判一次，它的原话照旧上屏）。
 		   */
 		  const [fieldErrors, setFieldErrors] = React.useState({});
-		  /** 第 ① 步这一趟被后端拒过吗（只为卡片头那个胶囊，状态要说实话）。 */
+		  /** 第 ① 步这一趟被本地校验拒过吗（只为卡片头那个胶囊，状态要说实话）。 */
 		  const [connRejected, setConnRejected] = React.useState(false);
 		  /**
-		   * 已经成功登记的那一组连接输入（`{ id, host, port }`）；还没登记过就是 null。
-		   * ⚠️ 它让「上一步 → 下一步」在输入没变时**不重复登记**：`POST /api/devices` 对已存在的 id
-		   *    会回 409 `device_exists`，而用户只是回看了一眼第 ① 步 —— 那不是失败。
+		   * 第 ③ 步「完成」收到 409 `device_exists` 后：**停在原步**（不把失败带到下一屏），
+		   * 并给一个回到第 ① 步改 id 的出口 —— 不自动重试、不覆盖已有设备。
 		   */
-		  const [registered, setRegistered] = React.useState(null);
+		  const [idExists, setIdExists] = React.useState(false);
 		  /** 取到的指纹（后端 probe 的 response 原样）。null = 还没取到。 */
 		  const [probe, setProbe] = React.useState(null);
 		  /**
@@ -4037,7 +4161,7 @@ window.__ModuleLoader__.load({
 		  const [cred, setCred] = React.useState({ username: "", password: "" });
 		  // ★★ 连接测试的**归属**（这一版凭据通过没通过）——用版次表示，而不是"再存一份口令去比对"：
 		  //    口令在本组件里不许多留一份副本。
-		  //      credRev  ：每改一次用户名/口令 +1（见 editCred）
+		  //      credRev  ：每改一次用户名/口令/连接输入 +1（见 editCred / editForm）
 		  //      passedRev：记「**哪一版**通过了测试」；与 credRev 不等 ⇒ 那份回执一律作废
 		  //   ⚠️ 测试是**异步**的 ⇒ 回执里必须记下它自己是哪一版的（`credTest.rev`），
 		  //      回来时与当时的 credRev 对不上就**不显示**（否则界面上会留下一行"通过了"，
@@ -4053,7 +4177,7 @@ window.__ModuleLoader__.load({
 		  /**
 		   * 写动作的**同步**闸门：同一个 tick 里连点两下不会再发一次请求。
 		   * ⚠️ 用 ref 而不是 state：`disabled` 要靠一次重渲染才生效，而双击的第二次点击
-		   *    可能在重渲染之前就进来了（那会真的登记两次 / 确认两次）。
+		   *    可能在重渲染之前就进来了（那会真的创建两次）。
 		   */
 		  const busy = React.useRef(false);
 		  /**
@@ -4071,9 +4195,31 @@ window.__ModuleLoader__.load({
 		  /** 同步闸门：同一个 tick 里重复触发（双击 / effect 重跑）不会再发一次取指纹。 */
 		  const probingNow = React.useRef(false);
 
+		  /**
+		   * 归一化后的连接输入：trim 掉两端空白；端口留空按后端的缺省 830 处理。
+		   * ⚠️ 与后端同一套规则（`parseBody` 先 trim，`port.toIntOrNull() ?: 830`）——
+		   *    本地校验只是提前把话说清，创建时后端仍会再判一次。
+		   */
+		  const connOf = function (f) {
+		    const rawPort = f.port.trim() === "" ? "830" : f.port.trim();
+		    const port = /^\d+$/.test(rawPort) ? Number(rawPort) : NaN;
+		    return { id: f.id.trim(), host: f.host.trim(), port: Number.isInteger(port) ? String(port) : rawPort };
+		  };
+
+		  /** 第 ① 步的本地校验；返回 `{字段: 一句话}`（空对象 = 通过）。 */
+		  const connectionErrors = function (c) {
+		    const errors = {};
+		    if (c.id === "") errors.id = "请填写设备 id。";
+		    else if (!/^[A-Za-z0-9_-]{1,32}$/.test(c.id)) errors.id = "设备 id 只允许字母、数字、下划线与连字符，长度 1 到 32。";
+		    if (c.host === "") errors.host = "请填写主机（IP 或域名）。";
+		    else if (/[\u0000-\u001f\u007f]/.test(c.host)) errors.host = "主机里不能有控制字符。";
+		    if (!/^\d+$/.test(c.port) || Number(c.port) < 1 || Number(c.port) > 65535) errors.port = "端口必须是 1 到 65535 之间的整数。";
+		    return errors;
+		  };
+
 		  /** 一组连接输入的签名（自动取指纹的闸门按它比）。 */
-		  const inputSig = function (f) {
-		    return f.id + "\u0000" + f.host + "\u0000" + f.port;
+		  const inputSig = function (c) {
+		    return c.id + "\u0000" + c.host + "\u0000" + c.port;
 		  };
 
 		  const editForm = function (key, value) {
@@ -4091,6 +4237,12 @@ window.__ModuleLoader__.load({
 		      setProbeRaw("");
 		      setProbing(false);
 		      setChecked(false);
+		      // ★ 凭据测试也是**针对这一组连接**做的（无状态测试用 host/port）：连接一变，
+		      //   那份"通过了"同样作废 —— 否则会拿 A 设备的测试结果去写入 B 设备。
+		      setCredRev(function (n) { return n + 1; });
+		      setPassedRev(-1);
+		      setCredTest(null);
+		      setIdExists(false);
 		    }
 		  };
 
@@ -4105,42 +4257,32 @@ window.__ModuleLoader__.load({
 		    setCredRev(function (n) { return n + 1; });
 		  };
 
+		  /**
+		   * 第 ① 步的「下一步」：**只在本地校验**，不发任何请求。
+		   *
+		   * ★★ 产品方要求「最后一步才建设备」：曾经的实现在这里 `POST /api/devices`，于是用户
+		   *    半途放弃会在设备表里留下一条 `PENDING_TRUST` 残骸（「未完成整个添加设备流程时，
+		   *    这个设备就能在设备列表看见了」）。现在第 ① 步一个写动作都没有。
+		   */
 		  const stepOne = function () {
-		    if (busy.current === true) return;
-		    // ★ 上一步回到第 ① 步、但连接输入一个都没改 ⇒ 设备已经在设备表里了，**不再登记一次**。
-		    //   后端对已存在的 id 回 409 device_exists；那会把"只是回去看了一眼"变成一条假失败。
-		    if (registered !== null && registered.id === form.id && registered.host === form.host && registered.port === form.port) {
-		      setNote(null);
-		      setStep(2);
+		    const c = connOf(form);
+		    const errors = connectionErrors(c);
+		    setFieldErrors(errors);
+		    if (Object.keys(errors).length > 0) {
+		      setConnRejected(true);
+		      setNote({ tone: "danger", text: "请先改好标红的字段。" });
 		      return;
 		    }
-		    busy.current = true;
-		    setNote({ tone: "muted", text: "正在登记设备…" });
-		    setFieldErrors({});
-		    callJson(ROUTES.DEVICES, { method: "POST", body: { id: form.id, host: form.host, port: form.port } }).then(function (r) {
-		      busy.current = false;
-		      const n = wizNote(r, "设备已登记：对端身份待确认、凭据缺失。下一步：自动取指纹（只握手，不发凭据）。");
-		      if (!r.ok) {
-		        // ★ 归属：后端那句话点了哪个字段名，就把红框画到哪一个上（见 wizardFieldErrors）。
-		        //   ⚠️ 只在**人话**里认（`n.text`），不拿 error code 去认 —— `host_key_mismatch`
-		        //      这种 code 里也有 host，拿它认会把红框画到无关的框上。
-		        setFieldErrors(wizardFieldErrors(n.text));
-		        setConnRejected(true);
-		        setNote(n);
-		        return;
-		      }
-		      setFieldErrors({});
-		      setConnRejected(false);
-		      // 进入第 ② 步时页面上**只留指纹**：登记成功那句话不带到下一屏（它是第 ① 步的回执）。
-		      setNote(null);
-		      setRegistered({ id: form.id, host: form.host, port: form.port });
-		      setStep(2);
-		    });
+		    setConnRejected(false);
+		    setIdExists(false);
+		    setNote(null);
+		    setStep(2);
 		  };
 
 		  /**
 		   * 取一次指纹（**自动触发**与「重新取指纹」共用这一条路）。
 		   *
+		   * ★ 用**无状态**的 `trust/probe-host`（设备还不存在）：报文只有 host/port，不读不写设备表。
 		   * ⚠️ 一进来就把 `probedFor` 写成当前输入的签名：它同时挡住并发与重渲染 ——
 		   *    effect 依赖的是 step + 三个输入，签名没变就什么都不发。
 		   * ⚠️ 失败只把**后端那句话**放进 `probeError`（正文）与 `probeRaw`（折叠）：
@@ -4148,17 +4290,20 @@ window.__ModuleLoader__.load({
 		   */
 		  const runProbe = function () {
 		    if (probingNow.current === true) return;
+		    const c = connOf(form);
+		    const errors = connectionErrors(c);
+		    if (errors.host !== undefined || errors.port !== undefined) return;
 		    probingNow.current = true;
 		    const seq = probeSeq.current + 1;
 		    probeSeq.current = seq;
-		    probedFor.current = inputSig(form);
+		    probedFor.current = inputSig(c);
 		    setProbing(true);
 		    setProbeError(null);
 		    setProbeRaw("");
 		    // ★ 重新取的时候先把旧指纹撤下：不能一边转圈一边还显示上一份可确认的指纹。
 		    setProbe(null);
 		    setChecked(false);
-		    callJson(ROUTES.DEVICE_PROBE, { method: "POST", body: { id: form.id } }).then(function (r) {
+		    callJson(ROUTES.DEVICE_PROBE_HOST, { method: "POST", body: { host: c.host, port: c.port } }).then(function (r) {
 		      // ★ 输入在这一趟飞行途中变了 ⇒ 这份回执属于旧输入，直接丢弃（见 editForm 的注释）。
 		      if (probeSeq.current !== seq) return;
 		      probingNow.current = false;
@@ -4182,62 +4327,68 @@ window.__ModuleLoader__.load({
 		   */
 		  React.useEffect(function () {
 		    if (step !== 2) return;
-		    if (probedFor.current === inputSig(form)) return;
+		    if (probedFor.current === inputSig(connOf(form))) return;
 		    runProbe();
 		  }, [step, form.id, form.host, form.port]);
 
 		  /**
-		   * 第 ② 步的「下一步」：把界面上展示的完整指纹回传给后端确认，然后进凭据。
-		   * ⚠️ 指纹只从 `probe` 取（手填退路已删）⇒ 回传的永远是后端刚给的那一个。
+		   * 第 ② 步的「下一步」：**不发请求**，只把这一份指纹带到最后一步。
+		   *
+		   * ★ 指纹的"确认"现在与创建是**同一个动作**：最后一步 `POST /api/devices` 带上
+		   *   `hostKey`（就是这一页展示的完整指纹），后端据此直接把设备建为 CONFIRMED。
+		   *   ⇒ 不再有单独一次 `trust/confirm` 写（那需要设备已经存在，与"最后一步才建设备"冲突）。
+		   * ⚠️ 防盲签没有松：下一页展示的、最后提交的，都是 `probe.fingerprint` 这一个字符串。
 		   */
 		  const stepConfirm = function () {
-		    if (busy.current === true) return;
-		    const fp = textOf(probe && probe.fingerprint);
-		    if (fp === "") return;
-		    busy.current = true;
-		    setNote({ tone: "muted", text: "正在确认信任锚…" });
-		    callJson(ROUTES.DEVICE_CONFIRM, { method: "POST", body: { id: form.id, fingerprint: fp } }).then(function (r) {
-		      busy.current = false;
-		      const n = wizNote(r, "信任锚已确认。最后一步：填凭据（此后对该设备的连接都要求它）。");
-		      if (!r.ok) {
-		        // 确认失败（回传对不上 / 与已有锚不符）⇒ 后端原话留在这一步，不把失败带到下一屏。
-		        setNote(n);
-		        return;
-		      }
-		      setNote(null);
-		      setStep(3);
-		    });
+		    if (checked !== true || probe === null || textOf(probe.fingerprint) === "") return;
+		    setNote(null);
+		    setStep(3);
 		  };
 
 		  /**
 		   * ★★ 「测试连接」：拿**用户刚填的这一份**凭据去设备上真的认证一次
-		   *    （上游 `POST /api/devices/credentials/test`；那条路由**只验证、不落库**）。
+		   *    （上游 `POST /api/devices/credentials/test-host`；无状态，**只验证、不落库**）。
 		   *
-		   * ⚠️ 为什么必须有它：写入那条路由是"验证 + 写"的原子动作 ⇒ 不能为了"先试一次"就把
-		   *    一份还没确认能用的凭据写进去。测试通过之前「完成（写入凭据）」是禁用的。
+		   * ⚠️ 为什么不用按设备 id 的那条测试路由：设备要到「完成」才创建，而那条路由要求
+		   *    设备已在表里 —— 用它会把向导卡死（404 no_device），或者逼前端先偷偷建设备。
+		   *    无状态版本收 host/port，正好匹配"设备还不存在"这一步。
+		   * ⚠️ 后端若还没部署这条路由：如实显示它的原话（失败就是失败），**绝不伪造通过**；
+		   *    「完成」的闸门（[canFinishCredential]）保持不变。
 		   * ⚠️ 失败按**四个 422 code** 分开说话（见 CRED_TEST_FAIL 与 CRED_TEST_KIND）：其中
 		   *    `credential_host_key_failed` 的正确反应是**停手带外核对**，不是重试；
 		   *    把它和"口令打错了"混成一句，等于把两个相反的动作指成同一个。
 		   * ⚠️ 回执分两半：`text` 是人话（上屏），`code` / `raw` 是原话（只进「技术细节」折叠）。
 		   */
 		  const stepTest = function () {
-		    // ★ 记下这一份凭据的版次：回来时版次变了（用户改过）⇒ 这份回执不属于当前这一版
 		    const rev = credRev;
+		    const c = connOf(form);
 		    setCredTest({ rev: rev, state: "testing", text: "正在用这一份凭据连到设备上测试（只测试：不写入、不落库）…", code: "", raw: "" });
-		    callJson(ROUTES.DEVICE_CREDENTIAL_TEST, { method: "POST", body: { id: form.id, username: cred.username, password: cred.password } }).then(function (r) {
+		    // ★ `hostKey` 必须一起发：无状态测试没有设备记录里的锚，后端要靠这个指纹才肯把口令
+		    //   发给对端（不发 ⇒ 422 credential_no_trust_anchor，一个字节都不发）。它取自第 ② 步
+		    //   那一份**人工核对过**的完整指纹 —— 与最后创建时提交的是同一个字符串。
+		    callJson(ROUTES.DEVICE_CREDENTIAL_TEST_HOST, {
+		      method: "POST",
+		      body: {
+		        host: c.host,
+		        port: c.port,
+		        hostKey: textOf(probe && probe.fingerprint),
+		        username: cred.username,
+		        password: cred.password,
+		      },
+		    }).then(function (r) {
 		      if (!r.ok) {
 		        // ★ 失败 ⇒ 连"上一次通过"也一并作废（「完成」必须回到禁用）
 		        setPassedRev(-1);
 		        // ⚠️ 两种错误形状分得开（沿用 callJson 的纪律）：
-		        //    宿主半边自己的错误（连不上 OECM / 令牌读不到）没有 response；
+		        //    宿主半边自己的错误（连不上 OECM / 令牌读不到 / 上游没有这条路由）没有 response；
 		        //    上游的拒绝则带它自己的 code 与原话。
 		        if (r.body.error !== undefined) {
 		          const e = r.body.error;
 		          setCredTest({
 		            rev: rev,
 		            state: "failed",
-		            // ★ 这一条**不是**四类凭据判定里的任何一类：请求根本没到设备。
-		            //   说成"口令错了"会把人指去改口令（而该查的是网络/代理）⇒ 只说"没能发出去"。
+		            // ★ 这一条**不是**四类凭据判定里的任何一类：请求根本没到设备（或路由不存在）。
+		            //   说成"口令错了"会把人指去改口令（而该查的是网络/部署）⇒ 只说"没能发出去"。
 		            text: "测试没能发出去：" + String(e.message ?? "调用失败") + " —— 这一条不属于四类凭据判定（请求根本没到设备）。",
 		            code: "",
 		            raw: String(e.code ?? "") + (e.detail ? " · " + String(e.detail) : ""),
@@ -4247,11 +4398,15 @@ window.__ModuleLoader__.load({
 		        const up = r.body.response ?? {};
 		        const code = typeof up.error === "string" ? up.error : "";
 		        const why = credFailReason(code);
+		        const backendMessage = typeof up.message === "string" ? up.message.trim() : "";
 		        setCredTest({
 		          rev: rev,
 		          state: "failed",
+		          // ★ 认不出的失败**只说后端那句话**（例如 404 no_device）——不替它编原因，也不造假通过。
 		          text: why === null
-		            ? (code === "" ? "后端拒绝了这次测试，且没有给出错误码。" : "后端拒绝了这次测试，原因不在已知的四类里。") + " 请把「技术细节」里的后端原话交给排障的人。"
+		            ? (backendMessage !== ""
+		              ? backendMessage
+		              : (code === "" ? "后端拒绝了这次测试，且没有给出错误码。" : "后端拒绝了这次测试，原因不在已知的四类里。请把「技术细节」里的后端原话交给排障的人。"))
 		            : why,
 		          code: code,
 		          raw: describeCall(r).text,
@@ -4271,28 +4426,95 @@ window.__ModuleLoader__.load({
 		    });
 		  };
 
-		  const stepWrite = function () {
+		  /**
+		   * ★★ 「完成（写入凭据）」：**这是整条流程里第一次写设备表**，顺序是硬要求。
+		   *
+		   *   ① `POST /api/devices`（带 `hostKey` = 第 ② 步展示的完整指纹）⇒ 设备创建即 CONFIRMED；
+		   *   ② `POST /api/devices/credentials` ⇒ 写入刚测过的那一份凭据；
+		   *   ③ ②失败（或①回来的状态不是 CONFIRMED）⇒ `DELETE /api/devices?id=` **撤销刚创建的那台**。
+		   *
+		   * ⚠️ 补偿是必须的：没有它，一次凭据写入失败会留下"设备在表里、却没有可用凭据"的半成品，
+		   *    而用户会以为添加失败（界面上下一步该做什么也说不清了）。
+		   * ⚠️ 409 `device_exists` **不重试、不覆盖**：停在第 ③ 步，原话上屏，让用户回第 ① 步改 id。
+		   * ⚠️ 口令在写入尝试后**立即从组件状态清空**（无论成败）；失败时"测试通过"的回执也作废。
+		   */
+		  const stepWrite = async function () {
 		    if (busy.current === true) return;
 		    busy.current = true;
-		    setNote({ tone: "muted", text: "正在写入凭据（后端在写入这条路由上会再验一次）…" });
-		    callJson(ROUTES.DEVICE_CREDENTIALS, { method: "POST", body: { id: form.id, username: cred.username, password: cred.password } }).then(function (r) {
-		      busy.current = false;
-		      const n = wizNote(r, "完成：凭据已写入。");
+		    const c = connOf(form);
+		    const fp = textOf(probe && probe.fingerprint);
+		    setNote({ tone: "muted", text: "正在创建设备…" });
+		    try {
+		      const created = await callJson(ROUTES.DEVICES, {
+		        method: "POST",
+		        body: { id: c.id, host: c.host, port: c.port, hostKey: fp },
+		      });
+		      const createdNote = wizNote(created, "设备已创建（信任已确认）。");
+		      if (!created.ok) {
+		        // ★ 409 = id 已被占用：**停在第 ③ 步**（不把失败带到下一屏，也不自动重试）。
+		        if (created.status === 409) setIdExists(true);
+		        setFieldErrors(wizardFieldErrors(createdNote.text));
+		        setNote({
+		          tone: "danger",
+		          text: createdNote.text + (created.status === 409
+		            ? " 请回到第 ① 步换一个设备 id。"
+		            : " 设备没有创建，可以改完再试。"),
+		          raw: createdNote.raw,
+		        });
+		        return;
+		      }
+		      const createdUp = created.body.response ?? {};
+		      // ★ 过渡期防护：后端还没接受 `hostKey` 时设备会是 PENDING_TRUST。绝不在这种状态下
+		      //   去写凭据（写入那条路由会以 no_trust_anchor 拒绝，而且会留下半台设备）⇒ 当场撤销。
+		      if (textOf(createdUp.state) === "PENDING_TRUST") {
+		        setNote({ tone: "muted", text: "正在撤销刚创建的设备…" });
+		        const undone = await callJson(ROUTES.DEVICES + "?id=" + encodeURIComponent(c.id), { method: "DELETE" });
+		        const undoneNote = wizNote(undone, "已撤销刚创建的设备。");
+		        setNote({
+		          tone: "danger",
+		          text: "后端没有把设备建为「已确认信任」，所以凭据没有写入；" +
+		            (undone.ok ? "刚创建的设备已撤销，设备表里不会留下半台设备。" : "撤销也失败了：设备 " + c.id + " 可能还在设备表里，请手动删除。"),
+		          raw: createdNote.raw + "；" + undoneNote.raw,
+		        });
+		        setCredTest(null);
+		        setPassedRev(-1);
+		        return;
+		      }
+
+		      setNote({ tone: "muted", text: "正在写入凭据…" });
+		      const written = await callJson(ROUTES.DEVICE_CREDENTIALS, {
+		        method: "POST",
+		        body: { id: c.id, username: cred.username, password: cred.password },
+		      });
+		      const writtenNote = wizNote(written, "完成：设备已创建，凭据已写入。");
 		      // ★ 提交后**立即清空**组件状态里的口令（不进任何存储）
 		      setCred({ username: "", password: "" });
 		      // ★ 写入这一路自己也带着验证：失败 ⇒ 那一版"测试通过"的回执一并作废（口令已清空，必须重填重测）
-		      setCredRev(function (n2) { return n2 + 1; });
+		      setCredRev(function (n) { return n + 1; });
 		      setPassedRev(-1);
-		      if (!r.ok) {
-		        const up = r.body.response ?? {};
+		      if (!written.ok) {
+		        const up = written.body.response ?? {};
 		        const why = credFailReason(typeof up.error === "string" ? up.error : "");
-		        setNote({ tone: "danger", text: (why === null ? "" : why + " ") + n.text, raw: n.raw });
+		        setNote({ tone: "muted", text: "正在撤销刚创建的设备…" });
+		        const undone = await callJson(ROUTES.DEVICES + "?id=" + encodeURIComponent(c.id), { method: "DELETE" });
+		        const undoneNote = wizNote(undone, "已撤销刚创建的设备。");
+		        setNote({
+		          tone: "danger",
+		          text: (why === null ? "" : why + " ") + writtenNote.text + " " +
+		            (undone.ok
+		              ? "凭据没有写入，刚创建的设备已撤销，设备表里不会留下半台设备。"
+		              : "撤销刚创建的设备也失败了：设备 " + c.id + " 可能还在设备表里，请手动删除。"),
+		          raw: writtenNote.raw + "；" + undoneNote.raw,
+		        });
+		        setCredTest(null);
 		        return;
 		      }
 		      setCredTest(null);
-		      setNote(n);
+		      setNote(writtenNote);
 		      setStep(4);
-		    });
+		    } finally {
+		      busy.current = false;
+		    }
 		  };
 
 		  /**
@@ -4492,12 +4714,12 @@ window.__ModuleLoader__.load({
 		      "① 连接信息",
 		      "NETCONF over SSH · 端口缺省 830",
 		      connRejected ? "danger" : "neutral",
-		      connRejected ? "登记未通过" : "未登记",
+		      connRejected ? "填写有误" : "待填写",
 		    );
 		    body = jsxs("div", { key: "s1", children: [
 		      formField("id", "设备 id", {
 		        required: true,
-		        help: "它同时是设备表里的文件名 —— 形状由后端校验（这里不替你判）。",
+		        help: "它同时是设备表里的文件名 —— 长度与字符集由后端最终判定。",
 		        hint: "只允许字母、数字、下划线与连字符，长度 1 到 32。",
 		        control: input("id", { value: form.id, placeholder: "OXC-161", onChange: function (e) { editForm("id", e.target.value); } }),
 		      }),
@@ -4515,15 +4737,15 @@ window.__ModuleLoader__.load({
 		          key: "n", "data-oecm-spike": "wizard-next-1", variant: "primary", size: "md",
 		          icon: wizIcon("arrow", 14), onClick: stepOne, children: "下一步：取指纹",
 		        }),
-		        jsx("span", { key: "h", style: WIZ_AH, children: "下一步只做一次握手取指纹 —— 这一步不发任何凭据。" }),
+		        jsx("span", { key: "h", style: WIZ_AH, children: "下一步只做一次握手取指纹 —— 这一步不创建设备、也不发凭据。" }),
 		      ] }),
 		    ] });
 		    fold = techFold("conn", "技术细节（后端原始字段）", [
-		      ["接口", "POST oecm/devices（本插件的同源路由；宿主半边带 Bearer 打后端 /api/devices）"],
-		      ["请求字段", "id · host · port 三个扁平字符串（port 缺省 830）"],
-		      ["id 形状", "[A-Za-z0-9_-]{1,32}（它同时是 oecm-devices/<id>.properties 的文件名）"],
-		      ["字段级错误的归属", "只有后端那句话点了字段名（id / host / port）才把红框画到那一个上；点不到就整句留在下面的说明里"],
-		      ["登记后的状态", "state=PENDING_TRUST（信任待确认、凭据缺失）"],
+		      ["本步的接口", "（没有请求）只在本地校验连接信息 —— 设备表在本步不会被写"],
+		      ["校验项", "id 形状 · host 非空且无控制字符 · port 在 1..65535（留空按 830）"],
+		      ["id 形状", "[A-Za-z0-9_-]{1,32}（与后端 DeviceTable.ID_PATTERN 同一条；创建时后端仍会再判）"],
+		      ["创建设备的时机", "第 ③ 步按下「完成」才 POST oecm/devices（id · host · port · hostKey）"],
+		      ["为什么推到最后", "半途放弃的向导不会在设备表里留下 PENDING_TRUST 残骸"],
 		      ["本令牌能力", "device.manage · device.request"],
 		    ]);
 		  } else if (step === 2) {
@@ -4606,11 +4828,9 @@ window.__ModuleLoader__.load({
 		      ] }),
 		    ] });
 		    const probeRows = [
-		      ["取指纹接口", "POST oecm/devices/trust/probe（上游 /api/devices/trust/probe）"],
+		      ["取指纹接口", "POST oecm/devices/trust/probe-host（上游 /api/devices/trust/probe-host；不读不写设备表）"],
 		      ["本次返回的字段", probe === null ? "（还没有取到）" : Object.keys(probe).join(" · ")],
-		      ["确认接口", "POST oecm/devices/trust/confirm（id + fingerprint；回传的就是上面展示的那一个字符串）"],
-		      ["回传对不上", "409 fingerprint_mismatch（回传的与刚探到的不一致 ⇒ 不写）"],
-		      ["与已有锚不符", "409 host_key_mismatch（不写，按中间人处置；不提供 override）"],
+		      ["确认怎么生效", "最后一步创建设备时，把这一页展示的完整指纹作为 hostKey 一起提交；后端据此直接建为 CONFIRMED（不再单独 trust/confirm）"],
 		      ["锚存在哪", "该设备自己的记录里（hostKey 那一组指纹）—— 删设备即删锚，不留孤儿行"],
 		      ["这条路的边界", "取指纹只做 KEX；请求结构里没有用户名 / 口令字段 —— 不是「不发」，是没有可发的"],
 		      ["指纹算法", "与 ssh-keygen -lf 同一种（SHA256 的 base64 无填充形态）"],
@@ -4738,11 +4958,12 @@ window.__ModuleLoader__.load({
 		        onClick: function () { setStep(2); }, children: "← 上一步",
 		      }) }),
 		    ] });
-		    fold = techFold("cred", "技术细节（两条路由、四个错误码与放行判据）", [
-		      ["测试连接", "POST oecm/devices/credentials/test（只验证，不落库）"],
-		      ["完成写入", "POST oecm/devices/credentials（验证 + 写入，原子；写入这条路上会再验一次）"],
+		    fold = techFold("cred", "技术细节（路由、四个错误码与放行判据）", [
+		      ["测试连接", "POST oecm/devices/credentials/test-host（无状态：host · port · username · password；只验证，不落库）"],
+		      ["完成时的顺序", "① POST oecm/devices（id · host · port · hostKey）→ ② POST oecm/devices/credentials（id · username · password）"],
+		      ["写凭据失败时", "DELETE oecm/devices?id=<id> 撤销刚创建的设备（连同凭据）—— 不留半台设备"],
 		      ["四类失败的 code", "credential_no_trust_anchor · credential_host_key_failed · credential_auth_failed · credential_unreachable（HTTP 422）"],
-		      ["放行判据", "passedRev === credRev：改过用户名或口令 ⇒ 版次 +1 ⇒ 旧回执自动作废"],
+		      ["放行判据", "passedRev === credRev：改过用户名 / 口令 / 连接输入 ⇒ 版次 +1 ⇒ 旧回执自动作废"],
 		      ["通过时后端只回", "username_len · password_len"],
 		      ["超时预算", "每步 5s × 4 步（连接 / 密钥交换 / 认证 / 打开子系统）= 最坏 20s，与面板代理那侧的超时一致"],
 		      ["本令牌能力", "device.credential.write"],
@@ -4806,7 +5027,7 @@ window.__ModuleLoader__.load({
 		        ] }),
 		        jsx(Button, {
 		          key: "a", "data-oecm-spike": "wizard-abandon", variant: "ghost", size: "md",
-		          title: "关掉这个向导。已经登记的设备不会被删掉 —— 半途的设备可以在设备表里继续设置或删掉。",
+		          title: "关掉这个向导。设备只在最后一步创建 —— 现在还没有往设备表写任何东西。",
 		          onClick: props.onDone, children: "放弃这次添加",
 		        }),
 		      ] }),
@@ -4822,18 +5043,29 @@ window.__ModuleLoader__.load({
 		            fold,
 		          ],
 		        }),
-		      // 「失败不回滚」是**跨三步**的那条操作信息（会不会动、能不能救）⇒ 常驻，不进 tooltip
+		      // 「失败会怎样」是**跨三步**的那条操作信息（会不会留下东西、能不能救）⇒ 常驻，不进 tooltip
 		      jsx("div", { key: "t", style: { marginTop: T.s3, fontSize: "11.5px", color: T.ink3, lineHeight: 1.6 }, children:
-		        "任何一步失败都不会回滚前面的步骤：半途的设备可以继续设置，也可以删掉。" }),
+		        "设备只在最后一步创建；凭据写不进去会当场撤销刚创建的设备，不会留下半台。" }),
 		      note
-		        ? jsx("div", {
+		        ? jsxs("div", {
 		          key: "n",
 		          "data-oecm-spike": "wizard-note",
 		          style: {
 		            marginTop: T.s3, fontSize: "12px", lineHeight: 1.6,
 		            color: note.tone === "danger" ? T.dangerInk : note.tone === "ok" ? T.okInk : note.tone === "muted" ? T.ink3 : T.ink2,
 		          },
-		          children: note.text,
+		          children: [
+		            jsx("span", { key: "t", children: note.text }),
+		            // 409 之后**停在第 ③ 步**；这个出口只是把"该回哪一步改什么"写明。
+		            idExists
+		              ? jsx("span", { key: "b", style: { display: "inline-flex", marginLeft: T.s3, verticalAlign: "middle" }, children:
+		                jsx(Button, {
+		                  "data-oecm-spike": "wiz-back-to-conn", variant: "outline", size: "sm",
+		                  onClick: function () { setIdExists(false); setNote(null); setStep(1); },
+		                  children: "← 改设备 id",
+		                }) })
+		              : null,
+		          ],
 		        })
 		        : null,
 		    ],
@@ -5526,14 +5758,13 @@ window.__ModuleLoader__.load({
 		 *
 		 * 这一屏只回答三个问题（设计稿的原话："首屏先回答三个问题：有多少 / 有没有问题 / 什么时候看的"）：
 		 *   ① 纳管了几台（其中几台对端身份已确认）—— 数的是后端那一份设备表；
-		 *   ② 最近一份报告怎么说（未通过几条）—— 印的是后端 `counts` 里的**原值**，面板不汇总、不评级；
-		 *   ③ 待批申请几条 —— 数的是两份申请列表里 `state=PENDING` 的行。
+		 *   ② 每台设备的**身份/凭据状态**（都来自设备表那一行）；
+		 *   ③ 点进去能看这台设备自己的巡检报告 —— 清单页**不**为每一行取报告。
 		 *
 		 * ⚠️ 纪律③（不替后端判定）在这一屏的具体落法：
 		 *    · 「结论」卡印的是后端 `counts.fail`，**不是**"健康度"；它变红只是因为那个数 > 0；
-		 *    · 行里的「最近巡检」列**只对报告里那台设备**有值 —— 契约里没有"按设备取报告"的路由，
-		 *      也没有"一次取全部设备结论"的路由，所以宁可显示「—」并写清原因，
-		 *      也不拿别人的报告冒充它的（与设备视图里那句据实提示同源）；
+		 *    · 行里**没有**「最近巡检」列：按设备取报告是每台各一次请求，而清单页不为每一行
+		 *      都去取一份（一屏 N 台就是 N 次请求）；报告属于设备页，每台设备各自取；
 		 *    · 设备行的顺序**就是后端给的顺序**（本屏不排序、不筛选、不去重）。
 		 *    · 内部标识符（能力清单、`count=`、原始枚举值、指纹、路由）全部收进「技术细节」折叠，
 		 *      主表里只剩人看得懂的东西 —— 但**一个字段都没删**，只是收进一次点击之后。
@@ -5669,7 +5900,7 @@ window.__ModuleLoader__.load({
 		        }),
 		        jsx("div", { key: "t", style: { fontSize: "14.5px", fontWeight: 600 }, children: "还没有纳管任何设备" }),
 		        jsx("p", { key: "p", style: { margin: 0, fontSize: "12.5px", color: T.ink3, maxWidth: "430px", lineHeight: 1.7 }, children:
-		          "添加一台设备需要三步：填连接信息 → 取指纹并核对确认（进入这一页会自动取一次指纹）→ 用真实凭据测试连接，测试通过才写入。任何一步失败都不会回滚前面的步骤。" }),
+		          "添加一台设备需要三步：填连接信息 → 取指纹并核对确认（进入这一页会自动取一次指纹）→ 用真实凭据测试连接，测试通过才写入。设备只在最后一步创建；凭据写不进去会当场撤销，不会留下半台设备。" }),
 		        canManage
 		          ? jsx(Button, { key: "b", "data-oecm-spike": "add-first-device", variant: "primary", size: "md", onClick: props.onAdd, children: "添加第一台设备" })
 		          : null,

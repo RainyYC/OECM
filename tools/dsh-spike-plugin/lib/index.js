@@ -76,6 +76,12 @@ export const ROUTES = {
   DEVICES: "/oecm/devices",
   /** 只握手取指纹（**不发凭据**；t73 的 HostKeyProbe）。 */
   DEVICE_PROBE: "/oecm/devices/trust/probe",
+  /**
+   * ★ 无状态取指纹：设备**还不存在**时也能先核对对端（上游 `POST /api/devices/trust/probe-host`）。
+   * ⚠️ 它与 [DEVICE_PROBE] 的区别只有"从哪取 host/port"：那个查设备表、必须先有设备；
+   *    这个直接收报文、**不读不写设备表** —— 加设备流程"最后一步才建设备"靠它。
+   */
+  DEVICE_PROBE_HOST: "/oecm/devices/trust/probe-host",
   /** 确认指纹（必须回传界面展示过的那一个）。 */
   DEVICE_CONFIRM: "/oecm/devices/trust/confirm",
   /** 撤销信任（`?id=`；不删设备、不删凭据）。 */
@@ -84,6 +90,13 @@ export const ROUTES = {
   DEVICE_CREDENTIALS: "/oecm/devices/credentials",
   /** ★ 凭据**连接测试**：只验证、**不落库**（上游 `POST /api/devices/credentials/test`）。 */
   DEVICE_CREDENTIAL_TEST: "/oecm/devices/credentials/test",
+  /**
+   * ★ 凭据**无状态**连接测试：设备**还不存在**时也能先验证这一份凭据
+   * （上游 `POST /api/devices/credentials/test-host`；报文是 host/port，不是设备 id）。
+   * ⚠️ 与 [DEVICE_CREDENTIAL_TEST] 的分工：那个要求设备已在表里，这个不碰设备表 ——
+   *    加设备流程"创建之前先测凭据"靠它。
+   */
+  DEVICE_CREDENTIAL_TEST_HOST: "/oecm/devices/credentials/test-host",
   /** Agent 发起设备变更申请（读列表 / 发起）。 */
   DEVICE_REQUESTS: "/oecm/device-requests",
   /** 批准 / 拒绝设备变更申请（只有人能）。 */
@@ -313,11 +326,29 @@ export const ErrorCode = {
 /**
  * 取一次报告，归一化成**一个信封**（浏览器那半因此只有一条代码路径）。
  *
- * @returns `{ status, body }`：`body.ok=true` 时带 `report`；否则带 `error{code,message,detail}`
+ * ★ 按设备取报告（`?id=<deviceId>`）：契约名是 `id`；不带 `id` 时行为与以前**逐字不变**
+ *   （最近收到的那份）。
+ *
+ * ★★ **过渡期回落（后端 `?id=` 上线后应当删除）**：
+ *   本仓发布过的后端只认旧别名 `?device=`，而更老的版本两个都不认、会**静默**把最近
+ *   一份原样返回（不是报错）。若只看状态码，这两种情况都像"成功" ⇒ 面板会把别台设备的
+ *   报告当成这一台的。故这里按**证据**判：
+ *     ① 先请求 `?id=`；返回的 `device` 就是请求的那台 ⇒ 新路由已生效（`lookup:"id"`）。
+ *     ② 不是（或 400/404 且不是 `no_report`）⇒ 用旧别名 `?device=` 再试
+ *        （`lookup:"legacy-device-param"`，面板会把"这是临时取法"显示出来）。
+ *     ③ 旧别名也不成立 ⇒ 退回全局（`lookup:"global"`）：响应的设备若与请求的不一致，
+ *        面板会显示"这台设备还没有报告"而不是别人的报告。
+ *   ⚠️ 这条链**只往下降、不静默**：`lookup` 会原样进响应体，面板据此显示临时提示。
+ *   ⚠️ 后端 `?id=` 部署完成后，②③ 两段与面板里的临时提示都应删除（见 README 的缺口表）。
+ *
+ * @param deps.deviceId 可选：只取这台设备的报告（宿主半边从浏览器 URL 的 `?id=` 读出）
+ * @returns `{ status, body }`：`body.ok=true` 时带 `report`；否则带 `error{code,message,detail}`；
+ *          `body.lookup` 说明这一份是怎么取到的（见上）。
  */
 export async function fetchReport(config, deps = {}) {
   const readTokenFn = deps.readToken ?? readToken;
   const fetchFn = deps.fetch ?? globalThis.fetch;
+  const deviceId = typeof deps.deviceId === "string" && deps.deviceId.trim() !== "" ? deps.deviceId.trim() : null;
 
   let token;
   try {
@@ -326,61 +357,160 @@ export async function fetchReport(config, deps = {}) {
     return envelope(503, ErrorCode.TOKEN_UNREADABLE, "取不到访问 OECM 的令牌", String(e.message ?? e));
   }
 
-  const url = config.apiBase + UPSTREAM_PATH;
-  let response;
-  try {
-    response = await fetchFn(url, {
-      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
-      signal: AbortSignal.timeout(config.timeoutMs),
-    });
-  } catch (e) {
-    // 连不上 / 超时：与"鉴权被拒"必须分开报（运维动作完全不同）
+  /** 打一次只读报告路由（`query` 是 `""` 或 `"?…"`）。网络失败不抛，原样记下来。 */
+  const fetchOnce = async function (query) {
+    const url = config.apiBase + UPSTREAM_PATH + query;
+    let response;
+    try {
+      response = await fetchFn(url, {
+        headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+        signal: AbortSignal.timeout(config.timeoutMs),
+      });
+    } catch (e) {
+      return { url, thrown: e };
+    }
+    const text = await response.text().catch(() => "");
+    let parsed = null;
+    try {
+      parsed = text === "" ? null : JSON.parse(text);
+    } catch (e) {
+      parsed = null;
+    }
+    return { url, response, text, parsed };
+  };
+
+  /**
+   * 一次响应的**归类**：
+   *   ok / no_report / fallback（这条取法不成立，试下一条）/ fatal（已经能给出的结论）
+   */
+  const classify = function (hit, lookup) {
+    if (hit.thrown) {
+      return {
+        kind: "fatal",
+        result: envelope(
+          502,
+          ErrorCode.API_UNREACHABLE,
+          `连不上 OECM 的只读 HTTP 面（${hit.url}）`,
+          `${hit.thrown.name ?? "Error"}: ${hit.thrown.message ?? hit.thrown}。检查 OECM 是否在跑、端口与 apiBase 是否一致。`,
+          lookup,
+        ),
+      };
+    }
+    const status = hit.response.status;
+    if (status === 401 || status === 403) {
+      return {
+        kind: "fatal",
+        result: envelope(
+          502,
+          ErrorCode.AUTH_REJECTED,
+          "OECM 拒绝了这次调用（令牌无效或来源不对）",
+          `HTTP ${status}。令牌取自 ${config.tokenFile} 的 human 那一行；` +
+            "若 OECM 重新生成过令牌文件，这里读到的可能是旧文件。",
+          lookup,
+        ),
+      };
+    }
+    if (status === 404) {
+      const upstreamError = hit.parsed && typeof hit.parsed.error === "string" ? hit.parsed.error : "";
+      // ⚠️ `no_report` 是**明确结论**（这台设备没有报告），不是"路由没上线" ⇒ 不再往下回退。
+      if (upstreamError === "no_report") {
+        return { kind: "no_report", result: noReportEnvelope(hit.parsed, lookup) };
+      }
+      return { kind: "fallback", status, text: hit.text, hit };
+    }
+    // 400：`id` 这个查询参数不被旧后端接受（或报文不合法）⇒ 试旧别名/全局。
+    if (status === 400) return { kind: "fallback", status, text: hit.text, hit };
+    if (!hit.response.ok) {
+      return {
+        kind: "fatal",
+        result: envelope(502, ErrorCode.UPSTREAM_ERROR, `OECM 返回了 HTTP ${status}`, hit.text.slice(0, 500), lookup),
+      };
+    }
+    if (hit.parsed === null) {
+      return {
+        kind: "fatal",
+        result: envelope(
+          502,
+          ErrorCode.UPSTREAM_ERROR,
+          "OECM 的响应不是 JSON",
+          `${hit.text.slice(0, 200)}`,
+          lookup,
+        ),
+      };
+    }
+    // ★ 旧后端**不认** `?id=`：它会 200 + 最近一份。比较 `device` 才能发现"参数被忽略了"。
+    if (deviceId !== null && hit.parsed.device !== undefined && String(hit.parsed.device) !== deviceId) {
+      // 200 但设备不符：参数被忽略（旧后端）或回落之后仍不是这台 ⇒ 交给上层决定下一步。
+      return { kind: "fallback", status: 200, text: hit.text, hit };
+    }
+    return { kind: "ok", result: reportEnvelope(hit, lookup) };
+  };
+
+  if (deviceId !== null) {
+    const byId = classify(await fetchOnce("?id=" + encodeURIComponent(deviceId)), "id");
+    if (byId.kind !== "fallback") return byId.result;
+    // ↓↓↓ 过渡期（后端 `?id=` 上线后删除）：旧别名。
+    const byLegacy = classify(await fetchOnce("?device=" + encodeURIComponent(deviceId)), "legacy-device-param");
+    if (byLegacy.kind !== "fallback") return byLegacy.result;
+  }
+  // ↓↓↓ 过渡期（后端 `?id=` 上线后删除）：两条按设备的路都不成立 ⇒ 退到全局。
+  const global = classify(await fetchOnce(""), deviceId === null ? "id" : "global");
+  if (global.kind === "fallback") {
+    // 全局请求拿到 200：即使它不是请求的那台，也原样带回并标 lookup=global
+    // （面板会按"这台设备还没有报告"显示，不会把别人的报告冒充成它的）。
+    if (global.status === 200 && global.hit !== undefined) {
+      return reportEnvelope(global.hit, deviceId === null ? "id" : "global");
+    }
+    // 全局请求也不成立：404 ⇒ 沿用既有口径 NO_REPORT；其它状态码 ⇒ 上游异常。
+    if (global.status === 404) {
+      return envelope(
+        404,
+        ErrorCode.NO_REPORT,
+        "OECM 那边还没有巡检报告",
+        "本次 OECM 启动以来还没跑过巡检（报告只在内存里，重启后要重跑一次）。",
+        deviceId === null ? "id" : "global",
+      );
+    }
     return envelope(
       502,
-      ErrorCode.API_UNREACHABLE,
-      `连不上 OECM 的只读 HTTP 面（${url}）`,
-      `${e.name ?? "Error"}: ${e.message ?? e}。检查 OECM 是否在跑、端口与 apiBase 是否一致。`,
+      ErrorCode.UPSTREAM_ERROR,
+      `OECM 返回了 HTTP ${global.status}`,
+      String(global.text ?? "").slice(0, 500),
+      deviceId === null ? "id" : "global",
     );
   }
+  return global.result;
+}
 
-  const text = await response.text().catch(() => "");
-  if (response.status === 401 || response.status === 403) {
-    return envelope(
-      502,
-      ErrorCode.AUTH_REJECTED,
-      "OECM 拒绝了这次调用（令牌无效或来源不对）",
-      `HTTP ${response.status}。令牌取自 ${config.tokenFile} 的 human 那一行；` +
-        "若 OECM 重新生成过令牌文件，这里读到的可能是旧文件。",
-    );
-  }
-  if (response.status === 404) {
-    // ⚠️ OECM 刻意用 404 区分"没跑过巡检"与"跑了但结论为空"（见其路由注释）
-    return envelope(
-      404,
-      ErrorCode.NO_REPORT,
-      "OECM 那边还没有巡检报告",
-      "本次 OECM 启动以来还没跑过 `check run`（报告只在内存里，重启后要重跑一次）。" +
-        "OECM 的 HTTP 面**不会**替你触发巡检。",
-    );
-  }
-  if (!response.ok) {
-    return envelope(502, ErrorCode.UPSTREAM_ERROR, `OECM 返回了 HTTP ${response.status}`, text.slice(0, 500));
-  }
-
-  let report;
-  try {
-    report = JSON.parse(text);
-  } catch (e) {
-    return envelope(502, ErrorCode.UPSTREAM_ERROR, "OECM 的响应不是 JSON", `${e.message ?? e}：${text.slice(0, 200)}`);
-  }
+/** 成功信封：`lookup` 说明这一份是怎么取到的（`id` / `legacy-device-param` / `global`）。 */
+function reportEnvelope(hit, lookup) {
   return {
     status: 200,
-    body: { ok: true, fetchedAt: new Date().toISOString(), upstream: url, report },
+    body: { ok: true, lookup, fetchedAt: new Date().toISOString(), upstream: hit.url, report: hit.parsed },
   };
 }
 
-function envelope(status, code, message, detail) {
-  return { status, body: { ok: false, error: { code, message, detail } } };
+/**
+ * "这台设备还没有报告"：**照抄上游那句话**（它点明了是哪台设备、以及已知设备清单），
+ * 只有提示语缺失时才用通用句。`code` 仍是既有的 `NO_REPORT`（不新造错误码）。
+ */
+function noReportEnvelope(parsed, lookup) {
+  const message = parsed && typeof parsed.message === "string" && parsed.message.trim() !== ""
+    ? parsed.message.trim()
+    : "OECM 那边还没有巡检报告";
+  return envelope(
+    404,
+    ErrorCode.NO_REPORT,
+    message,
+    "本次 OECM 启动以来还没跑过巡检（报告只在内存里，重启后要重跑一次）。",
+    lookup,
+  );
+}
+
+function envelope(status, code, message, detail, lookup) {
+  const body = { ok: false, error: { code, message, detail } };
+  if (lookup !== undefined) body.lookup = lookup;
+  return { status, body };
 }
 
 /**
@@ -495,11 +625,14 @@ export const UPSTREAM = {
   // ★ t75（设计文 §6.2 端点总表逐条对照）
   DEVICES: "/api/devices",
   DEVICE_PROBE: "/api/devices/trust/probe",
+  DEVICE_PROBE_HOST: "/api/devices/trust/probe-host",
   DEVICE_CONFIRM: "/api/devices/trust/confirm",
   DEVICE_UNTRUST: "/api/devices/trust",
   DEVICE_CREDENTIALS: "/api/devices/credentials",
   /** ★ 凭据连接测试（`POST`；**只验证、不落库**）。 */
   DEVICE_CREDENTIAL_TEST: "/api/devices/credentials/test",
+  /** ★ 凭据无状态测试（`POST`；设备还不存在，报文是 host/port）。 */
+  DEVICE_CREDENTIAL_TEST_HOST: "/api/devices/credentials/test-host",
   DEVICE_REQUESTS: "/api/device-requests",
   DEVICE_APPROVE: "/api/device-requests/approve",
   DEVICE_REJECT: "/api/device-requests/reject",
@@ -541,6 +674,22 @@ async function readJsonBody(req, maxBytes = 8 * 1024) {
   } catch (e) {
     return { badJson: true };
   }
+}
+
+/**
+ * 读浏览器请求 URL 里的一个查询参数（只读我们自己的同源路由）。
+ *
+ * ⚠️ 宿主侧只**按名字取**需要的参数，不把整条查询串原样转给上游（见设计文 §6.1 的
+ *    "不把任意查询串转给上游"）。返回值已解码；没有/空串 ⇒ null。
+ */
+function queryParamOf(req, name) {
+  const raw = String((req && req.url) || "");
+  const at = raw.indexOf("?");
+  if (at < 0) return null;
+  const value = new URLSearchParams(raw.slice(at + 1)).get(name);
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
 }
 
 /**
@@ -592,8 +741,10 @@ export function apply(ctx, config) {
       label,
     );
 
-  // ① 报告（既有路由，行为一字不变）
-  registerJson(ROUTES.REPORT, "oecm-dsh-spike: inspection-report proxy", ["GET", "HEAD"], () => fetchReport(cfg));
+  // ① 报告（既有路由；新增：转发浏览器的 `?id=<deviceId>` —— 按设备取报告）
+  //    ⚠️ 回落逻辑与"上线后删除"的注释在 [fetchReport] 的文件头。
+  registerJson(ROUTES.REPORT, "oecm-dsh-spike: inspection-report proxy", ["GET", "HEAD"], (req) =>
+    fetchReport(cfg, { deviceId: queryParamOf(req, "id") }));
 
   // ② 能力（不上游：从令牌文件算，见 CEILING 的注释）
   registerJson(ROUTES.CAPABILITIES, "oecm-dsh-spike: capabilities", ["GET", "HEAD"], () => capabilitiesEnvelope(cfg));
@@ -697,6 +848,14 @@ export function apply(ctx, config) {
     return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_PROBE, body: b.value });
   });
 
+  // ⑩b ★ 无状态取指纹（设备**还不存在**）：报文是 host/port，上游不读不写设备表。
+  //     加设备向导"最后一步才建设备"靠它 —— 没有它，向导一开始就得建一台 PENDING_TRUST 残骸。
+  registerJson(ROUTES.DEVICE_PROBE_HOST, "oecm-dsh-spike: stateless host-key probe proxy", ["POST"], async (req) => {
+    const b = await bodyOrError(req);
+    if (b.error) return b.error;
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_PROBE_HOST, body: b.value });
+  });
+
   // ⑪ 确认指纹（必须回传界面展示过的那一个 —— 与 t65 的 digest 同一条防盲签理由）
   registerJson(ROUTES.DEVICE_CONFIRM, "oecm-dsh-spike: trust confirm proxy", ["POST"], async (req) => {
     const b = await bodyOrError(req);
@@ -726,6 +885,16 @@ export function apply(ctx, config) {
     const b = await bodyOrError(req);
     if (b.error) return b.error;
     return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_CREDENTIAL_TEST, body: b.value, timeoutMs: CREDENTIAL_TEST_TIMEOUT_MS });
+  });
+
+  // ⑬c ★ 凭据**无状态**测试（设备**还不存在**）：报文是 host/port + 凭据，不碰设备表。
+  //     加设备向导"创建之前先测凭据"靠它 —— 否则测试那条路由要求设备已在表里，
+  //     而新流程又要求"最后一步才建设备"，两者会把向导卡死。
+  //     ⚠️ 与 ⑬b 同一条口令纪律：只转发、不回显、不落库；预算同样用设备量级。
+  registerJson(ROUTES.DEVICE_CREDENTIAL_TEST_HOST, "oecm-dsh-spike: stateless credential test proxy", ["POST"], async (req) => {
+    const b = await bodyOrError(req);
+    if (b.error) return b.error;
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.DEVICE_CREDENTIAL_TEST_HOST, body: b.value, timeoutMs: CREDENTIAL_TEST_TIMEOUT_MS });
   });
 
   // ⑭ 设备变更申请：列表 / 单条（人）/ 发起（Agent 或人）

@@ -149,14 +149,20 @@ function allStrings(node, out) {
   return acc;
 }
 
-/** 造一个按路径分派的 fetch 替身（`callJson` 只用 `res.json()`；值可以是回执，也可以是返回回执的函数）。 */
+/**
+ * 造一个按路径分派的 fetch 替身（`callJson` 只用 `res.json()`；值可以是回执，也可以是返回回执的函数）。
+ * ★ 支持两种查找：完整路径（含 `?`）优先，其次去掉查询串的基础路径 —— 同一条
+ *   `oecm/devices` 上的 POST（创建）与 DELETE（补偿）靠回调收到的 `call.method` 区分。
+ */
 function fetchStub(routes) {
   const seen = [];
   const stub = async function (path, init) {
-    seen.push({ path: String(path), method: (init && init.method) ?? "GET", body: init && init.body });
-    const raw = routes[String(path)];
+    const call = { path: String(path), method: (init && init.method) ?? "GET", body: init && init.body };
+    seen.push(call);
+    const key = String(path);
+    const raw = routes[key] ?? routes[key.split("?")[0]];
     if (raw === undefined) throw new Error("测试替身没有准备这条路由：" + String(path));
-    const hit = typeof raw === "function" ? raw() : raw;
+    const hit = typeof raw === "function" ? raw(call) : raw;
     return { ok: hit.status >= 200 && hit.status < 300, status: hit.status, json: async () => hit.body };
   };
   stub.seen = seen;
@@ -166,16 +172,22 @@ function fetchStub(routes) {
 const ok = (response) => ({ status: 200, body: { ok: true, upstreamStatus: 200, from: "stub", response: response } });
 const fail = (status, response) => ({ status: status, body: { ok: false, upstreamStatus: status, from: "stub", response: response } });
 
-/** ① 连接信息 / ② 指纹（自动取 + 确认）两条都成功时的上游回执。 */
+/**
+ * 基准回执：第 ① 步**不发请求**；第 ② 步打无状态取指纹；第 ③ 步打无状态凭据测试。
+ * ★ `oecm/devices` 同时承载 POST（最后一步创建）与 DELETE（补偿撤销），由回调按 method 分派。
+ */
 function baseRoutes() {
   return {
-    "oecm/devices": ok({ id: "PORT9", state: "PENDING_TRUST" }),
-    "oecm/devices/trust/probe": ok({
-      id: "PORT9", algorithm: "ssh-ed25519", fingerprint: "SHA256:AbCdEfGh", short: "Ab:CD",
+    "oecm/devices/trust/probe-host": ok({
+      host: "10.1.2.9", port: "830", algorithm: "ssh-ed25519",
+      fingerprint: "SHA256:AbCdEfGh", short: "Ab:CD",
       trusted: false, reason: "未知主机（当前策略不接受这份密钥）", knownHostsLine: "PORT9 ssh-ed25519 AAAA",
       seenAt: "2026-10-15T09:00:00Z",
     }),
-    "oecm/devices/trust/confirm": ok({ id: "PORT9", trust: "CONFIRMED" }),
+    "oecm/devices": function (call) {
+      if (call.method === "DELETE") return ok({ id: "PORT9", deleted: "true", credentialRemaining: "false" });
+      return ok({ id: "PORT9", state: "CONFIRMED" });
+    },
     "oecm/devices/credentials": ok({ id: "PORT9", key: "PORT9", username_len: "6", password_len: "12", stored: "true" }),
   };
 }
@@ -184,7 +196,7 @@ const flush = () => new Promise(function (resolve) { setTimeout(resolve, 0); });
 
 /** 取指纹那条路由被调用了几次（"进入第 ② 步自动取指纹恰好一次"就靠它计数）。 */
 function probeCalls(stub) {
-  return stub.seen.filter((s) => s.path === "oecm/devices/trust/probe").length;
+  return stub.seen.filter((s) => s.path === "oecm/devices/trust/probe-host").length;
 }
 
 /**
@@ -198,18 +210,16 @@ async function driveToStep3(h) {
   find(tree, "wizard-host").props.onChange({ target: { value: "10.1.2.9" } });
   find(tree, "wizard-port").props.onChange({ target: { value: "830" } });
   tree = h.render();
-  find(tree, "wizard-next-1").props.onClick();
-  await flush();
-  tree = h.render(); // 进入第 ② 步：这一下 render 里的 effect 会自动取指纹（发出请求）
-  assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "2", "第 ① 步没有走到第 ② 步（设备登记失败？）");
+  find(tree, "wizard-next-1").props.onClick(); // 只做本地校验：同步进第 ② 步
+  tree = h.render(); // 这一下 render 里的 effect 会自动取指纹（发出请求）
+  assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "2", "第 ① 步没有走到第 ② 步（本地校验失败？）");
   await flush(); // 等指纹回来
   tree = h.render();
   find(tree, "wizard-ack").props.onChange({ target: { checked: true } });
   tree = h.render();
-  find(tree, "wizard-next-2").props.onClick(); // 同一页上确认并继续
-  await flush();
+  find(tree, "wizard-next-2").props.onClick(); // 指纹只带到下一步（不发确认请求）
   tree = h.render();
-  assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "3", "第 ② 步没有走到第 ③ 步（信任锚确认失败？）");
+  assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "3", "第 ② 步没有走到第 ③ 步");
   return tree;
 }
 
@@ -234,7 +244,7 @@ async function withFetch(routes, body) {
 
 test("★★ 行为：测试通过之前「完成（写入凭据）」是禁用的；通过之后才可点", async () => {
   const routes = baseRoutes();
-  routes["oecm/devices/credentials/test"] = ok({ id: "PORT9", tested: "true", stored: "false", username_len: "6", password_len: "12" });
+  routes["oecm/devices/credentials/test-host"] = ok({ id: "PORT9", tested: "true", stored: "false", username_len: "6", password_len: "12" });
   await withFetch(routes, async () => {
     const h = loadWizard();
     let tree = await driveToStep3(h);
@@ -255,7 +265,7 @@ test("★★ 行为：测试通过之前「完成（写入凭据）」是禁用�
 
 test("★★ 行为：通过之后改用户名或口令 ⇒ 回执作废、「完成」重新禁用（旧回执不能放行新凭据）", async () => {
   const routes = baseRoutes();
-  routes["oecm/devices/credentials/test"] = ok({ id: "PORT9", tested: "true", stored: "false", username_len: "6", password_len: "12" });
+  routes["oecm/devices/credentials/test-host"] = ok({ id: "PORT9", tested: "true", stored: "false", username_len: "6", password_len: "12" });
   await withFetch(routes, async () => {
     const h = loadWizard();
     let tree = await driveToStep3(h);
@@ -298,7 +308,7 @@ test("★★ 行为：四个 422 code 各显示各的那句话，且都不放行
     // ★ 先把设备测通（「完成」变成可点），再让它失败 —— 要验的正是"失败必须**收回**那一次通过"
     //   （每一次都从"没测过"开始的话，这个性质根本不会被验到）
     let response = ok({ id: "PORT9", tested: "true", stored: "false", username_len: "6", password_len: "12" });
-    routes["oecm/devices/credentials/test"] = () => response;
+    routes["oecm/devices/credentials/test-host"] = () => response;
     await withFetch(routes, async () => {
       const h = loadWizard();
       let tree = await driveToStep3(h);
@@ -342,7 +352,7 @@ test("★★ 行为：代理/网络故障（连不上、超时）说的必须是
   // 与上游 422 的 `{ok:false, response:{error,message}}` 是**两种形状**。
   // ⚠️ 混起来的后果很具体：代理超时被显示成"口令错了"，用户就会去改口令（而不是查网络）。
   const routes = baseRoutes();
-  routes["oecm/devices/credentials/test"] = {
+  routes["oecm/devices/credentials/test-host"] = {
     status: 502,
     body: { ok: false, error: { code: "API_UNREACHABLE", message: "连不上 OECM 的 HTTP 面", detail: "TimeoutError: The operation was aborted due to timeout" } },
   };
@@ -373,7 +383,7 @@ test("★★ 行为：代理/网络故障（连不上、超时）说的必须是
 test("★★ 行为：通过之后点「完成」才真的写入；请求体是刚测过的那一份；提交后口令不再出现在渲染树里", async () => {
   const SECRET = "pw-9f2-do-not-render";
   const routes = baseRoutes();
-  routes["oecm/devices/credentials/test"] = ok({ id: "PORT9", tested: "true", stored: "false", username_len: "6", password_len: String(SECRET.length) });
+  routes["oecm/devices/credentials/test-host"] = ok({ id: "PORT9", tested: "true", stored: "false", username_len: "6", password_len: String(SECRET.length) });
   await withFetch(routes, async (stub) => {
     const h = loadWizard();
     let tree = await driveToStep3(h);
@@ -388,10 +398,24 @@ test("★★ 行为：通过之后点「完成」才真的写入；请求体是�
     tree = h.render();
     assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "4", "写入成功之后没有进第 ④ 步（完成屏）");
 
-    // ★ 两条路由的请求体都是**扁平三字段**（非扁平体后端一律 400）
-    const testCall = stub.seen.find((s) => s.path === "oecm/devices/credentials/test");
+    // ★ 先创建、后写凭据 —— 顺序是硬要求（创建失败就不该有凭据写入）。
+    const createCall = stub.seen.find((s) => s.path === "oecm/devices" && s.method === "POST");
     const writeCall = stub.seen.find((s) => s.path === "oecm/devices/credentials");
-    assert.deepEqual(JSON.parse(testCall.body), { id: "PORT9", username: "ops-ro", password: SECRET }, "测试请求体不对");
+    assert.ok(createCall !== undefined, "「完成」没有先创建设备（POST oecm/devices）");
+    assert.ok(stub.seen.indexOf(createCall) < stub.seen.indexOf(writeCall), "凭据写入发生在创建设备之前");
+    // ★ 创建请求体：连接信息 + hostKey（= 第 ② 步展示的完整指纹；后端据此直接建为 CONFIRMED）
+    assert.deepEqual(
+      JSON.parse(createCall.body),
+      { id: "PORT9", host: "10.1.2.9", port: "830", hostKey: "SHA256:AbCdEfGh" },
+      "创建请求体不对（hostKey 必须就是第 ② 步核对过的那一个指纹）",
+    );
+    // ★ 无状态测试请求体：host/port + 同一份 hostKey + 凭据（扁平对象；非扁平体后端一律 400）
+    const testCall = stub.seen.find((s) => s.path === "oecm/devices/credentials/test-host");
+    assert.deepEqual(
+      JSON.parse(testCall.body),
+      { host: "10.1.2.9", port: "830", hostKey: "SHA256:AbCdEfGh", username: "ops-ro", password: SECRET },
+      "无状态测试请求体不对",
+    );
     assert.deepEqual(JSON.parse(writeCall.body), { id: "PORT9", username: "ops-ro", password: SECRET }, "写入请求体不是刚测过的那一份");
     // ★ 提交后：口令不许再出现在任何渲染文本里（组件状态已清空，且它从不渲染）
     const texts = allStrings(tree);
@@ -484,12 +508,11 @@ test("★★★ 行为：第①步没有上一步，第②③步有；上一步�
     assert.equal(find(tree, "wizard-host").props.value, "10.1.2.9", "上一步回来后主机丢了");
     assert.equal(find(tree, "wizard-port").props.value, "830", "上一步回来后端口丢了");
 
-    // ★ 再往前：输入没变 ⇒ 不再登记一次，也不再取一次指纹；指纹还在
+    // ★ 再往前：输入没变 ⇒ 不再取一次指纹；**设备表一个写都没有**（创建在最后一步）
     find(tree, "wizard-next-1").props.onClick();
-    await flush();
     tree = h.render();
     assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "2", "第 ① 步没有回到第 ② 步");
-    assert.equal(callsTo(stub, "oecm/devices"), 1, "输入没变却又登记了一次设备（后端会对已存在的 id 回 409）");
+    assert.equal(callsTo(stub, "oecm/devices"), 0, "还没按「完成」就已经写了设备表（半途放弃会留下残骸）");
     assert.equal(probeCalls(stub), 1, "输入没变却又自动取了一次指纹");
     assert.equal(
       String(find(tree, "wizard-full-fingerprint").props.children),
@@ -498,18 +521,13 @@ test("★★★ 行为：第①步没有上一步，第②③步有；上一步�
     );
     assert.equal(find(tree, "wizard-next-2").props.disabled, false, "回来之后勾选丢了（已经核对过的那一次被清空）");
 
-    // ★ 第 ③ 步：有上一步；确认请求体只有 id + fingerprint（manual 已删除）
+    // ★ 第 ③ 步：有上一步；这一步**没有**任何设备写/确认请求（指纹随最后一步的 hostKey 提交）
     find(tree, "wizard-next-2").props.onClick();
-    await flush();
     tree = h.render();
-    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "3", "第 ② 步没有走到第 ③ 步（确认失败？）");
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "3", "第 ② 步没有走到第 ③ 步");
     assert.equal(findAll(tree, "wiz-back").length, 1, "第 ③ 步没有上一步");
-    const confirmCall = stub.seen.find((s) => s.path === "oecm/devices/trust/confirm");
-    assert.deepEqual(
-      JSON.parse(confirmCall.body),
-      { id: "PORT9", fingerprint: "SHA256:AbCdEfGh" },
-      "确认请求体应当只有 {id, fingerprint}（手填的 manual 已随退路删除）",
-    );
+    assert.equal(callsTo(stub, "oecm/devices"), 0, "第 ②/③ 步写了设备表");
+    assert.equal(callsTo(stub, "oecm/devices/trust/confirm"), 0, "还在发单独的 trust/confirm（设备还不存在，那一步应随创建一起提交）");
 
     // ★ 第 ③ 步上一步：回第 ② 步，指纹仍在（不重新取）
     find(tree, "wiz-back").props.onClick();
@@ -527,7 +545,7 @@ test("★★★ 行为：第①步没有上一步，第②③步有；上一步�
 test("★★★ 行为：取到指纹后改连接输入 ⇒ 旧指纹作废；新输入会重新自动取一次（旧指纹绝不能被确认）", async () => {
   let probeNo = 0;
   const routes = baseRoutes();
-  routes["oecm/devices/trust/probe"] = () => {
+  routes["oecm/devices/trust/probe-host"] = () => {
     probeNo += 1;
     return ok({
       id: "PORT9",
@@ -573,12 +591,23 @@ test("★★★ 行为：取到指纹后改连接输入 ⇒ 旧指纹作废；�
     find(tree, "wizard-ack").props.onChange({ target: { checked: true } });
     tree = h.render();
     find(tree, "wizard-next-2").props.onClick();
+    tree = h.render();
+    // ★ 最后创建时提交的 `hostKey` 必须是**新**指纹（旧指纹不可能被带到创建请求里）。
+    //   这里把第 ③ 步真的走完：先测通凭据，再按「完成」，然后检查创建请求体。
+    routes["oecm/devices/credentials/test-host"] = ok({ id: "", tested: "true", stored: "false", username_len: "6", password_len: "12" });
+    tree = typeCredential(h, tree, "ops-ro", "pw-123456");
+    find(tree, "wizard-test").props.onClick();
     await flush();
-    const confirmCall = stub.seen.find((s) => s.path === "oecm/devices/trust/confirm");
+    tree = h.render();
+    assert.equal(find(tree, "wizard-finish").props.disabled, false, "前置条件：测试通过之后应当可点");
+    find(tree, "wizard-finish").props.onClick();
+    await flush();
+    tree = h.render();
+    const createCall = stub.seen.find((s) => s.path === "oecm/devices" && s.method === "POST");
     assert.deepEqual(
-      JSON.parse(confirmCall.body),
-      { id: "PORT9", fingerprint: "SHA256:SECOND" },
-      "确认回传的不是新取到的指纹（旧指纹被用来确认新输入）",
+      JSON.parse(createCall.body),
+      { id: "PORT9", host: "10.9.9.9", port: "830", hostKey: "SHA256:SECOND" },
+      "创建时提交的 hostKey 不是新取到的指纹（旧指纹被用来确认新输入）",
     );
   });
 });
@@ -587,10 +616,10 @@ test("★★ 行为：取指纹失败只显示后端那句话 +「重新取指�
   const routes = baseRoutes();
   const BACKEND = "连不上 127.10.0.11:8300（这是后端自己的原话）";
   let attempts = 0;
-  routes["oecm/devices/trust/probe"] = () => {
+  routes["oecm/devices/trust/probe-host"] = () => {
     attempts += 1;
     if (attempts === 1) return fail(502, { error: "probe_unreachable", message: BACKEND });
-    return ok({ id: "PORT9", algorithm: "ssh-ed25519", fingerprint: "SHA256:Retried", trusted: false });
+    return ok({ host: "10.1.2.9", port: "830", algorithm: "ssh-ed25519", fingerprint: "SHA256:Retried", trusted: false });
   };
   await withFetch(routes, async (stub) => {
     const h = loadWizard();
@@ -635,3 +664,118 @@ test("★★ 行为：取指纹失败只显示后端那句话 +「重新取指�
 });
 
 // ===========================================================================
+
+// ===========================================================================
+// ★★ 「最后一步才建设备」的行为网（产品缺陷：半途放弃会留下 PENDING_TRUST 残骸）
+//
+// 这一组钉的是**写设备表的时机与补偿**：
+//   · 第 ① 步本地校验失败 ⇒ 一个请求都不发，更不写设备表；
+//   · 按「完成」才创建；409 停下、不重试、不写凭据；
+//   · 凭据写失败 ⇒ DELETE 撤销刚创建的那台（不留半台设备），后端原话上屏；
+//   · 创建回来的状态是 PENDING_TRUST（后端没接受 hostKey）⇒ 不写凭据，直接撤销。
+// ===========================================================================
+
+test("★★ 第①步只做本地校验：字段不合法 ⇒ 停在第①步，一个请求都不发（更不写设备表）", async () => {
+  const routes = baseRoutes();
+  await withFetch(routes, async (stub) => {
+    const h = loadWizard();
+    let tree = h.render();
+    find(tree, "wizard-id").props.onChange({ target: { value: "bad id" } }); // 空格不合法
+    find(tree, "wizard-host").props.onChange({ target: { value: "10.1.2.9" } });
+    tree = h.render();
+    find(tree, "wizard-next-1").props.onClick();
+    tree = h.render();
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "1", "本地校验失败却进了下一步");
+    const err = find(tree, "wizard-field-error-id");
+    assert.match(allStrings(err).join(" "), /设备 id/u, "没有把 id 的形状错误说清");
+    assert.equal(stub.seen.length, 0, "本地校验失败却发了请求：" + JSON.stringify(stub.seen));
+    assert.equal(callsTo(stub, "oecm/devices"), 0, "第①步写了设备表（半途放弃会留下残骸）");
+  });
+});
+
+test("★★★ 完成时创建 409 device_exists ⇒ 停在第③步、不重试、不写凭据，并给回第①步改 id 的出口", async () => {
+  const routes = baseRoutes();
+  routes["oecm/devices/credentials/test-host"] = ok({ tested: "true", stored: "false", username_len: "6", password_len: "12" });
+  routes["oecm/devices"] = (call) => call.method === "POST"
+    ? fail(409, { error: "device_exists", message: "该设备 id 已被占用（创建者 operator，时间 2026-10-19T02:00:54Z）" })
+    : ok({ id: "PORT9", deleted: "true" });
+  await withFetch(routes, async (stub) => {
+    const h = loadWizard();
+    let tree = await driveToStep3(h);
+    tree = typeCredential(h, tree, "ops-ro", "pw-123456");
+    find(tree, "wizard-test").props.onClick();
+    await flush();
+    tree = h.render();
+    assert.equal(find(tree, "wizard-finish").props.disabled, false, "前置条件：测试通过之后应当可点");
+
+    find(tree, "wizard-finish").props.onClick();
+    await flush();
+    tree = h.render();
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "3", "409 之后离开了第③步（失败被带走了）");
+    const note = allStrings(find(tree, "wizard-note")).join(" ");
+    assert.match(note, /该设备 id 已被占用/u, "没有把后端 409 的原话显示出来：" + note);
+    assert.equal(callsTo(stub, "oecm/devices/credentials"), 0, "创建失败（409）却仍然写了凭据");
+    assert.equal(stub.seen.some((s) => s.method === "DELETE"), false, "创建失败却发了删除（没有创建，不该删）");
+    const back = find(tree, "wiz-back-to-conn");
+    back.props.onClick();
+    tree = h.render();
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "1", "没有回到第①步改 id");
+  });
+});
+
+test("★★★ 凭据写入失败 ⇒ DELETE 撤销刚创建的设备，后端原话上屏，停在第三步且「完成」重新禁用", async () => {
+  const routes = baseRoutes();
+  routes["oecm/devices/credentials/test-host"] = ok({ tested: "true", stored: "false", username_len: "6", password_len: "12" });
+  routes["oecm/devices/credentials"] = fail(422, { error: "credential_auth_failed", message: "设备拒绝了这个用户名/口令（对端身份已核对通过）" });
+  await withFetch(routes, async (stub) => {
+    const h = loadWizard();
+    let tree = await driveToStep3(h);
+    tree = typeCredential(h, tree, "ops-ro", "pw-123456");
+    find(tree, "wizard-test").props.onClick();
+    await flush();
+    tree = h.render();
+    assert.equal(find(tree, "wizard-finish").props.disabled, false, "前置条件：测试通过之后应当可点");
+
+    find(tree, "wizard-finish").props.onClick();
+    await flush();
+    tree = h.render();
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "3", "凭据写入失败之后离开了第③步");
+    const createCall = stub.seen.find((s) => s.path === "oecm/devices" && s.method === "POST");
+    const deleteCall = stub.seen.find((s) => s.path === "oecm/devices?id=PORT9" && s.method === "DELETE");
+    assert.ok(createCall !== undefined, "没有创建设备（前置条件不成立）");
+    assert.ok(deleteCall !== undefined, "凭据写入失败后没有 DELETE 撤销刚创建的设备（会留下半台设备）");
+    assert.ok(stub.seen.indexOf(deleteCall) > stub.seen.indexOf(createCall), "DELETE 发生在创建之前");
+    const note = allStrings(find(tree, "wizard-note")).join(" ");
+    assert.match(note, /设备拒绝了这个用户名\/口令/u, "没有把后端写入失败的原话显示出来：" + note);
+    assert.match(note, /已撤销/u, "没有说清「刚创建的设备已撤销」：" + note);
+    assert.equal(find(tree, "wizard-finish").props.disabled, true, "写入失败后「完成」仍然可点（旧测试回执没有收回）");
+    const texts = allStrings(tree);
+    assert.equal(texts.some((t) => t.includes("pw-123456")), false, "写入失败后口令仍然出现在渲染树里");
+  });
+});
+
+test("★★★ 创建回来的状态是 PENDING_TRUST（后端没接受 hostKey）⇒ 不写凭据、直接撤销，并说清原因", async () => {
+  const routes = baseRoutes();
+  routes["oecm/devices/credentials/test-host"] = ok({ tested: "true", stored: "false", username_len: "6", password_len: "12" });
+  routes["oecm/devices"] = (call) => call.method === "POST"
+    ? ok({ id: "PORT9", state: "PENDING_TRUST" })
+    : ok({ id: "PORT9", deleted: "true" });
+  await withFetch(routes, async (stub) => {
+    const h = loadWizard();
+    let tree = await driveToStep3(h);
+    tree = typeCredential(h, tree, "ops-ro", "pw-123456");
+    find(tree, "wizard-test").props.onClick();
+    await flush();
+    tree = h.render();
+    find(tree, "wizard-finish").props.onClick();
+    await flush();
+    tree = h.render();
+    assert.equal(String(find(tree, "wizard").props["data-wizard-step"]), "3", "PENDING_TRUST 之后离开了第③步");
+    assert.equal(callsTo(stub, "oecm/devices/credentials"), 0, "设备还是待确认状态却写了凭据");
+    const deleteCall = stub.seen.find((s) => s.path === "oecm/devices?id=PORT9" && s.method === "DELETE");
+    assert.ok(deleteCall !== undefined, "PENDING_TRUST 的设备没有被撤销（留在了设备表里）");
+    const note = allStrings(find(tree, "wizard-note")).join(" ");
+    assert.match(note, /已确认信任/u, "没有说清设备没有被建为已确认状态：" + note);
+    assert.match(note, /已撤销/u, "没有说清创建已被撤销：" + note);
+  });
+});

@@ -230,13 +230,18 @@ test("★★ 字段层（读·摘要映射）：`DIGEST_FIELD` 的取值必须�
 
 /** 面板写出去的请求体字段（`{端点: {file, fields}}`）。 */
 const BODY_FIELDS = {
-  "POST /api/devices": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id", "host", "port"] },
+  // ★ `hostKey` 是**创建时随设备一起提交的信任锚**（= 第②步 probe-host 的 fingerprint）：
+  //   设备创建即 CONFIRMED，不再需要单独一次 trust/confirm 写入。
+  "POST /api/devices": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id", "host", "port", "hostKey"] },
   "POST /api/devices/credentials": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id", "username", "password"] },
-  // ★ 凭据**连接测试**（只验证、不落库）：与写入那条路由**同一个请求体形状**
-  //   （后端两条路由共用 parseBody + 同一套字段读取，见 DeviceAdminRoutes.testCredential）
-  "POST /api/devices/credentials/test": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id", "username", "password"] },
+  // ★ 无状态取指纹（设备还不存在）：报文只有 host/port，不碰设备表。
+  "POST /api/devices/trust/probe-host": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["host", "port"] },
+  // ★ 无状态凭据测试（设备还不存在）：host/port + hostKey + 凭据；同样不落库。
+  //   `hostKey` 必须一起发：没有设备记录里的锚，后端会以 422 no_trust_anchor 拒绝。
+  "POST /api/devices/credentials/test-host": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["host", "port", "hostKey", "username", "password"] },
+  // ⚠️ 另两条按设备 id 的旧路由（trust/probe、credentials/test、trust/confirm）仍由宿主代理，
+  //    但**面板向导已不再调用**：设备最后一步才创建，按 id 的那几条会把流程卡死。
   "POST /api/devices/trust/probe": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id"] },
-  "POST /api/devices/trust/confirm": { file: "app/src/main/kotlin/com/oecm/app/DeviceAdminRoutes.kt", fields: ["id", "fingerprint"] },
   "POST /api/inspection/triggers": { file: "app/src/main/kotlin/com/oecm/app/InspectionTriggerRoutes.kt", fields: ["device", "reason"] },
   "POST /api/device-requests": { file: "app/src/main/kotlin/com/oecm/app/DeviceChangeRequestRoutes.kt", fields: ["kind", "device", "reason", "host", "port", "fingerprint"] },
   "POST /api/device-requests/approve": { file: "app/src/main/kotlin/com/oecm/app/DeviceChangeRequestRoutes.kt", fields: ["id", "digest", "confirm"] },
@@ -333,6 +338,7 @@ test("★ 类型层：白名单条目数钉死（新增/删除都要显式改）
   const rows = Object.values(ROW_FIELDS).reduce((n, s) => n + s.fields.length, 0);
   const bodies = Object.values(BODY_FIELDS).reduce((n, s) => n + s.fields.length, 0);
   assert.equal(rows, 8 + 11 + 9 + 9, "行字段白名单条目数变了（"+rows+"）");
-  // ⚠️ 10 条 = 9 条既有 + 「凭据连接测试」那一条（3 个字段，与写入那条同形）
-  assert.equal(bodies, 3 + 3 + 3 + 1 + 2 + 2 + 6 + 3 + 5 + 2, "请求体白名单条目数变了（"+bodies+"）");
+  // ⚠️ 10 条：设备创建（含 hostKey）/ 写凭据 / 无状态取指纹 / 无状态凭据测试 /
+  //          按 id 取指纹（宿主仍代理）/ 触发 / 设备变更 3 条 / 巡检审批。
+  assert.equal(bodies, 4 + 3 + 2 + 5 + 1 + 2 + 6 + 3 + 5 + 2, "请求体白名单条目数变了（"+bodies+"）");
 });
