@@ -26,7 +26,7 @@ import java.time.Duration
  *
  * 两者都只会被"实际跑一遍、看它到底读了什么"发现（[RecordingCheckConfigView]），
  * 故本组测试做三件事：
- *   1. 8 个检查项各自**声明了非空**的键集，且只声明宿主不解释的键（我们的约定）；
+ *   1. 9 个检查项各自**声明了非空**的键集，且只声明宿主不解释的键（我们的约定）；
  *   2. ★ **记录视图**跑真实检查项，断言"读到的 ⊆ 声明的"（漏报当场红）；
  *   3. ★★ **验证守卫本身有效**：造一个故意漏报的检查项，断言守卫会拦住它
  *      ——「检查工具本身也需要被验证」（见 docs/P2-验收清单.md §9.2 的教训：
@@ -49,17 +49,18 @@ class ConfigKeyDeclarationTest {
         SourceOutputPowerCheckItem(),
         PortFaultLedCheckItem(),
         PortUsageCheckItem(),
+        SentryStateCheckItem(),
     )
 
     @Test
-    @DisplayName("★ 8 个检查项各自**声明了非空**的配置键（新增检查项忘了声明会在这里红）")
+    @DisplayName("★ 9 个检查项各自**声明了非空**的配置键（新增检查项忘了声明会在这里红）")
     fun `每个检查项都声明了键`() {
         val items = implementedItems()
 
         assertEquals(
-            listOf("1", "2", "3", "4", "5", "6", "10", "11"),
+            listOf("1", "2", "3", "4", "5", "6", "9", "10", "11"),
             items.map { it.id }.sortedBy { it.toInt() },
-            "§2 的检查项编号（本插件实现 8 项）",
+            "§2 的检查项编号（本插件实现 9 项）",
         )
         items.forEach { item ->
             assertTrue(

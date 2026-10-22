@@ -73,6 +73,9 @@ internal object CheckPlan {
         Spec("12", "N 项（温度门限/LOS/历史告警/光纤质量/连通性/发现/交叉管理/被动 FIBER_MISCONNECT）"),
     )
 
+    /** §14.3 的 check 级开关（宿主把它解析进模型；本层是**唯一**读它的地方）。 */
+    const val KEY_ENABLED: String = "enabled"
+
     /** 计划结果。 */
     data class PlanResult(
         val runs: List<CheckRun>,
@@ -90,19 +93,28 @@ internal object CheckPlan {
      *
      * @param available 插件提供的检查项，按 [CheckItem.id] 索引（装配层从能力注册表取）
      * @param configFor 取某项的 §14 配置节；null = 该 check 在 YAML 里没有节
-     * @param enabledFor 是否启用（默认按 §2：写路径关闭，其余开启）
+     * @param enabledFor 是否启用。缺省 = **先看 §14 的 check 级 `enabled`，没写才回落 §2 的默认**
+     *        （写路径 #8/#9 默认关闭，其余默认开启）。
      */
     fun build(
         available: Map<String, CheckItem>,
         configFor: (String) -> CheckConfigView?,
-        enabledFor: (Spec) -> Boolean = { it.enabledByDefault },
+        enabledFor: (Spec, CheckConfigView?) -> Boolean = { spec, view ->
+            // ★ §14.3 的 check 级 `enabled` **真的生效**（此前它被解析进模型却没人读：
+            //   结果是"配置里写了 enabled: true 也跑不起来"——而 §2 对 #8/#9 的原话是
+            //   "引擎仅保留配置入口，默认 disabled"。"入口"若点了没反应，比没有入口更坏：
+            //   运维会以为已经打开了。故这里把"有没有写"与"写的是什么"分开处理：
+            //     · 写了 → 以它为准（写路径也可以被显式打开）；
+            //     · 没写（或该 check 没有配置节）→ 回落 §2 的默认（写路径关闭）。
+            view?.get(KEY_ENABLED)?.trim()?.toBooleanStrictOrNull() ?: spec.enabledByDefault
+        },
     ): PlanResult {
         val runs = ArrayList<CheckRun>(TWELVE.size)
         val missing = ArrayList<String>()
 
         TWELVE.forEach { spec ->
-            val enabled = enabledFor(spec)
             val view = configFor(spec.id)
+            val enabled = enabledFor(spec, view)
             val item = available[spec.id]
             if (item != null && enabled && view == null) {
                 // ⚠️ 只有"**有实现且将被执行**"的项才要求配置：

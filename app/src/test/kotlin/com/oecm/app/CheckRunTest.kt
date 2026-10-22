@@ -91,14 +91,14 @@ class CheckRunTest {
     private fun checkItemJar(): Path = CheckFixtures.checkItemJar()
 
     /**
-     * 八个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#10/#11）。
+     * 九个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#9/#10/#11）。
      *
      * ⚠️ 缺任何一个都要**失败**而不是跳过：少一个插件会让那一项变成 NO_IMPLEMENTATION，
      *    于是"示例跑得全"这条证据静默消失，而报告仍然"绿着"。
      */
     private fun checkItemJars(): List<Path> = CheckFixtures.checkItemJars()
 
-    /** 把八个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
+    /** 把九个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
     private fun installAllPlugins(pluginsDir: Path): List<Path> = CheckFixtures.installAllPlugins(pluginsDir)
 
     // ========================================================================
@@ -139,7 +139,9 @@ class CheckRunTest {
             )
         }
 
-        // ★ 有插件实现的**八项**都必须是"跑过"（而不是 NO_IMPLEMENTATION）
+        // ★ 有插件实现的**八项**都必须是"跑过"（而不是 NO_IMPLEMENTATION）。
+        //    ⚠️ #9 也已有插件（t6），但它是写路径、默认 disabled ⇒ 归 DISABLED_BY_CONFIG，
+        //       不算"跑过"。故这里的八项**不应**因为新增了 #9 的插件而改成九项。
         listOf("1", "2", "3", "4", "5", "6", "10", "11").forEach { id ->
             assertTrue(
                 Regex("""\[$id] .*—— 跑过""").containsMatchIn(text),
@@ -794,6 +796,67 @@ class CheckRunTest {
         assertEquals(listOf("3"), plan.missingConfigFor)
         // 未实现的项不该被要求配置（否则运维得为 11 个不存在的项编配置）
         assertTrue(plan.missingConfigFor.none { it != "3" }, plan.missingConfigFor.toString())
+    }
+
+    @Test
+    fun `§14 的 check 级 enabled 真的生效（写路径也能被配置显式打开或关闭）`() {
+        fun view(enabled: String?) = object : CheckConfigView {
+            override fun get(key: String): String? =
+                if (key == CheckPlan.KEY_ENABLED) enabled else "x"
+
+            override fun getList(key: String): List<String> = emptyList()
+
+            override fun raw(): Map<String, Any?> =
+                buildMap { if (enabled != null) put(CheckPlan.KEY_ENABLED, enabled) }
+        }
+
+        // ① 配置写 enabled: true ⇒ 写路径 #9 必须真的被执行（否则"配置入口"是句假话）
+        val opened = CheckPlan.build(available = emptyMap(), configFor = { view("true") })
+        assertTrue(
+            opened.runs.single { it.checkId == "9" }.enabled,
+            "§2 对 #8/#9 的原话是「引擎仅保留配置入口」：写了 enabled: true 就必须真的打开",
+        )
+        // ② 非写路径也能被配置显式关掉（同一个键，两个方向都要成立）
+        val closed = CheckPlan.build(available = emptyMap(), configFor = { view("false") })
+        assertFalse(closed.runs.single { it.checkId == "3" }.enabled, "enabled: false 必须真的关掉")
+        // ③ 没有配置节 ⇒ 回落 §2 的默认（写路径关闭、其余开启）
+        val untouched = CheckPlan.build(available = emptyMap(), configFor = { null })
+        assertTrue(untouched.runs.single { it.checkId == "3" }.enabled, "没写这个键 ⇒ 用 §2 默认")
+        assertFalse(untouched.runs.single { it.checkId == "9" }.enabled, "没写这个键 ⇒ 写路径仍默认关闭")
+    }
+
+    @Test
+    fun `把 #9 在配置里打开后，它真的会跑（§2：配置入口不是摆设）`() {
+        val dir = tempDir()
+        CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
+        installAllPlugins(dir.resolve("plugins"))
+        // 只把 #9 那一节的 enabled: false 改成 true（样本其余部分不动）
+        val checksYaml = writeChecksYaml(dir) { text ->
+            val marker = "  - id: \"9\"\n    name: 哨兵检测状态\n    enabled: false\n"
+            assertEquals(1, text.split(marker).size - 1, "样本里 #9 那一节应恰好一处、形态如预期")
+            text.replace(marker, marker.replace("enabled: false", "enabled: true"))
+        }
+        val cfg = writeConfig(dir, checksYaml)
+        val lines = ArrayList<String>()
+        val errors = ArrayList<String>()
+
+        val code = AppMain.run(
+            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+            env = emptyMap(),
+            out = { lines += it },
+            err = { errors += it },
+        )
+        val text = lines.joinToString("\n")
+        assertTrue(
+            code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL,
+            "应跑出报告（0 或 6），实际=$code\n$text\n${errors.joinToString("\n")}",
+        )
+        assertTrue(
+            Regex("""\[9] 哨兵检测状态 —— 跑过""").containsMatchIn(text),
+            "配置写 enabled: true 后 #9 必须真的跑（不是 DISABLED_BY_CONFIG）：\n$text",
+        )
+        assertTrue(text.contains("已跑      : 9    未跑：3"), "打开 #9 后应跑九项、其余三项如实列出：\n$text")
+        assertTrue(text.contains("#9") || text.contains("[9]"), text)
     }
 
     @Test

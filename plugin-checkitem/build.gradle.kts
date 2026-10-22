@@ -72,6 +72,8 @@ val extraPluginJars = listOf(
     ExtraPluginJar("source-output-power", "sourceOutputPowerPluginJar", "oecm-plugin-checkitem-source-output-power"),
     ExtraPluginJar("laser-bias-current", "laserBiasPluginJar", "oecm-plugin-checkitem-laser-bias-current"),
     ExtraPluginJar("port-usage", "portUsagePluginJar", "oecm-plugin-checkitem-port-usage"),
+    // ---- 写路径类、默认 disabled（检查项 9；§2 表格：依赖 #8，只保留配置入口、不自动跑）----
+    ExtraPluginJar("sentry-state", "sentryStatePluginJar", "oecm-plugin-checkitem-sentry-state"),
 )
 
 val extraJarTasks = extraPluginJars.map { spec ->
@@ -93,7 +95,7 @@ val extraJarTasks = extraPluginJars.map { spec ->
 
 tasks.register("pluginJars") {
     group = "build"
-    description = "打包全部检查项插件 jar（主 jar + 三个单项 jar，投放 plugins/ 用）"
+    description = "打包全部检查项插件 jar（主 jar + 各单项 jar，投放 plugins/ 用）"
     dependsOn(tasks.named("jar"))
     dependsOn(extraJarTasks)
 }

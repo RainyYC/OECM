@@ -100,11 +100,14 @@ val checkItemMainJar = repoRootDir.file("plugin-checkitem/build/libs/oecm-plugin
 val checkItemExtraJars = repoRootDir.dir("plugin-checkitem/build/plugin-jars")
 
 tasks.withType<Test>().configureEach {
-    // 八个检查项插件 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#10/#11）。
+    // 九个检查项插件 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#9/#10/#11）。
     // ⚠️ 「每项一个 jar」不是打包偏好，是**加载器的裁决规则**：一个 jar 只能声明一个插件 id
-    //    （见 plugin-checkitem/build.gradle.kts 的说明）。故测试要验"示例跑得全"就必须八个都在
-    //    —— 缺哪一个，那一项在报告里就变 NO_IMPLEMENTATION，而"示例跑全八项"这条证据
-    //    会静默消失（测试里对 jar 个数与"跑过"的断言就是为此存在的）。
+    //    （见 plugin-checkitem/build.gradle.kts 的说明）。故测试要验"示例跑得全"就必须九个都在
+    //    —— 缺哪一个，那一项在报告里就变 NO_IMPLEMENTATION（或它对 §14 键的**声明**缺席，
+    //    于是合法键被报成"靠兜底集识别"），而"示例跑全"这条证据会静默消失。
+    // ⚠️ 这张清单**必须与新加 jar 的 gradle 任务同步**：漏加一个任务 ⇒ 该 jar 不产出 ⇒
+    //    插件不启动 ⇒ 它的 configKeys 声明不存在 ⇒ `CheckRunTest` 那条"配置层不报不认识的键"
+    //    会红（t6 就踩过这一次：加了 #9 的 jar 却漏了本清单）。
     dependsOn(
         ":plugin-checkitem:jar",
         ":plugin-checkitem:boardConfigPluginJar",
@@ -114,6 +117,7 @@ tasks.withType<Test>().configureEach {
         ":plugin-checkitem:sourceOutputPowerPluginJar",
         ":plugin-checkitem:laserBiasPluginJar",
         ":plugin-checkitem:portUsagePluginJar",
+        ":plugin-checkitem:sentryStatePluginJar",
     )
     val jar = checkItemMainJar
     val extraJarsDir = checkItemExtraJars

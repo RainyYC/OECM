@@ -86,10 +86,12 @@ internal object CheckFixtures {
     }
 
     /**
-     * 八个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#10/#11）。
+     * 九个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#9/#10/#11）。
      *
      * ⚠️ 缺任何一个都要**失败**而不是跳过：少一个插件会让那一项变成 NO_IMPLEMENTATION，
      *    于是"示例跑得全"这条证据静默消失，而报告仍然"绿着"。
+     *    ⚠️ 对 #9 还有第二种失效：它的 jar 缺席 ⇒ 它对 §14 键的**声明**也不存在 ⇒
+     *      配置里的 `role_rules` 被当成"靠兜底集识别"（假警报）。故这里的条目数不能放宽。
      */
     fun checkItemJars(): List<Path> {
         val dirRaw = System.getProperty("oecm.checkitem.pluginJarsDir")
@@ -101,14 +103,14 @@ internal object CheckFixtures {
             emptyList()
         }
         assertEquals(
-            7, extra.size,
-            "额外插件 jar 应为 7 个（#1/#2/#4/#5/#6/#10/#11）：$extra" +
+            8, extra.size,
+            "额外插件 jar 应为 8 个（#1/#2/#4/#5/#6/#9/#10/#11）：$extra" +
                 "（请先跑 :plugin-checkitem:pluginJars；数目对不上说明「每项一个 jar」被打包改动破坏）",
         )
         return listOf(checkItemJar()) + extra
     }
 
-    /** 把八个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
+    /** 把九个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
     fun installAllPlugins(pluginsDir: Path): List<Path> {
         Files.createDirectories(pluginsDir)
         return checkItemJars().map { jar ->

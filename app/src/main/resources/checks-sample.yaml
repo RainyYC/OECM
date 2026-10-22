@@ -2,10 +2,15 @@
 # OECM — §14 判据配置（**示例**，供 demo / 手工验收使用）
 #
 # ⚠️ 【本文件覆盖哪些检查项 —— 这句话会过期，请随插件实现同步更新】
-#    §2 的 12 项里，**已有插件提供**的是 #1、#2、#3、#4、#5、#6、#10、#11（八个检查项插件 jar）。
-#    故本示例为这八项都给出配置节；其余 4 项（#7/#8/#9/#12）在报告里以
-#    NO_IMPLEMENTATION（没实现）/ DISABLED_BY_CONFIG（#8/#9 写路径默认关闭）出现
-#    —— 那是**如实呈现**，不是缺配置。
+#    §2 的 12 项里，**已有插件提供**的是 #1、#2、#3、#4、#5、#6、#9、#10、#11（九个检查项插件 jar）。
+#    故本示例为这九项都给出配置节。其余 3 项在报告里的结论**不一样**，别混为一谈：
+#      · #7 / #12：没有插件提供 ⇒ NO_IMPLEMENTATION（要补插件）；
+#      · #8（主动开始哨兵检测）：没有插件、且是写路径、默认 disabled ⇒ DISABLED_BY_CONFIG
+#        （引擎先看 enabled，再看有没有实现）。
+#    ⚠️ #9（哨兵检测状态）**有插件但默认 disabled**（§2：写路径类，依赖 #8）⇒ 它的配置节写成
+#       `enabled: false`，报告里以 DISABLED_BY_CONFIG 出现 —— 那是**如实呈现**，不是缺配置，
+#       也不是"没实现"（两者处置完全不同：前者是运维选择不开，后者要补插件）。
+#       ⚠️ 那个 `enabled` 键是**真的开关**（`CheckPlan.build` 会读）：改成 true 本项就会跑。
 #
 #    ⚠️ 这条"哪几项有实现"的事实**必须与 plugin-checkitem 的产物同步**：
 #       它已经过期过两次：先写成"只有 #3"（#1/#2/#10 补齐后失效），
@@ -161,6 +166,39 @@ checks:
       - { role: ST4, ports: [PORT-1-11-ST4] }
     # §2 点名"设计上就没有 input 叶"的口：本项对它们不适用（结论记为 SKIPPED，不是 PASS）
     not_applicable_ports: [PORT-1-11-MONT, PORT-1-11-MONR]
+
+  # ==========================================================================
+  # 检查项 9：哨兵检测状态（§2-9）—— 写路径类，**默认 disabled**
+  #   判据（§2 原文）：in/out 两个方向的 sentry-state 全部 == NORMAL，
+  #   但**必须容忍 OXC_EXIST 过渡态**（§4.7：建/删交叉后数分钟随巡检回落）。
+  #   ⚠️ 容忍集合**来自本配置**（`tolerate_sentry_states`）：
+  #      · 不写这个键 ⇒ 缺省 [OXC_EXIST]（就是 §4.7 点名的那个过渡态）；
+  #      · 显式写 []   ⇒ 不容忍任何过渡态（交叉作业后立刻报未通过），是运维的显式选择。
+  #      · 容忍的状态落 PENDING_CONVERGENCE（既不是 PASS，也不是 FAIL）。
+  #   ⚠️ 未登记的状态取值（模型词汇表外的）一律 DATA_MISSING：不判通过、也不判未通过。
+  #   ⚠️ 本项**默认不跑**：`enabled: false` 与装配层对 #8/#9 的写路径默认一致。
+  #      依赖 #8（主动开始哨兵检测）尚未实现，故即便打开也拿不到"刚触发过"的上下文。
+  # ==========================================================================
+  - id: "9"
+    name: 哨兵检测状态
+    enabled: false
+    where: { port_role: [BUSINESS] }
+    subject: port
+    metric: optical_port.config.sentry_config.sentry_state
+    rule: { kind: equals, value: NORMAL }
+    # §4.7 的过渡态：交叉作业后该口会短暂变成它，数分钟内回落。
+    tolerate_sentry_states: [OXC_EXIST]
+    # 与 #3/#10 同一份角色表（**必须重复书写**：host 的 YAML 解析器禁用锚点/别名）。
+    role_rules:
+      - { role: BUSINESS, name_regex: "^PORT-1-1-(B?[0-9]{1,3})$" }
+      - { role: SR1, ports: [PORT-1-1-SR1] }
+      - { role: SR2, ports: [PORT-1-1-SR2] }
+      - { role: MONT, ports: [PORT-1-1-MONT, PORT-1-11-MONT] }
+      - { role: MONR, ports: [PORT-1-1-MONR, PORT-1-11-MONR] }
+      - { role: ST1, ports: [PORT-1-11-ST1] }
+      - { role: ST2, ports: [PORT-1-11-ST2] }
+      - { role: ST3, ports: [PORT-1-11-ST3] }
+      - { role: ST4, ports: [PORT-1-11-ST4] }
 
   # ==========================================================================
   # 检查项 10：哨兵/MON 灭灯（§2-10）

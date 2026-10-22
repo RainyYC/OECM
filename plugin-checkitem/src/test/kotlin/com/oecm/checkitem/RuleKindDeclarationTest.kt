@@ -28,7 +28,7 @@ import java.time.Instant
  *   - **多报** ⇒ 宿主的校验**说谎**：那个 kind 的笔误会被放行，而插件根本判不了它。
  *
  * 故这里做三件事：
- *   1. 8 个检查项各自声明**非空**的 kind 集；
+ *   1. 9 个检查项各自声明**非空**的 kind 集；
  *   2. 声明集**逐项等于**该项真正接受的 kind（有 profile 的按 profile 断言，
  *      其余按读取器实际要求的常量断言 —— 这些常量就是"它真的用哪个 kind"的单一来源）；
  *   3. ★ 插件**扩展**的 kind（不在 §14.1 里的）必须登记在 `Section14_1Kinds.EXTENSIONS`
@@ -46,14 +46,15 @@ class RuleKindDeclarationTest {
         SourceOutputPowerCheckItem(),
         PortFaultLedCheckItem(),
         PortUsageCheckItem(),
+        SentryStateCheckItem(),
     )
 
     @Test
-    @DisplayName("★ 8 个检查项各自**声明了非空**的 rule.kind（新增检查项忘了声明会在这里红）")
+    @DisplayName("★ 9 个检查项各自**声明了非空**的 rule.kind（新增检查项忘了声明会在这里红）")
     fun `每个检查项都声明了 kind`() {
         val items = implementedItems()
         assertEquals(
-            listOf("1", "2", "3", "4", "5", "6", "10", "11"),
+            listOf("1", "2", "3", "4", "5", "6", "9", "10", "11"),
             items.map { it.id }.sortedBy { it.toInt() },
             "在册检查项的集合变了：请同步本用例与 CAPABILITY 表",
         )
@@ -93,6 +94,8 @@ class RuleKindDeclarationTest {
         assertEquals(setOf(LaserBiasKeys.KIND_GREATER_THAN_ZERO), LaserBiasCheckItem().ruleKinds)
         assertEquals(setOf(PortFaultLedKeys.KIND_ALL_FALSE), PortFaultLedCheckItem().ruleKinds)
         assertEquals(setOf(PortUsageKeys.KIND_PRESENT_IN_TOPOLOGIES), PortUsageCheckItem().ruleKinds)
+        // #9：§2-9 的判据是 equals（单值 NORMAL）；容忍过渡态走 tolerate_sentry_states，不是别的 kind
+        assertEquals(setOf(SentryStateKeys.KIND_EQUALS), SentryStateCheckItem().ruleKinds)
     }
 
     @Test

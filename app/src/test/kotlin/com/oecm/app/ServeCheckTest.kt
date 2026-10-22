@@ -293,11 +293,11 @@ class ServeCheckTest {
     }
 
     @Test
-    @DisplayName("用例需要的世界齐全：八份插件 jar + 判据样本（缺一即失败，不跳过）")
+    @DisplayName("用例需要的世界齐全：九份插件 jar + 判据样本（缺一即失败，不跳过）")
     fun worldIsComplete() {
         val dir = tempDir()
         val jars = CheckFixtures.installAllPlugins(dir.resolve("plugins"))
-        assertEquals(8, jars.size, "八个检查项插件 jar")
+        assertEquals(9, jars.size, "九个检查项插件 jar（主 jar + #1/#2/#4/#5/#6/#9/#10/#11）")
         assertTrue(Files.isRegularFile(CheckFixtures.writeChecksYaml(dir)))
     }
 }
