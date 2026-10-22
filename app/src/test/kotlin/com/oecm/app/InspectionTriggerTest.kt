@@ -485,6 +485,11 @@ class InspectionTriggerTest {
                 "交叉连接只读路由：建传输前先过 InspectionPreflight.check（档案→信任锚→凭据，" +
                     "即 DeviceRegistry.decide），工厂入参只来自 PreflightResult.Ok 带出的 ConnectDecision.Allowed；" +
                     "生产装配不传 transportFactory（默认走 CheckRunCommand.buildTransport），注入点仅测试用",
+            ("app/src/main/kotlin/com/oecm/app/SentryStartRoutes.kt") to
+                "哨兵启动（§2-8）：建传输前必过 InspectionPreflight.check（与巡检同一条准入闸），"
+                + "被拒时在到达工厂前就 return；序列内**只允许一条会话**（有 check 断言，"
+                + "防 edit 与 commit 分家——真机 2026-10-22 实测跨会话回 ok 但静默不生效）；"
+                + "transportFactory 仅测试注入点（生产装配不传）",
             // ★ 豁免：演示/模拟路径 —— 报错文本里写着"若这是开发/演示环境，请显式使用 InsecureAcceptAnyHostKey"。
             ("app/src/main/kotlin/com/oecm/app/Adapters.kt") to
                 "豁免：模拟/演示适配器（无真机路径），不参与巡检取数；删了会弄坏无设备验收",
