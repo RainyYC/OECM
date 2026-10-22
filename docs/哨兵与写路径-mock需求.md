@@ -17,6 +17,23 @@ mock 必须复刻三件事，缺一件就抓不到我们真正的 bug：
 
 ---
 
+## 0.5 ★ v2 修正摘要（2026-10-22 R2 真机回报后）
+
+> 本节覆盖前文的**猜测**。凡与本节冲突的，**以本节为准**。
+
+| 项目 | v1 文档写的 | **R2 真机实测** |
+|---|---|---|
+| `optical-port`/`config` 命名空间 | 我猜的 `dc-oxc-interface` | **`http://openconfig.net/yang/transport-line-common`** |
+| `sentry-config` 命名空间 | 未写清 | **`urn:huawei:params:xml:ns:yang:dc-oxc-interface`** |
+| confirmed-commit 超时回滚 | "超时未确认 ⇒ 自动回滚" | **断会话不自动回滚**（≈隐式确认）：断开后 2min / 11.5min 读值仍保持 |
+| `cancel-commit` | 未广告、我们不敢依赖 | **可用**（`<ok/>`，与标准一致） |
+| 空 `<commit/>` 确认 | `[待验]` | **可用**（confirmed 之后同会话发空 commit 即确认） |
+| 重复触发 | 未知 | **`rpc-error protocol/in-use`，app-tag `6890829`**，不排队不重启 |
+| 多口一次 edit | 未知 | **可行**，各口独立 `TESTING→NORMAL` |
+| `dir=in` | 未测（织构占用） | **可触发**（干净口 1-1-1 实测） |
+| 不接光口的检测结果 | 我以为是 `FAILED` | **仍是 `NORMAL`**（`LINK_DOWN` 口也一样）⇒ 状态叶很可能只是"瞬时状态"，不是"报告" |
+| 检测时长 | 参数，默认 600ms | 默认 **~1.2s 回 NORMAL**（~0.4s/~0.8s 为 `TESTING`）；「约 6min」指**整轮巡检**，不是本叶 |
+
 ## 1. 必须复刻的设备行为（逐条，附实测依据）
 
 ### B1 ★ 会话级 candidate（最重要）
@@ -34,8 +51,11 @@ mock 必须复刻三件事，缺一件就抓不到我们真正的 bug：
 
 ### B3 `commit` / `confirmed-commit`
 - `<commit>` 立即提升。
-- `<commit><confirmed/></commit>`（**空 confirmed**，不要 `true`）配合 `confirm-timeout`（秒）：
-  超时未确认 ⇒ **自动回滚**到提交前。
+- `<commit><confirmed/></commit>`（**空 confirmed**，不要 `true`）配合 `confirm-timeout`（秒）。
+  ⚠️ **v2 修正（R2 实测）**：这台固件**断会话不会自动回滚**（断开后 2min / 11.5min 读值仍是改动后值），
+  表现像「会话关闭 ≈ 隐式确认」，与 NETCONF 标准相反。
+  ⇒ mock 默认按**真机行为**实现；另提供 `confirmed.rollbackOnDisconnect=true` 开关模拟**标准行为**，
+  供我们测「不依赖设备回滚」的客户端代码。**默认必须关掉**（否则测不到真机风险）。
 - pending confirmed 存活期内，对**同一设备**的 `delete`/重配 ⇒ 报错
   `The request requires a resource that already is in use`。
 - 确认方式：同会话再发一次空 `<commit/>`（**必须同会话**，见 B1）。
@@ -85,17 +105,17 @@ sentry-state-type = { UNKNOWN(0), TESTING(1), NORMAL(2), FAILED(3), FAULT(4), OX
 
 ### 2.1 触发（同会话，两步）
 ```xml
-<!-- ① edit-config 写候选 -->
-<rpc message-id="101" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+<!-- ① edit-config 写候选（R2 真机原文，命名空间是权威的） -->
+<rpc message-id="902" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
   <edit-config>
     <target><candidate/></target>
     <config>
       <components xmlns="http://openconfig.net/yang/platform">
         <component>
           <name>PORT-1-1-2</name>
-          <optical-port xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+          <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
             <config>
-              <sentry-config>
+              <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
                 <dir>out</dir>
                 <sentry-state>START</sentry-state>
               </sentry-config>
@@ -107,13 +127,18 @@ sentry-state-type = { UNKNOWN(0), TESTING(1), NORMAL(2), FAILED(3), FAULT(4), OX
   </edit-config>
 </rpc>
 
-<!-- ② 提交（空 confirmed） -->
-<rpc message-id="102" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
-  <commit><confirmed/><confirm-timeout>60</confirm-timeout></commit>
-</rpc>
+<!-- ② 提交（两种都被接受） -->
+<rpc message-id="150" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><commit><confirmed/></commit></rpc>
+<rpc message-id="9002" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><commit><confirmed/><confirm-timeout>60</confirm-timeout></commit></rpc>
+
+<!-- ③ 确认 / 撤销（R2 均实测可用） -->
+<rpc message-id="9003" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><commit/></rpc>
+<rpc message-id="9004" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><cancel-commit/></rpc>
 ```
-> ① 的 XML 形状是**按 §3 的 augment 路径推断**（真机回报未贴原文）。请 mock 对命名空间前缀位置**宽容**，
-> 并在日志里原样打印收到的 XML —— 我们第一次联调就靠这个对形状。
+
+> ⚠️ v1 文档里我把 `optical-port` 的命名空间写成了 `dc-oxc-interface`，**那是错的**。
+> `optical-port` / `config` 属于 `transport-line-common`，只有 `sentry-config` 属于 `dc-oxc-interface`。
+> 三层命名空间必须像上面这样分别声明。
 
 ### 2.2 读取（轮询）
 ```xml
@@ -262,10 +287,10 @@ urn:ietf:params:netconf:capability:rollback-on-error:1.0
       <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:PORT</type>
       <oper-status>UP</oper-status>
     </state>
-    <optical-port xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+    <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
       <config>
-        <sentry-config><dir>in</dir><sentry-state>NORMAL</sentry-state></sentry-config>
-        <sentry-config><dir>out</dir><sentry-state>TESTING</sentry-state></sentry-config>
+        <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>in</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+        <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>out</dir><sentry-state>TESTING</sentry-state></sentry-config>
       </config>
       <state>
         <input-power><instant>-60.0</instant></input-power>
@@ -293,3 +318,77 @@ urn:ietf:params:netconf:capability:rollback-on-error:1.0
 - [ ] A13 一个 edit 里同时触发 3 个口，各自独立计时
 - [ ] A14 `dir=in` 与 `dir=out` 分别可触发、可注入失败
 - [ ] A15 记录并打印收到的 `edit-config` 原文（供我们对形状）
+
+---
+
+## 12. R2 实测带来的新增要求（v2，必做）
+
+### 12.1 错误载荷必须逐字同款（我们会按 app-tag 分流）
+
+**重复触发**（`TESTING` 期间再写 `START`）——真机原文：
+```xml
+<rpc-reply message-id="…" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+  <rpc-error>
+    <error-type>protocol</error-type>
+    <error-tag>in-use</error-tag>
+    <error-severity>error</error-severity>
+    <error-app-tag>6890829</error-app-tag>
+    <error-message xml:lang="en">The request requires a resource that already is in use</error-message>
+  </rpc-error>
+</rpc-reply>
+```
+⚠️ **`error-app-tag` 必须是 `6890829`**，`error-tag` 必须是 `in-use`。我们会按这个组合判"重入"并做去重，
+而不是当成普通失败。**不要**回一个泛化的 `<ok/>` 或普通 `operation-failed`。
+
+**织构占用口拒写**（孤儿 `OXC_EXIST` 口写 `NORMAL`）——真机报：
+- 写 `NORMAL`：`operation-failed`（app-tag `41610`）
+- 删除尝试：`data-missing`（app-tag `6890760`）
+⇒ mock 要能造这种口，并回同款 app-tag。
+
+### 12.2 组件规模要像真机（不然我们的"每口恒两条"断言验不出东西）
+
+真机 `get components` 全量（`676959 B`）：
+| 类别 | 数量 |
+|---|---|
+| 组件总数 | **296** |
+| 其中 `PORT` | **284**（262 数字口 + 16 个 `PORT-1-1-B*` + 6 个 `PORT-1-11-*`） |
+| 带 `sentry-config` 的口 | **272**（每口 in/out 两条 ⇒ **544 条**） |
+| 无 sentry 的口 | `PORT-1-11-ST1..4` / `MONT` / `MONR`（**6 口**） |
+| 其余 | 1 CHASSIS + 1 OS + 2 MCU + 2 OCS + 4 FAN + 2 PSU |
+
+⇒ mock 请至少给到 **272 口带 sentry（544 条）**；否则"每口恒两条"这条断言在 mock 上是空转。
+（若嫌 676KB 大，可用 `sentry.mockPortCount` 缩容，但**默认值应为 272**，并在启动日志里打印实际条数。）
+
+### 12.3 状态机的两种"完成"要分清
+
+- **哨兵叶**：`START` → `TESTING`（~0.4s、~0.8s 各一次可观测） → `NORMAL`（~1.2s）。
+- **整轮巡检**（产品侧）：规格说"约 6min"，与本叶无关。
+⇒ mock 的 `sentry.testingMs` 默认 **1200**；另提供 `sentry.slowTestingMs=360000` 的**慢速模式**，
+专供我们测"轮询超时/进度显示"，别把两者混成一个参数。
+
+### 12.4 失败态：mock 要有，但要**明确标注真机未复现**
+
+真机实测：**不接光口（`LINK_DOWN`）触发后仍回 `NORMAL`**，`FAILED`/`FAULT` 的条件至今未知。
+⇒ mock：
+- 默认沿用真机行为（**`LINK_DOWN` 不导致失败**）；
+- 另提供 `sentry.result=failed|fault` 注入，**仅在显式开启时生效**；
+- 启动时若开了注入，**大声告警**："失败态为注入，真机未复现，不得据此声称'失败路径已验证'"。
+
+### 12.5 追加验收（并入 §5 / §11）
+
+- [ ] **A16** `optical-port`/`config` 的命名空间 = `transport-line-common`；`sentry-config` = `dc-oxc-interface`
+      （**故意发错命名空间时应回 `unknown-element`/`data-missing`，而不是静默成功**）
+- [ ] **A17** 重复触发回 `in-use` + app-tag `6890829`（逐字）
+- [ ] **A18** `cancel-commit` **真的撤销**（写 133 → confirmed → cancel → 读回 134）
+- [ ] **A19** 空 `<commit/>` 确认后，值**保持**（不回滚）
+- [ ] **A20** 断会话（默认配置）**不回滚**；把 `rollbackOnDisconnect=true` 后**回滚**（两种模式都要能跑）
+- [ ] **A21** 272 口 × in/out 两条 = 544 条；`ST1..4/MONT/MONR` 为 0
+- [ ] **A22** 孤儿口写 `NORMAL` ⇒ `operation-failed`/`41610`，读回仍 `OXC_EXIST`
+- [ ] **A23** `sentry.slowTestingMs` 模式下，`TESTING` 能持续 ≥60s（供轮询/超时测试）
+- [ ] **A24** **反向自证**：把命名空间改回 v1 那个错的（`optical-port` 用 `dc-oxc-interface`），
+      客户端集成测试**必须红**——若仍绿，说明我们没在验命名空间。
+
+### 12.6 一句话给实现者
+
+> mock 的价值不在于"让 OECM 能跑通"，而在于**让 OECM 的错误在 mock 上就暴露**。
+> 上面每一条 A16~A24 都是我们真实踩过或担心踩的坑；把它们做进去，我们上真机才不会靠运气。
