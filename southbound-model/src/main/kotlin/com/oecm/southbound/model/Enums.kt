@@ -88,25 +88,45 @@ enum class SentryDirection {
 // ============================================================================
 // 哨兵状态（§13.2 SentryState）
 //
-// ⚠️ 本枚举按 §13.2 冻结，只含 4 个值——YANG（§3）另定义 TESTING / FAILED / FAULT，
-//    未纳入。模型不擅自扩表：它们若出现在设备上，应走 UNKNOWN + missingPaths 记录，
-//    由检查项按"未识别状态"处理，而不是静默映射成一个它并非的状态。
+// ⚠️ §13.2 原本只冻结了 4 个值（NORMAL / START / OXC_EXIST / UNKNOWN），把 YANG（§3）
+//    另定义的 TESTING / FAILED / FAULT 归入 UNKNOWN。**本笔按真机事实扩了三个值**
+//    （2026-10-22 R2 实测 + 产品方确认）：
+//      · TESTING：**瞬时状态**。写 START 触发后设备先给 TESTING（~0.4s 可观测），
+//        跑完才切 NORMAL / FAILED / FAULT。若不建这个值，检查项会把"测试进行中"
+//        当成"未识别取值"（落 DATA_MISSING），而它明明是**已知**且**可判定**的状态。
+//      · FAILED / FAULT：检测失败 / 硬件故障。它们是**结论性的失败态**（不是过渡态），
+//        检查项必须能判 FAIL；启哨兵的那条路由也要能在响应里如实说出终态。
+//    ⇒ 仍然保留 UNKNOWN：**真正未识别**的取值继续走 UNKNOWN（解析层同时记 missingPaths），
+//      不因为扩表就把"谁也没见过"的字符串悄悄映射成某个已知状态。
 //
 //    OXC_EXIST：交叉作业后过渡态，持续数分钟随巡检回落（§4.7）。
-//               §2-10 判据必须容忍之，否则任何交叉作业后都会误报。
+//               §2-9 判据必须容忍之，否则任何交叉作业后都会误报。
 // ============================================================================
 enum class SentryState {
     NORMAL,
     START,
+
+    /** 哨兵测试**进行中**（瞬时态；触发后 ~0.4s 可读到，跑完落到 NORMAL/FAILED/FAULT）。 */
+    TESTING,
+
+    /** 交叉作业后的过渡态（§4.7）：持续数分钟后随巡检回落，不得判未通过。 */
     OXC_EXIST,
+
+    /** 检测失败（设备给出的失败态）。 */
+    FAILED,
+
+    /** 硬件故障（设备给出的失败态）。 */
+    FAULT,
+
+    /** 取值不在本枚举内（解析层同时把它记进 missingPaths，供上层按"未识别"处置）。 */
     UNKNOWN;
 
     companion object {
         fun fromYang(raw: String?): SentryState? {
             if (raw.isNullOrBlank()) return null
             val v = raw.trim().uppercase()
-            // YANG 存在但模型未收录的值 → 归 UNKNOWN，由上层决定是上报还是容忍
-            if (v == "TESTING" || v == "FAILED" || v == "FAULT") return UNKNOWN
+            // 模型已收录的值按名字直取（含 TESTING / FAILED / FAULT——见上面的扩表说明）。
+            // 未收录的字符串 → null（调用方记 missingPaths 并不构造该条），不猜成任何已知状态。
             return entries.firstOrNull { it.name == v }
         }
     }

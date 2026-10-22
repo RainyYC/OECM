@@ -225,46 +225,125 @@ class SessionArbiter(
      *    不动全局计数）。故调用方对每台设备各自 try/catch 即得到降级行为，
      *    [rpcOrNull] 提供了直接可用的封装。
      */
-    suspend fun rpc(device: DeviceRef, request: Rpc): SessionRpcResult {
+    suspend fun rpc(device: DeviceRef, request: Rpc): SessionRpcResult =
+        // ⚠️ 委托给 [rpcSequence]（单条）：两条入口共用同一份实体，语义严格等价——
+        //    加锁 / 全局许可 / acquire / message-id 分配 / 超时 / 失败弃会话 / 计数
+        //    都只有一处实现。否则"rpc 的行为"与"序列的行为"迟早分叉，
+        //    而分叉的症状是"单发正常、序列里不生效"这种最难查的形态。
+        rpcSequence(device, listOf(request)).first()
+
+    /**
+     * 在**同一条会话**上按序下发多条 RPC（MultiRPC）。
+     *
+     * ============================================================================
+     * 【为什么必须有它，而不是让调用方连调两次 [rpc]】
+     *
+     *   真机铁律（2026-10-22 R2 实测）：**edit 与 commit 必须在同一个 NETCONF 会话**。
+     *   跨会话时设备对两条 RPC 都回 `<ok/>`，但 candidate 只在各自会话内有效 ⇒
+     *   **静默不生效**（没有报错、没有告警，只有"配置没变"这个事实）。
+     *   而两次 [rpc] 之间，仲裁器完全可能因为空闲/失败而重建会话——
+     *   那时候"两条都成功"恰恰是最坏的结论。
+     *
+     *   ⇒ 本方法是 **"多条 RPC 落在同一会话"的唯一保证**：
+     *     · 全程只持一次设备锁、只 acquire 一次（序列中途不重连）；
+     *     · **逐条核对** `sessionId`：发送前不一致 ⇒ 不发送；回复后不一致 ⇒ 该回复来源不可信，
+     *       两者都抛 [SessionChangedException] 并中止（不做"尽力而为地继续"）；
+     *     · 任一条抛错 ⇒ 沿用既有"失败即弃会话"策略（[discard]），异常原样抛出。
+     *
+     * ⚠️ **不做重试**：写路径重放可能把一条已经生效的报文再发一次。重试是调用方的事，
+     *   且它必须先重新读一次当前状态（真机上"结果未知"与"未执行"是两件事）。
+     *
+     * ⚠️ 整个序列只占**一个**全局许可、只算**一次**在飞：序列是一个逻辑操作
+     *    （它持着该设备的锁直到全部完成），不是 N 个可并发的操作。
+     *
+     * @param requests 至少一条；每条都会分配自己的 message-id 并注入报文。
+     * @throws SessionChangedException 序列中途会话被更换/关闭（见上）。
+     */
+    suspend fun rpcSequence(device: DeviceRef, requests: List<Rpc>): List<SessionRpcResult> {
+        require(requests.isNotEmpty()) {
+            "rpcSequence 至少要一条 RPC：空序列会白白 acquire 一条会话（建链有代价，§11 C3）"
+        }
         val state = stateOf(device)
         // ⚠️ 变异验证路径（仅测试构造）：跳过设备锁，让"串行"断言有机会变红，
-        //    见 [SimulationMode]。两条路径必须共用 [body]，否则会出现
+        //    见 [SimulationMode]。两条路径必须共用 [sequence]，否则会出现
         //    "实现被改坏、但测试走的是另一条分支"的自欺——那种情况下断言
         //    红不红都不说明问题。
-        if (mode == SimulationMode.BROKEN_PER_DEVICE_LOCK) return body(device, state, request)
-        return state.lock.withLock { body(device, state, request) }
+        if (mode == SimulationMode.BROKEN_PER_DEVICE_LOCK) return sequence(device, state, requests)
+        return state.lock.withLock { sequence(device, state, requests) }
     }
 
-    /** [rpc] 的实体。**不持锁**，是否加锁由 [rpc] 决定（见 [SimulationMode]）。 */
-    private suspend fun body(device: DeviceRef, state: DeviceState, request: Rpc): SessionRpcResult =
-        permits.withPermit {
-            enterDevice(state)
-            try {
-                val session = acquire(device, state)
+    /** [rpcSequence] 的实体。**不持锁**，是否加锁由 [rpcSequence] 决定（见 [SimulationMode]）。 */
+    private suspend fun sequence(
+        device: DeviceRef,
+        state: DeviceState,
+        requests: List<Rpc>,
+    ): List<SessionRpcResult> = permits.withPermit {
+        enterDevice(state)
+        try {
+            val session = acquire(device, state)
+            // 整个序列的"应然会话"。中途它若变化，后面的 RPC 就落在了另一条会话上。
+            val expectedSessionId = session.sessionId
+            val results = ArrayList<SessionRpcResult>(requests.size)
+            requests.forEachIndexed { index, request ->
+                // ---- ① 发送前：会话必须仍是那一条、且仍可用 ----
+                if (!session.isOpen) {
+                    throw SessionChangedException(
+                        device = device,
+                        expectedSessionId = expectedSessionId,
+                        actualSessionId = CLOSED_SESSION,
+                        failedAtIndex = index,
+                        detail = "会话在序列中途已被关闭（第 ${index + 1} 条 RPC 未下发）",
+                    )
+                }
+                val beforeSend = session.sessionId
+                if (beforeSend != expectedSessionId) {
+                    throw SessionChangedException(
+                        device = device,
+                        expectedSessionId = expectedSessionId,
+                        actualSessionId = beforeSend,
+                        failedAtIndex = index,
+                        detail = "会话在序列中途被更换（第 ${index + 1} 条 RPC 未下发）",
+                    )
+                }
                 val messageId = messageIds.incrementAndGet()
                 // ⚠️ 分配的 message-id 必须真的进报文：否则审计里的 id 与设备日志
                 //    里的 message-id 对不上，§9.1 的 who 就只剩一个本地序号。
                 val wire = NetconfXml.withMessageId(request, messageId)
-                val call = SessionCall(device, session.sessionId, messageId)
+                val call = SessionCall(device, beforeSend, messageId)
                 state.lastCall = call
                 val reply = withTimeout(config.requestTimeout.toMillis()) {
                     session.rpc(wire)
+                }
+                // ---- ② 收到回复后：再核一次（等待期间被换 ⇒ 这条回复来自哪条会话说不清）----
+                val afterReply = session.sessionId
+                if (afterReply != expectedSessionId) {
+                    throw SessionChangedException(
+                        device = device,
+                        expectedSessionId = expectedSessionId,
+                        actualSessionId = afterReply,
+                        failedAtIndex = index,
+                        detail = "会话在等待第 ${index + 1} 条 RPC 的回复期间被更换，该回复的来源不可信",
+                    )
                 }
                 // ⚠️ 两个时间戳各有用途，都要更新：
                 //    lastUsedAt（墙钟）供审计与展示；lastUseNanos（单调）供空闲判定。
                 session.lastUsedAt = clock.instant()
                 state.lastUseNanos = nanoTime()
-                SessionRpcResult(call, reply)
-            } catch (e: Throwable) {
-                // ⚠️ 失败即弃会话：设备侧可能处于半开状态。半开会话上继续下发，
-                //    失败会以"下一次调用报错"的形式出现，排查成本极高。
-                //    宁可多一次建链，也不要留一个状态未知的连接。
-                discard(device, state)
-                throw e
-            } finally {
-                state.inFlight.decrementAndGet()
+                results += SessionRpcResult(call, reply)
             }
+            results
+        } catch (e: Throwable) {
+            // ⚠️ 失败即弃会话：设备侧可能处于半开状态。半开会话上继续下发，
+            //    失败会以"下一次调用报错"的形式出现，排查成本极高。
+            //    宁可多一次建链，也不要留一个状态未知的连接。
+            //    ⚠️ 会话被更换（SessionChangedException）同样弃掉：我们手上这条已经不是
+            //    设备实际在用的那条了，它的状态（含 candidate）不再可信。
+            discard(device, state)
+            throw e
+        } finally {
+            state.inFlight.decrementAndGet()
         }
+    }
 
     /**
      * 进入设备（计数 + 串行违规自检）。
@@ -456,6 +535,16 @@ class SessionArbiter(
         state.lock.withLock { discard(device, state) }
     }
 
+    companion object {
+        /**
+         * [SessionChangedException.actualSessionId] 在"会话已被关闭"时的取值。
+         *
+         * ⚠️ 用一个显式常量而不是空串/null：空串在日志里看起来像"字段没填"，
+         *    而这里要表达的是**一个确定的事实**——那条会话已经不可用了。
+         */
+        const val CLOSED_SESSION: String = "（已关闭）"
+    }
+
     /** 关闭全部会话（挂起版，供协程内调用）。 */
     suspend fun closeAll() {
         for ((device, state) in devices) {
@@ -482,6 +571,34 @@ class SessionArbiter(
 
 /** 供调用方区分"设备侧拒绝"与"我们没等到"。 */
 class SessionTimeoutException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/**
+ * 在一次 [SessionArbiter.rpcSequence] 中途，会话被更换/关闭。
+ *
+ * ⚠️ 单独一个异常类型，而不是复用 [SessionTimeoutException] 或通用的 IllegalStateException：
+ *    这条异常的含义是**"我们的多 RPC 操作不再落在同一条会话上"**，
+ *    而"edit 与 commit 必须同一会话"是写路径的真机铁律（跨会话全部 `<ok/>` 但静默不生效）。
+ *    调用方对它必须**停下来**（重新读设备状态、重下、或报人工），
+ *    而不是当成"偶发失败，重试一次"——重试一次仍然可能落在新会话上，
+ *    且可能把已经生效的写重放一遍。
+ *
+ * @param expectedSessionId 序列开始时那条会话的 id
+ * @param actualSessionId 发现不一致时的会话 id（已关闭时为 [SessionArbiter.CLOSED_SESSION]）
+ * @param failedAtIndex 第几条 RPC（0 基）发现问题；**从这一条起没有继续下发**
+ */
+class SessionChangedException(
+    val device: DeviceRef,
+    val expectedSessionId: String,
+    val actualSessionId: String,
+    val failedAtIndex: Int,
+    val detail: String,
+) : RuntimeException(
+    "RPC 序列所在的会话变了（device=${device.opaqueId}，第 ${failedAtIndex + 1} 条）：" +
+        "期望 sessionId=$expectedSessionId，实际=$actualSessionId。$detail。" +
+        "⚠️ 序列已中止且不做重试：edit 与 commit 必须落在同一条会话上，" +
+        "跨会话时设备会对两条 RPC 都回 <ok/> 却静默不生效（真机 2026-10-22 实测）。" +
+        "处置：重新读一次设备当前状态，再决定是否重下（不要盲目重放写报文）。",
+)
 
 /**
  * ============================================================================

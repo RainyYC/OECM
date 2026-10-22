@@ -27,11 +27,20 @@
  *      免得"配置没写"被读成"实现随手放过了什么"。
  *
  * ============================================================================
+ * 【TESTING：测试进行中 —— 与 OXC_EXIST 同族的过渡态】
+ *
+ *   真机 R2 实测 + 产品方确认：`sentry-state` 是**瞬时状态**——写 `START` 触发后设备先给
+ *   `TESTING`（~0.4s 可读到），跑完才切 `NORMAL` / `FAILED` / `FAULT`。
+ *   ⇒ `TESTING` 落 [CheckStatus.PENDING_CONVERGENCE]，**绝不能判 FAIL**
+ *     （"测试进行中"不是"未通过"）；也**不**依赖 `tolerate_sentry_states`：
+ *     它不是"某个部署可能要容忍的例外"，而是这条判据自身"还不能下结论"的时刻。
+ *
+ * ============================================================================
  * 【未登记的 sentry-state 取值：本项**不判好坏**】
  *
- *   模型（§13.2）只收录 4 个值：`NORMAL` / `START` / `OXC_EXIST` / `UNKNOWN`
- *   —— YANG（§3）另定义的 `TESTING` / `FAILED` / `FAULT` 被解析层**并入 `UNKNOWN`**，
- *   而"模型完全不认识的字符串"会被解析层**丢掉并记 missingPaths**（见 `parseSentryConfigs`）。
+ *   模型（§13.2 + 本笔扩表）收录：`NORMAL` / `START` / `TESTING` / `OXC_EXIST` /
+ *   `FAILED` / `FAULT` / `UNKNOWN`。解析层对"模型完全不认识的字符串"会**丢掉并记 missingPaths**
+ *   （见 `parseSentryConfigs`），对字面 `UNKNOWN` 则构造 UNKNOWN。
  *   两种形态在本项都落 [CheckStatus.DATA_MISSING]：
  *     · 不判 PASS（没读到可判的值 ≠ 正常）；
  *     · 不判 FAIL（§13.1-2：读不到/看不懂不得算故障）；
@@ -102,6 +111,18 @@ object SentryStateKeys {
 
     /** `tolerate_sentry_states` 缺省值：§4.7 的过渡态。 */
     val DEFAULT_TOLERATED: Set<SentryState> = setOf(SentryState.OXC_EXIST)
+
+    /**
+     * **无条件**视为过渡态的状态（不吃 `tolerate_sentry_states` 配置）。
+     *
+     * 目前只有 [SentryState.TESTING]：产品方确认它是"测试进行中"的瞬时状态，
+     * 必然自行落到 NORMAL/FAILED/FAULT。把它写成"可配置的容忍项"会给人一个错觉：
+     * 好像关掉容忍就能把"正在测试"判成故障 —— 那个结论无论怎么配都是错的。
+     */
+    val ALWAYS_TRANSIENT: Set<SentryState> = setOf(SentryState.TESTING)
+
+    /** 明确**不允许**放进容忍集合的状态（它们是结论，不是过渡态）。 */
+    val NEVER_TOLERABLE: Set<SentryState> = setOf(SentryState.UNKNOWN, SentryState.FAILED, SentryState.FAULT)
 
     /**
      * `sentry-config` 整块的叶路径（与解析层的 `LeafPaths.SENTRY_CONFIG` **逐字一致**）。
@@ -248,6 +269,13 @@ object SentryStateReader {
                         "本项对这种取值一律落 DATA_MISSING（不判通过、也不判未通过）。",
                 )
             }
+            if (state == SentryState.FAILED || state == SentryState.FAULT) {
+                throw CheckConfigException(
+                    "${SentryStateKeys.TOLERATE}[$i]=$raw：$state 是「结论性的失败态」，不是过渡态。" +
+                        "把它放进容忍集合等于把「哨兵检测未通过」判成收敛——那正是本仓最贵的一类错" +
+                        "（报告看着绿，而设备明明测失败了）。要放宽请从设备侧查清失败原因。",
+                )
+            }
             state
         }
         if (parsed.size != parsed.distinct().size) {
@@ -379,6 +407,27 @@ object SentryStateJudge {
                     "也不得当作故障）。",
             )
         }
+        // ---- 3.5 TESTING：测试进行中（无条件过渡态；先于 UNKNOWN 判，见下的说明）----
+        //  ⚠️ 顺序：TESTING 在 UNKNOWN 之前。若一条口 in=TESTING、out=取值不可识别，
+        //     最贴近事实的说法是"正在测试"（设备明确处于该过程），而不是"读不到"。
+        //     两者都不是结论，都不会着绿/着红；这里选择的依据是"哪个事实更确定"。
+        val testing = readings.filterIsInstance<SentryReading.Value>()
+            .firstOrNull { it.state in SentryStateKeys.ALWAYS_TRANSIENT }
+        if (testing != null) {
+            return CheckResult(
+                checkId = CHECK_ID,
+                subject = port,
+                status = CheckStatus.PENDING_CONVERGENCE,
+                expected = expectedText(config),
+                actual = summary,
+                detail = "哨兵测试进行中：${testing.dir.name} 的 sentry-state = ${testing.state.name}。" +
+                    "该状态是触发后的瞬时态（真机实测 ~0.4s 可读到，跑完落 ${SentryState.NORMAL.name} / " +
+                    "${SentryState.FAILED.name} / ${SentryState.FAULT.name}）——" +
+                    "此刻既不是正常，也不是未通过；等它落定后再看一次即可下结论。",
+            )
+        }
+
+        // ---- 4. 取值不在模型词汇表内（UNKNOWN）：不猜好坏 ----
         readings.filterIsInstance<SentryReading.Value>()
             .firstOrNull { it.state == SentryState.UNKNOWN }?.let { unknown ->
             return dataMissing(
@@ -387,7 +436,7 @@ object SentryStateJudge {
                 actual = summary,
                 detail = "取值不在模型词汇表内：${unknown.dir.name} 的 sentry-state = ${SentryState.UNKNOWN.name}。" +
                     "这表示设备返回的值不在模型的 ${SentryState.entries.map { it.name }} 里" +
-                    "（YANG 另定义的 TESTING/FAILED/FAULT 不纳模型；原值未保留）。" +
+                    "（模型不收录的字符串由解析层丢弃并记缺失；原值未保留）。" +
                     "本项不猜好坏：既不判通过，也不判未通过。",
             )
         }

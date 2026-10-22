@@ -633,8 +633,10 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      *
      * ⚠️ §3 定义 `list sentry-config { key "dir"; }`，故每个口恒有 in/out 两条。
      *    未识别的 dir 或 sentry-state 记缺失，不抛异常（§13.2 注释明确要求）。
-     *    SentryState 的 TESTING/FAILED/FAULT 会被 fromYang 归 UNKNOWN（模型未收录），
-     *    这是刻意的——不得静默映射成 NORMAL，否则哨兵异常会被判为通过。
+     *    SentryState 的已知取值（含 TESTING / FAILED / FAULT）按名映射；**未收录的字符串**
+     *    由 `fromYang` 返回 null ⇒ 记缺失、不构造该条。这是刻意的——不得静默映射成 NORMAL，
+     *    否则哨兵异常会被判为通过（t8 起 TESTING 是模型词汇表里的一等状态，
+     *    因为真机 R2 实测它是可观察的瞬时态；见 `SentryState` 的注释）。
      */
     private fun parseSentryConfigs(portConfigEl: Element?, compName: String, missing: MissingTracker): List<SentryConfig> {
         // ⚠️ 统一口径：sentry-config 缺席即记缺失（每口恒应有 in/out 两条，§3 key=dir），

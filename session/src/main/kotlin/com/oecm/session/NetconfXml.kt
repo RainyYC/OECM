@@ -111,6 +111,28 @@ object NetconfXml {
     }
 
     /**
+     * 读运行态（`<get>` + subtree filter）。
+     *
+     * ⚠️ 与 [getConfig] 的区别：这个发的是 `<get>`（读**设备当前数据**，含 config 子树），
+     *    用于"下发之后立刻回读同一条数据"的路径（例如哨兵触发后轮询 `sentry-state`）。
+     *    [getConfig] 是 `<get-config>`（只读配置库），用于写前备份。
+     *
+     * @param filterXml 子树过滤器**内容**（不含 `<filter>` 包裹）：
+     *   形如 `<components xmlns="…"><component><name>PORT-1-1-2</name></component></components>`。
+     *   ⚠️ 只带 list key 时，按 RFC 6241 是"选中该 list 条目"；实现侧必须容忍设备
+     *   **忽略过滤、返回整棵子树**（真机对叶子值过滤的支持未确认，§1.4-2）——
+     *   故调用方要按名字从回复里**取自己关心的那几条**，不得假设回复只含过滤项。
+     */
+    fun getSubtree(filterXml: String): Rpc {
+        require(filterXml.isNotBlank()) { "subtree 过滤器不得为空：空过滤器会拉回整棵 running" }
+        return Rpc(
+            xml = """<rpc message-id="__MID__" xmlns="$BASE_NS">""" +
+                """<get><filter type="subtree">$filterXml</filter></get></rpc>""",
+            label = "get-subtree",
+        )
+    }
+
+    /**
      * edit-config → candidate（merge 语义）。
      *
      * ⚠️ target **恒为 candidate**（§9.5：禁止直接写 running）。

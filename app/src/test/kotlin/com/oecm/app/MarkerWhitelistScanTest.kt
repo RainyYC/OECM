@@ -91,7 +91,7 @@ class MarkerWhitelistScanTest {
                 "它是解析器的输入，不是给人看的文本",
         ),
         Allowed(
-            "session/src/main/kotlin/com/oecm/session/NetconfXml.kt", 192, "\"\"\"<([A-Za-z][A-Za-z0-9\\-_.]*)\\s+",
+            "session/src/main/kotlin/com/oecm/session/NetconfXml.kt", 214, "\"\"\"<([A-Za-z][A-Za-z0-9\\-_.]*)\\s+",
             Allowed.Category.REGEX_LITERAL,
             "正则字面量（找 nc:operation=\"delete\" 的元素）：同上。⚠️ session 不在本笔写范围内，但这不是漏点、是判据的假阳性",
         ),

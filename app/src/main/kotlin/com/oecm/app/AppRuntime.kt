@@ -465,6 +465,18 @@ class AppRuntime internal constructor(
                 clock = clock,
                 audit = audit,
             )
+            // ★ 启动哨兵光检测（§2-8）：**写路径**。candidate + confirmed-commit + 显式确认，
+            //   全程同一会话（edit 与 commit 跨会话时设备回 ok 但静默不生效——真机 R2 实测）。
+            //   ⚠️ 这是本文件里**唯一**往设备写配置的路由；能力要求 device.manage；
+            //   缺省行为不是"全量 272 口"：请求体必须显式给 ports。
+            SentryStartRoutes.register(
+                server = server,
+                config = config,
+                catalog = { runtimeProvider().deviceCatalog },
+                env = env,
+                clock = clock,
+                audit = audit,
+            )
             // 审批链的路由（契约 §5.1 剩下的几条）：申请 / 列待批 / 单条 / 批准 / 拒绝 / 执行。
             InspectionApprovalRoutes.register(
                 server = server,

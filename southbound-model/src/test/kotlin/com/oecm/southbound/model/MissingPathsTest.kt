@@ -2,6 +2,7 @@ package com.oecm.southbound.model
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -192,7 +193,7 @@ class EnumParsingTest {
     }
 
     @Nested
-    @DisplayName("SentryState：YANG 有但模型未收录的值归 UNKNOWN，不静默映射")
+    @DisplayName("SentryState：⑦ 已知取值照名映射，未知取值返回 null（不静默映射成任何已知状态）")
     inner class SentryStateMapping {
         @Test
         fun `frozen four values parse`() {
@@ -203,13 +204,27 @@ class EnumParsingTest {
         }
 
         @Test
-        @DisplayName("TESTING/FAILED/FAULT 归 UNKNOWN——不得被当成 NORMAL")
-        fun `yang-only values map to UNKNOWN`() {
-            listOf("TESTING", "FAILED", "FAULT").forEach { raw ->
-                assertEquals(
-                    SentryState.UNKNOWN,
+        @DisplayName("TESTING/FAILED/FAULT 已被模型收录（真机 R2 实测 + 产品方确认）——必须各自映射，不许归 UNKNOWN")
+        fun `testing and failure states are modelled`() {
+            // ⚠️ 这条断言在 t8 之前恰好是反的（那时它们归 UNKNOWN）。改成直映不是放宽：
+            //    它现在抓的是"**把已知状态并进 UNKNOWN**"这类回归——那会让 #9 把
+            //    '测试进行中' 判成'读不到'，也会让启动哨兵的路由无法说出 FAILED/FAULT。
+            assertEquals(SentryState.TESTING, SentryState.fromYang("TESTING"))
+            assertEquals(SentryState.FAILED, SentryState.fromYang("FAILED"))
+            assertEquals(SentryState.FAULT, SentryState.fromYang("FAULT"))
+            // 大小写/空白仍然宽容（设备侧写法可能不同）
+            assertEquals(SentryState.TESTING, SentryState.fromYang(" testing "))
+            assertNotEquals(SentryState.NORMAL, SentryState.fromYang("TESTING"))
+        }
+
+        @Test
+        @DisplayName("真正未收录的字符串 ⇒ **null**（由解析层记缺失），绝不是某个已知状态")
+        fun `unrecognised value is null`() {
+            listOf("NOT_A_STATE", "0", "NORMALISH", "оказывается").forEach { raw ->
+                assertNull(
                     SentryState.fromYang(raw),
-                    "$raw 不得被静默映射成 NORMAL（否则哨兵异常会被判为通过）",
+                    "$raw 不在模型词汇表里 ⇒ null（调用方记 missingPaths），" +
+                        "不得被静默映射成 NORMAL/UNKNOWN 之类的已知状态",
                 )
             }
         }

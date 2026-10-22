@@ -702,6 +702,8 @@ class InspectionTriggerTest {
                 "POST /api/devices/trust/probe-host",
                 "POST /api/devices/trust/confirm",
                 "DELETE /api/devices/trust",
+                // §2-8 启动哨兵光检测（t8）：candidate + confirmed-commit，写路径
+                "POST /api/devices/sentry/start",
                 // t74 切片④：设备变更申请的写路径（申请/批准/拒绝/执行）
                 "POST /api/device-requests",
                 "POST /api/device-requests/approve",

@@ -83,6 +83,56 @@ class SentryStateCheckTest {
     }
 
     @Test
+    @DisplayName("★★ TESTING（测试进行中）⇒ PENDING_CONVERGENCE，**且不吃容忍配置**：配了空容忍集也不许判 FAIL")
+    fun testingIsPendingConvergenceRegardlessOfTolerance() {
+        val snapshot = SentryFx.snapshot(
+            ports = mapOf(
+                "PORT-1-1-1" to SentryFx.port("PORT-1-1-1", inState = SentryState.TESTING),
+                "PORT-1-1-2" to SentryFx.port("PORT-1-1-2", outState = SentryState.TESTING),
+            ),
+        )
+
+        // ⚠️ 两种情况都要成立：
+        //    · 缺省容忍集（只有 OXC_EXIST）——TESTING 不是靠容忍集合才被放过的；
+        //    · 显式空容忍集——即便运维"什么都容忍不了"，也不能把"正在测"判成"未通过"。
+        //    后者正是本用例的重点：它抓的是"把 TESTING 塞进 FAIL 分支"这类回归。
+        listOf<List<String>?>(null, emptyList()).forEach { tolerate ->
+            val results = runSentry(snapshot, CfgSentry.check9(tolerate = tolerate)).associateBy { it.subject }
+            results.forEach { (port, r) ->
+                assertEquals(
+                    CheckStatus.PENDING_CONVERGENCE, r.status,
+                    "$port 处于 TESTING（产品方确认的瞬时态）⇒ 不许判 FAIL、也不许判 PASS：" +
+                        "tolerate=${tolerate ?: "缺省"}，detail=${r.detail}",
+                )
+                assertTrue(
+                    r.actual!!.contains(SentryState.TESTING.name),
+                    "actual 要照抄后端取值（TESTING）：${r.actual}",
+                )
+                assertTrue(
+                    r.detail!!.contains("进行中"),
+                    "detail 要说清这是'测试进行中'而不是'未通过'：${r.detail}",
+                )
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 真机失败态 FAILED / FAULT ⇒ FAIL（结论性失败，不许被当成'读不到'或'过渡态'）")
+    fun failureStatesFail() {
+        listOf(SentryState.FAILED, SentryState.FAULT).forEach { state ->
+            val snapshot = SentryFx.snapshot(
+                ports = mapOf("PORT-1-1-1" to SentryFx.port("PORT-1-1-1", outState = state)),
+            )
+            val only = runSentry(snapshot, CfgSentry.check9()).single()
+            assertEquals(
+                CheckStatus.FAIL, only.status,
+                "$state 是设备给出的失败结论，必须判 FAIL（它既不是过渡态也不是缺数据）：${only.detail}",
+            )
+            assertTrue(only.actual!!.contains(state.name), only.actual)
+        }
+    }
+
+    @Test
     @DisplayName("★★ 显式 tolerate_sentry_states: [] ⇒ 不容忍任何过渡态，OXC_EXIST 判 FAIL（配置说了算）")
     fun explicitEmptyTolerateMakesOxcExistFail() {
         val snapshot = SentryFx.snapshot(
@@ -327,6 +377,12 @@ class SentryStateCheckTest {
         assertThrows(CheckConfigException::class.java) {
             runSentry(snapshot, CfgSentry.check9(tolerate = listOf("UNKNOWN")))
         }
+        // 容忍 FAILED / FAULT（把"哨兵检测未通过"判成收敛——报告看着绿而设备明明测失败了）
+        listOf("FAILED", "FAULT").forEach { bad ->
+            assertThrows(CheckConfigException::class.java) {
+                runSentry(snapshot, CfgSentry.check9(tolerate = listOf(bad)))
+            }
+        }
         // 容忍重复项
         assertThrows(CheckConfigException::class.java) {
             runSentry(snapshot, CfgSentry.check9(tolerate = listOf("OXC_EXIST", "oxc_exist")))
@@ -360,11 +416,12 @@ class SentryStateCheckTest {
                 "PORT-1-1-2" to SentryFx.port("PORT-1-1-2", inState = SentryState.OXC_EXIST),
                 "PORT-1-1-3" to SentryFx.port("PORT-1-1-3", inState = SentryState.UNKNOWN),
                 "PORT-1-1-4" to SentryFx.port("PORT-1-1-4", outState = SentryState.START),
+                "PORT-1-1-5" to SentryFx.port("PORT-1-1-5", outState = SentryState.TESTING),
             ),
         )
         val results = runSentry(snapshot, CfgSentry.check9())
 
-        assertEquals(4, results.size, "4 个业务口各一条结论：${results.map { it.subject }}")
+        assertEquals(5, results.size, "5 个业务口各一条结论：${results.map { it.subject }}")
         results.forEach { r ->
             assertEquals("9", r.checkId)
             assertTrue(CheckStatus.entries.contains(r.status), "出现 §13.4 之外的状态：${r.status}")
@@ -376,6 +433,7 @@ class SentryStateCheckTest {
                 CheckStatus.PENDING_CONVERGENCE, // PORT-1-1-2（OXC_EXIST 被缺省容忍）
                 CheckStatus.DATA_MISSING, // PORT-1-1-3（UNKNOWN）
                 CheckStatus.FAIL, // PORT-1-1-4（START 不被容忍）
+                CheckStatus.PENDING_CONVERGENCE, // PORT-1-1-5（TESTING：测试进行中的瞬时态）
             ),
             results.sortedBy { it.subject }.map { it.status },
         )
