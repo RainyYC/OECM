@@ -406,3 +406,43 @@ urn:ietf:params:netconf:capability:rollback-on-error:1.0
 
 > mock 的价值不在于"让 OECM 能跑通"，而在于**让 OECM 的错误在 mock 上就暴露**。
 > 上面每一条 A16~A24 都是我们真实踩过或担心踩的坑；把它们做进去，我们上真机才不会靠运气。
+
+---
+
+## 13. 联合验收记录（2026-10-23，mock commit 5b7026d）
+
+**环境**：设备 `oxc-a`（static，272 业务口）；OECM 3921 未重启；临时 `mock-access` 代理；`checks-sample.yaml` 未改（#9 仍 `enabled:false`），OECM 侧用临时配置跑 #8/#9。
+
+| 项 | 结果 |
+|---|---|
+| #8 写路径 | HTTP **200**；`PORT-1-1-1` / `out` 单口 |
+| `seenTesting` | **true** |
+| `terminalState` | **NORMAL**（`timedOut=false`） |
+| `polls` / `elapsedMs` | **5** / **1512ms** |
+| `commitConfirmed` | **true** |
+| #9 结论 | **PASS=272 · SKIPPED_ROLE=10 · FAIL=0 · PENDING=0** |
+| #10 | `DISABLED_BY_CONFIG`（本轮关闭） |
+| edit 原文日志 | **0 条**（默认 `off` 生效） |
+
+**mock 侧读序列**（14 次独立读，每次 1 个 component）：66–1170ms 共 **11 次 `out=TESTING`**；
+1281ms / 1391ms / 1501ms 为 `out=NORMAL` ⇒ **轮询确实抓得到 `TESTING`，不是"没触发"**。
+
+### 13.1 验收中发现并修掉的 mock 真实缺陷
+上一次 commit 在 running 里留下 `TESTING`，会让**下一次 commit 被"非法值"卡住**。
+修法：提交路径只对 `START`/`NORMAL` 驱动状态机，**忽略设备自己写的瞬时态**；已加回归测试。
+（这条值得记：状态机把"外部写入的瞬时态"当成输入，会把自己锁死。）
+
+### 13.2 报告里两条 `#1` 的 FAIL —— **不是哨兵问题，也不要改 mock 数据来消掉**
+`FAN-1-96` 期望 `P1FAN` 实际 `P1FANR`；`PSU-1-115` 期望 `P1PAH` 实际 `P1PSU`。
+根因是 mock 默认模型与 `board_expectations`（我们示例配置里的板型码表）不对齐。
+
+**结论：这是夹具错配，不是产品缺陷，也绝不是"把 mock 数据改成期望值"就能算修好。**
+反过来说：**为了让我们绿而改 mock 数据，正是本项目一直在拒绝的做法**（等于把被测对象改成标准答案）。
+处置建议（二选一，属产品决策）：
+- 保留这两条 FAIL —— 它们正好是 FAIL 渲染与"未通过项"演示的**真实素材**；
+- 或另出一个 `clean` 场景，其板型号与 `board_expectations` 对齐，供"全绿"截图使用。
+
+### 13.3 仍欠内网确认
+`noSentryPorts` 的完整名单：真机 284 `PORT` − 272 带 sentry = **12** 个无 sentry，
+已知 6 个（`PORT-1-11-ST1..4`/`MONT`/`MONR`），**另 6 个未确认**。
+mock 现按"可配 + 只计数告警、不伪造节点名"处理（正确）。名单待 `docs/内网验证清单.md §九` 回填。
