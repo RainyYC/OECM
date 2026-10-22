@@ -65,9 +65,14 @@ class ScenariosTest {
     // ------------------------------------------------------------ 注册表
 
     @Test
-    @DisplayName("四个场景都可取，且每个都带一句「演示什么」与数据来源")
+    @DisplayName("五个场景都可取，且每个都带一句「演示什么」与数据来源")
     fun `all scenarios load`() {
-        assertEquals(listOf("healthy", "sample", "real-field", "alarms"), MockScenarios.names)
+        // ⚠️ 这张表**逐字钉死**（不是"至少包含"）：场景是用户可见的数据集，
+        //    增删一个都必须是有意识的动作 —— 静默多出一个会让 `--list-scenarios` 与文档分叉。
+        assertEquals(
+            listOf("healthy", "sample", "real-field", "sentry-converging", "alarms"),
+            MockScenarios.names,
+        )
         MockScenarios.names.forEach { n ->
             val s = MockScenarios.of(n)
             assertEquals(n, s.name)
@@ -257,6 +262,80 @@ class ScenariosTest {
         assertEquals(
             MockScenarios.of("sample").reply(DataRoot.COMPONENTS),
             s.reply(DataRoot.COMPONENTS),
+        )
+    }
+
+    // ------------------------------------------------------------ 哨兵（sentry）
+
+    /**
+     * `sample` 建模的业务口（缩小规模：§1.3 的 272 个里取了这 5 个）。
+     *
+     * ⚠️ 这是一个**显式清单**，不是"从数据里推导出来的"：判据要的正是"业务口每口恒两条"，
+     *    而"哪些口算业务口"若也从同一份数据推，断言就变成同义反复（数据少写一个口也照样绿）。
+     */
+    private val sampleBusinessPorts = listOf(
+        "PORT-1-1-1", "PORT-1-1-2", "PORT-1-1-3", "PORT-1-1-255", "PORT-1-1-256",
+    )
+
+    @Test
+    @DisplayName("★★ sample / healthy：业务口每口 in/out 两条 sentry-config，取值全 NORMAL")
+    fun `sample business ports carry in out sentry entries`() {
+        listOf("sample", "healthy").forEach { name ->
+            val xml = MockScenarios.of(name).reply(DataRoot.COMPONENTS)
+            SentryShape.assertBusinessSentryShape(name, xml, sampleBusinessPorts)
+            val states = SentryShape.componentsByName(xml).values.flatMap { SentryShape.sentriesOf(it) }.map { it.state }.toSet()
+            assertEquals(setOf("NORMAL"), states, "$name 的 sentry-state 应全为 NORMAL（sample 不演示过渡态）")
+        }
+    }
+
+    @Test
+    @DisplayName("★★ real-field：272 个业务口每口 in/out 两条、全 NORMAL，且别的口没有 sentry")
+    fun `real field business ports carry in out sentry entries`() {
+        val xml = realField.reply(DataRoot.COMPONENTS)
+        SentryShape.assertBusinessSentryShape("real-field", xml, RealFieldData.businessPorts())
+        val states = SentryShape.componentsByName(xml).values.flatMap { SentryShape.sentriesOf(it) }.map { it.state }.toSet()
+        assertEquals(setOf("NORMAL"), states, "real-field 的 sentry-state 应全为 NORMAL")
+    }
+
+    @Test
+    @DisplayName("★★ sentry-converging：取值域 = {NORMAL, OXC_EXIST}，OXC_EXIST 只出现在交叉两端")
+    fun `sentry converging reproduces oxc exist on cross endpoints`() {
+        val s = MockScenarios.of("sentry-converging")
+        val xml = s.reply(DataRoot.COMPONENTS)
+        SentryShape.assertBusinessSentryShape("sentry-converging", xml, sampleBusinessPorts)
+
+        val comps = SentryShape.componentsByName(xml)
+        val oxc = comps.filterValues { c -> SentryShape.sentriesOf(c).any { it.state == "OXC_EXIST" } }.keys
+        assertEquals(
+            setOf("PORT-1-1-255", "PORT-1-1-256"), oxc,
+            "OXC_EXIST 只该出现在 sample 那条 TWO_WAY 交叉的两端（§4.7：被交叉波及的口）",
+        )
+        // 状态是"每口"的事实：一个口的 in/out 两条必须同为 OXC_EXIST，不能只改一条
+        oxc.forEach { port ->
+            assertEquals(
+                listOf("OXC_EXIST", "OXC_EXIST"),
+                SentryShape.sentriesOf(comps.getValue(port)).map { it.state },
+                "$port 的 in/out 两条都应是 OXC_EXIST",
+            )
+        }
+        val states = comps.values.flatMap { SentryShape.sentriesOf(it) }.map { it.state }.toSet()
+        assertEquals(setOf("NORMAL", "OXC_EXIST"), states, "取值域应恰是 §八 假定 3 的两种")
+
+        // ★ 与 sample 的差异**只有**那 4 处状态（不是另造一份数据 ⇒ 两份不会分叉）
+        val sample = MockScenarios.of("sample")
+        assertEquals(
+            sample.reply(DataRoot.COMPONENTS),
+            xml.replace("<sentry-state>OXC_EXIST</sentry-state>", "<sentry-state>NORMAL</sentry-state>"),
+            "sentry-converging 除交叉两端的状态外应与 sample 逐字相同",
+        )
+        DataRoot.entries.filter { it != DataRoot.COMPONENTS }.forEach { root ->
+            assertEquals(sample.reply(root), s.reply(root), "$root 应与 sample 一致（只有 components 的哨兵状态变了）")
+        }
+        // ★ 诚实标注：这是构造数据，真机形态待 §八 回填
+        assertTrue(s.provenance.contains("构造"), "provenance 必须点明 OXC_EXIST 是构造的：${s.provenance}")
+        assertTrue(
+            s.provenance.contains("内网验证清单"),
+            "provenance 必须指向真机形态的回填出处（docs/内网验证清单.md §八）：${s.provenance}",
         )
     }
 

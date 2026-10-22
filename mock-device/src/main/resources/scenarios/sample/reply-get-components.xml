@@ -42,6 +42,12 @@
       都是**配置/台账层面**的差异（配置管理正是检查项 1 的对象），
       不是伪造的硬件形态。
 
+  ★ 哨兵（`optical-port/config/sentry-config`）的来源与边界：**照规格 §4.1 编的**，
+    不是真机读数。§八 的假定是"业务口每口恒有 `dir=in` 与 `dir=out` 两条"，
+    本样本据此给**每个业务口**都写了这两条（`sample` 的业务口就是 1-1-1/2/3/255/256 这 5 个）。
+    真机形态（是否真的恒两条、`sentry-state` 与 key 叶是否同级、取值域）待
+    `docs/内网验证清单.md` §八 回填；在那之前不要把这份样本当成"真机就是这样"。
+
   ⚠️ thresholds 是 0.1dBm：134.0 → 13.4 dBm（§1.4-6）。若解析层直读，报告里的阈值会大十倍。
   ⚠️ 单位归一化在解析层完成，本文件故意保留真机原样（0.1dBm / 0.1dB），不做预除。
   ⚠️ 端口**没有** `state/type`（§4.1 真机样本里就没有），故检查项按"名字以 PORT- 开头"定候选集
@@ -266,6 +272,10 @@
           </property>
         </properties>
         <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <config>
+            <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>out</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+            <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>in</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+          </config>
           <state>
             <input-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></input-power>
             <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
@@ -280,6 +290,10 @@
         <name>PORT-1-1-3</name>
         <config><name>PORT-1-1-3</name></config>
         <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <config>
+            <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>out</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+            <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>in</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+          </config>
           <state>
             <input-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></input-power>
             <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
@@ -383,6 +397,10 @@
           </property>
         </properties>
         <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <config>
+            <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>out</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+            <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>in</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+          </config>
           <state>
             <input-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></input-power>
             <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>
@@ -406,6 +424,10 @@
           </property>
         </properties>
         <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
+          <config>
+            <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>out</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+            <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface"><dir>in</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+          </config>
           <state>
             <input-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></input-power>
             <output-power><instant>-60.0</instant><min>-60.0</min><max>-60.0</max><interval>900000000000</interval></output-power>

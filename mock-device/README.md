@@ -128,6 +128,7 @@ NetconfHostKeyException: ⚠️ 对端主机密钥校验失败（**不是**超�
 | `healthy` | **全绿**：判据全过时不报错（零 FAIL） | `sample` + 逐条修平它故意埋的差异（清单见 `MockScenarios.HEALTHY_FIXES`） |
 | `sample` | 把八项检查项的**各类结论**都喂出来（PASS / FAIL / SKIPPED / DATA_MISSING + 一条 TWO_WAY 交叉） | §1.2/§4.1/§4.2/§4.4/§4.5 的真机读数（样本规模缩小，形态保留） |
 | `real-field` | ★ 复刻内网真机形态：`links`=0 而 `topologies`=126、**拓扑 126 口与带光 126 口完全重合**。演示"**126 条误报被治好**"与 #11 的观测形态 | 内网真机只读核查（§1.3/§1.4）——**生成**，见 `RealFieldData` |
+| `sentry-converging` | 哨兵状态**收敛过渡**：交叉两端（`PORT-1-1-255/256`）`sentry-state=OXC_EXIST`，其余 `NORMAL` —— 给 #9 判据一张**稳定复现** `{NORMAL, OXC_EXIST}` 取值域的数据 | ⚠️ **构造**：按 §4.7「建/删交叉后该口变 `OXC_EXIST`、数分钟后回 `NORMAL`」把 `sample` 的交叉两端置成 `OXC_EXIST`。真机时间线/影响面待 §八 回填 |
 | `alarms` | `sample` + 1 条告警（给将来的 #7 与 UI 告警面板留东西） | ⚠️ 那条告警是**构造**的：真机当前告警为空（§4.3 实测 `<data/>`） |
 
 `real-field` 的构造要点（都在 `RealFieldScenario.kt` 里，可逐条核对）：
@@ -178,7 +179,7 @@ dev.use { … }   // 用完必须 close（关监听 socket 与定时器）
 ## 四、测试与证据
 
 ```bash
-./gradlew --offline :mock-device:test        # 102 例
+./gradlew --offline :mock-device:test        # 117 例
 ./gradlew --offline :app:test                # 121 例（含 serve --check 的独立设备验收）
 ```
 
@@ -187,6 +188,34 @@ dev.use { … }   // 用完必须 close（关监听 socket 与定时器）
 | 用例 | 钉住的事实 |
 |---|---|
 | `HostKeyTest` | 同一路径两次加载 ⇒ **同一把密钥/指纹**；指纹是 OpenSSH 风格；`known_hosts` 行在非 22 端口用 `[host]:port` |
-| `StandaloneDeviceEquivalenceTest` | 错口令/错用户名**被拒**；正确凭据能开 `netconf` subsystem；**用对端指纹能连、用别的指纹连不上**；重启身份不变；`<get>` 由**数据存储+子树过滤**应答（296 个组件）；不支持的 filter 回 `<rpc-error>` |
-| `ScenariosTest` | 场景数据**如实**：126↔126 重合、带光 130、哨兵不在登记里、links 为空容器、ST1-4 无 input |
+| `StandaloneDeviceEquivalenceTest` | 错口令/错用户名**被拒**；正确凭据能开 `netconf` subsystem；**用对端指纹能连、用别的指纹连不上**；重启身份不变；`<get>` 由**数据存储+子树过滤**应答（296 个组件）；不支持的 filter 回 `<rpc-error>`；**经真 SSH 取数能读到哨兵的 in/out 两条与 `OXC_EXIST`** |
+| `ScenariosTest` | 场景数据**如实**：126↔126 重合、带光 130、哨兵不在登记里、links 为空容器、ST1-4 无 input；**业务口每口恒 in/out 两条 sentry-config**（`sample`/`real-field` 全 `NORMAL`，`sentry-converging` 的 `OXC_EXIST` 只出现在交叉两端） |
+| `SentryShape`（helper） | 哨兵形态的**同一口径**：每口恒 2 条、`dir`={in,out}、`sentry-state` 与 `dir` **同级**、命名空间是 dc-oxc-interface、带 sentry 的口恰是业务口 |
 | `app: StandaloneMockAcceptanceTest` | ★ `serve --check=MOCK1`（**不加 `--mock`**）出报告；**指纹写错就产不出报告**；real-field 下 #3 零 FAIL；重启后档案一行不用改 |
+
+---
+
+## 五、★ 哨兵（sentry）数据：**外网 mock ≠ 真机**
+
+`components` 里的哨兵片段（`optical-port/config/sentry-config`，list key = `dir`）是
+**照规格 §4.1 编的**，不是内网真机的读数。本仓库**没有**真机的完整 `components` 响应。
+
+- **`sample` / `healthy` / `sentry-converging`**：业务口每口写了 `dir=out` 与 `dir=in` 两条，
+  `sentry-state` 与 key 叶同级（见 `scenarios/sample/reply-get-components.xml`）。
+- **`real-field`**：272 个业务口每口两条，`NORMAL`（见 `RealFieldScenario.businessPort`）。
+- **`sentry-converging`**：`sample` + 交叉两端（255/256）改成 `OXC_EXIST`（见 `MockScenarios.sentryConverging`）。
+
+⇒ 这些数据只保证"**能稳定复现我们以为的形态**"。真机到底长什么样，按
+[`docs/内网验证清单.md`](../docs/内网验证清单.md) **§八** 去采、去回填；在回填之前，
+**不要把这份 mock 当成"真机就是这样"**，也不要用它去证明判据在真机上成立。
+
+| 项 | 外网 mock（本仓库） | 真机（待 §八 回填） |
+|---|---|---|
+| 业务口数 | `sample` 建模 5 个；`real-field` 272 个（§1.3） | 272（§1.3 的清单，待全量核对） |
+| 每口 `sentry-config` 条数 | 恒 **2**（按假定写死） | 是否**恒**两条 —— §八 假定 1，**未验** |
+| `sentry-state` 与 key 叶 `dir` 是否同级 | 同级（按假定写死） | §八 假定 2，**未验**（若不同级，解析会整项落缺失） |
+| `sentry-state` 取值域 | `{NORMAL, OXC_EXIST}`（`sentry-converging` 两种都有） | "只见过这两种" —— §八 假定 3；**"只见过"≠"只有两种"** |
+| `OXC_EXIST` 的出现/回落时间 | **恒定**（静态数据，不会自己回落） | 数分钟后回 `NORMAL` —— §八 假定 4，**时间线未验** |
+| `OXC_EXIST` 的影响面 | 只有交叉两端（255/256） | 仅被操作的口，还是全设备端口？—— D2，**未验** |
+| 哨兵的**写**路径（开始/停止检测） | 不支持（本笔不实现） | §2-8 明确"本次不实现"；真机需要 `candidate` + `confirmed-commit` 与物理 MPO 光纤 |
+| 哨兵/光源/网管口有没有 `sentry-config` | 没有（按 §1.3 的角色事实） | §1.3 只说明业务口有；其余口的形态**未单独核对** |

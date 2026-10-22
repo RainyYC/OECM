@@ -14,10 +14,13 @@
  *   real-field  ★ 复刻内网真机只读核查的形态：`links`=0 而 `topologies`=126，两者集合重合
  *               —— "已布纤、未开通"是常态。它演示的正是"126 条误报被治好"这件事，
  *               以及 #11 在新口径下的两个取值（在登记里 ⇒ IN_REGISTRY；不在 ⇒ NOT_IN_REGISTRY）
+ *   sentry-converging ★ 哨兵状态收敛过渡（**构造**）：交叉两端 = `OXC_EXIST`，其余 `NORMAL`
+ *               —— 给 #9 判据一张能稳定复现"取值域 = {NORMAL, OXC_EXIST}"的数据
  *   alarms      sample + 一条**构造**的告警（真机当前无告警）：给将来的 #7 与 UI 告警面板留东西
  *
  * ⚠️ 数据来源一律**如实**（real-field 直接照 §1.3/§1.4 的实测值构造，见 RealFieldScenario），
- *    唯一的例外是 `alarms` 里那条告警——它在场景说明与启动横幅里都明确标了"构造"。
+ *    唯一的例外是 `alarms` 里那条告警（它在场景说明与启动横幅里都明确标了"构造"），
+ *    以及 `sentry-converging` 的 `OXC_EXIST`（同样标了"构造"，理由见该函数 KDoc）。
  *
  * ⚠️ 请求模板（`rpc-get-*.xml`）仍在 `scenarios/sample/` 下：独立程序**不需要**它们
  *    （客户端自己发 `<get>`），但 app 的 demo 路径要（它按模板发 RPC）。两者共用一个目录，
@@ -124,7 +127,7 @@ object MockScenarios {
     const val DEFAULT_PASSWORD: String = "mockpass"
 
     /** 场景名（声明顺序 = `--list-scenarios` 的输出顺序）。 */
-    val names: List<String> = listOf("healthy", "sample", "real-field", "alarms")
+    val names: List<String> = listOf("healthy", "sample", "real-field", "sentry-converging", "alarms")
 
     /** 取一个场景；名字不认识就**明确列出可选值**（别让人猜）。 */
     fun of(name: String): MockScenario {
@@ -133,6 +136,7 @@ object MockScenarios {
             "healthy" -> healthy()
             "sample" -> sample()
             "real-field" -> realField()
+            "sentry-converging" -> sentryConverging()
             "alarms" -> alarms()
             else -> throw IllegalArgumentException(
                 "不知道场景 '$name'。可选：${names.joinToString(", ")}（默认 $DEFAULT）。" +
@@ -203,6 +207,50 @@ object MockScenarios {
         replies = RealFieldData.replies(),
     )
 
+    /**
+     * `sentry-converging`：★ 把 sample 里**交叉两端**的 `sentry-state` 置成 `OXC_EXIST`。
+     *
+     * 【为什么用"新场景"而不是给 mock 加一个环境变量开关（二选一里的 (a)）】
+     *   · 场景是既有扩展点：`--scenario` 与库路径（`MockScenarios.of(...)`）都从这张注册表取，
+     *     判据测试只写 `MockScenarios.of("sentry-converging")` 就能拿到这份数据，**不用改两个入口**；
+     *   · 场景是**纯函数**（同一份输入 ⇒ 同一份数据，见 RealFieldData 的注释）。环境变量会让
+     *     "同一场景名"在不同进程里产出不同数据 ⇒ 测试与演示看到的东西取决于环境，最难查的一类不一致；
+     *   · 数据保持**声明式**：`OXC_EXIST` 出现在哪些口、为什么是那些口，都在本文件里可读可断言，
+     *     而不是启动时传给进程的一串参数。
+     *
+     * 【为什么是 255/256 这两个口】
+     *   `sample` 的交叉（`reply-get-cross-links.xml`）是 `PORT-1-1-255 → PORT-1-1-256` 的 TWO_WAY。
+     *   §4.7 的实测事实是"建/删交叉后**该口** `sentry-state` 变 `OXC_EXIST`，持续数分钟后回 `NORMAL`"
+     *   ⇒ 会被波及的正是这条交叉的两端。把它们置成 `OXC_EXIST`、其余业务口保持 `NORMAL`，
+     *   既是**规格允许的形态**（取值域 = {NORMAL, OXC_EXIST}，§八 假定 3），
+     *   也让"只有交叉涉及的口才是 OXC_EXIST"这件事在数据里看得见。
+     *
+     * ⚠️ 这是**构造**：外网没有真机数据，`OXC_EXIST` 的**出现/回落时间线**（§八 假定 4）待内网回填。
+     *    本场景只保证"能稳定复现这两个取值"，**不**代表真机的持续时间或影响面。
+     */
+    fun sentryConverging(): MockScenario {
+        val base = sample()
+        val components = CONVERGING_PORTS.fold(base.reply(DataRoot.COMPONENTS)) { acc, port ->
+            val block = componentBlock(acc, port)
+            // 每个业务口恒有 dir=in / dir=out 两条（§3 的 list key=dir）⇒ 改状态必须**两条一起改**。
+            val hits = block.split(NORMAL_SENTRY_STATE).size - 1
+            require(hits == 2) {
+                "sentry-converging：$port 应有 in/out 两条 $NORMAL_SENTRY_STATE，实际 $hits 条（样本形态变了？）"
+            }
+            acc.replace(block, block.replace(NORMAL_SENTRY_STATE, OXC_EXIST_SENTRY_STATE))
+        }
+        return MockScenario(
+            name = "sentry-converging",
+            headline = "哨兵状态收敛过渡：交叉两端（PORT-1-1-255/256）sentry-state=OXC_EXIST，其余 NORMAL",
+            provenance = "⚠️ 构造：按 §4.7「建/删交叉后该口 sentry-state 变 OXC_EXIST、数分钟后回 NORMAL」" +
+                "把 sample 的交叉两端置成 OXC_EXIST；真机的出现/回落时间线与影响面待 " +
+                "docs/内网验证清单.md §八 回填（本场景只复现取值，不代表真机时间线）",
+            replies = DataRoot.entries.associateWith { root ->
+                if (root == DataRoot.COMPONENTS) components else base.reply(root)
+            },
+        )
+    }
+
     /** `alarms`：`sample` + 一条构造的告警。 */
     fun alarms(): MockScenario {
         val base = sample()
@@ -228,6 +276,18 @@ object MockScenarios {
     }
 
     // ---------------------------------------------------------------- 内部
+
+    /**
+     * `sentry-converging` 里被置成 `OXC_EXIST` 的口 = `sample` 那条 TWO_WAY 交叉的两端。
+     *
+     * ⚠️ 与 `reply-get-cross-links.xml` 的交叉**必须**对得上：判据要演示的是"交叉作业波及的口"，
+     *    若这里写成别的口，数据就会说"没参与交叉的口也在 OXC_EXIST"——那是另一件（未观测的）事。
+     */
+    private val CONVERGING_PORTS: List<String> = listOf("PORT-1-1-255", "PORT-1-1-256")
+
+    /** 业务口哨兵状态的两种已观测取值（§八 假定 3：`{NORMAL, OXC_EXIST}`）。 */
+    private const val NORMAL_SENTRY_STATE: String = "<sentry-state>NORMAL</sentry-state>"
+    private const val OXC_EXIST_SENTRY_STATE: String = "<sentry-state>OXC_EXIST</sentry-state>"
 
     /** 从 classpath 读一个场景的某个数据根（缺失即失败：场景数据不全 = 假设备少一个根）。 */
     private fun load(scenario: String, root: DataRoot): String {

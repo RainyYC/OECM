@@ -246,6 +246,54 @@ class StandaloneDeviceEquivalenceTest {
     }
 
     @Test
+    @DisplayName("★★ 真 SSH 取数：哨兵的 in/out 两条与 OXC_EXIST 能原样读到（不是只在资源文件里）")
+    fun `sentry entries survive a real get`() {
+        // 用 sentry-converging：它同时含两种取值，一次取数就能验"取值域"与"结构"两件事。
+        standaloneDevice(scenario = "sentry-converging").use { device ->
+            val (ssh, session) = connect(device)
+            try {
+                val channel = session.createSubsystemChannel("netconf")
+                channel.open().verify(15, TimeUnit.SECONDS)
+                val out = channel.getInvertedIn()
+                val input = channel.getInvertedOut()
+                out.write(EomFraming.encode(hello(listOf("urn:ietf:params:netconf:base:1.0"))))
+                out.flush()
+                readEom(input)
+
+                val rpc = """<?xml version="1.0" encoding="UTF-8"?>
+                    |<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="11">
+                    |  <get><filter type="subtree">
+                    |    <components xmlns="http://openconfig.net/yang/platform"/>
+                    |  </filter></get>
+                    |</rpc>""".trimMargin()
+                out.write(EomFraming.encode(rpc))
+                out.flush()
+                val reply = readEom(input)
+
+                // ★ 按 DOM 判（不按字符串顺序）：每口 in/out 两条、state 与 key 叶同级、NS 对
+                SentryShape.assertBusinessSentryShape(
+                    "sentry-converging（经真 SSH 取数）", reply,
+                    listOf("PORT-1-1-1", "PORT-1-1-2", "PORT-1-1-3", "PORT-1-1-255", "PORT-1-1-256"),
+                )
+                val comps = SentryShape.componentsByName(reply)
+                assertEquals(
+                    listOf("OXC_EXIST", "OXC_EXIST"),
+                    SentryShape.sentriesOf(comps.getValue("PORT-1-1-255")).map { it.state },
+                    "交叉端口的 in/out 两条都应经取数原样读到 OXC_EXIST",
+                )
+                assertEquals(
+                    listOf("NORMAL", "NORMAL"),
+                    SentryShape.sentriesOf(comps.getValue("PORT-1-1-1")).map { it.state },
+                    "其余业务口应是 NORMAL",
+                )
+            } finally {
+                session.close(false)
+                ssh.stop()
+            }
+        }
+    }
+
+    @Test
     @DisplayName("★ rpc-error 与真机同形：不支持的 filter 类型回 `<rpc-error>`（不是崩、不是空回复）")
     fun `unsupported filter returns rpc error`() {
         standaloneDevice(scenario = "healthy").use { device ->

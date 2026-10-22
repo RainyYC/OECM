@@ -77,9 +77,13 @@ class DisplayTextContractTest {
     }
 
     @Test
-    @DisplayName("★ 四个场景的说明与 provenance（横幅与 --list-scenarios 都会打印）都是纯文本")
+    @DisplayName("★ 五个场景的说明与 provenance（横幅与 --list-scenarios 都会打印）都是纯文本")
     fun `scenario descriptions are plain text`() {
-        assertEquals(listOf("healthy", "sample", "real-field", "alarms"), MockScenarios.names)
+        // 逐字钉死场景表（新增/删除场景必须有意为之：这行是唯一会因此变红的地方之一）。
+        assertEquals(
+            listOf("healthy", "sample", "real-field", "sentry-converging", "alarms"),
+            MockScenarios.names,
+        )
         MockScenarios.names.forEach { name ->
             val s = MockScenarios.of(name)
             PlainText.assertPlain("场景 $name 的 name", s.name)
