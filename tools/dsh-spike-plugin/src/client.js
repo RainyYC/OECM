@@ -87,6 +87,11 @@ const ROUTES = {
    *    面板只在打开页签 / 点「重新读取」时打它，**不轮询**。
    */
   CROSS_LINKS: "oecm/devices/cross-links",
+  /**
+   * ★ 启动一次**哨兵检测**（写路径；`POST`，body `{id, ports, dirs}`）。
+   * ⚠️ 一次调用 = 启动 + 等设备回终态（`TESTING` → …）⇒ 慢；面板只在用户点「启动」时打它。
+   */
+  SENTRY_START: "oecm/devices/sentry/start",
 };
 
 /** 能力 wire 名（后端 `ApiCapability`）—— 面板只看这四个字符串，**不猜"我是人还是 Agent"**。 */
@@ -2442,6 +2447,11 @@ function DeviceScreen(props) {
    *    才被后端的 403 拒绝。能力还没取到时按"没有"处理（与本屏其它按钮一致）。
    */
   const canReadDevice = caps.capabilities.indexOf(CAP.DEVICE_READ) >= 0;
+  /**
+   * 「启动哨兵」要不要出现：它是**设备写路径**（真的让设备进入检测）⇒ `device.manage`。
+   * ⚠️ 判据只写在一处（`sentryVisible`），测试直接钉它。
+   */
+  const canSentry = sentryVisible(caps.capabilities, CAP.DEVICE_MANAGE);
   /** 管理动作区里是否**至少有一件事**可做（没有就不给按钮 —— 按钮不骗人）。 */
   const canManageArea = canManage || canDecide || canDeviceRequest;
 
@@ -3007,7 +3017,18 @@ function DeviceScreen(props) {
     key: "inspectiontab",
     "data-oecm-spike": "page-inspection",
     className: "oecm-stack",
-    children: [reportPane],
+    children: [
+      // ★ 哨兵检测是**动作**（#9 的写路径），放在清单之前：先启动，再看 #9 的结论。
+      //   拿到终态后走**同一条**报告取数（nonce + 1）⇒ #9 那一行随之更新，不另起轮询。
+      canSentry
+        ? jsx(SentryStartBlock, {
+          key: "sentry",
+          deviceId: deviceId,
+          onSettled: function () { setNonce(function (n) { return n + 1; }); },
+        })
+        : null,
+      reportPane,
+    ],
   });
 
   /**
@@ -6024,6 +6045,370 @@ function CrossLinksView(props) {
         ],
       }),
       body,
+      tech,
+    ],
+  });
+}
+
+// ============================================================================
+// ★★「启动哨兵」（#9 哨兵检测状态的写路径）：启动一次检测 → 等终态 → 让报告重取
+//
+// 产品方确认的语义（本块存在的理由）：
+//   `sentry-state` 是**瞬时状态** —— 启动哨兵 ⇒ `TESTING`（检测中）⇒ 跑完切
+//   `NORMAL` / `FAILED` / `FAULT` / `OXC_EXIST`。设备空闲时它**恒为 NORMAL**，
+//   所以"只读一个状态页"没有意义 ⇒ **启动与取结果必须配套**：本块把两件事做成一次动作，
+//   拿到终态后让外层重取报告（#9 的结论就是那份报告里的一条）。
+//
+// ⚠️ 着色（本仓纪律 + 本任务的显式规格）：
+//   · 检查项状态色只有 `PASS`/`FAIL` 是绿/红 —— 本块**不碰**那套词汇；
+//   · 哨兵终态是另一套后端词汇：`NORMAL` = ok（绿）、`FAILED`/`FAULT` = danger（红）、
+//     `OXC_EXIST`/`UNKNOWN` = neutral（灰）；
+//   · ★ `TESTING` 是**过程态、不是结论** ⇒ 一律 `info`（蓝），**绝不是绿**（它还没跑完）。
+// ⚠️ `409` 不是失败：设备**还在上一次检测里**（真机 in-use）⇒ 黄条「上一次检测还在进行」，
+//   不进红灯、不写"失败"、也不假装拿到了终态。
+// ⚠️ 401/403/404/5xx 等其它失败：**只转述后端原话**（message），面板不编诊断。
+// ⚠️ 内部标识符（路由串、`terminalState`/`seenTesting`/`statesByPort` 这类字段名）只进
+//   「技术细节（后端原始字段）」折叠；正文只有数据与操作事实（端口/方向/终态/耗时）。
+// ============================================================================
+
+/** @oecm-sentry:begin */
+/**
+ * 后端词汇表 → 胶囊档位（**只认后端给的原值**；认不出的值落 neutral、原样印出来）。
+ * ⚠️ `TESTING` 单独一档 `info`：它是"检测中"，既不是通过也不是失败。
+ */
+const SENTRY_STATE_TONE = {
+  TESTING: "info",
+  NORMAL: "ok",
+  FAILED: "danger",
+  FAULT: "danger",
+  OXC_EXIST: "neutral",
+  UNKNOWN: "neutral",
+};
+
+/** 哨兵状态 → 胶囊档位（闭合表 + 未登记就 neutral，绝不猜好坏）。 */
+function sentryTone(state) {
+  const s = typeof state === "string" ? state.trim() : "";
+  return Object.prototype.hasOwnProperty.call(SENTRY_STATE_TONE, s) ? SENTRY_STATE_TONE[s] : "neutral";
+}
+
+/**
+ * 后端给的布尔 → JS 布尔：**两种形状都认**（`true` / `"true"`）。
+ * ⚠️ 后端（`SentryStartRoutes`）把布尔也写成带引号的字符串；面板不假设类型，也不改写它的值。
+ */
+function sentryBool(value) {
+  return value === true || String(value) === "true";
+}
+
+/**
+ * 端口输入 → 端口数组（逗号/空白分隔；去重保序）。
+ * ⚠️ 面板**不替用户猜**要测哪些口：空输入就是空数组（调用方据此提示"请先填端口"，
+ *    而不是拿报告里的口去试）。
+ */
+function parseSentryPorts(text) {
+  const seen = Object.create(null);
+  const out = [];
+  String(text ?? "").split(/[\s,;，、]+/u).forEach(function (raw) {
+    const port = raw.trim();
+    if (port !== "" && seen[port] !== true) {
+      seen[port] = true;
+      out.push(port);
+    }
+  });
+  return out;
+}
+
+/** 这个令牌能不能看到「启动哨兵」：设备写路径 ⇒ `device.manage`（与「管理操作」同一条闸）。 */
+function sentryVisible(capabilities, manageCapability) {
+  return Array.isArray(capabilities) && typeof manageCapability === "string" && capabilities.indexOf(manageCapability) >= 0;
+}
+
+/**
+ * 一次「启动哨兵」的返回 → 展示分类（纯函数：渲染与测试共用同一份判据）。
+ *
+ *   · `inUse`：HTTP 409 ⇒ 设备还在上一次检测里（**不是失败**）
+ *   · `ok`    ：拿到终态（`terminalState` 是后端词汇，原样带出）
+ *   · `error` ：其它失败（只转述后端原话）
+ * ⚠️ `inUse` 与 `error` 都**不带** `state` 字段：调用方因此**不可能**把它们画成终态徽标。
+ */
+function sentryOutcome(result) {
+  const status = result !== null && result !== undefined && typeof result.status === "number" ? result.status : 0;
+  const body = result !== null && result !== undefined && result.body !== null && result.body !== undefined ? result.body : null;
+  const up = body !== null && body.response !== null && body.response !== undefined && typeof body.response === "object" ? body.response : null;
+
+  // ★ 409 先判：契约里它是"上一次检测还在进行"，不是失败（后端可能附任何 message）。
+  if (status === 409) {
+    return { kind: "inUse", status: 409, raw: up !== null ? up : body };
+  }
+  if (result !== null && result !== undefined && result.ok === true && up !== null) {
+    return {
+      kind: "ok",
+      status: status === 0 ? 200 : status,
+      state: textOf(up.terminalState),
+      // ⚠️ 后端把布尔/数字也写成**带引号的字符串**（`"seenTesting":"true"`、`"elapsedMs":"1234"`，
+      //    见 `SentryStartRoutes.renderResponse`）⇒ 两种形状都认（t75 F2 的同一条教训：
+      //    不要假设 JSON 里的类型；面板只**显示**它，不改写）。
+      seenTesting: sentryBool(up.seenTesting),
+      elapsedMs: textOf(up.elapsedMs),
+      ports: Array.isArray(up.ports) ? up.ports.map(function (p) { return textOf(p); }) : [],
+      statesByPort: up.statesByPort !== null && up.statesByPort !== undefined && typeof up.statesByPort === "object" ? up.statesByPort : null,
+      raw: up,
+    };
+  }
+  // 宿主半边自己的错误：{ error: { code, message, detail } }
+  const hostError = body !== null && body.error !== null && body.error !== undefined ? body.error : null;
+  if (hostError !== null && typeof hostError === "object") {
+    return {
+      kind: "error",
+      status: status,
+      code: textOf(hostError.code),
+      message: textOf(hostError.message),
+      detail: textOf(hostError.detail),
+      raw: body,
+    };
+  }
+  // 上游（OECM）的错误：顶层 { error: "code", message, … }，原样带回
+  const e = up !== null ? up : (body !== null ? body : {});
+  return {
+    kind: "error",
+    status: status,
+    code: typeof e.error === "string" ? e.error : "",
+    message: textOf(e.message) !== "" ? textOf(e.message) : "启动哨兵失败（后端没有给出原因）",
+    detail: textOf(e.detail),
+    raw: e,
+  };
+}
+
+/**
+ * 拿到终态之后**要不要让报告重取**：#9 的结论在那份报告里。
+ * ⚠️ 只有 `ok`（真的跑完、有终态）才重取：409/错误都**没有发生一次检测**，重取没有意义。
+ */
+function sentryShouldRefetch(outcome) {
+  return outcome !== null && outcome !== undefined && outcome.kind === "ok";
+}
+
+/**
+ * 本块的**全部展示判据**（纯函数）：组件照着画，测试直接钉它。
+ *
+ * `input = { run, portsText, dir }`；`run` 与组件 state 同形：
+ *   `null`（还没启动过）| `{phase:"running"}` | `{phase:"done", outcome}`（outcome 见 [sentryOutcome]）。
+ * ⚠️ 只有 `kind:"ok"` 才给 `stateLabel`（终态徽标）；`TESTING`/409/错误都**没有**终态可画。
+ */
+function sentryView(input) {
+  const src = input !== null && input !== undefined ? input : {};
+  const run = src.run !== null && src.run !== undefined ? src.run : null;
+  const portsText = typeof src.portsText === "string" ? src.portsText : "";
+  const dir = src.dir === "in" ? "in" : "out";
+  const ports = parseSentryPorts(portsText);
+  const running = run !== null && run.phase === "running";
+  const outcome = run !== null && run.phase === "done" && run.outcome !== null && run.outcome !== undefined ? run.outcome : null;
+  const missingPorts = !running && portsText.trim() !== "" && ports.length === 0;
+  const phase = running ? "running" : outcome === null ? "idle" : outcome.kind;
+  const stateLabel = running ? "TESTING" : outcome !== null && outcome.kind === "ok" ? (outcome.state === "" ? "（未给终态）" : outcome.state) : "";
+  const stateTone = running ? sentryTone("TESTING") : outcome !== null && outcome.kind === "ok" ? sentryTone(outcome.state) : "neutral";
+  let note = null;
+  if (missingPorts) note = { kind: "ports", tone: "warn", text: "请先填端口（多个用逗号分隔）。" };
+  else if (outcome !== null && outcome.kind === "inUse") note = { kind: "inUse", tone: "warn", text: "上一次检测还在进行，请稍后重试。" };
+  else if (outcome !== null && outcome.kind === "error") note = { kind: "error", tone: "danger", text: outcome.message };
+  const shownPorts = outcome !== null && outcome.kind === "ok" && outcome.ports.length > 0 ? outcome.ports : ports;
+  const resultLine = outcome !== null && outcome.kind === "ok"
+    ? "端口 " + shownPorts.join("、") + " · 方向 " + dir + (outcome.elapsedMs === "" ? "" : " · 耗时 " + outcome.elapsedMs + " ms")
+    : "";
+  const byPort = [];
+  if (outcome !== null && outcome.kind === "ok" && outcome.statesByPort !== null) {
+    Object.keys(outcome.statesByPort).forEach(function (port) {
+      const state = textOf(outcome.statesByPort[port]);
+      byPort.push({ port: port, state: state, tone: sentryTone(state) });
+    });
+  }
+  return {
+    phase: phase,
+    running: running,
+    outcome: outcome,
+    ports: ports,
+    dir: dir,
+    stateLabel: stateLabel,
+    stateTone: stateTone,
+    note: note,
+    resultLine: resultLine,
+    byPort: byPort,
+    canStart: ports.length > 0 && !running,
+    raw: outcome !== null && outcome.raw !== null && outcome.raw !== undefined ? outcome.raw : null,
+    status: outcome !== null ? outcome.status : 0,
+    seenTesting: outcome !== null && outcome.kind === "ok" ? outcome.seenTesting : null,
+    code: outcome !== null && outcome.kind === "error" ? outcome.code : "",
+  };
+}
+
+/** @oecm-sentry:end */
+
+/**
+ * 「启动哨兵」区块：**只在 `device.manage` 时出现**（挂载条件在 `DeviceScreen` 那一侧）。
+ *
+ * ⚠️ 一次 `POST` = "启动 + 等终态"；返回后**不再**打它（不轮询）。重取的是**报告**（见 props.onSettled）。
+ */
+function SentryStartBlock(props) {
+  const React = require("react");
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const Button = require(PRIMITIVES).Button;
+
+  const [portsText, setPortsText] = React.useState("");
+  const [dir, setDir] = React.useState("out");
+  /** `null` = 还没启动过；`{phase:"running"}` = 正在等；`{phase:"done", outcome}` = 有结果。 */
+  const [run, setRun] = React.useState(null);
+  const view = sentryView({ run: run, portsText: portsText, dir: dir });
+
+  const start = function () {
+    if (view.ports.length === 0 || view.running) return;
+    setRun({ phase: "running" });
+    callJson(ROUTES.SENTRY_START, {
+      method: "POST",
+      body: { id: String(props.deviceId), ports: view.ports, dirs: [view.dir] },
+    }).then(function (r) {
+      const outcome = sentryOutcome(r);
+      setRun({ phase: "done", outcome: outcome });
+      // ★ 拿到终态 ⇒ 让本页重取报告（#9 的结论是那份报告里的一条）。
+      //   复用同一次报告取数（外层 nonce+1），**不另起轮询**。
+      if (sentryShouldRefetch(outcome) && typeof props.onSettled === "function") props.onSettled();
+    });
+  };
+
+  return jsxs("section", {
+    "data-oecm-spike": "sentry-start",
+    "data-sentry-phase": view.phase,
+    className: "oecm-card",
+    children: [
+      jsxs("div", {
+        key: "h",
+        className: "oecm-section-head",
+        children: [
+          jsx("h2", { key: "t", className: "oecm-section-title", children: "启动哨兵" }),
+          jsx(HelpDot, {
+            key: "hd",
+            slot: "help-sentry",
+            text: "哨兵状态是瞬时的（设备空闲时恒为 NORMAL）：这里启动一次检测并等它跑完，结束后自动重取本页报告，检查项 9 的结论随之更新。",
+          }),
+        ],
+      }),
+      jsxs("div", { key: "b", style: { padding: "12px 16px 14px", display: "grid", gap: T.s3 }, children: [
+        jsxs("div", { key: "f", style: { display: "flex", alignItems: "center", gap: "10px 12px", flexWrap: "wrap" }, children: [
+          jsx("label", { key: "lp", style: { fontSize: "12px", color: T.ink2 }, children: "端口" }),
+          jsx("input", {
+            key: "ip",
+            "data-oecm-spike": "sentry-ports",
+            type: "text",
+            value: portsText,
+            placeholder: "例如 PORT-1-1-2，多个用逗号分隔",
+            onChange: function (e) { setPortsText(e.target.value); },
+            style: { flex: "1 1 220px", minWidth: "180px", padding: "6px 8px", fontSize: "12px", borderRadius: T.rCtl, border: "1px solid " + T.line, background: T.surface, color: T.ink },
+          }),
+          jsx("span", { key: "ld", style: { fontSize: "12px", color: T.ink2 }, children: "方向" }),
+          jsxs("span", { key: "rd", role: "radiogroup", "aria-label": "检测方向", style: { display: "inline-flex", gap: "10px", fontSize: "12px", color: T.ink2 }, children: [
+            jsxs("label", { key: "out", style: { display: "inline-flex", alignItems: "center", gap: "4px" }, children: [
+              jsx("input", { "data-oecm-spike": "sentry-dir-out", type: "radio", name: "oecm-sentry-dir", value: "out", checked: dir === "out", onChange: function () { setDir("out"); } }),
+              "out",
+            ] }),
+            jsxs("label", { key: "in", style: { display: "inline-flex", alignItems: "center", gap: "4px" }, children: [
+              jsx("input", { "data-oecm-spike": "sentry-dir-in", type: "radio", name: "oecm-sentry-dir", value: "in", checked: dir === "in", onChange: function () { setDir("in"); } }),
+              "in",
+            ] }),
+          ] }),
+          view.running
+            ? jsx("span", { key: "run", "data-oecm-spike": "sentry-running", style: { fontSize: "12px", color: T.ink3 }, children: "正在启动并等待设备回终态…" })
+            : jsx(Button, {
+              key: "go",
+              "data-oecm-spike": "sentry-start-btn",
+              variant: "primary",
+              size: "sm",
+              disabled: !view.canStart,
+              onClick: start,
+              children: "启动",
+            }),
+        ] }),
+        jsx(SentryOutcome, { key: "o", view: view, deviceId: String(props.deviceId) }),
+      ] }),
+    ],
+  });
+}
+
+/**
+ * 「启动哨兵」的**结果区**（纯渲染：`view` 由 [sentryView] 给出）。
+ *
+ * ⚠️ 正文只有数据与操作事实；路由串、字段名、原始 JSON 一律进「技术细节」折叠（一个都不删）。
+ * ⚠️ 409 ⇒ **黄条**（`WizNote tone="warn"`），不是红灯；`TESTING` 是 info（蓝），不是绿。
+ */
+function SentryOutcome(props) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const view = props.view;
+  const note = view.note === null
+    ? null
+    : view.note.kind === "ports"
+      ? jsx("div", { key: "n", "data-oecm-spike": "sentry-ports-empty", style: { fontSize: "12px", color: T.warnInk }, children: view.note.text })
+      : jsx(WizNote, {
+        key: "n",
+        slot: view.note.kind === "inUse" ? "sentry-in-use" : "sentry-error",
+        tone: view.note.tone,
+        children: view.note.text,
+      });
+
+  const tech = jsxs("details", {
+    key: "tech",
+    "data-oecm-spike": "sentry-tech",
+    className: "oecm-details",
+    children: [
+      jsx("summary", { key: "s", className: "oecm-details-summary", children: "技术细节（后端原始字段）" }),
+      jsxs("div", { key: "b", style: { padding: "0 14px 12px", display: "grid", gap: "7px" }, children: [
+        jsx(TechRow, { key: "rt", slot: "sentry-tech-route", label: "本次请求", value: "POST oecm/devices/sentry/start" }),
+        jsx(TechRow, {
+          key: "rq",
+          slot: "sentry-tech-request",
+          label: "请求体",
+          value: JSON.stringify({ id: String(props.deviceId), ports: view.ports, dirs: [view.dir] }),
+        }),
+        jsx(TechRow, {
+          key: "st",
+          slot: "sentry-tech-status",
+          label: "响应",
+          value: view.outcome === null ? "（还没启动过）" : "HTTP " + String(view.status) + (view.seenTesting === null ? "" : " · seenTesting=" + String(view.seenTesting)),
+        }),
+        view.code === "" ? null : jsx(TechRow, { key: "code", slot: "sentry-tech-code", label: "error", value: view.code }),
+        view.raw === null ? null : jsx("div", {
+          key: "json",
+          "data-oecm-spike": "sentry-tech-json",
+          style: { fontFamily: T.mono, fontSize: "11.5px", color: T.ink2, whiteSpace: "pre-wrap", wordBreak: "break-all", fontVariantNumeric: "tabular-nums" },
+          children: JSON.stringify(view.raw, null, 2),
+        }),
+      ] }),
+    ],
+  });
+
+  return jsxs("div", {
+    "data-oecm-spike": "sentry-outcome",
+    style: { display: "grid", gap: T.s3 },
+    children: [
+      view.stateLabel === "" ? null : jsxs("div", {
+        key: "st",
+        "data-oecm-spike": "sentry-state-line",
+        style: { display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "12px", color: T.ink2 },
+        children: [
+          jsx("span", { key: "l", children: "当前状态" }),
+          jsx(Pill, { key: "p", slot: "sentry-state", tone: view.stateTone, title: "后端给的状态（原值）", children: view.stateLabel }),
+        ],
+      }),
+      note,
+      view.resultLine === "" ? null : jsx("div", { key: "res", "data-oecm-spike": "sentry-result", style: { fontSize: "12px", color: T.ink2 }, children: view.resultLine }),
+      view.byPort.length === 0 ? null : jsx("div", {
+        key: "ports",
+        "data-oecm-spike": "sentry-ports-state",
+        style: { display: "grid", gap: "4px", fontSize: "12px", color: T.ink2 },
+        children: view.byPort.map(function (row) {
+          return jsxs("div", { key: row.port, style: { display: "flex", gap: "10px", alignItems: "center" }, children: [
+            jsx("span", { key: "p", style: { fontFamily: T.mono, fontSize: "11.5px", color: T.ink2 }, children: row.port }),
+            jsx(Pill, { key: "s", tone: row.tone, title: "后端给的状态（原值）", children: row.state === "" ? "（未给状态）" : row.state }),
+          ] });
+        }),
+      }),
       tech,
     ],
   });

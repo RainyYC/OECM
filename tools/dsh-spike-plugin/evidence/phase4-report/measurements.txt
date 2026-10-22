@@ -1,0 +1,52 @@
+# 阶段 4（巡检报告逐项清单）浏览器实测 — 2026-10-17
+# 环境：演示栈 127.0.0.1:3099（DSH）+ 3921（OECM）+ 8300（假设备 MOCK1）
+# 浏览器：agent-browser（Chrome/headless），视口 1280x900，主题 light（documentElement.colorScheme=light）
+# 数据：重启 OECM 后由面板「重新巡检」跑出的一份真实 mock 报告（8 项有结果 + 4 项未跑 = 12 行）
+
+## 1) 选择器只用本版才有的钩子（避免命中旧实现）
+[data-oecm-spike="check"][data-families]  → 12 行（旧实现没有 data-families）
+行序 = 1,2,3,4,5,6,7,8,9,10,11,12（7/8/9/12 是未跑行，夹在中间）
+data-families:
+  1: pass fail skipped missing   2: pass                3: pass skipped
+  4: pass skipped                5: skipped missing      6: pass skipped
+  7/8/9/12: notrun               10: pass skipped       11: observed skipped
+data-dot-state: error,done,done,done,warning,done,none,none,none,done,info,none
+
+## 2) 筛选项真的过滤（每颗点一下、等 re-render、再量）
+chip                 chip 上的数字   实际可见行   可见的 checkId
+report-chip-all          12            12        1..12
+report-chip-fail          1             1        1
+report-chip-observed      1             1        11
+report-chip-skipped       7             7        1,3,4,5,6,10,11
+report-chip-missing       2             2        1,5
+（每次点击后 aria-pressed=true 只在被点的那颗上；hidden 的行仍留在 DOM 里，data-families 未改）
+
+## 3) 配色（getComputedStyle；color(srgb r g b)，分量 0..1）
+report-count-PASS          tone=success  color=color(srgb 0.102039 0.476078 0.248392)  绿分量最高
+report-count-FAIL          tone=danger   color=color(srgb 0.734824 0.0727843 0.0762353) 红分量最高
+report-count-OBSERVED      tone=info     color=color(srgb 0.227451 0.407294 0.787216)  蓝分量最高；非绿
+report-count-SKIPPED_ROLE  tone=neutral  color=rgb(97, 102, 107)                       灰；非绿
+report-count-DATA_MISSING  tone=warning  color=color(srgb 0.583922 0.364902 0.133333)  橙
+
+展开项 1 / 11 后逐条结论（形状 + 颜色 + 措辞）：
+PASS          tone=success  glyph=check  path M3.4 8.4l3 3 6.2-7        左边框 rgb(34,197,94)
+FAIL          tone=danger   glyph=cross  path M4.6 4.6l6.8 6.8M11.4...   左边框 rgb(236,19,19)
+SKIPPED_ROLE  tone=neutral  glyph=minus  circle + M5.4 8h5.2             左边框 rgb(212,212,212)
+DATA_MISSING  tone=warning  glyph=warn   triangle + M8 6.6v3.1           左边框 rgb(245,158,11)
+OBSERVED      tone=info     glyph=info   circle + M8 7.3v3.9             左边框 rgb(65,118,230)；非绿
+（胶囊文字 = 后端原名；旁边短标签 = STATUS_STYLE.short；长解释只在 title）
+
+## 4) 数量与可访问性
+收起态：12 行、0 个 check-body、0 个 result（折叠时不渲染结论行）；总元素 3904
+全部展开：12 行开、12 个 body、1727 个 result、总元素 28045；按钮文案 全部折叠 / aria-expanded=true
+真实鼠标点击 summary → open=true、data-expanded=true、body 出现
+键盘：summary.focus()（activeElement=SUMMARY/report-item）→ press Enter → open=false、data-expanded=false、aria-expanded=false
+刷新(只读) 后：展开集合仍为 1,8,11（按 checkId 保留）
+未跑行（8）展开：正文 = 后端给的含义/责任人，正文不含 DISABLED_BY_CONFIG；原始值在 pill title 与「技术细节」
+「技术细节」：报告标识（原始 ISO 时间）/ 计数（checksWithResults=8 results=1727 fail=1 notRun=4）/
+            逐项行 12 行（有结果 8 · 未跑 4）/ 9 个原始状态名对照 / 4 个未跑项原始 reason
+静默写错网：silent-wrong 0；panel-root 文本含 undefined=false、NaN=false
+
+## 5) 截图
+evidence/phase4-report/report-collapsed-light.png   （浅色、12 行收起 + 筛选项 + 图例 + 技术细节折叠）
+evidence/phase4-report/report-expanded-light.png    （浅色、第 1 项展开：勾/叉/减号圈逐条）

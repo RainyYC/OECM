@@ -1,0 +1,89 @@
+# OECM 面板：信息架构重构（设备页两页签 / 添加设备独立页 / 完整报告页 / 管理抽屉）
+# 浏览器实测记录
+#
+# 环境：DSH 0.2.0-rc.2，profile oecm，http://127.0.0.1:3098/（每次重启 DSH 后令牌变化，
+#       本文件记录的是**最终产物**那一轮实测：最后一次重启的令牌见当时的 /tmp/d-dsh.log）
+# 产物：lib/client.js 由 src/client.js 逐字复现（node scripts/bundle.mjs --check 退出 0，
+#       最终体积 263707 字节）；浏览器加载的就是这一份（重启 DSH 后实测）。
+# 浏览器：agent-browser（Chrome/CDP），视口 1280×720（面板宽 1000）与 760×800（面板宽 704）
+# 主题：浅色 + 深色两套都截图；量测在浅色下取（布局与主题无关）
+# 数据：设备表一台设备 id=1（127.10.0.11:8300）；最近一份报告 device=1，
+#       counts={checksWithResults:8, results:46, fail:2, notRun:4}
+#
+# ---------------------------------------------------------------------------
+# 1) 清单页**没有**任何添加设备的表单（「添加设备」只进独立页）
+# ---------------------------------------------------------------------------
+LIST {"view":"list","wizard":0,"addPage":0,"inputs":0,"rows":1,"body":{"h":514,"sh":514},"docScrolls":false}
+# 判据：wizard=0（面板里没有向导）、page-add=0、清单页里的 input/textarea/select 共 0 个；
+#       「添加设备」按钮存在（点它进独立页）；文档本身不滚（滚动交给 page-body）。
+
+# ---------------------------------------------------------------------------
+# 2) 点「添加设备」= 独立的一页（带名字的返回），设备清单不在这一页上
+# ---------------------------------------------------------------------------
+ADD {"view":"add","pageAdd":true,"wizard":true,"step":"1","back":"← 设备清单","deviceRows":0,"body":{"h":514,"sh":738}}
+# 判据：data-view 从 list 变成 add（视图状态机的唯一真源），
+#       page-add 存在、向导 data-wizard-step=1、返回按钮文案是「← 设备清单」；
+#       这一页里 device-row=0（清单不在了），滚动体是 page-body（738 > 514，单滚动体）。
+# 注：SPA 的 URL 不变（DSH 面板挂在 slot 里，没有路由）；变化的是视图状态 data-view。
+
+# ---------------------------------------------------------------------------
+# 3) 设备页：**恰好两个页签**；管理不是页签
+# ---------------------------------------------------------------------------
+DEVICE {"view":"device","deviceId":"1","tabs":[{"text":"设备","hook":"page-tab-device"},{"text":"巡检","hook":"tab-inspection"}],"tabCount":2,"manageTab":0,"manageButton":"管理操作","back":"← 设备清单","fail":{"top":188,"w":926},"rest":{"top":285,"w":472},"facts":{"top":285,"w":472},"grid":"472px 472px","body":{"h":514,"sh":514},"otherScrollers":0,"techReportSource":"GET oecm/inspection-report（不带 device ⇒ 后端给『最近收到的那份』）；契约里没有按设备取报告的路由 ⇒ 结论摘要与完整报告都可能不是本台设备的报告"}
+# 判据：role=tab 共 2 个（设备 / 巡检），tab-manage 不存在；
+#       「管理操作」按钮在页头（reachable，但不是页签）；
+#       除 page-body 之外没有别的 overflow auto/scroll 元素（otherScrollers=0）。
+
+# ---------------------------------------------------------------------------
+# 4) FAIL 内容在**结构上**排在非 FAIL 内容之前（不靠颜色）
+# ---------------------------------------------------------------------------
+# 宽视口（面板 1000）：page-verdict-fail.top=188 < page-verdict-rest.top=285（device-facts 同 285）
+# 窄视口（面板 704）： failTop=232 < restTop=329
+# DOM 顺序同样是 fail 块在 rest 块之前（page-verdict 的第一个子块是 page-verdict-fail）。
+
+# ---------------------------------------------------------------------------
+# 5) 「巡检」页签 = 完整报告（阶段 4 的正文：计数条 + 筛选项 + 逐项清单）
+# ---------------------------------------------------------------------------
+INSPECTION_TAB {"active":"巡检","reportPane":true,"chips":5,"progress":true,"body":{"h":514,"sh":1153},"otherScrollers":0}
+# 判据：page-report-pane 在页签里；筛选项 5 个；进度区在；仍是单滚动体（page-body）。
+
+# ---------------------------------------------------------------------------
+# 6) 报告页：独立一页（没有页签），从设备页进入，返回有名字
+# ---------------------------------------------------------------------------
+REPORT {"view":"report","tabs":0,"back":"← 返回设备","title":"巡检报告","reportPane":true,"checks":1,"counts":true,"body":{"h":514,"sh":959},"otherScrollers":0}
+
+# ---------------------------------------------------------------------------
+# 7) 管理操作：右侧抽屉（不是页签）；打开时页面主体锁滚 ⇒ 同一时刻只有一个滚动体
+# ---------------------------------------------------------------------------
+SHEET {"view":"device","tabs":2,"manageTab":0,"sheet":true,"sheetW":560,"sheetBack":"← 返回设备","pageBodyLocked":true,"pageBodyOverflow":"hidden","sheetBody":{"h":520,"sh":669,"overflow":"auto"},"blocks":{"pending":1,"deviceRequests":1,"changeRequest":1,"danger":1,"deleteDevice":1}}
+
+# ---------------------------------------------------------------------------
+# 8) 布局在窄视口**真的**重排（CSS 层 + 900px 断点）
+# ---------------------------------------------------------------------------
+WIDE   {"viewport":"1280x720","panelW":1000,"gridCols":"472px 472px","kids":[{"hook":"page-verdict-rest","w":472,"top":285},{"hook":"device-facts","w":472,"top":285}],"headH":63,"actionsW":283,"actionsTop":14,"body":{"h":657,"sh":657}}
+NARROW {"viewport":"760x800","panelW":704,"gridCols":"680px","kids":[{"hook":"page-verdict-rest","w":680,"top":329},{"hook":"device-facts","w":680,"top":457}],"headH":111,"actionsW":664,"actionsTop":62,"failTop":232,"restTop":329,"body":{"h":689,"sh":689,"overflow":"auto"},"rootH":800,"rootOverflow":"hidden","docScrolls":false}
+SHEET_NARROW {"viewport":"760x800","panelW":704,"sheetW":704,"pageBodyLocked":true}
+# 判据（前后对比）：
+#   · .oecm-grid-2 的子项宽度：472 / 472（并排） → 680 / 680（塌成一列，上下排）
+#   · 页头高度：63 → 111（操作组换行到第二行）；操作组宽度：283 → 664（占满一行）
+#   · 抽屉宽度：560（面板宽 1000） → 704（占满面板 704）
+#   · 根仍然是撑满 + overflow:hidden，文档不滚；只有 page-body 滚（t39 的 idiom 没动）。
+
+# ---------------------------------------------------------------------------
+# 9) 截图（浅色 / 深色）
+# ---------------------------------------------------------------------------
+#   evidence/ia/list-light.png            清单页（无添加表单、无概览大卡）
+#   evidence/ia/list-dark.png
+#   evidence/ia/add-light.png             添加设备独立页（返回「← 设备清单」）
+#   evidence/ia/add-dark.png
+#   evidence/ia/device-light.png          设备页（设备 / 巡检 两个页签；FAIL 在最前）
+#   evidence/ia/device-dark.png
+#   evidence/ia/inspection-tab-light.png  「巡检」页签（进度 + 完整报告）
+#   evidence/ia/report-light.png          完整报告页（独立一页）
+#   evidence/ia/report-dark.png
+#   evidence/ia/sheet-light.png           管理操作抽屉（右侧 sheet）
+#   evidence/ia/sheet-dark.png
+#   evidence/ia/device-narrow-light.png   窄视口（760×800）重排后的设备页
+#   evidence/ia/sheet-narrow-light.png    窄视口下的抽屉（占满宽度）
+#
+# 另外保留改版前的两张对照：evidence/ia-before-list-light.png / ia-before-device-light.png

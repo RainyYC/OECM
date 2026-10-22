@@ -1,0 +1,69 @@
+OECM 面板「交叉」页签（t3）—— 实测记录
+================================================
+
+环境
+----
+· 后端：127.0.0.1:3921（仓库 installDist 起的常驻实例；含只读路由 GET /api/devices/cross-links?id=）
+· 浏览器实测用的 DSH：临时实例（DSH_HOME=<repo>/.dsh-home，--profile oecm，--port 3099，--no-open），
+  启动于本轮代码之后 ⇒ 加载的是**新** lib/client.js（6582 行 / 284686 字符）。
+  ⚠️ 生产 GUI（127.0.0.1:3080）是 10-20 15:34 起的进程，持有旧 bundle；本轮**没有**重启它。
+  临时实例用完已按 `ss -ltnp` 取的 pid kill，:3099 已释放，agent-browser 会话已关。
+· 工具：agent-browser（HeadlessChrome/147），选择器一律用新代码的 `data-oecm-spike` 钩子
+  （page-cross / cross-row / cross-empty / cross-error / cross-tech）。
+
+① 有数据（截图 cross-real-data.png）
+------------------------------------
+路径：面板 → 设备清单 → 设备 1 → 「交叉」页签。
+后端原值（curl，同一时刻）：
+  {"device":"1","count":1,"links":[{"srcPort":"PORT-1-1-1","dstPort":"PORT-1-1-2",
+   "crossMode":"TWO_WAY","srcDstState":"LINK_UP","dstSrcState":"LINK_UP",
+   "srcDstAbsoluteAttenDbm":6.0,"srcDstRelativeAttenDbm":6.0,
+   "dstSrcAbsoluteAttenDbm":6.0,"dstSrcRelativeAttenDbm":6.0}],"missingPaths":[]}
+浏览器 DOM 实测：
+  [data-oecm-spike="page-cross"] data-phase=links，data-count=1
+  副标题：「读数时刻 2026-10-21 18:10:17 · 1 条」
+  行：src=PORT-1-1-1，dst=PORT-1-1-2
+  cells = [PORT-1-1-1, PORT-1-1-2, TWO_WAY, LINK_UP, LINK_UP,
+           "绝对 6 dBm · 相对 6 dBm", "绝对 6 dBm · 相对 6 dBm"]
+  正文 innerText 不含 srcPort / crossMode / missingPaths / srcDstAbsoluteAttenDbm（只在折叠里）
+网络（浏览器 capture）：GET http://127.0.0.1:3099/oecm/devices/cross-links?id=1 → 200
+  响应体是宿主信封：{ok:true, upstreamStatus:200,
+    from:"http://127.0.0.1:3921/api/devices/cross-links?id=1",
+    response:{device:"1", takenAt:…, count:1, links:[…], missingPaths:[]}}
+
+② 空态（截图 cross-empty.png）
+-------------------------------
+共享后端的两台设备各只有 1 条交叉，**没有** count:0 的真设备 ⇒ 这一条是在真浏览器里
+拦截**同一个**请求、喂一份与后端同形的 `{"count":0,"links":[],"missingPaths":[]}`
+（`from` 指向上游 URL），点「重新读取」后由真实的 CrossLinksView 渲染：
+  data-phase=empty，data-count=0
+  正文：「这台设备当前没有交叉连接。」
+  无表（无 cross-table）、无错误块（无 cross-error）
+  副标题：「读数时刻 2026-10-21 18:10:30 · 0 条」
+⚠️ 这不是真设备的空数据，是空态渲染的浏览器证据；若验收要求真设备空态，需要一台
+   links=0 的 mock（mock-device 的 real-field 场景）并把它建进设备表（写共享状态，本笔没做）。
+
+③ 取不到（截图 cross-502.png）
+-------------------------------
+同法喂后端真实的 502 body（error=cross_links_unavailable / step=cross.links / reason=unavailable /
+fixHint=…）：
+  data-phase=error，cross-error[data-status]=502
+  正文 = 后端原话「本次取不到该设备的交叉数据（cross.links 子树）——⚠️ 取不到不代表没有交叉。」
+        + fixHint 里含 `<links/>`
+  **没有**「这台设备当前没有交叉连接。」这句、**没有**表（反向断言：取不到 ≠ 没有交叉）
+恢复 window.fetch 后再点「重新读取」：又回到 data-phase=links / PORT-1-1-1↔PORT-1-1-2
+（说明①的读数走的是真链路，②③只是浏览器内换响应体）。
+
+④ 控制台
+--------
+面板相关 0 个 console error。临时 DSH 实例自身有 "[connection] connection lost" 警告
+（该 home 的会话连接，与本面板无关）。
+
+⑤ 同轮的门（命令与数字）
+-------------------------
+· node scripts/bundle.mjs --check → exit 0（逐字复现 284686 字符；两侧 node --check；4253 个字面量无 `**`）
+· node --test test/*.test.mjs → 171 用例 / 171 pass / 0 fail / 0 skipped（原 153，+18）
+· bash tools/verify.sh --all → exit 0，用例 1346 / 跳过 0 / 失败 0，✓ 全绿（结果均为本次产生）；
+  用户路径 16 条：有网 15 / 缺口 1（P14 浏览器点一遍，已知缺口）
+· ./gradlew :app:test --rerun-tasks --no-build-cache → BUILD SUCCESSFUL（32 tasks 全部 executed，
+  36 个结果文件 / 283 用例 / 0 失败）—— 排除 build-cache/UP-TO-DATE 的假绿

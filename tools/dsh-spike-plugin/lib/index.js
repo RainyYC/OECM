@@ -112,6 +112,12 @@ export const ROUTES = {
    *    （一次 NETCONF 会话 + 一个 `links` RPC）⇒ 慢，且可能取不到（见 [CROSS_LINKS_TIMEOUT_MS]）。
    */
   CROSS_LINKS: "/oecm/devices/cross-links",
+  /**
+   * ★ 启动一次**哨兵检测**（`POST`；写路径，设备量级）。
+   * ⚠️ 它要**等设备跑完**（`TESTING` → 终态）才返回 ⇒ 不能用默认 5s 预算
+   *    （见 [SENTRY_START_TIMEOUT_MS]）。
+   */
+  SENTRY_START: "/oecm/devices/sentry/start",
 };
 
 /**
@@ -570,6 +576,12 @@ export const UPSTREAM = {
   PROGRESS: "/api/inspection/progress",
   /** ★ 交叉连接（`GET`，`?id=`；**现读设备**，见 [CROSS_LINKS_TIMEOUT_MS]）。 */
   DEVICE_CROSS_LINKS: "/api/devices/cross-links",
+  /**
+   * ★ 启动哨兵检测（`POST`；写路径）。
+   * ⚠️ 这条后端路由由 t8 交付，**尚未合并**（`test/panel-contract.test.mjs` 的
+   *    `PENDING_BACKEND` 里逐条登记着；后端一合并它就会红，提醒把登记删掉）。
+   */
+  DEVICE_SENTRY_START: "/api/devices/sentry/start",
 };
 
 /**
@@ -597,6 +609,17 @@ export const CREDENTIAL_TEST_TIMEOUT_MS = 20000;
  * ⚠️ 超时仍然如实报 `API_UNREACHABLE`（"没读到"），不猜设备有没有交叉。
  */
 export const CROSS_LINKS_TIMEOUT_MS = 35000;
+
+/**
+ * ★★ 「启动哨兵」这条 `POST` 的等待预算（毫秒）—— 设备量级，与 `config.timeoutMs`（默认 5000）**分开**。
+ *
+ * ⚠️ 为什么：这条路由要**等设备跑完一次检测**（`TESTING` → `NORMAL`/`FAILED`/`FAULT`/`OXC_EXIST`）
+ *    才返回，响应里还带着 `elapsedMs`。默认 5s 会把一次正常的检测掐成**代理超时**
+ *    （`API_UNREACHABLE`），用户看到"网络不通"，而真实情况可能是"检测还在跑"或已有终态。
+ * ⚠️ 契约要求 ≥20s；这里取与交叉连接同一个量级（30s）。
+ * ⚠️ 超时仍如实报 `API_UNREACHABLE`（"没等到结果"），**不猜**检测结果。
+ */
+export const SENTRY_START_TIMEOUT_MS = 30000;
 
 /**
  * 读一个 JSON 请求体（有上限；超限 / 不是 JSON ⇒ 明确拒绝，不静默当空对象）。
@@ -866,6 +889,20 @@ export function apply(ctx, config) {
       query: queryOf(req, "id"),
       timeoutMs: CROSS_LINKS_TIMEOUT_MS,
     }));
+
+  // ⑱ 启动哨兵（`POST`；设备写路径 —— 一次检测要等设备回终态，故用它自己的预算）
+  //    ⚠️ body 原样转发（`{"id","ports","dirs"}`）；**不在代理里校验/改写**：
+  //       "这次能不能启"由后端在那一刻判定（403/404/409/502 的原话照抄给面板）。
+  registerJson(ROUTES.SENTRY_START, "oecm-dsh-spike: sentry start proxy", ["POST"], async (req) => {
+    const b = await bodyOrError(req);
+    if (b.error) return b.error;
+    return callUpstream(cfg, {
+      method: "POST",
+      path: UPSTREAM.DEVICE_SENTRY_START,
+      body: b.value,
+      timeoutMs: SENTRY_START_TIMEOUT_MS,
+    });
+  });
 
   // ⑮ 批准 / 拒绝设备变更申请（只有人能；覆盖凭据还要回挑战 `confirm=<deviceId>`）
   for (const spec of [

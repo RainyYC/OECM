@@ -1,0 +1,85 @@
+OECM 面板「启动哨兵」（t9）—— 实测记录
+================================================
+
+结论先说
+--------
+· **面板侧已完成，浏览器里跑通了真链路的一半**：点「启动」→ 宿主代理 → 真后端
+  `POST http://127.0.0.1:3921/api/devices/sentry/start`；后端**还没有这条路由**（t8 未合并），
+  回答 `404 {"error":"not_found","message":"没有这条路径"}`，面板把后端原话显示出来。
+· ⇒ **`TESTING` → `NORMAL` 的端到端没有验证**（后端未合并）。本记录不拿桩数据冒充。
+· 409 黄条、`TESTING` 不着绿、终态徽标、#9 重取接线：只有单测/静态接线证据（见下）。
+
+环境
+----
+· 后端：127.0.0.1:3921（运行中的常驻实例；本笔**没有**重启后端，也没有重建后端产物）。
+· 面板：127.0.0.1:3098（DSH 0.2.1-rc.2，DSH_HOME=<repo>/.dsh-home，--profile oecm）。
+  本轮按 `ss -ltnp` 取 pid kill 后重启了两次（第一次 1234805→1348620，第二次 1348620→新 pid，
+  因为最后一版 bundle 又重建了一次）；**最终** token：
+  http://127.0.0.1:3098/?token=WyPuY4Vie57ngQA1doCW3TgJzaFDU5sNTof9Gx-TFzo
+  ⚠️ 只有重启 DSH 之后浏览器才拿到新 bundle（`lib/client.js` 在启动时被读进内存）。
+· 浏览器：agent-browser（HeadlessChrome/147），选择器只用新代码的钩子：
+  `[data-oecm-spike="sentry-start"]` / `sentry-ports` / `sentry-start-btn` / `sentry-dir-out|in` /
+  `sentry-state` / `sentry-in-use` / `sentry-error` / `sentry-tech`。
+
+浏览器里实际发生的事（真后端）
+------------------------------
+1) 面板 → 「巡检」页签 → 看到「启动哨兵」区块（human 令牌有 `device.manage`）：
+   端口输入框（placeholder：例如 PORT-1-1-2，多个用逗号分隔）、方向单选 `out`（默认选中）/ `in`、
+   「启动」按钮 **disabled**（端口为空 ⇒ 不该能点）。
+2) 输入 `PORT-1-1-2` ⇒ 按钮变为可点（DOM：`button "启动"` 无 disabled）。
+3) 点「启动」⇒ 浏览器发出
+   `POST http://127.0.0.1:3098/oecm/devices/sentry/start` → **404**
+   响应体：{"ok":false,"upstreamStatus":404,
+            "from":"http://127.0.0.1:3921/api/devices/sentry/start",
+            "response":{"error":"not_found","message":"没有这条路径"}}
+   ⇒ 证明：宿主代理存在且把请求打到了**正确的上游路径**；后端还没这条路由。
+4) 区块 `data-sentry-phase="error"`；正文显示**后端原话**「没有这条路径」（红），
+   没有空态句、没有终态徽标；「技术细节」折叠里：
+     本次请求        POST oecm/devices/sentry/start
+     请求体          {"id":"1","ports":["PORT-1-1-2"],"dirs":["out"]}
+     响应            HTTP 404    error: not_found
+     原始 JSON       {"error":"not_found","message":"没有这条路径"}
+   ⇒ 请求体形状与 t9 契约 `{id, ports, dirs}` 逐字一致（`ports`/`dirs` 都是数组）。
+5) 折叠收起时，正文 innerText = 「启动哨兵 / ? / 端口 / 方向 / out / in / 启动 / 没有这条路径 /
+   技术细节（后端原始字段）」—— **没有**路由串、`terminalState`、`seenTesting` 等内部标识符。
+6) 同屏的报告区显示「这台设备还没有巡检报告」（后端 ReportHub 是空的）⇒ #9 那一行**不在屏幕上**，
+   所以 "#9 结论随哨兵结束更新" 这件事**在浏览器里也看不到**（不只是后端没路由，报告本身也没有）。
+截图：evidence/sentry/sentry-backend-missing.png（折叠收起）、sentry-tech-fold.png（折叠展开）。
+
+没验证到什么（逐条，不粉饰）
+----------------------------
+· **`TESTING` → `NORMAL`（或 FAILED/FAULT/OXC_EXIST）端到端**：后端 `POST /api/devices/sentry/start`
+  在本轮运行时**不存在** ⇒ 未验证。要补：t8 合并后重建 backend 并重启 3921，再点一次。
+· **真机 409 `sentry_in_use`**：同上（没有路由就造不出 409；也没有用桩冒充）。
+  409 的**渲染**由单测钉住（黄条 warn、非红灯、无终态徽标、文案为契约原句）。
+· **#9 结论联动（真实）**：报告为空 ⇒ 没有 #9 可看。接线由静态断言钉住：
+  拿到终态 ⇒ `sentryShouldRefetch(outcome)` ⇒ `props.onSettled()` ⇒ 外层 `setNonce(n+1)`
+  ⇒ 报告取数 effect（依赖 `[nonce, deviceId]`）重取 —— 不另起轮询（`SentryStartBlock` 里无定时器）。
+· **能力门控（浏览器）**：面板用的是 human 令牌（有 `device.manage`），无法在真浏览器里演示
+  "没有 device.manage 就不出现"；该判据由单测（`sentryVisible`）与源码挂载断言钉住。
+· 真机（真 OXC）未验证——本轮后端连的是团队 mock-access 设备（127.10.0.11/.12）。
+
+同轮的门（命令与数字，最终一轮）
+--------------------------------
+· node scripts/bundle.mjs --check → exit 0（逐字复现 301698 字符；两侧 node --check；
+  4520 个字符串字面量无 `**`）
+· node --test test/*.test.mjs → 188 用例 / 188 pass / 0 fail / 0 skipped（基线 171，+17；
+  其中 test/sentry-start.test.mjs 17 条）
+· bash tools/verify.sh --all → **exit 0**：用例 **1383** / 跳过 0 / 失败 0，
+  打印「✓ 全绿（结果均为本次产生）」；用户路径 16 条（有网 15 / 缺口 1 = P14）
+  ⚠️ 中途有两次红（`MarkerWhitelistScanTest`：t8 未提交的新增 `**` 字面量 + 它新增函数把
+  `session/NetconfXml.kt` 的白名单行号挤后了）。那是**同工作树里另一个成员正在写的后端代码**，
+  与本笔（只改 tools/dsh-spike-plugin/**）无关；他们修好后本轮复跑转绿。
+
+【与 t8 实际实现的对接（重要）】
+读 t8 工作树里的 `SentryStartRoutes.kt`（未提交）发现：它的 200 响应把**布尔与数字也写成带引号的
+字符串**（`"seenTesting":"true"`、`"elapsedMs":"1234"`、`"timedOut"`、`"polls"`、`"commitConfirmed"`），
+比任务书里的示例多了两个字段。⇒ 面板侧已改成**容忍两种形状**（真布尔/真数字也认），
+并用 t8 的真实形状钉了单测（`terminal()` 夹具就是它的 `renderResponse` 输出）；
+多出来的字段全部落在「技术细节」折叠的原始 JSON 里（一个都没删）。
+
+【遗留（一提交就会提醒的那条）】
+`test/panel-contract.test.mjs` 里的 `PENDING_BACKEND = { DEVICE_SENTRY_START: … }`：
+上游 `/api/devices/sentry/start` 现在**还没被后端跟踪的源声明**（t8 的 `SentryStartRoutes.kt`
+是 untracked）。一旦 t8 提交（文件进 `git ls-files`），这条登记会**自己变红**——
+提醒把它删掉（删 1 行即可，之后路径层网会直接对着后端声明校验）。

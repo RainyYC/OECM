@@ -119,11 +119,41 @@ function declaredBackendPaths() {
   return out;
 }
 
+/**
+ * ⚠️ **尚未合并的后端依赖**（逐条登记；它会**自己失效**）。
+ *
+ * 面板与宿主半边的这条代理先落地，而交付它的后端任务（t8）**还没合并** ⇒ `UPSTREAM` 里这条
+ * 在 `app/src/main` 里暂时找不到声明。**不静默放过**（否则这张网就变成了摆设）：
+ *   · 条目数钉死（新增/删除都要显式改）；
+ *   · 每条要写清理由（≥20 字，能被核对）；
+ *   · 键必须真的是 `UPSTREAM` 的键；
+ *   · ★ 一旦后端**声明了**它 ⇒ **红**（提醒把这条登记删掉）。
+ * 形状与 `test/error-code-exists.test.mjs` 的 `ALLOWED_NON_CODES` 同一条纪律。
+ */
+const PENDING_BACKEND = {
+  DEVICE_SENTRY_START: "t8（POST /api/devices/sentry/start，启动哨兵）尚未合并；面板侧先落，合并后删掉本条",
+};
+
 test("★★ 路径层：面板打的每个上游路径，都必须是后端**声明过**的（后端改名 ⇒ 红）", () => {
   const declared = declaredBackendPaths();
   assert.ok(declared.size >= 8, "后端路径抽得太少，抽取规则可能坏了：" + declared.size);
-  const missing = Object.entries(UPSTREAM).filter(([, p]) => !declared.has(p)).map(([k, p]) => k + "=" + p);
+  const pending = Object.entries(PENDING_BACKEND);
+  assert.equal(pending.length, 1, "待合并清单条目数变了（新增/删除都要显式改）");
+  const missing = Object.entries(UPSTREAM)
+    .filter(([, p]) => !declared.has(p))
+    .filter(([k]) => !Object.prototype.hasOwnProperty.call(PENDING_BACKEND, k))
+    .map(([k, p]) => k + "=" + p);
   assert.deepEqual(missing, [], "面板的上游路径在后端声明里找不到（后端改名或抽取规则变了）：" + JSON.stringify(missing));
+  // ★ 待合并条目自己也要有牙：必须真的还没被后端声明、必须是 UPSTREAM 的键、理由要写清。
+  for (const [key, why] of pending) {
+    assert.ok(Object.prototype.hasOwnProperty.call(UPSTREAM, key), "待合并条目不是 UPSTREAM 的键：" + key);
+    assert.equal(
+      declared.has(UPSTREAM[key]),
+      false,
+      "后端已经声明了 " + UPSTREAM[key] + " ⇒ 请从 PENDING_BACKEND 里删掉 " + key + "（" + why + "）",
+    );
+    assert.ok(typeof why === "string" && why.length >= 20, "待合并条目要写清理由（≥20 字）：" + key);
+  }
 });
 
 test("★ 路径层：本地路由是 `oecm/` 命名空间、唯一，且**面板里不许出现 `/api/...`**（令牌只走宿主半边）", () => {
