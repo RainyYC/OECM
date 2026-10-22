@@ -245,7 +245,7 @@ sentry-state-type = { UNKNOWN(0), TESTING(1), NORMAL(2), FAILED(3), FAULT(4), OX
 | 未知 | 影响 | 建议做法 |
 |---|---|---|
 | `dir=in` 触发（真机因织构占用未测） | 我们可能只对 `out` 触发 | mock 要**两个方向都支持**，且能分别注入 |
-| **重复触发**（`TESTING` 期间再写 `START`） | 是重启计时？排队？忽略？ | 做成可注入：`restart` / `ignore` / `queue`，默认 `restart`，并在日志里写明选了哪个 |
+| **重复触发**（`TESTING` 期间再写 `START`） | 是重启计时？排队？忽略？ | **默认 `in-use` 报错（R2 实测：不排队、不重启）**；可注入 `restart`/`queue` 仅供对照。⚠️ 本表 v1 写的「默认 restart」是猜的，以 R2 为准。 |
 | **多口一次 edit**（同一 edit 里写多个口的 `START`） | 我们可能批量触发 | mock 必须支持，且各口独立计时 |
 
 ### 8.4 还有一处产品侧的未知（与 mock 有关）
@@ -387,6 +387,20 @@ urn:ietf:params:netconf:capability:rollback-on-error:1.0
 - [ ] **A23** `sentry.slowTestingMs` 模式下，`TESTING` 能持续 ≥60s（供轮询/超时测试）
 - [ ] **A24** **反向自证**：把命名空间改回 v1 那个错的（`optical-port` 用 `dc-oxc-interface`），
       客户端集成测试**必须红**——若仍绿，说明我们没在验命名空间。
+
+### 12.5b 两条读侧/计数侧的补充（mock 提问后确认）
+
+**过滤必须按 key 叶匹配，不要"返回全部组件"**
+真机 R2 §3.1③ 的实测是：filter 写 `<component><name>PORT-1-1-2</name></component>`，
+回来的就是**那一个**口（不是全部）。⇒ mock 必须按 **key 叶**（`components/component/name`、
+`sentry-config/dir`）做**值匹配**。若为了"能读到哨兵叶"而放宽成"值不参与匹配"，
+我们的单口断言会在 mock 上失真。
+
+**无 `sentry-config` 的口是 12 个，不是 6 个**
+真机：284 个 `PORT` 组件里，带 sentry 的 **272**（⇒ 无 sentry 的 **12**）；
+已知的 6 个是 `PORT-1-11-ST1..4` / `MONT` / `MONR`，**另外 6 个尚未确认**（可能是 `PORT-1-71/72-NM` 一类）。
+⇒ mock **不要硬编码成 6**：把名单做成**可配置清单**，默认填已知 6 个，
+其余按"待内网确认"处理（见 `docs/内网验证清单.md §九`）。硬编码成 6 会让"272/544"这两个数字算不平。
 
 ### 12.6 一句话给实现者
 
