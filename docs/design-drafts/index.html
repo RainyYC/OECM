@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OECM 界面改版 · 评审入口</title>
+<style>
+:root{
+  --bg:#f5f6f9; --surface:#ffffff; --surface-2:#f0f2f6; --surface-3:#e8ebf1;
+  --line:#e2e5ec; --line-2:#cfd4de;
+  --ink:#0f1319; --ink-2:#4a5261; --ink-3:#78818f;
+  --brand:#1f6feb; --brand-ink:#0b4fc4; --brand-bg:#e9f1fe;
+  --ok:#0d7a54; --ok-bg:#e4f4ec; --ok-line:#b6e0cd;
+  --warn:#96610a; --warn-bg:#fdf2dd; --warn-line:#f0d9a8;
+  --danger:#bf2b2b; --danger-bg:#fdeaea; --danger-line:#f3c4c4;
+  --info:#1f6feb; --info-bg:#e9f1fe; --info-line:#c2d8fb;
+  --neutral:#5a6371; --neutral-bg:#eef0f4; --neutral-line:#dde1e8;
+  --r-card:10px; --r-ctl:7px; --r-pill:999px;
+  --sh-1:0 1px 2px rgba(15,19,25,.05), 0 1px 3px rgba(15,19,25,.04);
+  --sh-2:0 4px 12px rgba(15,19,25,.07), 0 1px 3px rgba(15,19,25,.05);
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --host-bg:#fafafb; --host-line:#ececf0; --host-ink:#26262c; --host-ink-2:#4b4b53; --host-ink-3:#8b8b93; --host-sel:#f0f0f3;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:44px;
+}
+[data-theme="dark"]{
+  --bg:#0d1016; --surface:#141821; --surface-2:#1a1f29; --surface-3:#212734;
+  --line:#252b37; --line-2:#333b4a;
+  --ink:#eef1f6; --ink-2:#a8b1c0; --ink-3:#79828f;
+  --brand:#5b9bff; --brand-ink:#8bb6ff; --brand-bg:#16233a;
+  --ok:#4ecfa0; --ok-bg:#102c22; --ok-line:#1e5340;
+  --warn:#e3b25f; --warn-bg:#2c2312; --warn-line:#5a4520;
+  --danger:#ff7b7b; --danger-bg:#2f1618; --danger-line:#5f2a2c;
+  --info:#5b9bff; --info-bg:#16233a; --info-line:#28405f;
+  --neutral:#9aa4b2; --neutral-bg:#1e232d; --neutral-line:#2c333f;
+  --host-bg:#0a0a0c; --host-line:#1f1f24; --host-ink:#e8e8ee; --host-ink-2:#a9a9b4; --host-ink-3:#75757f; --host-sel:#1b1b21;
+  --sh-1:0 1px 2px rgba(0,0,0,.4); --sh-2:0 4px 14px rgba(0,0,0,.45);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:13px;line-height:1.55;-webkit-font-smoothing:antialiased}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:var(--s4);padding:0 var(--s6);height:56px;background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:saturate(1.4) blur(10px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;font-weight:650;letter-spacing:.02em;font-size:14px}
+.brand .dot{width:9px;height:9px;border-radius:3px;background:var(--brand);box-shadow:0 0 0 3px var(--brand-bg)}
+.crumb{color:var(--ink-3);font-size:12.5px}.crumb b{color:var(--ink-2);font-weight:550}
+.spacer{flex:1}
+.wrap{max-width:1240px;margin:0 auto;padding:var(--s6) var(--s6) var(--s7)}
+h1{font-size:23px;line-height:1.25;margin:0 0 5px;font-weight:660;letter-spacing:-.015em}
+h2{font-size:14px;font-weight:620;margin:0}
+.sub{color:var(--ink-3);font-size:12.5px;margin:0}
+.lede{margin-bottom:var(--s5)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--sh-1)}
+.card-h{display:flex;align-items:center;gap:var(--s3);padding:14px var(--s5);border-bottom:1px solid var(--line)}
+.card-h .hint{font-size:12px;color:var(--ink-3)}
+.card-b{padding:var(--s5)}
+.card-b.tight{padding:0}
+.grid{display:grid;gap:var(--s4)}
+.two{grid-template-columns:1fr 1fr}
+.pill{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 8px;border-radius:var(--r-pill);font-size:11.5px;font-weight:560;border:1px solid transparent;white-space:nowrap}
+.pill .pd{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.pill.ok{color:var(--ok);background:var(--ok-bg);border-color:var(--ok-line)}
+.pill.warn{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-line)}
+.pill.danger{color:var(--danger);background:var(--danger-bg);border-color:var(--danger-line)}
+.pill.info{color:var(--info);background:var(--info-bg);border-color:var(--info-line)}
+.pill.neutral{color:var(--neutral);background:var(--neutral-bg);border-color:var(--neutral-line)}
+ol.find{margin:0;padding-left:20px}
+ol.find li{margin-bottom:9px}
+ol.find b{font-weight:640}
+.cap{font-size:11.5px;color:var(--ink-3);margin:6px 0 0}
+.shot{display:block;width:100%;height:auto;border-radius:8px;border:1px solid var(--line);background:var(--surface-2)}
+.links{display:grid;gap:var(--s3);grid-template-columns:repeat(2,1fr)}
+a.tile{display:flex;gap:var(--s3);align-items:flex-start;padding:var(--s4);border:1px solid var(--line);border-radius:var(--r-card);background:var(--surface);box-shadow:var(--sh-1);text-decoration:none;color:inherit;transition:border-color .12s,transform .08s}
+a.tile:hover{border-color:var(--brand);transform:translateY(-1px)}
+a.tile .n{flex:none;width:34px;height:34px;border-radius:8px;background:var(--brand-bg);color:var(--brand-ink);display:flex;align-items:center;justify-content:center;font-weight:680;font-size:14px}
+a.tile .t{font-weight:620;font-size:13.5px;margin-bottom:2px}
+a.tile .d{font-size:12px;color:var(--ink-3);line-height:1.6}
+.note{margin-top:var(--s5);padding:var(--s4) var(--s5);border:1px solid var(--warn-line);background:var(--warn-bg);border-radius:var(--r-card);font-size:12.5px;color:var(--warn)}
+.tt{display:inline-flex;border:1px solid var(--line-2);border-radius:var(--r-ctl);overflow:hidden;box-shadow:var(--sh-1)}
+.tt button{height:32px;padding:0 10px;border:0;background:var(--surface);color:var(--ink-3);font:inherit;font-size:12px;cursor:pointer}
+.tt button+button{border-left:1px solid var(--line)}
+.tt button[aria-pressed="true"]{background:var(--brand-bg);color:var(--brand-ink);font-weight:600}
+@media (max-width:900px){.two,.links{grid-template-columns:1fr}}
+
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="dot"></span>OECM</div>
+  <div class="crumb">界面改版 <b>评审入口</b></div>
+  <div class="spacer"></div>
+  <div class="tt" role="group" aria-label="主题">
+    <button id="tl" aria-pressed="true" onclick="setTheme('light')">浅色</button>
+    <button id="td" aria-pressed="false" onclick="setTheme('dark')">深色</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="lede">
+    <h1>界面改版 · 四张设计草稿</h1>
+    <p class="sub">这是设计草稿，不是实现。四张稿都是自包含 HTML，双击即可打开；下面先看现状，再看稿子。</p>
+  </div>
+
+  <section class="card" style="margin-bottom:var(--s4)">
+    <div class="card-h"><h2>为什么改：现在的界面不是给运维用的</h2><span class="hint">每条都能在下面的截图里指出来</span></div>
+    <div class="card-b">
+      <ol class="find">
+        <li><b>把实现者的诊断信息放在了首屏第一位</b> —— 第一行是一整条能力字符串（<span class="mono">inspection.read · inspection.request · …</span>），紧接着 <span class="mono">后端给的计数：count=1</span>。JSON 字段名直接端给运维。</li>
+        <li><b>没有视觉系统：所有东西一样重</b> —— 标题、正文、元数据几乎同一字号同一灰度；每个区块都是同一个描边盒子配一段说明文字（设备视图有 6 个），读起来像把设计文档渲染成了网页；状态只有文字，没有颜色与形状。</li>
+        <li><b>正常状态被画成了错误</b> —— "还没跑过巡检"是全新安装的正常状态，却用红框 + <span class="mono">code = NO_REPORT</span> 呈现，还在 GUI 里教用户去敲 CLI 命令。红色被浪费掉之后，真故障就没有颜色可用了。</li>
+        <li><b>空间与信息密度两头都不对</b> —— 设备列表一行数据配 80% 空白；设备视图 4 条事实占满 1000px；而真实设备是 1284 个组件、284 个光口，照这个排法会变成一堵卡片墙。</li>
+        <li><b>中英混排与措辞</b> —— <span class="mono">凭据=PRESENT</span>、<span class="mono">trust=CONFIRMED</span>、<span class="mono">OECM 那边</span>，等号冒号混用，内部枚举值直接出现在中文句子里。</li>
+      </ol>
+      <p class="cap">一句话：要改的不是配色，是 <b>信息层级</b>。</p>
+    </div>
+  </section>
+
+  <section class="grid two" style="margin-bottom:var(--s4)">
+    <div class="card">
+      <div class="card-h"><h2>现状 · 设备列表</h2><span class="pill danger"><i class="pd"></i>before</span></div>
+      <div class="card-b"><img class="shot" src="before/01-设备列表-现状.png" alt="现状：设备列表"></div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h2>设计稿 · 设备总览</h2><span class="pill ok"><i class="pd"></i>after</span></div>
+      <div class="card-b"><img class="shot" src="01-设备总览-设计稿.png" alt="设计稿：设备总览"></div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:var(--s4)">
+    <div class="card-h"><h2>四张草稿</h2><span class="hint">点开任意一张（新标签页）</span></div>
+    <div class="card-b">
+      <div class="links">
+        <a class="tile" href="01-device-overview.html" target="_blank" rel="noopener">
+          <span class="n">01</span>
+          <span><span class="t">设备总览</span><span class="d">首屏先回答三个问题（多少台 / 有没有问题 / 什么时候看的）；内部标识符收进「技术细节」；状态改胶囊；空态是中性插画而不是红框</span></span>
+        </a>
+        <a class="tile" href="02-device-detail.html" target="_blank" rel="noopener">
+          <span class="n">02</span>
+          <span><span class="t">设备视图</span><span class="d">结论徽标 + 关键计数一屏可见；指纹等宽分段可复制；危险区独立且视觉分离；正常状态不再用红</span></span>
+        </a>
+        <a class="tile" href="03-add-device-wizard.html" target="_blank" rel="noopener">
+          <span class="n">03</span>
+          <span><span class="t">加设备向导</span><span class="d">真步骤条；第②步 trusted=false 用中性色（它不是失败）；第④步三态并列，四类失败各说各的话，测通前「完成」禁用</span></span>
+        </a>
+        <a class="tile" href="04-inspection-report.html" target="_blank" rel="noopener">
+          <span class="n">04</span>
+          <span><span class="t">巡检报告</span><span class="d">12 项分组 + 状态计数；结论（PASS/FAIL）与过程（观测/跳过/缺失）在视觉上就分开，观测与跳过不着绿</span></span>
+        </a>
+      </div>
+      <p class="cap">另有两张现状截图：<a href="before/02-设备视图-现状.png" target="_blank" rel="noopener">设备视图</a> · <a href="before/03-加设备向导-现状.png" target="_blank" rel="noopener">加设备向导</a>。文字版说明见 <span class="mono">README.md</span>。</p>
+    </div>
+  </section>
+
+  <div class="note">
+    <b>注意</b>：这四张是设计草稿，<b>没有一行接进面板</b>。设备行用的是示意数据（真实只有一台 MOCK1，一行表格没法评审密度），但字段与行为全部来自真实后端契约。风格定了之后再谈落地代价。
+  </div>
+</main>
+
+<script>
+function setTheme(t){
+  document.documentElement.dataset.theme = t;
+  document.getElementById('tl').setAttribute('aria-pressed', String(t==='light'));
+  document.getElementById('td').setAttribute('aria-pressed', String(t==='dark'));
+}
+</script>
+</body>
+</html>

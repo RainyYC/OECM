@@ -1,0 +1,1045 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OECM · 巡检报告（设计稿 04）</title>
+<style>
+/* ============================================================================
+   OECM 设计系统 — 令牌（tokens）
+   ⚠️ 这一整块 <style> 是**共享的**：其余几张设计稿逐字复制它，只追加 page-* 样式。
+      这样四张稿子才像一家人，而不是四张各自漂亮的图。
+   —— 概念：NOC 控制台（信息优先、克制、状态用颜色说话），不是营销落地页。
+   —— 默认浅色（面板活在 DSH 的浅色外壳里，深色面板会像坏掉）；深色一键可切。
+   ========================================================================== */
+:root{
+  --bg:#f5f6f9; --surface:#ffffff; --surface-2:#f0f2f6; --surface-3:#e8ebf1;
+  --line:#e2e5ec; --line-2:#cfd4de;
+  --ink:#0f1319; --ink-2:#4a5261; --ink-3:#78818f;
+  --brand:#1f6feb; --brand-ink:#0b4fc4; --brand-bg:#e9f1fe;
+  --ok:#0d7a54; --ok-bg:#e4f4ec; --ok-line:#b6e0cd;
+  --warn:#96610a; --warn-bg:#fdf2dd; --warn-line:#f0d9a8;
+  --danger:#bf2b2b; --danger-bg:#fdeaea; --danger-line:#f3c4c4;
+  --info:#1f6feb; --info-bg:#e9f1fe; --info-line:#c2d8fb;
+  --neutral:#5a6371; --neutral-bg:#eef0f4; --neutral-line:#dde1e8;
+
+  --r-card:10px; --r-ctl:7px; --r-pill:999px;
+  --sh-1:0 1px 2px rgba(15,19,25,.05), 0 1px 3px rgba(15,19,25,.04);
+  --sh-2:0 4px 12px rgba(15,19,25,.07), 0 1px 3px rgba(15,19,25,.05);
+  --sh-pop:0 12px 32px rgba(15,19,25,.14), 0 2px 8px rgba(15,19,25,.08);
+
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+
+  --host-bg:#fafafb; --host-line:#ececf0; --host-ink:#26262c; --host-ink-2:#4b4b53; --host-ink-3:#8b8b93; --host-sel:#f0f0f3;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:44px;
+}
+[data-theme="dark"]{
+  --bg:#0d1016; --surface:#141821; --surface-2:#1a1f29; --surface-3:#212734;
+  --line:#252b37; --line-2:#333b4a;
+  --ink:#eef1f6; --ink-2:#a8b1c0; --ink-3:#79828f;
+  --brand:#5b9bff; --brand-ink:#8bb6ff; --brand-bg:#16233a;
+  --ok:#4ecfa0; --ok-bg:#102c22; --ok-line:#1e5340;
+  --warn:#e3b25f; --warn-bg:#2c2312; --warn-line:#5a4520;
+  --danger:#ff7b7b; --danger-bg:#2f1618; --danger-line:#5f2a2c;
+  --info:#5b9bff; --info-bg:#16233a; --info-line:#28405f;
+  --neutral:#9aa4b2; --neutral-bg:#1e232d; --neutral-line:#2c333f;
+  --host-bg:#0a0a0c; --host-line:#1f1f24; --host-ink:#e8e8ee; --host-ink-2:#a9a9b4; --host-ink-3:#75757f; --host-sel:#1b1b21;
+  --sh-1:0 1px 2px rgba(0,0,0,.4); --sh-2:0 4px 14px rgba(0,0,0,.45);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink); font-family:var(--sans);
+  font-size:13px; line-height:1.55;
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+.mono{font-family:var(--mono); font-variant-numeric:tabular-nums; letter-spacing:-.01em}
+
+/* ── 页头 ───────────────────────────────────────────────────────────────── */
+.topbar{
+  position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:var(--s4);
+  padding:0 var(--s6); height:56px;
+  background:color-mix(in srgb,var(--surface) 88%,transparent);
+  backdrop-filter:saturate(1.4) blur(10px);
+  border-bottom:1px solid var(--line);
+}
+.brand{display:flex; align-items:center; gap:9px; font-weight:650; letter-spacing:.02em; font-size:14px}
+.brand .dot{width:9px;height:9px;border-radius:3px;background:var(--brand);box-shadow:0 0 0 3px var(--brand-bg)}
+.crumb{color:var(--ink-3); font-size:12.5px}
+.crumb b{color:var(--ink-2); font-weight:550}
+.spacer{flex:1}
+
+/* ── 布局 ──────────────────────────────────────────────────────────────── */
+.wrap{width:100%; max-width:1240px; margin:0 auto; padding:var(--s5) var(--s5) var(--s7)}
+.lede{display:flex; align-items:flex-end; justify-content:space-between; gap:var(--s5); margin-bottom:var(--s5)}
+h1{font-size:23px; line-height:1.25; margin:0 0 5px; font-weight:660; letter-spacing:-.015em}
+.sub{color:var(--ink-3); font-size:12.5px; margin:0}
+h2{font-size:14px; font-weight:620; margin:0; letter-spacing:-.005em}
+.grid{display:grid; gap:var(--s4)}
+
+/* ── 按钮 ──────────────────────────────────────────────────────────────── */
+.btn{
+  display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 12px;
+  border:1px solid var(--line-2); border-radius:var(--r-ctl); background:var(--surface);
+  color:var(--ink); font:inherit; font-size:12.5px; font-weight:520; cursor:pointer;
+  box-shadow:var(--sh-1); transition:background .12s,border-color .12s,transform .06s;
+  white-space:nowrap;
+}
+.btn:hover{background:var(--surface-2)}
+.btn:active{transform:translateY(.5px)}
+.btn.primary{background:var(--brand); border-color:var(--brand); color:#fff; box-shadow:none}
+.btn.primary:hover{background:var(--brand-ink); border-color:var(--brand-ink)}
+.btn.ghost{border-color:transparent; background:transparent; box-shadow:none; color:var(--ink-2)}
+.btn.ghost:hover{background:var(--surface-2); color:var(--ink)}
+.btn.danger{border-color:var(--danger-line); color:var(--danger); background:var(--surface)}
+.btn.danger:hover{background:var(--danger-bg)}
+.btn.sm{height:27px; padding:0 9px; font-size:12px; border-radius:6px}
+.btn:focus-visible{outline:2px solid var(--brand); outline-offset:2px}
+
+/* ── 状态胶囊 ──────────────────────────────────────────────────────────── */
+.pill{
+  display:inline-flex; align-items:center; gap:5px; height:21px; padding:0 8px;
+  border-radius:var(--r-pill); font-size:11.5px; font-weight:560; letter-spacing:.01em;
+  border:1px solid transparent; white-space:nowrap;
+}
+.pill .pd{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.pill.ok{color:var(--ok); background:var(--ok-bg); border-color:var(--ok-line)}
+.pill.warn{color:var(--warn); background:var(--warn-bg); border-color:var(--warn-line)}
+.pill.danger{color:var(--danger); background:var(--danger-bg); border-color:var(--danger-line)}
+.pill.info{color:var(--info); background:var(--info-bg); border-color:var(--info-line)}
+.pill.neutral{color:var(--neutral); background:var(--neutral-bg); border-color:var(--neutral-line)}
+
+/* ── 卡片 ──────────────────────────────────────────────────────────────── */
+.card{background:var(--surface); border:1px solid var(--line); border-radius:var(--r-card); box-shadow:var(--sh-1)}
+.card-h{display:flex; align-items:center; gap:var(--s3); padding:14px var(--s5); border-bottom:1px solid var(--line)}
+.card-h .hint{font-size:12px; color:var(--ink-3); font-weight:400}
+.card-b{padding:var(--s5)}
+.card-b.tight{padding:0}
+
+/* ── 概览数字 ──────────────────────────────────────────────────────────── */
+.stats{grid-template-columns:repeat(4,1fr)}
+.stat{padding:var(--s4) var(--s5) 15px}
+.stat .k{font-size:11.5px; color:var(--ink-3); letter-spacing:.03em; display:flex; align-items:center; gap:5px}
+.stat .v{font-size:31px; font-weight:640; letter-spacing:-.03em; line-height:1.15; margin-top:5px; font-variant-numeric:tabular-nums}
+.stat .d{font-size:11.5px; color:var(--ink-3); margin-top:2px}
+.stat.lead .v{color:var(--brand)}
+.stat .v .u{font-size:14px; font-weight:520; color:var(--ink-3); margin-left:3px; letter-spacing:0}
+
+/* ── 表格 ──────────────────────────────────────────────────────────────── */
+table{width:100%; border-collapse:separate; border-spacing:0}
+thead th{
+  position:sticky; top:56px; z-index:5;
+  background:var(--surface-2); color:var(--ink-3);
+  font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase;
+  text-align:left; padding:9px var(--s4); border-bottom:1px solid var(--line);
+  white-space:nowrap;
+}
+thead th:first-child{padding-left:var(--s5)}
+thead th:last-child{padding-right:var(--s5); text-align:right}
+tbody td{padding:11px var(--s4); border-bottom:1px solid var(--line); vertical-align:middle}
+tbody td:first-child{padding-left:var(--s5)}
+tbody td:last-child{padding-right:var(--s5); text-align:right}
+tbody tr:last-child td{border-bottom:0}
+tbody tr{transition:background .1s}
+tbody tr.clickable{cursor:pointer}
+tbody tr.clickable:hover{background:var(--surface-2)}
+tbody tr.clickable:hover .nm{color:var(--brand-ink)}
+.nm{font-weight:600; font-size:13px; letter-spacing:-.005em; transition:color .12s}
+.addr{color:var(--ink-2); font-size:12.5px}
+.muted{color:var(--ink-3)}
+.rt{display:flex; justify-content:flex-end; align-items:center; gap:var(--s2)}
+.rowact{opacity:0; transition:opacity .12s}
+tr:hover .rowact, tr:focus-within .rowact{opacity:1}
+
+/* ── 空态 ──────────────────────────────────────────────────────────────── */
+.empty{display:flex; flex-direction:column; align-items:center; text-align:center; padding:46px var(--s5) 50px; gap:var(--s3)}
+.empty svg{opacity:.9}
+.empty .t{font-size:14.5px; font-weight:600}
+.empty .p{font-size:12.5px; color:var(--ink-3); max-width:430px; line-height:1.7}
+
+/* ── 技术细节折叠（内部标识符全部收进这里）──────────────────────────────── */
+details.tech{border-top:1px solid var(--line)}
+details.tech>summary{
+  cursor:pointer; list-style:none; padding:11px var(--s5); font-size:12px; color:var(--ink-3);
+  display:flex; align-items:center; gap:7px; user-select:none;
+}
+details.tech>summary::-webkit-details-marker{display:none}
+details.tech>summary:hover{color:var(--ink-2); background:var(--surface-2)}
+details.tech>summary .chev{transition:transform .15s; font-size:10px}
+details.tech[open]>summary .chev{transform:rotate(90deg)}
+.tech-b{padding:0 var(--s5) var(--s4); display:grid; gap:7px}
+.tech-row{display:grid; grid-template-columns:150px 1fr; gap:var(--s3); font-size:12px; align-items:baseline}
+.tech-row .k{color:var(--ink-3)}
+.tech-row .v{font-family:var(--mono); color:var(--ink-2); word-break:break-all; font-size:11.5px}
+.codechip{
+  display:inline-block; padding:2px 6px; border-radius:5px; background:var(--surface-2);
+  border:1px solid var(--line); font-family:var(--mono); font-size:11.5px; color:var(--ink-2);
+}
+
+/* ── 主题切换 ──────────────────────────────────────────────────────────── */
+.tt{display:inline-flex; border:1px solid var(--line-2); border-radius:var(--r-ctl); overflow:hidden; box-shadow:var(--sh-1)}
+.tt button{height:32px; padding:0 10px; border:0; background:var(--surface); color:var(--ink-3); font:inherit; font-size:12px; cursor:pointer}
+.tt button+button{border-left:1px solid var(--line)}
+.tt button[aria-pressed="true"]{background:var(--brand-bg); color:var(--brand-ink); font-weight:600}
+@media (max-width:1360px){ .stats{grid-template-columns:repeat(2,1fr)} }
+@media (max-width:1000px){ .wrap{padding:var(--s5) var(--s4) var(--s6)} thead th{position:static} }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ── 宿主外壳（DSH）：**不是我们画的**，只为让评审看到面板真实的可用宽度 ──
+   ⚠️ 真实环境里这一栏约 280px（可折叠）。面板拿到的是**剩下的宽度**：
+      1440 的窗口 ⇒ 约 1160px；1600 ⇒ 约 1320px；折叠后才是全宽。
+      所以面板的排版必须在这三档都成立，而不能只在"整页都是我的"时好看。
+   ══════════════════════════════════════════════════════════════════════════ */
+body{display:flex; align-items:flex-start}
+.dsh{
+  flex:none; width:280px; position:sticky; top:0; height:100vh; overflow:hidden;
+  display:flex; flex-direction:column; gap:2px; padding:10px 12px 12px;
+  background:var(--host-bg); border-right:1px solid var(--host-line); color:var(--host-ink);
+  font-size:12.5px;
+}
+.dsh-top{display:flex; align-items:center; justify-content:space-between; padding:4px 6px 12px}
+.dsh-logo{display:flex; align-items:center; gap:6px; color:var(--host-ink)}
+.dsh-logo b{font-weight:700; letter-spacing:-.02em; font-size:14.5px}
+.dsh-logo i{font-style:normal; font-size:9px; font-weight:700; letter-spacing:.06em; color:var(--host-ink-3); border:1px solid var(--host-line); border-radius:4px; padding:1px 4px}
+.dsh-ic{color:var(--host-ink-3); display:flex}
+.dsh-new{
+  display:flex; align-items:center; justify-content:center; gap:6px; height:34px; margin-bottom:10px;
+  border:1px solid var(--host-line); border-radius:9px; background:var(--surface); color:var(--host-ink);
+  box-shadow:var(--sh-1); font-weight:520;
+}
+.dsh-nav,.dsh-tree,.dsh-foot{display:flex; flex-direction:column; gap:1px}
+.dsh-item{display:flex; align-items:center; gap:8px; height:30px; padding:0 8px; border-radius:7px; color:var(--host-ink-2)}
+.dsh-item.on{background:var(--host-sel); color:var(--host-ink); font-weight:560}
+.dsh-item.sub{padding-left:29px; color:var(--host-ink-3)}
+.dsh-sec{display:flex; align-items:center; justify-content:space-between; padding:14px 8px 6px; color:var(--host-ink-3); font-size:11.5px; letter-spacing:.02em}
+.dsh-ics{display:flex; gap:7px}
+.dsh-foot{margin-top:auto; padding-top:10px}
+.dsh-review{display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 4px 2px; border-top:1px solid var(--host-line); margin-top:8px; color:var(--host-ink-3); font-size:11px}
+.dsh-review .tt{transform:scale(.88); transform-origin:right center}
+.app{flex:1; min-width:0; display:flex; flex-direction:column}
+@media (max-width:720px){ .dsh{display:none} }   /* 真实的 DSH 在这个宽度才折叠侧栏 */   /* 真实 DSH 在这个宽度也会折叠 */
+/* ── page: 巡检报告 ── */
+
+/* 页头操作组 */
+.acts{display:flex; align-items:center; gap:var(--s2); flex-wrap:wrap}
+
+/* 结论条：一屏内回答「这台设备有没有问题」 */
+.vd{display:grid; gap:var(--s4); padding:var(--s5)}
+.vd-hd{display:flex; align-items:center; gap:var(--s5); flex-wrap:wrap}
+.vd-n{display:flex; align-items:baseline; gap:var(--s2); flex:none}
+.vd-n b{font-family:var(--mono); font-variant-numeric:tabular-nums; font-size:40px; line-height:1; font-weight:680; letter-spacing:-.03em; color:var(--danger)}
+.vd-n span{font-size:15px; font-weight:620; color:var(--danger)}
+.vd-say{font-size:12.5px; color:var(--ink-2); max-width:620px; margin:0}
+.vd-say b{color:var(--ink); font-weight:600}
+
+/* 计数行：结论一组 / 过程一组 —— 「分野」本身就是这块的设计 */
+.tally{display:grid; grid-template-columns:1fr 1.4fr; gap:var(--s4)}
+.tg{border:1px solid var(--line); border-radius:var(--r-ctl); background:var(--surface-2); padding:var(--s3) var(--s4) var(--s4); min-width:0}
+.tg-h{font-size:11px; letter-spacing:.04em; color:var(--ink-3); display:flex; align-items:center; gap:var(--s2); margin-bottom:var(--s2); flex-wrap:wrap}
+.tg-h .cap{color:var(--ink-2); font-weight:620; letter-spacing:0; font-size:11.5px}
+.tally .tg:first-child{border-color:var(--danger-line); background:var(--surface)}
+.tally .tg:last-child{border-style:dashed}
+.tg-b{display:flex; align-items:center; gap:var(--s2); flex-wrap:wrap}
+.tg-b .sep{color:var(--line-2); font-size:11px}
+
+/* 12 格状态带：一格一个检查项，颜色只按后端报了什么取 */
+.strip{display:flex; align-items:center; gap:var(--s4); flex-wrap:wrap}
+.sq-row{display:flex; gap:var(--s1)}
+.sq{width:19px; height:26px; border-radius:4px; border:1px solid transparent; display:block}
+.sq.ok{background:var(--ok-bg); border-color:var(--ok-line)}
+.sq.fail{background:var(--danger-bg); border-color:var(--danger-line)}
+.sq.info{background:var(--info-bg); border-color:var(--info-line)}
+.sq.none{background:transparent; border:1px dashed var(--line-2)}
+.lg{display:flex; align-items:center; gap:var(--s3); flex-wrap:wrap; font-size:11.5px; color:var(--ink-3)}
+.lg span{display:inline-flex; align-items:center; white-space:nowrap}
+.lg i{width:10px; height:14px; border-radius:3px; border:1px solid transparent; display:inline-block; margin-right:var(--s1)}
+.lg i.ok{background:var(--ok-bg); border-color:var(--ok-line)}
+.lg i.fail{background:var(--danger-bg); border-color:var(--danger-line)}
+.lg i.info{background:var(--info-bg); border-color:var(--info-line)}
+.lg i.none{background:transparent; border:1px dashed var(--line-2)}
+
+/* 筛选项 */
+.chips{display:flex; align-items:center; gap:var(--s2); flex-wrap:wrap}
+.chip{
+  height:27px; padding:0 10px; border-radius:var(--r-pill); border:1px solid var(--line-2);
+  background:var(--surface); color:var(--ink-2); font:inherit; font-size:12px; cursor:pointer;
+  display:inline-flex; align-items:center; gap:var(--s2); transition:background .12s,border-color .12s,color .12s;
+}
+.chip:hover{background:var(--surface-2); color:var(--ink)}
+.chip:focus-visible{outline:2px solid var(--brand); outline-offset:2px}
+.chip[aria-pressed="true"]{background:var(--brand-bg); border-color:var(--info-line); color:var(--brand-ink); font-weight:600}
+.chip .n{font-family:var(--mono); font-variant-numeric:tabular-nums; font-size:11.5px; opacity:.8}
+
+/* 检查项列表：一行一项，右侧是各状态的计数胶囊；6 个计数列定宽 ⇒ 数字竖着对得齐 */
+.rowgrid{
+  display:grid; gap:var(--s3); align-items:center;
+  padding-left:var(--s5); padding-right:var(--s5);
+  grid-template-columns:14px 30px minmax(0,1fr) repeat(6,60px) 18px;
+}
+.chk-pills{display:contents}
+.chk-head{height:34px; background:var(--surface-2); border-bottom:1px solid var(--line); font-size:11px; letter-spacing:.03em; color:var(--ink-3)}
+.chk-head .c{text-align:right}
+.chk-head .c.ok{color:var(--ok)}
+.chk-head .c.danger{color:var(--danger)}
+.chk-head .c.info{color:var(--info)}
+.chk-head .c.warn{color:var(--warn)}
+.chk-head .c.neutral{color:var(--neutral)}
+details.chk{border-bottom:1px solid var(--line)}
+details.chk:last-of-type{border-bottom:0}
+details.chk[hidden]{display:none}
+details.chk>summary{list-style:none; cursor:pointer; padding-top:9px; padding-bottom:9px; min-height:52px; transition:background .1s}
+details.chk>summary::-webkit-details-marker{display:none}
+details.chk>summary:hover{background:var(--surface-2)}
+details.chk>summary:focus-visible{outline:2px solid var(--brand); outline-offset:-2px}
+details.chk[open]>summary{background:var(--surface-2)}
+.dot{position:relative; width:14px; height:14px; display:block; color:var(--neutral)}
+.dot i{position:absolute; inset:22%; border-radius:50%; background:currentColor; display:block}
+.dot.ok{color:var(--ok)}
+.dot.fail{color:var(--danger)}
+.dot.info{color:var(--info)}
+.dot.none{color:var(--ink-3)}
+.dot.none i{background:transparent; border:1px dashed currentColor; border-radius:50%; inset:16%}
+.chk-no{font-family:var(--mono); font-variant-numeric:tabular-nums; font-size:12.5px; color:var(--ink-3); text-align:right}
+.chk-t{min-width:0}
+.chk-nm{font-weight:600; font-size:13.5px; letter-spacing:-.005em; display:block}
+.chk-src{font-size:11.5px; color:var(--ink-3); display:block; margin-top:var(--s1); overflow-wrap:anywhere}
+.chk-src .codechip{padding:0 var(--s1); font-size:11px}
+.cpill{width:100%; justify-content:flex-end; font-family:var(--mono); font-variant-numeric:tabular-nums; font-size:12px}
+.cpill.none{color:var(--ink-3); background:transparent; border-color:transparent}
+.chk-cv{color:var(--ink-3); display:flex; justify-content:flex-end}
+.chk-cv svg{transition:transform .15s}
+details.chk[open] .chk-cv svg{transform:rotate(90deg)}
+.pill.dash{border-style:dashed}
+.pill.soft{color:var(--ink-2); background:var(--info-bg); border-color:var(--info-line)}
+.pill.zero{color:var(--ink-3); background:var(--surface-2); border-color:var(--line)}
+
+/* 展开态：逐条 subject / 期望 / 实际 / 说明 —— 未通过、观测值、没评估长得不一样 */
+.chk-b{padding:var(--s3) var(--s5) var(--s4); background:var(--surface-2); border-top:1px solid var(--line)}
+.chk-cap{display:flex; align-items:center; gap:var(--s2); flex-wrap:wrap; font-size:12px; color:var(--ink-3); margin-bottom:var(--s2)}
+.chk-cap b{color:var(--ink-2); font-weight:600}
+.ent{
+  display:grid; grid-template-columns:124px minmax(120px,172px) minmax(0,1fr);
+  gap:var(--s1) var(--s4); align-items:start; padding:var(--s3) 0 var(--s3) var(--s3);
+  border-top:1px solid var(--line); border-left:2px solid transparent;
+}
+.ent:first-of-type{border-top:0}
+.ent[data-s="fail"]{border-left-color:var(--danger)}
+.ent[data-s="ok"]{border-left-color:var(--ok)}
+.ent[data-s="observed"]{border-left-color:var(--info)}
+.ent[data-s="skipped"]{border-left-color:var(--neutral)}
+.ent .st{display:flex; flex-direction:column; align-items:flex-start; gap:var(--s1)}
+.ent .st small{font-size:10.5px; color:var(--ink-3); line-height:1.35}
+.ent .sub{font-family:var(--mono); font-size:12.5px; color:var(--ink); overflow-wrap:anywhere}
+.ent .fx{display:flex; gap:var(--s4); flex-wrap:wrap; font-size:12.5px}
+.ent .kv b{color:var(--ink-3); font-weight:520; margin-right:var(--s1)}
+.ent .why{grid-column:2 / -1; font-size:12.5px; color:var(--ink-2); margin:0}
+.ent .why em{font-style:normal; color:var(--ink); font-weight:600}
+.more{display:flex; align-items:center; gap:var(--s2); margin-top:var(--s3); font-size:12px; color:var(--ink-3)}
+.more svg{flex:none}
+.nr{display:grid; gap:var(--s2); padding:var(--s1) 0 var(--s1) var(--s3); border-left:2px solid var(--line-2)}
+.nr-h{display:flex; align-items:center; gap:var(--s2); font-size:13px; font-weight:600; color:var(--ink-2)}
+.nr p{margin:0; font-size:12.5px; color:var(--ink-2); max-width:820px}
+.nr p b{color:var(--ink); font-weight:600}
+.ckempty{align-items:center; justify-content:center; gap:var(--s2); padding:var(--s5); font-size:12.5px; color:var(--ink-3); display:flex}
+.ckempty[hidden]{display:none}
+
+/* 口径：随报告一起给，不用翻文档 */
+.rules{display:grid; gap:var(--s3)}
+.rule{display:grid; grid-template-columns:158px minmax(0,1fr); gap:var(--s4); align-items:start}
+.rule .k{display:flex; flex-wrap:wrap; gap:var(--s1)}
+.rule p{margin:0; font-size:12.5px; color:var(--ink-2); line-height:1.7}
+.rule p b{color:var(--ink); font-weight:600}
+
+@media (max-width:1360px){
+  .tally{grid-template-columns:1fr}
+  .rowgrid{grid-template-columns:14px 30px minmax(0,1fr); row-gap:var(--s2)}
+  .chk-head{display:none}
+  .chk-pills{grid-column:3 / -1; display:flex; gap:var(--s2); flex-wrap:wrap}
+  .chk-cv{display:none}
+  .cpill{width:auto; padding:0 8px}
+  .cpill::before{content:attr(data-k); margin-right:var(--s1); font-family:var(--sans); font-size:11px; font-weight:520; color:var(--ink-3)}
+  .cpill.none{display:none}
+  .chk-t{grid-column:3 / -1}
+}
+@media (max-width:1000px){
+  .lede{align-items:flex-start; flex-direction:column; gap:var(--s3)}
+  .rowgrid{padding-left:var(--s4); padding-right:var(--s4)}
+  details.chk>summary{padding-top:var(--s3); padding-bottom:var(--s3)}
+  .ent{grid-template-columns:1fr; gap:var(--s1); padding-left:var(--s3)}
+  .ent .why{grid-column:1 / -1}
+  .rule{grid-template-columns:1fr; gap:var(--s2)}
+  .card-h{align-items:flex-start; flex-wrap:wrap}
+  .strip{gap:var(--s3)}
+}
+</style>
+</head>
+<body>
+
+<!-- ══ 宿主外壳（DSH）═══════════════════════════════════════════════════════
+     ⚠️ 这一块**不是我们画的**，也不在改动范围内。放进来只有一个目的：
+        让评审看到面板**真实的可用宽度** —— 真实的 DSH 左侧栏约 280px，
+        1440 的窗口里面板只剩约 1160px。之前那四张稿把整页当成自己的，
+        于是"宽屏下好看、真环境里挤"这类问题一个都暴露不出来。
+     ⚠️ 底部那个主题开关标了「评审用」：面板**跟随宿主主题**，自己不该有主题开关。
+     ════════════════════════════════════════════════════════════════════ -->
+<aside class="dsh" aria-hidden="true">
+  <div class="dsh-top">
+    <span class="dsh-logo">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M4 15c3.5 0 5-8 8-8s4.5 8 8 8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      <b>deepseek</b><i>HARNESS</i>
+    </span>
+    <span class="dsh-ic">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="1.6" y="2.6" width="12.8" height="10.8" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M6 2.6v10.8" stroke="currentColor" stroke-width="1.5"/></svg>
+    </span>
+  </div>
+  <div class="dsh-new">
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M8 5.6v4.8M5.6 8h4.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    新会话
+  </div>
+  <nav class="dsh-nav">
+    <span class="dsh-item on">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.4 8 8 3.2 13.6 8v5.2a1 1 0 0 1-1 1H3.4a1 1 0 0 1-1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+      OECM
+    </span>
+  </nav>
+  <div class="dsh-sec">工作区
+    <span class="dsh-ics">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.2" stroke="currentColor" stroke-width="1.5"/><path d="M10.2 10.2 13.4 13.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.6 4.6h10.8M4.4 8h7.2M6.2 11.4h3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.2 4.8a1 1 0 0 1 1-1h2.4l1.2 1.4h5.9a1 1 0 0 1 1 1v5.4a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    </span>
+  </div>
+  <div class="dsh-tree">
+    <span class="dsh-item">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.2 4.8a1 1 0 0 1 1-1h2.4l1.2 1.4h5.9a1 1 0 0 1 1 1v5.4a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+      默认工作区
+    </span>
+    <span class="dsh-item sub">新会话</span>
+  </div>
+  <div class="dsh-foot">
+    <span class="dsh-item">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      设置
+    </span>
+  </div>
+  <div class="dsh-review">宿主主题<div class="tt" role="group" aria-label="宿主主题（评审用）">
+    <button id="tl" aria-pressed="true" onclick="setTheme('light')">浅色</button>
+    <button id="td" aria-pressed="false" onclick="setTheme('dark')">深色</button>
+  </div></div>
+</aside>
+
+<div class="app">
+<header class="topbar">
+  <div class="brand"><span class="dot"></span>OECM</div>
+  <div class="crumb">设备 <b>OXC-155</b> · <b>巡检报告</b></div>
+  <div class="spacer"></div>
+</header>
+
+<main class="wrap">
+
+  <div class="lede">
+    <div>
+      <h1>OXC-155 · 巡检报告</h1>
+      <p class="sub">10.20.31.155:830 · 巡检开始于 2026-10-16 09:26:41 · 耗时 18s · 快照 1284 个组件实例 · 284 个光口 · 126 条布纤登记</p>
+    </div>
+    <div class="acts">
+      <button class="btn primary">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3.2h-3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        重新巡检
+      </button>
+      <button class="btn">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.4v6.8M5.2 6.6 8 9.4l2.8-2.8M3 13.4h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        导出（JSON）
+      </button>
+    </div>
+  </div>
+
+  <!-- 结论条：一屏内回答「这台设备有没有问题」，并且把「结论」与「过程」在视觉上分开 -->
+  <section class="card vd" aria-labelledby="vd-say">
+    <div class="vd-hd" role="group" aria-label="2 个检查项未通过 · 通过 10 · 未通过 2 · 观测 6 · 缺失 0 · 跳过 7 · 未跑 1">
+      <div class="vd-n"><b>2</b><span>个检查项未通过</span></div>
+      <p class="vd-say" id="vd-say">同一个光口的断纤同时命中两项判据 ——「3 输入光功率」与「6 端口故障灯」。<b>一处物理故障，两项未通过。</b></p>
+    </div>
+
+    <div class="tally">
+      <div class="tg">
+        <div class="tg-h"><span class="cap">结论 · 参与判定</span><span>判定与退出码只看这两个</span></div>
+        <div class="tg-b">
+          <span class="pill ok"><i class="pd"></i>通过 <span class="mono">10</span></span>
+          <span class="sep">·</span>
+          <span class="pill danger"><i class="pd"></i>未通过 <span class="mono">2</span></span>
+        </div>
+      </div>
+      <div class="tg">
+        <div class="tg-h"><span class="cap">过程 · 不参与判定</span><span>不是结论：既不算通过，也不算未通过</span></div>
+        <div class="tg-b">
+          <span class="pill info"><i class="pd"></i>观测 <span class="mono">6</span></span>
+          <span class="sep">·</span>
+          <span class="pill zero">缺失 <span class="mono">0</span></span>
+          <span class="sep">·</span>
+          <span class="pill neutral"><i class="pd"></i>跳过 <span class="mono">7</span></span>
+          <span class="sep">·</span>
+          <span class="pill neutral dash">未跑 <span class="mono">1</span></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="strip">
+      <div class="sq-row" role="img" aria-label="12 个检查项的状态分布：2 项有未通过结论、8 项有通过结论且无未通过、1 项只有观测值（没有结论）、1 项本次未跑">
+        <span class="sq ok" title="1 板卡 config 名 · 有通过结论"></span>
+        <span class="sq ok" title="2 板卡状态 · 有通过结论"></span>
+        <span class="sq fail" title="3 输入光功率 · 有未通过结论"></span>
+        <span class="sq ok" title="4 输出光功率 · 有通过结论"></span>
+        <span class="sq ok" title="5 激光器开关 · 有通过结论"></span>
+        <span class="sq fail" title="6 端口故障灯 · 有未通过结论"></span>
+        <span class="sq ok" title="7 告警 · 有通过结论"></span>
+        <span class="sq none" title="8 配置一致性 · 本次未跑（配置关闭）"></span>
+        <span class="sq ok" title="9 哨兵状态 · 有通过结论"></span>
+        <span class="sq ok" title="10 光源输出功率 · 有通过结论"></span>
+        <span class="sq info" title="11 光口使用 · 只有观测值，没有结论"></span>
+        <span class="sq ok" title="12 光路交叉 · 有通过结论"></span>
+      </div>
+      <div class="lg">
+        <span><i class="fail"></i>有未通过结论</span>
+        <span><i class="ok"></i>有通过结论（无未通过）</span>
+        <span><i class="info"></i>只有观测值 —— 没有结论，所以不是绿</span>
+        <span><i class="none"></i>本次未跑</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 12 个检查项：一行一项，右侧是各状态的计数胶囊；点一行展开逐条 -->
+  <section class="card" style="margin-top:var(--s4)">
+    <div class="card-h">
+      <h2>12 个检查项</h2>
+      <span class="hint">按编号 · 点一行展开逐条判据</span>
+      <div class="spacer"></div>
+      <div class="chips" role="group" aria-label="筛选项">
+        <button class="chip" data-filter="all" aria-pressed="true">全部 <span class="n">12</span></button>
+        <button class="chip" data-filter="fail" aria-pressed="false">仅未通过 <span class="n">2</span></button>
+        <button class="chip" data-filter="observed" aria-pressed="false">观测 <span class="n">6</span></button>
+        <button class="chip" data-filter="skipped" aria-pressed="false">跳过 <span class="n">7</span></button>
+        <button class="chip" data-filter="missing" aria-pressed="false">缺失 <span class="n">0</span></button>
+      </div>
+    </div>
+
+    <div class="card-b tight">
+      <div class="rowgrid chk-head" aria-hidden="true">
+        <span></span>
+        <span></span>
+        <span>检查项 · 数据源</span>
+        <span class="chk-pills">
+          <span class="c ok">通过</span>
+          <span class="c danger">未通过</span>
+          <span class="c info">观测</span>
+          <span class="c warn">缺失</span>
+          <span class="c neutral">跳过</span>
+          <span class="c neutral">过渡</span>
+        </span>
+        <span></span>
+      </div>
+
+      <details class="chk" data-families="pass">
+        <summary class="rowgrid">
+          <span class="dot ok" aria-hidden="true"><i></i></span>
+          <span class="chk-no">1</span>
+          <span class="chk-t">
+            <span class="chk-nm">板卡 config 名</span>
+            <span class="chk-src">数据源 <span class="codechip">components</span> · 板卡实例的配置名与期望表逐块比对</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill ok cpill" role="img" aria-label="通过 10" data-k="通过">10</span>
+            <span class="pill cpill none" role="img" aria-label="未通过 0" data-k="未通过">—</span>
+            <span class="pill cpill none" role="img" aria-label="观测 0" data-k="观测">—</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill cpill none" role="img" aria-label="跳过 0" data-k="跳过">—</span>
+            <span class="pill cpill none" role="img" aria-label="过渡态 0" data-k="过渡">—</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">本项 <b>10 条结论</b>（范围：10 个板卡组件实例）· 全部通过。每条判据的逐条明细见导出。</div>
+        </div>
+      </details>
+
+      <details class="chk" data-families="pass">
+        <summary class="rowgrid">
+          <span class="dot ok" aria-hidden="true"><i></i></span>
+          <span class="chk-no">2</span>
+          <span class="chk-t">
+            <span class="chk-nm">板卡状态</span>
+            <span class="chk-src">数据源 <span class="codechip">components</span> · 板卡的运行状态叶子</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill ok cpill" role="img" aria-label="通过 10" data-k="通过">10</span>
+            <span class="pill cpill none" role="img" aria-label="未通过 0" data-k="未通过">—</span>
+            <span class="pill cpill none" role="img" aria-label="观测 0" data-k="观测">—</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill cpill none" role="img" aria-label="跳过 0" data-k="跳过">—</span>
+            <span class="pill cpill none" role="img" aria-label="过渡态 0" data-k="过渡">—</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">本项 <b>10 条结论</b>（范围：10 个板卡组件实例）· 全部通过。</div>
+        </div>
+      </details>
+
+      <details class="chk" data-families="pass fail skipped" open>
+        <summary class="rowgrid">
+          <span class="dot fail" aria-hidden="true"><i></i></span>
+          <span class="chk-no">3</span>
+          <span class="chk-t">
+            <span class="chk-nm">输入光功率</span>
+            <span class="chk-src">数据源 <span class="codechip">components</span> · 每个光口的实测输入光功率</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill ok cpill" role="img" aria-label="通过 275" data-k="通过">275</span>
+            <span class="pill danger cpill" role="img" aria-label="未通过 1" data-k="未通过">1</span>
+            <span class="pill cpill none" role="img" aria-label="观测 0" data-k="观测">—</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill neutral cpill" role="img" aria-label="跳过 8" data-k="跳过">8</span>
+            <span class="pill cpill none" role="img" aria-label="过渡态 0" data-k="过渡">—</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">
+            本项 <b>284 条结论</b>（范围：284 个光口）——
+            <span class="pill ok">通过 275</span>
+            <span class="pill danger">未通过 1</span>
+            <span class="pill neutral">跳过 8（角色不在本项范围）</span>
+          </div>
+
+          <div class="ent" data-s="fail">
+            <span class="st">
+              <span class="pill danger">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+                未通过
+              </span>
+              <small>判据未通过</small>
+            </span>
+            <span class="sub">PORT-1-3-5</span>
+            <span class="fx">
+              <span class="kv"><b>期望</b><span class="mono">!= -60.0 dBm</span></span>
+              <span class="kv"><b>实际</b><span class="mono">-60.0 dBm</span></span>
+            </span>
+            <p class="why">布纤登记＝在登记中（126 条登记之一）。<em>已布纤却无光 ⇒ 断纤 / LOS</em>，且同一口的故障灯在「6 端口故障灯」里也亮了。</p>
+          </div>
+
+          <div class="ent" data-s="ok">
+            <span class="st">
+              <span class="pill ok">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.4 8.6l3 3 6.2-7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                通过
+              </span>
+              <small>判据通过</small>
+            </span>
+            <span class="sub">PORT-1-1-1</span>
+            <span class="fx">
+              <span class="kv"><b>期望</b><span class="mono">!= -60.0 dBm</span></span>
+              <span class="kv"><b>实际</b><span class="mono">5.4 dBm</span></span>
+            </span>
+            <p class="why">在登记中且有光 ⇒ 符合判据。</p>
+          </div>
+
+          <div class="ent" data-s="skipped">
+            <span class="st">
+              <span class="pill neutral">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M5.4 8h5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                没评估
+              </span>
+              <small>角色跳过</small>
+            </span>
+            <span class="sub">PORT-1-11-ST1</span>
+            <span class="fx">
+              <span class="kv"><b>期望</b><span class="muted">—（本项不判）</span></span>
+              <span class="kv"><b>实际</b><span class="muted">—（没有 input 叶）</span></span>
+            </span>
+            <p class="why">ST1 角色不在本项范围 ⇒ <em>没评估</em>。跳过是结论，不是通过；它照样出现在报告里，没有被丢掉。</p>
+          </div>
+
+          <p class="more">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            另有 274 条通过 · 7 条角色跳过未展开（逐条明细见导出）
+          </p>
+        </div>
+      </details>
+
+      <details class="chk" data-families="pass skipped">
+        <summary class="rowgrid">
+          <span class="dot ok" aria-hidden="true"><i></i></span>
+          <span class="chk-no">4</span>
+          <span class="chk-t">
+            <span class="chk-nm">输出光功率</span>
+            <span class="chk-src">数据源 <span class="codechip">components</span> · 每个光口的实测输出光功率</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill ok cpill" role="img" aria-label="通过 270" data-k="通过">270</span>
+            <span class="pill cpill none" role="img" aria-label="未通过 0" data-k="未通过">—</span>
+            <span class="pill cpill none" role="img" aria-label="观测 0" data-k="观测">—</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill neutral cpill" role="img" aria-label="跳过 14" data-k="跳过">14</span>
+            <span class="pill cpill none" role="img" aria-label="过渡态 0" data-k="过渡">—</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">本项 <b>284 条结论</b>（范围：284 个光口）—— 通过 270 · 跳过 14（交叉活跃 6 · 角色 8）。</div>
+          <p class="more">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            交叉活跃的口跳过的只是「空闲口应当无光」这条判据 —— 判据对它本就不成立，所以不算未通过
+          </p>
+        </div>
+      </details>
+
+      <details class="chk" data-families="pass observed skipped">
+        <summary class="rowgrid">
+          <span class="dot ok" aria-hidden="true"><i></i></span>
+          <span class="chk-no">5</span>
+          <span class="chk-t">
+            <span class="chk-nm">激光器开关</span>
+            <span class="chk-src">数据源 <span class="codechip">components</span> · transceiver 的偏置电流（只有带 transceiver 的口在范围内）</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill ok cpill" role="img" aria-label="通过 34" data-k="通过">34</span>
+            <span class="pill cpill none" role="img" aria-label="未通过 0" data-k="未通过">—</span>
+            <span class="pill info cpill" role="img" aria-label="观测 2" data-k="观测">2</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill neutral cpill" role="img" aria-label="跳过 248" data-k="跳过">248</span>
+            <span class="pill cpill none" role="img" aria-label="过渡态 0" data-k="过渡">—</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">本项 <b>284 条结论</b> —— 通过 34 · 观测 2 · 跳过 248（业务口没有 transceiver 容器 ⇒ 角色不在本项范围）。</div>
+          <p class="more">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            2 条观测值是「有实测值、但没有判据阈值」的口：如实记下电流，不据此判故障
+          </p>
+        </div>
+      </details>
+
+      <details class="chk" data-families="pass fail skipped">
+        <summary class="rowgrid">
+          <span class="dot fail" aria-hidden="true"><i></i></span>
+          <span class="chk-no">6</span>
+          <span class="chk-t">
+            <span class="chk-nm">端口故障灯</span>
+            <span class="chk-src">数据源 <span class="codechip">components</span> · 端口的故障灯属性</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill ok cpill" role="img" aria-label="通过 275" data-k="通过">275</span>
+            <span class="pill danger cpill" role="img" aria-label="未通过 1" data-k="未通过">1</span>
+            <span class="pill cpill none" role="img" aria-label="观测 0" data-k="观测">—</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill neutral cpill" role="img" aria-label="跳过 8" data-k="跳过">8</span>
+            <span class="pill cpill none" role="img" aria-label="过渡态 0" data-k="过渡">—</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">本项 <b>284 条结论</b> —— 通过 275 · 未通过 1 · 跳过 8（网管口与哨兵口不在本项范围）。</div>
+          <p class="more">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            未通过的 1 条就是 PORT-1-3-5：与「3 输入光功率」同一个口 —— 一处断纤命中两项判据
+          </p>
+        </div>
+      </details>
+
+      <details class="chk" data-families="pass observed">
+        <summary class="rowgrid">
+          <span class="dot ok" aria-hidden="true"><i></i></span>
+          <span class="chk-no">7</span>
+          <span class="chk-t">
+            <span class="chk-nm">告警</span>
+            <span class="chk-src">数据源 <span class="codechip">alarms</span> · 当前告警列表 + 历史告警记录</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill ok cpill" role="img" aria-label="通过 1" data-k="通过">1</span>
+            <span class="pill cpill none" role="img" aria-label="未通过 0" data-k="未通过">—</span>
+            <span class="pill info cpill" role="img" aria-label="观测 1" data-k="观测">1</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill cpill none" role="img" aria-label="跳过 0" data-k="跳过">—</span>
+            <span class="pill cpill none" role="img" aria-label="过渡态 0" data-k="过渡">—</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">本项 <b>2 条结论</b> —— 通过 1（当前告警为空）· 观测 1（历史告警 3 条如实记录，不据此判故障）。</div>
+          <p class="more">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            「当前告警为空」是真机形态下的事实 —— 断纤还没在设备侧产生告警
+          </p>
+        </div>
+      </details>
+
+      <details class="chk" data-families="notrun">
+        <summary class="rowgrid">
+          <span class="dot none" aria-hidden="true"><i></i></span>
+          <span class="chk-no">8</span>
+          <span class="chk-t">
+            <span class="chk-nm">配置一致性</span>
+            <span class="chk-src">写路径 · 默认关闭（本机没有开启这一项）</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill neutral dash" style="grid-column:4 / 10; justify-self:end">未跑 · 配置关闭</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="nr">
+            <div class="nr-h">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.6 2.4"/></svg>
+              未跑 · 配置关闭
+            </div>
+            <p>本项是写路径，默认不开，这次<b>没有产出任何结论</b>。要跑就改配置 —— 这是运维自己的选择。</p>
+            <p class="muted"><b>未跑不等于设备健康。</b>原因不同、处置也不同：配置关闭是自己选的；没有实现则要等补齐插件 —— 两类都会出现在这张未跑清单里，不会静默消失。</p>
+          </div>
+        </div>
+      </details>
+
+      <details class="chk" data-families="pass observed skipped">
+        <summary class="rowgrid">
+          <span class="dot ok" aria-hidden="true"><i></i></span>
+          <span class="chk-no">9</span>
+          <span class="chk-t">
+            <span class="chk-nm">哨兵状态</span>
+            <span class="chk-src">数据源 <span class="codechip">components</span> · 哨兵口的当前状态</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill ok cpill" role="img" aria-label="通过 8" data-k="通过">8</span>
+            <span class="pill cpill none" role="img" aria-label="未通过 0" data-k="未通过">—</span>
+            <span class="pill info cpill" role="img" aria-label="观测 2" data-k="观测">2</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill neutral cpill" role="img" aria-label="跳过 4" data-k="跳过">4</span>
+            <span class="pill soft cpill" role="img" aria-label="过渡态 2" data-k="过渡">2</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">本项 <b>16 条结论</b>（范围：16 个哨兵口）—— 通过 8 · 观测 2 · 跳过 4 · 过渡态 2。</div>
+          <p class="more">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            2 条过渡态是交叉作业后的收敛期 —— 后端明说非异常，所以既不算未通过，也不着红
+          </p>
+        </div>
+      </details>
+
+      <details class="chk" data-families="pass observed skipped">
+        <summary class="rowgrid">
+          <span class="dot ok" aria-hidden="true"><i></i></span>
+          <span class="chk-no">10</span>
+          <span class="chk-t">
+            <span class="chk-nm">光源输出功率</span>
+            <span class="chk-src">数据源 <span class="codechip">components</span> · 光源口的输出功率</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill ok cpill" role="img" aria-label="通过 6" data-k="通过">6</span>
+            <span class="pill cpill none" role="img" aria-label="未通过 0" data-k="未通过">—</span>
+            <span class="pill info cpill" role="img" aria-label="观测 2" data-k="观测">2</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill neutral cpill" role="img" aria-label="跳过 4" data-k="跳过">4</span>
+            <span class="pill cpill none" role="img" aria-label="过渡态 0" data-k="过渡">—</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">本项 <b>12 条结论</b>（范围：12 个光源口）—— 通过 6 · 观测 2 · 跳过 4（业务口归「4 输出光功率」，不在本项范围）。</div>
+          <p class="more">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            业务口在这一项判「有光 ＝ 正常」，同一个叶在「4 输出光功率」里判「必须是 -60.0」—— 两项方向相反，别抄反
+          </p>
+        </div>
+      </details>
+
+      <details class="chk" data-families="observed skipped" open>
+        <summary class="rowgrid">
+          <span class="dot info" aria-hidden="true"><i></i></span>
+          <span class="chk-no">11</span>
+          <span class="chk-t">
+            <span class="chk-nm">光口使用</span>
+            <span class="chk-src">数据源 <span class="codechip">topologies</span>（布纤登记）· 284 个光口里 126 个在登记中、158 个未使用</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill cpill none" role="img" aria-label="通过 0" data-k="通过">—</span>
+            <span class="pill cpill none" role="img" aria-label="未通过 0" data-k="未通过">—</span>
+            <span class="pill info cpill" role="img" aria-label="观测 126" data-k="观测">126</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill neutral cpill" role="img" aria-label="跳过 158" data-k="范围跳过">158</span>
+            <span class="pill cpill none" role="img" aria-label="过渡态 0" data-k="过渡">—</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">
+            本项 <b>284 条结论</b>，但<b>一条通过、一条未通过都没有</b> ——
+            <span class="pill info">观测值 126</span>
+            <span class="pill neutral">范围跳过 158</span>
+            本项只记录事实，不判故障。
+          </div>
+
+          <div class="ent" data-s="observed">
+            <span class="st">
+              <span class="pill info">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.3v4.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="4.9" r=".95" fill="currentColor"/></svg>
+                观测值
+              </span>
+              <small>不是结论 —— 既不是通过，也不是故障</small>
+            </span>
+            <span class="sub">PORT-1-1-1</span>
+            <span class="fx">
+              <span class="kv"><b>期望</b><span class="muted">—（本项不判通过 / 未通过）</span></span>
+              <span class="kv"><b>实际</b><span class="mono">IN_REGISTRY</span></span>
+            </span>
+            <p class="why">有布纤登记（在 <span class="codechip">topologies</span> 中）⇒ 已在用。<em>本项如实记下这个事实，但没有据此判故障</em>，所以它既不是通过（因此不着绿），也不是故障。</p>
+          </div>
+
+          <div class="ent" data-s="skipped">
+            <span class="st">
+              <span class="pill neutral">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M5.4 8h5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                没评估
+              </span>
+              <small>范围跳过</small>
+            </span>
+            <span class="sub">PORT-1-1-3</span>
+            <span class="fx">
+              <span class="kv"><b>期望</b><span class="muted">—（本项不判）</span></span>
+              <span class="kv"><b>实际</b><span class="mono">NOT_IN_REGISTRY</span></span>
+            </span>
+            <p class="why">不在布纤登记中 ⇒ 真·空口。本项的范围不覆盖它，故<em>没评估</em>；它不是「不适用」（该不该被使用是规划问题，本项判不了），也不是通过。</p>
+          </div>
+
+          <p class="more">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            另有 125 条观测值 · 157 条范围跳过未展开（284 个口：126 个在册、158 个未使用）
+          </p>
+        </div>
+      </details>
+
+      <details class="chk" data-families="pass observed">
+        <summary class="rowgrid">
+          <span class="dot ok" aria-hidden="true"><i></i></span>
+          <span class="chk-no">12</span>
+          <span class="chk-t">
+            <span class="chk-nm">光路交叉</span>
+            <span class="chk-src">数据源 <span class="codechip">links</span> · 交叉表（本机 0 条交叉）</span>
+          </span>
+          <span class="chk-pills">
+            <span class="pill ok cpill" role="img" aria-label="通过 1" data-k="通过">1</span>
+            <span class="pill cpill none" role="img" aria-label="未通过 0" data-k="未通过">—</span>
+            <span class="pill info cpill" role="img" aria-label="观测 1" data-k="观测">1</span>
+            <span class="pill cpill none" role="img" aria-label="缺失 0" data-k="缺失">—</span>
+            <span class="pill cpill none" role="img" aria-label="跳过 0" data-k="跳过">—</span>
+            <span class="pill cpill none" role="img" aria-label="过渡态 0" data-k="过渡">—</span>
+          </span>
+          <span class="chk-cv" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        </summary>
+        <div class="chk-b">
+          <div class="chk-cap">本项 <b>2 条结论</b> —— 通过 1（交叉清单可解析）· 观测 1（本机 0 条交叉，如实记录，不判故障）。</div>
+          <p class="more">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            交叉取不到时不得降级成「没有交叉」—— 那会让所有交叉口按空闲口判
+          </p>
+        </div>
+      </details>
+
+      <div class="ckempty" id="chk-empty" hidden>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M5.4 8h5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        本次没有这一类的检查项 —— 空不等于异常，它只说明这一类这次没出现。
+      </div>
+    </div>
+
+    <!-- 内部标识符全部收进这里：正文里不出现原始状态名、字段名与能力串 -->
+    <details class="tech">
+      <summary><span class="chev">▶</span>技术细节（后端原始字段）</summary>
+      <div class="tech-b">
+        <div class="tech-row"><span class="k">报告标识</span><span class="v">device=OXC-155 · startedAt=2026-10-16T09:26:41+08:00 · durationMs=18042</span></div>
+        <div class="tech-row"><span class="k">计数（原始）</span><span class="v">checksWithResults=11 results=1472 fail=2 notRun=1</span></div>
+        <div class="tech-row"><span class="k">族计数（本页口径）</span><span class="v">通过 10 · 未通过 2 · 观测 6 · 缺失 0 · 跳过 7 · 未跑 1</span></div>
+        <div class="tech-row"><span class="k">原始状态名</span><span class="v">PASS=通过 · FAIL=未通过 · OBSERVED=观测值 · SKIPPED_ROLE=跳过(角色) · SKIPPED_IDLE_CROSS=跳过(交叉) · SKIPPED_UNUSED=跳过(范围) · DATA_MISSING=缺失 · PENDING_CONVERGENCE=过渡态 · DISABLED=配置关闭</span></div>
+        <div class="tech-row"><span class="k">checkId</span><span class="v">1..12（逐项一行；8 本次未跑）</span></div>
+        <div class="tech-row"><span class="k">missingPaths</span><span class="v">0 条（本次没有读不到的叶，故 DATA_MISSING 为 0）</span></div>
+        <div class="tech-row"><span class="k">notRun</span><span class="v">[8] DISABLED_BY_CONFIG —— 写路径默认关闭；要跑就改配置。没有实现的项也会落在这里（NO_IMPLEMENTATION），与「配置关闭」是两回事</span></div>
+        <div class="tech-row"><span class="k">数据源与叶</span><span class="v">components/optical-port/state/input-power · components/optical-port/state/output-power · components/transceiver · components 故障灯 property · alarms · topologies · links</span></div>
+        <div class="tech-row"><span class="k">快照</span><span class="v">4 次取数 RPC（components / links / topologies / alarms）· 单会话复用 · 不逐口 RPC</span></div>
+        <div class="tech-row"><span class="k">本页所需能力</span><span class="v">inspection.read（读报告 · 导出 JSON）· inspection.trigger（重新巡检）</span></div>
+      </div>
+    </details>
+  </section>
+
+  <!-- 口径：随报告一起给，运维不用翻文档 -->
+  <section class="card" style="margin-top:var(--s4)">
+    <div class="card-h"><h2>口径</h2><span class="hint">读这份报告前先看这七条 · 不用翻文档</span></div>
+    <div class="card-b">
+      <div class="rules">
+        <div class="rule">
+          <div class="k"><span class="pill ok"><i class="pd"></i>通过</span><span class="pill danger"><i class="pd"></i>未通过</span></div>
+          <p><b>只有这两个是结论。</b>判据怎么判、报告怎么下结论、退出码怎么给，都只看它们。</p>
+        </div>
+        <div class="rule">
+          <div class="k"><span class="pill info"><i class="pd"></i>观测值</span></div>
+          <p><b>观测值不是结论。</b>本项做了观测并如实记下，但没有据此判故障 —— 不得读成通过（所以<b>不着绿</b>），不得读成故障，也不得读成跳过。它出现在<b>已跑</b>的项里。</p>
+        </div>
+        <div class="rule">
+          <div class="k"><span class="pill neutral"><i class="pd"></i>跳过（没评估）</span></div>
+          <p><b>跳过是「没评估」，与「通过」是不同结论。</b>三种原因：角色不在本项范围 · 交叉活跃时跳过无光判据 · 范围口径不覆盖（真·空口）。跳过<b>逐条仍会出现在报告里</b>，不会被静默丢掉，也不着色成绿。</p>
+        </div>
+        <div class="rule">
+          <div class="k"><span class="pill warn">缺失</span></div>
+          <p><b>该读到的字段没读到。</b>不算通过，也不算未通过 —— 本次 0 条（真出现时这一格是橙色，并逐条列出缺的是哪个叶）。</p>
+        </div>
+        <div class="rule">
+          <div class="k"><span class="pill soft">过渡态</span></div>
+          <p><b>交叉作业后的短时收敛期，后端明说非异常</b>（本次 2 条）。它不是未通过，所以不着红；也不是通过，所以不着绿。</p>
+        </div>
+        <div class="rule">
+          <div class="k"><span class="pill neutral dash">未跑</span></div>
+          <p><b>这一项本次没有产出任何结论</b>（配置关闭，或本版没有实现）。<b>未跑不等于设备健康</b>；两类原因处置不同，都会出现在未跑清单里。</p>
+        </div>
+        <div class="rule">
+          <div class="k"><span class="pill neutral">计数</span></div>
+          <p><b>上面的数字是「有多少个检查项出现过这类条目」。</b>同一个检查项可以同时出现在多个族里（例如「3 输入光功率」既有通过，也有未通过与跳过），所以这些数字<b>相加没有意义</b>；某一项有几条，看它那一行右侧的胶囊。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+</div><!-- /.app -->
+
+<script>
+function setTheme(t){
+  document.documentElement.dataset.theme = t;
+  document.getElementById('tl').setAttribute('aria-pressed', String(t==='light'));
+  document.getElementById('td').setAttribute('aria-pressed', String(t==='dark'));
+}
+</script>
+<script>
+/* 筛选项只决定「哪些行显示」：不动任何计数、不动任何状态（关掉 JS 时默认全部显示） */
+(function(){
+  var chips = Array.prototype.slice.call(document.querySelectorAll('.chip[data-filter]'));
+  var rows = Array.prototype.slice.call(document.querySelectorAll('details.chk'));
+  var empty = document.getElementById('chk-empty');
+  function apply(f){
+    var shown = 0;
+    rows.forEach(function(r){
+      var fams = (r.getAttribute('data-families') || '').split(/\s+/);
+      var hit = (f === 'all') || fams.indexOf(f) >= 0;
+      r.hidden = !hit;
+      if (hit) { shown++; }
+    });
+    chips.forEach(function(c){
+      c.setAttribute('aria-pressed', String(c.getAttribute('data-filter') === f));
+    });
+    if (empty) { empty.hidden = shown > 0; }
+  }
+  chips.forEach(function(c){
+    c.addEventListener('click', function(){ apply(c.getAttribute('data-filter')); });
+  });
+})();
+</script>
+</body>
+</html>

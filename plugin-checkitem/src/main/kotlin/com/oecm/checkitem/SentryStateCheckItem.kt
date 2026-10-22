@@ -191,7 +191,7 @@ object SentryStateReader {
                     "§2-9 的判据是「全部 == ${SentryStateKeys.EXPECTED.name}」；" +
                     "要容忍过渡态（如 §4.7 的 ${SentryState.OXC_EXIST.name}）请用 " +
                     "${SentryStateKeys.TOLERATE} —— 它表达的是「此刻不结论」，" +
-                    "而不是「换一个期望值」。把期望值改成别的取值会得到一份**全反**的报告。",
+                    "而不是「换一个期望值」。把期望值改成别的取值会得到一份「全反」的报告。",
             )
         }
 
@@ -238,7 +238,7 @@ object SentryStateReader {
             val state = SentryState.fromYang(raw) ?: throw CheckConfigException(
                 "${SentryStateKeys.TOLERATE}[$i]=$raw 不是模型 SentryState 收录的取值 " +
                     "${SentryState.entries.map { it.name }}（§13.2）。" +
-                    "⚠️ 拼错会让容忍**静默失效**：交叉作业后该口全是 ${SentryState.OXC_EXIST.name}，" +
+                    "⚠️ 拼错会让容忍「静默失效」：交叉作业后该口全是 ${SentryState.OXC_EXIST.name}，" +
                     "本项会逐条报 FAIL，而配置里看起来「写了容忍」。",
             )
             if (state == SentryState.UNKNOWN) {
