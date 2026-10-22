@@ -193,3 +193,103 @@ sentry-state-type = { UNKNOWN(0), TESTING(1), NORMAL(2), FAILED(3), FAULT(4), OX
 - 账号/口令/主机指纹：按 mock 现有设备模型下发；指纹必须**稳定**（我们有序言：信任锚已确认后指纹变了要停手）。
 - 我们要跑通的端到端：**加设备 → 启动哨兵（若启用）→ 轮询到 `NORMAL` → 报告里 #9 判 PASS**。
 - ⚠️ 我们**生产禁止**直写 running；mock 保留该能力只为做对照，请勿把它当推荐路径。
+
+---
+
+## 8. ⚠️ 本文**不能**让它 100% 复现的地方（先读这节）
+
+诚实地说：下面三处是**未知或自相矛盾**的，实现者必须把它们当"待联调确认"，**不要自行编造**。
+
+### 8.1 ★ 触发报文的 XML 形状是**推断**的
+真机回报只写了"同会话 `edit-config candidate` 写 `out=START`"，**没有贴原始报文**。
+所以 §2.1 那段 XML 是按 §3 的 augment 路径推出来的。
+⇒ mock 侧要求：
+- 对命名空间前缀位置**宽容**（`<sentry-config>` 可能在 `config` 下的任意层）；
+- **把收到的 `edit-config` 原样打到日志**（含完整 XML），我们第一次联调就是靠对这份日志定形状；
+- **不要**为了"让我们过"而放宽到接受任意结构 —— 若我们的形状错了，要能看出来。
+
+### 8.2 ★ 「多久出结果」两份依据冲突
+- 规格 §2 的 TODO：「触发后**约 6min** 巡检完成，结果用 #9 读」。
+- 内网 2026-10-22 实测：「commit 后 ~0.4s/0.8s `TESTING`，**~1.2s 回 `NORMAL`**」。
+
+两者可能说的是**不同的事**（6min 指整轮巡检周期；<1s 指哨兵检测本身）。
+⇒ mock 必须把**检测时长做成参数**（`sentry.testingMs`），并**同时支持两种配置**；
+别把 6 分钟写死，也别假设一定 <1s。
+
+### 8.3 三个从未被观测的行为
+| 未知 | 影响 | 建议做法 |
+|---|---|---|
+| `dir=in` 触发（真机因织构占用未测） | 我们可能只对 `out` 触发 | mock 要**两个方向都支持**，且能分别注入 |
+| **重复触发**（`TESTING` 期间再写 `START`） | 是重启计时？排队？忽略？ | 做成可注入：`restart` / `ignore` / `queue`，默认 `restart`，并在日志里写明选了哪个 |
+| **多口一次 edit**（同一 edit 里写多个口的 `START`） | 我们可能批量触发 | mock 必须支持，且各口独立计时 |
+
+### 8.4 还有一处产品侧的未知（与 mock 有关）
+我们的「pending confirmed 之后**用空 `<commit/>` 确认**」这条路径，规格里标着 `[待验]`：
+设备是否接受空 `<commit/>` 作为确认、以及 `cancel-commit` 是否可用。
+⇒ mock 请**两种都实现**，并在能力里如实广告/不广告，让我们能测出"依赖了不存在的能力"。
+
+---
+
+## 9. 能力通告（hello capabilities）——我们依赖这些
+
+mock 的 `<hello>` 必须至少广告下列能力（真机 61 项，这里只列**我们代码会检查或依赖**的）：
+
+```
+urn:ietf:params:netconf:base:1.0
+urn:ietf:params:netconf:base:1.1                     （分块 framing）
+urn:ietf:params:netconf:capability:candidate:1.0     ★ 写路径前置
+urn:ietf:params:netconf:capability:confirmed-commit:1.0   ★ 哨兵/交叉写前置
+urn:ietf:params:netconf:capability:writable-running:1.0    （仅对照用）
+urn:ietf:params:netconf:capability:validate:1.0
+urn:ietf:params:netconf:capability:rollback-on-error:1.0
+```
+
+⚠️ 如果 mock **不广告** `candidate` / `confirmed-commit`，我们应当**拒绝写**（fail-closed），
+而不是降级成直写 running。请让 mock 能一键关掉这两项，用来验证我们的 fail-closed 真的生效。
+
+---
+
+## 10. 完整 `components` 回复样本（读取端要对齐的形状）
+
+我们跑 #9 时读的是**全量 components**，其中每个业务口应长这样（节选，只保留与本项相关的叶）：
+
+```xml
+<components xmlns="http://openconfig.net/yang/platform">
+  <component>
+    <name>PORT-1-1-2</name>
+    <state>
+      <name>PORT-1-1-2</name>
+      <type xmlns:oc-platform-types="http://openconfig.net/yang/platform-types">oc-platform-types:PORT</type>
+      <oper-status>UP</oper-status>
+    </state>
+    <optical-port xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
+      <config>
+        <sentry-config><dir>in</dir><sentry-state>NORMAL</sentry-state></sentry-config>
+        <sentry-config><dir>out</dir><sentry-state>TESTING</sentry-state></sentry-config>
+      </config>
+      <state>
+        <input-power><instant>-60.0</instant></input-power>
+        <output-power><instant>-60.0</instant></output-power>
+        <link-state>LINK_DOWN</link-state>
+      </state>
+    </optical-port>
+  </component>
+  <!-- 其余业务口同构；ST1..4 / MONT / MONR 不出现 sentry-config -->
+</components>
+```
+
+关键点（与 §5-B6 呼应）：
+- **`sentry-config` 在 `config` 下，不在 `state` 下**；`sentry-state` 与 key 叶 `dir` 同级。
+- **每个业务口恒有 in/out 两条**；`ST1..4 / MONT / MONR` **没有**（mock 不要"补"给它们）。
+- 触发后读这个口，`out` 会短暂是 `TESTING`，随后 `NORMAL`。
+
+---
+
+## 11. 验收清单补充（与 §5 合并使用）
+
+- [ ] A10 `<hello>` 广告 `candidate` + `confirmed-commit`（且能一键关掉）
+- [ ] A11 `sentry.testingMs` 分别设 600ms 与 6min 都能跑（对应 §8.2 的冲突）
+- [ ] A12 重复触发按注入策略工作，且日志写明用了哪种
+- [ ] A13 一个 edit 里同时触发 3 个口，各自独立计时
+- [ ] A14 `dir=in` 与 `dir=out` 分别可触发、可注入失败
+- [ ] A15 记录并打印收到的 `edit-config` 原文（供我们对形状）
