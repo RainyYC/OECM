@@ -81,6 +81,14 @@ internal object InspectionRunner {
          *    不是第二条建连路径：闸口、校验、会话都还是那一条。
          */
         onStep: ((SnapshotStep, StepPhase) -> Unit)? = null,
+        /**
+         * **HTTP 调用方**（null = 运维本地命令行）。
+         *
+         * ⚠️ 只用于一件事：巡检前置的哨兵是**写操作**，必须看调用方有没有 `device.manage`
+         *    （见 [InspectionSentry] 的权限那节）。null 表示"操作者本人"——
+         *    那一侧本来就能改设备表与凭据库，不存在令牌能力这层。
+         */
+        caller: com.oecm.host.web.AuthenticatedCaller? = null,
     ): InspectionOutcome {
         // ---- ① 档案（★ 与第 ② 步**同一个来源**）----
         //
@@ -217,13 +225,32 @@ internal object InspectionRunner {
             )
         }
 
-        // ---- ⑦ 取快照 + 跑检查项 ----
+        // ---- ⑦ 巡检前置：先触发哨兵光（产品决定；见 [InspectionSentry]）----
+        //
+        // ⚠️ 顺序是**功能本身**：先让设备把哨兵跑完，再取快照，#9 读到的才是**刚检测完的终态**。
+        // ⚠️ 它失败**不得**中断巡检（see InspectionSentry 的文件头）：这里不 catch 是不可能的——
+        //    哨兵那侧已经把一切异常翻成结局了，返回值只用于输出与审计。
+        InspectionSentry.run(
+            config = config,
+            runtime = runtime,
+            deviceId = allowed.profile.id,
+            caller = caller,
+            allowed = allowed,
+            clock = clock,
+            transportFactory = transportFactory,
+            onLine = out,
+        )
+
+        // ---- ⑧ 取快照 + 跑检查项 ----
         val deviceRef = DeviceRef(allowed.profile.id)
         val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
             .let { raw -> if (onStep == null) raw else ProgressReportingTransport(raw, onStep) }
         try {
+            val loader = NetconfSnapshotLoader(transportFor = { transport }, clock = clock)
+            // ★ 取到的快照留一份在内存：**下一轮**巡检的前置哨兵要靠它知道"哪些口能收哨兵写"
+            //   （见 SnapshotCache 的文件头：口名单只有设备自己说过的那份才算数）。
             val engine: CheckEngine = CheckEngineImpl(
-                NetconfSnapshotLoader(transportFor = { transport }, clock = clock),
+                { dev -> loader.load(dev).also { runtime.snapshotCache.put(it) } },
                 clock,
             )
             val report = try {

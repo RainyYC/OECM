@@ -311,7 +311,7 @@ class InspectionTriggerTest {
             env = emptyMap(),
             minIntervalOverride = 0,
             clock = Clock.systemUTC(),
-        ) { _, _, _ ->
+        ) { _, _, _, _ ->
             started.countDown()
             gate.await(30, TimeUnit.SECONDS) // 第一次**故意卡住**（确定性构造"在跑"）
             InspectionOutcome.Unavailable(5)
@@ -344,8 +344,10 @@ class InspectionTriggerTest {
         val runtime = assemble(dir)
         try {
             val human = AuthenticatedCaller("alice", CallerSource.HUMAN)
-            val fastOk: (String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome =
-                { _, _, _ -> InspectionOutcome.Unavailable(5) }
+            // ⚠️ 签名里的第一个参数是**调用方**（前置哨兵要按它判 device.manage）：
+            //    这个替身不关心它，故用 `_`；断言仍在"限流/单飞"那几条上。
+            val fastOk: (AuthenticatedCaller, String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome =
+                { _, _, _, _ -> InspectionOutcome.Unavailable(5) }
 
             val gated = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 5000, Clock.systemUTC(), pipelineOverride = fastOk)
             assertTrue(gated.trigger("managed", human) is TriggerResult.Accepted)
@@ -372,7 +374,7 @@ class InspectionTriggerTest {
             val human = AuthenticatedCaller("alice", CallerSource.HUMAN)
 
             // ① 失败也要留痕（执行异常）
-            val boom = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 0, Clock.systemUTC()) { _, _, _ ->
+            val boom = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 0, Clock.systemUTC()) { _, _, _, _ ->
                 throw IllegalStateException("设备连不上")
             }
             boom.trigger("managed", human, reasonLength = 11)
@@ -385,7 +387,7 @@ class InspectionTriggerTest {
             assertTrue(failed.detail.values.none { it.contains("刚换了板卡") }, "审计不得出现 reason 原文")
 
             // ② 成功（产出了报告）也要留痕 —— 终态是**异步**的，故必须有界地等
-            val ok = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 0, Clock.systemUTC()) { _, out, _ ->
+            val ok = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 0, Clock.systemUTC()) { _, _, out, _ ->
                 out("done")
                 InspectionOutcome.Reported(
                     report = com.oecm.engine.InspectionReport(
@@ -485,6 +487,12 @@ class InspectionTriggerTest {
                 "交叉连接只读路由：建传输前先过 InspectionPreflight.check（档案→信任锚→凭据，" +
                     "即 DeviceRegistry.decide），工厂入参只来自 PreflightResult.Ok 带出的 ConnectDecision.Allowed；" +
                     "生产装配不传 transportFactory（默认走 CheckRunCommand.buildTransport），注入点仅测试用",
+            ("app/src/main/kotlin/com/oecm/app/SentryStart.kt") to
+                "哨兵启动的核心流程（被 §2-8 按钮路由与巡检前置共用，抽出来就是为了不分叉）。"
+                + "⚠️ 它自己不做准入：准入门在调用方——SentryStartRoutes 在建链前调 "
+                + "InspectionPreflight.check，巡检前置则由上层装配 + 操作者身份保证。"
+                + "transportFactory 是生产注入的真实工厂，不是测试替身。"
+                + "⇒ 后续项：把 preflight 收进 SentryStart 内部更保险",
             ("app/src/main/kotlin/com/oecm/app/SentryStartRoutes.kt") to
                 "哨兵启动（§2-8）：建传输前必过 InspectionPreflight.check（与巡检同一条准入闸），"
                 + "被拒时在到达工厂前就 return；序列内**只允许一条会话**（有 check 断言，"
@@ -541,7 +549,7 @@ class InspectionTriggerTest {
         val reported = java.util.concurrent.atomic.AtomicReference<InspectionOutcome?>()
         val errText = java.util.concurrent.atomic.AtomicReference("")
         val done = CountDownLatch(1)
-        val trigger = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 0, Clock.systemUTC()) { id, out, err ->
+        val trigger = InspectionTrigger(runtime.config, { runtime }, emptyMap(), 0, Clock.systemUTC()) { caller, id, out, err ->
             val outcome = InspectionRunner.inspect(
                 config = runtime.config,
                 runtime = runtime,
@@ -551,6 +559,7 @@ class InspectionTriggerTest {
                 out = out,
                 err = { line -> errText.set(errText.get() + line + "\n") },
                 clock = Clock.systemUTC(),
+                caller = caller,
                 transportFactory = { profile, credential, policy ->
                     CountingTransport(
                         CheckRunCommand.buildTransport(profile, credential, policy),

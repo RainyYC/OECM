@@ -110,6 +110,13 @@ class AppRuntime internal constructor(
     /** 最近一次巡检报告的存放点（只读 HTTP 面的数据来源；见 [ReportHub]）。 */
     val reportHub: ReportHub,
     /**
+     * **每设备最近一份快照**（巡检前置的哨兵从这里取"哪些口能收哨兵写"，见 [SnapshotCache]）。
+     *
+     * ⚠️ 内存态：重启即清 —— 快照是"设备当前状态"的事实，落盘会被当成"现在还是这样"。
+     *    故进程起来后的**第一轮**巡检一定是 `sentry_skipped: no_snapshot`（如实行为，不是缺陷）。
+     */
+    val snapshotCache: SnapshotCache,
+    /**
      * 只读 HTTP 面（`oecm.web.enabled=false` 时为 null）。
      *
      * ⚠️ 默认**关闭**：默认打开会让每次装配（含全部测试）都去占一个端口，
@@ -289,6 +296,7 @@ class AppRuntime internal constructor(
             // ⚠️ 放在 app.start 审计**之前**：端口实际是多少要能进那条审计（§9.1），
             //    否则"HTTP 面到底起在哪个端口"只能靠 stdout 猜。
             val reportHub = ReportHub(clock)
+            val snapshotCache = SnapshotCache()
             val webApi: com.oecm.host.web.WebServer? = try {
                 // ★ 设备表/凭据库/信任流**各一个实例**：目录与路由必须共用同一份，
                 //   否则会出现「加了设备但目录看不见」（本笔的信任流用例正是这么撞上的）。
@@ -354,6 +362,7 @@ class AppRuntime internal constructor(
                 loader = loader,
                 watcher = watcher,
                 reportHub = reportHub,
+                snapshotCache = snapshotCache,
                 webApi = webApi,
                 scope = scope,
                 clock = clock,

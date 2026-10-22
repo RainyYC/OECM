@@ -95,45 +95,17 @@ object SentryStartRoutes {
     const val MAX_BODY_BYTES: Int = 16 * 1024
 
     /** 一次触发的口数上限（= 真机 PORT 组件总数 284；超过它一定是报文写错了）。 */
-    const val MAX_PORTS: Int = 284
-
-    /** 轮询预算：设备实测 ~1.2s 落定；给 10s 是给"慢一点的设备/慢速测试模式"留的余量。 */
-    const val DEFAULT_POLL_TIMEOUT_MS: Long = 10_000
-
-    /** 轮询间隔：真机 TESTING 窗口 ~0.4~1.2s，300ms 足够看到它，又不会把设备打满。 */
-    const val DEFAULT_POLL_INTERVAL_MS: Long = 300
-
-    /** confirmed-commit 的 confirm-timeout（必须短：pending 期间设备拒绝同一设备的 delete）。 */
-    val DEFAULT_CONFIRM_TIMEOUT: Duration = Duration.ofSeconds(60)
-
-    /**
-     * 本路由单条 RPC 的超时上限。
-     *
-     * ⚠️ 会话配置的缺省 `requestTimeout` 是 **30s**（那是给巡检的大报文留的）。
-     *    本路由是**交互式**的：一次请求最多 4 步（edit → confirmed-commit → 轮询 → 空 commit），
-     *    单条等 30s 的话，一个卡住的设备会把面板的请求挂住两分钟，
-     *    而期间设备上还挂着一个 pending confirmed（更别提运维已经等到超时了）。
-     *    10s 与整条轮询预算同量级：比它更久的单条等待，还不如早点把"结果未知"告诉调用方。
-     */
-    val MAX_RPC_TIMEOUT: Duration = Duration.ofSeconds(10)
-
-    // ---- 报文里的命名空间（逐层如此；R2 实测，写错就是 unknown-element，见 mock 需求 A16）----
-
-    /** `components`（openconfig platform）。 */
-    const val NS_OC_PLATFORM: String = "http://openconfig.net/yang/platform"
-
-    /** `optical-port` / `config`（openconfig transport-line-common）。 */
-    const val NS_OC_TRANSPORT_LINE: String = "http://openconfig.net/yang/transport-line-common"
-
-    /** `sentry-config`（huawei 私有）。 */
-    const val NS_HW_DC_OXC_INTERFACE: String = "urn:huawei:params:xml:ns:yang:dc-oxc-interface"
+    const val MAX_PORTS: Int = SentryStart.MAX_PORTS
 
     /** 端口名的允许字符集（也是**防 XML 注入**的唯一一道：端口名会原样进报文）。 */
     private val PORT_NAME = Regex("""^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$""")
 
-    private val log: Log = Logs.logger("app.sentry-start")
+    /** 轮询预算/间隔/确认超时（协议参数在 [SentryStart]，这里只为注入测试值）。 */
+    val DEFAULT_POLL_TIMEOUT_MS: Long = SentryStart.DEFAULT_POLL_TIMEOUT_MS
+    val DEFAULT_POLL_INTERVAL_MS: Long = SentryStart.DEFAULT_POLL_INTERVAL_MS
+    val DEFAULT_CONFIRM_TIMEOUT: Duration = SentryStart.DEFAULT_CONFIRM_TIMEOUT
 
-    private val parser = NetconfXmlParserImpl()
+    private val log: Log = Logs.logger("app.sentry-start")
 
     internal fun register(
         server: WebServer,
@@ -169,7 +141,6 @@ object SentryStartRoutes {
     // ========================================================================
     // handler
     // ========================================================================
-
     internal fun handle(
         request: WebRequest,
         config: AppConfig,
@@ -240,352 +211,165 @@ object SentryStartRoutes {
             }
         }
 
-        // ---- ④ 一次带确认的写：edit(candidate) + confirmed-commit → 轮询 → 显式 commit ----
+        // ---- ④ 一次带确认的写：交给 [SentryStart]（HTTP 与巡检前置共用同一份流程）----
+        //
+        // ⚠️ 这里只做**映射**（结局 → 状态码/JSON/审计），流程本体在 `SentryStart`：
+        //    同一个动作有两个调用方（人点的按钮 / 巡检前置），若各写一份，
+        //    分叉的症状是"按钮能用、巡检前置不能用"。
         val deviceRef = DeviceRef(allowed.profile.id)
         val dir = directionOf(parsed.dirs)
-        val startedNanos = System.nanoTime()
-        val sessionConfig = config.sessionConfig().let { base ->
-            if (base.requestTimeout > MAX_RPC_TIMEOUT) base.copy(requestTimeout = MAX_RPC_TIMEOUT) else base
-        }
-        val arbiter = SessionArbiter(
-            factory = SingleSessionFactory(allowed.profile, allowed.credential, allowed.hostKey, clock, transportFactory),
-            config = sessionConfig,
+        val outcome = SentryStart.start(
+            deviceRef = deviceRef,
+            profile = allowed.profile,
+            credential = allowed.credential,
+            hostKey = allowed.hostKey,
+            ports = parsed.ports,
+            dir = dir,
+            sessionConfig = config.sessionConfig(),
             clock = clock,
+            transportFactory = transportFactory,
+            pollTimeoutMs = pollTimeoutMs,
+            pollIntervalMs = pollIntervalMs,
+            confirmTimeout = confirmTimeout,
         )
-        try {
-            // ① 同一会话里：edit → confirmed-commit
-            val opened = runBlocking {
-                arbiter.rpcSequence(
-                    deviceRef,
-                    listOf(
-                        NetconfXml.editConfigCandidate(renderPayload(parsed.ports, dir)),
-                        NetconfXml.confirmedCommit(confirmTimeout),
+        val portsText = parsed.ports.joinToString(",")
+        return when (outcome) {
+            is SentryStart.Outcome.Settled -> {
+                val terminal = SentryStart.terminalStateOf(parsed.ports, outcome.statesByPort, outcome.timedOut)
+                HttpActionAudit.append(
+                    audit, clock, caller, ACTION_START, "ok",
+                    "device" to deviceRef.opaqueId,
+                    "ports" to portsText,
+                    "dirs" to dir.name.lowercase(),
+                    "terminal_state" to terminal,
+                    "seen_testing" to outcome.seenTesting.toString(),
+                    "confirmed" to outcome.confirmed.toString(),
+                    "elapsed_ms" to outcome.elapsedMs.toString(),
+                )
+                WebResponse.json(
+                    renderResponse(
+                        id = deviceRef.opaqueId,
+                        ports = parsed.ports,
+                        dirs = parsed.dirs,
+                        polled = outcome,
+                        terminalState = terminal,
                     ),
                 )
             }
-            val sessionId = opened.first().call.sessionId
 
-            // ② 同一会话里轮询（设备实测 ~0.4s 可读到 TESTING，~1.2s 落定）
-            val polled: Polled = try {
-                pollUntilSettled(arbiter, deviceRef, parsed.ports, dir, pollTimeoutMs, pollIntervalMs)
-            } catch (e: Throwable) {
-                // ⚠️ 轮询失败 ≠ 改动没生效。且设备上此刻可能挂着 pending confirmed
-                //    （R2：断会话不回滚；而活着但没确认的 pending 会在 confirm-timeout 后回滚）。
-                //    故先**尽力补一次确认**，再把失败如实抛出（别把它吞成"成功"）。
-                val confirmFailure = runCatching { confirmOnSameSession(arbiter, deviceRef, sessionId) }
-                    .exceptionOrNull()
-                log.warn("哨兵启动后轮询失败（device=${deviceRef.opaqueId}）：${e::class.simpleName}: ${e.message}", e)
-                if (confirmFailure is SessionChangedException) {
-                    // 会话已经不在了 ⇒ 这是对运维**最要紧**的那条事实（确认没发出、改动可能已生效）。
-                    // 轮询的原始异常仍写日志，但响应要给"会话没了"，而不是一句笼统的"启动失败"。
-                    throw confirmFailure
-                }
-                confirmFailure?.let { log.warn("轮询失败后补发确认也失败（device=${deviceRef.opaqueId}）：${it.message}", it) }
-                throw e
-            }
-
-            // ③ 显式确认：**不依赖设备自动回滚**（R2 实测：断会话不回滚 = 隐式确认）
-            val confirmed = confirmOnSameSession(arbiter, deviceRef, sessionId)
-
-            val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000
-            val terminal = terminalStateOf(parsed.ports, polled.statesByPort, polled.timedOut)
-            HttpActionAudit.append(
-                audit, clock, caller, ACTION_START, "ok",
-                "device" to deviceRef.opaqueId,
-                "ports" to parsed.ports.joinToString(","),
-                "dirs" to dir.name.lowercase(),
-                "terminal_state" to terminal,
-                "seen_testing" to polled.seenTesting.toString(),
-                "confirmed" to confirmed.toString(),
-                "elapsed_ms" to elapsedMs.toString(),
-            )
-            return WebResponse.json(
-                renderResponse(
-                    id = deviceRef.opaqueId,
-                    ports = parsed.ports,
-                    dirs = parsed.dirs,
-                    polled = polled,
-                    terminalState = terminal,
-                    elapsedMs = elapsedMs,
-                    commitConfirmed = confirmed,
-                ),
-            )
-        } catch (e: NetconfRpcErrorException) {
-            return deviceError(e, parsed, deviceRef, audit, clock, request)
-        } catch (e: SessionChangedException) {
-            HttpActionAudit.append(
-                audit, clock, caller, ACTION_START, "failed:session_changed",
-                "device" to deviceRef.opaqueId, "ports" to parsed.ports.joinToString(","), "dirs" to dir.name.lowercase(),
-                "expected_session" to e.expectedSessionId, "actual_session" to e.actualSessionId,
-            )
-            log.warn("哨兵启动：会话在确认前被更换（device=${deviceRef.opaqueId}）：${e.message}", e)
-            return WebResponse(
-                502,
-                InspectionTriggerRoutes.jsonBody(
-                    "sentry_session_changed",
-                    "会话在确认之前被更换，故没有发出确认 commit。" +
-                        "⚠️ 按真机行为（断会话不回滚）这次改动很可能已经生效——请读一次该口状态确认，不要直接重发。",
+            is SentryStart.Outcome.InUse -> {
+                HttpActionAudit.append(
+                    audit, clock, caller, ACTION_START, "failed:in_use",
                     "device" to deviceRef.opaqueId,
-                    "expectedSessionId" to e.expectedSessionId,
-                    "actualSessionId" to e.actualSessionId,
-                    "ports" to parsed.ports.joinToString(","),
-                ),
-            )
-        } catch (e: NetconfTimeoutException) {
-            HttpActionAudit.append(
-                audit, clock, caller, ACTION_START, "failed:timeout",
-                "device" to deviceRef.opaqueId, "ports" to parsed.ports.joinToString(","), "dirs" to dir.name.lowercase(),
-            )
-            log.warn("哨兵启动：等待设备回复超时（device=${deviceRef.opaqueId}）：${e.message}", e)
-            return WebResponse(
-                502,
-                InspectionTriggerRoutes.jsonBody(
-                    "sentry_timeout",
-                    "等待设备回复超时：「这次写的结果未知」（设备可能已经执行了）。" +
-                        "不要直接重发——请先读一次该口状态再决定。",
+                    "ports" to portsText,
+                    "dirs" to dir.name.lowercase(),
+                    "error_tag" to outcome.errorTag,
+                    "error_app_tag" to (outcome.errorAppTag ?: ""),
+                )
+                WebResponse(
+                    409,
+                    InspectionTriggerRoutes.jsonBody(
+                        "sentry_in_use",
+                        "设备拒绝：这些口此刻正在哨兵检测中（重入不排队、不重启）。稍后再看状态或等本轮结束。",
+                        "device" to deviceRef.opaqueId,
+                        "ports" to portsText,
+                        "error_tag" to outcome.errorTag,
+                        "error_app_tag" to (outcome.errorAppTag ?: ""),
+                        "device_message" to outcome.deviceMessage,
+                    ),
+                )
+            }
+
+            is SentryStart.Outcome.Rejected -> {
+                HttpActionAudit.append(
+                    audit, clock, caller, ACTION_START, "failed:device_rejected",
                     "device" to deviceRef.opaqueId,
-                    "ports" to parsed.ports.joinToString(","),
-                ),
-            )
-        } catch (e: Throwable) {
-            HttpActionAudit.append(
-                audit, clock, caller, ACTION_START, "failed:error",
-                "device" to deviceRef.opaqueId, "ports" to parsed.ports.joinToString(","), "dirs" to dir.name.lowercase(),
-                "error" to (e::class.simpleName ?: "Throwable"),
-            )
-            log.warn("哨兵启动失败（device=${deviceRef.opaqueId}）：${e::class.simpleName}: ${e.message}", e)
-            return WebResponse(
-                502,
-                InspectionTriggerRoutes.jsonBody(
-                    "sentry_start_failed",
-                    "启动哨兵检测失败（设备/连接侧问题，细节见服务端日志与审计）。",
+                    "ports" to portsText,
+                    "dirs" to dir.name.lowercase(),
+                    "error_tag" to outcome.errorTag,
+                    "error_app_tag" to (outcome.errorAppTag ?: ""),
+                )
+                WebResponse(
+                    502,
+                    InspectionTriggerRoutes.jsonBody(
+                        "sentry_start_failed",
+                        "设备明确拒绝了这次写（重试同一个报文只会再被拒一次）。",
+                        "device" to deviceRef.opaqueId,
+                        "error_tag" to outcome.errorTag,
+                        "error_app_tag" to (outcome.errorAppTag ?: ""),
+                        "device_message" to outcome.deviceMessage,
+                    ),
+                )
+            }
+
+            is SentryStart.Outcome.SessionChanged -> {
+                HttpActionAudit.append(
+                    audit, clock, caller, ACTION_START, "failed:session_changed",
                     "device" to deviceRef.opaqueId,
-                    "ports" to parsed.ports.joinToString(","),
-                    "reason" to (e::class.simpleName ?: "Throwable"),
-                ),
-            )
-        } finally {
-            // ⚠️ 会话必须关：本路由每请求一条短会话（不放进运行期会话池）。
-            runCatching { runBlocking { arbiter.closeAll() } }
-            arbiter.close()
-        }
-    }
-
-    // ========================================================================
-    // 流程细节
-    // ========================================================================
-
-    /** 轮询结果（供渲染与审计）。 */
-    internal data class Polled(
-        /** 每口最后一个观察到的状态（模型词汇；取不到时为 null）。 */
-        val statesByPort: Map<String, String>,
-        /** 是否**看到过** `TESTING`（看到了 = 触发确实进了测试态）。 */
-        val seenTesting: Boolean,
-        /** 是否在预算内没落定（仍为 TESTING）。 */
-        val timedOut: Boolean,
-        /** 轮询次数（运维判断"设备回得多快"的唯一线索）。 */
-        val polls: Int,
-    )
-
-    private fun pollUntilSettled(
-        arbiter: SessionArbiter,
-        device: DeviceRef,
-        ports: List<String>,
-        dir: SentryDirection,
-        timeoutMs: Long,
-        intervalMs: Long,
-    ): Polled {
-        val filter = renderPortFilter(ports)
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        var seenTesting = false
-        var polls = 0
-        var latest: Map<String, String> = emptyMap()
-        while (true) {
-            val reply = runBlocking {
-                arbiter.rpcSequence(device, listOf(NetconfXml.getSubtree(filter)))
-            }.single().reply
-            polls++
-            val parsed = parser.parseComponents(reply.xml)
-            latest = ports.associateWith { port ->
-                parsed.opticalPorts[port]?.sentry(dir)?.sentryState?.name ?: SentryState.UNKNOWN.name
+                    "ports" to portsText,
+                    "dirs" to dir.name.lowercase(),
+                    "expected_session" to outcome.expectedSessionId,
+                    "actual_session" to outcome.actualSessionId,
+                )
+                log.warn(
+                    "哨兵启动：会话在确认前被更换（device=${deviceRef.opaqueId}）：" +
+                        "expected=${outcome.expectedSessionId} actual=${outcome.actualSessionId}",
+                )
+                WebResponse(
+                    502,
+                    InspectionTriggerRoutes.jsonBody(
+                        "sentry_session_changed",
+                        "会话在确认之前被更换，故没有发出确认 commit。" +
+                            "按真机行为（断会话不回滚）这次改动很可能已经生效——请读一次该口状态确认，不要直接重发。",
+                        "device" to deviceRef.opaqueId,
+                        "expectedSessionId" to outcome.expectedSessionId,
+                        "actualSessionId" to outcome.actualSessionId,
+                        "ports" to portsText,
+                    ),
+                )
             }
-            if (latest.values.any { it == SentryState.TESTING.name }) seenTesting = true
-            if (latest.values.none { it == SentryState.TESTING.name }) {
-                return Polled(latest, seenTesting, timedOut = false, polls = polls)
+
+            is SentryStart.Outcome.TimedOut -> {
+                HttpActionAudit.append(
+                    audit, clock, caller, ACTION_START, "failed:timeout",
+                    "device" to deviceRef.opaqueId,
+                    "ports" to portsText,
+                    "dirs" to dir.name.lowercase(),
+                )
+                log.warn("哨兵启动：等待设备回复超时（device=${deviceRef.opaqueId}）：${outcome.message}")
+                WebResponse(
+                    502,
+                    InspectionTriggerRoutes.jsonBody(
+                        "sentry_timeout",
+                        "等待设备回复超时：这次写的结果未知（设备可能已经执行了）。" +
+                            "不要直接重发——请先读一次该口状态再决定。",
+                        "device" to deviceRef.opaqueId,
+                        "ports" to portsText,
+                    ),
+                )
             }
-            if (System.nanoTime() >= deadline) {
-                return Polled(latest, seenTesting, timedOut = true, polls = polls)
+
+            is SentryStart.Outcome.Failed -> {
+                HttpActionAudit.append(
+                    audit, clock, caller, ACTION_START, "failed:error",
+                    "device" to deviceRef.opaqueId,
+                    "ports" to portsText,
+                    "dirs" to dir.name.lowercase(),
+                    "error" to outcome.reason,
+                )
+                log.warn("哨兵启动失败（device=${deviceRef.opaqueId}）：${outcome.reason}: ${outcome.message}")
+                WebResponse(
+                    502,
+                    InspectionTriggerRoutes.jsonBody(
+                        "sentry_start_failed",
+                        "启动哨兵检测失败（设备/连接侧问题，细节见服务端日志与审计）。",
+                        "device" to deviceRef.opaqueId,
+                        "ports" to portsText,
+                        "reason" to outcome.reason,
+                    ),
+                )
             }
-            Thread.sleep(intervalMs)
         }
-    }
-
-    /**
-     * 在**同一条会话**上发一次空 `<commit/>` 确认。
-     *
-     * ⚠️ 先核 sessionId：换了会话就**不发**（那会把确认发到一条与 edit 无关的候选上，
-     *    而设备会对它回 `<ok/>`——最坏的一种"成功"）。会话已不在时抛 [SessionChangedException]。
-     *
-     * @return true = 确认已发出（设备回了 ok）。
-     */
-    private fun confirmOnSameSession(
-        arbiter: SessionArbiter,
-        device: DeviceRef,
-        expectedSessionId: String,
-    ): Boolean {
-        val current = arbiter.currentSessionId(device)
-            ?: throw SessionChangedException(
-                device = device,
-                expectedSessionId = expectedSessionId,
-                actualSessionId = SessionArbiter.CLOSED_SESSION,
-                failedAtIndex = 2,
-                detail = "确认前会话已不存在（第 3 条 RPC：空 commit 未下发）",
-            )
-        if (current != expectedSessionId) {
-            throw SessionChangedException(
-                device = device,
-                expectedSessionId = expectedSessionId,
-                actualSessionId = current,
-                failedAtIndex = 2,
-                detail = "确认前会话被更换（第 3 条 RPC：空 commit 未下发）",
-            )
-        }
-        runBlocking {
-            arbiter.rpcSequence(device, listOf(NetconfXml.plainCommit()))
-        }
-        return true
-    }
-
-    /** `in-use` / 其它设备侧拒绝的映射（409 vs 502；都不是 500）。 */
-    private fun deviceError(
-        e: NetconfRpcErrorException,
-        parsed: Request,
-        device: DeviceRef,
-        audit: AuditLog,
-        clock: Clock,
-        request: WebRequest,
-    ): WebResponse {
-        val inUse = e.errors.any { it.errorTag?.equals("in-use", ignoreCase = true) == true }
-        val appTag = Regex("""<error-app-tag>([^<]*)</error-app-tag>""")
-            .find(e.replyXml)?.groupValues?.get(1)
-        val userMessage = e.errors.filterNot { it.isWarning }
-            .mapNotNull { it.message }.distinct().joinToString("；")
-        val errorTags = e.errors.filterNot { it.isWarning }
-            .mapNotNull { it.errorTag }.distinct().joinToString(",")
-
-        if (inUse) {
-            HttpActionAudit.append(
-                audit, clock, request.caller, ACTION_START, "failed:in_use",
-                "device" to device.opaqueId,
-                "ports" to parsed.ports.joinToString(","),
-                "dirs" to parsed.dirs.joinToString(","),
-                "error_tag" to (errorTags.ifEmpty { "in-use" }),
-                "error_app_tag" to (appTag ?: ""),
-            )
-            return WebResponse(
-                409,
-                InspectionTriggerRoutes.jsonBody(
-                    "sentry_in_use",
-                    "设备拒绝：这些口此刻正在哨兵检测中（重入不排队、不重启）。稍后再看状态或等本轮结束。",
-                    "device" to device.opaqueId,
-                    "ports" to parsed.ports.joinToString(","),
-                    "error_tag" to (errorTags.ifEmpty { "in-use" }),
-                    "error_app_tag" to (appTag ?: ""),
-                    "device_message" to userMessage,
-                ),
-            )
-        }
-
-        HttpActionAudit.append(
-            audit, clock, request.caller, ACTION_START, "failed:device_rejected",
-            "device" to device.opaqueId,
-            "ports" to parsed.ports.joinToString(","),
-            "dirs" to parsed.dirs.joinToString(","),
-            "error_tag" to errorTags,
-            "error_app_tag" to (appTag ?: ""),
-        )
-        return WebResponse(
-            502,
-            InspectionTriggerRoutes.jsonBody(
-                "sentry_start_failed",
-                "设备明确拒绝了这次写（重试同一个报文只会再被拒一次）。",
-                "device" to device.opaqueId,
-                "error_tag" to errorTags.ifEmpty { "(未给出)" },
-                "error_app_tag" to (appTag ?: ""),
-                "device_message" to userMessage,
-            ),
-        )
-    }
-
-    // ========================================================================
-    // 报文 / 响应渲染（纯函数，便于单测）
-    // ========================================================================
-
-    /**
-     * 触发报文（真机原文形状；R2 实测的命名空间逐层如此）。
-     *
-     * ```xml
-     * <config>
-     *   <components xmlns="http://openconfig.net/yang/platform">
-     *     <component><name>PORT-1-1-2</name>
-     *       <optical-port xmlns="http://openconfig.net/yang/transport-line-common">
-     *         <config>
-     *           <sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">
-     *             <dir>out</dir><sentry-state>START</sentry-state>
-     *           </sentry-config>
-     *         </config>
-     *       </optical-port>
-     *     </component>
-     *   </components>
-     * </config>
-     * ```
-     *
-     * ⚠️ 一个口一个 `<component>`；多个口 = 多个 `<component>`（真机实测一个 edit 里多点可行）。
-     * ⚠️ 端口名在 [parseRequest] 里已按字符集校验，故可安全拼进报文。
-     */
-    internal fun renderPayload(ports: List<String>, dir: SentryDirection): String = buildString {
-        append("<config><components xmlns=\"").append(NS_OC_PLATFORM).append("\">")
-        for (port in ports) {
-            append("<component><name>").append(port).append("</name>")
-            append("<optical-port xmlns=\"").append(NS_OC_TRANSPORT_LINE).append("\"><config>")
-            append("<sentry-config xmlns=\"").append(NS_HW_DC_OXC_INTERFACE).append("\">")
-            append("<dir>").append(dir.name.lowercase()).append("</dir>")
-            append("<sentry-state>").append(SentryState.START.name).append("</sentry-state>")
-            append("</sentry-config></config></optical-port></component>")
-        }
-        append("</components></config>")
-    }
-
-    /**
-     * 轮询用的 subtree 过滤器（只带 list key）。
-     *
-     * ⚠️ 只用 `<name>` 作为内容匹配：真机对**叶子值过滤**的支持未确认（§1.4-2），
-     *    故回复可能是整棵 `components`。调用方按名字从回复里取自己关心的口
-     *    （[pollUntilSettled] 就是这么做的），不假设回复只含过滤项。
-     */
-    internal fun renderPortFilter(ports: List<String>): String = buildString {
-        append("<components xmlns=\"").append(NS_OC_PLATFORM).append("\">")
-        for (port in ports) {
-            append("<component><name>").append(port).append("</name></component>")
-        }
-        append("</components>")
-    }
-
-    /**
-     * 汇总终态。
-     *
-     * ⚠️ 多口时：**所有口一致**才给那个状态；不一致给 `UNKNOWN`
-     *    （它是"没有单一终态"的如实表达，逐口真值在 `statesByPort` 里）。
-     *    超时未落定同样是 `UNKNOWN`（此时看到的还是 TESTING——用 `timedOut` 区分）。
-     */
-    internal fun terminalStateOf(
-        ports: List<String>,
-        statesByPort: Map<String, String>,
-        timedOut: Boolean,
-    ): String {
-        if (timedOut) return SentryState.UNKNOWN.name
-        val states = ports.mapNotNull { statesByPort[it] }.distinct()
-        return states.singleOrNull() ?: SentryState.UNKNOWN.name
     }
 
     /**
@@ -613,10 +397,8 @@ object SentryStartRoutes {
         id: String,
         ports: List<String>,
         dirs: List<String>,
-        polled: Polled,
+        polled: SentryStart.Outcome.Settled,
         terminalState: String,
-        elapsedMs: Long,
-        commitConfirmed: Boolean,
     ): String = buildString {
         append('{')
         append("\"id\":").append(WebResponse.quote(id)).append(',')
@@ -626,8 +408,8 @@ object SentryStartRoutes {
         append("\"terminalState\":").append(WebResponse.quote(terminalState)).append(',')
         append("\"timedOut\":").append(WebResponse.quote(polled.timedOut.toString())).append(',')
         append("\"polls\":").append(WebResponse.quote(polled.polls.toString())).append(',')
-        append("\"elapsedMs\":").append(WebResponse.quote(elapsedMs.toString())).append(',')
-        append("\"commitConfirmed\":").append(WebResponse.quote(commitConfirmed.toString())).append(',')
+        append("\"elapsedMs\":").append(WebResponse.quote(polled.elapsedMs.toString())).append(',')
+        append("\"commitConfirmed\":").append(WebResponse.quote(polled.confirmed.toString())).append(',')
         append("\"statesByPort\":{")
         ports.forEachIndexed { i, port ->
             if (i > 0) append(',')

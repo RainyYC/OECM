@@ -441,19 +441,19 @@ class SentryStartTest {
     }
 
     @Test
-    @DisplayName("★ 纯函数：报文/过滤器/终态汇总（多口不一致 ⇒ UNKNOWN，逐口真值才是事实）")
+    @DisplayName("★ 纯函数（现居 SentryStart，HTTP 与巡检前置共用）：报文/过滤器/终态汇总")
     fun renderersArePure() {
-        val payload = SentryStartRoutes.renderPayload(listOf("PORT-1-1-2", "PORT-1-1-3"), com.oecm.southbound.model.SentryDirection.OUT)
+        val payload = SentryStart.renderPayload(listOf("PORT-1-1-2", "PORT-1-1-3"), com.oecm.southbound.model.SentryDirection.OUT)
         assertEquals(2, Regex("<component>").findAll(payload).count(), payload)
         assertEquals(2, Regex("<dir>out</dir>").findAll(payload).count(), payload)
         assertEquals(2, Regex("<sentry-state>START</sentry-state>").findAll(payload).count(), payload)
 
-        val filter = SentryStartRoutes.renderPortFilter(listOf("PORT-1-1-2", "PORT-1-1-3"))
+        val filter = SentryStart.renderPortFilter(listOf("PORT-1-1-2", "PORT-1-1-3"))
         assertEquals(2, Regex("<component>").findAll(filter).count(), filter)
 
         assertEquals(
             "OXC_EXIST",
-            SentryStartRoutes.terminalStateOf(
+            SentryStart.terminalStateOf(
                 listOf("A", "B"),
                 mapOf("A" to "OXC_EXIST", "B" to "OXC_EXIST"),
                 timedOut = false,
@@ -461,12 +461,12 @@ class SentryStartTest {
         )
         assertEquals(
             "UNKNOWN",
-            SentryStartRoutes.terminalStateOf(listOf("A", "B"), mapOf("A" to "NORMAL", "B" to "FAILED"), timedOut = false),
+            SentryStart.terminalStateOf(listOf("A", "B"), mapOf("A" to "NORMAL", "B" to "FAILED"), timedOut = false),
             "多口终态不一致时没有单一终态 ⇒ UNKNOWN（逐口真值在 statesByPort）",
         )
         assertEquals(
             "UNKNOWN",
-            SentryStartRoutes.terminalStateOf(listOf("A"), mapOf("A" to "TESTING"), timedOut = true),
+            SentryStart.terminalStateOf(listOf("A"), mapOf("A" to "TESTING"), timedOut = true),
             "超时未落定 ⇒ UNKNOWN",
         )
     }

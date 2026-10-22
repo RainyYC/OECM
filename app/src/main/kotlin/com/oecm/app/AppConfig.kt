@@ -157,6 +157,16 @@ data class AppConfig(
     /** 同一设备两次巡检触发之间的最短间隔（ms）。0 = 不限。见 [ConfigKeys.INSPECTION_MIN_INTERVAL_MS]。 */
     val inspectionMinIntervalMs: Long = 0,
 
+    /**
+     * 巡检**前置哨兵启动**开关（默认 **true** = 产品决定：触发巡检就先把哨兵光打一遍）。
+     *
+     * ⚠️ 这是**写操作**的开关，不是读：置 true 时一次巡检会多一组
+     *    edit-config(candidate) + confirmed-commit + 一次轮询 get（见 `InspectionSentry`）。
+     *    关掉它 ⇒ 行为与"没有这个功能"时**一字不差**（零额外 RPC）。
+     * ⚠️ 只在"有历史快照 + 调用方具备 device.manage"时才真会写；否则记跳过原因，见 [ConfigKeys.SENTRY_START_ON_INSPECTION]。
+     */
+    val sentryStartOnInspection: Boolean = true,
+
     /** 待批申请的有效期（ms）。见 [ConfigKeys.APPROVAL_PENDING_TTL_MS]。 */
     val approvalPendingTtlMs: Long = 300_000,
 
@@ -271,6 +281,16 @@ object ConfigKeys {
      */
     const val INSPECTION_MIN_INTERVAL_MS = "oecm.inspection.minIntervalMs"
 
+    /**
+     * 巡检前置的哨兵启动开关（默认 `true`）。
+     *
+     * ⚠️ 产品决定是"**开**"：哨兵光是巡检的前置动作（触发巡检 = 先把哨兵打一遍），
+     *    否则 #9 读到的永远是上一轮的旧值。
+     * ⚠️ 关掉才写得出来（`false`）：本键**没有**"auto/inherit"之类的第三态——
+     *    猜语义的后果是"我配了却发现它按默认跑"。
+     */
+    const val SENTRY_START_ON_INSPECTION = "oecm.sentry.startOnInspection"
+
     /** 动态设备表目录（t74）。默认相对工作目录，与 `plugins/`、`api-auth.tsv` 同一约定。 */
     /** 插件目录的默认**名字**（相对配置文件目录；交付包里与 `app.properties` 同目录）。 */
     const val PLUGINS_DIR_DEFAULT = "plugins"
@@ -362,6 +382,7 @@ object ConfigKeys {
         AUDIT_PATH to "OECM_AUDIT_PATH",
         MAX_CONCURRENT to "OECM_MAX_CONCURRENT",
         INSPECTION_MIN_INTERVAL_MS to "OECM_INSPECTION_MIN_INTERVAL_MS",
+        SENTRY_START_ON_INSPECTION to "OECM_SENTRY_START_ON_INSPECTION",
         DEVICES_DIR to "OECM_DEVICES_DIR",
         CREDENTIALS_FILE to "OECM_CREDENTIALS_FILE",
         APPROVAL_PENDING_TTL_MS to "OECM_APPROVAL_PENDING_TTL_MS",
@@ -670,6 +691,18 @@ object AppConfigLoader {
                 throw ConfigException("${ConfigKeys.INSPECTION_MIN_INTERVAL_MS} 不得为负（原样收到：$it）")
             }
         }
+        // ★ 巡检前置哨兵：默认 true（产品决定）。只接受 true/false——同 oecm.web.enabled 的理由：
+        //   猜 yes/1/on 的语义，猜错的形态是"我明明配了却按默认跑"，而这是一条**写路径**。
+        val sentryStartOnInspection = when (
+            val text = raw(ConfigKeys.SENTRY_START_ON_INSPECTION)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        ) {
+            null, "true" -> true
+            "false" -> false
+            else -> throw ConfigException(
+                "${ConfigKeys.SENTRY_START_ON_INSPECTION} 只接受 true/false（原样收到：$text）——" +
+                    "这是一条写路径（会往设备写 sentry-state=START），不能靠猜。",
+            )
+        }
         val deviceApprovalPendingTtlMs = longOf(
             raw(ConfigKeys.DEVICE_APPROVAL_PENDING_TTL_MS) ?: "1800000",
             ConfigKeys.DEVICE_APPROVAL_PENDING_TTL_MS,
@@ -838,6 +871,7 @@ object AppConfigLoader {
             credentialsFile = credentialsFile,
             checksConfigPath = raw(ConfigKeys.CHECKS_CONFIG)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { resolveAgainstAnchor(ConfigKeys.CHECKS_CONFIG, it) },
+            sentryStartOnInspection = sentryStartOnInspection,
             web = webOf(
                 enabledText = raw(ConfigKeys.WEB_ENABLED),
                 portText = raw(ConfigKeys.WEB_PORT),

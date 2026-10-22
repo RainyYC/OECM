@@ -1,6 +1,7 @@
 package com.oecm.app
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -156,6 +157,33 @@ class AppConfigTest {
             runCatching { AppConfigLoader.load(configPath = Path.of("/definitely/not/here-${System.nanoTime()}.properties")) }
                 .exceptionOrNull(),
         )
+    }
+
+    @Test
+    @DisplayName("★ 巡检前置哨兵开关：默认开（产品决定）；只认 true/false，别的一律启动期拒绝")
+    fun `sentry startOnInspection`() {
+        // ① 默认 = 开。产品决定是"触发巡检就打一遍哨兵光"，缺省必须是它，
+        //    否则"没配"会静默退化成"不触发"，而 #9 读到的就是旧值。
+        assertTrue(load("").sentryStartOnInspection, "默认必须是开")
+
+        // ② 显式关掉（行为与没有该功能时一致）
+        assertFalse(load("oecm.sentry.startOnInspection=false").sentryStartOnInspection)
+        // ③ 显式打开（大小写不敏感，这是运维手写配置时的常态）
+        assertTrue(load("oecm.sentry.startOnInspection=TRUE").sentryStartOnInspection)
+
+        // ④ 不是 true/false 一律拒绝：这是一条**写路径**（会往设备写 sentry-state=START），
+        //    猜 yes/1/on 的语义，猜错的形态是"我配了却发现它按默认跑"。
+        listOf("yes", "1", "on", "enabled", "是").forEach { bad ->
+            val ex = runCatching { load("oecm.sentry.startOnInspection=$bad") }.exceptionOrNull()
+            assertInstanceOf(
+                ConfigException::class.java, ex,
+                "'$bad' 必须被拒（不能静默按默认跑）：$ex",
+            )
+            assertTrue(
+                ex!!.message!!.contains(ConfigKeys.SENTRY_START_ON_INSPECTION),
+                "错误消息要点名是哪个键：${ex.message}",
+            )
+        }
     }
 
     @Test

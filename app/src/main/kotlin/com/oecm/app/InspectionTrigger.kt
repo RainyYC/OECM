@@ -131,7 +131,7 @@ internal class InspectionTrigger(
      * ⚠️ 生产路径永远用默认值：默认值 = [InspectionRunner.inspect]（唯一生产实现），
      *    并挂上**真进度**上报。
      */
-    pipelineOverride: ((String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome)? = null,
+    pipelineOverride: ((AuthenticatedCaller, String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome)? = null,
 ) {
 
     /** 每台设备最近一次巡检的**真进度**（读进度路由从这里读）。 */
@@ -143,8 +143,8 @@ internal class InspectionTrigger(
             ?: { profile, credential, policy -> CheckRunCommand.buildTransport(profile, credential, policy) }
 
     /** 生产默认 = 走唯一那条闸口，并挂**真进度**上报。 */
-    private val pipeline: (String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome =
-        pipelineOverride ?: { id, out, err ->
+    private val pipeline: (AuthenticatedCaller, String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome =
+        pipelineOverride ?: { caller, id, out, err ->
             InspectionRunner.inspect(
                 config, runtimeProvider(), id, false, env, out, err, clock,
                 // ★ 运行期目录：否则「刚加的设备」在这条真执行路径上看不见
@@ -152,6 +152,8 @@ internal class InspectionTrigger(
                 // ★★ 真进度：每一步取数的开始/完成/失败都落在进度库上
                 onStep = { step, phase -> progress.step(id, step, phase, Instant.now(clock)) },
                 transportFactory = transportFactory,
+                // ★ 前置哨兵是**写操作**：只有同时具备 device.manage 的调用方才做（见 InspectionSentry）
+                caller = caller,
             )
         }
 
@@ -335,7 +337,7 @@ internal class InspectionTrigger(
         var failedStep: SnapshotStep? = null
         try {
             // ⚠️ useMockDevice 恒 false：远程可达的面绝不能走"不校验信任锚"那条路。
-            val outcome = pipeline(deviceId, { out.appendLine(it) }, { err.appendLine(it) })
+            val outcome = pipeline(caller, deviceId, { out.appendLine(it) }, { err.appendLine(it) })
             when (outcome) {
                 is InspectionOutcome.Reported -> {
                     ok = true
