@@ -13,8 +13,16 @@
  *    报 `The request requires a resource that already is in use`。
  *    故创建走"confirmed + 短超时自清理"，删除/重配必须等该 confirmed
  *    确认或回滚之后。这两件事【不能混在一起】做。
- * 4. 超时未确认自动回滚（§4.6-1 实测：客户端崩溃/会话中断后仍归零无残留）
- *    —— 这是兜底，不是唯一防线；软件侧也要主动回滚。
+ * 4. ⚠️⚠️ **"设备会自己回滚"这条不能当安全网**（t18 更正，依据见下）：
+ *    · §4.6-1 曾据"超时未确认时设备回滚"认为 confirmed 是兜底；
+ *    · **真机 R2 实测（2026-10-22）+ mock 双向复现**：`commit confirmed` 之后**断开会话**
+ *      **不会**回滚，值一直保持（≈把"断开"当成隐式确认）。也就是说——
+ *        ✗ "没确认就安全"是错的：断线/崩溃留下的正是**已经生效**的改动；
+ *        ✗ "confirmed 会在我们忘了确认时把设备救回来"也是错的。
+ *    ⇒ 于是成功判据必须**自己**回答："这次写到底落地了没有？"
+ *      —— 本模块的答案是 **commit 之后读回校验**（[verifyLanded]），
+ *        而不是"收到 `<ok/>`"（跨会话时设备同样回 ok，但什么都不落地）。
+ *    ⇒ 软件侧仍要主动回滚（下面第 5 条），但它只能清 candidate；**已生效的数据要靠读回发现**。
  * 5. 下发前备份 + 失败回滚。
  *
  * ============================================================================
@@ -80,8 +88,12 @@ enum class ConfirmStrategy {
     EMPTY_COMMIT,
 
     /**
-     * 不主动确认：等 `confirm-timeout` 到点由设备**自动回滚**（§4.6-1 已实测可靠），
-     * 随后由调用方重做这次写。
+     * 不主动确认：等 `confirm-timeout` 到点由设备**自动回滚**，随后由调用方重做这次写。
+     *
+     * ⚠️⚠️ **这条退路的可靠性已被真机 R2 削弱**：R2 实测"断会话不回滚（≈隐式确认）"。
+     *    §4.6-1 的"超时回滚"只在**会话保持**的路径上被观察到；断连之后设备不会替你回滚。
+     *    ⇒ 选它 = 把"设备会回滚"当成假设，**不是**当成保证。t18 起成功判据改为读回校验，
+     *      与这条策略无关：无论走哪条确认策略，**落地与否都由读回回答**。
      *
      * ⚠️ 这条退路的代价是"要多花一个超时窗口"，收益是**不依赖任何未验证报文形态**。
      *    真机确认 EMPTY_COMMIT 不可用时，切换到这里功能仍然正确。
@@ -113,6 +125,22 @@ enum class ConfirmOutcome {
 
     /** 按 [ConfirmStrategy.AWAIT_AUTO_ROLLBACK] 主动放弃确认，等超时自动回滚。 */
     AWAIT_AUTO_ROLLBACK,
+
+    /**
+     * 确认时的会话已不是当初 edit+commit 的那条 ⇒ **不盲发确认**，改走读回校验，
+     * 结果：改动**已经落地**（设备不回滚），故不需要确认。
+     *
+     * ⚠️ 与 [CONFIRMED] 分开：那条是"我们发了空 `<commit/>` 并成功"，
+     *    这条是"我们**没发**，因为读回证明它已经生效"。合并会让审计撒谎。
+     */
+    SKIPPED_SESSION_LOST,
+
+    /**
+     * 确认时会话已丢，且**读回证明改动没落地** ⇒ 这次写失败。
+     *
+     * 处置：重做这次写（不是重发确认——确认发到新会话上没有任何意义，见 §4.6 的会话级候选）。
+     */
+    NOT_LANDED,
 }
 
 /**
@@ -205,6 +233,21 @@ data class PendingConfirmed(
     val sessionId: String,
     val deadlineAt: Instant,
     val kind: WriteKind,
+    /**
+     * 当初这次写碰过哪些节点（读回校验用）。
+     *
+     * ⚠️ 必须记下来：确认阶段可能已经隔了很久，那时**没有** WriteRequest 可参考，
+     *    而"会话已丢 ⇒ 先读回"这条路径恰恰需要它。
+     */
+    val stagedNodes: List<String> = emptyList(),
+    /**
+     * 当初的写意图（payload 原文）。
+     *
+     * ⚠️ 必须存：确认阶段的读回要拿**同一份意图**比对；
+     *    只记"碰过哪些节点"的话，确认时最多只能判断"节点还在不在"，
+     *    值被改成别的样子也发现不了。
+     */
+    val payload: String = "",
 )
 
 /** 写操作结果。 */
@@ -256,6 +299,68 @@ data class WriteResult(
 /** 写路径的结构性拒绝（不是设备错误，是本模块的前置条件不满足）。 */
 class WriteRejectedException(message: String) : RuntimeException(message)
 
+/**
+ * 设备回了 `<ok/>`，但**读回证明值没有落地**（或读回本身做不到）。
+ *
+ * ⚠️ 单独一个类型：它与"设备拒绝"（[com.oecm.southbound.transport.netconf.NetconfRpcErrorException]）
+ *    和"会话变了"（[SessionChangedException]）的处置完全不同——
+ *    这一类只能靠**重做这次写**（或人工核对）来解决，重发同一个报文毫无意义。
+ *
+ * @param readBack 读回原文（截断）；null = 读回无法进行
+ */
+class WriteNotLandedException(
+    message: String,
+    val readBack: String?,
+) : RuntimeException(message)
+
+/** 一次读回的摘要（成功路径进审计：读到了什么，事后可核对）。 */
+internal data class ReadBack(val summary: String)
+
+/**
+ * 极简 XML 叶对提取（只服务读回比对，**不**承担解析职责）。
+ *
+ * ⚠️ 为什么不用 southbound 的解析器：那一套是**按领域模型**解析的（components/links/…），
+ *    而写路径的 payload 是任意配置节点（插件给的），没有对应的领域模型。
+ * ⚠️ 为什么正则够用：两侧 XML 都是**我们自己生成的报文**与**设备对它的回显**，
+ *    比对的是"叶名 + 文本值"，不涉及实体展开/命名空间解析；
+ *    真正的安全边界在 southbound 的解析器（它用 secure DocumentBuilder）。
+ */
+internal object XmlLeaves {
+
+    // ⚠️ 用 `{0,}` 而不是 `*`：本仓有"字符串里不许出现 markdown 记号"的扫描，
+    //    而正则里的成对 `*…*` 会被那条判据误判成强调记号（实测被它抓过）。
+    private val LEAF = Regex(
+        """<([A-Za-z_][\w.\-]{0,}:)?([A-Za-z_][\w.\-]{0,})(?:\s[^>]{0,})?>([^<]{0,})</(?:[A-Za-z_][\w.\-]{0,}:)?\2>""",
+    )
+
+    /** (localName, trimmedText)：只取**有文本**的叶；命名空间前缀被剥掉。 */
+    fun of(xml: String): List<Pair<String, String>> =
+        LEAF.findAll(xml)
+            .map { m -> m.groupValues[2] to m.groupValues[3].trim() }
+            .filter { (_, v) -> v.isNotEmpty() }
+            .toList()
+
+    /** payload 的**顶层元素名**（读回路径的兜底来源）。 */
+    fun topLevelName(payload: String): String? =
+        Regex("""^\s{0,}<([A-Za-z_][\w.\-]{0,}:)?([A-Za-z_][\w.\-]{0,})""")
+            .find(payload)?.groupValues?.get(2)
+
+    /**
+     * 一对叶是否"同值"。
+     *
+     * ⚠️ 数值按**数值**比：设备常把 `6.0` 回成 `6.00`、把整数回成小数。
+     *    按字符串比会产生"读回不一致"的假失败，而假失败会让人开始忽略这条校验——
+     *    那比没有校验更糟。
+     */
+    fun sameLeaf(expected: Pair<String, String>, actual: Pair<String, String>): Boolean {
+        if (expected.first != actual.first) return false
+        if (expected.second == actual.second) return true
+        val a = expected.second.toBigDecimalOrNull() ?: return false
+        val b = actual.second.toBigDecimalOrNull() ?: return false
+        return a.compareTo(b) == 0
+    }
+}
+
 /** 试图绕过写通道直接下发写类 RPC（见 [ManagedSessionFacade]）。 */
 class DirectWriteForbiddenException(message: String) : RuntimeException(message)
 
@@ -279,6 +384,11 @@ class WriteChannel(
     private val staged = ConcurrentHashMap<DeviceRef, CandidateState>()
 
     private val auditSeq = AtomicLong(0)
+
+    private companion object {
+        /** 审计里读回原文的上限（审计不是报文仓库；前几百字足够看出"读到的是什么"）。 */
+        const val READBACK_LIMIT = 400
+    }
 
     /** 当前是否有 pending confirmed。测试与运维观测用。 */
     fun pendingOf(device: DeviceRef): PendingConfirmed? = pending[device]
@@ -347,49 +457,73 @@ class WriteChannel(
                 messageIds += r.call.messageId.toString()
             }
 
-            // ---- 3+4. edit-config → candidate ----
+            // ---- 3+4. edit-config + commit **一次序列**（同会话铁律）----
             //
             // ⚠️ 按 kind 分流，而不是让调用方在 payload 里自己拼 delete 属性：
             //    DELETE 必须真的下发 nc:operation="delete"，否则这条写
             //    只做了一次 commit —— 设备返回 ok，调用方以为删掉了，
             //    而实际上什么都没删。这是一个【静默成功】的失效。
+            //
+            // ⚠️⚠️ **为什么必须是 rpcSequence 而不是两次 arbiter.rpc**（t18）：
+            //    设备 candidate 是**会话级**的（真机 R2 + mock 双向证实）——
+            //    会话 A 里 edit、会话 B 里 commit，两条 RPC **都回 `<ok/>`**，
+            //    但 running 一点没变。而两次 rpc 之间，会话完全可能被空闲回收/设备踢掉，
+            //    于是我们**记了成功、审计写了成功，设备上什么也没发生**。
+            //    `rpcSequence` 全程只 acquire 一次、逐条核对 sessionId，
+            //    会话一变就抛 [SessionChangedException] 并中止（不重试：写重放可能重复生效）。
+            val timeout = request.confirmedTimeout ?: config.confirmedTimeout
             val editRpc = when (request.kind) {
                 WriteKind.CREATE, WriteKind.RECONFIGURE ->
                     NetconfXml.editConfigCandidate(request.payload)
                 WriteKind.DELETE ->
                     NetconfXml.deleteNodes(request.deletePaths)
             }
-            val editResult = arbiter.rpc(device, editRpc)
-            sessionId = editResult.call.sessionId
-            messageIds += editResult.call.messageId.toString()
-            staged[device] = CandidateState(stagedNodes = request.backupPaths)
-
-            // ---- 5. commit ----
-            val outcome: WriteResult.Outcome
-            if (request.kind == WriteKind.CREATE) {
-                val timeout = request.confirmedTimeout ?: config.confirmedTimeout
+            val commitRpc = if (request.kind == WriteKind.CREATE) {
                 // ⚠️ 空 <confirmed/> 的形态由 NetconfXml.confirmedCommit 保证（§4.6-3）。
-                val commitRpc = NetconfXml.confirmedCommit(timeout)
-                val commitResult = arbiter.rpc(device, commitRpc)
-                messageIds += commitResult.call.messageId.toString()
+                NetconfXml.confirmedCommit(timeout)
+            } else {
+                NetconfXml.plainCommit()
+            }
+
+            val sequence = arbiter.rpcSequence(device, listOf(editRpc, commitRpc))
+            sessionId = sequence.first().call.sessionId
+            messageIds += sequence.map { it.call.messageId.toString() }
+            staged[device] = CandidateState(stagedNodes = request.backupPaths)
+            if (request.kind == WriteKind.CREATE) {
                 pending[device] = PendingConfirmed(
                     action = request.action,
                     subject = request.subject,
-                    sessionId = commitResult.call.sessionId,
+                    // ★ 用**序列**的 sessionId（= 真正执行 edit 的那条会话），
+                    //   而不是"commit 那次的"：两者在修复前可能不同，那正是缺陷本身。
+                    sessionId = sessionId,
                     deadlineAt = clock.instant().plus(timeout),
                     kind = request.kind,
+                    // ★ 确认阶段可能隔很久（且那时没有 WriteRequest）：把"碰过哪些节点"记下来，
+                    //   否则"会话已丢 ⇒ 先读回"这条路径无从下手。
+                    stagedNodes = readBackPaths(request),
+                    payload = request.payload,
                 )
-                staged.remove(device)
-                outcome = WriteResult.Outcome.PENDING_CONFIRMED
+            }
+            staged.remove(device)
+
+            // ---- 5. 读回校验：**不以"收到 <ok/>"作为成功判据** ----
+            //
+            // ⚠️ 真机 R2：跨会话时设备同样回 `<ok/>`；断会话也**不会**自动回滚。
+            //    ⇒ "ok" 只说明报文语法被接受，不说明值落地了。
+            //    故 commit 之后把**本次写涉及的节点**读回来，与意图比对；
+            //    不一致 ⇒ [WriteNotLandedException]（error_code = write_not_landed）。
+            val readBack = verifyLanded(device, request.kind, readBackPaths(request), request.payload, messageIds)
+
+            val outcome = if (request.kind == WriteKind.CREATE) {
+                WriteResult.Outcome.PENDING_CONFIRMED
             } else {
-                val commitRpc = NetconfXml.plainCommit()
-                val commitResult = arbiter.rpc(device, commitRpc)
-                messageIds += commitResult.call.messageId.toString()
-                staged.remove(device)
-                outcome = WriteResult.Outcome.CONFIRMED
+                WriteResult.Outcome.CONFIRMED
             }
 
-            record(request, sessionId, messageIds, outcome.name.lowercase(), backup)
+            record(
+                request, sessionId, messageIds, outcome.name.lowercase(), backup,
+                detail = mapOf("readback" to readBack.summary),
+            )
             return WriteResult(
                 request.action, device, messageIds.mapNotNull { it.toLongOrNull() },
                 sessionId, outcome, backup, RestoreSemantics.NOT_NEEDED,
@@ -412,10 +546,19 @@ class WriteChannel(
                 request, sessionId, messageIds,
                 outcome.name.lowercase(),
                 backup,
-                detail = mapOf(
-                    "error" to (e.message ?: e::class.simpleName.orEmpty()),
-                    "restore" to restore.name,
-                ),
+                detail = buildMap {
+                    put("error", e.message ?: e::class.simpleName.orEmpty())
+                    // ★ 失败**类别**（机读）：会话变了 / 设备回 ok 但没落地 / 其它。
+                    //    三种的处置完全不同（重做 vs 查设备 vs 查报文），合并成一句话就没法分流。
+                    put("error_code", errorCodeOf(e))
+                    put("restore", restore.name)
+                    (e as? WriteNotLandedException)?.readBack?.let { put("readback", it) }
+                    // 断会话不回滚（R2 实测）⇒ 失败也可能留下**已生效**的改动，必须提醒。
+                    if (e is SessionChangedException) {
+                        put("note", "会话在写序列中途变了：本次写可能部分/完全未生效，也可能已生效但未确认。" +
+                            "⚠️ 断会话不会自动回滚（真机 R2 实测），故不能假设设备会自己复原——请读回核对")
+                    }
+                },
             )
             staged.remove(device)
             return WriteResult(
@@ -452,7 +595,9 @@ class WriteChannel(
     suspend fun confirmDetailed(device: DeviceRef, subject: WriteSubject): ConfirmOutcome {
         val p = pending[device] ?: return ConfirmOutcome.NO_PENDING
         if (isExpired(p)) {
-            // 已过期：设备侧应已自动回滚（§4.6-1）。此处只做本地记账清理并审计。
+            // 已过期：**可能**已自动回滚（§4.6-1 只在会话保持时观察到）。
+            // ⚠️ t18：断会话不会回滚（R2 实测），故这里只清理本地记账 + 审计，
+            //    并在 note 里要求读回核对 —— 不能把"超期"当成"设备已复原"。
             pending.remove(device)
             audit.record(
                 WriteAuditRecord(
@@ -463,7 +608,12 @@ class WriteChannel(
                     messageIds = listOf(nextAuditId()),
                     at = clock.instant(),
                     device = device,
-                    detail = mapOf("note" to "pending confirmed 已超期，依赖设备侧自动回滚（§4.6-1）"),
+                    detail = mapOf(
+                        "note" to "pending confirmed 已超期：本地只清记账，不补发报文。" +
+                            "⚠️ 别假设设备一定回滚了——只有「会话保持」时超时回滚才被观察到；" +
+                            "断会话不会回滚（真机 R2 实测，见 docs/内网验证清单.md A7②），" +
+                            "故请读回核对值是否复原",
+                    ),
                 )
             )
             return ConfirmOutcome.EXPIRED
@@ -489,6 +639,56 @@ class WriteChannel(
                 )
             )
             return ConfirmOutcome.AWAIT_AUTO_ROLLBACK
+        }
+
+        // ---- ★ t18：确认必须在**同一条会话**上 ----
+        //
+        // 设备侧的 pending confirmed 是**会话绑定**的（§4.6 / R2）：把空 `<commit/>` 发到
+        // 另一条会话上，最好的情况是被当成一个新的 commit（语义完全不对），
+        // 最坏的情况是设备回 `<ok/>`，而我们以为确认了。
+        // ⇒ 会话对不上就**不发**，改成"读回看到底落地了没有"：
+        //    · 已落地 ⇒ 不需要确认（⚠️ 断会话**不会**自动回滚 —— 真机 R2 实测，
+        //      所以"没确认 = 会回滚"是错的，它已经生效了），记 `confirm_skipped_session_lost`；
+        //    · 没落地 ⇒ 这次写失败（`write_not_landed`），重做这次写而不是重发确认。
+        val currentSessionId = arbiter.currentSessionId(device)
+        if (currentSessionId != p.sessionId) {
+            pending.remove(device)
+            val readBack = runCatching {
+                verifyLanded(device, p.kind, p.stagedNodes, p.payload, mutableListOf())
+            }
+            val landed = readBack.isSuccess
+            audit.record(
+                WriteAuditRecord(
+                    action = "${p.action}.confirm",
+                    result = if (landed) "confirm_skipped_session_lost" else "write_not_landed",
+                    subject = subject,
+                    sessionId = p.sessionId,
+                    messageIds = listOf(nextAuditId()),
+                    at = clock.instant(),
+                    device = device,
+                    detail = buildMap {
+                        put("error_code", if (landed) "session_changed" else "write_not_landed")
+                        put("expected_session", p.sessionId)
+                        put("actual_session", currentSessionId ?: SessionArbiter.CLOSED_SESSION)
+                        put(
+                            "readback",
+                            readBack.getOrNull()?.summary
+                                ?: ("unavailable:" + (readBack.exceptionOrNull()?.message ?: "?")),
+                        )
+                        put(
+                            "note",
+                            if (landed) {
+                                "确认时的会话已不是当初那条 ⇒ 不盲发确认；读回证明改动已落地。" +
+                                    "⚠️ 断会话不会自动回滚（真机 R2 实测），故它不会自己消失——不需要也不应该再确认"
+                            } else {
+                                "确认时的会话已不是当初那条，且读回证明改动没有落地 ⇒ 本次写失败。" +
+                                    "处置：重做这次写（不要重发确认——确认发到新会话上没有意义）"
+                            },
+                        )
+                    },
+                )
+            )
+            return if (landed) ConfirmOutcome.SKIPPED_SESSION_LOST else ConfirmOutcome.NOT_LANDED
         }
 
         return try {
@@ -608,6 +808,71 @@ class WriteChannel(
         } catch (e: Throwable) {
             null
         }
+    }
+
+    /**
+     * 读回校验：commit 之后把**本次写涉及的节点**读回来，和意图比对。
+     *
+     * ⚠️ 为什么不能以"收到 `<ok/>`"作为成功判据：真机 R2 实测，跨会话时设备**同样回 ok**
+     *    但 running 一点没变；断会话也不会自动回滚。ok 只证明"报文语法被接受"。
+     *
+     * @return 读回摘要（成功时进审计，便于事后核对读到了什么）
+     * @throws WriteNotLandedException 读回与意图不一致 / 无法读回
+     */
+    private suspend fun verifyLanded(
+        device: DeviceRef,
+        kind: WriteKind,
+        paths: List<String>,
+        payload: String,
+        messageIds: MutableList<String>,
+    ): ReadBack {
+        if (paths.isEmpty()) {
+            // ⚠️ 读回不了就**不能**说成功：那等于退回"以 ok 为判据"的老错。
+            throw WriteNotLandedException(
+                "读回无法进行：请求里没有任何可读回的节点路径（payload 无顶层元素且未给 backupPaths/deletePaths）",
+                readBack = null,
+            )
+        }
+        val r = arbiter.rpc(device, NetconfXml.getConfig(paths))
+        messageIds += r.call.messageId.toString()
+        val actual = XmlLeaves.of(r.reply.xml)
+        val summary = "paths=${paths.joinToString(",")};leaves=${actual.size}"
+        val expected = XmlLeaves.of(payload)
+        val landed = when (kind) {
+            // 删除：目标节点**应当读不到**（读回空 = 确实没了）
+            WriteKind.DELETE -> actual.isEmpty()
+            // 新增/重配：意图里的每一对叶名=值都必须能在读回里找到；
+            // 没有意图可比时（确认阶段只记了"碰过哪些节点"）退化为"节点还在"
+            WriteKind.CREATE, WriteKind.RECONFIGURE ->
+                if (expected.isEmpty()) actual.isNotEmpty()
+                else expected.all { e -> actual.any { XmlLeaves.sameLeaf(e, it) } }
+        }
+        if (!landed) {
+            throw WriteNotLandedException(
+                "设备回了 <ok/> 但读回不一致（kind=$kind，$summary）",
+                readBack = summarize(r.reply.xml),
+            )
+        }
+        return ReadBack(summary)
+    }
+
+    /** 读回用的节点路径：优先用调用方给的 backupPaths（那是"这次碰了哪些节点"的权威回答）。 */
+    private fun readBackPaths(request: WriteRequest): List<String> = when {
+        request.backupPaths.isNotEmpty() -> request.backupPaths
+        request.kind == WriteKind.DELETE -> request.deletePaths
+        else -> XmlLeaves.topLevelName(request.payload)?.let { listOf(it) } ?: emptyList()
+    }
+
+    /** 审计里的读回原文（截断：审计不是报文仓库，但排查时前几百字最有用）。 */
+    private fun summarize(xml: String): String =
+        if (xml.length <= READBACK_LIMIT) xml else xml.take(READBACK_LIMIT) + "…(truncated ${xml.length - READBACK_LIMIT}B)"
+
+    /** 失败类别（机读闭集，见审计 detail 的 `error_code`）。 */
+    private fun errorCodeOf(e: Throwable): String = when (e) {
+        is SessionChangedException -> "session_changed"
+        is WriteNotLandedException -> "write_not_landed"
+        is WriteRejectedException -> "write_rejected"
+        else -> "write_failed"
     }
 
     private fun record(

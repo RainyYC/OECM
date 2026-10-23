@@ -57,6 +57,30 @@ open class FakeNetconfDevice(
     /** running 中已生效的节点。 */
     val running: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /**
+     * 设备侧 running 里每个**节点**的完整 XML（值）。
+     *
+     * ⚠️ 为什么需要它（t18）：写路径的成功判据改成了**读回校验**，而读回要看到
+     *    "叶名=值"，不能只看到节点名。真机的 `get-config` 回的就是配置值本身，
+     *    假设备若只记节点名，读回校验就永远不可能通过——那是假设备失真，不是实现错。
+     */
+    val runningXml: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
+
+    /** candidate 里每个节点的 XML（值）。 */
+    val candidateXml: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
+
+    /**
+     * confirmed-commit **生效前**的原像（用于模拟"超时未确认 ⇒ 设备回滚"，§4.6-1）。
+     *
+     * ⚠️⚠️ t18 更正：真机 R2 实测 **断会话不会回滚**（≈隐式确认）。
+     *    故 confirmed-commit 在本假设备里**立即把候选落到 running**（与真机一致），
+     *    这里的原像只在"会话还活着、但确认超时"这条路径上被用来回滚。
+     */
+    private var preRunning: Set<String>? = null
+    private var preCandidate: Set<String>? = null
+    private var preRunningXml: Map<String, String>? = null
+    private var preCandidateXml: Map<String, String>? = null
+
     /** 设备侧收到的全部 RPC（原文，供报文形态断言）。 */
     val received: MutableList<Rpc> = CopyOnWriteArrayList()
 
@@ -92,11 +116,23 @@ open class FakeNetconfDevice(
     fun hasLivePending(now: Instant = clock.instant()): Boolean =
         pendingConfirmedDeadline?.let { now.isBefore(it) } ?: false
 
-    /** 设备侧的超时自动回滚（§4.6-1 实测：超时照常回滚，无残留）。 */
+    /**
+     * 设备侧的**超时**回滚（§4.6-1：会话还活着、确认超时 ⇒ 回到 confirmed-commit 之前的原像）。
+     *
+     * ⚠️ 它**不**模拟"断会话回滚"：真机 R2 实测断会话不会回滚（≈隐式确认），
+     *    所以断连路径在这里就是"什么都不发生"——正是要防的那个错觉。
+     */
     fun autoRollbackIfExpired(now: Instant = clock.instant()): Boolean {
         val deadline = pendingConfirmedDeadline ?: return false
         if (!now.isBefore(deadline)) {
-            candidate.clear()
+            preRunning?.let { running.clear(); running.addAll(it) }
+            preCandidate?.let { candidate.clear(); candidate.addAll(it) }
+            preRunningXml?.let { runningXml.clear(); runningXml.putAll(it) }
+            preCandidateXml?.let { candidateXml.clear(); candidateXml.putAll(it) }
+            preRunning = null
+            preCandidate = null
+            preRunningXml = null
+            preCandidateXml = null
             pendingConfirmedDeadline = null
             pendingConfirmedAction = null
             return true
@@ -105,12 +141,23 @@ open class FakeNetconfDevice(
     }
 
     fun commit(): Boolean {
-        running.addAll(candidate)
-        candidate.clear()
+        applyCandidate()
         plainCommits.incrementAndGet()
         pendingConfirmedDeadline = null   // 确认后设备不再处于 pending
         pendingConfirmedAction = null
+        preRunning = null
+        preCandidate = null
+        preRunningXml = null
+        preCandidateXml = null
         return true
+    }
+
+    /** 把 candidate 落到 running（真机语义：commit 立即生效；confirmed 只是多了回滚窗口）。 */
+    private fun applyCandidate() {
+        running.addAll(candidate)
+        runningXml.putAll(candidateXml)
+        candidate.clear()
+        candidateXml.clear()
     }
 
     /**
@@ -125,7 +172,15 @@ open class FakeNetconfDevice(
         return when {
             xml.contains("<get-config") -> {
                 // ⚠️ §1.4-1：成功 get 回复【无 <ok/>】；<ok/> 是 edit-config 的回复。
-                val body = running.joinToString("") { "<$it/>" }
+                // ⚠️ t18：读回校验要看到"叶名=值"，故这里回**节点 XML**（runningXml）；
+                //    没有 XML 记录的节点退回 `<name/>`（老用例手塞 `running` 的写法仍可用）。
+                // ⚠️ 同时**尊重过滤器**：只回被请求的节点。真机就是按过滤器回的；
+                //    若不尊重，"删掉之后读回为空"这条根本测不出来（会把别的节点回回来）。
+                val filterNames = filterTopLevelNames(xml)
+                val selected = if (filterNames.isEmpty()) running.toList() else filterNames
+                val body = selected.joinToString("") { name ->
+                    runningXml[name] ?: if (running.contains(name)) "<$name/>" else ""
+                }
                 ReplyOrError.Ok(Reply(xml = "<rpc-reply><data>$body</data></rpc-reply>", elapsedMillis = 1))
             }
 
@@ -152,6 +207,11 @@ open class FakeNetconfDevice(
             // 取出 confirm-timeout，记录到期时刻（设备侧自己计时）
             val timeout = Regex("<confirm-timeout>(\\d+)</confirm-timeout>")
                 .find(xml)?.groupValues?.get(1)?.toLongOrNull() ?: 600L
+            // ★ t18：confirmed-commit **立即把候选落到 running**（真机 R2 实测：
+            //    commit confirmed 之后值就是生效的，断会话也不会回滚）。
+            //    旧模型"确认前 running 不变"是错误假设——它会让读回校验永远失败，
+            //    也会让"没确认就安全"的错觉留在测试里。
+            applyCandidate()
             pendingConfirmedDeadline = clock.instant().plusSeconds(timeout)
             pendingConfirmedAction = "confirmed"
             ReplyOrError.Ok(Reply(xml = "<ok/>", elapsedMillis = 1))
@@ -176,7 +236,10 @@ open class FakeNetconfDevice(
                 inUseRejections.incrementAndGet()
                 return ReplyOrError.Error("The request requires a resource that already is in use")
             }
-            deletes.forEach { running.remove(it); candidate.remove(it) }
+            deletes.forEach {
+                running.remove(it); candidate.remove(it)
+                runningXml.remove(it); candidateXml.remove(it)
+            }
             editOutcomes.add(EditOutcome.Accepted(deletes.joinToString(",")))
             return ReplyOrError.Ok(Reply(xml = "<ok/>", elapsedMillis = 1))
         }
@@ -187,10 +250,36 @@ open class FakeNetconfDevice(
         val topLevel = Regex("""<config>\s*<([A-Za-z][A-Za-z0-9\-_]*)""")
             .find(xml)?.groupValues?.get(1)
         if (topLevel != null) {
+            // ★ 在**这次写之前**拍原像（超时回滚要回到写之前，而不是回到 commit 之前：
+            //   回到 commit 之前会留下 candidate 残留，而真机回滚后是无残留的）
+            if (preRunning == null) {
+                preRunning = running.toSet()
+                preCandidate = candidate.toSet()
+                preRunningXml = HashMap(runningXml)
+                preCandidateXml = HashMap(candidateXml)
+            }
             candidate.add(topLevel)
+            // ★ 记住这个节点的**值**（读回校验用）：真机 get-config 回的就是配置值
+            Regex("<config>(.*)</config>", RegexOption.DOT_MATCHES_ALL)
+                .find(xml)?.groupValues?.get(1)?.trim()?.let { candidateXml[topLevel] = it }
             editOutcomes.add(EditOutcome.Accepted(topLevel))
         }
         return ReplyOrError.Ok(Reply(xml = "<ok/>", elapsedMillis = 1))
+    }
+
+    /**
+     * 从 get-config 报文里取**过滤器请求的顶层节点名**。
+     *
+     * ⚠️ 极简正则：本假设备只处理我们自己生成的报文（`NetconfXml.getConfig` 生成
+     *    `<filter type="subtree"><path/></filter>`），不是攻击面。
+     */
+    private fun filterTopLevelNames(xml: String): List<String> {
+        val filter = Regex("""<filter type="subtree">(.*?)</filter>""", RegexOption.DOT_MATCHES_ALL)
+            .find(xml)?.groupValues?.get(1) ?: return emptyList()
+        return Regex("""<([A-Za-z_][\w.\-:]*)\s*/?>""")
+            .findAll(filter)
+            .map { it.groupValues[1].substringAfterLast(':') }
+            .toList()
     }
 
     /** 设备侧回复：成功或错误。 */

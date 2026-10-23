@@ -27,6 +27,7 @@
  */
 package com.oecm.session
 
+import com.oecm.plugin.Reply
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -160,8 +161,12 @@ class WriteChannelTest {
         val editXml = fake.received.single { it.label == "edit-config-candidate" }.xml
         assertTrue(editXml.contains("<target><candidate/></target>"), "target 必须是 candidate")
         assertFalse(editXml.contains("<target><running/>"), "禁止直接写 running（§9.5）")
-        assertEquals(0, fake.running.size, "未确认前 running 不得变化")
-        assertEquals(1, fake.candidate.size, "内容应停在 candidate")
+        // ⚠️ t18 更正：旧断言写的是"未确认前 running 不得变化"，那是**错误假设**——
+        //    真机 R2 实测 `commit confirmed` **立即生效**，断会话也不会回滚。
+        //    这条用例真正要抓的仍是"edit 的 target 是 candidate"（上面两条断言），
+        //    下面改成"内容确实生效在 running、candidate 已清空"（与真机一致）。
+        assertEquals(1, fake.running.size, "confirmed-commit 后值已生效（R2 实测：不是等确认才生效）")
+        assertEquals(0, fake.candidate.size, "commit 之后 candidate 应清空")
         arbiter.close()
     }
 
@@ -184,18 +189,22 @@ class WriteChannelTest {
     }
 
     @Test
-    @DisplayName("§9.5 CREATE 先停在 candidate，确认后才进 running")
-    fun createCommitsOnlyAfterConfirm() = runBlocking {
+    @DisplayName("§9.5 CREATE：confirmed-commit 立即生效（R2 实测）；确认只是关掉回滚窗口")
+    fun createAppliesImmediatelyAndConfirmClosesWindow() = runBlocking {
+        // ⚠️ t18 更正：这条用例原来断言"确认前 running 不变"——真机 R2 实测证伪：
+        //    `commit confirmed` 之后值**就已经生效**，断会话也不会回滚（≈隐式确认）。
+        //    它现在抓的是：①写路径报 PENDING_CONFIRMED（回滚窗口开着）；
+        //    ②值已经落地（读回校验因此能通过）；③确认后窗口关闭、pending 清空。
         val (fake, arbiter, channel) = fixture()
         val r = channel.write(createRequest(fake.device))
         assertEquals(WriteResult.Outcome.PENDING_CONFIRMED, r.outcome)
-        assertEquals(1, fake.candidate.size)
-        assertTrue(fake.running.isEmpty(), "confirmed 未确认前不得进 running")
+        assertEquals(1, fake.running.size, "confirmed-commit 后值已生效（R2 实测）")
+        assertTrue(fake.candidate.isEmpty(), "commit 之后 candidate 应清空")
 
         assertTrue(channel.confirm(fake.device, subject), "确认应成功")
-        assertEquals(1, fake.running.size, "确认后内容才进 running")
-        assertTrue(fake.candidate.isEmpty())
+        assertEquals(1, fake.running.size, "确认不应改变数据（它只是关掉回滚窗口）")
         assertFalse(channel.hasPending(fake.device), "确认后 pending 应清空")
+        assertFalse(fake.hasLivePending(), "确认后设备侧窗口也应关闭")
         arbiter.close()
     }
 
@@ -213,6 +222,7 @@ class WriteChannelTest {
         assertTrue(fake.hasLivePending(), "设备侧应处于 pending 状态")
 
         val before = fake.received.size
+        val runningBefore = fake.running.toSet()
         val r = channel.write(deleteRequest(fake.device))
 
         // ⚠️ 核心断言：设备侧【一次】in-use 都没被触发
@@ -222,7 +232,12 @@ class WriteChannelTest {
             "正确实现必须在客户端就拒绝，不得把 delete 发出去让设备报 in-use（§4.6-2）",
         )
         assertEquals(WriteResult.Outcome.FAILED, r.outcome)
-        assertEquals(1, fake.candidate.size, "pending 期间 candidate 不得被清")
+        // ⚠️ t18：commit 之后 candidate 本来就是空的（值已生效），
+        //    这条要抓的是"被拒的 delete 没有动过设备数据"，故改看 running。
+        assertEquals(
+            runningBefore, fake.running.toSet(),
+            "被拒的 delete 不得改动设备数据（running 必须一字不差）：${fake.running}",
+        )
         // 允许发过 get-config（备份），但不得有 delete 类 edit-config
         val after = fake.received.drop(before)
         assertTrue(
@@ -287,7 +302,8 @@ class WriteChannelTest {
     fun timeoutAutoRollsBackWithoutExtraRpcs() = runBlocking {
         val (fake, arbiter, channel, _, clock) = fixtureWithClock(confirmedTimeout = Duration.ofSeconds(1))
         channel.write(createRequest(fake.device))
-        assertEquals(1, fake.candidate.size)
+        // ⚠️ t18：confirmed-commit 立即生效 ⇒ 值先在 running 里；超时回滚才把它撤掉
+        assertEquals(1, fake.running.size, "confirmed-commit 后值已生效（R2 实测）")
 
         // 把共用时钟推过 confirm-timeout：设备侧与写通道同时过期
         clock.advance(Duration.ofSeconds(2))
@@ -625,6 +641,291 @@ class WriteChannelTest {
             "DELETE 必须走 nc:operation=delete",
         )
         arbiter.close()
+    }
+
+    // ========================================================================
+    // ★★ t18：写路径的「同会话」铁律 + 读回校验（真机 R2 实测 + mock 复现）
+    //
+    // 设备 fact：candidate 是**会话级**的。会话 A 里 edit、会话 B 里 commit ⇒
+    // 两条 RPC 都回 <ok/>，但 running 一点没变（静默不生效）。
+    // 故"edit 与 commit 落在不同会话"必须是**失败**，而不是成功。
+    // ========================================================================
+
+    /**
+     * 会「踢会话」的脚本化设备：第一条 RPC 之后把会话标记为已关闭
+     * ⇒ 仲裁器下一次调用必然重建会话 ⇒ edit 与 commit 落在两条会话上。
+     *
+     * ⚠️ 它同时**如实模拟真机语义**：candidate 按会话保存、commit 只提升本会话的候选。
+     *    于是"跨会话"这条路的设备侧结果就是"什么也没落地"——这正是要抓的那个静默失效。
+     */
+    private class SessionKickingDevice(private val dev: com.oecm.southbound.model.DeviceRef) {
+        /** 落地的节点（设备侧 running）：只在**同一会话** edit→commit 时才会变。 */
+        val applied: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
+        private val candidateBySession = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val sessionIds = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val rpcLabels = java.util.concurrent.CopyOnWriteArrayList<String>()
+        private val opens = java.util.concurrent.atomic.AtomicInteger(0)
+
+        fun factory(): SessionFactory = SessionFactory { open(it) }
+
+        private fun open(device: com.oecm.southbound.model.DeviceRef): NetconfSession {
+            val id = "sess-" + opens.incrementAndGet()
+            sessionIds += id
+            return object : NetconfSession {
+                override val device: com.oecm.southbound.model.DeviceRef = device
+                override val sessionId: String = id
+                override val openedAt: java.time.Instant = java.time.Instant.now()
+                @Volatile override var lastUsedAt: java.time.Instant = openedAt
+                @Volatile override var isOpen: Boolean = true
+
+                override suspend fun rpc(request: com.oecm.plugin.Rpc): Reply {
+                    rpcLabels += request.label
+                    val xml = request.xml
+                    val reply = when {
+                        xml.contains("<get-config") -> {
+                            // 读回：只返回**已落地**的内容（跨会话的候选在这里看不到）
+                            val body = applied.entries.joinToString("") { "<top>${it.value}</top>" }
+                            Reply("<rpc-reply><data>$body</data></rpc-reply>", 1)
+                        }
+
+                        xml.contains("<edit-config") -> {
+                            val payload = Regex("<config>(.*)</config>", RegexOption.DOT_MATCHES_ALL)
+                                .find(xml)?.groupValues?.get(1) ?: ""
+                            candidateBySession[sessionId] = payload
+                            Reply("<rpc-reply><ok/></rpc-reply>", 1)
+                        }
+
+                        xml.contains("<commit") -> {
+                            // ★ 真机语义：只提升**本会话**的候选；跨会话时什么也不发生，但仍回 ok
+                            candidateBySession.remove(sessionId)?.let { applied["cross"] = it }
+                            Reply("<rpc-reply><ok/></rpc-reply>", 1)
+                        }
+
+                        else -> Reply("<rpc-reply><ok/></rpc-reply>", 1)
+                    }
+                    // ★ 设备踢掉会话（空闲回收/设备侧踢人）：下一条 RPC 必然落在新会话上
+                    isOpen = false
+                    return reply
+                }
+
+                override fun close() {
+                    isOpen = false
+                }
+            }
+        }
+    }
+
+    private fun crossCreate(device: com.oecm.southbound.model.DeviceRef) = WriteRequest(
+        device = device,
+        action = "cross.add",
+        kind = WriteKind.CREATE,
+        payload = "<cross><src-port>PORT-1-1-1</src-port><dst-port>PORT-1-1-2</dst-port></cross>",
+        subject = subject,
+    )
+
+    @Test
+    @DisplayName("★★ [t18] 设备回 ok 但读回不一致 ⇒ write_not_landed，审计带读回原文（不再以 ok 为成功判据）")
+    fun readBackMismatchIsNotLanded() = runBlocking {
+        // 夹具：edit/commit 都回 ok，但 get-config **读不到值**（= 跨会话静默失效的真机症状）
+        val fake = DeviceLosingWrites(dev("OXC-LOST"))
+        val host = FakeDeviceHost(mapOf(fake.device to fake))
+        val arbiter = SessionArbiter(host.factory, SessionConfig.DEFAULT)
+        val audit = InMemoryWriteAuditSink()
+        val channel = WriteChannel(arbiter, audit)
+
+        val r = channel.write(createRequest(fake.device))
+
+        assertEquals(
+            WriteResult.Outcome.FAILED, r.outcome,
+            "设备回 ok 但读回不一致 ⇒ 必须失败（旧的'以 ok 为判据'会把这里记成成功）",
+        )
+        val rec = audit.last()!!
+        assertEquals("write_not_landed", rec.detail["error_code"], "失败类别必须是 write_not_landed：${rec.detail}")
+        assertTrue(
+            rec.detail["readback"]?.contains("<data") == true,
+            "审计要留下读回原文（截断），否则排查时只能猜设备回了什么：${rec.detail}",
+        )
+        assertTrue(rec.result.contains("failed"), "审计结果必须是失败：${rec.result}")
+        arbiter.close()
+    }
+
+    @Test
+    @DisplayName("★★ [t18] 正常 CREATE/DELETE：读回一致才报成功（read-back 是真的在跑）")
+    fun readBackConfirmsBothCreateAndDelete() = runBlocking {
+        val (fake, arbiter, channel) = fixture()
+
+        val created = channel.write(createRequest(fake.device))
+        assertEquals(WriteResult.Outcome.PENDING_CONFIRMED, created.outcome)
+        // 读回真的发生过：一次 get-config（备份之外）
+        // ⚠️ 读回复用的是生产侧的 NetconfXml.getConfig（label = get-config-backup）：
+        //    备份与读回是同一形态的报文，不另造一条。
+        assertTrue(
+            fake.received.count { it.label == "get-config-backup" } >= 1,
+            "CREATE 之后必须读回：${fake.received.map { it.label }}",
+        )
+        // 读回内容与意图一致（假设备把 payload 存进 runningXml，get-config 回的是值）
+        assertEquals(1, fake.running.size)
+
+        assertTrue(channel.confirm(fake.device, subject))
+        fake.running.add("cross-1-1-1-2")
+        val deleted = channel.write(deleteRequest(fake.device))
+        assertEquals(WriteResult.Outcome.CONFIRMED, deleted.outcome, "DELETE 读回为空 ⇒ 落地，报成功")
+        assertFalse(fake.running.contains("cross-1-1-1-2"))
+        arbiter.close()
+    }
+
+    @Test
+    @DisplayName("★★ [t18] deferred confirm：确认时会话已丢 ⇒ 不盲发确认，读回已落地 ⇒ confirm_skipped_session_lost")
+    fun deferredConfirmWithLostSessionVerifiesInsteadOfBlindConfirm() = runBlocking {
+        val f = fixtureWithClock()
+        val (fake, arbiter, channel) = Triple(f.fake, f.arbiter, f.channel)
+        val audit = f.audit
+        assertEquals(WriteResult.Outcome.PENDING_CONFIRMED, channel.write(createRequest(fake.device)).outcome)
+        val commitsBefore = fake.plainCommits.get()
+
+        // 会话被回收（真机：空闲回收/设备踢人；R2 实测断会话**不会**回滚）
+        arbiter.closeDevice(fake.device)
+        assertNull(arbiter.currentSessionId(fake.device), "夹具前提：会话已关闭")
+
+        val outcome = channel.confirmDetailed(fake.device, subject)
+
+        assertEquals(
+            ConfirmOutcome.SKIPPED_SESSION_LOST, outcome,
+            "会话对不上时不得盲发确认；读回已落地 ⇒ 明确报'跳过确认（会话已丢）'：audit=${audit.last()}",
+        )
+        assertEquals(
+            commitsBefore, fake.plainCommits.get(),
+            "★ 绝不能把确认发到另一条会话上（那是语义完全不对的报文）",
+        )
+        assertFalse(channel.hasPending(fake.device), "会话丢了之后 pending 不该继续挂着")
+        val rec = audit.last()!!
+        assertEquals("confirm_skipped_session_lost", rec.result, rec.toString())
+        assertTrue(
+            rec.detail["note"]!!.contains("断会话不会自动回滚"),
+            "审计必须写明'断会话不会自动回滚'（否则有人会以为没确认=没生效）：${rec.detail}",
+        )
+        assertTrue(rec.detail["actual_session"]!!.contains("已关闭"), rec.detail.toString())
+        arbiter.close()
+    }
+
+    @Test
+    @DisplayName("★★ [t18] deferred confirm：会话已丢且读回没落地 ⇒ NOT_LANDED（不是'已确认'）")
+    fun deferredConfirmWithLostSessionAndNoDataIsNotLanded() = runBlocking {
+        // 夹具：commit 之后设备把值丢掉（模拟"设备侧值消失"）
+        val fake = DeviceLosingAfterCommit(dev("OXC-LOST3"))
+        val host = FakeDeviceHost(mapOf(fake.device to fake))
+        val arbiter = SessionArbiter(host.factory, SessionConfig.DEFAULT)
+        val audit = InMemoryWriteAuditSink()
+        val channel = WriteChannel(arbiter, audit)
+
+        // ⚠️ 写路径自己的读回**通过**了（值当时在），之后设备把值丢掉 ⇒ pending 已记下
+        assertEquals(WriteResult.Outcome.PENDING_CONFIRMED, channel.write(createRequest(fake.device)).outcome)
+
+        arbiter.closeDevice(fake.device)
+        val outcome = channel.confirmDetailed(fake.device, subject)
+
+        assertEquals(
+            ConfirmOutcome.NOT_LANDED, outcome,
+            "会话已丢且读回看不到值 ⇒ 必须报 NOT_LANDED（不能报 CONFIRMED）",
+        )
+        assertEquals("write_not_landed", audit.last()!!.result, audit.last().toString())
+        assertTrue(
+            audit.last()!!.detail["note"]!!.contains("没有落地"),
+            "审计要说清'读回证明没落地'：${audit.last()!!.detail}",
+        )
+        arbiter.close()
+    }
+
+    @Test
+    @DisplayName("★★ [t18 先红] edit 之后会话被设备踢掉 ⇒ 必须中止并报失败（真机会回 ok 但静默不生效）")
+    fun crossSessionEditAndCommitMustFail() = runBlocking {
+        // ⚠️ 这条用例在 t18 **改动之前**是红的：旧实现把 edit 与 commit 拆成两次
+        //    `arbiter.rpc`，中途会话被换掉时两次都成功 ⇒ 结果 PENDING_CONFIRMED、审计写成功，
+        //    而设备侧什么都没落地（candidate 是会话级的）。改前实测输出：
+        //      "跨会话的写必须报失败，而不是成功：outcome=PENDING_CONFIRMED（设备侧什么都没落地）"
+        //    改后它抓的是：①**中止**（commit 一条都不发，绝不在新会话上重试）；
+        //                 ②结果与审计都是失败；③设备侧确实什么也没落地。
+        val dev = com.oecm.southbound.model.DeviceRef("OXC-X")
+        val scripted = SessionKickingDevice(dev)
+        val arbiter = SessionArbiter(scripted.factory(), SessionConfig.DEFAULT)
+        val audit = InMemoryWriteAuditSink()
+        val channel = WriteChannel(arbiter, audit)
+
+        val result = channel.write(crossCreate(dev))
+
+        // ★ 设备侧事实：edit 到了、commit **没发**（序列在会话关闭处中止，不重试）
+        assertTrue(
+            scripted.rpcLabels.contains("edit-config-candidate"),
+            "夹具前提：edit 必须真的发出去过，实际=${scripted.rpcLabels}",
+        )
+        assertFalse(
+            scripted.rpcLabels.any { it == "commit-confirmed" || it == "commit" },
+            "会话中途没了 ⇒ **不得**再发 commit（发到新会话上就是静默失效的根源）：${scripted.rpcLabels}",
+        )
+        assertTrue(
+            scripted.applied.isEmpty(),
+            "设备侧事实：跨会话时什么也不会落地（真机语义），实际=${scripted.applied}",
+        )
+        // ★ 我们要的结论
+        assertTrue(
+            result.outcome != WriteResult.Outcome.CONFIRMED &&
+                result.outcome != WriteResult.Outcome.PENDING_CONFIRMED,
+            "跨会话的写必须报失败，而不是成功：outcome=${result.outcome}（设备侧什么都没落地）",
+        )
+        assertEquals(
+            "session_changed",
+            audit.last()!!.detail["error_code"],
+            "审计必须说清失败类别（session_changed）：${audit.last()!!.detail}",
+        )
+        assertTrue(
+            audit.last()!!.result.contains("failed") || audit.last()!!.result.contains("not_landed"),
+            "审计也必须记失败（不能写成功）：${audit.last()}",
+        )
+        arbiter.close()
+    }
+}
+
+/**
+ * edit/commit 都回 ok，但 **get-config 读不到任何值**（模拟"跨会话静默失效"的真机症状）。
+ *
+ * ⚠️ 这是 t18 的核心对照：旧实现把这种写记成成功，新实现必须记 `write_not_landed`。
+ */
+private class DeviceLosingWrites(device: com.oecm.southbound.model.DeviceRef) :
+    FakeNetconfDevice(device) {
+
+    override fun handle(rpc: com.oecm.plugin.Rpc): FakeNetconfDevice.ReplyOrError {
+        val outcome = super.handle(rpc)
+        return if (rpc.xml.contains("<get-config")) {
+            // 设备回"成功"，但内容为空（= 值没落地）
+            FakeNetconfDevice.ReplyOrError.Ok(
+                com.oecm.plugin.Reply("<rpc-reply><data/></rpc-reply>", 1),
+            )
+        } else {
+            outcome
+        }
+    }
+}
+
+/**
+ * 写路径自己的读回**通过**（值当时在），之后设备侧把值丢掉
+ * （模拟"写报了成功、随后值消失"）⇒ 用于"会话已丢 + 读回没落地"那条。
+ *
+ * ⚠️ 用"从第 2 次 get-config 起返回空"来模拟：本用例的请求没给 backupPaths，
+ *    故第 1 次 get-config 就是写路径自己的读回（通过），第 2 次是确认阶段的读回（空）。
+ *    时序与真机一致，不靠 sleep。
+ */
+private class DeviceLosingAfterCommit(device: com.oecm.southbound.model.DeviceRef) :
+    FakeNetconfDevice(device) {
+
+    private val getConfigs = java.util.concurrent.atomic.AtomicInteger(0)
+
+    override fun handle(rpc: com.oecm.plugin.Rpc): FakeNetconfDevice.ReplyOrError {
+        val outcome = super.handle(rpc)
+        return if (rpc.xml.contains("<get-config") && getConfigs.incrementAndGet() >= 2) {
+            FakeNetconfDevice.ReplyOrError.Ok(com.oecm.plugin.Reply("<rpc-reply><data/></rpc-reply>", 1))
+        } else {
+            outcome
+        }
     }
 }
 
