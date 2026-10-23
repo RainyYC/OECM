@@ -310,7 +310,7 @@ class AppRuntime internal constructor(
                 // ★ 设备只有一个来源：目录 = 设备表（t80）
                 deviceCatalog = DeviceCatalog(store = deviceStore)
                 startWebApi(
-                    config, audit, reportHub, clock, overrides.env,
+                    config, audit, reportHub, snapshotCache, clock, overrides.env,
                     deviceStore = deviceStore,
                     credentialFile = credentialFile,
                     deviceTrust = deviceTrust,
@@ -386,6 +386,8 @@ class AppRuntime internal constructor(
             config: AppConfig,
             audit: AuditLog,
             reportHub: ReportHub,
+            /** 每设备最近一份快照：`POST /api/devices/sentry/start` 的 ports 缺省时由它推导。 */
+            snapshotCache: SnapshotCache,
             clock: Clock,
             env: Map<String, String>,
             /** 设备表 / 凭据库 / 信任流：与目录**同一实例**（由调用方建好传进来）。 */
@@ -476,8 +478,9 @@ class AppRuntime internal constructor(
             )
             // ★ 启动哨兵光检测（§2-8）：**写路径**。candidate + confirmed-commit + 显式确认，
             //   全程同一会话（edit 与 commit 跨会话时设备回 ok 但静默不生效——真机 R2 实测）。
-            //   ⚠️ 这是本文件里**唯一**往设备写配置的路由；能力要求 device.manage；
-            //   缺省行为不是"全量 272 口"：请求体必须显式给 ports。
+            //   ⚠️ 这是本文件里**唯一**往设备写配置的路由；能力要求 device.manage。
+            //   ⚠️ `ports` 可选：缺省时从最近一份快照推导（与巡检前置同一份逻辑）；
+            //      没有快照就 409 —— 既不全量盲发，也不逼用户手填。
             SentryStartRoutes.register(
                 server = server,
                 config = config,
@@ -485,6 +488,8 @@ class AppRuntime internal constructor(
                 env = env,
                 clock = clock,
                 audit = audit,
+                // ★ `ports` 缺省时由它推导（与巡检前置**同一个**缓存实例、同一个推导函数）
+                snapshotCache = snapshotCache,
             )
             // 审批链的路由（契约 §5.1 剩下的几条）：申请 / 列待批 / 单条 / 批准 / 拒绝 / 执行。
             InspectionApprovalRoutes.register(

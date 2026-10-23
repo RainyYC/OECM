@@ -475,6 +475,56 @@ class InspectionSentryPreludeTest {
     }
 
     // ========================================================================
+    // ⑥.5 结构：口清单的**规则只有一处**（两处各写一份必然分叉）
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 结构：app main 里只有 SnapshotCache.kt 写「哪些口算哨兵能力口」，两个调用方都走 SentryPorts.fromSnapshot")
+    fun derivationRuleLivesInExactlyOnePlace() {
+        val root = repoRoot()
+        // ① 规则的**唯一实现处**：全 app main 只有这一份在过滤 sentryConfig。
+        //    （换句话：谁想再写一份"能力口"的过滤，这条会立刻红。）
+        val ruleSites = TrackedSources.trackedKtSources(root, "/src/main/kotlin/")
+            .filter { root.relativize(it).toString().startsWith("app") }
+            .filter { Files.readString(it).contains("sentryConfig.isNotEmpty()") }
+            .map { root.relativize(it).toString().replace('\\', '/') }
+        assertEquals(
+            listOf("app/src/main/kotlin/com/oecm/app/SnapshotCache.kt"), ruleSites,
+            "「sentryConfig 非空即哨兵能力口」这条规则只允许写在 SnapshotCache.kt（SentryPorts.capablePorts）；" +
+                "出现在别处就是第二份实现（分叉的开始）。实测=$ruleSites",
+        )
+
+        // ② 两个调用方都走**同一个**推导入口（不是各自读 cache 再自己过滤）。
+        val prelude = Files.readString(root.resolve("app/src/main/kotlin/com/oecm/app/InspectionSentry.kt"))
+        val route = Files.readString(root.resolve("app/src/main/kotlin/com/oecm/app/SentryStartRoutes.kt"))
+        assertTrue(
+            prelude.contains("SentryPorts.fromSnapshot("),
+            "巡检前置必须调共用推导（SentryPorts.fromSnapshot）",
+        )
+        assertTrue(
+            route.contains("SentryPorts.fromSnapshot("),
+            "按钮路由的 ports 缺省路径必须调共用推导（SentryPorts.fromSnapshot）",
+        )
+        // ③ 反向自证：两处都不许自己写那条过滤（提到字段名无妨，**实现**那条规则才有害）
+        listOf("InspectionSentry.kt" to prelude, "SentryStartRoutes.kt" to route).forEach { (name, text) ->
+            assertFalse(
+                text.contains("sentryConfig.isNotEmpty()"),
+                "$name 不许自己实现「哨兵能力口」的过滤（那会与 SnapshotCache.kt 的规则分叉）",
+            )
+        }
+    }
+
+    /** 仓库根（与 `MarkerWhitelistScanTest` 同一条上溯规则：认 `settings.gradle.kts`）。 */
+    private fun repoRoot(): Path {
+        var p: Path? = Path.of("").toAbsolutePath()
+        while (p != null) {
+            if (Files.isRegularFile(p.resolve("settings.gradle.kts"))) return p
+            p = p.parent
+        }
+        error("从 ${Path.of("").toAbsolutePath()} 上溯找不到仓库根（settings.gradle.kts）")
+    }
+
+    // ========================================================================
     // ⑦ 纯函数：口清单只从快照里带 sentry-config 的口来（排序稳定）
     // ========================================================================
 
@@ -491,7 +541,7 @@ class InspectionSentryPreludeTest {
             crossLinks = emptyList(),
             alarms = emptyList(),
         )
-        val ports = SnapshotCache.sentryPorts(snapshot)
+        val ports = SentryPorts.capablePorts(snapshot)
 
         assertTrue(ports.isNotEmpty(), "样本里应当有带 sentry-config 的口")
         assertEquals(ports.sorted(), ports, "排序必须稳定（审计/日志里顺序不随设备返回顺序漂移）")

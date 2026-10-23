@@ -34,12 +34,15 @@
  *   "写 running"在这条路上**无从表达**，而不是靠调用方记得别写。
  *
  * ============================================================================
- * 【默认不全量触发】
+ * 【不全量盲发，也不逼人填口】
  *
- *   272 个业务口一起触发是一次很大的设备动作。故 `ports` **必填**且最多 284 个；
+ *   272 个业务口一起触发是一次很大的设备动作，而"哪些口能收哨兵写"没有静态名单
+ *   （真机 284 个 PORT 里 272 个带 sentry-config）。⇒ `ports` **可选**：
+ *     · 不给 ⇒ 从该设备最近一份快照推导（`SentryPorts.fromSnapshot`，与巡检前置同一份逻辑）；
+ *     · 没有快照 ⇒ **409** 让调用方先跑一次巡检（不猜口名、不盲发）；
+ *     · 给了 ⇒ 按给的来（最多 284 个，逐个查字符集）。
  *   `dirs` 缺省 `["out"]`，且**一次只接受一个方向**：R2 只实测了 `out`（`in` 因织构占用未单独测），
  *   而响应里的 `statesByPort` 是"每口一个终态"——多方向会让这个形状无法忠实地表达。
- *   要两个方向请分两次调用（各自有各自的确认与审计）。
  *
  * ============================================================================
  * 【`in-use`：重入不是故障，是"已经在测"】
@@ -62,21 +65,11 @@ import com.oecm.host.web.WebHandler
 import com.oecm.host.web.WebRequest
 import com.oecm.host.web.WebResponse
 import com.oecm.host.web.WebServer
-import com.oecm.session.NetconfSession
-import com.oecm.session.NetconfXml
-import com.oecm.session.SessionArbiter
-import com.oecm.session.SessionChangedException
-import com.oecm.session.SessionFactory
-import com.oecm.session.TransportNetconfSession
 import com.oecm.southbound.model.DeviceRef
 import com.oecm.southbound.model.SentryDirection
 import com.oecm.southbound.model.SentryState
-import com.oecm.southbound.parse.NetconfXmlParserImpl
 import com.oecm.southbound.transport.NetconfTransport
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
-import com.oecm.southbound.transport.netconf.NetconfRpcErrorException
-import com.oecm.southbound.transport.netconf.NetconfTimeoutException
-import kotlinx.coroutines.runBlocking
 import java.time.Clock
 import java.time.Duration
 
@@ -87,6 +80,12 @@ object SentryStartRoutes {
 
     /** 本路由声明的路径（与其他 `*Routes.ROUTES` 同形）。 */
     val ROUTES: List<Pair<String, String>> = listOf("POST" to PATH_SENTRY_START)
+
+    /** `portsFrom` 的取值：用户显式给了口清单。 */
+    const val PORTS_FROM_EXPLICIT: String = "explicit"
+
+    /** `portsFrom` 的取值：服务端从该设备最近一份快照推导（`sentryConfig` 非空的口）。 */
+    const val PORTS_FROM_SNAPSHOT: String = "snapshot"
 
     /** 审计动作名（动作级那一条；HTTP 面另有一条 `http.post`，见 [HttpActionAudit]）。 */
     internal const val ACTION_START: String = "device.sentry.start"
@@ -118,6 +117,12 @@ object SentryStartRoutes {
         /** 审计出口（与 `AppRuntime.audit` **同一个实例**）。 */
         audit: AuditLog,
         /**
+         * 每设备最近一份快照 —— `ports` 缺省时由它推导"哪些口能收哨兵写"。
+         * ⚠️ 与巡检前置**同一个**实例（`AppRuntime.snapshotCache`）、**同一个**推导函数
+         *    （[SentryPorts.fromSnapshot]）：两个调用方必须对"能力口"有同一份答案。
+         */
+        snapshotCache: SnapshotCache = SnapshotCache(),
+        /**
          * 建传输。默认 = 真实 SSH 传输（与 `check run` **同一个** `buildTransport`）。
          * 可注入只为测试；生产装配**不传**它。
          */
@@ -131,7 +136,7 @@ object SentryStartRoutes {
         val handler = WebHandler { request ->
             handle(
                 request, config, catalog(), env, clock, audit, transportFactory,
-                pollTimeoutMs, pollIntervalMs, confirmTimeout,
+                pollTimeoutMs, pollIntervalMs, confirmTimeout, snapshotCache,
             )
         }
         server.register("POST", PATH_SENTRY_START, handler)
@@ -152,6 +157,12 @@ object SentryStartRoutes {
         pollTimeoutMs: Long = DEFAULT_POLL_TIMEOUT_MS,
         pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
         confirmTimeout: Duration = DEFAULT_CONFIRM_TIMEOUT,
+        /**
+         * 快照缓存（`ports` 缺省时推导口清单用）。
+         * ⚠️ 默认空缓存：显式给了 `ports` 时与它无关；不给 `ports` 时会得到 409（"还没有快照"）——
+         *    那是**正确**的默认，不是"少传一个参数就盲发"。
+         */
+        snapshotCache: SnapshotCache = SnapshotCache(),
     ): WebResponse {
         val caller = request.caller
 
@@ -185,7 +196,9 @@ object SentryStartRoutes {
             is PreflightResult.UnknownDevice -> {
                 HttpActionAudit.append(
                     audit, clock, caller, ACTION_START, "failed:no_device",
-                    "device" to parsed.id, "ports" to parsed.ports.joinToString(","), "dirs" to parsed.dirs.joinToString(","),
+                    "device" to parsed.id,
+                    "ports" to (parsed.explicitPorts?.size?.toString() ?: "(推导)"),
+                    "dirs" to parsed.dirs.joinToString(","),
                 )
                 return WebResponse.error(
                     404,
@@ -196,7 +209,9 @@ object SentryStartRoutes {
             is PreflightResult.NotTrusted -> {
                 HttpActionAudit.append(
                     audit, clock, caller, ACTION_START, "failed:trust_not_confirmed",
-                    "device" to parsed.id, "ports" to parsed.ports.joinToString(","), "dirs" to parsed.dirs.joinToString(","),
+                    "device" to parsed.id,
+                    "ports" to (parsed.explicitPorts?.size?.toString() ?: "(推导)"),
+                    "dirs" to parsed.dirs.joinToString(","),
                 )
                 return WebResponse(
                     409,
@@ -208,6 +223,64 @@ object SentryStartRoutes {
                         "required" to "trust.confirm",
                     ),
                 )
+            }
+        }
+
+        // ---- ③.5 口清单：显式给的优先；没给就**从快照推导**（与巡检前置同一份逻辑）----
+        //
+        // ⚠️ 为什么不"缺省 = 全部口"：真机 284 个 PORT 里只有 272 个带 sentry-config
+        //    （名单未全）。盲发会捅到 12 个没有该叶的口，设备回 unknown-element/data-missing 之类；
+        //    而"猜一下"更坏——猜错时的报错与真故障长得一样。
+        // ⚠️ 没有快照时**不猜**：409 让调用方先跑一次巡检（或显式给 ports）。
+        val ports: List<String>
+        val portsFrom: String
+        if (parsed.explicitPorts != null) {
+            ports = parsed.explicitPorts
+            portsFrom = PORTS_FROM_EXPLICIT
+        } else {
+            when (val derived = SentryPorts.fromSnapshot(snapshotCache, parsed.id)) {
+                null -> {
+                    HttpActionAudit.append(
+                        audit, clock, caller, ACTION_START, "failed:no_port_snapshot",
+                        "device" to parsed.id,
+                        "ports" to "(推导)",
+                        "dirs" to parsed.dirs.joinToString(","),
+                    )
+                    return WebResponse(
+                        409,
+                        InspectionTriggerRoutes.jsonBody(
+                            "sentry_no_port_snapshot",
+                            "这台设备还没有巡检快照 ⇒ 不知道哪些口有哨兵能力。" +
+                                "先跑一次巡检（快照会留在服务端），或者显式指定 ports。" +
+                                "⚠️ 不会盲发全部口、也不会猜口名：猜错时的报错与真故障长得一样。",
+                            "device" to parsed.id,
+                            "required" to "先跑一次巡检，或显式给出 ports",
+                        ),
+                    )
+                }
+
+                else -> {
+                    if (derived.isEmpty()) {
+                        HttpActionAudit.append(
+                            audit, clock, caller, ACTION_START, "failed:no_sentry_ports",
+                            "device" to parsed.id,
+                            "ports" to "0",
+                            "dirs" to parsed.dirs.joinToString(","),
+                        )
+                        return WebResponse(
+                            409,
+                            InspectionTriggerRoutes.jsonBody(
+                                "sentry_no_sentry_ports",
+                                "快照里这台设备没有任何带哨兵配置的口 —— 它可能就没有哨兵能力。" +
+                                    "请核对设备型号/配置；显式传 ports 也打不动没有 sentry-config 的口。",
+                                "device" to parsed.id,
+                                "required" to "核对设备是否支持哨兵",
+                            ),
+                        )
+                    }
+                    ports = derived
+                    portsFrom = PORTS_FROM_SNAPSHOT
+                }
             }
         }
 
@@ -223,7 +296,7 @@ object SentryStartRoutes {
             profile = allowed.profile,
             credential = allowed.credential,
             hostKey = allowed.hostKey,
-            ports = parsed.ports,
+            ports = ports,
             dir = dir,
             sessionConfig = config.sessionConfig(),
             clock = clock,
@@ -232,14 +305,15 @@ object SentryStartRoutes {
             pollIntervalMs = pollIntervalMs,
             confirmTimeout = confirmTimeout,
         )
-        val portsText = parsed.ports.joinToString(",")
+        val portsCount = ports.size.toString()
         return when (outcome) {
             is SentryStart.Outcome.Settled -> {
-                val terminal = SentryStart.terminalStateOf(parsed.ports, outcome.statesByPort, outcome.timedOut)
+                val terminal = SentryStart.terminalStateOf(ports, outcome.statesByPort, outcome.timedOut)
                 HttpActionAudit.append(
                     audit, clock, caller, ACTION_START, "ok",
                     "device" to deviceRef.opaqueId,
-                    "ports" to portsText,
+                    "ports" to portsCount,
+                    "ports_from" to portsFrom,
                     "dirs" to dir.name.lowercase(),
                     "terminal_state" to terminal,
                     "seen_testing" to outcome.seenTesting.toString(),
@@ -249,9 +323,10 @@ object SentryStartRoutes {
                 WebResponse.json(
                     renderResponse(
                         id = deviceRef.opaqueId,
-                        ports = parsed.ports,
+                        ports = ports,
                         dirs = parsed.dirs,
                         polled = outcome,
+                        portsFrom = portsFrom,
                         terminalState = terminal,
                     ),
                 )
@@ -261,7 +336,8 @@ object SentryStartRoutes {
                 HttpActionAudit.append(
                     audit, clock, caller, ACTION_START, "failed:in_use",
                     "device" to deviceRef.opaqueId,
-                    "ports" to portsText,
+                    "ports" to portsCount,
+                    "ports_from" to portsFrom,
                     "dirs" to dir.name.lowercase(),
                     "error_tag" to outcome.errorTag,
                     "error_app_tag" to (outcome.errorAppTag ?: ""),
@@ -272,7 +348,8 @@ object SentryStartRoutes {
                         "sentry_in_use",
                         "设备拒绝：这些口此刻正在哨兵检测中（重入不排队、不重启）。稍后再看状态或等本轮结束。",
                         "device" to deviceRef.opaqueId,
-                        "ports" to portsText,
+                        "ports" to portsCount,
+                    "ports_from" to portsFrom,
                         "error_tag" to outcome.errorTag,
                         "error_app_tag" to (outcome.errorAppTag ?: ""),
                         "device_message" to outcome.deviceMessage,
@@ -284,7 +361,8 @@ object SentryStartRoutes {
                 HttpActionAudit.append(
                     audit, clock, caller, ACTION_START, "failed:device_rejected",
                     "device" to deviceRef.opaqueId,
-                    "ports" to portsText,
+                    "ports" to portsCount,
+                    "ports_from" to portsFrom,
                     "dirs" to dir.name.lowercase(),
                     "error_tag" to outcome.errorTag,
                     "error_app_tag" to (outcome.errorAppTag ?: ""),
@@ -306,7 +384,8 @@ object SentryStartRoutes {
                 HttpActionAudit.append(
                     audit, clock, caller, ACTION_START, "failed:session_changed",
                     "device" to deviceRef.opaqueId,
-                    "ports" to portsText,
+                    "ports" to portsCount,
+                    "ports_from" to portsFrom,
                     "dirs" to dir.name.lowercase(),
                     "expected_session" to outcome.expectedSessionId,
                     "actual_session" to outcome.actualSessionId,
@@ -324,7 +403,8 @@ object SentryStartRoutes {
                         "device" to deviceRef.opaqueId,
                         "expectedSessionId" to outcome.expectedSessionId,
                         "actualSessionId" to outcome.actualSessionId,
-                        "ports" to portsText,
+                        "ports" to portsCount,
+                    "ports_from" to portsFrom,
                     ),
                 )
             }
@@ -333,7 +413,8 @@ object SentryStartRoutes {
                 HttpActionAudit.append(
                     audit, clock, caller, ACTION_START, "failed:timeout",
                     "device" to deviceRef.opaqueId,
-                    "ports" to portsText,
+                    "ports" to portsCount,
+                    "ports_from" to portsFrom,
                     "dirs" to dir.name.lowercase(),
                 )
                 log.warn("哨兵启动：等待设备回复超时（device=${deviceRef.opaqueId}）：${outcome.message}")
@@ -344,7 +425,8 @@ object SentryStartRoutes {
                         "等待设备回复超时：这次写的结果未知（设备可能已经执行了）。" +
                             "不要直接重发——请先读一次该口状态再决定。",
                         "device" to deviceRef.opaqueId,
-                        "ports" to portsText,
+                        "ports" to portsCount,
+                    "ports_from" to portsFrom,
                     ),
                 )
             }
@@ -353,7 +435,8 @@ object SentryStartRoutes {
                 HttpActionAudit.append(
                     audit, clock, caller, ACTION_START, "failed:error",
                     "device" to deviceRef.opaqueId,
-                    "ports" to portsText,
+                    "ports" to portsCount,
+                    "ports_from" to portsFrom,
                     "dirs" to dir.name.lowercase(),
                     "error" to outcome.reason,
                 )
@@ -364,7 +447,8 @@ object SentryStartRoutes {
                         "sentry_start_failed",
                         "启动哨兵检测失败（设备/连接侧问题，细节见服务端日志与审计）。",
                         "device" to deviceRef.opaqueId,
-                        "ports" to portsText,
+                        "ports" to portsCount,
+                    "ports_from" to portsFrom,
                         "reason" to outcome.reason,
                     ),
                 )
@@ -399,11 +483,15 @@ object SentryStartRoutes {
         dirs: List<String>,
         polled: SentryStart.Outcome.Settled,
         terminalState: String,
+        portsFrom: String,
     ): String = buildString {
         append('{')
         append("\"id\":").append(WebResponse.quote(id)).append(',')
         append("\"ports\":[").append(ports.joinToString(",") { WebResponse.quote(it) }).append("],")
         append("\"dirs\":[").append(dirs.joinToString(",") { WebResponse.quote(it) }).append("],")
+        // ★ 口清单从哪来：snapshot = 服务端从快照推导；explicit = 调用方给的。
+        //   读响应的人必须能一眼分清"这批口是谁选的"——它决定排查方向（去跑巡检 vs 看自己传的参数）。
+        append("\"portsFrom\":").append(WebResponse.quote(portsFrom)).append(',')
         append("\"seenTesting\":").append(WebResponse.quote(polled.seenTesting.toString())).append(',')
         append("\"terminalState\":").append(WebResponse.quote(terminalState)).append(',')
         append("\"timedOut\":").append(WebResponse.quote(polled.timedOut.toString())).append(',')
@@ -426,7 +514,11 @@ object SentryStartRoutes {
     /** 一次触发的请求（已校验）。 */
     internal data class Request(
         val id: String,
-        val ports: List<String>,
+        /**
+         * 用户显式给的口；**null = 没给**（由服务端从快照推导）。
+         * ⚠️ 空数组也算"没给"（两者对调用方的含义相同：请服务端决定）。
+         */
+        val explicitPorts: List<String>?,
         val dirs: List<String>,
     )
 
@@ -444,16 +536,22 @@ object SentryStartRoutes {
         if (id.isEmpty()) throw IllegalArgumentException("缺少 id（设备 id）")
         if (id.any { it.isISOControl() }) throw IllegalArgumentException("id 含控制字符")
 
-        val portsRaw = fields.texts("ports")
-            ?: throw IllegalArgumentException("缺少 ports：本接口必须显式给出要触发的口（不会默认全量触发 272 口）")
-        val ports = portsRaw.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (ports.isEmpty()) throw IllegalArgumentException("ports 不得为空：本接口不会默认全量触发")
-        if (ports.size > MAX_PORTS) throw IllegalArgumentException("ports 过多（上限 $MAX_PORTS 个）")
-        ports.forEach { p ->
-            if (!PORT_NAME.matches(p)) {
-                throw IllegalArgumentException(
-                    "端口名不合法：'$p'（允许字母/数字开头，后接字母、数字、点、下划线、连字符，最长 64）",
-                )
+        // ★ `ports` **可选**（t11）：缺省/空数组 ⇒ 由服务端从该设备最近一份快照推导"哨兵能力口"。
+        //   显式给出仍然是高级/排查路径（行为与 t8 一致），故这里只做校验、不填默认值。
+        //   ⚠️ 缺省时**不猜、不全量盲发**：没有快照 ⇒ 上层回 409（见 handle 的 ③.5）。
+        val explicitPorts: List<String>? = fields.texts("ports")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?.takeIf { it.isNotEmpty() }
+        if (explicitPorts != null) {
+            if (explicitPorts.size > MAX_PORTS) throw IllegalArgumentException("ports 过多（上限 $MAX_PORTS 个）")
+            explicitPorts.forEach { p ->
+                if (!PORT_NAME.matches(p)) {
+                    throw IllegalArgumentException(
+                        "端口名不合法：'$p'（允许字母/数字开头，后接字母、数字、点、下划线、连字符，最长 64）",
+                    )
+                }
             }
         }
 
@@ -468,7 +566,7 @@ object SentryStartRoutes {
         }
         if (dirs.single() !in setOf("in", "out")) throw IllegalArgumentException("dirs 只接受 in / out（收到 '${dirs.single()}'）")
 
-        return Request(id = id, ports = ports, dirs = dirs)
+        return Request(id = id, explicitPorts = explicitPorts, dirs = dirs)
     }
 
     /** 解析出来的方向（`in`/`out` → 模型枚举）。 */
@@ -614,33 +712,6 @@ object SentryStartRoutes {
                     }
                 }
             }
-        }
-    }
-
-    /**
-     * 单会话工厂：**一次请求只允许建一条会话**。
-     *
-     * ⚠️ 存在的理由就是那条真机铁律：若仲裁器在序列中途决定重连（空闲/失败），
-     *    edit 与 commit 就会落在两条会话上 —— 两者都回 `<ok/>` 而配置**静默不生效**。
-     *    故这里第 2 次 [open] 直接失败（把"需要重连"变成一个响亮的错误），
-     *    而不是悄悄给出一条新连接。
-     */
-    private class SingleSessionFactory(
-        private val profile: DeviceProfile,
-        private val credential: DeviceCredential,
-        private val hostKey: HostKeyPolicy,
-        private val clock: Clock,
-        private val transportFactory: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport,
-    ) : SessionFactory {
-        private var opened = false
-
-        override suspend fun open(device: DeviceRef): NetconfSession {
-            check(!opened) {
-                "本次哨兵启动只允许一条会话：序列中途换会话会让 edit 与 commit 分家" +
-                    "（设备对两条 RPC 都回 <ok/>，但配置静默不生效——真机 2026-10-22 实测）"
-            }
-            opened = true
-            return TransportNetconfSession(device, transportFactory(profile, credential, hostKey), clock)
         }
     }
 }

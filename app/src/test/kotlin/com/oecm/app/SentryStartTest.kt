@@ -28,6 +28,12 @@ import com.oecm.host.web.CallerSource
 import com.oecm.host.web.WebRequest
 import com.oecm.host.web.WebResponse
 import com.oecm.plugin.Reply
+import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.model.DeviceSnapshot
+import com.oecm.southbound.model.OpticalPort
+import com.oecm.southbound.model.SentryConfig
+import com.oecm.southbound.model.SentryDirection
+import com.oecm.southbound.model.SentryState
 import com.oecm.plugin.Rpc
 import com.oecm.southbound.transport.NetconfTransport
 import com.oecm.southbound.transport.netconf.NetconfRpcError
@@ -126,6 +132,9 @@ class SentryStartTest {
         val devices: FileDeviceTable = FileDeviceTable.open(dir.resolve("devices"))
         val catalog = DeviceCatalog(devices)
         val audit = InMemoryAuditLog()
+
+        /** 每设备最近一份快照（`ports` 缺省时由它推导；默认空 = 没有快照）。 */
+        val snapshotCache = SnapshotCache()
         val clock: Clock = Clock.fixed(Instant.parse("2026-10-22T09:00:00Z"), ZoneOffset.UTC)
         val config: AppConfig = AppConfigLoader.load(
             configPath = dir.resolve("app.properties").also {
@@ -148,6 +157,32 @@ class SentryStartTest {
 
         fun addDevice(id: String, fingerprint: String? = "SHA256:aaaa") {
             devices.create(id, "127.0.0.1", 830, fingerprint, "operator")
+        }
+
+        /**
+         * 种一份"上一轮巡检留下的快照"：只放哨兵能力口（`sentryConfig` 非空）。
+         *
+         * ⚠️ 直接构造模型而不是走解析器：本用例量的是**路由怎么用快照**，
+         *    不是解析器能不能解析（那有 southbound 自己的用例）。
+         */
+        fun seedSnapshot(id: String, ports: List<String>) {
+            snapshotCache.put(
+                DeviceSnapshot(
+                    deviceRef = DeviceRef(id),
+                    takenAt = Instant.parse("2026-10-22T08:00:00Z"),
+                    components = emptyList(),
+                    opticalPorts = ports.associateWith { name ->
+                        OpticalPort(
+                            ownerComponent = name,
+                            sentryConfig = listOf(
+                                SentryConfig(SentryDirection.OUT, SentryState.NORMAL),
+                            ),
+                        )
+                    },
+                    crossLinks = emptyList(),
+                    alarms = emptyList(),
+                ),
+            )
         }
 
         fun addCredential(id: String) {
@@ -194,6 +229,7 @@ class SentryStartTest {
             },
             pollTimeoutMs = pollTimeoutMs,
             pollIntervalMs = pollIntervalMs,
+            snapshotCache = snapshotCache,
         )
 
         fun actionRecords() = audit.snapshot().filter { it.action == SentryStartRoutes.ACTION_START }
@@ -227,7 +263,8 @@ class SentryStartTest {
             assertEquals(200, res.status, res.body)
             // ---- 响应字段（多一个推导字段就会红）----
             assertEquals(
-                """{"id":"DEV-1","ports":["PORT-1-1-2"],"dirs":["out"],"seenTesting":"true",""" +
+                """{"id":"DEV-1","ports":["PORT-1-1-2"],"dirs":["out"],"portsFrom":"explicit",""" +
+                    """"seenTesting":"true",""" +
                     """"terminalState":"NORMAL","timedOut":"false","polls":"2",""" +
                     """"elapsedMs":"${elapsedOf(res)}","commitConfirmed":"true",""" +
                     """"statesByPort":{"PORT-1-1-2":"NORMAL"}}""",
@@ -283,7 +320,9 @@ class SentryStartTest {
             val rec = f.actionRecords().single()
             assertEquals("ok", rec.result, rec.toString())
             assertEquals("DEV-1", rec.detail["device"])
-            assertEquals("PORT-1-1-2", rec.detail["ports"])
+            // ⚠️ t11 起审计只记**个数**（272 个口名会把一条记录撑到几 KB）：这里仍要钉住"记了人数"
+            assertEquals("1", rec.detail["ports"], "审计只记口数：${rec.detail}")
+            assertEquals("explicit", rec.detail["ports_from"])
             assertEquals("out", rec.detail["dirs"])
             assertEquals("NORMAL", rec.detail["terminal_state"])
             assertEquals("true", rec.detail["seen_testing"])
@@ -301,6 +340,103 @@ class SentryStartTest {
         xml.contains("<confirmed/>") -> "commit-confirmed"
         xml.contains("<commit/>") -> "commit-plain"
         else -> "unknown"
+    }
+
+    // ========================================================================
+    // ①.5 ★★ ports 可选：缺省从快照推导（与巡检前置同一份逻辑）；没快照 ⇒ 409、零建链
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 不给 ports + 有历史快照 ⇒ 用推导清单，portsFrom=snapshot（推导与巡检前置同一个函数）")
+    fun portsOmittedDerivesFromSnapshot(@TempDir dir: Path) {
+        fixture(dir).let { f ->
+            f.seedSnapshot("DEV-1", listOf("PORT-1-1-1", "PORT-1-1-2"))
+
+            val res = f.request("""{"id":"DEV-1"}""")
+
+            assertEquals(200, res.status, res.body)
+            assertTrue(res.body.contains(""""portsFrom":"snapshot""""), "口清单是谁选的要能一眼看出：${res.body}")
+            // 推导结果 = 与巡检前置**同一个**函数的返回值（不是路由里另写一份规则）
+            val derived = requireNotNull(SentryPorts.fromSnapshot(f.snapshotCache, "DEV-1")) {
+                "快照已种入，推导不应为 null"
+            }
+            assertEquals(listOf("PORT-1-1-1", "PORT-1-1-2"), derived)
+            assertTrue(
+                res.body.contains(""""ports":["PORT-1-1-1","PORT-1-1-2"]"""),
+                "响应里的 ports 必须是推导出来的那份：${res.body}",
+            )
+            // 触发报文里必须**恰好**是推导出来的口（多一个即盲发，少一个即漏打）
+            val edit = f.lastTransport!!.rpcs.first { it.xml.contains("<edit-config") }.xml
+            assertEquals(2, Regex("<component>").findAll(edit).count(), "一个口一个 <component>：$edit")
+            assertTrue(edit.contains("<name>PORT-1-1-1</name>"), edit)
+            assertTrue(edit.contains("<name>PORT-1-1-2</name>"), edit)
+            // 审计：ports_from 与"只记个数"两条都要在
+            val rec = f.actionRecords().single()
+            assertEquals("snapshot", rec.detail["ports_from"])
+            assertEquals("2", rec.detail["ports"], "审计只记个数，不记 272 个名字：${rec.detail}")
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 不给 ports + 没有快照 ⇒ 409 sentry_no_port_snapshot，且**零建链**（不盲发、不猜）")
+    fun portsOmittedWithoutSnapshotConflicts(@TempDir dir: Path) {
+        fixture(dir).let { f ->
+            val res = f.request("""{"id":"DEV-1"}""")
+
+            assertEquals(409, res.status, "没有快照不是 400、也不是 500：${res.body}")
+            assertTrue(res.body.contains("sentry_no_port_snapshot"), res.body)
+            assertTrue(
+                res.body.contains("先跑一次巡检"),
+                "message 要说清下一步（跑巡检或显式给 ports）：${res.body}",
+            )
+            assertEquals(0, f.transportBuilds, "★ 没有口清单就**一次设备都不碰**：${f.transportBuilds}")
+            // 被拒也要留痕（§9.1）：恰一条，且 result 说清是哪一档
+            assertEquals("failed:no_port_snapshot", f.actionRecords().single().result)
+        }
+    }
+
+    @Test
+    @DisplayName("★ 空数组等价于没给：同样走推导（不是 400，也不是空触发）")
+    fun emptyPortsArrayMeansDerive(@TempDir dir: Path) {
+        fixture(dir).let { f ->
+            f.seedSnapshot("DEV-1", listOf("PORT-1-1-2"))
+
+            val res = f.request("""{"id":"DEV-1","ports":[]}""")
+
+            assertEquals(200, res.status, res.body)
+            assertTrue(res.body.contains(""""portsFrom":"snapshot""""), res.body)
+        }
+    }
+
+    @Test
+    @DisplayName("★ 有快照但没有任何带 sentry-config 的口 ⇒ 409 sentry_no_sentry_ports（与'没快照'分开说）")
+    fun snapshotWithoutSentryPortsConflicts(@TempDir dir: Path) {
+        fixture(dir).let { f ->
+            f.seedSnapshot("DEV-1", emptyList())
+
+            val res = f.request("""{"id":"DEV-1"}""")
+
+            assertEquals(409, res.status, res.body)
+            assertTrue(res.body.contains("sentry_no_sentry_ports"), res.body)
+            assertEquals(0, f.transportBuilds)
+        }
+    }
+
+    @Test
+    @DisplayName("★ 显式 ports 仍是高级路径：portsFrom=explicit，且快照里有别的口也不会被带上")
+    fun explicitPortsAreNotMergedWithSnapshot(@TempDir dir: Path) {
+        fixture(dir).let { f ->
+            f.seedSnapshot("DEV-1", listOf("PORT-1-1-1", "PORT-1-1-2"))
+
+            val res = f.request(body(ports = """["PORT-1-1-9"]"""))
+
+            assertEquals(200, res.status, res.body)
+            assertTrue(res.body.contains(""""portsFrom":"explicit""""), res.body)
+            assertTrue(res.body.contains(""""ports":["PORT-1-1-9"]"""), "显式清单优先：${res.body}")
+            val edit = f.lastTransport!!.rpcs.first { it.xml.contains("<edit-config") }.xml
+            assertEquals(1, Regex("<component>").findAll(edit).count(), "只打显式给的那一个口：$edit")
+            assertEquals("explicit", f.actionRecords().single().detail["ports_from"])
+        }
     }
 
     // ========================================================================
@@ -367,15 +503,17 @@ class SentryStartTest {
     }
 
     @Test
-    @DisplayName("★ 请求体：ports 必填（不默认全量）、方向只一个、端口名不许带 XML 字符 ⇒ 400，且不建链")
+    @DisplayName("★ 请求体校验：ports 已可选（缺省走推导）；方向只一个、端口名不许带 XML 字符、非 JSON ⇒ 400，且不建链")
     fun badRequestNeverConnects(@TempDir dir: Path) {
         fixture(dir).let { f ->
-            val noPorts = f.request("""{"id":"DEV-1"}""")
-            assertEquals(400, noPorts.status, noPorts.body)
-            assertTrue(noPorts.body.contains("ports"), "错误要说清是 ports 缺了：${noPorts.body}")
+            // ⚠️ t11 起 `ports` **不再必填**：缺省会走"从快照推导"，没有快照时是 409（不是 400）。
+            //   这条断言仍要钉住"缺省不会被当成空触发/全量盲发"，故两者都断言。
+            val omitted = f.request("""{"id":"DEV-1"}""")
+            assertEquals(409, omitted.status, "缺 ports ⇒ 推导；没有快照 ⇒ 409（不是 400、也不是盲发）：${omitted.body}")
+            assertEquals(0, f.transportBuilds)
 
             val emptyPorts = f.request("""{"id":"DEV-1","ports":[]}""")
-            assertEquals(400, emptyPorts.status, emptyPorts.body)
+            assertEquals(409, emptyPorts.status, "空数组等价于没给 ⇒ 同样走推导：${emptyPorts.body}")
 
             val twoDirs = f.request(body(dirs = """["in","out"]"""))
             assertEquals(400, twoDirs.status, twoDirs.body)
@@ -387,11 +525,14 @@ class SentryStartTest {
             val inject = f.request(body(ports = """["PORT-1-1-2</name><x>"]"""))
             assertEquals(400, inject.status, inject.body)
 
+            // 显式口过多（上限 284 = 真机 PORT 组件总数）
+            val tooMany = f.request(body(ports = (1..300).joinToString(",", "[", "]") { "\"P$it\"" }))
+            assertEquals(400, tooMany.status, tooMany.body)
+
             val notJson = f.request("""{"id":"DEV-1","ports":["PORT-1-1-2"]} trailing""")
             assertEquals(400, notJson.status, notJson.body)
 
-            assertEquals(0, f.transportBuilds, "★ 400 一律不建链：${f.transportBuilds}")
-            assertEquals(0, f.actionRecords().size, "400 连设备 id 都没确认，不记动作级审计（HTTP 面另有）")
+            assertEquals(0, f.transportBuilds, "★ 400/409 一律不建链：${f.transportBuilds}")
         }
     }
 

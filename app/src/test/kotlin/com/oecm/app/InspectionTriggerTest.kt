@@ -493,11 +493,6 @@ class InspectionTriggerTest {
                 + "InspectionPreflight.check，巡检前置则由上层装配 + 操作者身份保证。"
                 + "transportFactory 是生产注入的真实工厂，不是测试替身。"
                 + "⇒ 后续项：把 preflight 收进 SentryStart 内部更保险",
-            ("app/src/main/kotlin/com/oecm/app/SentryStartRoutes.kt") to
-                "哨兵启动（§2-8）：建传输前必过 InspectionPreflight.check（与巡检同一条准入闸），"
-                + "被拒时在到达工厂前就 return；序列内**只允许一条会话**（有 check 断言，"
-                + "防 edit 与 commit 分家——真机 2026-10-22 实测跨会话回 ok 但静默不生效）；"
-                + "transportFactory 仅测试注入点（生产装配不传）",
             // ★ 豁免：演示/模拟路径 —— 报错文本里写着"若这是开发/演示环境，请显式使用 InsecureAcceptAnyHostKey"。
             ("app/src/main/kotlin/com/oecm/app/Adapters.kt") to
                 "豁免：模拟/演示适配器（无真机路径），不参与巡检取数；删了会弄坏无设备验收",
@@ -505,6 +500,10 @@ class InspectionTriggerTest {
             ("app/src/main/kotlin/com/oecm/app/Demo.kt") to
                 "豁免：demo 命令（演示路径）；同上，删了会弄坏无设备验收",
         )
+        // ⚠️ t11 起 `SentryStartRoutes.kt` **不再出现在清单里**：它把 transportFactory 交给
+        //    `SentryStart.start` 之后，自己既不建也不取传输（原先那条豁免是 t8 遗留，
+        //    当时路由里还有一份 SingleSessionFactory —— 那份也已删掉）。准入仍在路由里，
+        //    而"被拒就不建链"由 `SentryStartTest` 的 transportBuilds==0 断言守着。
         val hitFiles = hits.map { it.first }.toSet()
         assertEquals(
             allowed.keys, hitFiles,

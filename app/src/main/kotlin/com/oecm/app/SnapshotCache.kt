@@ -52,21 +52,65 @@ class SnapshotCache {
     fun clear() = byDevice.clear()
 
     companion object {
-        /**
-         * 快照里**能收哨兵写**的口名（`sentryConfig` 非空），按名字排序。
-         *
-         * ⚠️ 排序是为了**输出稳定**（审计/日志里的顺序不随设备返回顺序漂移）；
-         *    真机上口名恰好字典序 = 序号序，读日志的人不必对着两份列表比对。
-         * ⚠️ 只看 `opticalPorts`：`components` 里没有 sentry 信息的组件（CHASSIS/OS/FAN…）
-         *    本来就不在 `opticalPorts` 里。
-         */
-        fun sentryPorts(snapshot: DeviceSnapshot): List<String> =
-            snapshot.opticalPorts.entries
-                .filter { (_, port) -> port.sentryConfig.isNotEmpty() }
-                .map { (name, _) -> name }
-                .sorted()
-
         /** 设备 ref（测试/日志用）。 */
         fun refOf(snapshot: DeviceSnapshot): DeviceRef = snapshot.deviceRef
     }
+}
+
+/**
+ * **"这台设备哪些口能收哨兵写"的唯一推导入口**。
+ *
+ * ============================================================================
+ * 【为什么必须只有这一份】
+ *
+ *   同一个问题有两个调用方（t11 抽出来之前它们各写了一份）：
+ *     · 巡检前置（[InspectionSentry]）：触发巡检时先把哨兵打一遍；
+ *     · 按钮路由 `POST /api/devices/sentry/start`：`ports` 缺省时用它推导。
+ *   两处各写一份的后果是**分叉**：一边按"有 sentryConfig 就算"，另一边某天加了
+ *   "只看业务口"之类的判断，于是面板点出来打的口与巡检打的口不是同一批——
+ *   而两边都自称"哨兵能力口"，日志里也看不出差别。
+ *   ⇒ 规则只在 [capablePorts] 里写一次，[fromSnapshot] 是它的"带缓存查询"外壳。
+ *   （t10 的教训已经写在 `SentryStart` 的文件头：同一个动作只留一份流程。）
+ *
+ * ============================================================================
+ * 【为什么返回 `null` 与空表是两件事】
+ *
+ *   · `null` = **没有快照** ⇒ 我们不知道，处置是"先跑一次巡检"；
+ *   · 空表  = 有快照，但这台设备**一个带 sentry-config 的口都没有**
+ *            ⇒ 它可能就没有哨兵能力，处置是"看设备型号/配置"，与"去跑一次巡检"不同。
+ *   调用方（HTTP 409 的两个码、巡检的 `no_snapshot` / `no_sentry_ports`）都要分开说。
+ * ============================================================================
+ */
+internal object SentryPorts {
+
+    /**
+     * 从"该设备最近一份快照"推导哨兵能力口。
+     *
+     * @return null = 没有历史快照（**不知道**，不是"没有口"）；否则为排好序的口名（可能为空）
+     */
+    fun fromSnapshot(cache: SnapshotCache, deviceId: String): List<String>? =
+        cache.get(deviceId)?.let { capablePorts(it) }
+
+    /**
+     * 快照里**能收哨兵写**的口名（`sentryConfig` 非空），按名字排序。
+     *
+     * ⚠️ 只看 `opticalPorts`：`components` 里没有 sentry 信息的组件（CHASSIS/OS/FAN…）
+     *    本来就不在 `opticalPorts` 里。
+     * ⚠️ 排序是为了**输出稳定**（审计/日志里的顺序不随设备返回顺序漂移）；
+     *    真机上口名恰好字典序 = 序号序，读日志的人不必对着两份列表比对。
+     * ⚠️ 判断依据只有"设备自己返回过 sentryConfig"这一条 —— 不按名字前缀猜、
+     *    不拿"业务口/光源口"之类的推测替代（§15 红线 3：不得按名字前缀猜角色）。
+     */
+    fun capablePorts(snapshot: DeviceSnapshot): List<String> =
+        snapshot.opticalPorts.entries
+            .filter { (_, port) -> port.sentryConfig.isNotEmpty() }
+            .map { (name, _) -> name }
+            .sorted()
+
+    /** 该快照里**没有** sentry-config 的口（诊断用：解释"为什么这些口不在清单里"）。 */
+    fun nonCapablePorts(snapshot: DeviceSnapshot): List<String> =
+        snapshot.opticalPorts.entries
+            .filter { (_, port) -> port.sentryConfig.isEmpty() }
+            .map { (name, _) -> name }
+            .sorted()
 }

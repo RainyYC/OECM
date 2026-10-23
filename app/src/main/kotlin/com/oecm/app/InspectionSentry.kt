@@ -160,13 +160,13 @@ internal object InspectionSentry {
             caller != null && ApiCapability.DEVICE_MANAGE !in caller.capabilities ->
                 Result.Skipped(Skip.NO_CAPABILITY)
 
-            // ③ 口清单：只从设备自己返回过的快照里取。
+            // ③ 口清单：只从设备自己返回过的快照里取 —— 与按钮路由**同一个**推导入口
+            //    （`SentryPorts.fromSnapshot`；两处各写一份的话，面板打的口与巡检打的口会分叉）。
             else -> {
-                val snapshot = runtime.snapshotCache.get(deviceId)
-                if (snapshot == null) {
+                val ports = SentryPorts.fromSnapshot(runtime.snapshotCache, deviceId)
+                if (ports == null) {
                     Result.Skipped(Skip.NO_SNAPSHOT)
                 } else {
-                    val ports = SnapshotCache.sentryPorts(snapshot)
                     if (ports.isEmpty()) {
                         Result.Skipped(Skip.NO_SENTRY_PORTS)
                     } else {
