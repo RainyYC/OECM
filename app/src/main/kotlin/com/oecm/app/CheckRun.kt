@@ -282,6 +282,16 @@ internal object CheckReportRenderer {
                 }
                 val summary = counts.entries.joinToString(" ") { "${it.key}=${it.value}" }
                 appendLine("      状态：$summary")
+                // ★ 判据来源（有的话）：巡检含写操作，"本轮触发后轮询"与"快照原值"必须能分开。
+                //    ⚠️ 只印出现的来源与条数（不逐口刷屏：几百口时那会让报告读不下去）；
+                //      逐口的来源在报告数据里（`source` 字段）。
+                val bySource = r.results.mapNotNull { it.source }.groupingBy { it }.eachCount()
+                if (bySource.isNotEmpty()) {
+                    appendLine(
+                        "      来源：" + bySource.entries.sortedBy { it.key }
+                            .joinToString(" ") { "${it.key}=${it.value}" },
+                    )
+                }
                 // ⚠️ 观测值必须**单独说明**：它在计数行里只是一个词，极易被读成"通过"或"跳过"。
                 //    报告是给人看的，"这一项到底判没判"必须写在脸上。
                 counts[CheckStatus.OBSERVED]?.let { n ->

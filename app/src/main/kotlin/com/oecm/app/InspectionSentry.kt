@@ -15,7 +15,9 @@
  * 【口清单只能来自设备自己说过的快照】
  *
  *   见 [SnapshotCache] 的文件头：全量盲发会捅到 12 个没有 `sentry-config` 的口。
- *   没有历史快照 ⇒ 跳过并记 `no_snapshot`（不猜口名）。
+ *   口清单**只来自本轮**巡检取到的 components（t19 起）：不再读上一轮快照——
+ *   用旧快照决定这一轮写哪些口，等于拿旧照片决定今天动哪根光纤。
+ *   ⇒ 因而"没有历史快照 ⇒ 跳过"这条路径**不存在了**（`no_snapshot` 已删除）。
  *
  * ============================================================================
  * 【失败语义：哨兵失败**不得**让整轮巡检失败】
@@ -83,17 +85,10 @@ internal object InspectionSentry {
             "调用方没有 device.manage 能力：哨兵是写操作，不能因为「巡检被触发了」就替审批去写",
         ),
 
-        /** 该设备还没有历史快照（进程启动后的第一次巡检）。 */
-        NO_SNAPSHOT(
-            "no_snapshot",
-            "该设备还没有历史快照，不知道哪些口能收哨兵写（不猜口名、不全量盲发）；" +
-                "本次 #9 读到的会是设备当前值（可能是上一轮留下的）",
-        ),
-
-        /** 历史快照里没有任何带 sentry-config 的口。 */
+        /** 本轮取的 components 里没有任何带 sentry-config 的口。 */
         NO_SENTRY_PORTS(
             "no_sentry_ports",
-            "历史快照里没有任何带 sentry-config 的口 —— 该设备可能没有哨兵能力（先看设备型号/配置）",
+            "本轮取到的组件数据里没有任何带哨兵配置的口 —— 该设备可能没有哨兵能力（先看设备型号/配置）",
         ),
 
         /** 上一轮检测还在跑（设备回 in-use）。**不是故障**。 */
@@ -108,6 +103,8 @@ internal object InspectionSentry {
         /** 真的写下去了（不管终态是什么）。 */
         data class Started(
             val ports: Int,
+            /** 本轮轮询到的**逐口**终态（口 → wire 名）；`#9` 的 post_trigger 来源就是它。 */
+            val statesByPort: Map<String, String>,
             val terminalState: String,
             val seenTesting: Boolean,
             val timedOut: Boolean,
@@ -148,6 +145,8 @@ internal object InspectionSentry {
      *
      * @param caller HTTP 调用方；**null = 运维本地命令行**（见文件头的权限那节）
      * @param allowed 准入结论（档案+凭据+信任锚）：与取快照**同一份**，不重新判定
+     * @param capablePorts **本轮** components 里"带 sentry-config 的口"（由调用方从刚取到的
+     *   components 解析得出，走 `SentryPorts.capablePorts` 这一份规则）。空表 = 该设备没有能力口。
      * @param onLine 输出一行（CLI 打到 stdout；HTTP 侧进触发任务自己的输出缓冲）
      */
     internal fun run(
@@ -156,6 +155,7 @@ internal object InspectionSentry {
         deviceId: String,
         caller: AuthenticatedCaller?,
         allowed: ConnectDecision.Allowed,
+        capablePorts: List<String>,
         clock: Clock,
         transportFactory: (com.oecm.host.device.DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport,
         onLine: (String) -> Unit,
@@ -168,13 +168,11 @@ internal object InspectionSentry {
             caller != null && ApiCapability.DEVICE_MANAGE !in caller.capabilities ->
                 Result.Skipped(Skip.NO_CAPABILITY)
 
-            // ③ 口清单：只从设备自己返回过的快照里取 —— 与按钮路由**同一个**推导入口
-            //    （`SentryPorts.fromSnapshot`；两处各写一份的话，面板打的口与巡检打的口会分叉）。
+            // ③ 口清单：**本轮** components 的解析结果（调用方传入；规则只在
+            //    `SentryPorts.capablePorts` 里写一次，与手动触发那条路由共用同一份判据）。
             else -> {
-                val ports = SentryPorts.fromSnapshot(runtime.snapshotCache, deviceId)
-                if (ports == null) {
-                    Result.Skipped(Skip.NO_SNAPSHOT)
-                } else {
+                val ports = capablePorts
+                run {
                     if (ports.isEmpty()) {
                         Result.Skipped(Skip.NO_SENTRY_PORTS)
                     } else {
@@ -209,6 +207,7 @@ internal object InspectionSentry {
     private fun mapOutcome(outcome: SentryStart.Outcome, portCount: Int): Result = when (outcome) {
         is SentryStart.Outcome.Settled -> Result.Started(
             ports = portCount,
+            statesByPort = outcome.statesByPort,
             terminalState = SentryStart.terminalStateOf(
                 statesByPort = outcome.statesByPort,
                 timedOut = outcome.timedOut,

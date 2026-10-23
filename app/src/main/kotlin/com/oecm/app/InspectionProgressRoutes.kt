@@ -131,7 +131,7 @@ object InspectionProgressRoutes {
      * ```jsonc
      * null                                                // 还没走到这一步
      * {"state":"ran","ports":272,"terminalState":"NORMAL","polls":5,"elapsedMs":1512}
-     * {"state":"skipped","reason":"no_snapshot"}
+     * {"state":"skipped","reason":"no_capability"}
      * {"state":"failed","reason":"timeout"}
      * ```
      * ⚠️ 不输出 `null` 字段（只在有值时给键）：面板按"键在不在"就能区分 ran/skipped/failed，

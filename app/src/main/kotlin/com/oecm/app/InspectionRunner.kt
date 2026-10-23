@@ -22,12 +22,38 @@
  *       那正是本笔要防的分叉。本笔把"跑一次巡检"做成只有这一条路。
  * ============================================================================
  */
+/*
+ * OECM — app
+ * 巡检流水线：components（读）→ 哨兵（**写**）→ links/topologies/alarms（读）→ 判定
+ *
+ * ============================================================================
+ * 【★ 巡检不是只读采数，它是"动作 + 采数"的混合流程】（t19 起的口径）
+ *
+ *   ① components：本轮真的取一遍 —— **要写哪些口只能由它回答**；
+ *   ② 哨兵（**写**）：触发设备做一次检测，轮询到终态；
+ *   ③④⑤ 其余三段取数；⑥ 判定：#9 的输入 = ① 的快照 + ② 轮询到的终态。
+ *
+ *   由此带来的三件事，必须写在脸上（而不是藏在实现里）：
+ *     · **需要写权限**：调用方须有 `device.manage`；没有就跳过（`no_capability`），
+ *       而那一轮 #9 的结论只能是"基于设备遗留值"（结果里 `source=snapshot`）；
+ *     · **设备侧有副作用**：每轮巡检都会真的触发一次哨兵检测（约 1.5s），
+ *       第一轮也一样——它不是可选的预热，而是巡检的一部分；
+ *     · **有审计**：写动作落 `device.sentry.start`（`triggeredBy=inspection`），
+ *       与人在面板上点按钮走**同一条** action，靠 detail 区分来源。
+ *
+ *   ⚠️ 曾经的错误设计（t19 删除）：哨兵在第 0 步、口清单取自**上一轮**快照。
+ *      后果是"重启后第一轮跳过哨兵（no_snapshot）"——那一轮巡检其实没做哨兵，
+ *      而且用旧照片决定这一轮写哪些口，逻辑上荒谬。
+ * ============================================================================
+ */
 package com.oecm.app
 
 import com.oecm.engine.CheckEngine
+import com.oecm.plugin.SentryObservation
 import com.oecm.engine.CheckEngineImpl
 import com.oecm.engine.InspectionReport
 import com.oecm.engine.NetconfSnapshotLoader
+import com.oecm.engine.StagedSnapshotLoader
 import com.oecm.engine.SnapshotStep
 import com.oecm.engine.SnapshotUnavailableException
 import com.oecm.host.device.ConnectDecision
@@ -238,38 +264,68 @@ internal object InspectionRunner {
             )
         }
 
-        // ---- ⑦ 巡检前置：先触发哨兵光（产品决定；见 [InspectionSentry]）----
+        // ---- ⑦ 取数 + 巡检里的**写动作**（t19 重排）----
         //
-        // ⚠️ 顺序是**功能本身**：先让设备把哨兵跑完，再取快照，#9 读到的才是**刚检测完的终态**。
-        // ⚠️ 它失败**不得**中断巡检（see InspectionSentry 的文件头）：这里不 catch 是不可能的——
-        //    哨兵那侧已经把一切异常翻成结局了，返回值只用于输出与审计。
-        onSentryStart?.invoke()
-        val sentryResult = InspectionSentry.run(
-            config = config,
-            runtime = runtime,
-            deviceId = allowed.profile.id,
-            caller = caller,
-            allowed = allowed,
-            clock = clock,
-            transportFactory = transportFactory,
-            onLine = out,
-        )
-        onSentry?.invoke(sentryResult)
-
-        // ---- ⑧ 取快照 + 跑检查项 ----
+        // 顺序即语义（详见 `InspectionPhase`）：
+        //   ① components（读，全量）——**本轮**真的取一遍：要写哪些口由它回答
+        //   ② 哨兵（**写**）——触发 → 轮询到终态
+        //   ③ links ④ topologies ⑤ alarms（读）
+        //   ⑥ 判定：#9 的输入 = ① 的 components + ② 轮询到的终态（按口合并，逐条标来源）
+        //
+        // ⚠️ 为什么不能再"先用上一轮快照定口清单"：那是拿旧照片决定今天动哪根光纤。
+        //    ⇒ 重启后的第一轮也会真的触发一次哨兵（多等 ~1.5s，这钱是应当付的：
+        //      哨兵本来就是巡检的一部分，不是可选的预热）。
         val deviceRef = DeviceRef(allowed.profile.id)
         val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
             .let { raw -> if (onStep == null) raw else ProgressReportingTransport(raw, onStep) }
+        var sentryResult: InspectionSentry.Result? = null
         try {
             val loader = NetconfSnapshotLoader(transportFor = { transport }, clock = clock)
-            // ★ 取到的快照留一份在内存：**下一轮**巡检的前置哨兵要靠它知道"哪些口能收哨兵写"
-            //   （见 SnapshotCache 的文件头：口名单只有设备自己说过的那份才算数）。
-            val engine: CheckEngine = CheckEngineImpl(
-                { dev -> loader.load(dev).also { runtime.snapshotCache.put(it) } },
-                clock,
-            )
+            // ⚠️ 快照仍留一份在内存：**手动触发**那条路由（`POST /api/devices/sentry/start`
+            //    不带 ports）要靠"这台设备最近一份快照"推导端口。巡检自己**不再**用它定口清单。
+            // ⚠️ 必须**原样**转发 StagedSnapshotLoader（而不是包成 SAM lambda）：引擎要靠它
+            //    在 ① components 之后插一次写动作；包成 lambda 就丢了这个能力（启动即报错）。
+            val cachedLoader = object : StagedSnapshotLoader {
+                override suspend fun load(device: com.oecm.southbound.model.DeviceRef): com.oecm.southbound.model.DeviceSnapshot =
+                    loader.load(device).also { runtime.snapshotCache.put(it) }
+
+                override suspend fun load(
+                    device: com.oecm.southbound.model.DeviceRef,
+                    afterComponents: (suspend (com.oecm.southbound.model.DeviceSnapshot) -> Unit)?,
+                ): com.oecm.southbound.model.DeviceSnapshot =
+                    loader.load(device, afterComponents).also { runtime.snapshotCache.put(it) }
+            }
+            val engine: CheckEngine = CheckEngineImpl(cachedLoader, clock)
             val report = try {
-                runBlocking { engine.inspect(deviceRef, plan.runs) }
+                runBlocking {
+                    engine.inspect(deviceRef, plan.runs, afterComponents = { partial ->
+                        // ★ ① 已经取到（偏快照里只有 components）：口清单只从它来。
+                        val ports = SentryPorts.capablePorts(partial)
+                        onSentryStart?.invoke()
+                        val result = InspectionSentry.run(
+                            config = config,
+                            runtime = runtime,
+                            deviceId = allowed.profile.id,
+                            caller = caller,
+                            allowed = allowed,
+                            capablePorts = ports,
+                            clock = clock,
+                            transportFactory = transportFactory,
+                            onLine = out,
+                        )
+                        sentryResult = result
+                        onSentry?.invoke(result)
+                        // 把"本轮触发后轮询到的终态"交给判定层（#9 据此区分"本轮"与"遗留"）
+                        (result as? InspectionSentry.Result.Started)?.let {
+                            SentryObservation(
+                                statesByPort = it.statesByPort,
+                                polls = it.polls,
+                                elapsedMs = it.elapsedMs,
+                                timedOut = it.timedOut,
+                            )
+                        }
+                    })
+                }
             } catch (e: SnapshotUnavailableException) {
                 // ★ 进度上报"失败在第几步"：异常的 `step` 是权威（RPC 失败与**解析失败**都算）。
                 //   ⚠️ 光靠传输包装层不够：那次 RPC 可能**成功返回**而解析失败 ——
@@ -282,7 +338,7 @@ internal object InspectionRunner {
             // 报告入内存，供只读 HTTP 面取用。
             // ⚠️ 这里**只存不触发**：谁在什么时候巡检仍由显式的 `check run` / `serve --check` 决定
             //    （见 ReportHub 的文件头：HTTP 面能触发巡检 = 任何持令牌者都能让设备被巡检）。
-            runtime.reportHub.put(report, SentryProgress.of(sentryResult))
+            runtime.reportHub.put(report, sentryResult?.let { SentryProgress.of(it) })
             return InspectionOutcome.Reported(
                 report = report,
                 profile = allowed.profile,

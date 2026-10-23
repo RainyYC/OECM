@@ -57,7 +57,11 @@ class CheckEngineImpl(
     private val clock: Clock = Clock.systemUTC(),
 ) : CheckEngine {
 
-    override suspend fun inspect(device: DeviceRef, checks: List<CheckRun>): InspectionReport {
+    override suspend fun inspect(
+        device: DeviceRef,
+        checks: List<CheckRun>,
+        afterComponents: (suspend (DeviceSnapshot) -> com.oecm.plugin.SentryObservation?)?,
+    ): InspectionReport {
         val startedAt = Instant.now(clock)
 
         // ⚠️ 快照取不到时**不产出报告**：异常原样向上抛（含 NetconfSnapshotLoader 的
@@ -65,7 +69,23 @@ class CheckEngineImpl(
         //    而一份"reports 为空、notRun 列满"的报告会让人以为"巡检跑了但全都没跑"。
         //    等价的错误做法是在这里 catch 然后产一份空报告 —— 那会把
         //    "交叉数据不可用"这个**需要立刻处置**的事实降级成一条普通条目。
-        val snapshot = loader.load(device)
+        // ★ 分段取数：① components 之后先让调用方做它的事（巡检的**写动作**：触发哨兵），
+        //   然后才取 ③④⑤。写哪些口只由**本轮**的 components 回答。
+        //   ⚠️ 只有实现了 [StagedSnapshotLoader] 的 loader 才支持；其余 loader（测试假快照）
+        //      在传了钩子时明确报错，而不是**悄悄跳过**写动作（那会产出一份"看起来正常"的
+        //      报告，而实际上巡检里该做的那次写根本没做）。
+        var sentry: com.oecm.plugin.SentryObservation? = null
+        val snapshot = if (afterComponents == null) {
+            loader.load(device)
+        } else {
+            val staged = loader as? StagedSnapshotLoader
+                ?: throw IllegalStateException(
+                    "本次巡检要求在取数中途执行动作（afterComponents），但快照来源 " +
+                        "${loader::class.simpleName} 不支持分段取数（未实现 StagedSnapshotLoader）。" +
+                        "处置：用 NetconfSnapshotLoader（生产路径），或不要传 afterComponents。",
+                )
+            staged.load(device, afterComponents = { partial -> sentry = afterComponents.invoke(partial) })
+        }
 
         val reports = ArrayList<Report>(checks.size)
         val notRun = ArrayList<InspectionReport.NotRun>()
@@ -87,7 +107,7 @@ class CheckEngineImpl(
                 )
 
                 else -> {
-                    val world = EngineCheckContext(snapshot, check.config, clock)
+                    val world = EngineCheckContext(snapshot, check.config, clock, sentry)
                     val report = try {
                         check.item.run(world)
                     } catch (c: CancellationException) {
@@ -151,6 +171,7 @@ private class EngineCheckContext(
     override val snapshot: DeviceSnapshot,
     override val config: CheckConfigView,
     override val clock: Clock,
+    override val sentry: com.oecm.plugin.SentryObservation? = null,
 ) : CheckContext
 
 /**

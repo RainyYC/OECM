@@ -187,6 +187,43 @@ interface CheckContext {
 
     /** 判据阈值【只能】来自 config，不得硬编码（§15 红线 4）。 */
     val clock: java.time.Clock
+
+    /**
+     * 本轮巡检里**触发后轮询到的哨兵终态**；null = 本轮没有触发（或没触发成功）。
+     *
+     * ⚠️ 为什么它必须出现在上下文里：巡检**不是只读**——它在取到 components 之后会
+     *    真的写一次设备（触发哨兵检测），然后轮询终态。`snapshot` 里的 `sentry-state`
+     *    是**取数那一刻**读到的值（可能是上一轮留下的），两者**不是**同一个事实。
+     *    把轮询结果交给检查项，检查项才能说清"这条结论来自本轮触发后轮询，还是快照原值"。
+     *
+     * ⚠️ 两个来源都必须是**同一台设备、同一轮**（由引擎在装配时保证）：
+     *    本接口不提供"跨数据源调和"的能力——那正是 §13.3 禁止的事。
+     */
+    val sentry: SentryObservation? get() = null
+}
+
+/**
+ * 一轮巡检里，**我们自己触发**的那次哨兵检测所观察到的终态（按口）。
+ *
+ * 与 [com.oecm.southbound.model.DeviceSnapshot] 里的 `sentry-state` 的区别：
+ *   · 快照值 = 取数那一刻设备上看到的值（可能来自上一轮检测，甚至几天前）；
+ *   · 本对象 = 本轮触发后轮询到的终态（`polls` 次、耗时 `elapsedMs`）。
+ * 检查项要能区分这两者，否则"设备遗留的 NORMAL"会被当成"刚检测过"。
+ *
+ * @param statesByPort 口 → 终态 wire 名（`NORMAL` / `FAILED` / `FAULT` / `OXC_EXIST` / `UNKNOWN` …）
+ *   只含**本轮真的触发过**的口；不在表里的口，其状态只能来自快照。
+ * @param timedOut 轮询超时（终态未落定）：仍给值，但"没落定"这件事必须能被读到
+ */
+data class SentryObservation(
+    val statesByPort: Map<String, String>,
+    val polls: Int,
+    val elapsedMs: Long,
+    val timedOut: Boolean = false,
+) {
+    /** 人话摘要（进结果 detail）：本轮触发后轮询了几次、花了多久。 */
+    fun summary(): String =
+        "本轮触发后轮询 " + statesByPort.size + " 个口（" + polls + " 次，" + elapsedMs + "ms" +
+            (if (timedOut) "，超时未落定" else "") + "）"
 }
 
 /**

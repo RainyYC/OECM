@@ -104,7 +104,7 @@ class NetconfSnapshotLoader(
     private val transportFor: (DeviceRef) -> NetconfTransport,
     private val parser: NetconfXmlParser = NetconfXmlParserImpl(),
     private val clock: Clock = Clock.systemUTC(),
-) : SnapshotLoader {
+) : StagedSnapshotLoader {
 
     /** 便捷构造：单设备场景（一个 loader 只服务一条已建立的传输）。 */
     constructor(
@@ -113,7 +113,19 @@ class NetconfSnapshotLoader(
         clock: Clock = Clock.systemUTC(),
     ) : this({ transport }, parser, clock)
 
-    override suspend fun load(device: DeviceRef): DeviceSnapshot {
+    override suspend fun load(device: DeviceRef): DeviceSnapshot = load(device, afterComponents = null)
+
+    /**
+     * 分段取数：① components ⇒ [afterComponents]（巡检在这里做写动作）⇒ ③④⑤。
+     *
+     * ⚠️ 顺序是**语义**：写哪些口只能由本轮 components 回答（见 [StagedSnapshotLoader]）。
+     * ⚠️ 钩子拿到的偏快照刻意只填 components 部分：给它一份"看起来完整"的快照会让
+     *    写动作有机会去读 links/alarms（那时还没取，读到的是空 ⇒ 会做出错误决定）。
+     */
+    override suspend fun load(
+        device: DeviceRef,
+        afterComponents: (suspend (DeviceSnapshot) -> Unit)?,
+    ): DeviceSnapshot {
         val transport = transportFor(device)
 
         // ---- 四步「取数 + 解析」，逐步串行 ----
@@ -126,6 +138,21 @@ class NetconfSnapshotLoader(
             parser.parseComponents(reply.xml)
         }
         // ⚠️ links 失败会抛 CrossLinksUnavailableException（见文件头）。
+        // ★ ① 之后：把"本轮真的有哪些口带 sentry-config"交给调用方（巡检据此触发哨兵）
+        if (afterComponents != null) {
+            afterComponents(
+                DeviceSnapshot(
+                    deviceRef = device,
+                    takenAt = Instant.now(clock),
+                    components = components.components,
+                    opticalPorts = components.opticalPorts,
+                    crossLinks = emptyList(),
+                    alarms = emptyList(),
+                    missingPaths = components.missingPaths,
+                ),
+            )
+        }
+
         val links = step(device, SnapshotStep.CROSS_LINKS, transport) { reply ->
             parser.parseCrossLinks(reply.xml)
         }

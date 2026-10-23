@@ -26,6 +26,28 @@ fun interface SnapshotLoader {
 }
 
 /**
+ * **分段取数**：先取 components，做一件事（巡检的写动作），再取剩下三步并组装。
+ *
+ * ⚠️ 为什么引擎要认识"分段"这件事：巡检**不是只读**——它包含一次写（触发哨兵检测），
+ *    而写哪些口只能由**本轮**的 components 回答（用上一轮的快照决定这一轮写什么，
+ *    等于拿旧照片决定今天动哪根光纤）。故取数必须能被"拦一下"。
+ * ⚠️ 不塞进 [SnapshotLoader]：那是 `fun interface`（SAM 构造被大量测试用着），
+ *    加第二个方法会让所有 `SnapshotLoader { … }` 的写法失效；而"能分段的 loader"
+ *    本来就只有真实实现一个。
+ */
+interface StagedSnapshotLoader : SnapshotLoader {
+
+    /**
+     * @param afterComponents ① 之后、③④⑤ 之前调用；参数是**只含 components 的偏快照**
+     *   （`DeviceSnapshot` 的其余字段为空）。null = 不挂（行为与 [load] 完全一致）。
+     */
+    suspend fun load(
+        device: DeviceRef,
+        afterComponents: (suspend (DeviceSnapshot) -> Unit)?,
+    ): DeviceSnapshot
+}
+
+/**
  * 一个待执行的检查项。
  *
  * @param checkId §2 的编号 "1".."12"（与 [CheckItem.id] 一致）
@@ -130,5 +152,17 @@ data class InspectionReport(
  *  3. **不判定业务语义**：引擎只编排，不解释结果、不设阈值。
  */
 interface CheckEngine {
-    suspend fun inspect(device: DeviceRef, checks: List<CheckRun>): InspectionReport
+    /**
+     * 跑一次巡检。
+     *
+     * @param afterComponents ① components 取到之后、③④⑤ 之前执行（巡检的**写动作**就挂这里）；
+     *   返回本轮"触发后轮询"观察到的哨兵终态（null = 本轮没有触发成功）。
+     *   ⚠️ 返回 null 时，检查项拿到的 `ctx.sentry` 也是 null ⇒ 它们只能读快照值，
+     *      并在结果里把来源标成 `snapshot`（"可能是设备遗留值"）。
+     */
+    suspend fun inspect(
+        device: DeviceRef,
+        checks: List<CheckRun>,
+        afterComponents: (suspend (DeviceSnapshot) -> com.oecm.plugin.SentryObservation?)? = null,
+    ): InspectionReport
 }

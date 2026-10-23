@@ -13,8 +13,9 @@
  *   分母也不是常量：`totalSteps = InspectionPhase.entries.size`（今天 = 5）。
  *   将来若数据源增加，分母自动跟着变 —— 不会出现"分母写死，实际多了一步"。
  *
- * ★ 2026-10-23（t15）：**哨兵前置**也是这条流水线上的一步（它排在取数之前，
- *   且它的结果决定 #9 的结论是不是"本轮的"）。故它进 [InspectionPhase]：
+ * ★ 2026-10-23（t19）：**哨兵（写）排在 components 之后**（口清单来自本轮取到的
+ *   components，不再依赖上一轮快照），它的结果决定 #9 的结论是不是"本轮的"。
+ *   故它进 [InspectionPhase]，且顺序即语义：components → sentry → links → topologies → alarms。
  *     · 分母 4 → **5**；
  *     · 它**总是**被走过（跳过也算走过）——否则"这一轮 #9 为什么不是新的"就无处解释；
  *     · 它的结构化结果放在 [InspectionProgress.sentry]（见 [SentryProgress]）。
@@ -50,22 +51,28 @@ import java.time.Instant
  *
  * ⚠️ 取数四步的 wire **照抄** [SnapshotStep.wire]（`components`/`links`/`topologies`/`alarms`），
  *    不另起一套名字：失败在第几步，在进度、异常、日志里必须指的是同一步。
- * ⚠️ 哨兵排在最前（`sentry`）：它跑完才取快照 ⇒ #9 读到的才是"刚检测完的终态"。
+ * ⚠️ 哨兵（`sentry`，**写操作**）排在 components **之后、其余取数之前**（t19）：
+ *    要写哪些口只能由**本轮**取到的 components 回答。
  */
 enum class InspectionPhase(val wire: String) {
-    /** 巡检前置：触发哨兵光（`InspectionSentry`）。跳过也算走过这一步。 */
-    SENTRY("sentry"),
-
-    /** 1. 组件 / 光口 / 功率 / 阈值。 */
+    /** 1. 组件 / 光口 / 功率 / 阈值。**本轮真的取一遍**：哨兵要写哪些口由它回答。 */
     COMPONENTS("components"),
 
-    /** 2. 交叉链路。 */
+    /**
+     * 2. 哨兵（**写**）：触发检测 → 轮询到终态。跳过也算走过这一步。
+     *
+     * ⚠️ 必须在 components 之后：口清单来自本轮 components
+     *    （用上一轮的快照决定这一轮写什么，等于拿旧照片决定今天动哪根光纤）。
+     */
+    SENTRY("sentry"),
+
+    /** 3. 交叉链路。 */
     CROSS_LINKS("links"),
 
-    /** 3. 拓扑登记。 */
+    /** 4. 拓扑登记。 */
     TOPOLOGIES("topologies"),
 
-    /** 4. 当前告警。 */
+    /** 5. 当前告警。 */
     ALARMS("alarms");
 
     companion object {
@@ -82,7 +89,7 @@ enum class InspectionPhase(val wire: String) {
  *
  * ```jsonc
  * { "state": "ran",     "ports": 272, "terminalState": "NORMAL", "polls": 5, "elapsedMs": 1512 }
- * { "state": "skipped", "reason": "no_snapshot" }
+ * { "state": "skipped", "reason": "disabled" }
  * { "state": "failed",  "reason": "timeout" }
  * ```
  *
@@ -118,7 +125,7 @@ data class SentryProgress(
      *    "设备遗留的 PASS"当成"刚检测过"。
      */
     fun sentence(): String = when (state) {
-        State.RAN -> "本轮哨兵已执行：$ports 个口，终态 $terminalState（轮询 $polls 次，${elapsedMs}ms）"
+        State.RAN -> "本轮哨兵已执行：$ports 个口，触发后轮询 $polls 次得终态 $terminalState（${elapsedMs}ms）"
         State.SKIPPED -> "本轮哨兵未执行：${skipWhy(reason)} ⇒ #9 读到的是设备当前值，不是本轮检测结果"
         State.FAILED -> "本轮哨兵未成：${reason ?: "未知原因"} ⇒ #9 读到的是设备当前值，不是本轮检测结果"
     }
@@ -149,7 +156,6 @@ data class SentryProgress(
         private fun skipWhy(reason: String?): String = when (reason) {
             "disabled" -> "配置里把「巡检前置哨兵」关掉了"
             "no_capability" -> "调用方没有设备管理权限（哨兵是写操作）"
-            "no_snapshot" -> "这台设备还没有历史快照，不知道哪些口有哨兵能力"
             "no_sentry_ports" -> "这台设备没有任何带哨兵配置的口"
             "in_use" -> "设备回 in-use（上一轮检测还在跑）"
             else -> "原因 $reason"

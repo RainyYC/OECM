@@ -176,6 +176,9 @@ object WebApiRoutes {
                     append(",\"expected\":").append(quote(c.expected))
                     append(",\"actual\":").append(quote(c.actual))
                     append(",\"detail\":").append(quote(c.detail))
+                    // ★ 判据来源（`post_trigger` / `snapshot` / null）：巡检含写操作，
+                    //   同一口的两份值必须在**结构上**分得开，不能让面板去解析 detail 文本。
+                    append(",\"source\":").append(quote(c.source))
                     append("}")
                 }
                 append("]}")

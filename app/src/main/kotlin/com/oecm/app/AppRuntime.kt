@@ -113,7 +113,7 @@ class AppRuntime internal constructor(
      * **每设备最近一份快照**（巡检前置的哨兵从这里取"哪些口能收哨兵写"，见 [SnapshotCache]）。
      *
      * ⚠️ 内存态：重启即清 —— 快照是"设备当前状态"的事实，落盘会被当成"现在还是这样"。
-     *    故进程起来后的**第一轮**巡检一定是 `sentry_skipped: no_snapshot`（如实行为，不是缺陷）。
+     *    ⚠️ t19 起巡检**不再**依赖它：口清单来自本轮 components，第一轮也会真的触发哨兵。
      */
     val snapshotCache: SnapshotCache,
     /**

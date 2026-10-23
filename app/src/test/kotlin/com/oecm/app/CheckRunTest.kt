@@ -593,6 +593,7 @@ class CheckRunTest {
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
         val runtime = AppRuntime.assemble(config, AssemblyOverrides(env = emptyMap()))
         val counter = java.util.concurrent.atomic.AtomicInteger(0)
+        val counterLabels = java.util.Collections.synchronizedList(ArrayList<String>())
         try {
             val code = CheckRunCommand.run(
                 config = config,
@@ -602,12 +603,36 @@ class CheckRunTest {
                 env = emptyMap(),
                 out = {},
                 err = {},
-                transportFactory = { p, c, k -> CountingWrapper(CheckRunCommand.buildTransport(p, c, k), counter) },
+                transportFactory = { p, c, k ->
+                    CountingWrapper(CheckRunCommand.buildTransport(p, c, k), counter, counterLabels)
+                },
             )
             assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code")
-            assertEquals(4, counter.get(),
-                "check run 全程只允许四次固定取数（§2 + topologies；§4.8：逐口外推 P95 640 秒）：" +
-                    "实际=${counter.get()}")
+            // ⚠️ t19：巡检**不是只读**——它在 components 之后会触发一次哨兵（写）。
+            //    故"全程只 4 次 RPC"这个说法不再成立，正确的不变式拆成两条：
+            //      ① **取数**恰好 4 次、且不随端口数增长（§4.8 防逐口，原意一字未动）；
+            //      ② **哨兵写**是**批量**的：每次巡检 1 条 edit + 1 条 confirmed-commit +
+            //         若干次轮询 + 1 条确认 commit —— 与端口数无关（逐口写会变成 5 倍/284 倍）。
+            val labels = counterLabels.toList()
+            val snapshotLabels = labels.filter { it in SNAPSHOT_LABELS }
+            val sentryLabels = labels.filter { it !in SNAPSHOT_LABELS }
+            assertEquals(
+                4, snapshotLabels.size,
+                "取数只允许四次固定 RPC（§2 + topologies；§4.8：逐口外推 P95 640 秒）：实际=$labels",
+            )
+            assertEquals(
+                listOf("edit-config-candidate", "commit-confirmed"),
+                sentryLabels.take(2),
+                "哨兵的写必须是**一条**批量 edit + 一条 confirmed-commit（不是逐口）：$sentryLabels",
+            )
+            assertEquals(
+                1, sentryLabels.count { it == "commit" },
+                "确认 commit 只发一次：$sentryLabels",
+            )
+            assertTrue(
+                sentryLabels.drop(2).dropLast(1).all { it == "get-subtree" },
+                "哨兵中间只能是轮询 get（一次读全部口）：$sentryLabels",
+            )
             // ✅ 第 4 对样本**已接进** `SampleSet`/`sampleScript`（t30）：topologies 那次 RPC 拿到的是
             //    **真样本**，mock 路径与真机同形 —— 不再是"落到 mock 默认回复（`<ok/>`）⇒
             //    引擎按「设备没有拓扑登记」处理"那个缺口了。缺口期的行为由 `DemoPipelineTest`
@@ -710,13 +735,22 @@ class CheckRunTest {
     }
 
     /** 端到端计数：包住真实传输，数"这个命令一共发了几次 RPC"。 */
+    /** 四步取数的 label（与 `ProgressReportingTransport` 认的那组同源）。 */
+    private val SNAPSHOT_LABELS: Set<String> =
+        com.oecm.engine.SnapshotStep.entries
+            .map { com.oecm.engine.InspectionFilters.of(it).label }
+            .toSet()
+
     private class CountingWrapper(
         private val delegate: com.oecm.southbound.transport.NetconfTransport,
         private val counter: java.util.concurrent.atomic.AtomicInteger,
+        /** 收到的 RPC label 序列（t19：要能分开"取数"与"哨兵写"两类）。 */
+        private val labels: MutableList<String> = java.util.Collections.synchronizedList(ArrayList()),
     ) : com.oecm.southbound.transport.NetconfTransport {
         override val protocol: String get() = delegate.protocol
         override suspend fun rpc(request: Rpc): Reply {
             counter.incrementAndGet()
+            labels += request.label
             return delegate.rpc(request)
         }
         override fun close() = delegate.close()

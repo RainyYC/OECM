@@ -540,11 +540,12 @@ class InspectionTriggerTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★★ 获批的巡检恰好 4 次 RPC（计数替身：多一次少一次都红）")
+    @DisplayName("★★ 获批的巡检：取数恰好 4 次 RPC，且哨兵是**批量**写（不随口数增长）")
     @Timeout(120)
     fun acceptedInspectionMakesExactlyFourRpcs(@TempDir dir: Path) {
         val runtime = assembleForRealRun(dir)
         val calls = AtomicInteger(0)
+        val labels = java.util.Collections.synchronizedList(ArrayList<String>())
         val reported = java.util.concurrent.atomic.AtomicReference<InspectionOutcome?>()
         val errText = java.util.concurrent.atomic.AtomicReference("")
         val done = CountDownLatch(1)
@@ -563,6 +564,7 @@ class InspectionTriggerTest {
                     CountingTransport(
                         CheckRunCommand.buildTransport(profile, credential, policy),
                         calls,
+                        labels,
                     )
                 },
             )
@@ -579,20 +581,51 @@ class InspectionTriggerTest {
                 reported.get() is InspectionOutcome.Reported,
                 "夹具前提：应当产出报告（否则计不到 4 次取数）：${reported.get()}；err=\n${errText.get()}",
             )
-            assertEquals(4, calls.get(), "巡检取数必须**恰好** 4 次 RPC（§4.8：禁止逐口 RPC）")
+            // ⚠️ t19：巡检含一次**写**（触发哨兵），故总数不再是 4。
+            //    不变式拆成两条（原意不变：**条数固定、不随端口数增长**）：
+            //      ① 取数恰好 4 次（§4.8 防逐口）；
+            //      ② 哨兵写是批量的：1 条 edit + 1 条 confirmed-commit + 若干轮询 + 1 条 commit。
+            val snapshotLabels = labels.filter { it in SNAPSHOT_LABELS }
+            val sentryLabels = labels.filter { it !in SNAPSHOT_LABELS }
+            assertEquals(
+                4, snapshotLabels.size,
+                "取数必须**恰好** 4 次 RPC（§4.8：禁止逐口 RPC）：$labels",
+            )
+            assertEquals(
+                listOf("edit-config-candidate", "commit-confirmed"),
+                sentryLabels.take(2),
+                "哨兵的写必须是一条批量 edit + 一条 confirmed-commit（不是逐口）：$sentryLabels",
+            )
+            assertEquals(
+                1, sentryLabels.count { it == "commit" },
+                "确认 commit 只发一次：$sentryLabels",
+            )
+            assertEquals(
+                snapshotLabels.size + sentryLabels.size, calls.get(),
+                "计数替身与 label 序列必须一致：calls=${calls.get()} labels=$labels",
+            )
         } finally {
             runtime.close()
         }
     }
 
+    /** 四步取数的 label（与 `ProgressReportingTransport` 认的那组同源）。 */
+    private val SNAPSHOT_LABELS: Set<String> =
+        com.oecm.engine.SnapshotStep.entries
+            .map { com.oecm.engine.InspectionFilters.of(it).label }
+            .toSet()
+
     /** 只数 RPC 次数的传输替身（把真实 transport 包一层）。 */
     private class CountingTransport(
         private val delegate: com.oecm.southbound.transport.NetconfTransport,
         private val counter: AtomicInteger,
+        /** RPC label 序列（t19：要能分开"取数"与"哨兵写"）。 */
+        private val labels: MutableList<String> = java.util.Collections.synchronizedList(ArrayList()),
     ) : com.oecm.southbound.transport.NetconfTransport {
         override val protocol: String get() = delegate.protocol
         override suspend fun rpc(request: com.oecm.plugin.Rpc): com.oecm.plugin.Reply {
             counter.incrementAndGet()
+            labels += request.label
             return delegate.rpc(request)
         }
         override fun close() = delegate.close()

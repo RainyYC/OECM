@@ -69,8 +69,12 @@ class InspectionProgressTest {
         override val protocol: String = "gated-fake"
 
         override suspend fun rpc(request: Rpc): Reply {
-            val n = rpcCount.incrementAndGet()
-            if (n == gateAtCall) {
+            // ⚠️ t19：门闩只数**取数**那几步。哨兵（写）排在第一与第二段取数之间，
+            //    它也走这条工厂 ⇒ 若把它的报文也计数，"卡在第 2 步取数"就会变成
+            //    "卡在哨兵的某条报文"，量到的就不是取数进度了。
+            val isSnapshotStep = request.label in SNAPSHOT_LABELS
+            val n = if (isSnapshotStep) rpcCount.incrementAndGet() else rpcCount.get()
+            if (isSnapshotStep && n == gateAtCall) {
                 entered.countDown()
                 gate.await(30, TimeUnit.SECONDS)
             }
@@ -79,6 +83,14 @@ class InspectionProgressTest {
         }
 
         override fun close() = Unit
+
+        private companion object {
+            /** 四步取数的 label（与 `ProgressReportingTransport` 认的那组同源）。 */
+            val SNAPSHOT_LABELS: Set<String> =
+                com.oecm.engine.SnapshotStep.entries
+                    .map { com.oecm.engine.InspectionFilters.of(it).label }
+                    .toSet()
+        }
     }
 
     private fun gatedFactory(transport: GatedTransport): (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
@@ -261,10 +273,15 @@ class InspectionProgressTest {
             // ★ 分母 = 阶段数 = 哨兵 + 4 步取数（今天 5）
             assertEquals(InspectionPhase.entries.size, before.totalSteps, "分母 = 阶段数（哨兵 + 4 步取数）")
             // ★ 分子 = 哨兵（本夹具没有历史快照 ⇒ 跳过，但**跳过也算走过**）+ 第 1 步取数 = 2
-            assertEquals(2, before.doneSteps, "哨兵已走过 + 第 1 步取数已完成、第 2 步被卡住 ⇒ 分子必须是 2：$before")
-            assertEquals(InspectionPhase.CROSS_LINKS, before.currentStep, "正在做的必须是第 2 步取数：$before")
+            // ★ 顺序（t19）：components 先完成、哨兵再走过、然后第 2 步取数（links）被卡住
+            assertEquals(2, before.doneSteps, "components + 哨兵都走过、links 被卡住 ⇒ 分子必须是 2：$before")
+            assertEquals(InspectionPhase.CROSS_LINKS, before.currentStep, "正在做的必须是 links 那一步取数：$before")
             // 哨兵那一步的结果必须已经落库（面板据此解释 #9 的结论是不是本轮的）
-            assertEquals(SentryProgress.State.SKIPPED, before.sentry?.state, "本夹具没有历史快照 ⇒ 哨兵应记 skipped：$before")
+            // ⚠️ t19：mock 设备有哨兵能力口 + human 有写权限 ⇒ 本轮第一轮就真的跑（不是 skipped）
+            assertEquals(
+                SentryProgress.State.RAN, before.sentry?.state,
+                "第一轮也必须真的触发哨兵（口清单来自本轮 components）：$before",
+            )
             assertNull(before.finishedAt, "还没结束：$before")
 
             // ---- 放行 ----
@@ -506,9 +523,9 @@ class InspectionProgressTest {
         // ★★ 分母 = 阶段表的大小，且**哨兵排在最前**（它跑完才取快照）。
         //    这条是"加步骤却没改分母"的守卫：以后谁再加一个阶段，这里必须一起改。
         assertEquals(
-            listOf("sentry", "components", "links", "topologies", "alarms"),
+            listOf("components", "sentry", "links", "topologies", "alarms"),
             InspectionPhase.entries.map { it.wire },
-            "阶段表 = 哨兵 + 4 步取数（顺序即执行顺序）",
+            "阶段表 = components → 哨兵（写）→ 其余三步取数（顺序即执行顺序）",
         )
         assertEquals(5, InspectionPhase.entries.size, "★ 分母钉住 5（面板按 doneSteps/totalSteps 画条）")
         // 取数阶段必须与引擎步一一对应（按 wire 对齐，不另造词）

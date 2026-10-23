@@ -27,6 +27,7 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -174,11 +175,13 @@ class InspectionEndToEndTest {
                         Regex("\"totalSteps\":5").containsMatchIn(body),
                     "哨兵 + 4 步取数都该完成（5/5）：$body",
                 )
-                // ★ 且哨兵那一步的结局要能被读到（本夹具无历史快照 ⇒ skipped/no_snapshot）
+                // ★ 且哨兵那一步的结局要能被读到。
+                //   ⚠️ t19：口清单改成本轮 components ⇒ 第一轮就真的跑哨兵（不再有 no_snapshot）
                 assertTrue(
-                    body.contains("\"sentry\":{\"state\":\"skipped\",\"reason\":\"no_snapshot\"}"),
-                    "进度里必须有哨兵那一步的结构化结果：$body",
+                    body.contains("\"sentry\":{\"state\":\"ran\""),
+                    "进度里必须有哨兵那一步的结构化结果（本夹具第一轮就该 ran）：$body",
                 )
+                assertFalse(body.contains("no_snapshot"), "no_snapshot 这个原因已删除：$body")
                 assertEquals(JobState.SUCCESS.name, state)
             } finally {
                 runtime.close()

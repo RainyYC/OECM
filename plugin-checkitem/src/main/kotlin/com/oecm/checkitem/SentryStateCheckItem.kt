@@ -331,10 +331,34 @@ object SentryStateJudge {
             .distinct()
             .sorted()
 
-    fun run(snapshot: DeviceSnapshot, config: SentryStateConfig): List<CheckResult> =
-        universe(snapshot, config).map { judge(it, snapshot, config) }
+    /**
+     * 本轮"触发后轮询"的值的来源标记（与 `CheckResult.source` 的闭集一致）。
+     *
+     * ⚠️ 这两个词是**给机器看的**：面板/聚合据此判断"这条结论是不是本轮测的"，
+     *    不必解析 detail 里的中文。巡检含写操作 ⇒ 同一口的两份值必须能区分。
+     */
+    const val SOURCE_POST_TRIGGER: String = "post_trigger"
+    const val SOURCE_SNAPSHOT: String = "snapshot"
 
-    fun judge(port: String, snapshot: DeviceSnapshot, config: SentryStateConfig): CheckResult {
+    fun run(
+        snapshot: DeviceSnapshot,
+        config: SentryStateConfig,
+        /** 本轮触发后轮询到的逐口终态（口 → wire 名）；空 = 本轮没触发成功。 */
+        observedStates: Map<String, String> = emptyMap(),
+        /** 观察摘要（"本轮触发后轮询 N 个口（4 次，1644ms）"）；null = 没有观察值。 */
+        observationSummary: String? = null,
+    ): List<CheckResult> = universe(snapshot, config).map {
+        judge(it, snapshot, config, observedStates[it], observationSummary)
+    }
+
+    fun judge(
+        port: String,
+        snapshot: DeviceSnapshot,
+        config: SentryStateConfig,
+        /** 该口本轮触发后轮询到的终态（wire 名）；null = 只能读快照。 */
+        observedWire: String? = null,
+        observationSummary: String? = null,
+    ): CheckResult {
         // ---- 1. 配置声明"本项对该口不适用" ----
         if (port in config.notApplicablePorts) {
             return CheckResult(
@@ -385,10 +409,30 @@ object SentryStateJudge {
         )
 
         val readings = SentryDirection.entries.map { read(it, port, opticalPort, snapshot) }
-        val summary = readings.joinToString(", ") { "${it.dir.name}=${textOf(it)}" }
+        val snapshotSummary = readings.joinToString(", ") { "${it.dir.name}=${textOf(it)}" }
+
+        // ★ 本轮触发后轮询到的终态：**优先**于快照值，并标出来源（`source`）。
+        //   ⚠️ 两者不是同一件事：快照值是"取数那一刻设备上的值"（可能上一轮留下的），
+        //      观察值是"我们刚刚写下去、等它跑完读到的终态"。同一个口两份值必须能区分。
+        val observedState: SentryState? = observedWire?.let { wire ->
+            SentryState.entries.firstOrNull { it.name == wire } ?: SentryState.UNKNOWN
+        }
+        val source = if (observedState != null) SOURCE_POST_TRIGGER else SOURCE_SNAPSHOT
+        val summary = if (observedState != null) {
+            "本轮触发后轮询=${observedState.name}（快照原值 $snapshotSummary）"
+        } else {
+            snapshotSummary
+        }
+        val sourceNote = if (observationSummary != null) {
+            "来源：$observationSummary（本口的终态取自触发后轮询）"
+        } else {
+            "来源：本次快照原值（本轮未触发哨兵 ⇒ 这可能是设备遗留值，不是本轮检测结果）"
+        }
 
         // ---- 3. 没读到 / 读不懂：一律 DATA_MISSING（不判通过、不判未通过、不套 missing_data_policy）----
-        readings.filterIsInstance<SentryReading.Absent>().takeIf { it.isNotEmpty() }?.let { absent ->
+        readings.filterIsInstance<SentryReading.Absent>()
+            .takeIf { it.isNotEmpty() && observedState == null }
+            ?.let { absent ->
             val detail = absent.joinToString("；") {
                 val what = if (it.wholeConfigMissing) {
                     "整块 ${SentryStateKeys.LEAF_SENTRY_CONFIG} 缺席"
@@ -404,15 +448,19 @@ object SentryStateJudge {
                 actual = summary,
                 detail = "数据缺失：$detail。" +
                     "⚠️ 缺失不得当作 ${SentryStateKeys.EXPECTED.name}（§13.1-2：读不到 ≠ 正常；" +
-                    "也不得当作故障）。",
+                    "也不得当作故障）。；$sourceNote",
+                source = source,
             )
         }
         // ---- 3.5 TESTING：测试进行中（无条件过渡态；先于 UNKNOWN 判，见下的说明）----
         //  ⚠️ 顺序：TESTING 在 UNKNOWN 之前。若一条口 in=TESTING、out=取值不可识别，
         //     最贴近事实的说法是"正在测试"（设备明确处于该过程），而不是"读不到"。
         //     两者都不是结论，都不会着绿/着红；这里选择的依据是"哪个事实更确定"。
-        val testing = readings.filterIsInstance<SentryReading.Value>()
-            .firstOrNull { it.state in SentryStateKeys.ALWAYS_TRANSIENT }
+        // 有效取值：有观察值就用它（口粒度；两个方向视为同一终态），否则用快照读数
+        val values: List<SentryState> =
+            if (observedState != null) listOf(observedState)
+            else readings.map { (it as SentryReading.Value).state }
+        val testing = values.firstOrNull { it in SentryStateKeys.ALWAYS_TRANSIENT }
         if (testing != null) {
             return CheckResult(
                 checkId = CHECK_ID,
@@ -420,28 +468,28 @@ object SentryStateJudge {
                 status = CheckStatus.PENDING_CONVERGENCE,
                 expected = expectedText(config),
                 actual = summary,
-                detail = "哨兵测试进行中：${testing.dir.name} 的 sentry-state = ${testing.state.name}。" +
+                detail = "哨兵测试进行中：sentry-state = ${testing.name}。" +
                     "该状态是触发后的瞬时态（真机实测 ~0.4s 可读到，跑完落 ${SentryState.NORMAL.name} / " +
                     "${SentryState.FAILED.name} / ${SentryState.FAULT.name}）——" +
-                    "此刻既不是正常，也不是未通过；等它落定后再看一次即可下结论。",
+                    "此刻既不是正常，也不是未通过；等它落定后再看一次即可下结论。；$sourceNote",
+                source = source,
             )
         }
 
         // ---- 4. 取值不在模型词汇表内（UNKNOWN）：不猜好坏 ----
-        readings.filterIsInstance<SentryReading.Value>()
-            .firstOrNull { it.state == SentryState.UNKNOWN }?.let { unknown ->
+        values.firstOrNull { it == SentryState.UNKNOWN }?.let { unknown ->
             return dataMissing(
                 port,
                 expected = expectedText(config),
                 actual = summary,
-                detail = "取值不在模型词汇表内：${unknown.dir.name} 的 sentry-state = ${SentryState.UNKNOWN.name}。" +
+                detail = "取值不在模型词汇表内：sentry-state = ${SentryState.UNKNOWN.name}。" +
                     "这表示设备返回的值不在模型的 ${SentryState.entries.map { it.name }} 里" +
                     "（模型不收录的字符串由解析层丢弃并记缺失；原值未保留）。" +
-                    "本项不猜好坏：既不判通过，也不判未通过。",
+                    "本项不猜好坏：既不判通过，也不判未通过。；$sourceNote",
+                source = source,
             )
         }
 
-        val values = readings.map { (it as SentryReading.Value).state }
         val tolerated = values.filter { it in config.tolerate }
 
         // ---- 4. 容忍态：待收敛（不是 FAIL，也不是 PASS）----
@@ -455,7 +503,8 @@ object SentryStateJudge {
                 detail = "处于容忍的过渡态：${tolerated.map { it.name }.distinct().sorted()}（容忍集合=[" +
                     "${config.tolerateText}]）。交叉作业后哨兵状态会短暂变为 " +
                     "${SentryState.OXC_EXIST.name}，数分钟内随巡检回落（§4.7）——" +
-                    "此刻既不是正常，也不是故障；收敛后再看一次即可下结论。",
+                    "此刻既不是正常，也不是故障；收敛后再看一次即可下结论。；$sourceNote",
+                source = source,
             )
         }
 
@@ -468,13 +517,14 @@ object SentryStateJudge {
             expected = expectedText(config),
             actual = summary,
             detail = if (allNormal) {
-                "in/out 两个方向的 sentry-state 都是 ${SentryStateKeys.EXPECTED.name}（判据 kind=${SentryStateKeys.KIND_EQUALS}，" +
-                    "值来自配置；容忍集合=[${config.tolerateText}]；角色=${role.wireName}）"
+                "sentry-state 都是 ${SentryStateKeys.EXPECTED.name}（判据 kind=${SentryStateKeys.KIND_EQUALS}，" +
+                    "值来自配置；容忍集合=[${config.tolerateText}]；角色=${role.wireName}）。$sourceNote"
             } else {
-                "in/out 两个方向的 sentry-state 必须都是 ${SentryStateKeys.EXPECTED.name}，实际=$summary。" +
+                "sentry-state 必须都是 ${SentryStateKeys.EXPECTED.name}，实际=$summary。" +
                     "这些取值不在容忍集合 [${config.tolerateText}] 内，故判未通过（不是过渡态）。" +
-                    "⚠️ 判据不读交叉链表：哨兵状态与交叉活性是两个事实（§13.3）"
+                    "⚠️ 判据不读交叉链表：哨兵状态与交叉活性是两个事实（§13.3）。$sourceNote"
             },
+            source = source,
         )
     }
 
@@ -518,6 +568,7 @@ object SentryStateJudge {
         expected: String,
         actual: String?,
         detail: String,
+        source: String? = null,
     ): CheckResult = CheckResult(
         checkId = CHECK_ID,
         subject = port,
@@ -527,6 +578,7 @@ object SentryStateJudge {
         //    "本项到底拿到了哪些值"，否则 detail 里那句"实际=…"会没地方放。
         actual = actual,
         detail = detail,
+        source = source,
     )
 }
 
@@ -559,6 +611,13 @@ class SentryStateCheckItem : BaseCheckItemPlugin() {
 
     override val spec: CheckItemPluginSpec get() = SentryStateSpec.PLUGIN
 
-    override fun evaluate(ctx: CheckContext): List<CheckResult> =
-        SentryStateJudge.run(ctx.snapshot, SentryStateReader.read(ctx.config))
+    override fun evaluate(ctx: CheckContext): List<CheckResult> {
+        val observed = ctx.sentry
+        return SentryStateJudge.run(
+            snapshot = ctx.snapshot,
+            config = SentryStateReader.read(ctx.config),
+            observedStates = observed?.statesByPort ?: emptyMap(),
+            observationSummary = observed?.summary(),
+        )
+    }
 }
