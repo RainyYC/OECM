@@ -89,6 +89,19 @@ internal object InspectionRunner {
          *    那一侧本来就能改设备表与凭据库，不存在令牌能力这层。
          */
         caller: com.oecm.host.web.AuthenticatedCaller? = null,
+        /**
+         * 前置哨兵**开始**（进度条用）：它没有传输层回调可挂（自己开会话），故由本层显式报。
+         *
+         * ⚠️ null = 不上报（CLI 与既有测试走这条）⇒ 行为不变。
+         */
+        onSentryStart: (() -> Unit)? = null,
+        /**
+         * 前置哨兵**结束**：ran / skipped / failed 都回调一次（跳过也算走过这一步）。
+         *
+         * ⚠️ 回调的是 [InspectionSentry.Result]（结构化结局），调用方自己决定怎么落
+         *    （`InspectionTrigger` 落进进度库；CLI 只打印一行）。
+         */
+        onSentry: ((InspectionSentry.Result) -> Unit)? = null,
     ): InspectionOutcome {
         // ---- ① 档案（★ 与第 ② 步**同一个来源**）----
         //
@@ -230,7 +243,8 @@ internal object InspectionRunner {
         // ⚠️ 顺序是**功能本身**：先让设备把哨兵跑完，再取快照，#9 读到的才是**刚检测完的终态**。
         // ⚠️ 它失败**不得**中断巡检（see InspectionSentry 的文件头）：这里不 catch 是不可能的——
         //    哨兵那侧已经把一切异常翻成结局了，返回值只用于输出与审计。
-        InspectionSentry.run(
+        onSentryStart?.invoke()
+        val sentryResult = InspectionSentry.run(
             config = config,
             runtime = runtime,
             deviceId = allowed.profile.id,
@@ -240,6 +254,7 @@ internal object InspectionRunner {
             transportFactory = transportFactory,
             onLine = out,
         )
+        onSentry?.invoke(sentryResult)
 
         // ---- ⑧ 取快照 + 跑检查项 ----
         val deviceRef = DeviceRef(allowed.profile.id)
@@ -267,7 +282,7 @@ internal object InspectionRunner {
             // 报告入内存，供只读 HTTP 面取用。
             // ⚠️ 这里**只存不触发**：谁在什么时候巡检仍由显式的 `check run` / `serve --check` 决定
             //    （见 ReportHub 的文件头：HTTP 面能触发巡检 = 任何持令牌者都能让设备被巡检）。
-            runtime.reportHub.put(report)
+            runtime.reportHub.put(report, SentryProgress.of(sentryResult))
             return InspectionOutcome.Reported(
                 report = report,
                 profile = allowed.profile,

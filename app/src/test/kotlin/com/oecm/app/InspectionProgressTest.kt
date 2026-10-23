@@ -7,8 +7,9 @@
  *
  *   手法（照 t47/t49/t77 的老路）：**把节奏撑成确定的一段**，不用 sleep 堆假象。
  *     · 取数替身 [GatedTransport] 在第 2 步的 RPC 上**等一个门闩**；
- *     · 门闩**放行前**问一次进度 ⇒ 必须看到"第 1 步已完成（1/4）、第 2 步正在进行"；
- *     · 放行**之后**再问 ⇒ 分子真的前进了（≥2），并且最终收敛到 4/4。
+ *     · 门闩**放行前**问一次进度 ⇒ 必须看到"哨兵这一步已走完（跳过也算）+ 第 1 步取数已完成、
+ *       第 2 步正在进行"；
+ *     · 放行**之后**再问 ⇒ 分子真的前进了，并且最终收敛到满格（哨兵 + 4 步取数 = 5）。
  *   ⚠️ 里面没有 sleep：等的是**确定性事件**（门闩被放行、任务到终态），
  *      有界等待只是防止测试挂死，不承担"制造节奏"的职责。
  *
@@ -257,9 +258,13 @@ class InspectionProgressTest {
             assertTrue(entered.await(30, TimeUnit.SECONDS), "第 2 次取数没有开始（夹具失效）")
             val before = awaitProgress(trigger, "managed", "第 2 步正在进行") { it.currentStep != null }
             assertEquals(JobState.RUNNING, before.state, "进行中：$before")
-            assertEquals(SnapshotStep.entries.size, before.totalSteps, "分母 = 取数数据源个数")
-            assertEquals(1, before.doneSteps, "第 1 步已完成、第 2 步被卡住 ⇒ 分子必须是 1：$before")
-            assertEquals(SnapshotStep.CROSS_LINKS, before.currentStep, "正在做的必须是第 2 步：$before")
+            // ★ 分母 = 阶段数 = 哨兵 + 4 步取数（今天 5）
+            assertEquals(InspectionPhase.entries.size, before.totalSteps, "分母 = 阶段数（哨兵 + 4 步取数）")
+            // ★ 分子 = 哨兵（本夹具没有历史快照 ⇒ 跳过，但**跳过也算走过**）+ 第 1 步取数 = 2
+            assertEquals(2, before.doneSteps, "哨兵已走过 + 第 1 步取数已完成、第 2 步被卡住 ⇒ 分子必须是 2：$before")
+            assertEquals(InspectionPhase.CROSS_LINKS, before.currentStep, "正在做的必须是第 2 步取数：$before")
+            // 哨兵那一步的结果必须已经落库（面板据此解释 #9 的结论是不是本轮的）
+            assertEquals(SentryProgress.State.SKIPPED, before.sentry?.state, "本夹具没有历史快照 ⇒ 哨兵应记 skipped：$before")
             assertNull(before.finishedAt, "还没结束：$before")
 
             // ---- 放行 ----
@@ -271,8 +276,8 @@ class InspectionProgressTest {
                 after.doneSteps > before.doneSteps,
                 "放行后分子必须前进（before=${before.doneSteps} after=${after.doneSteps}）",
             )
-            assertEquals(JobState.SUCCESS, after.state, "4 步都走完 ⇒ SUCCESS：$after")
-            assertEquals(after.totalSteps, after.doneSteps, "成功必须收敛到 4/4：$after")
+            assertEquals(JobState.SUCCESS, after.state, "所有阶段都走完 ⇒ SUCCESS：$after")
+            assertEquals(after.totalSteps, after.doneSteps, "成功必须收敛到满格（5/5）：$after")
             assertNotNull(after.finishedAt, "终态必须有结束时刻：$after")
             assertNull(after.currentStep, "终态不该还有「正在做」的那一步：$after")
         } finally {
@@ -345,10 +350,14 @@ class InspectionProgressTest {
             trigger.trigger("managed", human)
             val progress = awaitProgress(trigger, "managed", "终态") { it.terminal }
             assertEquals(JobState.FAILED, progress.state, "应当失败：$progress")
-            assertEquals(SnapshotStep.TOPOLOGIES, progress.failedStep, "必须说清停在哪一步：$progress")
+            // ⚠️ failedStep 现在是**阶段**（含哨兵那一步的可能），取数阶段与引擎步按 wire 同名
+            assertEquals(InspectionPhase.TOPOLOGIES, progress.failedStep, "必须说清停在哪一步：$progress")
+            assertEquals(SnapshotStep.TOPOLOGIES.wire, progress.failedStep?.wire, "wire 必须与引擎步一致")
+            // ⚠️ 分母含哨兵那一步（本夹具无历史快照 ⇒ 哨兵跳过但**算走过**）：
+            //    分子 = 哨兵 1 + 前两步取数 2 = 3，失败的第 3 步取数**不计入**。
             assertEquals(
-                2, progress.doneSteps,
-                "分子应停在**失败那一步之前**（前两步成功、第三步失败）：$progress",
+                3, progress.doneSteps,
+                "分子应停在**失败那一步之前**（哨兵 + 前两步取数成功、第三步失败）：$progress",
             )
             assertNotNull(progress.message, "要有人话原因：$progress")
             assertTrue(
@@ -403,7 +412,9 @@ class InspectionProgressTest {
                 assertEquals(200, res.statusCode(), res.body())
                 assertTrue(res.body().contains("\"state\":\"RUNNING\""), res.body())
                 assertTrue(res.body().contains("\"doneSteps\":1"), res.body())
-                assertTrue(res.body().contains("\"totalSteps\":4"), res.body())
+                assertTrue(res.body().contains("\"totalSteps\":5"), res.body())
+                // ★ 哨兵那一步的结局在进度里：本用例没走到哨兵 ⇒ null（不是伪造的 ran/skipped）
+                assertTrue(res.body().contains("\"sentry\":null"), res.body())
                 assertTrue(res.body().contains("\"startedAt\":\""), res.body())
                 assertTrue(res.body().contains("\"finishedAt\":null"), res.body())
                 assertTrue(res.body().contains("\"failedStep\":null"), res.body())
@@ -438,7 +449,8 @@ class InspectionProgressTest {
         val t0 = java.time.Instant.parse("2026-10-12T10:00:00Z")
         store.begin("dev", t0)
         assertEquals(0, store.get("dev")!!.doneSteps)
-        assertEquals(SnapshotStep.entries.size, store.get("dev")!!.totalSteps, "分母来自引擎的步枚举")
+        assertEquals(InspectionPhase.entries.size, store.get("dev")!!.totalSteps, "分母来自阶段枚举（哨兵 + 4 步取数）")
+        assertEquals(5, store.get("dev")!!.totalSteps, "★ 钉住 5：以后加阶段必须同步改这里与面板文案")
 
         store.step("dev", SnapshotStep.COMPONENTS, StepPhase.STARTED, t0)
         store.step("dev", SnapshotStep.COMPONENTS, StepPhase.FINISHED, t0)
@@ -483,13 +495,28 @@ class InspectionProgressTest {
     }
 
     @Test
-    @DisplayName("★ 4 步的步名与顺序照抄引擎的 SnapshotStep（不另造一套词）")
+    @DisplayName("★ 取数 4 步的步名与顺序照抄引擎的 SnapshotStep；阶段表 = 哨兵 + 这 4 步（分母钉住 5）")
     fun `step names come from the engine enum`() {
         val expected = listOf("components", "links", "topologies", "alarms")
         assertEquals(expected, SnapshotStep.entries.map { it.wire }, "步名/顺序必须与引擎一致")
         val labels = SnapshotStep.entries.map { com.oecm.engine.InspectionFilters.of(it).label }
         assertEquals(labels.size, labels.toSet().size, "4 步的 RPC 标签必须互不相同（否则进度会串步）")
-        assertEquals(SnapshotStep.entries.size, 4, "分母今天是 4；若数据源变化，进度分母自动跟着变")
+        assertEquals(SnapshotStep.entries.size, 4, "取数步今天是 4；若数据源变化，取数步数自动跟着变")
+
+        // ★★ 分母 = 阶段表的大小，且**哨兵排在最前**（它跑完才取快照）。
+        //    这条是"加步骤却没改分母"的守卫：以后谁再加一个阶段，这里必须一起改。
+        assertEquals(
+            listOf("sentry", "components", "links", "topologies", "alarms"),
+            InspectionPhase.entries.map { it.wire },
+            "阶段表 = 哨兵 + 4 步取数（顺序即执行顺序）",
+        )
+        assertEquals(5, InspectionPhase.entries.size, "★ 分母钉住 5（面板按 doneSteps/totalSteps 画条）")
+        // 取数阶段必须与引擎步一一对应（按 wire 对齐，不另造词）
+        assertEquals(
+            SnapshotStep.entries.map { it.wire },
+            InspectionPhase.DATA_PHASES.map { it.wire },
+            "取数阶段与引擎步必须同名同序",
+        )
         assertFalse(expected.isEmpty())
     }
 }

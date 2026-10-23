@@ -53,7 +53,7 @@
  * ============================================================================
  * 【默认 disabled：本条**没有**任何一处"会自动跑起来"的入口】
  *
- *   §2 表格把 #8/#9 定为**写路径**、默认 disabled；装配层的 `CheckPlan.TWELVE` 因此把
+ *   §2 表格把 #8/#9 定为**写路径**、默认 disabled；装配层的 `CheckPlan.PLANNED` 因此把
  *   本项标成 `writePath = true` ⇒ `enabled=false` ⇒ 引擎走
  *   [com.oecm.engine.InspectionReport.NotRunReason.DISABLED_BY_CONFIG]。
  *   本插件**不**自行判断"要不要跑"：启用与否只由计划/配置决定（插件只实现判据）。

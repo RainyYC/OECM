@@ -154,6 +154,10 @@ internal class InspectionTrigger(
                 transportFactory = transportFactory,
                 // ★ 前置哨兵是**写操作**：只有同时具备 device.manage 的调用方才做（见 InspectionSentry）
                 caller = caller,
+                // ★ 哨兵也是流水线上的一步（排在取数之前）：进度里要能看到"正在做哨兵"，
+                //   结束后要带上结构化结果——否则运维无法判断"这一轮的 #9 是不是刚检测出来的"。
+                onSentryStart = { progress.sentryStarted(id, Instant.now(clock)) },
+                onSentry = { result -> progress.sentryFinished(id, Instant.now(clock), SentryProgress.of(result)) },
             )
         }
 
@@ -334,7 +338,7 @@ internal class InspectionTrigger(
         val err = StringBuilder()
         var ok = false
         var message = ""
-        var failedStep: SnapshotStep? = null
+        var failedStep: InspectionPhase? = null
         try {
             // ⚠️ useMockDevice 恒 false：远程可达的面绝不能走"不校验信任锚"那条路。
             val outcome = pipeline(caller, deviceId, { out.appendLine(it) }, { err.appendLine(it) })
@@ -356,9 +360,13 @@ internal class InspectionTrigger(
             //    但那条审计只说"作业失败了"，说不清"巡检为什么没成"。
             message = "巡检触发执行异常：${t.javaClass.simpleName}: ${t.message}"
         }
+        // ★ 把"哨兵这一步"的一句话拼进触发消息：面板/审计只看得到 message，
+        //   而"这一轮 #9 是不是刚检测出来的"必须能从消息里读出来（否则遗留的 PASS 会被误读）。
+        progress.get(deviceId)?.sentry?.let { message = "$message · ${it.sentence()}" }
+
         val finishedAt = Instant.now(clock)
         val jobId = synchronized(lock) { inFlight[deviceId]?.jobId } ?: "(unknown)"
-        // ★ 终态收敛：成功 = 4/4；失败 = 停在失败那一步并说清是哪一步。
+        // ★ 终态收敛：成功 = 满格（哨兵 + 4 步）；失败 = 停在失败那一步并说清是哪一步。
         progress.finish(
             deviceId = deviceId,
             state = if (ok) JobState.SUCCESS else JobState.FAILED,

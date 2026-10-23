@@ -122,14 +122,22 @@ internal object InspectionSentry {
         /** 试了但失败（不中断巡检）。 */
         data class Failed(val reason: String, val message: String) : Result
 
-        /** 渲染成一行给巡检输出（CLI 与人可读）。 */
-        fun render(): String = when (this) {
-            is Started -> "哨兵已触发：$ports 个口，终态 $terminalState" +
-                (if (seenTesting) "（观察到 TESTING）" else "（未观察到 TESTING——可能是口本来就已落定）") +
-                "，轮询 ${polls} 次，${elapsedMs}ms" +
-                (if (confirmed) "" else "；⚠️ 确认 commit 未发出")
-            is Skipped -> "哨兵跳过（${skip.wire}）：${skip.why}"
-            is Failed -> "哨兵未成（$reason）：$message —— 本轮巡检照常继续，结论反映设备当前状态"
+        /**
+         * 渲染成一行给巡检输出（CLI 与人可读）。
+         *
+         * ⚠️ 这一行与进度/触发消息里的那句话**必须一致**：故它直接复用
+         *    [SentryProgress.sentence]（结构化结果的唯一人话出口），本处只补两个
+         *    只有这里知道的细节（是否观察到 TESTING、确认 commit 是否发出）。
+         */
+        fun render(): String {
+            val base = SentryProgress.of(this).sentence()
+            return when (this) {
+                is Started -> base +
+                    (if (seenTesting) "（观察到 TESTING）" else "（未观察到 TESTING——可能是口本来就已落定）") +
+                    (if (confirmed) "" else "；⚠️ 确认 commit 未发出")
+                is Skipped -> base
+                is Failed -> base
+            }
         }
     }
 

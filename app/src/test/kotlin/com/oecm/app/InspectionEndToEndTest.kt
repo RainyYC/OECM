@@ -167,9 +167,17 @@ class InspectionEndToEndTest {
                     "不得再报「档案里没有」（配置设备已删除；在册与否要看设备表）：$body",
                 )
                 assertEquals("SUCCESS", state, "设备表里的设备必须能真的巡检成功：$body")
+                // ★ 分母现在是 5（哨兵前置 + 4 步取数）；成功必须收敛到满格。
+                //   ⚠️ 这条抓的东西没变：**每一步都真的走完了**（不是停在中间却报 SUCCESS）。
                 assertTrue(
-                    Regex("\"doneSteps\":4").containsMatchIn(body),
-                    "4 步取数都该完成：$body",
+                    Regex("\"doneSteps\":5").containsMatchIn(body) &&
+                        Regex("\"totalSteps\":5").containsMatchIn(body),
+                    "哨兵 + 4 步取数都该完成（5/5）：$body",
+                )
+                // ★ 且哨兵那一步的结局要能被读到（本夹具无历史快照 ⇒ skipped/no_snapshot）
+                assertTrue(
+                    body.contains("\"sentry\":{\"state\":\"skipped\",\"reason\":\"no_snapshot\"}"),
+                    "进度里必须有哨兵那一步的结构化结果：$body",
                 )
                 assertEquals(JobState.SUCCESS.name, state)
             } finally {

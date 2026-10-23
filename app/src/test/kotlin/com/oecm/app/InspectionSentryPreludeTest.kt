@@ -34,6 +34,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -209,7 +210,17 @@ class InspectionSentryPreludeTest {
             )
         }
 
-        fun inspect(caller: AuthenticatedCaller? = null): InspectionOutcome = InspectionRunner.inspect(
+        /** 真实进度库（接法与 `InspectionTrigger` 一致：哨兵开始/结束都落进去）。 */
+        val progress = InspectionProgressStore()
+
+        fun inspect(caller: AuthenticatedCaller? = null): InspectionOutcome {
+            progress.begin("DEV-1", Instant.now(clock), InspectionPhase.entries.size)
+            val outcome = inspectRaw(caller)
+            progress.finish("DEV-1", com.oecm.host.schedule.JobState.SUCCESS, Instant.now(clock))
+            return outcome
+        }
+
+        private fun inspectRaw(caller: AuthenticatedCaller?): InspectionOutcome = InspectionRunner.inspect(
             config = runtime.config,
             runtime = runtime,
             deviceId = "DEV-1",
@@ -221,7 +232,12 @@ class InspectionSentryPreludeTest {
             transportFactory = { _, _, _ -> FakeTransport(script).also { transports += it } },
             catalog = runtime.deviceCatalog,
             caller = caller,
+            // ★ 与 InspectionTrigger 的接法**同一份**：哨兵开始/结束都落进进度库
+            onSentryStart = { progress.sentryStarted("DEV-1", Instant.now(clock)) },
+            onSentry = { r -> progress.sentryFinished("DEV-1", Instant.now(clock), SentryProgress.of(r)) },
         )
+
+        fun sentryProgress(): SentryProgress? = progress.get("DEV-1")?.sentry
 
         fun sentryAudit() = runtime.audit.snapshot().filter { it.action == InspectionSentry.ACTION }
 
@@ -307,7 +323,10 @@ class InspectionSentryPreludeTest {
             )
 
             // ---- 输出里有一行如实交代 ----
-            assertTrue(f.outLines.any { it.contains("哨兵已触发") }, "巡检输出要有一行说明：${f.outLines}")
+            assertTrue(
+                f.outLines.any { it.contains("本轮哨兵已执行") },
+                "巡检输出要有一行说明（与进度/触发消息同一句话）：${f.outLines}",
+            )
         }
     }
 
@@ -331,7 +350,10 @@ class InspectionSentryPreludeTest {
             }
             val rec = f.sentryAudit().single()
             assertEquals("skipped:disabled", rec.result)
-            assertTrue(f.outLines.any { it.contains("no_capability").not() && it.contains("disabled") }, "输出要说清为什么没跑：${f.outLines}")
+            assertTrue(
+                f.outLines.any { it.contains("本轮哨兵未执行") && it.contains("关掉了") },
+                "输出要用事实说清为什么没跑（不是把机读码丢给人看）：${f.outLines}",
+            )
         }
     }
 
@@ -351,7 +373,10 @@ class InspectionSentryPreludeTest {
             assertEquals(0, f.labelCounts().keys.count { it in setOf("edit-config-candidate", "commit-confirmed", "get-subtree") })
             val rec = f.sentryAudit().single()
             assertEquals("skipped:no_snapshot", rec.result)
-            assertTrue(f.outLines.any { it.contains("no_snapshot") }, f.outLines.toString())
+            assertTrue(
+                f.outLines.any { it.contains("本轮哨兵未执行") && it.contains("还没有历史快照") },
+                "输出要说清'没有快照'这个事实：${f.outLines}",
+            )
         }
     }
 
@@ -370,7 +395,10 @@ class InspectionSentryPreludeTest {
             assertTrue(outcome is InspectionOutcome.Reported)
             assertEquals(1, f.transports.size, "没有能力口 ⇒ 不建哨兵会话")
             assertEquals("skipped:no_sentry_ports", f.sentryAudit().single().result)
-            assertTrue(f.outLines.any { it.contains("no_sentry_ports") }, f.outLines.toString())
+            assertTrue(
+                f.outLines.any { it.contains("本轮哨兵未执行") && it.contains("没有任何带哨兵配置的口") },
+                "输出要说清'该设备没有能力口'这个事实：${f.outLines}",
+            )
         }
     }
 
@@ -394,7 +422,10 @@ class InspectionSentryPreludeTest {
             assertTrue(outcome is InspectionOutcome.Reported)
             assertEquals(1, f.transports.size, "没有写权限 ⇒ 一次设备都不碰（连哨兵那一步都不建链）")
             assertEquals("skipped:no_capability", f.sentryAudit().single().result)
-            assertTrue(f.outLines.any { it.contains("no_capability") }, f.outLines.toString())
+            assertTrue(
+                f.outLines.any { it.contains("本轮哨兵未执行") && it.contains("没有设备管理权限") },
+                "输出要说清'没有写权限'这个事实：${f.outLines}",
+            )
         }
     }
 
@@ -522,6 +553,153 @@ class InspectionSentryPreludeTest {
             p = p.parent
         }
         error("从 ${Path.of("").toAbsolutePath()} 上溯找不到仓库根（settings.gradle.kts）")
+    }
+
+    // ========================================================================
+    // ⑧ ★★ 进度/触发消息里的哨兵阶段（t15）：结构化结果 + 分母 5 + 人话口径
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 进度：有快照 ⇒ sentry.state=ran，带 ports 个数/终态/轮询次数/耗时；分母 = 5 且成功收敛满格")
+    fun progressCarriesRanResult(@TempDir dir: Path) {
+        fixtureOf(dir).let { f ->
+            f.seedSnapshot()
+            val expectedPorts = SentryPorts.fromSnapshot(f.runtime.snapshotCache, "DEV-1")!!.size
+
+            assertTrue(f.inspect(human()) is InspectionOutcome.Reported)
+
+            val p = f.progress.get("DEV-1")!!
+            val sentry = p.sentry
+            assertNotNull(sentry, "进度里必须有哨兵这一步的结果：$p")
+            assertEquals(SentryProgress.State.RAN, sentry!!.state)
+            assertEquals(expectedPorts, sentry.ports, "ports 是**个数**（不是口名清单）")
+            assertEquals("NORMAL", sentry.terminalState, "终态取轮询汇总值")
+            assertTrue(sentry.polls!! >= 1, "轮询次数要如实给：$sentry")
+            assertTrue(sentry.elapsedMs!! >= 0, "耗时要有：$sentry")
+            assertNull(sentry.reason, "ran 不该有 reason：$sentry")
+
+            // ★ 分母 5（哨兵 + 4 步取数），成功收敛到满格
+            assertEquals(5, p.totalSteps, "分母 = 哨兵 + 4 步取数")
+            assertEquals(p.totalSteps, p.doneSteps, "成功必须满格：$p")
+            assertTrue(InspectionPhase.SENTRY in p.finishedSteps, "哨兵这一步必须算走过：$p")
+
+            // 进度 JSON：面板照着渲染的那一份
+            val json = InspectionProgressRoutes.json(p)
+            assertTrue(json.contains("\"sentry\":{\"state\":\"ran\""), json)
+            assertTrue(json.contains("\"ports\":$expectedPorts"), json)
+            assertTrue(json.contains("\"terminalState\":\"NORMAL\""), json)
+            assertTrue(json.contains("\"totalSteps\":5"), json)
+            // ★ 报告 JSON 里必须是**同一轮**的哨兵结局（与进度同一份，不是按设备 id 现查）
+            val stored = f.runtime.reportHub.byDevice("DEV-1")
+            assertNotNull(stored, "巡检成功应把报告放进 ReportHub")
+            assertEquals(sentry, stored!!.sentry, "报告里那份哨兵结局必须与进度里的一致（同一轮）")
+            val reportJson = WebApiRoutes.renderReportJson(stored)
+            assertTrue(reportJson.contains("\"sentry\":{\"state\":\"ran\""), reportJson)
+
+            // 人话里不许出现实现细节（缓存/类名/配置键名）
+            val sentence = sentry.sentence()
+            listOf("SnapshotCache", "InspectionSentry", "oecm.sentry").forEach {
+                assertFalse(sentence.contains(it), "给人看的那句话不许出现实现细节「$it」：$sentence")
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 进度：无历史快照 ⇒ sentry.state=skipped/reason=no_snapshot；那句话点明 #9 不是本轮结果")
+    fun progressCarriesSkippedNoSnapshot(@TempDir dir: Path) {
+        fixtureOf(dir).let { f ->
+            assertTrue(f.inspect(human()) is InspectionOutcome.Reported)
+
+            val sentry = f.sentryProgress()
+            assertEquals(SentryProgress.State.SKIPPED, sentry?.state)
+            assertEquals("no_snapshot", sentry?.reason)
+            val json = InspectionProgressRoutes.json(f.progress.get("DEV-1")!!)
+            assertTrue(json.contains("\"sentry\":{\"state\":\"skipped\",\"reason\":\"no_snapshot\"}"), json)
+            // ★ 这句话必须点出后果，否则运维会把设备遗留的 PASS 当成本轮检测结果
+            assertTrue(
+                sentry!!.sentence().contains("不是本轮检测结果"),
+                "跳过时必须说清 #9 读到的不是本轮结果：${sentry.sentence()}",
+            )
+            assertTrue(sentry.sentence().contains("还没有历史快照"), sentry.sentence())
+        }
+    }
+
+    @Test
+    @DisplayName("★ 进度：无 device.manage ⇒ skipped/no_capability；开关关 ⇒ skipped/disabled 且零哨兵 RPC")
+    fun progressCarriesNoCapabilityAndDisabled(@TempDir dir: Path) {
+        fixtureOf(dir).let { f ->
+            f.seedSnapshot()
+            assertTrue(f.inspect(agent()) is InspectionOutcome.Reported)
+            assertEquals(SentryProgress.State.SKIPPED, f.sentryProgress()?.state)
+            assertEquals("no_capability", f.sentryProgress()?.reason)
+            assertEquals(1, f.transports.size, "没有写权限 ⇒ 不建哨兵会话")
+        }
+        val dir2 = dir.resolve("off").also { Files.createDirectories(it) }
+        fixtureOf(dir2, extraKeys = listOf("oecm.sentry.startOnInspection=false")).let { f ->
+            f.seedSnapshot()
+            assertTrue(f.inspect(human()) is InspectionOutcome.Reported)
+            assertEquals(SentryProgress.State.SKIPPED, f.sentryProgress()?.state)
+            assertEquals("disabled", f.sentryProgress()?.reason)
+            assertEquals(1, f.transports.size, "开关关掉 ⇒ 零哨兵 RPC（只建快照那条会话）")
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 触发消息里带同一句话（面板/审计只看得到 message）：含“本轮哨兵”与后果")
+    fun triggerMessageCarriesSentrySentence(@TempDir dir: Path) {
+        val f = fixtureOf(dir)
+        f.seedSnapshot()
+        try {
+            // ⚠️ 用 `pipelineOverride` 跑**同一份** `InspectionRunner.inspect`（只是把传输换成替身）：
+            //    生产默认的那条 pipeline 做的就是这件事（同样的 onSentryStart/onSentry 接线）。
+            //    直接让默认 pipeline 去连 10.1.2.3 会卡在 SSH 超时上，测不到消息。
+            lateinit var trigger: InspectionTrigger
+            trigger = InspectionTrigger(
+                config = f.runtime.config,
+                runtimeProvider = { f.runtime },
+                env = emptyMap(),
+                minIntervalOverride = 0,
+                clock = f.clock,
+            ) { caller, id, out, err ->
+                InspectionRunner.inspect(
+                    config = f.runtime.config,
+                    runtime = f.runtime,
+                    deviceId = id,
+                    useMockDevice = false,
+                    env = emptyMap(),
+                    out = out,
+                    err = err,
+                    clock = f.clock,
+                    transportFactory = { _, _, _ -> FakeTransport(f.script).also { f.transports += it } },
+                    catalog = f.runtime.deviceCatalog,
+                    caller = caller,
+                    onSentryStart = { trigger.progress.sentryStarted(id, Instant.now(f.clock)) },
+                    onSentry = { r -> trigger.progress.sentryFinished(id, Instant.now(f.clock), SentryProgress.of(r)) },
+                )
+            }
+            val human2 = AuthenticatedCaller("alice", CallerSource.HUMAN, ApiCapability.ceilingOf(CallerSource.HUMAN))
+            assertTrue(trigger.trigger("DEV-1", human2) is TriggerResult.Accepted)
+
+            val deadline = System.nanoTime() + java.time.Duration.ofSeconds(30).toNanos()
+            var status: TriggerStatus? = null
+            while (System.nanoTime() < deadline) {
+                status = trigger.status("DEV-1")
+                if (status is TriggerStatus.Finished) break
+                Thread.sleep(20)
+            }
+            val finished = status as? TriggerStatus.Finished
+            assertNotNull(finished, "触发必须走到终态：$status")
+            assertTrue(
+                finished!!.message.contains("本轮哨兵"),
+                "触发消息里必须带哨兵那一步的结论（否则面板看不出 #9 是不是本轮的）：${finished.message}",
+            )
+            assertTrue(
+                finished.message.contains("不是本轮检测结果") || finished.message.contains("已执行"),
+                "消息要说清后果（跑过 ⇒ 已执行；没跑 ⇒ 不是本轮结果）：${finished.message}",
+            )
+        } finally {
+            f.runtime.close()
+        }
     }
 
     // ========================================================================

@@ -222,7 +222,7 @@ class CheckNotImplementedException(message: String) : RuntimeException(message)
 /**
  * 登记一个"计划里有、但没有插件提供"的检查项。
  *
- * 例：装配层按 §2 的 12 项建计划，其中 #6 尚无插件 →
+ * 例：装配层按计划表建计划（§2 的 12 项去掉产品方不做的 #12），其中 #7 尚无插件 →
  * `unimplementedCheck("6", configOf6)`，于是报告里会明确出现
  * "检查项 6：NO_IMPLEMENTATION"，而不是少一项。
  */

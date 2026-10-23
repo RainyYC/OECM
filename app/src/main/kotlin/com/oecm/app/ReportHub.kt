@@ -46,16 +46,27 @@ import java.time.Instant
 /** 内存里的报告存放点。线程安全（HTTP 线程与巡检线程会同时碰它）。 */
 class ReportHub(private val clock: Clock = Clock.systemUTC()) {
 
-    /** 一份已收到的报告 + 它**被收到的时刻**（不是报告自己的 startedAt，见文件头）。 */
-    data class Stored(val report: InspectionReport, val receivedAt: Instant)
+    /**
+     * 一份已收到的报告 + 它**被收到的时刻**（不是报告自己的 startedAt，见文件头）。
+     *
+     * @param sentry 这一轮**前置哨兵**的结局（与这份报告同一轮；null = 没走到那一步）。
+     *   ⚠️ 必须与报告**一起**存：只按设备 id 去进度库里查会拿错轮次——
+     *      单飞窗口里"A 的报告还在、B 已经开始"是真实存在的（A 完成 → B begin 重置进度），
+     *      那时报告是 A 的、查出来的哨兵却是 B 的（或 null）。同一轮就该存在同一个对象里。
+     */
+    data class Stored(
+        val report: InspectionReport,
+        val receivedAt: Instant,
+        val sentry: SentryProgress? = null,
+    )
 
     private val lock = Any()
     private val byDevice = LinkedHashMap<String, Stored>()
     private var latest: Stored? = null
 
-    /** 存入一份报告；返回存入的条目。 */
-    fun put(report: InspectionReport): Stored {
-        val stored = Stored(report, Instant.now(clock))
+    /** 存入一份报告（连同这一轮前置哨兵的结局）；返回存入的条目。 */
+    fun put(report: InspectionReport, sentry: SentryProgress? = null): Stored {
+        val stored = Stored(report, Instant.now(clock), sentry)
         synchronized(lock) {
             byDevice[report.device.opaqueId] = stored
             latest = stored

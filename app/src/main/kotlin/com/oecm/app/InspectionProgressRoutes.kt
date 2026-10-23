@@ -86,15 +86,26 @@ object InspectionProgressRoutes {
      * {
      *   "device": "MOCK2",
      *   "state": "RUNNING",          // JobState：PENDING/RUNNING/SUCCESS/FAILED/CANCELLED
-     *   "doneSteps": 2,              // 已完成步数
-     *   "totalSteps": 4,             // 总步数 = 取数数据源个数（SnapshotStep 的个数）
-     *   "currentStep": "topologies", // 正在做的那一步（null = 没有在跑）
+     *   "doneSteps": 3,              // 已完成阶段数
+     *   "totalSteps": 5,             // 总阶段数 = 哨兵 + 4 步取数（InspectionPhase 的个数）
+     *   "currentStep": "topologies", // 正在做的那一步（可能是 "sentry"；null = 没有在跑）
      *   "startedAt": "2026-…Z",
      *   "finishedAt": null,          // 结束后才有
      *   "failedStep": null,          // 失败停在哪一步（null = 没失败）
-     *   "message": null              // 失败时说清"第几步、为什么"
+     *   "message": null,             // 失败时说清"第几步、为什么"
+     *   "sentry": {                  // ★ 前置哨兵这一步的结局（null = 还没走到它）
+     *     "state": "ran",            //   ran | skipped | failed
+     *     "reason": null,            //   skipped/failed 的原因（机读闭集）
+     *     "ports": 272,              //   ran：触发了几个口（个数）
+     *     "terminalState": "NORMAL", //   ran：轮询汇总的终态
+     *     "polls": 5,                //   ran：轮询次数
+     *     "elapsedMs": 1512          //   ran：这一步耗时
+     *   }
      * }
      * ```
+     *
+     * ⚠️ `sentry.state=skipped` 时，`#9` 读到的是**设备当前值**（不是本轮检测结果）——
+     *    面板要据此把 #9 的结论标成"非本轮"而不是直接显示 PASS。
      *
      * ⚠️ **不返回**品牌/型号等设备档案字段：进度只需要"哪台设备"，
      *    而设备档案那一侧正在被另一笔改动（去品牌型号），这里不与之耦合。
@@ -109,8 +120,35 @@ object InspectionProgressRoutes {
         append("\"startedAt\":").append(WebResponse.quote(p.startedAt.toString())).append(',')
         append("\"finishedAt\":").append(p.finishedAt?.let { WebResponse.quote(it.toString()) } ?: "null").append(',')
         append("\"failedStep\":").append(p.failedStep?.wire?.let { WebResponse.quote(it) } ?: "null").append(',')
-        append("\"message\":").append(p.message?.let { WebResponse.quote(it) } ?: "null")
+        append("\"message\":").append(p.message?.let { WebResponse.quote(it) } ?: "null").append(',')
+        append("\"sentry\":").append(sentryJson(p.sentry))
         append('}')
+    }
+
+    /**
+     * 前置哨兵结局 → JSON（进度与报告**共用这一份**：两处形状必须一致，否则面板要写两套解析）。
+     *
+     * ```jsonc
+     * null                                                // 还没走到这一步
+     * {"state":"ran","ports":272,"terminalState":"NORMAL","polls":5,"elapsedMs":1512}
+     * {"state":"skipped","reason":"no_snapshot"}
+     * {"state":"failed","reason":"timeout"}
+     * ```
+     * ⚠️ 不输出 `null` 字段（只在有值时给键）：面板按"键在不在"就能区分 ran/skipped/failed，
+     *    不必再判 null——少一层判空就少一处写错的机会。
+     */
+    internal fun sentryJson(s: SentryProgress?): String {
+        if (s == null) return "null"
+        return buildString {
+            append('{')
+            append("\"state\":").append(WebResponse.quote(s.state.wire))
+            s.reason?.let { append(",\"reason\":").append(WebResponse.quote(it)) }
+            s.ports?.let { append(",\"ports\":").append(it) }
+            s.terminalState?.let { append(",\"terminalState\":").append(WebResponse.quote(it)) }
+            s.polls?.let { append(",\"polls\":").append(it) }
+            s.elapsedMs?.let { append(",\"elapsedMs\":").append(it) }
+            append('}')
+        }
     }
 
     private fun errorBody(code: String, message: String, vararg extra: Pair<String, String>): String =

@@ -78,7 +78,7 @@ object WebApiRoutes {
      *
      * ⚠️ 注册**只发生一次**（server 在 start 之前只允许注册一次，重复注册会抛）。
      */
-    fun register(
+    internal fun register(
         server: WebServer,
         hub: ReportHub,
         /**
@@ -154,6 +154,9 @@ object WebApiRoutes {
             append("\"device\":").append(quote(report.device.opaqueId)).append(',')
             append("\"startedAt\":").append(quote(report.startedAt.toString())).append(',')
             append("\"receivedAt\":").append(quote(stored.receivedAt.toString())).append(',')
+            // ★ 这一轮前置哨兵的结局（与报告**同一轮**，见 `ReportHub.Stored.sentry`）：
+            //    #9 的结论可能只是设备遗留值，读报告的人必须能看出"这轮到底测没测"。
+            append("\"sentry\":").append(InspectionProgressRoutes.sentryJson(stored.sentry)).append(',')
             append("\"counts\":{")
             append("\"checksWithResults\":").append(report.reports.size).append(',')
             append("\"results\":").append(report.reports.sumOf { it.results.size }).append(',')

@@ -1,17 +1,23 @@
 /*
  * OECM — app
- * 巡检**真进度**：分母是那 4 步取数，分子是**真的完成的步数**
+ * 巡检**真进度**：分母是**阶段数**（哨兵前置 + 4 步取数），分子是**真的完成的阶段数**
  *
  * ============================================================================
  * 【★ 为什么这不是"估算进度"】
  *
  *   这里的每一步前进，都对应一次**真的发生的取数 RPC**（[ProgressReportingTransport]
  *   在 RPC 返回后才记"这一步完成"）。**没有任何按时间比例编的百分比**：
- *   一条 4 次 RPC 的巡检，`doneSteps` 只会取 0/1/2/3/4 这几个值，
- *   且只在对应那次 RPC 前后变化。
+ *   一条巡检的 `doneSteps` 只会取 0..[InspectionPhase.entries].size 这几个值，
+ *   且只在对应那次动作前后变化。
  *
- *   分母也不是常量：`totalSteps = SnapshotStep.entries.size`（今天 = 4）。
- *   将来若数据源增加，分母自动跟着变 —— 不会出现"分母写死 4，实际发了 5 次"。
+ *   分母也不是常量：`totalSteps = InspectionPhase.entries.size`（今天 = 5）。
+ *   将来若数据源增加，分母自动跟着变 —— 不会出现"分母写死，实际多了一步"。
+ *
+ * ★ 2026-10-23（t15）：**哨兵前置**也是这条流水线上的一步（它排在取数之前，
+ *   且它的结果决定 #9 的结论是不是"本轮的"）。故它进 [InspectionPhase]：
+ *     · 分母 4 → **5**；
+ *     · 它**总是**被走过（跳过也算走过）——否则"这一轮 #9 为什么不是新的"就无处解释；
+ *     · 它的结构化结果放在 [InspectionProgress.sentry]（见 [SentryProgress]）。
  *
  *   ⚠️ 为什么只能用取数步做分母：§4.8 明令**禁止逐口 RPC**（284 口逐口外推 P95 640 秒），
  *      所以"每口一个进度"这条路本身就被堵死了；而这 4 步是**天然、且有语义**的分段。
@@ -39,6 +45,118 @@ import com.oecm.southbound.transport.Reply
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import java.time.Instant
 
+/**
+ * 一次巡检流水线上的**阶段**（顺序即执行顺序）。
+ *
+ * ⚠️ 取数四步的 wire **照抄** [SnapshotStep.wire]（`components`/`links`/`topologies`/`alarms`），
+ *    不另起一套名字：失败在第几步，在进度、异常、日志里必须指的是同一步。
+ * ⚠️ 哨兵排在最前（`sentry`）：它跑完才取快照 ⇒ #9 读到的才是"刚检测完的终态"。
+ */
+enum class InspectionPhase(val wire: String) {
+    /** 巡检前置：触发哨兵光（`InspectionSentry`）。跳过也算走过这一步。 */
+    SENTRY("sentry"),
+
+    /** 1. 组件 / 光口 / 功率 / 阈值。 */
+    COMPONENTS("components"),
+
+    /** 2. 交叉链路。 */
+    CROSS_LINKS("links"),
+
+    /** 3. 拓扑登记。 */
+    TOPOLOGIES("topologies"),
+
+    /** 4. 当前告警。 */
+    ALARMS("alarms");
+
+    companion object {
+        /** 取数步 → 阶段（按 wire 对齐；**不抄第二份名字**）。 */
+        fun of(step: SnapshotStep): InspectionPhase = entries.first { it.wire == step.wire }
+
+        /** 取数阶段（不含哨兵），供"这一步是第几个取数源"这类展示用。 */
+        val DATA_PHASES: List<InspectionPhase> = entries.filter { it != SENTRY }
+    }
+}
+
+/**
+ * 巡检前置哨兵这一步的**结构化结果**（面板/CLI 照它渲染，不再解析人话）。
+ *
+ * ```jsonc
+ * { "state": "ran",     "ports": 272, "terminalState": "NORMAL", "polls": 5, "elapsedMs": 1512 }
+ * { "state": "skipped", "reason": "no_snapshot" }
+ * { "state": "failed",  "reason": "timeout" }
+ * ```
+ *
+ * ⚠️ `state` 只有三个词，且都是**事实**：ran = 真的写过设备；skipped = 按规则没写；
+ *    failed = 写了但没成。**没有**"unknown"之类的兜底词——没跑过就是 null（整个对象为 null）。
+ * ⚠️ `reason` 是**机读闭集**（跳过原因见 `InspectionSentry.Skip.wire`；失败用错误码/后端原话）。
+ *    **不**在这里塞人话：人话由 [sentence] 生成，两处（进度/触发消息/CLI）共用同一份。
+ */
+data class SentryProgress(
+    val state: State,
+    /** skipped/failed 的原因（机读）；ran 时为 null。 */
+    val reason: String? = null,
+    /** ran：这次触发了几个口（**个数**，不是口名清单）。 */
+    val ports: Int? = null,
+    /** ran：轮询汇总出来的终态（NORMAL/FAILED/FAULT/OXC_EXIST/UNKNOWN）。 */
+    val terminalState: String? = null,
+    /** ran：轮询了几次。 */
+    val polls: Int? = null,
+    /** ran：这一步耗时（毫秒）。 */
+    val elapsedMs: Long? = null,
+) {
+    enum class State(val wire: String) {
+        RAN("ran"),
+        SKIPPED("skipped"),
+        FAILED("failed"),
+    }
+
+    /**
+     * 给运维看的**一句话**（进度消息、触发消息、CLI stdout 共用）。
+     *
+     * ⚠️ 措辞纪律：只说**事实**，不写实现细节（不出现缓存/类名/配置键名）；
+     *    并且必须点出后果——#9 的结论是不是本轮的。没有这一句，运维会把
+     *    "设备遗留的 PASS"当成"刚检测过"。
+     */
+    fun sentence(): String = when (state) {
+        State.RAN -> "本轮哨兵已执行：$ports 个口，终态 $terminalState（轮询 $polls 次，${elapsedMs}ms）"
+        State.SKIPPED -> "本轮哨兵未执行：${skipWhy(reason)} ⇒ #9 读到的是设备当前值，不是本轮检测结果"
+        State.FAILED -> "本轮哨兵未成：${reason ?: "未知原因"} ⇒ #9 读到的是设备当前值，不是本轮检测结果"
+    }
+
+    companion object {
+        /** 从"前置哨兵跑完的结局"构造（**唯一**转换点，避免两处各写一份映射）。 */
+        internal fun of(result: InspectionSentry.Result): SentryProgress = when (result) {
+            is InspectionSentry.Result.Started -> SentryProgress(
+                state = State.RAN,
+                ports = result.ports,
+                terminalState = result.terminalState,
+                polls = result.polls,
+                elapsedMs = result.elapsedMs,
+            )
+
+            is InspectionSentry.Result.Skipped -> SentryProgress(
+                state = State.SKIPPED,
+                reason = result.skip.wire,
+            )
+
+            is InspectionSentry.Result.Failed -> SentryProgress(
+                state = State.FAILED,
+                reason = result.reason,
+            )
+        }
+
+        /** 跳过原因的人话（**闭集**；新增一种跳过原因时这里必须一起改）。 */
+        private fun skipWhy(reason: String?): String = when (reason) {
+            "disabled" -> "配置里把「巡检前置哨兵」关掉了"
+            "no_capability" -> "调用方没有设备管理权限（哨兵是写操作）"
+            "no_snapshot" -> "这台设备还没有历史快照，不知道哪些口有哨兵能力"
+            "no_sentry_ports" -> "这台设备没有任何带哨兵配置的口"
+            "in_use" -> "设备回 in-use（上一轮检测还在跑）"
+            else -> "原因 $reason"
+        }
+    }
+}
+
 /** 一步取数的三个时刻。 */
 internal enum class StepPhase {
     /** 这一步的 RPC **即将**发出 ⇒ 进度条上"正在做这一步"。 */
@@ -55,21 +173,22 @@ internal enum class StepPhase {
  * 一台设备的一次（或最近一次）巡检进度。**纯值**，可安全跨线程传递。
  *
  * @param state 与 [JobState] 同一套词（见文件头）。
- * @param doneSteps 已完成步数（0..[totalSteps]），**单调不减**。
- * @param totalSteps 总步数 = 取数数据源个数（今天 4；见 [SnapshotStep]）。
- * @param currentStep 正在做的那一步；null = 没有在跑（或被终态收敛）。
- * @param failedStep 失败停在哪一步；null = 没失败。
+ * @param doneSteps 已完成阶段数（0..[totalSteps]），**单调不减**。
+ * @param totalSteps 总阶段数 = [InspectionPhase.entries].size（今天 **5** = 哨兵 + 4 步取数）。
+ * @param currentStep 正在做的那个阶段；null = 没有在跑（或被终态收敛）。
+ * @param failedStep 失败停在哪个阶段；null = 没失败。
  * @param message 人可读的一句话（失败时说清"第几步、为什么"）。
+ * @param sentry 前置哨兵这一步的结构化结果；null = 还没走到它（或整轮在它之前就失败了）。
  */
 internal data class InspectionProgress(
     val deviceId: String,
     val state: JobState,
     val doneSteps: Int,
     val totalSteps: Int,
-    val currentStep: SnapshotStep?,
+    val currentStep: InspectionPhase?,
     val startedAt: Instant,
     val finishedAt: Instant?,
-    val failedStep: SnapshotStep?,
+    val failedStep: InspectionPhase?,
     val message: String?,
     /**
      * 已完成的步集合（分子的**真来源**）。
@@ -78,7 +197,10 @@ internal data class InspectionProgress(
      *    计数器会被重复事件推着往前走（我第一版就是这么错的，被用例抓住：1 → 2）。
      *    集合天然幂等 ⇒ 每个步最多算一次，"只增不减"是类型层面的性质，不是纪律。
      */
-    val finishedSteps: Set<SnapshotStep> = emptySet(),
+    val finishedSteps: Set<InspectionPhase> = emptySet(),
+
+    /** 前置哨兵的结局（结构化；面板据此解释"#9 的结论是不是本轮的"）。 */
+    val sentry: SentryProgress? = null,
 ) {
     val terminal: Boolean get() = state != JobState.PENDING && state != JobState.RUNNING
 }
@@ -96,7 +218,7 @@ internal class InspectionProgressStore {
     private val byDevice = LinkedHashMap<String, InspectionProgress>()
 
     /** 巡检开始（或重开）：分子归零、清掉上一次的终态与失败步。 */
-    fun begin(deviceId: String, at: Instant, totalSteps: Int = SnapshotStep.entries.size) {
+    fun begin(deviceId: String, at: Instant, totalSteps: Int = InspectionPhase.entries.size) {
         synchronized(lock) {
             byDevice[deviceId] = InspectionProgress(
                 deviceId = deviceId,
@@ -112,18 +234,52 @@ internal class InspectionProgressStore {
         }
     }
 
+    /**
+     * 前置哨兵**开始**：`currentStep = sentry`。
+     *
+     * ⚠️ 与取数步不同，哨兵没有"传输层回调"可挂（它自己开会话），故由调用方显式报。
+     */
+    fun sentryStarted(deviceId: String, at: Instant) {
+        synchronized(lock) {
+            val cur = byDevice[deviceId] ?: return
+            if (cur.terminal) return
+            byDevice[deviceId] = cur.copy(currentStep = InspectionPhase.SENTRY)
+        }
+    }
+
+    /**
+     * 前置哨兵**结束**（ran / skipped / failed 都算走过这一步）。
+     *
+     * ⚠️ 跳过也要把分子 +1：否则进度条会停在"4/5 永远差一格"，
+     *    而那一格永远不会再走——运维会以为巡检卡住了。跳过是**一个已完成的决定**。
+     */
+    fun sentryFinished(deviceId: String, at: Instant, result: SentryProgress) {
+        synchronized(lock) {
+            val cur = byDevice[deviceId] ?: return
+            if (cur.terminal) return
+            val finished = cur.finishedSteps + InspectionPhase.SENTRY
+            byDevice[deviceId] = cur.copy(
+                doneSteps = finished.size,
+                finishedSteps = finished,
+                currentStep = if (cur.currentStep == InspectionPhase.SENTRY) null else cur.currentStep,
+                sentry = result,
+            )
+        }
+    }
+
     /** 一步取数的三个时刻。**认得出步名才算**（不认识的事件直接忽略，见 [ProgressReportingTransport]）。 */
     fun step(deviceId: String, step: SnapshotStep, phase: StepPhase, at: Instant) {
         synchronized(lock) {
             val cur = byDevice[deviceId] ?: return
             if (cur.terminal) return // 终态不再被迟到的事件改写（迟到事件是真实的：RPC 超时后可能有回调）
+            val ph = InspectionPhase.of(step)
             byDevice[deviceId] = when (phase) {
-                StepPhase.STARTED -> cur.copy(currentStep = step)
+                StepPhase.STARTED -> cur.copy(currentStep = ph)
                 StepPhase.FINISHED -> cur.copy(
                     // ★ 单调且幂等：同一 步完成两次也只算一次（见 [finishedSteps]）
-                    doneSteps = (cur.finishedSteps + step).size,
-                    finishedSteps = cur.finishedSteps + step,
-                    currentStep = if (cur.currentStep == step) null else cur.currentStep,
+                    doneSteps = (cur.finishedSteps + ph).size,
+                    finishedSteps = cur.finishedSteps + ph,
+                    currentStep = if (cur.currentStep == ph) null else cur.currentStep,
                 )
                 StepPhase.FAILED -> cur.copy(
                     // ★ 失败**不前进**：这一步从"已完成"里撤回，并记下是哪一步。
@@ -132,10 +288,10 @@ internal class InspectionProgressStore {
                     //      报"1/4 已完成"而这一步明明失败了，正是假进度。
                     //      而"进行中只增"这条判据仍然成立：失败是**终态纠正**，
                     //      它发生在末尾一次，随后进度被 [finish] 冻结。
-                    doneSteps = (cur.finishedSteps - step).size,
-                    finishedSteps = cur.finishedSteps - step,
-                    failedStep = step,
-                    currentStep = step,
+                    doneSteps = (cur.finishedSteps - ph).size,
+                    finishedSteps = cur.finishedSteps - ph,
+                    failedStep = ph,
+                    currentStep = ph,
                     state = JobState.RUNNING,
                 )
             }
@@ -147,7 +303,7 @@ internal class InspectionProgressStore {
         deviceId: String,
         state: JobState,
         at: Instant,
-        failedStep: SnapshotStep? = null,
+        failedStep: InspectionPhase? = null,
         message: String? = null,
     ) {
         synchronized(lock) {
@@ -159,7 +315,7 @@ internal class InspectionProgressStore {
             byDevice[deviceId] = cur.copy(
                 state = state,
                 doneSteps = if (state == JobState.SUCCESS) cur.totalSteps else cur.doneSteps,
-                finishedSteps = if (state == JobState.SUCCESS) SnapshotStep.entries.toSet() else cur.finishedSteps,
+                finishedSteps = if (state == JobState.SUCCESS) InspectionPhase.entries.toSet() else cur.finishedSteps,
                 currentStep = null,
                 finishedAt = at,
                 failedStep = failedStep ?: cur.failedStep,
