@@ -165,6 +165,10 @@ test("★ 路径层：本地路由是 `oecm/` 命名空间、唯一，且**面�
   // ⚠️ 只看**引号字符串**：注释里写 `/api/...`（解释契约）不算泄漏；面板拼 URL 用的是引号字符串。
   const leaked = CLIENT.match(/["']\/api\/[A-Za-z0-9/_-]+/g) ?? [];
   assert.deepEqual(leaked, [], "面板（浏览器那一半）里出现了 /api/... 路径 —— 那会绕过宿主半边的令牌代理：" + JSON.stringify(leaked));
+  // ★ t14：哨兵入口已从面板删除（哨兵是巡检的前置动作，后端路由保留但面板不再暴露）。
+  //    这两条钉的是"删掉的入口不许复活"——路由清单里一出现就红。
+  assert.equal(Object.prototype.hasOwnProperty.call(ROUTES, "SENTRY_START"), false, "面板的本地路由清单里又出现了 SENTRY_START（哨兵入口已删除）");
+  assert.equal(Object.prototype.hasOwnProperty.call(UPSTREAM, "DEVICE_SENTRY_START"), false, "上游路径表里又出现了 DEVICE_SENTRY_START（哨兵入口已删除）");
 });
 
 test("★ 查询参数：面板用的 `id` / `device` 必须是后端声明的 QUERY_* 取值", () => {
