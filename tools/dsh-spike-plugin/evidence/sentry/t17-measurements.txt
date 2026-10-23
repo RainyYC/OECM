@@ -1,0 +1,75 @@
+OECM 面板：进度分段对齐 totalSteps=5（t17）—— 实测记录
+=========================================================
+
+结论先说
+--------
+· 面板分段已对齐后端 `InspectionPhase`：**5 段，哨兵在**第 0 段**（`sentry` → components → links →
+  topologies → alarms），"已做/当前/失败"按**新序号**算（`i < doneSteps`），不会整体错开一格。
+· `currentStep="sentry"` 有标签（「 · 正在做哨兵检测…」）；`failedStep="sentry"` 能定位到哨兵段。
+· 分母/段数都来自后端的 `totalSteps`：5 ⇒ 5 段（哨兵+4）；**旧后端 4 ⇒ 4 段**（不画一段"后端没跑过"的步骤）。
+· **端到端（5 段 + 哨兵段状态）未验证**：后端 t15 的改动仍在工作树里**未提交/未重启**，
+  运行中的 3921（pid 1615118，10-22 20:00 起）仍返回 `totalSteps=4`、无 `sentry` 字段。
+  浏览器里如实看到的是**旧后端的 4 段**（这是兼容路径，不是本次目标形态）。
+
+`STEP_DEFS` 的最终顺序（`PROGRESS_STEP_DEFS`）
+-----------------------------------------------
+1. `sentry` —— 哨兵检测
+2. `components` —— 组件 / 光口 / 功率
+3. `links` —— 交叉链路
+4. `topologies` —— 拓扑登记
+5. `alarms` —— 告警
+
+· 顺序**不是手抄的**：`test/progress-steps.test.mjs` 直接读后端源码
+  `app/src/main/kotlin/com/oecm/app/InspectionProgress.kt` 里的 `enum class InspectionPhase`，
+  逐字比对（后端加步/改名/挪位置 ⇒ 这张网会红）。
+· `progressStepDefs(total)`：`totalSteps=5` ⇒ 5 段；`=4` ⇒ 取后 4 段（旧后端没有哨兵段）；
+  其它没见过的分母 ⇒ 照全表画，`data-total` 仍如实印后端那个数。
+
+三种 `doneSteps` 的实测渲染（5 段视图；单测 `ProgressStepsBar` 渲染树，逐字）
+-----------------------------------------------------------------------------
+| doneSteps | 渲染出的段状态（data-step-state） |
+| --- | --- |
+| 0（running，currentStep=sentry） | sentry=current · components=todo · links=todo · topologies=todo · alarms=todo |
+| 1（running） | sentry=done · components=current · links=todo · topologies=todo · alarms=todo |
+| 5（success） | 5 段全部 done |
+| 失败在哨兵（failedStep=sentry） | sentry=failed · 其余 todo |
+| 失败在 topologies（doneSteps=3） | sentry=done · components=done · links=done · topologies=failed · alarms=todo |
+
+浏览器实测（真后端，旧版 ⇒ 4 段兼容路径）
+------------------------------------------
+· 面板 :3098（新 bundle，DSH 已按 `ss` 取 pid 多次 kill 后重启；**最终** token 见下）：
+  http://127.0.0.1:3098/?token=dGE35G0KEoBPS-UDttgGWXX0FHDN_8d0jrgPV2MKsJ0
+· 设备 oxc-d →「巡检」：`data-total=4`、4 段（components / links / topologies / alarms，无哨兵段）。
+· 真点「重新巡检」并在页面内每 150ms 采样一次：
+  - 运行中：`data-done=0`，`components=current`，其余 todo；
+  - 结束：`data-done=4`，4 段全 done。
+  - `progress-current-step` 始终不出现 —— 因为**旧后端在运行中也返回 `currentStep: null`**
+    （同时刻直接读 3921 的 `/api/inspection/progress` 也是 `cur=None`）⇒ 面板不编标签。
+  截图 evidence/sentry/t17-progress-4-steps-old-backend.png。
+
+没验证到什么（不粉饰）
+----------------------
+· **5 段 + 哨兵段状态的真实渲染**（`sentry=current` / `ran` 后 `sentry=done`、`data-total=5`）：
+  后端 t15 未提交、未重启 ⇒ 未端到端。补法：合并后重建 installDist + 按 ss 取 pid 重启 3921，
+  在 oxc-d 上再跑一次巡检。
+· `currentStep="sentry"` 标签的**真实出现**：旧后端从不返回 `currentStep`（连运行中都是 null），
+  所以浏览器里没见过这条标签；映射与文案由单测钉住（`progressStepDesc("sentry") === "哨兵检测"`，
+  运行行渲染「 · 正在做哨兵检测…」）。
+· `failedStep="sentry"` 的真实失败链路：同上（需要能让哨兵失败的设备状态）。
+· 真机（真 OXC）未验证（后端连的是团队 mock-access 设备）。
+
+同轮的门（命令与数字）
+-----------------------
+· node scripts/bundle.mjs --check → exit 0（逐字复现 302… 字节；4365 个字符串字面量无 `**`）
+· node --test test/*.test.mjs → **186 用例 / 186 pass / 0 fail**（基线 182，+4：test/progress-steps.test.mjs）
+· bash tools/verify.sh --all → **exit 0**：用例 **1403** / 跳过 0 / 失败 0，
+  「✓ 全绿（结果均为本次产生）」；耗时 15s（不是亚秒级缓存输出，按你的要求没有再加跑
+  `--no-build-cache --rerun-tasks`）。
+· `panel-contract` 的白名单：进度那组新增 `sentry`（后端 `json()` 里确有 `append("\"sentry\":")`），
+  钉死的条目数 9→10。
+
+附带说明（与 t16 的一处口径变化）
+--------------------------------
+t16 时 `ran` 的句子带"耗时 1.5 秒"；t17 明确要求 **`polls`/`elapsedMs` 只进折叠** ⇒ 已改成
+「本轮哨兵已执行：272 个口 · 终态 NORMAL」，并把 sentry-phase 的测试一起改成
+"正文不许出现秒/轮询、折叠里逐字保留"（断言是**加强**，不是放宽）。

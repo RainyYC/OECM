@@ -205,7 +205,8 @@ const ROW_FIELDS = {
   },
   "GET /api/inspection/progress": {
     file: "app/src/main/kotlin/com/oecm/app/InspectionProgressRoutes.kt", render: "json", append: true,
-    fields: ["device", "state", "doneSteps", "totalSteps", "currentStep", "startedAt", "finishedAt", "failedStep", "message"],
+    // ★ t17：`sentry` 是"前置哨兵"这一步的结局（ran/skipped/failed）—— 进度与报告共用同一形状。
+    fields: ["device", "state", "doneSteps", "totalSteps", "currentStep", "startedAt", "finishedAt", "failedStep", "message", "sentry"],
   },
   // ★ t3：「交叉」页签读的每一条交叉（`links[i]`）—— 字段名 = `CrossLink` 模型字段名。
   //   ⚠️ 那个 JSON 是在**扩展函数** `StringBuilder.appendLink` 里手写出去的（用 append，不是 Pair）。
@@ -386,7 +387,8 @@ test("★ 类型层：白名单条目数钉死（新增/删除都要显式改）
   const rows = Object.values(ROW_FIELDS).reduce((n, s) => n + s.fields.length, 0);
   const bodies = Object.values(BODY_FIELDS).reduce((n, s) => n + s.fields.length, 0);
   // ★ t3 起 = 8 + 11 + 9 + 9 + 9（第 5 组是交叉连接：端口对 2 + 模式 1 + 两个方向状态 2 + 四个衰减 4）
-  assert.equal(rows, 8 + 11 + 9 + 9 + 9, "行字段白名单条目数变了（"+rows+"）");
+  // ★ t17：进度那组从 9 变 10（新增 `sentry`：前置哨兵这一步的结局）
+  assert.equal(rows, 8 + 11 + 9 + 10 + 9, "行字段白名单条目数变了（"+rows+"）");
   // ⚠️ 10 条：设备创建（含 hostKey）/ 写凭据 / 无状态取指纹 / 无状态凭据测试 /
   //          按 id 取指纹（宿主仍代理）/ 触发 / 设备变更 3 条 / 巡检审批。
   assert.equal(bodies, 4 + 3 + 2 + 5 + 1 + 2 + 6 + 3 + 5 + 2, "请求体白名单条目数变了（"+bodies+"）");

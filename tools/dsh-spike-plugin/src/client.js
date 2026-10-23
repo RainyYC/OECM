@@ -1744,6 +1744,10 @@ function ReportTech(props) {
     }),
     jsx(TechRow, { key: "voc", slot: "report-tech-status", label: "原始状态名", value: statusVocabulary() }),
   ];
+  // ★ t16：哨兵阶段原始对象（后端 `sentry`；没有就不加这一行，不编）。
+  if (report.sentry !== null && report.sentry !== undefined) {
+    rows.push(jsx(TechRow, { key: "sentry", slot: "report-tech-sentry", label: "哨兵阶段（原始）", value: JSON.stringify(report.sentry) }));
+  }
   notRun.forEach(function (n, i) {
     rows.push(jsx(TechRow, {
       key: "nr" + String(i),
@@ -2295,6 +2299,15 @@ function ReportPane(props) {
         jsx(TimeItem, { key: "r", slot: "received-at", label: "OECM 收到", iso: report.receivedAt }),
         jsx(TimeItem, { key: "f", slot: "fetched-at", label: "本页取数", iso: state.envelope.fetchedAt, hint: relativeHint(state.envelope.fetchedAt) }),
       ],
+    }),
+    // ★ t16：这一轮的哨兵跑没跑 —— 看到 #9=PASS 时据此分清"刚检测的"还是"设备遗留值"。
+    //   旧报告没有该字段 ⇒ `sentryPhaseView` 返回 null ⇒ 整行不渲染（不编）。
+    jsx(SentryPhaseLine, {
+      key: "sent",
+      phase: sentryPhaseView(report.sentry),
+      slot: "report-sentry",
+      onRun: props.onRunInspection,
+      runLabel: typeof props.sentryRunLabel === "string" ? props.sentryRunLabel : "去跑一次巡检",
     }),
     jsxs("div", {
       key: "c",
@@ -2932,6 +2945,8 @@ function DeviceScreen(props) {
     // 空态里的「去跑一次」：只有真的能触发时才给按钮（否则按钮会骗人）。
     onRunInspection: canTrigger ? doTrigger : (canRequest ? doRequest : null),
     runLabel: canTrigger ? "去跑一次" : "申请巡检",
+    // 哨兵未执行那条提示里的动作名（「去跑一次巡检」——比空态那个更明确）
+    sentryRunLabel: canTrigger ? "去跑一次巡检" : "申请巡检",
   });
 
   const tabsBar = jsxs("div", {
@@ -3028,6 +3043,9 @@ function DeviceScreen(props) {
       refetchToken: progressToken,
       // 跑完 ⇒ 报告这时才在 OECM 里生成 ⇒ 让本屏重取一次（见 ProgressBlock 里的说明）
       onSettled: function () { setNonce(function (n) { return n + 1; }); },
+      // ★「本轮哨兵未执行（还没有快照）」那条提示里的动作：复用既有触发回调（不新起一套）。
+      onRun: canTrigger ? doTrigger : (canRequest ? doRequest : null),
+      runLabel: canTrigger ? "去跑一次巡检" : "申请巡检",
     }),
   });
 
@@ -5500,7 +5518,74 @@ function progressView(result) {
     message: textOf(up.message),
     startedAt: up.startedAt === null || up.startedAt === undefined ? "" : textOf(up.startedAt),
     finishedAt: up.finishedAt === null || up.finishedAt === undefined ? "" : textOf(up.finishedAt),
+    // ★ t16：本轮哨兵阶段（后端 `sentry` 字段）；没有就 null ⇒ 不渲染（旧后端/旧记录）。
+    sentry: sentryPhaseView(up.sentry),
   };
+}
+
+/**
+ * 一次巡检的分段（★ 哨兵排**第 0 段**）。
+ *
+ * ⚠️ 顺序 = 后端 `doneSteps` 的**递增顺序**（后端 `InspectionPhase`：
+ *    sentry → components → links → topologies → alarms）。哨兵始终算一段（跳过也算走过一步），
+ *    所以新后端的分母恒为 5。
+ * ⚠️ 段名照抄后端 wire 名（`sentry`/`components`/…），不造别名；括号里只是补充说明。
+ */
+const PROGRESS_STEP_DEFS = [
+  ["sentry", "哨兵检测"],
+  ["components", "组件 / 光口 / 功率"],
+  ["links", "交叉链路"],
+  ["topologies", "拓扑登记"],
+  ["alarms", "告警"],
+];
+
+/**
+ * 按后端给的**分母**取分段定义（**绝不写死段数**）。
+ *
+ * ⚠️ 新后端 `totalSteps=5`（哨兵 + 4 步取数）；**旧后端** `totalSteps=4`（没有哨兵段）。
+ *    按分母对齐 ⇒ 版本同步期间也不会多画一段"后端根本没跑过"的步骤；
+ *    其它没见过的分母就照全表画（不猜，`data-total` 仍如实印后端那个数）。
+ */
+function progressStepDefs(total) {
+  const t = Number(total);
+  if (!Number.isFinite(t) || t <= 0) return PROGRESS_STEP_DEFS;
+  if (t === PROGRESS_STEP_DEFS.length - 1) return PROGRESS_STEP_DEFS.slice(1); // 旧后端：没有哨兵段
+  return PROGRESS_STEP_DEFS;
+}
+
+/**
+ * 每一段的状态（failed > current > done > todo）。
+ *
+ * ⚠️ "已做"用**序号**判（`i < doneSteps`）—— 这件事只在**分段表与后端顺序一致**时才成立，
+ *    这正是为什么哨兵必须是第 0 段：新后端 `doneSteps=1` 时 = 哨兵已返回、components 正开始；
+ *    若沿用旧的 4 段表，`doneSteps=1` 会把 components 标成"已返回"（整体错开一格）。
+ * ⚠️ `currentStep` 给了就以它为准（后端知道"正在做哪一步"；`doneSteps` 只在段**做完**时才 +1）。
+ * ⚠️ 认不出的 wire（没登记进表）不会出现 —— 分段表是闭集；后端加步时这里要一起加。
+ */
+function progressStepStates(view) {
+  const v = view === null || view === undefined ? {} : view;
+  const defs = progressStepDefs(v.total);
+  const done = v.done === null || v.done === undefined ? null : Number(v.done);
+  const current = typeof v.currentStep === "string" ? v.currentStep : "";
+  const failed = typeof v.failedStep === "string" ? v.failedStep : "";
+  return defs.map(function (d, i) {
+    let state = "todo";
+    if (failed !== "" && failed === d[0]) state = "failed";
+    else if (v.kind === "success") state = "done";
+    else if (current !== "" && current === d[0]) state = "current";
+    else if (done !== null && Number.isFinite(done) && i < done) state = "done";
+    else if (v.kind === "running" && done !== null && Number.isFinite(done) && i === done) state = "current";
+    return { wire: d[0], desc: d[1], state: state };
+  });
+}
+
+/** 段序里某个 wire 的中文描述（认不出 ⇒ ""，不编）。 */
+function progressStepDesc(wire) {
+  const w = typeof wire === "string" ? wire : "";
+  for (const d of PROGRESS_STEP_DEFS) {
+    if (d[0] === w) return d[1];
+  }
+  return "";
 }
 
 /** 只在这两种状态下开轮询（跑完就停 ⇒ 不留一个永远转的定时器）。 */
@@ -5545,6 +5630,182 @@ function progressShouldPoll(view, forcePoll) {
   return forcePoll === true;
 }
 /** @oecm-progress:end */
+
+// ============================================================================
+// ★★「本轮哨兵」——进度与报告头部的那一行（t16）
+//
+// 【为什么必须有这一行】`#9`（哨兵检测状态）的结论来自**哨兵前置**：巡检开始时先跑一次哨兵检测，
+//   再把结果写进本轮报告。可面板以前看不到"这一轮到底跑没跑" ⇒ 用户会把 `#9=PASS`
+//   读成"刚测的"，而它可能只是**设备遗留值**（哨兵没跑，报告里的 #9 仍是设备当前状态）。
+//   这是本页最容易被误读的地方 ⇒ 进度区与报告头部各给一句，说清"本轮跑没跑"。
+//
+// 【纪律】
+//   · 只有三种 state（后端词汇：`ran` / `skipped` / `failed`）**都不进正文** —— 正文只放中文那句话；
+//     原始对象（state/reason/ports/polls/…）只进「技术细节」折叠（`SentryPhaseLine` 的 `withTech`）。
+//   · 档位：执行过/跳过 = `neutral`（**绝不是绿**：只有 PASS 才是绿），失败 = `danger`。
+//   · 字段缺失/形状不认 ⇒ **返回 null**（旧报告没有该字段 ⇒ 不显示，不编）。
+// ============================================================================
+/** @oecm-sentry-phase:begin */
+/**
+ * `skipped` 的 reason → 一句能指导行动的话。
+ *
+ * ⚠️ 措辞与后端的 `SentryProgress.sentence()` **同一套**（后端会把同一句话印进进度 message /
+ *    触发消息 / CLI）：两处别各写一份，否则同一个原因在两条路径上说法不同。
+ * ⚠️ 每句都要点出**后果**（`#9` 读到的是设备当前值）—— 少了这半句，用户仍会把 PASS 当成本轮结论。
+ * ⚠️ 认不出的 reason：只给通用句（原值进折叠），不编细节。
+ */
+const SENTRY_SKIP_TEXT = {
+  no_snapshot: "本轮哨兵未执行：这台设备还没有历史快照，不知道哪些口有哨兵能力 ⇒ #9 读到的是设备当前值，不是本轮检测结果",
+  in_use: "本轮哨兵未执行：设备回 in-use（上一轮检测还在跑） ⇒ #9 读到的是设备当前值，不是本轮检测结果",
+  no_capability: "本轮哨兵未执行：调用方没有设备管理权限（哨兵是写操作） ⇒ #9 读到的是设备当前值，不是本轮检测结果",
+  disabled: "本轮哨兵未执行：配置里把「巡检前置哨兵」关掉了 ⇒ #9 读到的是设备当前值，不是本轮检测结果",
+  no_sentry_ports: "本轮哨兵未执行：这台设备没有任何带哨兵配置的口 ⇒ #9 读到的是设备当前值，不是本轮检测结果",
+};
+
+/** `#9` 结论"非本轮"的那半句（failed 也用它）。 */
+const SENTRY_NOT_THIS_ROUND = " ⇒ #9 读到的是设备当前值，不是本轮检测结果";
+
+/** 毫秒（后端可能给字符串）→「1.5 秒」；不是数 ⇒ 空串（不编耗时）。 */
+function sentryPhaseSeconds(value) {
+  const ms = Number(value);
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  return (ms / 1000).toFixed(1) + " 秒";
+}
+
+/**
+ * 后端给的哨兵阶段对象 → 一行字（纯函数：进度区与报告头部共用**同一份**判据）。
+ *
+ * 形状（契约）：`{ state: "ran"|"skipped"|"failed", reason?, ports?, terminalState?, polls?, elapsedMs? }`
+ * @returns `null`（没有这个字段/不认的形状 ⇒ **不渲染**，不编）
+ *   | `{ kind, tone, text, reason, action, raw }`
+ *   · `kind`: `ran`｜`skipped`｜`failed`
+ *   · `tone`: `neutral`（ran/skipped）｜`danger`（failed）—— `ran` **不是绿**
+ *   · `action`: 只有 `skipped/no_snapshot` 为 true（给「去跑一次巡检」）
+ */
+function sentryPhaseView(raw) {
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const state = textOf(raw.state);
+  if (state === "ran") {
+    const parts = [];
+    // ⚠️ 后端给的是**个数**（`"ports": 272`）；也容忍数组（旧契约的写法）—— 但绝不列口名。
+    if (typeof raw.ports === "number" && Number.isFinite(raw.ports)) parts.push(String(raw.ports) + " 个口");
+    else if (Array.isArray(raw.ports)) parts.push(String(raw.ports.length) + " 个口");
+    // ⚠️ 只报后端给的**终态**；不写"检测中→"（接口没给"看没看到 TESTING"，不能替它断言）。
+    const terminal = textOf(raw.terminalState);
+    if (terminal !== "") parts.push("终态 " + terminal);
+    // ⚠️ t17：`polls`/`elapsedMs` **只进技术细节折叠**（正文只要"几个口 + 终态"两件事）。
+    return { kind: "ran", tone: "neutral", text: "本轮哨兵已执行" + (parts.length === 0 ? "" : "：" + parts.join(" · ")), reason: "", action: false, raw: raw };
+  }
+  if (state === "skipped") {
+    const reason = textOf(raw.reason);
+    const text = SENTRY_SKIP_TEXT[reason] ?? "本轮哨兵未执行";
+    return { kind: "skipped", tone: "neutral", text: text, reason: reason, action: reason === "no_snapshot", raw: raw };
+  }
+  if (state === "failed") {
+    // 后端只给 `reason`（机读码或原话）；没有就说"没给原因"，不编诊断。
+    const message = textOf(raw.message);
+    const reason = textOf(raw.reason);
+    const why = message !== "" ? message : reason !== "" ? reason : "后端没有给出原因";
+    return { kind: "failed", tone: "danger", text: "本轮哨兵未成：" + why + SENTRY_NOT_THIS_ROUND, reason: reason, action: false, raw: raw };
+  }
+  // ★ 没登记的状态：**不猜**（`sentryPhaseView` 不编名字）；原值仍在技术细节折叠的原始对象里。
+  return null;
+}
+/** @oecm-sentry-phase:end */
+
+/**
+ * 「本轮哨兵」一行（进度区与报告头部共用）。
+ *
+ * ⚠️ 正文只有那一句话（+ 必要时一个动作）；`state`/`reason`/字段名与原始 JSON 只在折叠里。
+ * ⚠️ `phase` 为 null（旧报告没有该字段 / 不认的形状）⇒ **不渲染**。
+ */
+function SentryPhaseLine(props) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const Button = require(PRIMITIVES).Button;
+  const phase = props.phase === undefined ? null : props.phase;
+  if (phase === null) return null;
+  const danger = phase.tone === "danger";
+  const row = [
+    jsx("span", { key: "t", style: { color: danger ? T.dangerInk : T.ink2 }, children: phase.text }),
+  ];
+  if (phase.action === true && typeof props.onRun === "function") {
+    row.push(jsx(Button, {
+      key: "b",
+      "data-oecm-spike": props.slot + "-run",
+      variant: "outline",
+      size: "sm",
+      onClick: props.onRun,
+      children: typeof props.runLabel === "string" && props.runLabel !== "" ? props.runLabel : "去跑一次巡检",
+    }));
+  }
+  const kids = [jsx("div", { key: "r", style: { display: "inline-flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }, children: row })];
+  if (props.withTech === true) {
+    kids.push(jsx("details", {
+      key: "d",
+      "data-oecm-spike": props.slot + "-tech",
+      style: { borderTop: "1px solid " + T.line },
+      children: [
+        jsx("summary", {
+          key: "s",
+          style: { cursor: "pointer", userSelect: "none", padding: "6px 0", fontSize: "12px", color: T.ink3 },
+          children: "技术细节（后端原始字段）",
+        }),
+        jsx("div", {
+          key: "b",
+          style: { padding: "0 0 8px", fontFamily: T.mono, fontSize: "11.5px", color: T.ink2, whiteSpace: "pre-wrap", wordBreak: "break-all" },
+          children: JSON.stringify(phase.raw, null, 2),
+        }),
+      ],
+    }));
+  }
+  return jsxs("div", {
+    "data-oecm-spike": props.slot,
+    "data-sentry-phase-kind": phase.kind,
+    "data-tone": phase.tone,
+    style: { display: "grid", gap: "2px", fontSize: "12px" },
+    children: kids,
+  });
+}
+
+/**
+ * 步骤条（纯渲染）：分段顺序与每段状态都来自 [progressStepStates]。
+ *
+ * ⚠️ 不在这里判"已做/当前" —— 那套判据只在 `progressStepStates` 一处（测试直接钉它）。
+ * ⚠️ 有步态可画吗：正在跑 / 跑完 / 失败 / 取消 —— 这四种才知道步；loading/none/error 不画。
+ * ⚠️ `data-percent` 仍然**只在** percent 非 null 时出现（"失败不给卡在 99%" 那条规则管的是百分比）。
+ * ⚠️ `data-total`/`data-done` 印的是**后端给的数**（分母不写死）。
+ */
+function ProgressStepsBar(props) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const view = props.view;
+  const pct = props.pct === undefined ? null : props.pct;
+  if (["running", "success", "failed", "cancelled"].indexOf(view.kind) < 0) return null;
+  const STEP_TEXT = { done: "已返回", current: "正在进行", failed: "失败", todo: "待开始" };
+  const STEP_COLOR = { done: T.brand, current: T.brand, failed: T.danger, todo: T.surface2 };
+  return jsx("div", {
+    "data-oecm-spike": "progress-bar",
+    "data-percent": pct === null ? undefined : String(pct),
+    "data-done": String(view.done),
+    "data-total": String(view.total),
+    style: { display: "flex", gap: "10px", margin: "8px 0 2px" },
+    children: progressStepStates(view).map(function (st) {
+      return jsxs("div", {
+        key: st.wire,
+        "data-oecm-spike": "progress-step",
+        "data-step": st.wire,
+        "data-step-state": st.state,
+        style: { flex: "1 1 0%", minWidth: 0 },
+        children: [
+          jsx("div", { key: "b", style: { height: "6px", borderRadius: "3px", background: STEP_COLOR[st.state] } }),
+          jsx("div", { key: "t", style: { marginTop: "5px", fontSize: "11.5px", color: st.state === "todo" ? T.ink3 : T.ink, fontWeight: st.state === "current" ? 600 : 500, fontFamily: T.mono }, children: st.wire }),
+          jsx("div", { key: "s", style: { fontSize: "11px", color: st.state === "failed" ? T.dangerInk : T.ink3 }, children: STEP_TEXT[st.state] + "（" + st.desc + "）" }),
+        ],
+      });
+    }),
+  });
+}
 
 /**
  * 进度区（**只在设备专属视图**：那是"这台设备在跑什么"）。
@@ -5627,62 +5888,21 @@ function ProgressBlock(props) {
   const pct = typeof view.percent === "number" && Number.isFinite(view.percent) ? view.percent : null;
 
   /**
-   * ★★ 四段式进度（设计稿 02）：一次巡检就是 `SnapshotStep` 的**四个采集步骤**。
+   * ★★ 分段式进度（设计稿 02；t17 起 **5 段**）：一次巡检 = 前置哨兵 + 4 个采集步骤。
    *
    * 一根百分条说不出"现在卡在哪一步"，而排障要的**正是**这个 ——
    * 而且它在失败时只能不画（见 `progressView` 里 percent=null 的那条），
    * 于是最需要信息的时刻反而什么都没有。
-   * ⇒ 改成四段：每段一个 bar + 自己的状态字（已返回 / 正在进行 / 待开始 / 失败）。
+   * ⇒ 每段一个 bar + 自己的状态字（已返回 / 正在进行 / 待开始 / 失败）。
    *
-   * ⚠️ 步名**照抄后端的 wire 名**（`SnapshotStep`：components / links / topologies / alarms），
-   *    不翻译、不起别名（面板既有纪律）；括号里的中文只是补充说明。
+   * ⚠️ 分段表在 `@oecm-progress` 的 `PROGRESS_STEP_DEFS`（**哨兵第 0 段**，顺序 = 后端
+   *    `InspectionPhase` 的枚举顺序；`test/progress-steps.test.mjs` 直接对后端源码比）。
+   * ⚠️ 步名**照抄后端的 wire 名**，不翻译、不起别名；括号里的中文只是补充说明。
    * ⚠️ `data-percent` 仍然**只在** percent 非 null 时出现 ——
    *    "失败不给卡在 99%" 那条规则一个字没动（它管的是**百分比**，不是步态）。
    */
-  const STEP_DEFS = [
-    ["components", "组件 / 光口 / 功率"],
-    ["links", "交叉链路"],
-    ["topologies", "拓扑登记"],
-    ["alarms", "告警"],
-  ];
-  /** 一段的状态：failed > done > current > todo（后端说哪步失败就以哪步为准）。 */
-  const stepStateOf = function (i, wire) {
-    if (view.failedStep !== "" && view.failedStep === wire) return "failed";
-    if (view.kind === "success") return "done";
-    if (view.done !== null && i < view.done) return "done";
-    if (view.kind === "running" && i === (view.done === null ? 0 : view.done)) return "current";
-    return "todo";
-  };
-  const STEP_TEXT = { done: "已返回", current: "正在进行", failed: "失败", todo: "待开始" };
-  const STEP_COLOR = { done: T.brand, current: T.brand, failed: T.danger, todo: T.surface2 };
-  /** 有步态可画吗：正在跑 / 跑完 / 失败 / 取消 —— 这四种才知道步；loading/none/error 不画。 */
-  const showSteps = ["running", "success", "failed", "cancelled"].indexOf(view.kind) >= 0;
-  const bar =
-    !showSteps
-      ? null
-      : jsx("div", {
-        key: "bar",
-        "data-oecm-spike": "progress-bar",
-        "data-percent": pct === null ? undefined : String(pct),
-        "data-done": String(view.done),
-        "data-total": String(view.total),
-        style: { display: "flex", gap: "10px", margin: "8px 0 2px" },
-        children: STEP_DEFS.map(function (d, i) {
-          const st = stepStateOf(i, d[0]);
-          return jsxs("div", {
-            key: d[0],
-            "data-oecm-spike": "progress-step",
-            "data-step": d[0],
-            "data-step-state": st,
-            style: { flex: "1 1 0%", minWidth: 0 },
-            children: [
-              jsx("div", { key: "b", style: { height: "6px", borderRadius: "3px", background: STEP_COLOR[st] } }),
-              jsx("div", { key: "t", style: { marginTop: "5px", fontSize: "11.5px", color: st === "todo" ? T.ink3 : T.ink, fontWeight: st === "current" ? 600 : 500, fontFamily: T.mono }, children: d[0] }),
-              jsx("div", { key: "s", style: { fontSize: "11px", color: st === "failed" ? T.dangerInk : T.ink3 }, children: STEP_TEXT[st] + "（" + d[1] + "）" }),
-            ],
-          });
-        }),
-      });
+  // ★ 分段与状态都由 `@oecm-progress` 的纯函数给（哨兵是**第 0 段**；分母来自后端 `totalSteps`）。
+  const bar = jsx(ProgressStepsBar, { key: "bar", view: view, pct: pct });
 
   let body;
   if (view.kind === "loading") {
@@ -5700,6 +5920,12 @@ function ProgressBlock(props) {
       jsxs("div", { key: "1", children: [
         jsx("span", { key: "s", style: { fontWeight: 600 }, children: view.kind === "success" ? "上次巡检已完成" : view.kind === "failed" ? "上次巡检失败" : view.kind === "cancelled" ? "上次巡检已取消" : "正在巡检" }),
         jsx("span", { key: "c", style: { color: T.ink3 }, children: " · 已完成 " + String(view.done) + "/" + String(view.total) + (view.finishedAt === "" ? "" : " · 完成于 " + formatLocal(view.finishedAt)) }),
+        // ★ `currentStep="sentry"` 要有标签（"正在做哨兵检测…"）：后端知道"正在做哪一步"，
+        //   而 `doneSteps` 只在段**做完**时才 +1 ⇒ 光看条会差一步。认不出的步不给标签（不编）。
+        (function () {
+          const desc = progressStepDesc(view.currentStep);
+          return desc === "" ? null : jsx("span", { key: "cur", "data-oecm-spike": "progress-current-step", style: { color: T.ink3 }, children: " · 正在做" + desc + "…" });
+        })(),
       ] }),
       bar,
       jsx("div", { key: "2", "data-oecm-spike": "progress-polling", style: { color: T.ink3 }, children:
@@ -5735,6 +5961,15 @@ function ProgressBlock(props) {
       //    ⇒ 问号只用于**机制说明**（下面几个块的"为什么这样设计"），不用于操作信息。
       jsx("div", { key: "h", style: { fontSize: "12px", color: T.ink3 }, children: "这台设备的巡检进度（每次现读后端，不缓存 · 每 1 秒刷新）" }),
       body,
+      // ★ t16：这一轮哨兵跑没跑（后端 `sentry` 字段；没有就整行不渲染）。
+      jsx(SentryPhaseLine, {
+        key: "sp",
+        phase: view.sentry,
+        slot: "progress-sentry",
+        withTech: true,
+        onRun: props.onRun,
+        runLabel: props.runLabel,
+      }),
     ],
   });
 }

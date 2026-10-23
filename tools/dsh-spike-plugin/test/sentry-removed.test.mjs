@@ -51,7 +51,9 @@ test("★★★ 面板侧**不得**再有哨兵路由串 / 组件 / 纯函数（
     "sentryStartBody",
     "sentryVisible",
     "sentryTone",
-    "@oecm-sentry",
+    // ★ 只钉**已删除那个区块的标记**（`@oecm-sentry:begin`）。t16 新增的 `@oecm-sentry-phase`
+    //   是"本轮哨兵跑没跑"的状态行（不是入口、不是按钮）⇒ 不在本网的删除清单里。
+    "@oecm-sentry:",
   ]) {
     assert.equal(clientSource.includes(token), false, "面板源码里还留着 " + token);
   }

@@ -1,0 +1,79 @@
+OECM 面板「本轮哨兵」进度/报告那一行（t16）—— 实测记录
+=========================================================
+
+结论先说
+--------
+· 面板侧已完成：进度区与报告头部各有一行「本轮哨兵」，判据全在纯函数 `sentryPhaseView`
+  （ran / skipped / failed，字段缺失 ⇒ 整行不渲染），并有 6 条单测钉住（182 个 JS 用例全绿）。
+· **端到端未验证**：运行中的后端（pid 1615118）仍是旧版 —— 进度 `totalSteps=4`、无 `sentry` 字段，
+  报告里也没有该字段。所以浏览器里那一行**没有出现**（这正是"不编"的证据）。
+  面板侧的新解析已按**后端在工作树里的真实形状**对齐（读的是未提交的 `InspectionProgress.kt` /
+  `InspectionProgressRoutes.kt` / `WebApiRoutes.kt`：`ports` 是**个数**不是数组、`failed` 只有 `reason`）。
+
+后端真实形状（从工作树里的源码读到的，未提交）
+----------------------------------------------
+进度 `GET /api/inspection/progress?device=oxc-d`：
+```jsonc
+{ "device":"oxc-d", "state":"SUCCESS", "doneSteps":5, "totalSteps":5,
+  "currentStep": null,               // 可能是 "sentry"
+  "sentry": {                        // null = 还没走到这一步
+    "state": "ran",                  // ran | skipped | failed
+    "reason": null,                  // skipped/failed 的机读原因（ran 时没有该键）
+    "ports": 272,                    // ★ 个数（数字），不是口名数组
+    "terminalState": "NORMAL",
+    "polls": 5,
+    "elapsedMs": 1512
+  } }
+```
+报告 `GET /api/inspection/report?device=…`：`report.sentry` 用**同一份** `sentryJson` 形状。
+`skipped` 的 reason 闭集：`disabled` / `no_capability` / `no_snapshot` / `no_sentry_ports` / `in_use`。
+
+渲染出的实际文案（每种 state 一条；由 `sentryPhaseView` 现算，逐字）
+-------------------------------------------------------------------
+| 输入 | 档位 | 正文（逐字） |
+| --- | --- | --- |
+| ran, ports=272, NORMAL, elapsedMs=1512 | neutral | 本轮哨兵已执行：272 个口 · 终态 NORMAL · 1.5 秒 |
+| skipped/no_snapshot | neutral（+「去跑一次巡检」） | 本轮哨兵未执行：这台设备还没有历史快照，不知道哪些口有哨兵能力 ⇒ #9 读到的是设备当前值，不是本轮检测结果 |
+| skipped/in_use | neutral | 本轮哨兵未执行：设备回 in-use（上一轮检测还在跑） ⇒ #9 读到的是设备当前值，不是本轮检测结果 |
+| skipped/no_capability | neutral | 本轮哨兵未执行：调用方没有设备管理权限（哨兵是写操作） ⇒ #9 读到的是设备当前值，不是本轮检测结果 |
+| skipped/disabled | neutral | 本轮哨兵未执行：配置里把「巡检前置哨兵」关掉了 ⇒ #9 读到的是设备当前值，不是本轮检测结果 |
+| skipped/no_sentry_ports | neutral | 本轮哨兵未执行：这台设备没有任何带哨兵配置的口 ⇒ #9 读到的是设备当前值，不是本轮检测结果 |
+| failed, reason=timeout | **danger** | 本轮哨兵未成：timeout ⇒ #9 读到的是设备当前值，不是本轮检测结果 |
+| 字段缺失 / 形状不认 / 未登记的状态 | — | **不渲染**（`null`） |
+
+· `ran` **不是绿**（tone=neutral；只有 PASS 才是绿）；`failed` 才是 danger。
+· `ran` 只报**端口个数**，不列口名；也不声称"检测中→"（接口只给终态与轮询次数，不替它断言）。
+· 正文里没有 `state`/`reason`/`ports`/`no_snapshot` 等机读名；原始对象逐字进「技术细节」折叠
+  （进度区那一行带折叠；报告侧进报告既有的「技术细节（后端原始字段）」折叠，字段一个不少）。
+
+浏览器实测（真后端）
+---------------------
+· 面板 :3098（新 bundle，DSH 已按 `ss` 取 pid kill 后重启）：
+  http://127.0.0.1:3098/?token=jNm10O2vNxH0XUwtd80v7onm0fI-uCuaYTdyNLs93FM
+· 设备 oxc-d →「巡检」：报告头部**没有**那一行（`[data-oecm-spike="report-sentry"]` 0 个）、
+  进度区也**没有**（`progress-sentry` 0 个）、全页 innerText 不含「本轮哨兵」——
+  与"旧后端没有该字段 ⇒ 不渲染"一致（**没有编**）。
+· 真点「重新巡检」跑了一轮：进度 `正在巡检 · 已完成 0/4` → `state=SUCCESS · 已完成 4/4`
+  （完成于 2026-10-23 11:29:46）；整轮期间进度区始终没有哨兵那一行（旧后端 `totalSteps=4`、
+  无 `sentry` 字段）。截图 evidence/sentry/t16-progress-no-sentry-line.png。
+
+没验证到什么（不粉饰）
+----------------------
+· **端到端**（后端给 `totalSteps=5` + `sentry` 字段 ⇒ 面板显示那一行、`ran` 文案里 272 个口）：
+  运行中的后端是旧版 ⇒ 未验证。补法：后端那笔合并后**重建 installDist 并按 ss 取 pid 重启 3921**，
+  再跑一次巡检即可看到。
+· `skipped` 各 reason 的真实来源（no_snapshot/in_use/no_capability/no_sentry_ports/disabled）：
+  旧后端不会发这个字段 ⇒ 未在真链路上出现；只有纯函数/渲染测试证据。
+· 报告头部那一行的**真实渲染**：同样等后端字段；单测已覆盖"字段在 ⇒ 渲染、字段不在 ⇒ 不渲染"。
+· 真机（真 OXC）未验证（后端连的是团队 mock-access 设备）。
+
+同轮的门（命令与数字）
+-----------------------
+· node scripts/bundle.mjs --check → exit 0（逐字复现 302… 字符；两侧 node --check；
+  4346 个字符串字面量无 `**`）
+· node --test test/*.test.mjs → **182 用例 / 182 pass / 0 fail**（基线 176，+6：test/sentry-phase.test.mjs）
+· bash tools/verify.sh --all → **exit 0**：用例 **1403** / 跳过 0 / 失败 0，
+  「✓ 全绿（结果均为本次产生）」（基线 1399；+4 是同树里另一成员这轮补的后端用例）。
+  ⚠️ 中途红过：`:app:test` 里 4 条**同工作树里另一成员未提交的 Kotlin 测试**失败
+  （InspectionProgressTest 的枚举断言 SnapshotStep vs InspectionPhase、InspectionEndToEndTest、
+  InspectionSentryPreludeTest ×2）—— 与本笔（无 .kt 改动）无关；他修好后复跑转绿。

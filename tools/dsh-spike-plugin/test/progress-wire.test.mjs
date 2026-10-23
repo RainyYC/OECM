@@ -39,11 +39,20 @@ function loadGuard() {
   const j = source.indexOf(end);
   assert.ok(i >= 0 && j > i, "源码里找不到 @oecm-progress 标记块（标记被删/被改名？）");
   const block = source.slice(i + begin.length, j);
+  // ★ t16：`progressView` 现在会把后端 `sentry` 字段归一成一行展示判据（`sentryPhaseView`）——
+  //    那是**另一个同层纯块**（@oecm-sentry-phase），所以这里把两块一起装进同一个作用域
+  //    （不改断言；缺了它 progressView 会 ReferenceError，测试会**大声失败**而不是悄悄跳过）。
+  const sb = "/** @oecm-sentry-phase:begin */";
+  const se = "/** @oecm-sentry-phase:end */";
+  const si = source.indexOf(sb);
+  const sj = source.indexOf(se);
+  assert.ok(si >= 0 && sj > si, "源码里找不到 @oecm-sentry-phase 标记块（progressView 的依赖）");
+  const sentryBlock = source.slice(si + sb.length, sj);
   const textOfSrc =
     'function textOf(value){if(value===null||value===undefined)return "";if(typeof value==="string")return value;' +
     'if(typeof value==="number"||typeof value==="boolean")return String(value);try{return JSON.stringify(value)}catch(e){return ""}}';
   return new Function(
-    textOfSrc + block +
+    textOfSrc + sentryBlock + block +
       "\nreturn { progressView, progressEventForTrigger, progressRefetchFor, progressShouldPoll, shouldPoll, PROGRESS_GRACE_TICKS };",
   )();
 }
