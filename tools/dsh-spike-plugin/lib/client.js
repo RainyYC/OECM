@@ -3031,6 +3031,10 @@ window.__ModuleLoader__.load({
 		          key: "sentry",
 		          deviceId: deviceId,
 		          onSettled: function () { setNonce(function (n) { return n + 1; }); },
+		          // ★ 409「还没有巡检快照」黄条里的直达动作：**复用**报告空态用的同一条 trigger 回调
+		          //   （不新起一套；能力不够时由同一对 canTrigger/canRequest 决定给不给按钮）。
+		          onRun: canTrigger ? doTrigger : (canRequest ? doRequest : null),
+		          runLabel: canTrigger ? "去跑一次巡检" : "申请巡检",
 		        })
 		        : null,
 		      reportPane,
@@ -6107,8 +6111,9 @@ window.__ModuleLoader__.load({
 
 		/**
 		 * 端口输入 → 端口数组（逗号/空白分隔；去重保序）。
-		 * ⚠️ 面板**不替用户猜**要测哪些口：空输入就是空数组（调用方据此提示"请先填端口"，
-		 *    而不是拿报告里的口去试）。
+		 *
+		 * ⚠️ 这个输入框**只出现在「高级：指定端口」折叠里**（常态是"点一下就触发"，口清单由服务端
+		 *    从最近一次巡检快照推导）。空输入 ⇒ 空数组 ⇒ 请求体里**不出现** `ports`。
 		 */
 		function parseSentryPorts(text) {
 		  const seen = Object.create(null);
@@ -6123,6 +6128,20 @@ window.__ModuleLoader__.load({
 		  return out;
 		}
 
+		/**
+		 * 「启动哨兵」的请求体：**常规不写 `ports`**（服务端从最近一次巡检快照推导），
+		 * 只有用户在「高级：指定端口」里真的填了口才带上。
+		 *
+		 * ⚠️ 空数组也**不许**写成 `ports: []`：那会被后端读成"显式给了 0 个口"，而"没给"才是
+		 *    "请服务端推导"。（这两个语义在契约里是分开的：`portsFrom` 会回 `snapshot` / `explicit`。）
+		 */
+		function sentryStartBody(deviceId, ports, dir) {
+		  const body = { id: String(deviceId) };
+		  if (Array.isArray(ports) && ports.length > 0) body.ports = ports.slice();
+		  body.dirs = [dir === "in" ? "in" : "out"];
+		  return body;
+		}
+
 		/** 这个令牌能不能看到「启动哨兵」：设备写路径 ⇒ `device.manage`（与「管理操作」同一条闸）。 */
 		function sentryVisible(capabilities, manageCapability) {
 		  return Array.isArray(capabilities) && typeof manageCapability === "string" && capabilities.indexOf(manageCapability) >= 0;
@@ -6131,19 +6150,36 @@ window.__ModuleLoader__.load({
 		/**
 		 * 一次「启动哨兵」的返回 → 展示分类（纯函数：渲染与测试共用同一份判据）。
 		 *
-		 *   · `inUse`：HTTP 409 ⇒ 设备还在上一次检测里（**不是失败**）
-		 *   · `ok`    ：拿到终态（`terminalState` 是后端词汇，原样带出）
-		 *   · `error` ：其它失败（只转述后端原话）
-		 * ⚠️ `inUse` 与 `error` 都**不带** `state` 字段：调用方因此**不可能**把它们画成终态徽标。
+		 *   · `noSnapshot`：HTTP 409 + `sentry_no_port_snapshot` ⇒ 这台设备还没有巡检快照可推导端口
+		 *   · `inUse`     ：HTTP 409（其它）⇒ 设备还在上一次检测里
+		 *   · `ok`        ：拿到终态（`terminalState` 是后端词汇，原样带出）
+		 *   · `error`     ：其它失败（只转述后端原话）
+		 * ⚠️ 前三种都**不带** `state` 字段：调用方因此**不可能**把它们画成终态徽标。
 		 */
 		function sentryOutcome(result) {
 		  const status = result !== null && result !== undefined && typeof result.status === "number" ? result.status : 0;
 		  const body = result !== null && result !== undefined && result.body !== null && result.body !== undefined ? result.body : null;
 		  const up = body !== null && body.response !== null && body.response !== undefined && typeof body.response === "object" ? body.response : null;
 
-		  // ★ 409 先判：契约里它是"上一次检测还在进行"，不是失败（后端可能附任何 message）。
+		  // ★ 409 不止一种含义，都**不是检测失败**（后端用稳定的 error 码区分，面板照着分）：
+		  //    · sentry_no_port_snapshot ⇒ 没有巡检快照可推导口清单（先跑一次巡检 / 高级里手填）；
+		  //    · sentry_in_use           ⇒ 设备还在上一次检测里；
+		  //    · 其它 409                ⇒ 不猜（e.g. 快照里没有任何带哨兵配置的口）⇒ 转述后端原话，黄条。
 		  if (status === 409) {
-		    return { kind: "inUse", status: 409, raw: up !== null ? up : body };
+		    const code = up !== null && typeof up.error === "string" ? up.error : "";
+		    if (code === "sentry_no_port_snapshot") {
+		      return { kind: "noSnapshot", status: 409, code: code, raw: up !== null ? up : body };
+		    }
+		    if (code === "sentry_in_use") {
+		      return { kind: "inUse", status: 409, code: code, raw: up !== null ? up : body };
+		    }
+		    return {
+		      kind: "warn",
+		      status: 409,
+		      code: code,
+		      message: up !== null && textOf(up.message) !== "" ? textOf(up.message) : "后端拒绝了这次启动（HTTP 409）",
+		      raw: up !== null ? up : body,
+		    };
 		  }
 		  if (result !== null && result !== undefined && result.ok === true && up !== null) {
 		    return {
@@ -6155,6 +6191,8 @@ window.__ModuleLoader__.load({
 		      //    不要假设 JSON 里的类型；面板只**显示**它，不改写）。
 		      seenTesting: sentryBool(up.seenTesting),
 		      elapsedMs: textOf(up.elapsedMs),
+		      // ★ 端口来源：`snapshot` = 服务端从最近一次巡检快照推导；`explicit` = 用户手填。
+		      portsFrom: textOf(up.portsFrom),
 		      ports: Array.isArray(up.ports) ? up.ports.map(function (p) { return textOf(p); }) : [],
 		      statesByPort: up.statesByPort !== null && up.statesByPort !== undefined && typeof up.statesByPort === "object" ? up.statesByPort : null,
 		      raw: up,
@@ -6197,7 +6235,10 @@ window.__ModuleLoader__.load({
 		 *
 		 * `input = { run, portsText, dir }`；`run` 与组件 state 同形：
 		 *   `null`（还没启动过）| `{phase:"running"}` | `{phase:"done", outcome}`（outcome 见 [sentryOutcome]）。
+		 * ⚠️ 常态**不需要**填端口：`canStart` 只由"没在跑 + 高级里的口名没写坏"决定。
 		 * ⚠️ 只有 `kind:"ok"` 才给 `stateLabel`（终态徽标）；`TESTING`/409/错误都**没有**终态可画。
+		 * ⚠️ 结果只报**个数**（`resultLine` / `byState`），**不列**端口名 —— 272 个口名在正文里是噪音；
+		 *    它们在「技术细节」的原始 JSON 里一个都不少。
 		 */
 		function sentryView(input) {
 		  const src = input !== null && input !== undefined ? input : {};
@@ -6205,25 +6246,38 @@ window.__ModuleLoader__.load({
 		  const portsText = typeof src.portsText === "string" ? src.portsText : "";
 		  const dir = src.dir === "in" ? "in" : "out";
 		  const ports = parseSentryPorts(portsText);
+		  // 高级里写了东西却解析不出任何口名 ⇒ 提示一下，不把"手填的意图"悄悄变成"走快照推导"。
+		  const portsInvalid = portsText.trim() !== "" && ports.length === 0;
 		  const running = run !== null && run.phase === "running";
 		  const outcome = run !== null && run.phase === "done" && run.outcome !== null && run.outcome !== undefined ? run.outcome : null;
-		  const missingPorts = !running && portsText.trim() !== "" && ports.length === 0;
 		  const phase = running ? "running" : outcome === null ? "idle" : outcome.kind;
 		  const stateLabel = running ? "TESTING" : outcome !== null && outcome.kind === "ok" ? (outcome.state === "" ? "（未给终态）" : outcome.state) : "";
 		  const stateTone = running ? sentryTone("TESTING") : outcome !== null && outcome.kind === "ok" ? sentryTone(outcome.state) : "neutral";
 		  let note = null;
-		  if (missingPorts) note = { kind: "ports", tone: "warn", text: "请先填端口（多个用逗号分隔）。" };
+		  if (portsInvalid) note = { kind: "ports", tone: "warn", text: "端口名无效：请用逗号分隔（例如 PORT-1-1-2）。" };
+		  else if (outcome !== null && outcome.kind === "noSnapshot") note = { kind: "noSnapshot", tone: "warn", text: "这台设备还没有巡检快照 —— 先跑一次巡检，或展开「高级」手动指定端口" };
 		  else if (outcome !== null && outcome.kind === "inUse") note = { kind: "inUse", tone: "warn", text: "上一次检测还在进行，请稍后重试。" };
+		  else if (outcome !== null && outcome.kind === "warn") note = { kind: "warn", tone: "warn", text: outcome.message };
 		  else if (outcome !== null && outcome.kind === "error") note = { kind: "error", tone: "danger", text: outcome.message };
-		  const shownPorts = outcome !== null && outcome.kind === "ok" && outcome.ports.length > 0 ? outcome.ports : ports;
+		  const portsCount = outcome !== null && outcome.kind === "ok" ? outcome.ports.length : 0;
 		  const resultLine = outcome !== null && outcome.kind === "ok"
-		    ? "端口 " + shownPorts.join("、") + " · 方向 " + dir + (outcome.elapsedMs === "" ? "" : " · 耗时 " + outcome.elapsedMs + " ms")
+		    ? "端口 " + String(portsCount) + " 个 · 方向 " + dir + (outcome.elapsedMs === "" ? "" : " · 耗时 " + outcome.elapsedMs + " ms")
 		    : "";
-		  const byPort = [];
+		  const sourceLabel = outcome !== null && outcome.kind === "ok"
+		    ? (outcome.portsFrom === "snapshot"
+		      ? "端口来源：最近一次巡检快照"
+		      : outcome.portsFrom === "explicit" ? "端口来源：手动指定" : "")
+		    : "";
+		  // 逐口状态**按值聚合**（只报个数；口名在技术细节的原始 JSON 里）。
+		  const byState = [];
 		  if (outcome !== null && outcome.kind === "ok" && outcome.statesByPort !== null) {
+		    const counts = {};
 		    Object.keys(outcome.statesByPort).forEach(function (port) {
 		      const state = textOf(outcome.statesByPort[port]);
-		      byPort.push({ port: port, state: state, tone: sentryTone(state) });
+		      counts[state] = (counts[state] ?? 0) + 1;
+		    });
+		    Object.keys(counts).forEach(function (state) {
+		      byState.push({ state: state, count: counts[state], tone: sentryTone(state) });
 		    });
 		  }
 		  return {
@@ -6231,13 +6285,15 @@ window.__ModuleLoader__.load({
 		    running: running,
 		    outcome: outcome,
 		    ports: ports,
+		    portsInvalid: portsInvalid,
 		    dir: dir,
 		    stateLabel: stateLabel,
 		    stateTone: stateTone,
 		    note: note,
 		    resultLine: resultLine,
-		    byPort: byPort,
-		    canStart: ports.length > 0 && !running,
+		    sourceLabel: sourceLabel,
+		    byState: byState,
+		    canStart: !running && !portsInvalid,
 		    raw: outcome !== null && outcome.raw !== null && outcome.raw !== undefined ? outcome.raw : null,
 		    status: outcome !== null ? outcome.status : 0,
 		    seenTesting: outcome !== null && outcome.kind === "ok" ? outcome.seenTesting : null,
@@ -6250,6 +6306,8 @@ window.__ModuleLoader__.load({
 		/**
 		 * 「启动哨兵」区块：**只在 `device.manage` 时出现**（挂载条件在 `DeviceScreen` 那一侧）。
 		 *
+		 * ★ 常态**不填端口**：点「启动」就触发，口清单由服务端从最近一次巡检快照推导
+		 *   （只在「高级：指定端口」折叠里才能手填）。
 		 * ⚠️ 一次 `POST` = "启动 + 等终态"；返回后**不再**打它（不轮询）。重取的是**报告**（见 props.onSettled）。
 		 */
 		function SentryStartBlock(props) {
@@ -6258,6 +6316,7 @@ window.__ModuleLoader__.load({
 		  const jsx = require("react/jsx-runtime").jsx;
 		  const Button = require(PRIMITIVES).Button;
 
+		  /** 只给「高级：指定端口」用；常态为空 ⇒ 请求体里不带 `ports`（服务端推导）。 */
 		  const [portsText, setPortsText] = React.useState("");
 		  const [dir, setDir] = React.useState("out");
 		  /** `null` = 还没启动过；`{phase:"running"}` = 正在等；`{phase:"done", outcome}` = 有结果。 */
@@ -6265,11 +6324,11 @@ window.__ModuleLoader__.load({
 		  const view = sentryView({ run: run, portsText: portsText, dir: dir });
 
 		  const start = function () {
-		    if (view.ports.length === 0 || view.running) return;
+		    if (!view.canStart) return;
 		    setRun({ phase: "running" });
 		    callJson(ROUTES.SENTRY_START, {
 		      method: "POST",
-		      body: { id: String(props.deviceId), ports: view.ports, dirs: [view.dir] },
+		      body: sentryStartBody(props.deviceId, view.ports, view.dir),
 		    }).then(function (r) {
 		      const outcome = sentryOutcome(r);
 		      setRun({ phase: "done", outcome: outcome });
@@ -6298,16 +6357,6 @@ window.__ModuleLoader__.load({
 		      }),
 		      jsxs("div", { key: "b", style: { padding: "12px 16px 14px", display: "grid", gap: T.s3 }, children: [
 		        jsxs("div", { key: "f", style: { display: "flex", alignItems: "center", gap: "10px 12px", flexWrap: "wrap" }, children: [
-		          jsx("label", { key: "lp", style: { fontSize: "12px", color: T.ink2 }, children: "端口" }),
-		          jsx("input", {
-		            key: "ip",
-		            "data-oecm-spike": "sentry-ports",
-		            type: "text",
-		            value: portsText,
-		            placeholder: "例如 PORT-1-1-2，多个用逗号分隔",
-		            onChange: function (e) { setPortsText(e.target.value); },
-		            style: { flex: "1 1 220px", minWidth: "180px", padding: "6px 8px", fontSize: "12px", borderRadius: T.rCtl, border: "1px solid " + T.line, background: T.surface, color: T.ink },
-		          }),
 		          jsx("span", { key: "ld", style: { fontSize: "12px", color: T.ink2 }, children: "方向" }),
 		          jsxs("span", { key: "rd", role: "radiogroup", "aria-label": "检测方向", style: { display: "inline-flex", gap: "10px", fontSize: "12px", color: T.ink2 }, children: [
 		            jsxs("label", { key: "out", style: { display: "inline-flex", alignItems: "center", gap: "4px" }, children: [
@@ -6331,7 +6380,34 @@ window.__ModuleLoader__.load({
 		              children: "启动",
 		            }),
 		        ] }),
-		        jsx(SentryOutcome, { key: "o", view: view, deviceId: String(props.deviceId) }),
+		        // ★ 高级：指定端口（默认收起）。里面的输入框**不填就是服务端推导**。
+		        jsxs("details", {
+		          key: "adv",
+		          "data-oecm-spike": "sentry-advanced",
+		          className: "oecm-details",
+		          children: [
+		            jsx("summary", { key: "s", className: "oecm-details-summary", children: "高级：指定端口" }),
+		            jsxs("div", { key: "b", style: { padding: "8px 14px 12px", display: "grid", gap: T.s2 }, children: [
+		              jsx("div", { key: "hint", style: { fontSize: "12px", color: T.ink3, lineHeight: 1.6 }, children: "仅在排查时使用；常规触发会使用设备最近一次巡检的口清单。" }),
+		              jsx("input", {
+		                key: "ip",
+		                "data-oecm-spike": "sentry-ports",
+		                type: "text",
+		                value: portsText,
+		                placeholder: "例如 PORT-1-1-2，多个用逗号分隔",
+		                onChange: function (e) { setPortsText(e.target.value); },
+		                style: { padding: "6px 8px", fontSize: "12px", borderRadius: T.rCtl, border: "1px solid " + T.line, background: T.surface, color: T.ink },
+		              }),
+		            ] }),
+		          ],
+		        }),
+		        jsx(SentryOutcome, {
+		          key: "o",
+		          view: view,
+		          deviceId: String(props.deviceId),
+		          onRun: typeof props.onRun === "function" ? props.onRun : null,
+		          runLabel: typeof props.runLabel === "string" ? props.runLabel : "去跑一次巡检",
+		        }),
 		      ] }),
 		    ],
 		  });
@@ -6340,23 +6416,44 @@ window.__ModuleLoader__.load({
 		/**
 		 * 「启动哨兵」的**结果区**（纯渲染：`view` 由 [sentryView] 给出）。
 		 *
-		 * ⚠️ 正文只有数据与操作事实；路由串、字段名、原始 JSON 一律进「技术细节」折叠（一个都不删）。
+		 * ⚠️ 正文只有数据与操作事实；路由串、字段名、端口名清单、原始 JSON 一律进「技术细节」折叠。
 		 * ⚠️ 409 ⇒ **黄条**（`WizNote tone="warn"`），不是红灯；`TESTING` 是 info（蓝），不是绿。
+		 * ⚠️ `noSnapshot` 黄条里给一个**直达**动作（去跑一次巡检）——复用外层已有的 trigger 回调。
 		 */
 		function SentryOutcome(props) {
 		  const jsxs = require("react/jsx-runtime").jsxs;
 		  const jsx = require("react/jsx-runtime").jsx;
+		  const Button = require(PRIMITIVES).Button;
 		  const view = props.view;
 		  const note = view.note === null
 		    ? null
 		    : view.note.kind === "ports"
 		      ? jsx("div", { key: "n", "data-oecm-spike": "sentry-ports-empty", style: { fontSize: "12px", color: T.warnInk }, children: view.note.text })
-		      : jsx(WizNote, {
-		        key: "n",
-		        slot: view.note.kind === "inUse" ? "sentry-in-use" : "sentry-error",
-		        tone: view.note.tone,
-		        children: view.note.text,
-		      });
+		      : view.note.kind === "noSnapshot"
+		        ? jsx(WizNote, {
+		          key: "n",
+		          slot: "sentry-no-snapshot",
+		          tone: "warn",
+		          children: jsxs("span", { style: { display: "inline-flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }, children: [
+		            jsx("span", { key: "t", children: view.note.text }),
+		            props.onRun === null || props.onRun === undefined
+		              ? null
+		              : jsx(Button, {
+		                key: "b",
+		                "data-oecm-spike": "sentry-run-inspection",
+		                variant: "outline",
+		                size: "sm",
+		                onClick: props.onRun,
+		                children: props.runLabel,
+		              }),
+		          ] }),
+		        })
+		        : jsx(WizNote, {
+		          key: "n",
+		          slot: view.note.kind === "inUse" ? "sentry-in-use" : view.note.kind === "warn" ? "sentry-warn" : "sentry-error",
+		          tone: view.note.tone,
+		          children: view.note.text,
+		        });
 
 		  const tech = jsxs("details", {
 		    key: "tech",
@@ -6370,7 +6467,7 @@ window.__ModuleLoader__.load({
 		          key: "rq",
 		          slot: "sentry-tech-request",
 		          label: "请求体",
-		          value: JSON.stringify({ id: String(props.deviceId), ports: view.ports, dirs: [view.dir] }),
+		          value: JSON.stringify(sentryStartBody(props.deviceId, view.ports, view.dir)),
 		        }),
 		        jsx(TechRow, {
 		          key: "st",
@@ -6403,17 +6500,18 @@ window.__ModuleLoader__.load({
 		        ],
 		      }),
 		      note,
+		      view.sourceLabel === "" ? null : jsx("div", { key: "src", "data-oecm-spike": "sentry-ports-from", style: { fontSize: "12px", color: T.ink2 }, children: view.sourceLabel }),
 		      view.resultLine === "" ? null : jsx("div", { key: "res", "data-oecm-spike": "sentry-result", style: { fontSize: "12px", color: T.ink2 }, children: view.resultLine }),
-		      view.byPort.length === 0 ? null : jsx("div", {
-		        key: "ports",
-		        "data-oecm-spike": "sentry-ports-state",
-		        style: { display: "grid", gap: "4px", fontSize: "12px", color: T.ink2 },
-		        children: view.byPort.map(function (row) {
-		          return jsxs("div", { key: row.port, style: { display: "flex", gap: "10px", alignItems: "center" }, children: [
-		            jsx("span", { key: "p", style: { fontFamily: T.mono, fontSize: "11.5px", color: T.ink2 }, children: row.port }),
-		            jsx(Pill, { key: "s", tone: row.tone, title: "后端给的状态（原值）", children: row.state === "" ? "（未给状态）" : row.state }),
+		      view.byState.length === 0 ? null : jsx("div", {
+		        key: "by",
+		        "data-oecm-spike": "sentry-states-by-value",
+		        style: { display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", fontSize: "12px", color: T.ink2 },
+		        children: [jsx("span", { key: "l", children: "逐口状态" })].concat(view.byState.map(function (row) {
+		          return jsxs("span", { key: row.state, style: { display: "inline-flex", gap: "6px", alignItems: "center" }, children: [
+		            jsx(Pill, { key: "p", tone: row.tone, title: "后端给的状态（原值）", children: row.state === "" ? "（未给状态）" : row.state }),
+		            jsx("span", { key: "c", children: String(row.count) + " 个" }),
 		          ] });
-		        }),
+		        })),
 		      }),
 		      tech,
 		    ],

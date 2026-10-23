@@ -58,7 +58,7 @@ function loadPure() {
   const block = source.slice(i + begin.length, j);
   return new Function(
     textOfSrc + block +
-      "\nreturn { SENTRY_STATE_TONE, sentryTone, parseSentryPorts, sentryVisible, sentryOutcome, sentryShouldRefetch, sentryView };",
+      "\nreturn { SENTRY_STATE_TONE, sentryTone, parseSentryPorts, sentryStartBody, sentryVisible, sentryOutcome, sentryShouldRefetch, sentryView };",
   )();
 }
 
@@ -146,12 +146,13 @@ function jsFnBody(name) {
 }
 
 // —— 用到的返回形状 ——
-// ★ 200 的**真实形状**取自 t8 的实现（`SentryStartRoutes.renderResponse`）：
+// ★ 200 的**真实形状**取自后端实现（`SentryStartRoutes.renderResponse`）：
 //   布尔与数字都是**带引号的字符串**（`"seenTesting":"true"`、`"elapsedMs":"1234"`），
-//   还多三个字段（dirs/timedOut/polls/commitConfirmed）。面板必须容忍它，且**一个都不许删**。
+//   还带 `portsFrom`（snapshot/explicit）与 dirs/timedOut/polls/commitConfirmed。
+//   面板必须容忍它，且**一个都不许删**。
 const okResult = (payload) => ({ ok: true, status: 200, body: { ok: true, upstreamStatus: 200, from: "http://x", response: payload } });
 const terminal = (state, extra) => okResult(Object.assign({
-  id: "1", ports: ["PORT-1-1-2"], dirs: ["out"],
+  id: "1", ports: ["PORT-1-1-2"], dirs: ["out"], portsFrom: "snapshot",
   seenTesting: "true", terminalState: state, timedOut: "false", polls: "3",
   elapsedMs: "1234", commitConfirmed: "true",
   statesByPort: { "PORT-1-1-2": state },
@@ -193,29 +194,51 @@ test("★ 端口输入：逗号/空白分隔、去重保序；空就是空（不
   assert.deepEqual(L.parseSentryPorts("   "), []);
 });
 
-test("★★ 返回分类：200 ⇒ ok（终态原样）；409 ⇒ inUse（**不是失败**、没有终态）；其它 ⇒ error", () => {
+test("★★ 返回分类：200 ⇒ ok（终态/来源原样）；409 按 error 码分三种（都不是检测失败）；其它 ⇒ error", () => {
   const L = loadPure();
   const ok = L.sentryOutcome(terminal("NORMAL"));
   assert.equal(ok.kind, "ok");
   assert.equal(ok.state, "NORMAL");
   assert.equal(ok.seenTesting, true, "★ 后端的 \"true\"（字符串）必须被认成 true");
   assert.equal(ok.elapsedMs, "1234", "elapsedMs 原样保留（后端给的是字符串，面板不改写）");
+  assert.equal(ok.portsFrom, "snapshot", "★ 口清单来源：快照推导");
   assert.deepEqual(ok.ports, ["PORT-1-1-2"]);
   assert.deepEqual(ok.statesByPort, { "PORT-1-1-2": "NORMAL" });
 
   // 另一种形状（真布尔/真数字）也要认 —— 面板不假设 JSON 类型（t75 F2 的教训）
-  const native = L.sentryOutcome(okResult({ id: "1", ports: ["P"], seenTesting: true, terminalState: "NORMAL", elapsedMs: 5, statesByPort: { P: "NORMAL" } }));
+  const native = L.sentryOutcome(okResult({ id: "1", ports: ["P"], seenTesting: true, terminalState: "NORMAL", elapsedMs: 5, portsFrom: "explicit", statesByPort: { P: "NORMAL" } }));
   assert.equal(native.seenTesting, true);
   assert.equal(native.elapsedMs, "5");
+  assert.equal(native.portsFrom, "explicit");
 
   const inUse = L.sentryOutcome({
     ok: false, status: 409,
     body: { ok: false, upstreamStatus: 409, response: { error: "sentry_in_use", message: "上一次检测还在进行", device: "1" } },
   });
-  assert.equal(inUse.kind, "inUse", "409 必须落 inUse（黄条），不是 error（红灯）");
+  assert.equal(inUse.kind, "inUse", "sentry_in_use 必须落 inUse（黄条），不是 error（红灯）");
   assert.equal(inUse.status, 409);
   assert.equal("state" in inUse, false, "★ 409 不许带终态 —— 否则界面会画出一个不存在的结论");
-  assert.equal("message" in inUse, false, "409 的文案由面板给（契约原句），不把后端的 in-use 细节当错误显示");
+  assert.equal("message" in inUse, false, "in-use 的文案由面板给（契约原句），不把后端的 in-use 细节当错误显示");
+
+  // ★ 没有快照可推导端口：也是 409，但**不是**"上一次检测还在进行"
+  const noSnap = L.sentryOutcome({
+    ok: false, status: 409,
+    body: { ok: false, upstreamStatus: 409, response: { error: "sentry_no_port_snapshot", message: "这台设备还没有巡检快照 ⇒ 不知道哪些口有哨兵能力。", device: "1", required: "先跑一次巡检，或显式给出 ports" } },
+  });
+  assert.equal(noSnap.kind, "noSnapshot");
+  assert.equal(noSnap.code, "sentry_no_port_snapshot");
+  assert.equal("state" in noSnap, false);
+  assert.notEqual(noSnap.kind, "inUse", "★ no-snapshot 不是 in-use（两种 409 的动作完全不同）");
+
+  // 其它 409（例如快照里没有任何带哨兵配置的口）：不猜，转述后端原话（黄条）
+  const other = L.sentryOutcome({
+    ok: false, status: 409,
+    body: { ok: false, upstreamStatus: 409, response: { error: "sentry_no_sentry_ports", message: "快照里这台设备没有任何带哨兵配置的口" } },
+  });
+  assert.equal(other.kind, "warn");
+  assert.equal(other.code, "sentry_no_sentry_ports");
+  assert.match(other.message, /没有任何带哨兵配置的口/);
+  assert.equal("state" in other, false);
 
   const err = L.sentryOutcome({
     ok: false, status: 502,
@@ -245,13 +268,15 @@ test("★★ 只有拿到终态才重取报告（409/错误都没发生过一次
   assert.equal(L.sentryShouldRefetch(null), false);
 });
 
-test("★★ 展示判据：running⇒TESTING；ok⇒终态徽标+结果行；409⇒黄条且无终态", () => {
+test("★★ 展示判据：常态不填端口也能启动；running⇒TESTING；ok⇒终态+来源+个数；409⇒黄条且无终态", () => {
   const L = loadPure();
   const idle = L.sentryView({ run: null, portsText: "", dir: "out" });
   assert.equal(idle.phase, "idle");
   assert.equal(idle.stateLabel, "", "还没启动过就不该有状态徽标");
-  assert.equal(idle.canStart, false, "端口是空的 ⇒ 启动按钮不可用");
+  assert.equal(idle.canStart, true, "★ 常态（没填端口）就该能点启动 —— 口清单由服务端推导");
   assert.equal(idle.dir, "out", "方向默认 out");
+  assert.equal(idle.ports.length, 0);
+  assert.equal(idle.note, null, "常态不该有提示条");
 
   const running = L.sentryView({ run: { phase: "running" }, portsText: "PORT-1-1-2", dir: "out" });
   assert.equal(running.phase, "running");
@@ -260,14 +285,13 @@ test("★★ 展示判据：running⇒TESTING；ok⇒终态徽标+结果行；40
   assert.equal(running.canStart, false, "进行中不许再点启动（会叠着发第二次检测）");
   assert.equal(running.note, null, "进行中不该有提示条");
 
-  const ok = L.sentryView({ run: { phase: "done", outcome: L.sentryOutcome(terminal("NORMAL")) }, portsText: "PORT-1-1-2", dir: "out" });
+  const ok = L.sentryView({ run: { phase: "done", outcome: L.sentryOutcome(terminal("NORMAL")) }, portsText: "", dir: "out" });
   assert.equal(ok.phase, "ok");
   assert.equal(ok.stateLabel, "NORMAL");
   assert.equal(ok.stateTone, "ok");
-  assert.match(ok.resultLine, /PORT-1-1-2/, "结果行要写清测了哪些端口");
-  assert.match(ok.resultLine, /方向 out/);
-  assert.match(ok.resultLine, /1234 ms/, "耗时是后端给的 elapsedMs");
-  assert.deepEqual(ok.byPort, [{ port: "PORT-1-1-2", state: "NORMAL", tone: "ok" }]);
+  assert.equal(ok.resultLine, "端口 1 个 · 方向 out · 耗时 1234 ms", "结果行只报**个数**（不列口名）");
+  assert.equal(ok.sourceLabel, "端口来源：最近一次巡检快照", "★ portsFrom=snapshot 要显示来源");
+  assert.deepEqual(ok.byState, [{ state: "NORMAL", count: 1, tone: "ok" }], "逐口状态按值聚合（只报个数）");
 
   const inUse = L.sentryView({ run: { phase: "done", outcome: L.sentryOutcome({ ok: false, status: 409, body: { ok: false, response: { error: "sentry_in_use" } } }) }, portsText: "PORT-1-1-2", dir: "out" });
   assert.equal(inUse.phase, "inUse");
@@ -283,7 +307,19 @@ test("★★ 展示判据：running⇒TESTING；ok⇒终态徽标+结果行；40
   assert.equal(err.note.text, "后端原话");
 
   const bad = L.sentryView({ run: null, portsText: " ,, ", dir: "out" });
-  assert.equal(bad.note.kind, "ports", "填了一串分隔符 ⇒ 提示「请先填端口」");
+  assert.equal(bad.note.kind, "ports", "高级里填了一串分隔符 ⇒ 提示「端口名无效」");
+  assert.equal(bad.canStart, false, "手填的端口名无效时不许启动（别把「手填的意图」悄悄变成「走快照推导」）");
+
+  // ★ 没有快照：黄条 + 要求里的原句（面板不另编诊断）
+  const noSnap = L.sentryView({
+    run: { phase: "done", outcome: L.sentryOutcome({ ok: false, status: 409, body: { ok: false, response: { error: "sentry_no_port_snapshot" } } }) },
+    portsText: "", dir: "out",
+  });
+  assert.equal(noSnap.note.kind, "noSnapshot");
+  assert.equal(noSnap.note.tone, "warn", "★ 没有快照走黄条（warn），不是红灯");
+  assert.equal(noSnap.note.text, "这台设备还没有巡检快照 —— 先跑一次巡检，或展开「高级」手动指定端口");
+  assert.equal(noSnap.stateLabel, "", "没有快照 → 没有终态徽标");
+  assert.equal(noSnap.sourceLabel, "");
 });
 
 // ===========================================================================
@@ -319,6 +355,30 @@ test("★★★ 409 ⇒ 黄条（warn），**不是红灯**；更没有终态徽
   assert.equal(findAll(tree, "sentry-state").length, 0, "409 不该有终态徽标");
 });
 
+test("★★④ 409 no_snapshot ⇒ 黄条 + 「去跑一次巡检」直达动作（复用既有 trigger 回调）", () => {
+  const L = loadView();
+  const view = L.sentryView({
+    run: { phase: "done", outcome: L.sentryOutcome({ ok: false, status: 409, body: { ok: false, response: { error: "sentry_no_port_snapshot", message: "这台设备还没有巡检快照，不知道哪些口有哨兵能力" } } }) },
+    portsText: "", dir: "out",
+  });
+  let runs = 0;
+  const tree = materialize(L.SentryOutcome({ view: view, deviceId: "1", onRun: function () { runs += 1; }, runLabel: "去跑一次巡检" }));
+  const banner = findAll(tree, "sentry-no-snapshot")[0];
+  assert.ok(banner !== undefined, "没有快照时缺少黄条");
+  assert.equal(banner.props["data-tone"], "warn", "★ 没有快照是 warn（黄条），不是 danger");
+  assert.ok(textOfNode(banner).includes("这台设备还没有巡检快照 —— 先跑一次巡检，或展开「高级」手动指定端口"), "文案不对：" + textOfNode(banner));
+  assert.equal(findAll(tree, "sentry-in-use").length, 0, "★ no-snapshot 不该走「上一次检测还在进行」那条");
+  assert.equal(findAll(tree, "sentry-state").length, 0, "没有快照不该有终态徽标");
+  const action = findAll(tree, "sentry-run-inspection")[0];
+  assert.ok(action !== undefined, "缺少「去跑一次巡检」的直达动作");
+  assert.equal(textOfNode(action), "去跑一次巡检", "动作文案不对");
+  action.props.onClick();
+  assert.equal(runs, 1, "点了直达动作却没有调用既有 trigger 回调");
+  // 没有可用回调时**不给**按钮（按钮不骗人）
+  const noRun = materialize(L.SentryOutcome({ view: view, deviceId: "1", onRun: null, runLabel: "去跑一次巡检" }));
+  assert.equal(findAll(noRun, "sentry-run-inspection").length, 0, "没有 trigger 回调时不该给按钮");
+});
+
 test("★★ 其它失败 ⇒ 只显示后端原话（danger），不是黄条", () => {
   const L = loadView();
   const view = L.sentryView({
@@ -342,34 +402,93 @@ test("★★★ 正文里没有内部标识符；它们都在「技术细节」�
   const foldText = textOfNode(fold);
   const bodyText = textOfNode(tree).replace(foldText, "");
   // 折叠里必须能对上的（原始字段名 + 路由串）；它们一个都**不许**进正文
-  for (const id of ["terminalState", "seenTesting", "statesByPort", "elapsedMs", "commitConfirmed", "timedOut", "polls", "oecm/devices/sentry/start"]) {
+  for (const id of ["portsFrom", "terminalState", "seenTesting", "statesByPort", "elapsedMs", "commitConfirmed", "timedOut", "polls", "oecm/devices/sentry/start"]) {
     assert.equal(bodyText.includes(id), false, "内部标识符进了正文：" + id);
     assert.ok(foldText.includes(id), "折叠里没有 " + id + "（一个都不许删）");
   }
   // 这两类名字本块从不显示（既不在正文、也不在折叠）—— 但"不许进正文"这条仍然要钉
-  for (const id of ["sentry-state", "app-tag"]) {
+  for (const id of ["sentry-state", "sentry_no_port_snapshot", "app-tag"]) {
     assert.equal(bodyText.includes(id), false, "内部标识符进了正文：" + id);
   }
   assert.ok(bodyText.includes("NORMAL"), "正文要有终态本身（后端词汇）");
-  assert.ok(bodyText.includes("PORT-1-1-2"), "正文要有端口（数据）");
+  assert.ok(bodyText.includes("端口 1 个"), "正文只报端口**个数**（口名在折叠里）：" + bodyText);
 });
 
-test("★★ 区块渲染：端口输入 + 方向单选（默认 out）+ 启动按钮（空端口时禁用）", () => {
+test("★★① 常态**没有**端口输入：启动按钮可用；端口输入只在「高级：指定端口」折叠里（默认收起）", () => {
   const L = loadView();
   const tree = materialize(L.SentryStartBlock({ deviceId: "1", onSettled: function () {} }));
-  const input = findAll(tree, "sentry-ports")[0];
-  assert.ok(input !== undefined, "缺少端口输入");
-  assert.equal(input.props.value, "", "端口输入不该预填（不替用户猜）");
+  const adv = findAll(tree, "sentry-advanced");
+  assert.equal(adv.length, 1, "缺少「高级：指定端口」折叠");
+  assert.equal(adv[0].type, "details", "高级区应当是一个 <details>");
+  assert.notEqual(adv[0].props.open, true, "高级区默认应当收起");
+  assert.ok(textOfNode(adv[0]).includes("高级：指定端口"), "高级折叠的标题不对：" + textOfNode(adv[0]).slice(0, 80));
+  assert.ok(textOfNode(adv[0]).includes("仅在排查时使用；常规触发会使用设备最近一次巡检的口清单。"), "高级折叠里那句说明不对");
+  // ★ 端口输入**只在**高级折叠里（常态正文里没有它）
+  assert.equal(findAll(tree, "sentry-ports").length, 1, "端口输入不该出现在高级折叠之外（或压根没有）");
+  assert.equal(findAll(adv[0], "sentry-ports").length, 1, "端口输入没有放在高级折叠里");
   assert.equal(findAll(tree, "sentry-dir-out")[0].props.checked, true, "方向默认 out");
   assert.equal(findAll(tree, "sentry-dir-in")[0].props.checked, false);
   const btn = findAll(tree, "sentry-start-btn")[0];
   assert.ok(btn !== undefined, "缺少启动按钮");
-  assert.equal(btn.props.disabled, true, "端口为空时启动按钮必须禁用（别让用户点出一个 400）");
+  assert.equal(btn.props.disabled, false, "★ 常态（没填端口）启动按钮就该可点 —— 口清单由服务端推导");
   assert.equal(btn.props.children, "启动");
-  // 技术细节里始终有"本次请求"（还没启动过也要能对上路由与请求体）
+  // 技术细节里始终有"本次请求"（还没启动过也要能对上路由与请求体；**不带** ports）
   const foldText = textOfNode(findAll(tree, "sentry-tech")[0]);
   assert.ok(foldText.includes("POST oecm/devices/sentry/start"), "折叠里没有路由");
-  assert.match(foldText, /"id":"1"[\s\S]*"dirs":\["out"\]/u, "折叠里没有请求体：" + foldText);
+  assert.match(foldText, /"id":"1","dirs":\["out"\]/u, "折叠里的请求体应当是 {id, dirs}（不带 ports）：" + foldText);
+});
+
+test("★★② 点启动时**不带** `ports`（口清单由服务端从最近一次巡检快照推导）", () => {
+  const L = loadPure();
+  const plain = L.sentryStartBody("oxc-d", [], "out");
+  assert.deepEqual(plain, { id: "oxc-d", dirs: ["out"] });
+  assert.equal("ports" in plain, false, "★ 常态请求体里不许出现 ports（空数组也不行 —— 那是「显式给了 0 个口」）");
+  const explicit = L.sentryStartBody("oxc-d", ["PORT-1-1-2"], "out");
+  assert.deepEqual(explicit, { id: "oxc-d", ports: ["PORT-1-1-2"], dirs: ["out"] }, "高级里真的填了口才带上 ports");
+  // 组件必须走这个纯函数（不许再手拼 body）
+  assert.ok(jsFnBody("SentryStartBlock").includes("sentryStartBody(props.deviceId, view.ports, view.dir)"), "启动时没有走 sentryStartBody");
+});
+
+test("★★③ `portsFrom` ⇒ 一句来源短标签（snapshot / explicit）；没给就不猜", () => {
+  const L = loadView();
+  const render = (from) => {
+    const outcome = L.sentryOutcome(okResult(Object.assign({
+      id: "1", ports: ["PORT-1-1-2"], dirs: ["out"], portsFrom: from,
+      seenTesting: "true", terminalState: "NORMAL", timedOut: "false", polls: "3",
+      elapsedMs: "1234", commitConfirmed: "true", statesByPort: { "PORT-1-1-2": "NORMAL" },
+    })));
+    const view = L.sentryView({ run: { phase: "done", outcome: outcome }, portsText: "", dir: "out" });
+    return materialize(L.SentryOutcome({ view: view, deviceId: "1" }));
+  };
+  const snap = render("snapshot");
+  assert.equal(textOfNode(findAll(snap, "sentry-ports-from")[0]), "端口来源：最近一次巡检快照");
+  const expl = render("explicit");
+  assert.equal(textOfNode(findAll(expl, "sentry-ports-from")[0]), "端口来源：手动指定");
+  const none = render(undefined);
+  assert.equal(findAll(none, "sentry-ports-from").length, 0, "后端没给 portsFrom ⇒ 不猜来源（不显示这句话）");
+});
+
+test("★★★⑤ 272 个口名**不进正文**（只报个数）；它们在「技术细节」的原始 JSON 里一个不少", () => {
+  const L = loadView();
+  const ports = Array.from({ length: 272 }, function (_, i) { return "PORT-1-1-" + String(i + 1); });
+  const statesByPort = {};
+  ports.forEach(function (p) { statesByPort[p] = "NORMAL"; });
+  const outcome = L.sentryOutcome(okResult({
+    id: "oxc-d", ports: ports, dirs: ["out"], portsFrom: "snapshot",
+    seenTesting: "true", terminalState: "NORMAL", timedOut: "false", polls: "5",
+    elapsedMs: "1512", commitConfirmed: "true", statesByPort: statesByPort,
+  }));
+  const view = L.sentryView({ run: { phase: "done", outcome: outcome }, portsText: "", dir: "out" });
+  const tree = materialize(L.SentryOutcome({ view: view, deviceId: "oxc-d" }));
+  const foldText = textOfNode(findAll(tree, "sentry-tech")[0]);
+  const bodyText = textOfNode(tree).replace(foldText, "");
+  assert.ok(bodyText.includes("端口 272 个"), "正文要报端口个数（272）：" + bodyText.slice(0, 200));
+  assert.equal(findAll(tree, "sentry-states-by-value").length, 1, "缺少逐口状态聚合行");
+  assert.ok(textOfNode(findAll(tree, "sentry-states-by-value")[0]).includes("272 个"), "逐口状态要按值聚合报个数");
+  for (const name of ports) {
+    assert.equal(bodyText.includes(name), false, "★ 272 个口名不该出现在正文：" + name);
+    assert.ok(foldText.includes(name), "原始 JSON 里应当保留口名：" + name);
+  }
 });
 
 // ===========================================================================
@@ -413,11 +532,12 @@ test("★ 面板与宿主半边的路由/请求体一致（三处都对得上）
   assert.equal(ROUTES.SENTRY_START, "/oecm/devices/sentry/start", "宿主半边的本地路由名不对");
   assert.equal(UPSTREAM.DEVICE_SENTRY_START, "/api/devices/sentry/start", "宿主半边的上游路径不对");
   assert.ok(source.includes('SENTRY_START: "oecm/devices/sentry/start"'), "面板的本地路由名与宿主半边不一致");
-  assert.match(
-    source,
-    /body: \{ id: String\(props\.deviceId\), ports: view\.ports, dirs: \[view\.dir\] \}/u,
-    "请求体不是 `{id, ports, dirs}`（契约：ports 是数组、dirs 也是数组）",
+  // ★ 请求体走纯函数：常态 {id, dirs}（不带 ports），高级里填了口才带上 ports
+  assert.ok(
+    source.includes("body: sentryStartBody(props.deviceId, view.ports, view.dir)"),
+    "启动请求体没有走 sentryStartBody（`ports` 可选这件事必须只有一处判据）",
   );
+  assert.ok(source.includes("function sentryStartBody(deviceId, ports, dir)"), "找不到 sentryStartBody");
 });
 
 // ===========================================================================

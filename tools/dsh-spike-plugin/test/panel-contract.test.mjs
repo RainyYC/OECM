@@ -130,15 +130,16 @@ function declaredBackendPaths() {
  *   · ★ 一旦后端**声明了**它 ⇒ **红**（提醒把这条登记删掉）。
  * 形状与 `test/error-code-exists.test.mjs` 的 `ALLOWED_NON_CODES` 同一条纪律。
  */
-const PENDING_BACKEND = {
-  DEVICE_SENTRY_START: "t8（POST /api/devices/sentry/start，启动哨兵）尚未合并；面板侧先落，合并后删掉本条",
-};
+// ⚠️ 现在**为空**：`POST /api/devices/sentry/start`（t8）已经合并进后端源（`SentryStartRoutes.kt`），
+//    按本条的纪律把登记删掉了 —— 路径层网现在直接对着后端声明校验它。
+//    机制留着：将来若又有"面板先落地、后端并行在做"的上游路径，在这里逐条登记（并改钉死的条目数）。
+const PENDING_BACKEND = {};
 
 test("★★ 路径层：面板打的每个上游路径，都必须是后端**声明过**的（后端改名 ⇒ 红）", () => {
   const declared = declaredBackendPaths();
   assert.ok(declared.size >= 8, "后端路径抽得太少，抽取规则可能坏了：" + declared.size);
   const pending = Object.entries(PENDING_BACKEND);
-  assert.equal(pending.length, 1, "待合并清单条目数变了（新增/删除都要显式改）");
+  assert.equal(pending.length, 0, "待合并清单条目数变了（新增/删除都要显式改）");
   const missing = Object.entries(UPSTREAM)
     .filter(([, p]) => !declared.has(p))
     .filter(([k]) => !Object.prototype.hasOwnProperty.call(PENDING_BACKEND, k))

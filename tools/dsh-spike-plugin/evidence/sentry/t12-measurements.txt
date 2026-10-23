@@ -1,0 +1,85 @@
+OECM 面板「启动哨兵」去掉手填端口（t12）—— 实测记录
+=====================================================
+
+结论先说
+--------
+· 面板侧已完成：常态**没有**端口输入，点「启动」就触发（请求体**不带** `ports`），
+  端口输入收进「高级：指定端口」折叠（默认收起）；`portsFrom` 来源短标签、272 个口只报个数、
+  `409 sentry_no_port_snapshot` 走黄条并给「去跑一次巡检」直达动作 —— 均由 21 条单测钉住。
+· **端到端（快照推导 → TESTING→NORMAL）未验证**：运行中的后端（pid 1388167，10-22 20:00 启动）
+  仍是**旧版**（`ports` 必填、无 `portsFrom`）⇒ 真点「启动」得到后端原话
+  `400 缺少 ports：本接口必须显式给出要触发的口（不会默认全量触发 272 口）`。
+  没有用桩数据冒充。
+
+环境
+----
+· 后端：127.0.0.1:3921（旧版；t12 依赖的「ports 可选 + portsFrom」改动仍在工作树里**未提交/未构建/未重启**）。
+· 面板：127.0.0.1:3098（DSH 0.2.1-rc.2，DSH_HOME=<repo>/.dsh-home，--profile oecm）。
+  本轮按 `ss -ltnp` 取 pid（1363006）kill 后重启（新 pid），新 token：
+  http://127.0.0.1:3098/?token=TAz0QvHR6keAABF39gKMC4lRZXWdWWYtCVaCvz7_uG8
+  ⚠️ 只有重启 DSH 之后浏览器才拿到新 bundle（`lib/client.js` 在启动时被读进内存）。
+· 浏览器：agent-browser（HeadlessChrome/147），只用新代码的钩子：
+  `sentry-start` / `sentry-advanced` / `sentry-ports` / `sentry-start-btn` / `sentry-dir-out|in` /
+  `sentry-no-snapshot` / `sentry-ports-from` / `sentry-states-by-value` / `sentry-tech`。
+
+浏览器实测（设备 oxc-d，真后端）
+--------------------------------
+1) 「巡检」页签里的「启动哨兵」区块（DOM）：
+   - `sentry-start` 存在，`data-sentry-phase="idle"`；
+   - `sentry-advanced`（`<details>`）存在且 **open=false**（默认收起），标题「高级：指定端口」，
+     折叠内那句说明「仅在排查时使用；常规触发会使用设备最近一次巡检的口清单。」在；
+   - 全页 `sentry-ports` 只有 **1** 个，且**在 advanced 折叠里**（常态正文没有端口输入）；
+   - 「启动」按钮存在且 **disabled=false**（没填端口也能点）；方向 out 默认选中。
+   - 正文 innerText：「启动哨兵 / ? / 方向 / out / in / 启动 / 高级：指定端口 / 技术细节（后端原始字段）」
+     —— 没有端口输入框、没有端口名。
+   截图：evidence/sentry/t12-no-ports-ui.png（收起）、t12-advanced-open.png（展开高级）。
+2) 点「启动」（没填端口）⇒ 浏览器发
+   `POST http://127.0.0.1:3098/oecm/devices/sentry/start`
+   ⇒ 宿主代理转发到 `http://127.0.0.1:3921/api/devices/sentry/start` ⇒ **400**
+   `{"error":"bad_request","message":"缺少 ports：本接口必须显式给出要触发的口（不会默认全量触发 272 口）"}`
+   （= 旧后端的必填校验；说明"不带 ports"这半边面板侧是对的）。
+   面板落 `data-sentry-phase="error"`，正文显示后端原话；区块没有终态徽标（± 无）。
+3) 「技术细节」折叠（展开后）：
+     本次请求   POST oecm/devices/sentry/start
+     请求体     {"id":"oxc-d","dirs":["out"]}        ← ★ 没有 ports
+     响应       HTTP 400   error: bad_request
+     原始 JSON  {"error":"bad_request","message":"缺少 ports：…"}
+   截图：evidence/sentry/t12-advanced-fold.png。
+4) 面板控制台：0 个 error。
+
+同轮的门（命令与数字）
+-----------------------
+· node scripts/bundle.mjs --check → exit 0（逐字复现 306277 字符 / 磁盘 394081 字节；
+  两侧 node --check；4589 个字符串字面量无 `**`）
+· node --test test/*.test.mjs → **192 用例 / 192 pass / 0 fail / 0 skipped**
+  （基线 188；其中 test/sentry-start.test.mjs 21 条，本次净增 4 条并把旧断言改成新语义：
+   ①常态没有端口输入、端口输入只在高级折叠里（默认收起）；②`sent` 请求体不带 ports（空数组也不带）；
+   ③`portsFrom` snapshot/explicit ⇒ 来源短标签，没给就不显示；④409 no_snapshot ⇒ warn 黄条 +
+      「去跑一次巡检」按钮（点它真的调用既有 trigger 回调；没有回调就不给按钮）；
+   ⑤272 个口名不进正文、只报个数，原始 JSON 里一个不少）
+· bash tools/verify.sh --all → **exit 0**：用例 **1399** / 跳过 0 / 失败 0，
+  打印「✓ 全绿（结果均为本次产生）」；用户路径 16 条（有网 15 / 缺口 1 = P14）。
+  ⚠️ 中途红过两次，都是**同工作树里另一成员正在写的 Kotlin 测试**（未提交）编译失败
+  （SentryStartTest.kt 的 "Conflicting overloads"、InspectionSentryPreludeTest.kt:512
+  Unresolved reference '哨兵能力口'）；他改完后本轮复跑转绿。本笔只改
+  tools/dsh-spike-plugin/**（没有一个 .kt 文件）⇒ 与那些红无关（基线 1393，本轮 1399）。
+
+没验证到什么（不粉饰）
+----------------------
+· **快照推导的端到端**：`ports` 省略 ⇒ 服务端从 SnapshotCache 推导 ⇒ `portsFrom="snapshot"` ⇒
+  `TESTING→NORMAL`。运行中的后端是旧版（ports 必填），所以这一步**没跑到**；
+  浏览器里如实看到的是旧后端的 400 原话，没有桩。
+· **`409 sentry_no_port_snapshot` / `sentry_no_sentry_ports` 的真实响应**：同上（旧后端不会发它们）；
+  它们的渲染与动作只有单测/渲染证据（黄条 + 直达动作；`sentry_no_sentry_ports` 走"其它 409 ⇒
+  转述后端原话的黄条"，不冒充 in-use）。
+· `portsFrom="explicit"` 的真实链路（高级里真填端口并启动）：**没有真发起**（那是设备写操作；
+  本任务只要求在有新后端时点一次快照推导那条；旧后端下我没做多余写操作）。
+· 能力门控的浏览器演示（human 令牌有 device.manage）→ 只有单测/源码断言。
+· 真机（真 OXC）未验证；后端连的是团队 mock-access 设备。
+
+服务与遗留
+----------
+· 重启了面板 DSH（:3098；按 ss 取 pid kill，未用 pkill）；**没有**重建/重启后端（不碰 Kotlin）。
+· 未 git add/commit。
+· panel-contract 里上一轮的 `PENDING_BACKEND`（DEVICE_SENTRY_START）已按纪律删空：
+  后端源（SentryStartRoutes.kt）已进 `git ls-files`，路径层网现在直接对着后端声明校验。
