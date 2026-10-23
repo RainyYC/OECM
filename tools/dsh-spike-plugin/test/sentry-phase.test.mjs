@@ -108,29 +108,17 @@ test("★★① `ran`：只报端口**个数**与终态（不列名字；`polls`
 // ② `skipped / no_snapshot` + 动作
 // ===========================================================================
 
-test("★★② `skipped/no_snapshot`：那句提示 + 「去跑一次巡检」动作（点它真的调既有回调）", () => {
+test("★★② `no_snapshot` 这个跳过原因**已不存在**（t19）：源码里连字样与那句说明都不能有", () => {
+  assert.equal(source.includes("no_snapshot"), false, "面板源码里还有 no_snapshot（后端已删掉这个跳过原因）");
+  assert.equal(source.includes("还没有历史快照"), false, "面板源码里还留着 no_snapshot 的说明句");
   const L = loadClient();
-  const v = L.sentryPhaseView(phase({ state: "skipped", reason: "no_snapshot" }));
-  assert.equal(v.kind, "skipped");
-  assert.equal(v.tone, "neutral");
-  assert.match(v.text, /还没有历史快照/);
-  assert.match(v.text, /#9 读到的是设备当前值，不是本轮检测结果/);
-  assert.equal(v.action, true, "no_snapshot 必须给「去跑一次巡检」入口");
-
-  let runs = 0;
-  const tree = materialize(L.SentryPhaseLine({ phase: v, slot: "report-sentry", onRun: function () { runs += 1; }, runLabel: "去跑一次巡检" }));
-  const line = findAll(tree, "report-sentry")[0];
-  assert.ok(line !== undefined, "没有渲染出那一行");
-  assert.equal(line.props["data-tone"], "neutral");
-  assert.ok(textOfNode(line).includes("还没有历史快照"), "文案不对：" + textOfNode(line));
-  const btn = findAll(tree, "report-sentry-run")[0];
-  assert.ok(btn !== undefined, "缺少「去跑一次巡检」按钮");
-  assert.equal(textOfNode(btn), "去跑一次巡检");
-  btn.props.onClick();
-  assert.equal(runs, 1, "点了按钮没有调用既有回调");
-  // 没有回调 ⇒ 不给按钮（按钮不骗人）
-  const noRun = materialize(L.SentryPhaseLine({ phase: v, slot: "report-sentry", onRun: null }));
-  assert.equal(findAll(noRun, "report-sentry-run").length, 0);
+  // 剩下的 4 种跳过原因各有句子；`action` 这个字段也随动作一起消失了（没有哪个原因该给"去跑一次"）
+  assert.deepEqual(Object.keys(L.SENTRY_SKIP_TEXT).sort(), ["disabled", "in_use", "no_capability", "no_sentry_ports"]);
+  for (const reason of Object.keys(L.SENTRY_SKIP_TEXT)) {
+    const v = L.sentryPhaseView({ state: "skipped", reason: reason });
+    assert.equal(v.kind, "skipped");
+    assert.equal("action" in v, false, "skip 结果里还留着 action 字段（按钮已删）");
+  }
 });
 
 /** 组件元素 → 展开（只展开本页用到的那几个：SentryPhaseLine 自己就是普通函数）。 */
@@ -155,23 +143,22 @@ function materializeChildren(children) {
 // ③ 5 种 skipped 的句子各不相同
 // ===========================================================================
 
-test("★★③ 5 种 `skipped` reason 各给一句能指导行动的话，且互不相同", () => {
+test("★★③ 4 种 `skipped` reason 各给一句能指导行动的话，且互不相同", () => {
   const L = loadClient();
-  const reasons = ["no_snapshot", "in_use", "no_capability", "disabled", "no_sentry_ports"];
+  const reasons = ["in_use", "no_capability", "disabled", "no_sentry_ports"];
   const texts = reasons.map(function (r) { return L.sentryPhaseView(phase({ state: "skipped", reason: r })).text; });
   texts.forEach(function (t, i) { assert.ok(t !== "", reasons[i] + " 没有句子"); });
   assert.equal(new Set(texts).size, texts.length, "★ 有重复的句子（用户分不清该干什么）：" + JSON.stringify(texts));
   // 每句都要有依据（不是"本轮哨兵未执行"一句通吃），且都点出后果（#9 不是本轮结论）
-  assert.match(texts[0], /历史快照/);
-  assert.match(texts[1], /in-use/);
-  assert.match(texts[2], /设备管理权限/);
-  assert.match(texts[3], /「巡检前置哨兵」/);
-  assert.match(texts[4], /带哨兵配置的口/);
+  assert.match(texts[0], /in-use/);
+  assert.match(texts[1], /设备管理权限/);
+  assert.match(texts[2], /「巡检前置哨兵」/);
+  assert.match(texts[3], /带哨兵配置的口/);
   for (const t of texts) assert.match(t, /#9 读到的是设备当前值，不是本轮检测结果/, "每句都要说清后果：" + t);
   // 认不出的 reason：通用句（不编细节；原值仍在折叠里）
   const unknown = L.sentryPhaseView(phase({ state: "skipped", reason: "something_new" }));
   assert.equal(unknown.text, "本轮哨兵未执行");
-  assert.equal(unknown.action, false, "认不出的 reason 不许给「去跑一次巡检」（不知道该让她干什么）");
+  assert.equal("action" in unknown, false, "动作字段已随 no_snapshot 一起删掉（没有哪个原因该给按钮）");
 });
 
 // ===========================================================================
@@ -206,13 +193,13 @@ test("★★⑤ 内部标识符不进正文；原始对象只在「技术细节�
   const L = loadClient();
   const cases = [
     phase({ state: "ran", ports: ["PORT-1-1-2"], terminalState: "NORMAL", elapsedMs: "1512", polls: "5" }),
-    phase({ state: "skipped", reason: "no_snapshot" }),
+    phase({ state: "skipped", reason: "in_use" }),
     phase({ state: "skipped", reason: "no_capability" }),
     phase({ state: "failed", reason: "rpc_failed" }),
   ];
   // ⚠️ `failed` 的 `reason` 是**后端原话**（接口里没有别的 message）⇒ 它*该*出现在正文；
   //    其余机读码（skipped 的 reason、`state`、字段名）一个都不许进正文。
-  const tokens = ["sentry", "no_snapshot", "no_capability", "state", "reason", "ports", "terminalState", "polls", "elapsedMs"];
+  const tokens = ["sentry", "in_use", "no_capability", "state", "reason", "ports", "terminalState", "polls", "elapsedMs"];
   for (const raw of cases) {
     const tree = materialize(L.SentryPhaseLine({ phase: L.sentryPhaseView(raw), slot: "progress-sentry", withTech: true }));
     const fold = findAll(tree, "progress-sentry-tech")[0];

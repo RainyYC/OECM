@@ -11,7 +11,8 @@
  *   而真正做完的是哨兵；失败时也会指错段。
  *
  *   本网钉的是：
- *   ① 5 段齐全、哨兵在**第 0 位**，且顺序与后端 `InspectionPhase` 的枚举**逐字一致**
+ *   ① 5 段齐全、顺序（components → sentry → links → topologies → alarms）与后端
+ *      `InspectionPhase` 的枚举**逐字一致**
  *      （从后端源码里读——后端加步/改名时这里会红）；
  *   ② `currentStep="sentry"` 有标签（"正在做哨兵检测…"）；
  *   ③ `doneSteps` = 0 / 1 / 5 时高亮不串位；`failedStep="sentry"` 能定位到哨兵段；
@@ -74,12 +75,13 @@ const view = (over) => Object.assign({ kind: "running", done: 0, total: 5, curre
 // ① 5 段、哨兵第 0 位、顺序与后端枚举一致
 // ===========================================================================
 
-test("★★① `totalSteps=5` ⇒ 5 段全渲染，哨兵在**第 0 位**，顺序与后端 InspectionPhase 逐字一致", () => {
+test("★★① `totalSteps=5` ⇒ 5 段全渲染，顺序 = components→sentry→…（与后端 InspectionPhase 逐字一致）", () => {
   const L = loadClient();
   const defs = L.progressStepDefs(5);
   assert.equal(defs.length, 5, "5 段（哨兵 + 4 步取数）");
-  assert.deepEqual(defs.map((d) => d[0]), ["sentry", "components", "links", "topologies", "alarms"]);
-  assert.equal(defs[0][1], "哨兵检测", "第 0 段的说明不是「哨兵检测」");
+  // ★ t19/t20：哨兵**不再**是第 0 段（口清单来自本轮 components 取数 ⇒ 先读后写）
+  assert.deepEqual(defs.map((d) => d[0]), ["components", "sentry", "links", "topologies", "alarms"]);
+  assert.equal(defs[1][1], "哨兵检测", "第 2 段（下标 1）的说明不是「哨兵检测」");
 
   // ★ 从**后端源码**里读枚举顺序（不是我们手抄的）：对不上就红（后端加步/改名/挪位置）。
   const kotlin = readFileSync(join(here, "..", "..", "..", "app", "src", "main", "kotlin", "com", "oecm", "app", "InspectionProgress.kt"), "utf8");
@@ -118,42 +120,42 @@ test("★★③ `doneSteps` 0/1/5 的高亮：哨兵是第 0 段，不会整体�
   const L = loadClient();
   const render = (over) => stepsOf(L.ProgressStepsBar({ view: view(over), pct: null }));
 
-  // done=0：哨兵正在进行（不是 components）
-  assert.deepEqual(render({ done: 0, currentStep: "sentry" }), [
-    { wire: "sentry", state: "current" },
-    { wire: "components", state: "todo" },
+  // done=0：components 正在进行（t19 起它才是第 0 段）
+  assert.deepEqual(render({ done: 0, currentStep: "components" }), [
+    { wire: "components", state: "current" },
+    { wire: "sentry", state: "todo" },
     { wire: "links", state: "todo" },
     { wire: "topologies", state: "todo" },
     { wire: "alarms", state: "todo" },
   ]);
-  // done=1：哨兵已返回、components 正在进行（★ 旧的四段表在这里会把 components 标成 done → 错位）
+  // done=1：components 已返回、哨兵正在进行（★ 旧顺序会在这里把哨兵标成 done → 错位）
   assert.deepEqual(render({ done: 1 }), [
-    { wire: "sentry", state: "done" },
-    { wire: "components", state: "current" },
+    { wire: "components", state: "done" },
+    { wire: "sentry", state: "current" },
     { wire: "links", state: "todo" },
     { wire: "topologies", state: "todo" },
     { wire: "alarms", state: "todo" },
   ]);
   // done=5（成功）：全 done
   assert.deepEqual(render({ kind: "success", done: 5 }), [
-    { wire: "sentry", state: "done" },
     { wire: "components", state: "done" },
+    { wire: "sentry", state: "done" },
     { wire: "links", state: "done" },
     { wire: "topologies", state: "done" },
     { wire: "alarms", state: "done" },
   ]);
-  // 失败：失败在哨兵段，其余保持"没做"
-  assert.deepEqual(render({ kind: "failed", done: 0, failedStep: "sentry" }), [
+  // 失败：失败在哨兵段（第 2 段），components 已返回
+  assert.deepEqual(render({ kind: "failed", done: 1, failedStep: "sentry" }), [
+    { wire: "components", state: "done" },
     { wire: "sentry", state: "failed" },
-    { wire: "components", state: "todo" },
     { wire: "links", state: "todo" },
     { wire: "topologies", state: "todo" },
     { wire: "alarms", state: "todo" },
   ]);
   // 失败在中间段：只错那一格（后端语义：doneSteps 是"做完了几段"，失败那段在 done 的位置上）
   assert.deepEqual(render({ kind: "failed", done: 3, failedStep: "topologies" }), [
-    { wire: "sentry", state: "done" },
     { wire: "components", state: "done" },
+    { wire: "sentry", state: "done" },
     { wire: "links", state: "done" },
     { wire: "topologies", state: "failed" },
     { wire: "alarms", state: "todo" },
@@ -168,7 +170,7 @@ test("★★④ 分母/段数来自后端的 `totalSteps`，不写死 4：5 ⇒ 
   const L = loadClient();
   assert.equal(L.progressStepDefs(5).length, 5);
   assert.equal(L.progressStepDefs(4).length, 4, "旧后端（totalSteps=4）不该多画一段哨兵");
-  assert.deepEqual(L.progressStepDefs(4).map((d) => d[0]), ["components", "links", "topologies", "alarms"], "旧后端的 4 段从 components 开始");
+  assert.deepEqual(L.progressStepDefs(4).map((d) => d[0]), ["components", "links", "topologies", "alarms"], "旧后端的 4 段没有哨兵（不是简单取前后 N 段）");
   // 没见过的分母：照全表画（不猜），仍然印后端给的数
   assert.equal(L.progressStepDefs(7).length, 5);
 

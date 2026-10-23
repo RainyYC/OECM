@@ -1,0 +1,77 @@
+OECM 面板：进度顺序（components→sentry→…）+ 报告 #9 来源（t20）—— 实测记录
+================================================================================
+
+结论先说
+--------
+· 进度五段顺序已按后端 t19 改好：**components(读) → sentry(写) → links → topologies → alarms**
+  （分母 5，顺序对后端 `InspectionPhase` 枚举逐字校验）。**已在真浏览器 + 已部署的新后端上验到**。
+· 报告行内「判据来源」标记已实现（post_trigger / snapshot / null / 不一致四种处置）。
+  ⚠️ **来源标记未端到端**：运行中的后端在报告里给 `results[].source` **全是 null**
+  （`CheckResult.source` 这半笔仍在工作树里**未提交**；15:26 部署的产物里没有它），
+  所以浏览器里**没有**任何来源胶囊 —— 面板照"没有就不渲染"处理，没有编。
+· `no_snapshot` 的文案/分支已删除（源码与产物里 0 命中），有反向断言钉住。
+
+五段的最终顺序（`PROGRESS_STEP_DEFS`）
+---------------------------------------
+1. `components` —— 组件 / 光口 / 功率
+2. `sentry` —— 哨兵检测
+3. `links` —— 交叉链路
+4. `topologies` —— 拓扑登记
+5. `alarms` —— 告警
+
+· 顺序**不手抄**：`test/progress-steps.test.mjs` 直接读后端源码
+  `app/src/main/kotlin/com/oecm/app/InspectionProgress.kt` 的 `enum class InspectionPhase`，逐字比对。
+· 旧后端的兼容：`totalSteps=4` ⇒ 去掉哨兵段（**不是**取前/后 N 段——哨兵现在在中间）。
+
+三种 `source` 的实际渲染文案（单测/渲染级，逐字）
+--------------------------------------------------
+| 输入 | 行内标记文案 | 档位 | 说明 |
+| --- | --- | --- | --- |
+| `source="post_trigger"` | 本轮检测结果 | neutral（**不是绿**） | 本轮触发哨兵后轮询到的终态 |
+| `source="snapshot"` | 快照原值（本轮未跑哨兵） | warning（警示） | 取数那一刻设备上的值，可能是上一轮留下的 |
+| `source=null` / 缺字段 / 认不出的值 | **不渲染**（连元素都没有） | — | 不编 |
+| 一行里来源不一致 | 来源不一致 | warning | 不挑一个冒充整行；逐条原值在折叠里 |
+
+· 原始字段（`source` 的值）只在「技术细节（后端原始字段）」折叠里：`判据来源（原始） 9=post_trigger`。
+· 正文里没有 `post_trigger` / `snapshot` / `source` 这些字样（有测试钉住）。
+
+删掉 `no_snapshot` 的证据
+--------------------------
+· `grep -c no_snapshot src/client.js lib/client.js` → **0 / 0**（源码与产物都没有）。
+· 反向断言（`test/sentry-phase.test.mjs` ②）：源码不得含 `no_snapshot`，也不得含那句说明
+  （"还没有历史快照"）；`SENTRY_SKIP_TEXT` 的键集合钉死为
+  `["disabled", "in_use", "no_capability", "no_sentry_ports"]`；`sentryPhaseView` 的结果里
+  **没有** `action` 字段了（"去跑一次巡检"那个按钮也随 no_snapshot 一起删掉——
+  剩下 4 种跳过原因没有一种是"再跑一次巡检"能解决的）。
+
+浏览器实测（真后端，已部署）
+-----------------------------
+· 面板 :3098（新 bundle，DSH 已按 `ss` 取 pid 1694257 kill 后重启）：
+  http://127.0.0.1:3098/?token=VEtn4PeJid4XIZubGuQ85WuC7FD1VZD2OGNz-4f-1OE
+· 后端：3921 已在 15:26 重启（`totalSteps=5`、进度带 `sentry`）。
+· oxc-d →「巡检」：`data-total=5`，五段顺序 `components → sentry → links → topologies → alarms`。
+· 真点「重新巡检」并在页面内每 200ms 采样，抓到的**真实状态序列**（去重后）：
+  1. `done=0`：components=current，其余 todo
+  2. `done=0` + `currentStep=sentry`：**sentry=current**，标签「 · 正在做哨兵检测…」
+  3. `done=2`：components=done、sentry=done、links=current，标签「 · 正在做交叉链路…」
+  4. `done=5`：五段全 done
+  ⇒ 顺序与"先读后写"一致，`currentStep="sentry"` 的标签**真实出现过**。
+· 报告 `#9` 行：`9 哨兵检测状态 PASS 272 SKIPPED_ROLE 10`，**没有来源胶囊**
+  （`[data-oecm-spike^="check-source-"]` 命中 0 个）—— 因为部署的报告里 `source` 全为 null。
+  截图 evidence/sentry/t20-progress-5-steps-new-order.png。
+
+没验证到什么（不粉饰）
+----------------------
+· **来源标记的真实渲染**：部署的产物不写 `results[].source`（`CheckResult.source` 未提交，
+  报告里 282 条结果全是 null）⇒ 浏览器里没有胶囊。这半边只有单测/渲染测试证据。
+  补法：把 `source` 那半笔合并、重建 installDist 并重启 3921，再跑一次巡检即可看到
+  `#9` 行上的「本轮检测结果」/「快照原值（本轮未跑哨兵）」。
+· `mixed`（同一行来源不一致）的真实出现：需要同一行同时有两种来源的结果，当前后端不会产生。
+· 真机（真 OXC）未验证（后端连的是团队 mock-access 设备）。
+
+同轮的门（命令与数字）
+-----------------------
+· node scripts/bundle.mjs --check → exit 0（逐字复现；4369 个字符串字面量无 `**`）
+· node --test test/*.test.mjs → **190 用例 / 190 pass / 0 fail**（基线 186，+4：test/result-source.test.mjs）
+· bash tools/verify.sh --all → **exit 0**：用例 **1410** / 跳过 0 / 失败 0，
+  「✓ 全绿（结果均为本次产生）」；耗时 27s（不是亚秒级缓存输出）。

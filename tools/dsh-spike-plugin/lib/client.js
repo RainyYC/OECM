@@ -1288,6 +1288,8 @@ window.__ModuleLoader__.load({
 		            style: { flex: "1 1 auto", minWidth: 0, fontWeight: 600, fontSize: "13.5px", letterSpacing: "-.005em", color: T.ink, overflowWrap: "anywhere" },
 		            children: props.name,
 		          }),
+		          // ★ 判据来源（本轮实测 / 快照原值）：紧挨名称，先看到"这条是不是刚测的"
+		          props.sourceMark ?? null,
 		          jsx("span", {
 		            key: "cnt",
 		            "data-oecm-spike": "check-counts",
@@ -1552,6 +1554,8 @@ window.__ModuleLoader__.load({
 
 		  const name = entry.name ?? "";
 		  const nameText = name === "" ? "检查项 " + entry.checkId : name;
+		  // ★ 判据来源（后端 `source`）：本轮实测 / 快照原值 —— 不标出来会被读成"刚测的"。
+		  const sourceMark = resultSourceMark(entry.results);
 
 		  return jsx(ReportRow, {
 		    checkId: entry.checkId,
@@ -1562,6 +1566,15 @@ window.__ModuleLoader__.load({
 		    onOpenChange: props.onOpenChange,
 		    icon: icon,
 		    name: nameText,
+		    sourceMark: sourceMark === null
+		      ? null
+		      : jsx(Pill, {
+		        key: "src",
+		        slot: "check-source-" + sourceMark.kind,
+		        tone: sourceMark.tone,
+		        title: sourceMark.title,
+		        children: sourceMark.text,
+		      }),
 		    countPills: countPills,
 		    // ⚠️ 折叠时连元素都不建（`ReportRow` 那边也不会挂 body）—— 与旧实现"折叠时不渲染
 		    //    结论行"同一条性能语义（README §15.7）。
@@ -1571,6 +1584,53 @@ window.__ModuleLoader__.load({
 
 		/** `memo` 包一层：折叠项多、每条结论重，避免每次重渲染都重建整棵子树。 */
 		const CheckItemMemo = require("react").memo(CheckItem);
+
+		/** @oecm-result-source:begin */
+		/**
+		 * 判据来源（后端 `CheckResult.source`，闭集 `post_trigger` / `snapshot`；`null` = 该项不区分）。
+		 *
+		 * 【为什么必须有这行标记】巡检里含**写操作**（先读 components，再触发哨兵写）。
+		 *   同一个口在报告里可能出现两种值：
+		 *     · `post_trigger` —— 本轮触发哨兵后**轮询到的终态**（刚测的）；
+		 *     · `snapshot`     —— 取数那一步读到的**快照原值**（本轮哨兵没跑成时，这就是**设备遗留值**）。
+		 *   不标出来，用户会把"设备昨天留下的 PASS"当成"刚测的 PASS" —— 这是本页最容易误读的地方。
+		 *
+		 * ⚠️ 档位：`post_trigger` = neutral（**不是绿**：只有 PASS/FAIL 才是结论色）；
+		 *    `snapshot` = warning（它是**警示**：这行不是本轮实测，别当结论看）。
+		 * ⚠️ 认不出的来源值：**不显示标记**（不编中文），原值仍在「技术细节」折叠里；
+		 *    一行里的结果来源**不一致**时也不挑一个冒充整行 —— 标成「来源不一致」。
+		 */
+		const RESULT_SOURCE_MARK = {
+		  post_trigger: { text: "本轮检测结果", tone: "neutral", title: "这条结论来自本轮触发哨兵后的实测值" },
+		  snapshot: { text: "快照原值（本轮未跑哨兵）", tone: "warning", title: "这条结论来自设备快照原值 —— 本轮没有跑成哨兵，不是本轮实测" },
+		  mixed: { text: "来源不一致", tone: "warning", title: "同一行的结果来自不同来源（本轮实测 / 快照原值），逐条来源见下方技术细节" },
+		};
+
+		/**
+		 * 一组结果 → 来源种类：`null`（都没有）/ `post_trigger` / `snapshot` / 其它原值 / `mixed`。
+		 * ⚠️ 只做**分类**，不改写后端给的值。
+		 */
+		function resultSourceKind(results) {
+		  const list = Array.isArray(results) ? results : [];
+		  const seen = Object.create(null);
+		  let any = false;
+		  list.forEach(function (r) {
+		    const v = textOf((r ?? {}).source);
+		    if (v !== "") { seen[v] = true; any = true; }
+		  });
+		  if (!any) return null;
+		  const kinds = Object.keys(seen);
+		  return kinds.length === 1 ? kinds[0] : "mixed";
+		}
+
+		/** 一组结果 → 行内标记（`null` = 不显示；认不出的来源也返回 null）。 */
+		function resultSourceMark(results) {
+		  const kind = resultSourceKind(results);
+		  if (kind === null) return null;
+		  const mark = RESULT_SOURCE_MARK[kind];
+		  return mark === undefined ? null : { kind: kind, text: mark.text, tone: mark.tone, title: mark.title };
+		}
+		/** @oecm-result-source:end */
 
 		/**
 		 * 一个**未跑**的检查项（设计稿 04：未跑项也是清单里的一行，不另起一块）。
@@ -1750,6 +1810,14 @@ window.__ModuleLoader__.load({
 		    }),
 		    jsx(TechRow, { key: "voc", slot: "report-tech-status", label: "原始状态名", value: statusVocabulary() }),
 		  ];
+		  // ★ t20：判据来源的**原始字段**（`results[i].source`）—— 正文只给中文标记，原值在这里。
+		  const sourced = entries.map(function (e) {
+		    const kinds = Array.from(new Set((e.results ?? []).map(function (r) { return textOf((r ?? {}).source); }).filter(function (v) { return v !== ""; })));
+		    return kinds.length === 0 ? null : textOf(e.checkId) + "=" + kinds.join("|");
+		  }).filter(function (x) { return x !== null; });
+		  if (sourced.length > 0) {
+		    rows.push(jsx(TechRow, { key: "src", slot: "report-tech-source", label: "判据来源（原始）", value: sourced.join(" · ") }));
+		  }
 		  // ★ t16：哨兵阶段原始对象（后端 `sentry`；没有就不加这一行，不编）。
 		  if (report.sentry !== null && report.sentry !== undefined) {
 		    rows.push(jsx(TechRow, { key: "sentry", slot: "report-tech-sentry", label: "哨兵阶段（原始）", value: JSON.stringify(report.sentry) }));
@@ -2312,8 +2380,6 @@ window.__ModuleLoader__.load({
 		      key: "sent",
 		      phase: sentryPhaseView(report.sentry),
 		      slot: "report-sentry",
-		      onRun: props.onRunInspection,
-		      runLabel: typeof props.sentryRunLabel === "string" ? props.sentryRunLabel : "去跑一次巡检",
 		    }),
 		    jsxs("div", {
 		      key: "c",
@@ -2951,8 +3017,6 @@ window.__ModuleLoader__.load({
 		    // 空态里的「去跑一次」：只有真的能触发时才给按钮（否则按钮会骗人）。
 		    onRunInspection: canTrigger ? doTrigger : (canRequest ? doRequest : null),
 		    runLabel: canTrigger ? "去跑一次" : "申请巡检",
-		    // 哨兵未执行那条提示里的动作名（「去跑一次巡检」——比空态那个更明确）
-		    sentryRunLabel: canTrigger ? "去跑一次巡检" : "申请巡检",
 		  });
 
 		  const tabsBar = jsxs("div", {
@@ -3049,9 +3113,6 @@ window.__ModuleLoader__.load({
 		      refetchToken: progressToken,
 		      // 跑完 ⇒ 报告这时才在 OECM 里生成 ⇒ 让本屏重取一次（见 ProgressBlock 里的说明）
 		      onSettled: function () { setNonce(function (n) { return n + 1; }); },
-		      // ★「本轮哨兵未执行（还没有快照）」那条提示里的动作：复用既有触发回调（不新起一套）。
-		      onRun: canTrigger ? doTrigger : (canRequest ? doRequest : null),
-		      runLabel: canTrigger ? "去跑一次巡检" : "申请巡检",
 		    }),
 		  });
 
@@ -5532,14 +5593,16 @@ window.__ModuleLoader__.load({
 		/**
 		 * 一次巡检的分段（★ 哨兵排**第 0 段**）。
 		 *
-		 * ⚠️ 顺序 = 后端 `doneSteps` 的**递增顺序**（后端 `InspectionPhase`：
-		 *    sentry → components → links → topologies → alarms）。哨兵始终算一段（跳过也算走过一步），
-		 *    所以新后端的分母恒为 5。
+		 * ⚠️ 顺序 = 后端 `doneSteps` 的**递增顺序**（后端 `InspectionPhase`，t19 起：
+		 *    **components（读）→ sentry（写）→ links → topologies → alarms**）。
+		 *    ⚠️ 哨兵**不在最前**了：口清单来自**本轮** components 取数（不再用上一轮快照）⇒ 必须先读后写；
+		 *       旧顺序会让进度条出现"哨兵已完成、components 还没开始"这种**不可能**的状态。
+		 *    哨兵始终算一段（跳过也算走过一步），所以分母恒为 5。
 		 * ⚠️ 段名照抄后端 wire 名（`sentry`/`components`/…），不造别名；括号里只是补充说明。
 		 */
 		const PROGRESS_STEP_DEFS = [
-		  ["sentry", "哨兵检测"],
 		  ["components", "组件 / 光口 / 功率"],
+		  ["sentry", "哨兵检测"],
 		  ["links", "交叉链路"],
 		  ["topologies", "拓扑登记"],
 		  ["alarms", "告警"],
@@ -5548,14 +5611,15 @@ window.__ModuleLoader__.load({
 		/**
 		 * 按后端给的**分母**取分段定义（**绝不写死段数**）。
 		 *
-		 * ⚠️ 新后端 `totalSteps=5`（哨兵 + 4 步取数）；**旧后端** `totalSteps=4`（没有哨兵段）。
+		 * ⚠️ 新后端 `totalSteps=5`（4 步取数 + 哨兵）；**旧后端** `totalSteps=4`（没有哨兵段）。
 		 *    按分母对齐 ⇒ 版本同步期间也不会多画一段"后端根本没跑过"的步骤；
 		 *    其它没见过的分母就照全表画（不猜，`data-total` 仍如实印后端那个数）。
 		 */
 		function progressStepDefs(total) {
 		  const t = Number(total);
 		  if (!Number.isFinite(t) || t <= 0) return PROGRESS_STEP_DEFS;
-		  if (t === PROGRESS_STEP_DEFS.length - 1) return PROGRESS_STEP_DEFS.slice(1); // 旧后端：没有哨兵段
+		  // 旧后端：4 步取数、**没有哨兵段** ⇒ 把哨兵那段去掉（不是取前/后 N 段 —— 哨兵在中间了）
+		  if (t === 4) return PROGRESS_STEP_DEFS.filter(function (d) { return d[0] !== "sentry"; });
 		  return PROGRESS_STEP_DEFS;
 		}
 
@@ -5563,8 +5627,9 @@ window.__ModuleLoader__.load({
 		 * 每一段的状态（failed > current > done > todo）。
 		 *
 		 * ⚠️ "已做"用**序号**判（`i < doneSteps`）—— 这件事只在**分段表与后端顺序一致**时才成立，
-		 *    这正是为什么哨兵必须是第 0 段：新后端 `doneSteps=1` 时 = 哨兵已返回、components 正开始；
-		 *    若沿用旧的 4 段表，`doneSteps=1` 会把 components 标成"已返回"（整体错开一格）。
+		 *    这正是为什么分段表要照抄后端 `InspectionPhase` 的枚举顺序（t19 起哨兵在 components **之后**：
+		 *    `doneSteps=1` = components 已返回、哨兵正开始）。顺序一改，这张表也要跟着改，
+		 *    `test/progress-steps.test.mjs` 直接对后端枚举做逐字校验。
 		 * ⚠️ `currentStep` 给了就以它为准（后端知道"正在做哪一步"；`doneSteps` 只在段**做完**时才 +1）。
 		 * ⚠️ 认不出的 wire（没登记进表）不会出现 —— 分段表是闭集；后端加步时这里要一起加。
 		 */
@@ -5658,10 +5723,11 @@ window.__ModuleLoader__.load({
 		 * ⚠️ 措辞与后端的 `SentryProgress.sentence()` **同一套**（后端会把同一句话印进进度 message /
 		 *    触发消息 / CLI）：两处别各写一份，否则同一个原因在两条路径上说法不同。
 		 * ⚠️ 每句都要点出**后果**（`#9` 读到的是设备当前值）—— 少了这半句，用户仍会把 PASS 当成本轮结论。
+		 * ⚠️ 闭集只剩 4 种：`disabled` / `no_capability` / `in_use` / `no_sentry_ports`。
+		 *    t19 起后端口清单来自**本轮** components 取数 ⇒ 不再有"重启后第一轮没快照"这种跳过原因。
 		 * ⚠️ 认不出的 reason：只给通用句（原值进折叠），不编细节。
 		 */
 		const SENTRY_SKIP_TEXT = {
-		  no_snapshot: "本轮哨兵未执行：这台设备还没有历史快照，不知道哪些口有哨兵能力 ⇒ #9 读到的是设备当前值，不是本轮检测结果",
 		  in_use: "本轮哨兵未执行：设备回 in-use（上一轮检测还在跑） ⇒ #9 读到的是设备当前值，不是本轮检测结果",
 		  no_capability: "本轮哨兵未执行：调用方没有设备管理权限（哨兵是写操作） ⇒ #9 读到的是设备当前值，不是本轮检测结果",
 		  disabled: "本轮哨兵未执行：配置里把「巡检前置哨兵」关掉了 ⇒ #9 读到的是设备当前值，不是本轮检测结果",
@@ -5683,10 +5749,9 @@ window.__ModuleLoader__.load({
 		 *
 		 * 形状（契约）：`{ state: "ran"|"skipped"|"failed", reason?, ports?, terminalState?, polls?, elapsedMs? }`
 		 * @returns `null`（没有这个字段/不认的形状 ⇒ **不渲染**，不编）
-		 *   | `{ kind, tone, text, reason, action, raw }`
+		 *   | `{ kind, tone, text, reason, raw }`
 		 *   · `kind`: `ran`｜`skipped`｜`failed`
 		 *   · `tone`: `neutral`（ran/skipped）｜`danger`（failed）—— `ran` **不是绿**
-		 *   · `action`: 只有 `skipped/no_snapshot` 为 true（给「去跑一次巡检」）
 		 */
 		function sentryPhaseView(raw) {
 		  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -5700,19 +5765,19 @@ window.__ModuleLoader__.load({
 		    const terminal = textOf(raw.terminalState);
 		    if (terminal !== "") parts.push("终态 " + terminal);
 		    // ⚠️ t17：`polls`/`elapsedMs` **只进技术细节折叠**（正文只要"几个口 + 终态"两件事）。
-		    return { kind: "ran", tone: "neutral", text: "本轮哨兵已执行" + (parts.length === 0 ? "" : "：" + parts.join(" · ")), reason: "", action: false, raw: raw };
+		    return { kind: "ran", tone: "neutral", text: "本轮哨兵已执行" + (parts.length === 0 ? "" : "：" + parts.join(" · ")), reason: "", raw: raw };
 		  }
 		  if (state === "skipped") {
 		    const reason = textOf(raw.reason);
 		    const text = SENTRY_SKIP_TEXT[reason] ?? "本轮哨兵未执行";
-		    return { kind: "skipped", tone: "neutral", text: text, reason: reason, action: reason === "no_snapshot", raw: raw };
+		    return { kind: "skipped", tone: "neutral", text: text, reason: reason, raw: raw };
 		  }
 		  if (state === "failed") {
 		    // 后端只给 `reason`（机读码或原话）；没有就说"没给原因"，不编诊断。
 		    const message = textOf(raw.message);
 		    const reason = textOf(raw.reason);
 		    const why = message !== "" ? message : reason !== "" ? reason : "后端没有给出原因";
-		    return { kind: "failed", tone: "danger", text: "本轮哨兵未成：" + why + SENTRY_NOT_THIS_ROUND, reason: reason, action: false, raw: raw };
+		    return { kind: "failed", tone: "danger", text: "本轮哨兵未成：" + why + SENTRY_NOT_THIS_ROUND, reason: reason, raw: raw };
 		  }
 		  // ★ 没登记的状态：**不猜**（`sentryPhaseView` 不编名字）；原值仍在技术细节折叠的原始对象里。
 		  return null;
@@ -5728,23 +5793,12 @@ window.__ModuleLoader__.load({
 		function SentryPhaseLine(props) {
 		  const jsxs = require("react/jsx-runtime").jsxs;
 		  const jsx = require("react/jsx-runtime").jsx;
-		  const Button = require(PRIMITIVES).Button;
 		  const phase = props.phase === undefined ? null : props.phase;
 		  if (phase === null) return null;
 		  const danger = phase.tone === "danger";
 		  const row = [
 		    jsx("span", { key: "t", style: { color: danger ? T.dangerInk : T.ink2 }, children: phase.text }),
 		  ];
-		  if (phase.action === true && typeof props.onRun === "function") {
-		    row.push(jsx(Button, {
-		      key: "b",
-		      "data-oecm-spike": props.slot + "-run",
-		      variant: "outline",
-		      size: "sm",
-		      onClick: props.onRun,
-		      children: typeof props.runLabel === "string" && props.runLabel !== "" ? props.runLabel : "去跑一次巡检",
-		    }));
-		  }
 		  const kids = [jsx("div", { key: "r", style: { display: "inline-flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }, children: row })];
 		  if (props.withTech === true) {
 		    kids.push(jsx("details", {
@@ -5973,8 +6027,6 @@ window.__ModuleLoader__.load({
 		        phase: view.sentry,
 		        slot: "progress-sentry",
 		        withTech: true,
-		        onRun: props.onRun,
-		        runLabel: props.runLabel,
 		      }),
 		    ],
 		  });
