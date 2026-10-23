@@ -32,11 +32,11 @@
  * ============================================================================
  * 【两处"唯一事实来源"（避免前端/插件各自转述而漂移）】
  *
- *  1. **检查项名称** ← [CheckPlan.TWELVE]（§2 表格的原文，app 侧本来就有的计划表）。
+ *  1. **检查项名称** ← [CheckPlan.PLANNED]（§2 表格的原文，app 侧本来就有的计划表）。
  *     ⚠️ 刻意**不**在插件里给 `CheckItem` 加 name、也**不**在 host 或前端另存一张表：
  *        插件加 name 会与 §14.3 的配置节漂移（同一项在两处有名字），
  *        前端另存一张表则会在 §2 改名后继续显示旧名 —— 两种漂移都不会报错。
- *        `CheckPlan` 是"12 项是什么"的唯一出处，名称就跟着它走。
+ *        `CheckPlan` 是"计划里有哪些项"的唯一出处，名称就跟着它走。
  *        ⚠️ 查不到名称的 checkId（理论上只会在有人绕过计划表时出现）⇒ 给 `null`，
  *        **不要**回退成"用 id 拼一个名字"（那会让漂移变成静默）。
  *
@@ -197,11 +197,11 @@ object WebApiRoutes {
     /**
      * 检查项名称（§2 表格里的原文）。
      *
-     * ⚠️ 唯一来源 = [CheckPlan.TWELVE]（见文件头）。查不到 ⇒ `null`：
+     * ⚠️ 唯一来源 = [CheckPlan.PLANNED]（见文件头）。查不到 ⇒ `null`：
      *    宁可让前端显示"检查项 <id>"，也不要在这里拼一个看起来很正式的名字。
      */
     internal fun nameOfCheck(checkId: String): String? =
-        CheckPlan.TWELVE.firstOrNull { it.id == checkId }?.name
+        CheckPlan.PLANNED.firstOrNull { it.id == checkId }?.name
 
     /** `null` 必须落成 JSON 的 `null`（不是空串：两者在消费侧含义相反）。 */
     private fun quote(value: String?): String = if (value == null) "null" else WebResponse.quote(value)

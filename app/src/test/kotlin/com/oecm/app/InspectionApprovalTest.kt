@@ -910,8 +910,10 @@ class InspectionApprovalTest {
                 }
                 assertTrue(report.isNotEmpty(), "执行之后报告必须出现（真的跑了）：${runtime.audit.snapshot().takeLast(3)}")
                 assertTrue(report.contains("\"device\":\"MOCK1\""), report.take(400))
-                // 与真机一致：4 次固定 RPC ⇒ 八项有结论、四项 notRun（没有实现/被配置关闭）
-                assertTrue(report.contains("\"checksWithResults\":8"), report.take(400))
+                // 与真机一致：4 次固定 RPC ⇒ 计划内 11 项里九项有结论、两项 notRun
+                //（#7 没有实现 / #8 被配置关闭；#12 已按产品裁决移出计划，不该再计入）
+                assertTrue(report.contains("\"checksWithResults\":9"), report.take(600))
+                assertTrue(report.contains("\"notRun\":2"), report.take(600))
 
                 // ④ 票已消费，且审计链完整
                 val polled = call(port, "GET", InspectionApprovalRoutes.PATH_REQUESTS + "?id=$id", agentToken)

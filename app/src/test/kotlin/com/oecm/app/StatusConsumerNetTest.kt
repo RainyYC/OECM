@@ -94,7 +94,7 @@ class StatusConsumerNetTest {
 
     private fun render(report: InspectionReport): String = CheckReportRenderer.render(
         report,
-        CheckPlan.TWELVE,
+        CheckPlan.PLANNED,
         com.oecm.host.device.DeviceProfile(
             id = "PORT1",
             host = "127.0.0.1",

@@ -184,7 +184,7 @@ internal object InspectionRunner {
         }
         val document = parsed.document!!
 
-        // ---- ⑤ 建计划（§2 十二项）----
+        // ---- ⑤ 建计划（§2 计划内的项；#12 已被产品移出）----
         val plan = CheckPlan.build(
             available = available,
             configFor = { document.viewFor(it) },
@@ -200,7 +200,7 @@ internal object InspectionRunner {
             )
             return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
         }
-        out("检查计划：${plan.runs.size} 项（§2 全部十二项），插件提供 ${available.keys.sorted()}")
+        out("检查计划：${plan.runs.size} 项（§2 计划内的项；#12 已按产品裁决移出），插件提供 ${available.keys.sorted()}")
         // ⚠️ 把插件状态一并打出来：报告里"没有插件提供"时，运维的第一问是"插件装上了吗、
         //    为什么没起来"。没有这一行就只能去翻日志——而这正是最容易被忽略的一步。
         val started = runtime.loader.statuses().filter { it.state == com.oecm.plugin.PluginState.STARTED }

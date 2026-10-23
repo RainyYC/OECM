@@ -242,8 +242,8 @@ class WebApiTest {
                 val token = tokenOf(runtime.config.web.authFile, "human")
                 val body = get(runtime.webApi!!.port, WebApiRoutes.PATH_INSPECTION_REPORT, token).body()
 
-                // ★ 名称来自 CheckPlan.TWELVE（app 侧 §2 表），不是插件、不是前端另存一份
-                val expectedName = CheckPlan.TWELVE.single { it.id == "3" }.name
+                // ★ 名称来自 CheckPlan.PLANNED（app 侧 §2 表），不是插件、不是前端另存一份
+                val expectedName = CheckPlan.PLANNED.single { it.id == "3" }.name
                 assertTrue(
                     body.contains("\"name\":\"" + expectedName.replace("\"", "\\\"") + "\""),
                     "报告项必须带 §2 的名称（面板不该只显示'检查项 3'）：$body",
@@ -287,7 +287,7 @@ class WebApiTest {
     @DisplayName("★ 名称查不到时落成 JSON null（**不要**回退成用 id 拼一个名字）")
     fun unknownCheckIdYieldsNullName() {
         assertNull(WebApiRoutes.nameOfCheck("99"), "计划表里没有的 id ⇒ null")
-        assertEquals(CheckPlan.TWELVE.single { it.id == "7" }.name, WebApiRoutes.nameOfCheck("7"))
+        assertEquals(CheckPlan.PLANNED.single { it.id == "7" }.name, WebApiRoutes.nameOfCheck("7"))
 
         val stored = ReportHub.Stored(report().copy(reports = listOf(Report("99", emptyList()))), Instant.now())
         val json = WebApiRoutes.renderReportJson(stored)

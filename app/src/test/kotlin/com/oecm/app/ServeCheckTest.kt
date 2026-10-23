@@ -15,7 +15,7 @@
  *     不许"降级成没有报告的常驻"（那会让运维以为服务正常，面板却永远空着）。
  *
  * ⚠️ 本文件用**真插件 jar + 真传输链路（mock 设备）**跑，不用假夹具：
- *    假报告能验证"存进去了"，但验证不了"这条路径真的产出了 12 项交代"。
+ *    假报告能验证"存进去了"，但验证不了"这条路径真的产出了计划内逐项交代"。
  * ============================================================================
  */
 package com.oecm.app
@@ -104,11 +104,12 @@ class ServeCheckTest {
             // 上面的断言通过后即可安全断言非空（JUnit 的 assertNotNull 不带合约，Kotlin 看不到）
             val report = stored!!.report
             assertEquals("PORT1", report.device.opaqueId)
-            // 12 项三项都要有交代（有结论或写明为什么没跑）——只断言"非空"会漏掉整轮空报告
+            // 计划内每一项都要有交代（有结论或写明为什么没跑）——只断言"非空"会漏掉整轮空报告
             val accounted = report.reports.map { it.checkId } + report.notRun.map { it.checkId }
             assertEquals(
-                (1..12).map { it.toString() }.sorted(), accounted.sorted(),
-                "报告必须对 §2 的 12 项逐项交代：结论=${stored.report.reports.map { it.checkId }} " +
+                CheckPlan.PLANNED.map { it.id }.sorted(), accounted.sorted(),
+                "报告必须对**计划内**的项逐项交代（#12 已按产品裁决移出计划，不该再出现在这里）：" +
+                    "结论=${stored.report.reports.map { it.checkId }} " +
                     "未跑=${stored.report.notRun.map { it.checkId to it.reason }}",
             )
             assertTrue(

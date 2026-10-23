@@ -130,7 +130,7 @@ internal object CheckRunCommand {
                 )
             }
             out("")
-            out(CheckReportRenderer.render(outcome.report, CheckPlan.TWELVE, outcome.profile, outcome.checksPath))
+            out(CheckReportRenderer.render(outcome.report, CheckPlan.PLANNED, outcome.profile, outcome.checksPath))
             // ⚠️ 判据来源必须紧跟报告：报告只在 FAIL 行里带 expected，**全部通过**的项
             //    （例如 #4/#6 在这份样本上）看不出自己用的是哪条判据——而 #4 与 #6
             //    读同一个叶、判据方向相反，方向抄反会让两份报告同时全反且不报错。
@@ -265,7 +265,7 @@ internal object CheckReportRenderer {
         // t80：厂商/型号已从设备档案里删掉（我们并不关心品牌型号）⇒ 这行也不再有内容可印。
         appendLine("快照时刻  : ${report.startedAt}")
         appendLine("判据配置  : $checksPath")
-        appendLine("计划项数  : ${specs.size}（§2 全部十二项）")
+        appendLine("计划项数  : ${specs.size}（§2 计划内的项；#12 已按产品裁决移出）")
         appendLine("已跑      : ${report.reports.size}    未跑：${report.notRun.size}")
         appendLine()
 

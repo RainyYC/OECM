@@ -1,6 +1,6 @@
 /*
  * OECM — app
- * `check run` 的端到端测试：档案 → 准入 → 四次取数 → 12 项 → 报告
+ * `check run` 的端到端测试：档案 → 准入 → 四次取数 → 计划内 11 项 → 报告
  *
  * ⚠️ 【本文件的证据为什么必须"真"】
  *   - 插件：用**真的 plugin-checkitem jar**（经 Gradle 下发路径，见 app/build.gradle.kts），
@@ -102,11 +102,11 @@ class CheckRunTest {
     private fun installAllPlugins(pluginsDir: Path): List<Path> = CheckFixtures.installAllPlugins(pluginsDir)
 
     // ========================================================================
-    // 1. 端到端：12 项报告的完整性（不重不漏）
+    // 1. 端到端：计划内 11 项报告的完整性（不重不漏）
     // ========================================================================
 
     @Test
-    fun `★ check run 端到端：12 项每项都有交代，真实插件参与`() {
+    fun `★ check run 端到端：计划内 11 项每项都有交代，真实插件参与；#12 不在计划里`() {
         val dir = tempDir()
         CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         val pluginsDir = dir.resolve("plugins")
@@ -130,8 +130,8 @@ class CheckRunTest {
             "应跑出报告（0 或 6），实际=$code\n输出：\n$text\n错误：\n${errors.joinToString("\n")}",
         )
 
-        // ★ 不重不漏：§2 的 12 项每一项都要在报告里出现且只出现一次
-        CheckPlan.TWELVE.forEach { spec ->
+        // ★ 不重不漏：**计划内**的每一项都要在报告里出现且只出现一次
+        CheckPlan.PLANNED.forEach { spec ->
             val marker = "[${spec.id}] "
             assertEquals(
                 1, Regex.escape(marker).let { Regex(it) }.findAll(text).count(),
@@ -139,16 +139,18 @@ class CheckRunTest {
             )
         }
 
-        // ★ 有插件实现的**八项**都必须是"跑过"（而不是 NO_IMPLEMENTATION）。
-        //    ⚠️ #9 也已有插件（t6），但它是写路径、默认 disabled ⇒ 归 DISABLED_BY_CONFIG，
-        //       不算"跑过"。故这里的八项**不应**因为新增了 #9 的插件而改成九项。
-        listOf("1", "2", "3", "4", "5", "6", "10", "11").forEach { id ->
+        // ★ 有插件实现的**九项**都必须是"跑过"（而不是 NO_IMPLEMENTATION / DISABLED_BY_CONFIG）。
+        //    ⚠️ #9 自 2026-10-22 起在示例配置里 `enabled: true`（产品决定：哨兵检测要打开），
+        //       故它从"写路径默认关闭"变成"真跑"——这条断言随之从八项改成九项。
+        //       （它抓的东西没变：**凡有插件且被启用的项，都必须真的跑出结论**。）
+        listOf("1", "2", "3", "4", "5", "6", "9", "10", "11").forEach { id ->
             assertTrue(
                 Regex("""\[$id] .*—— 跑过""").containsMatchIn(text),
                 "第 $id 项应由对应插件真跑出结论\n$text",
             )
         }
-        assertTrue(text.contains("已跑      : 8    未跑：4"), "示例应跑全八项、其余 4 项如实列出\n$text")
+        // 计划 11 项：9 项有插件且启用（跑过）+ #7 无插件（NO_IMPLEMENTATION）+ #8 写路径默认关闭
+        assertTrue(text.contains("已跑      : 9    未跑：2"), "示例应跑全九项、其余 2 项如实列出\n$text")
 
         // ★★ 示例数据的**充分性**：必须把四类结论都喂出来，不能清一色 DATA_MISSING
         //    （样本太小的失效形态就是"报告看起来跑完了，其实什么都没查到"）
@@ -168,15 +170,31 @@ class CheckRunTest {
         // 写路径仍然默认关闭；未实现的项仍如实登记
         // ⚠️ 用 #7 举例而不是 #1/#4：**这句话会随插件实现进度过期**——
         //    #1 曾是"没有插件提供"的典型（t19 补了实现），#4 也曾是（t21 补了实现）。
-        //    故这里挑一个**当前确实没实现**的项，并在上面统一断言"已跑 8 / 未跑 4"。
+        //    故这里挑一个**当前确实没实现**的项，并在上面统一断言"已跑 9 / 未跑 2"。
         assertTrue(Regex("""\[7] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text),
             "没有插件提供的项必须显式登记为 NO_IMPLEMENTATION\n$text")
-        assertTrue(Regex("""\[12] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text),
-            "§2 的 #12（N 项）同样没有插件提供\n$text")
+        // ★★ 反向断言：#12 **不在计划里**（产品裁决"不做"）。
+        //    ⚠️ 这条抓的是"删掉了"而不是"从没存在过"：
+        //       · 计划表里没有它；
+        //       · 报告里**任何**形态都不许出现它（[12] 行 / notRun 条目 / NO_IMPLEMENTATION 都不行）；
+        //       · 渲染文本里连 "[12] " 这个前缀都不许有。
+        //    若有人"顺手把它加回来"，这三条会立刻红，而不是悄悄多出一条永远 NO_IMPLEMENTATION 的项。
+        assertTrue(
+            CheckPlan.PLANNED.none { it.id == "12" },
+            "计划表里不许有 #12（产品裁决：不做）：${CheckPlan.PLANNED.map { it.id }}",
+        )
+        assertFalse(
+            Regex("""\[12]""").containsMatchIn(text),
+            "报告里不许出现第 12 项（任何形态都不行）：\n$text",
+        )
         assertTrue(text.contains("[8]") && text.contains("DISABLED_BY_CONFIG"),
             "§2 的 #8/#9 是写路径，默认 disabled\n$text")
-        assertTrue(text.contains("[9]") && text.contains("DISABLED_BY_CONFIG"), text)
-        assertTrue(text.contains("§2 全部十二项"), "计划项数应是 12\n$text")
+        assertTrue(
+            Regex("""\[9] .*—— 跑过""").containsMatchIn(text),
+            "#9 已启用（产品决定）⇒ 必须跑出结论，而不是 DISABLED_BY_CONFIG\n$text",
+        )
+        assertTrue(text.contains("计划项数  : 11"), "计划项数应是 11（§2 的 12 项里去掉产品方不做的 #12）\n$text")
+        assertTrue(text.contains("§2 计划内的项"), "报告要说清「计划项」与 §2 全集的关系\n$text")
     }
 
     @Test
@@ -767,18 +785,18 @@ class CheckRunTest {
         assertTrue(reasons.contains(InspectionReport.NotRunReason.FAILED), "缺 FAILED：$reasons")
         assertTrue(reasons.contains(InspectionReport.NotRunReason.SKIPPED_BY_ITEM), "缺 SKIPPED_BY_ITEM：$reasons")
 
-        // ★ 不重不漏的另一面：12 项 = reports + notRun，且没有重复
+        // ★ 不重不漏的另一面：计划内 11 项 = reports + notRun，且没有重复
         assertEquals(
-            CheckPlan.TWELVE.size, report.reports.size + report.notRun.size,
-            "12 项必须逐项有交代（不重不漏）：reports=${report.reports.map { it.checkId }} " +
+            CheckPlan.PLANNED.size, report.reports.size + report.notRun.size,
+            "计划内的项必须逐项有交代（不重不漏）：reports=${report.reports.map { it.checkId }} " +
                 "notRun=${report.notRun.map { it.checkId }}",
         )
         val ids = report.reports.map { it.checkId } + report.notRun.map { it.checkId }
         assertEquals(ids.size, ids.toSet().size, "同一项不得同时出现在 reports 与 notRun 里：$ids")
-        assertEquals(CheckPlan.TWELVE.map { it.id }.toSet(), ids.toSet(), "计划里的 12 项一个都不能少：$ids")
+        assertEquals(CheckPlan.PLANNED.map { it.id }.toSet(), ids.toSet(), "计划里的 11 项一个都不能少（#12 已按产品裁决移出）：$ids")
 
         // 渲染层：四类都要有处置口径（运维据此知道找谁）
-        val text = CheckReportRenderer.render(report, CheckPlan.TWELVE, sampleProfile(), Path.of("checks.yaml"))
+        val text = CheckReportRenderer.render(report, CheckPlan.PLANNED, sampleProfile(), Path.of("checks.yaml"))
         listOf("DISABLED_BY_CONFIG", "NO_IMPLEMENTATION", "FAILED", "SKIPPED_BY_ITEM").forEach {
             assertTrue(text.contains(it), "渲染里应解释 $it：\n$text")
         }
@@ -826,15 +844,17 @@ class CheckRunTest {
     }
 
     @Test
-    fun `把 #9 在配置里打开后，它真的会跑（§2：配置入口不是摆设）`() {
+    fun `把 #9 在配置里关掉后，它真的不跑（§14 的 enabled 是真开关，两个方向都要成立）`() {
+        // ⚠️ 这条用例原来测的是"打开"；#9 自 2026-10-22 起在样本里就是 `enabled: true`（产品决定），
+        //    故现在测**反向**：显式关掉必须真的变成 DISABLED_BY_CONFIG。
+        //    它抓的东西没变：**配置里的 enabled 不是摆设**（`CheckPlan.build` 真的读它）。
         val dir = tempDir()
         CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         installAllPlugins(dir.resolve("plugins"))
-        // 只把 #9 那一节的 enabled: false 改成 true（样本其余部分不动）
         val checksYaml = writeChecksYaml(dir) { text ->
-            val marker = "  - id: \"9\"\n    name: 哨兵检测状态\n    enabled: false\n"
-            assertEquals(1, text.split(marker).size - 1, "样本里 #9 那一节应恰好一处、形态如预期")
-            text.replace(marker, marker.replace("enabled: false", "enabled: true"))
+            val marker = "  - id: \"9\"\n    name: 哨兵检测状态\n    enabled: true\n"
+            assertEquals(1, text.split(marker).size - 1, "样本里 #9 那一节应恰好一处、形态如预期（enabled: true）")
+            text.replace(marker, marker.replace("enabled: true", "enabled: false"))
         }
         val cfg = writeConfig(dir, checksYaml)
         val lines = ArrayList<String>()
@@ -852,11 +872,11 @@ class CheckRunTest {
             "应跑出报告（0 或 6），实际=$code\n$text\n${errors.joinToString("\n")}",
         )
         assertTrue(
-            Regex("""\[9] 哨兵检测状态 —— 跑过""").containsMatchIn(text),
-            "配置写 enabled: true 后 #9 必须真的跑（不是 DISABLED_BY_CONFIG）：\n$text",
+            Regex("""\[9] 哨兵检测状态 —— 未跑：DISABLED_BY_CONFIG""").containsMatchIn(text),
+            "配置写 enabled: false 后 #9 必须归 DISABLED_BY_CONFIG（不是跑过）：\n$text",
         )
-        assertTrue(text.contains("已跑      : 9    未跑：3"), "打开 #9 后应跑九项、其余三项如实列出：\n$text")
-        assertTrue(text.contains("#9") || text.contains("[9]"), text)
+        // 计划 11 项：#9 关掉 ⇒ 跑八项；未跑 3 项（#7 无插件、#8 写路径默认关、#9 显式关）
+        assertTrue(text.contains("已跑      : 8    未跑：3"), "关掉 #9 后应跑八项、其余 3 项如实列出：\n$text")
     }
 
     @Test

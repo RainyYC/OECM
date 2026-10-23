@@ -127,7 +127,7 @@ class StandaloneMockAcceptanceTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★★ 验收：serve --check=MOCK1（不加 --mock）拿到真报告，八项参与、退化为零")
+    @DisplayName("★★ 验收：serve --check=MOCK1（不加 --mock）拿到真报告，计划内九项参与、退化为零")
     fun `standalone device produces a real report`() {
         val dev = startStandalone()
         val cfg = writeDeviceConfig(dev.hostKeyFingerprint, dev.port)
@@ -135,10 +135,12 @@ class StandaloneMockAcceptanceTest {
         val run = serveCheck(cfg)
 
         assertEquals(0, run.code, "serve 在有报告时应进入常驻并正常退出：${run.err}")
-        assertTrue(run.out.contains("已跑      : 8"), "八项都应跑出结论：\n${run.out.takeLast(4000)}")
+        assertTrue(run.out.contains("已跑      : 9"), "计划内九项（含已启用的 #9）都应跑出结论：\n${run.out.takeLast(4000)}")
         assertTrue(run.out.contains("已启动=[plugin-checkitem"), "插件应由真实例装载（不是空转）：${run.out.take(600)}")
-        // 报告里四项 notRun 的口径照旧（没有实现/被配置关闭），不是"跑失败了"
-        assertTrue(run.out.contains("未跑：4"), run.out.takeLast(300))
+        // 报告里 2 项 notRun 的口径照旧（#7 没有实现 / #8 被配置关闭），不是"跑失败了"；
+        // #12 已按产品裁决移出计划，不该再出现在未跑里。
+        assertTrue(run.out.contains("未跑：2"), run.out.takeLast(300))
+        assertFalse(run.out.contains("[12]"), "#12 已移出计划，报告里不许出现：${run.out.takeLast(400)}")
         // ★ 独立程序的取数走的是**四次固定 RPC**，与真机一致
         assertTrue(run.err.isEmpty(), "不该有错误输出：${run.err}")
     }

@@ -97,7 +97,7 @@ internal object ServeCommand {
             is InspectionOutcome.Reported -> {
                 // 与 `check run` 同一套渲染：运维在两条命令里看到同一份报告。
                 out("")
-                out(CheckReportRenderer.render(outcome.report, CheckPlan.TWELVE, outcome.profile, outcome.checksPath))
+                out(CheckReportRenderer.render(outcome.report, CheckPlan.PLANNED, outcome.profile, outcome.checksPath))
                 out("")
                 CriteriaView.render(outcome.report, outcome.runs).forEach { out(it) }
 

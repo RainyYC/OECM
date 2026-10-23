@@ -42,7 +42,7 @@ sealed interface Command {
     data class PluginsReload(val id: String, val jar: Path? = null) : Command
 
     /**
-     * `check run <设备id>` —— 真机路径的巡检：档案 → 准入 → 三次全量取数 → 跑 §2 的 12 项 → 报告。
+     * `check run <设备id>` —— 真机路径的巡检：档案 → 准入 → 三次全量取数 → 跑计划内的 11 项（§2 的 12 项去掉产品方不做的 #12）→ 报告。
      *
      * @param deviceId 设备档案里的 id（`devices.<id>.*`）
      * @param mockDevice 演示用：进程内起 mock 设备并把档案地址指过去。
@@ -108,7 +108,7 @@ object Cli {
           plugins install <jar>     装载一个插件 jar
           plugins unload <id>       卸载插件（onStop → 回收受管资源 → onUnload → 关 ClassLoader）
           plugins reload <id> [jar] 重载插件；不给 jar 则重读原路径
-          check run <设备id> [--mock]  对一台纳管设备跑 §2 的 12 项巡检并打印报告
+          check run <设备id> [--mock]  对一台纳管设备跑计划内的 11 项巡检并打印报告
                                     （--mock = 进程内 mock 设备，仅开发/验收）
           demo                      无设备端到端：进程内 mock 设备 + 真实传输层 → 报告
           config show               打印生效配置（凭据永不打印，§9.2）
