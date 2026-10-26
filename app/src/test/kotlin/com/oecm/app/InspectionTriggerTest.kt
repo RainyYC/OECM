@@ -108,6 +108,12 @@ class InspectionTriggerTest {
             cfg,
             (listOf(
                 "oecm.plugins.dir=${plugins.asPropsValue()}",
+                // ★ 本类的用例不验调度器并发语义，但同类里有几条要跑**真假设备**（几秒级）。
+                //   默认 maxConcurrent=4 时它们会占住槽位，后续用例的 job 只能排队 ——
+                //   isRunning 因此长时间为 true，表现为「等不到终态」（CI 慢机器上更明显）。
+                //   放大并发把这个**跨用例的资源竞争**消掉；单飞/限流是 trigger 内部的账本，
+                //   与调度器槽位数无关，故不影响本类断言的对象。
+                "oecm.scheduler.maxConcurrent=16",
                 "oecm.web.enabled=true",
                 "oecm.web.port=0",
                 "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
@@ -439,9 +445,16 @@ class InspectionTriggerTest {
             if (!trigger.isRunning(device)) return
             Thread.sleep(10)
         }
+        val st = trigger.status(device)
+        val queued = st is TriggerStatus.Running && st.jobId == "(提交中)"
+        val hint = if (queued) {
+            "线索=排队未派发（调度器槽位被占满，不是用例逻辑问题）"
+        } else {
+            "线索=已派发但未收敛（查 runOnce 内部：取数/哨兵/审计哪一步卡住）"
+        }
         error(
-            "等不到设备 $device 的触发到终态（已等 ${INSPECTION_WAIT_SECONDS}s）" +
-                "—— 若这是偶发，多半是并发满载；若稳定复现，按此线索查：设备在飞=${trigger.isRunning(device)}",
+            "等不到设备 $device 的触发到终态（已等 ${INSPECTION_WAIT_SECONDS}s）；" +
+                "在飞=${trigger.isRunning(device)}；状态=$st；$hint",
         )
     }
 
