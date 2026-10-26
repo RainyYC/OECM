@@ -347,8 +347,10 @@ object SentryStateJudge {
         observedStates: Map<String, String> = emptyMap(),
         /** 观察摘要（"本轮触发后轮询 N 个口（4 次，1644ms）"）；null = 没有观察值。 */
         observationSummary: String? = null,
+        /** 本轮进度（"已落定 N/M（不可测 K）"）；null = 没有可说的进度。 */
+        settleNote: String? = null,
     ): List<CheckResult> = universe(snapshot, config).map {
-        judge(it, snapshot, config, observedStates[it], observationSummary)
+        judge(it, snapshot, config, observedStates[it], observationSummary, settleNote)
     }
 
     fun judge(
@@ -358,6 +360,7 @@ object SentryStateJudge {
         /** 该口本轮触发后轮询到的终态（wire 名）；null = 只能读快照。 */
         observedWire: String? = null,
         observationSummary: String? = null,
+        settleNote: String? = null,
     ): CheckResult {
         // ---- 1. 配置声明"本项对该口不适用" ----
         if (port in config.notApplicablePorts) {
@@ -424,7 +427,9 @@ object SentryStateJudge {
             snapshotSummary
         }
         val sourceNote = if (observationSummary != null) {
-            "来源：$observationSummary（本口的终态取自触发后轮询）"
+            // ★ 追加"已落定 N/M（不可测 K）"：只凭"本轮触发后轮询"读不出**测完没测完**，
+            //   而这个数字直接决定"这条结论是终态还是仍在检测"。
+            "来源：$observationSummary（本口的终态取自触发后轮询）" + (settleNote?.let { "；$it" } ?: "")
         } else {
             "来源：本次快照原值（本轮未触发哨兵 ⇒ 这可能是设备遗留值，不是本轮检测结果）"
         }
@@ -620,6 +625,7 @@ class SentryStateCheckItem : BaseCheckItemPlugin() {
             config = SentryStateReader.read(ctx.config),
             observedStates = observed?.statesByPort ?: emptyMap(),
             observationSummary = observed?.takeIf { it.ran }?.summary(),
+            settleNote = observed?.takeIf { it.ran }?.settleNote(),
         )
     }
 }

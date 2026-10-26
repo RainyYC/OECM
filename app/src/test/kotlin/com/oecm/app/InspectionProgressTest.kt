@@ -501,7 +501,8 @@ class InspectionProgressTest {
                     Reply(xml = "<rpc-reply/>", elapsedMillis = 1)
                 override fun close() = Unit
             },
-        ) { _, _ -> counting.incrementAndGet() }
+            onStep = { _, _ -> counting.incrementAndGet() },
+        )
 
         kotlinx.coroutines.runBlocking {
             reporting.rpc(Rpc("<rpc/>", "not-a-snapshot-step"))
@@ -509,6 +510,37 @@ class InspectionProgressTest {
             reporting.rpc(Rpc("<rpc/>", com.oecm.engine.InspectionFilters.of(SnapshotStep.ALARMS).label))
             assertEquals(2, counting.get(), "取数步的一次 RPC 产生 STARTED + FINISHED 两个事件")
         }
+    }
+
+    @Test
+    @DisplayName("★★ 单条 RPC 超过阈值 ⇒ 判卡死并抛出（取数步没有中间进度，只能按墙钟兜底）")
+    fun `slow rpc is judged stalled`() {
+        var nanos = 0L
+        val reporting = ProgressReportingTransport(
+            delegate = object : NetconfTransport {
+                override val protocol: String = "x"
+                override suspend fun rpc(request: Rpc): Reply {
+                    // 模拟"这条 RPC 花了 91 秒才回来"
+                    nanos += 91_000L * 1_000_000
+                    return Reply(xml = "<rpc-reply/>", elapsedMillis = 91_000)
+                }
+                override fun close() = Unit
+            },
+            onStep = { _, _ -> },
+            stallTimeoutRpcMs = 90_000,
+            nowNanos = { nanos },
+        )
+        val ex = org.junit.jupiter.api.assertThrows<InspectionStalledException> {
+            kotlinx.coroutines.runBlocking {
+                reporting.rpc(Rpc("<rpc/>", com.oecm.engine.InspectionFilters.of(SnapshotStep.COMPONENTS).label))
+            }
+        }
+        // 消息必须具体到能定位：哪一步、哪条 RPC、耗时、阈值，以及"设备侧可能仍在处理"
+        assertTrue(ex.message!!.contains("components"), ex.message)
+        assertTrue(ex.message!!.contains("91000ms"), ex.message)
+        assertTrue(ex.message!!.contains("阈值 90000ms"), ex.message)
+        assertTrue(ex.message!!.contains("可能仍在处理"), ex.message)
+        assertTrue(ex.message!!.contains("不是终态"), ex.message)
     }
 
     @Test

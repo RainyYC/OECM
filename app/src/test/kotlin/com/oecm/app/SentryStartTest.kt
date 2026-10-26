@@ -12,7 +12,7 @@
  *  ② **准入没过却建了链**：403/404/409 三条路都必须 `transportBuilds == 0`。
  *  ③ **重入当 500**：设备回 `in-use` + app-tag `6890829` ⇒ 409 `sentry_in_use`（附原话）。
  *  ④ **`TESTING` 被吞掉**：轮询必须如实报"看到过 TESTING"，且落定后给终态；
- *     超时（一直 TESTING）要 `timedOut:true` + `terminalState:UNKNOWN`，不许假装 NORMAL。
+ *     判卡死（一直 TESTING、没有任何口落定）要 `stalled:true` + `terminalState:UNKNOWN`，不许假装 NORMAL。
  * ============================================================================
  */
 package com.oecm.app
@@ -195,7 +195,7 @@ class SentryStartTest {
             body: String,
             capabilities: Set<ApiCapability> = ApiCapability.ceilingOf(CallerSource.HUMAN),
             source: CallerSource = CallerSource.HUMAN,
-            pollTimeoutMs: Long = 2_000,
+            stallTimeoutMs: Long = 2_000,
             pollIntervalMs: Long = 1,
         ): WebResponse = SentryStartRoutes.handle(
             request = WebRequest(
@@ -227,7 +227,7 @@ class SentryStartTest {
                 lastTransport = transport
                 transport
             },
-            pollTimeoutMs = pollTimeoutMs,
+            stallTimeoutMs = stallTimeoutMs,
             pollIntervalMs = pollIntervalMs,
             snapshotCache = snapshotCache,
         )
@@ -265,7 +265,8 @@ class SentryStartTest {
             assertEquals(
                 """{"id":"DEV-1","ports":["PORT-1-1-2"],"dirs":["out"],"portsFrom":"explicit",""" +
                     """"seenTesting":"true",""" +
-                    """"terminalState":"NORMAL","timedOut":"false","polls":"2",""" +
+                    // ⚠️ t24：timedOut → stalled（"预算到点"改成"判卡死、放弃等待"）
+                    """"terminalState":"NORMAL","stalled":"false","polls":"2",""" +
                     """"elapsedMs":"${elapsedOf(res)}","commitConfirmed":"true",""" +
                     """"statesByPort":{"PORT-1-1-2":"NORMAL"}}""",
                 res.body,
@@ -543,20 +544,21 @@ class SentryStartTest {
     }
 
     // ========================================================================
-    // ④ ★★ 轮询：TESTING 期间超时 ⇒ timedOut + UNKNOWN（不许假装 NORMAL）
+    // ④ ★★ 轮询：一直 TESTING（无进展）⇒ 判卡死 + UNKNOWN（不许假装 NORMAL）
     // ========================================================================
 
     @Test
-    @DisplayName("★★ 一直 TESTING（预算内没落定）⇒ 200 + timedOut:true + terminalState:UNKNOWN + statesByPort 仍是 TESTING")
-    fun testingForeverIsTimedOutNotNormal(@TempDir dir: Path) {
+    @DisplayName("★★ 一直 TESTING（心跳超时 ⇒ 判卡死）⇒ 200 + stalled:true + terminalState:UNKNOWN + statesByPort 仍是 TESTING")
+    fun testingForeverIsStalledNotNormal(@TempDir dir: Path) {
         fixture(dir).let { f ->
             f.getReplies = mutableListOf({ componentsReply("PORT-1-1-2", "out", "TESTING") })
 
-            val res = f.request(body(), pollTimeoutMs = 120, pollIntervalMs = 5)
+            val res = f.request(body(), stallTimeoutMs = 120, pollIntervalMs = 5)
 
             assertEquals(200, res.status, res.body)
             assertTrue(res.body.contains(""""seenTesting":"true""""), res.body)
-            assertTrue(res.body.contains(""""timedOut":"true""""), res.body)
+            // ⚠️ t24：字段 timedOut → stalled（语义：心跳超时、放弃等待，不是"预算到点"）
+            assertTrue(res.body.contains(""""stalled":"true""""), res.body)
             assertTrue(res.body.contains(""""terminalState":"UNKNOWN""""), "没落定就不许给终态：${res.body}")
             assertTrue(res.body.contains(""""PORT-1-1-2":"TESTING""""), "逐口真值必须如实带出：${res.body}")
             assertTrue(res.body.contains(""""commitConfirmed":"true""""), "即便如此也要确认（不把 pending 留在设备上）：${res.body}")
@@ -575,7 +577,7 @@ class SentryStartTest {
                 else throw com.oecm.southbound.transport.netconf.NetconfTransportException("模拟：连接断了")
             })
 
-            val res = f.request(body(), pollTimeoutMs = 2_000, pollIntervalMs = 1)
+            val res = f.request(body(), stallTimeoutMs = 2_000, pollIntervalMs = 1)
 
             assertEquals(502, res.status, res.body)
             assertTrue(res.body.contains("sentry_session_changed"), "会话已不在：必须报出来而不是给成功：${res.body}")
@@ -615,18 +617,18 @@ class SentryStartTest {
             SentryStart.terminalStateOf(
                 listOf("A", "B"),
                 mapOf("A" to "OXC_EXIST", "B" to "OXC_EXIST"),
-                timedOut = false,
+                stalled = false,
             ),
         )
         assertEquals(
             "UNKNOWN",
-            SentryStart.terminalStateOf(listOf("A", "B"), mapOf("A" to "NORMAL", "B" to "FAILED"), timedOut = false),
+            SentryStart.terminalStateOf(listOf("A", "B"), mapOf("A" to "NORMAL", "B" to "FAILED"), stalled = false),
             "多口终态不一致时没有单一终态 ⇒ UNKNOWN（逐口真值在 statesByPort）",
         )
         assertEquals(
             "UNKNOWN",
-            SentryStart.terminalStateOf(listOf("A"), mapOf("A" to "TESTING"), timedOut = true),
-            "超时未落定 ⇒ UNKNOWN",
+            SentryStart.terminalStateOf(listOf("A"), mapOf("A" to "TESTING"), stalled = true),
+            "判卡死、未落定 ⇒ UNKNOWN（不许给 NORMAL）",
         )
     }
 }

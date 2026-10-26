@@ -1,0 +1,115 @@
+OECM 面板：哨兵检测第二根进度条（t25）—— 实测记录
+====================================================
+
+结论先说
+--------
+· 第二根条已实现：主进度条下方、**仅在 `sentry.state=="ran"` 且 `progress != null`** 时出现；
+  数据来自**同一次**进度轮询（不另起定时器）。
+· **端到端未验证**：运行中的后端（pid 128484，10-26 11:36 起）的 `sentry` 对象里**没有 `progress`**
+  （t24 那半笔未部署）⇒ 浏览器里第二根条**没有出现**（这正是"缺字段就不渲染"的证据，未编）。
+  ⇒ 四种状态的**真实渲染**只有单测/渲染测试证据。
+
+第二根条的实际文案（由 `sentryRunView` 现算，逐字）
+----------------------------------------------------
+| 输入（`sentry.progress`） | kind | 渲染 |
+| --- | --- | --- |
+| `{settled:120,total:272,etaMs:180000}` | running | 标题「哨兵检测」 · 「已完成 120 / 272」 · 「约还需 3 分钟」（percent=44） |
+| 同上 + `notTestable:12` | running | … + 「另有 12 个口本轮不可测（织构占用/读不到）」 |
+| `{settled:120,total:272,timedOut:true}` | timedOut | 「已完成 120 / 272」 · 「已超出本轮等待，剩余口仍在设备上检测」（percent=44，**中性**、不收起） |
+| `{settled:272,total:272}` | done | 收起成一行：「哨兵检测已完成 272 / 272」（percent=100） |
+| 没有 `progress`（旧后端） | — | **不渲染**（`null`，连元素都没有） |
+
+四种状态的渲染差异（诚实规则）
+--------------------------------
+· **`etaMs` 是估算** ⇒ 文案固定「约还需 N 分钟」（向上取整，最小 1；不显示成精确剩余时间）。
+· **`timedOut`** ⇒ 条停在最后值（`data-percent` = 44），`data-tone="neutral"`、**不是 100%**、
+  **不是绿**、**不是红**；另有一句中性说明。边界：`settled==total` 且 `timedOut` ⇒ 仍然
+  `kind="timedOut"`、不收起、percent 封顶 99（不许把"等待超时"画成完成；文本仍如实印 X / Y）。
+· **`settled==total`** ⇒ `kind="done"`、收起成一行「哨兵检测已完成 272 / 272」，不再占一根条。
+· **缺字段** ⇒ 不渲染（不编）。
+
+其它实现细节
+-------------
+· 位置：`ProgressBlock` 里主条（`ProgressStepsBar`）之后、`SentryPhaseLine` 之前。
+· 钩子：`data-oecm-spike="sentry-run"`（`data-run-kind` / `data-tone` / `data-percent`）、
+  `sentry-run-count`（「已完成 X / Y」）、`sentry-run-eta`（「约还需 …」）、`sentry-run-note`（说明句）。
+· **不另起轮询**：`@oecm-sentry-phase` 块里没有 `setInterval`/`setTimeout`（单测钉住）；
+  页面既有的 1s 进度轮询刷新同一个 `progressView`。
+· 原始字段（settled/total/notTestable/etaMs/timedOut/progress）只进「技术细节（后端原始字段）」
+  折叠（`SentryPhaseLine` 的 `withTech` 里那份 `sentry` 原始对象，一个字段不少）；正文里
+  没有这些字段名（单测钉住）。
+· 颜色：条的填充用 `T.brand`（中性/进行中），从不使用绿/红。
+
+浏览器实测（真后端，旧版 ⇒ 无第二根条）
+----------------------------------------
+· 面板 :3098（新 bundle；本轮 3098 上**原本就没有进程**，按 `ss` 确认后新起）：
+  http://127.0.0.1:3098/?token=5FMvuvDPdQ6OxQeEyVD6qbGnUBia70jvnIX8sJfVKMw
+· 后端 3921：`totalSteps=5`、`sentry={"state":"ran","ports":272,"terminalState":"NORMAL","polls":4,"elapsedMs":2159}`
+  —— **没有 `progress` 字段**。
+· oxc-d →「巡检」：主条 5 段都在（components/sentry/links/topologies/alarms）；
+  `[data-oecm-spike="sentry-run"]` 命中 **0**；`progress-sentry` 那行是「本轮哨兵已执行：272 个口 · 终态 NORMAL」。
+· 真点「重新巡检」页面内每 200ms 采样：`components=current` → `components=done, sentry=current`
+  → 五段全 done；**整轮 `sentry-run` 始终 0 个**（后端不给 `progress`），第二根条没有出现。
+  截图 evidence/sentry/t25-no-second-bar-old-backend.png。
+
+没验证到什么（不粉饰）
+----------------------
+· **第二根条的真实渲染**（running / timedOut / done / notTestable 四种）——部署的后端不写
+  `sentry.progress`，所以浏览器里一次都没出现过。补法：t24 合并 + 重建 installDist + 按 ss 取 pid
+  重启 3921，再跑一次巡检（真机约 5.4 分钟，272 口）。
+· `timedOut` 的真实出现（需要真机超时场景）；`notTestable` 的真实数（需要织构占用的口）。
+· 真机（真 OXC）未验证（后端连的是团队 mock-access 设备）。
+
+同轮的门（命令与数字）
+-----------------------
+· node scripts/bundle.mjs --check → exit 0（逐字复现；4439 个字符串字面量无 `**`）
+· node --test test/*.test.mjs → **197 用例 / 197 pass / 0 fail**（基线 190，+7：test/sentry-run.test.mjs）
+· bash tools/verify.sh --all → **exit 0**：用例 **1431** / 跳过 0 / 失败 0，
+  「✓ 全绿（结果均为本次产生）」；耗时 143s（不是亚秒级缓存输出）。
+  ⚠️ 第一次跑时 `:app:compileKotlin` 失败（同工作树里另一成员正在改 Kotlin，25s 后即恢复），
+  与本笔（无 .kt 改动）无关，复跑转绿。
+
+================================================================================
+追加（2026-10-26 晚）：字段 `timedOut` → `stalled`（后端 t26）＋ 第二根条真机/真后端实测
+================================================================================
+
+【卡死判据的两个词（面板同时认）】
+· 优先 `stalled`（后端 t26：心跳超时被判卡死 ⇒ **放弃等待**，不是"预算到点"）；
+· 兼容旧 `timedOut`（旧后端/旧响应）；
+· 位置容忍 `progress.*` 与 `sentry.*` 两处（后端实际写在 `sentry.stalled`，且**只在 true 时给键**）。
+· 渲染规则相同（停最后值 / 封顶 99 / 中性 / 不收起 / 不移除条），**文案不同**：
+  - `stalled` ⇒「本轮已放弃等待：设备侧的检测可能仍在进行，以下不是终态」
+  - 旧 `timedOut` ⇒「已超出本轮等待，剩余口仍在设备上检测」
+· `stalled` 明确为 `false` 时不拿 `timedOut` 当卡死（后端明确说"没卡死"就当没卡死）。
+
+【与后端最终实现的差异（以后端交付为准，已对齐）】
+· `progress` 只在**检测进行中**存在；一旦结束（落定或放弃等待）后端把它置为 `null`
+  ⇒ 第二根条随之消失（面板"缺字段就不渲染"）；"settled==total ⇒ 收起成完成态"这条在
+  面板侧仍实现（`collapsed`），但当前后端更常见的是 `progress=null` 直接消失——
+  两种形态都不编、都不占位。
+· `stalled` 在 `sentry` 层（不在 `progress` 里），且只在 `true` 时输出键。
+· `etaMs` 是**估算**（后端按 ~1.2s/口外推），面板固定写「约还需 N 分钟」。
+
+【真后端 + 真浏览器实测（第二根条第一次真的出现）】
+· 后端：3921（pid 342243，20:35:44 重启）已部署 t24/t26；面板 :3098 新 bundle，token
+  http://127.0.0.1:3098/?token=UJT3QUz_9T94rt66zqPh5LHRZvJju7IHswwPuXsoOOo
+· oxc-d →「巡检」→ 真点「重新巡检」，页面内每 150ms 采样（去重后）：
+  - `done=0`：components=current，第二根条**不存在**（还没进哨兵步）
+  - `done=1`：components=done、sentry=current；第二根条出现：
+    `data-run-kind="running"`、`data-tone="neutral"`、正文「哨兵检测 / 已完成 0 / 272 / 约还需 6 分钟」
+  - 随后：同一条推进到「已完成 1 / 272 / 约还需 10 分钟」
+  - 稍后：`data-percent="3"`、正文「哨兵检测 / 已完成 8 / 272 / 约还需 6 分钟」
+· 同时直读 3921 的进度 JSON（同一时刻）：
+  `sentry={"state":"ran","ports":272,"elapsedMs":11148,"progress":{"settled":8,"total":272,"notTestable":0,"etaMs":345840}}`
+  —— **没有 `stalled` 键**（只在 true 时给），`progress` 形状与面板解析一致。
+· 截图 evidence/sentry/t25-second-bar-live.png。
+
+【仍未验证到的（追加）】
+· `stalled=true` 的真实出现（需要真机卡死场景；mock 会正常落定）——stalled 的两个分支只有
+  单测/渲染证据（含"两者同时出现以 stalled 为准"与"stalled=false 不退回 timedOut"）。
+· `notTestable>0` 的真实数（mock 上没有织构占用的口）。
+· 整轮在**真机 272 口 ~5.4 分钟**下的最终落定/消失：本轮在 mock 上跑到 `settled=8/272` 时
+  采集完成（故意不长时间占用团队 mock），完成态由单测覆盖。
+· 本追加轮的门：bundle --check exit 0（4441 字面量无 **）；node --test **198/198**（+1 兼容网）；
+  verify.sh --all exit 0：用例 **1447** / 跳过 0 / 失败 0，「✓ 全绿（结果均为本次产生）」，32s
+  （中途两次红都是同工作树里另一成员正在改的 Kotlin 编译错误，与本笔无关）。

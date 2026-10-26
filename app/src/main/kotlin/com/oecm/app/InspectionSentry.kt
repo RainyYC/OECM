@@ -108,10 +108,17 @@ internal object InspectionSentry {
             val statesByPort: Map<String, String>,
             val terminalState: String,
             val seenTesting: Boolean,
-            val timedOut: Boolean,
+            /** 是否判了**卡死**（心跳超时）而放弃等待（不是"预算到点"）。 */
+            val stalled: Boolean,
+            /** 卡死时最后一条完成的 RPC（人话）；没卡死时为空串。 */
+            val lastRpcLabel: String,
+            /** 卡死时距上次心跳多久（毫秒）。 */
+            val sinceHeartbeatMs: Long,
             val polls: Int,
             val elapsedMs: Long,
             val confirmed: Boolean,
+            /** 最后一次观测到的进度（**估算**：已落定/可测总数/不可测/ETA）。 */
+            val progress: SentryRunProgress,
         ) : Result
 
         /** 没写（含"配置关了"与"能力/快照不够"）。 */
@@ -153,7 +160,12 @@ internal object InspectionSentry {
             statesByPort = result.statesByPort,
             polls = result.polls,
             elapsedMs = result.elapsedMs,
-            timedOut = result.timedOut,
+            stalled = result.stalled,
+            // ★ 进度是**估算**（设备没有作业进度 API）：已落定/可测总数/不可测/ETA。
+            settledPorts = result.progress.settled,
+            totalPorts = result.progress.total,
+            notTestablePorts = result.progress.notTestable,
+            etaMs = result.progress.etaMs,
         )
 
         is Result.Skipped -> SentryObservation(
@@ -188,6 +200,8 @@ internal object InspectionSentry {
         clock: Clock,
         transportFactory: (com.oecm.host.device.DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport,
         onLine: (String) -> Unit,
+        /** 每次轮询报一次进度（估算）；null = 不报（CLI 只关心结局）。 */
+        onProgress: ((SentryRunProgress) -> Unit)? = null,
     ): Result {
         val result: Result = when {
             // ① 开关（默认开）。关掉 = 零额外 RPC，行为与没有该功能时一字不差。
@@ -218,6 +232,11 @@ internal object InspectionSentry {
                             sessionConfig = config.sessionConfig(),
                             clock = clock,
                             transportFactory = transportFactory,
+                            // ★ 巡检前置**没有总预算**：一直等到落定；唯一判异常的是"卡死"。
+                            //   阈值来自配置（默认 60s 无心跳）：心跳 = 任一条 RPC 完成，
+                            //   或 settled 计数增加。真机 ~1.2s/口 ⇒ 60s 连一个口都没落定就是卡住。
+                            stallTimeoutMs = config.stallTimeoutSettleMs,
+                            onProgress = onProgress,
                         )
                         mapOutcome(outcome, ports.size)
                     }
@@ -239,14 +258,17 @@ internal object InspectionSentry {
             statesByPort = outcome.statesByPort,
             terminalState = SentryStart.terminalStateOf(
                 statesByPort = outcome.statesByPort,
-                timedOut = outcome.timedOut,
+                stalled = outcome.stalled,
                 ports = outcome.statesByPort.keys.sorted(),
             ),
             seenTesting = outcome.seenTesting,
-            timedOut = outcome.timedOut,
+            stalled = outcome.stalled,
+            lastRpcLabel = outcome.lastRpcLabel,
+            sinceHeartbeatMs = outcome.sinceHeartbeatMs,
             polls = outcome.polls,
             elapsedMs = outcome.elapsedMs,
             confirmed = outcome.confirmed,
+            progress = outcome.progress,
         )
 
         // ★ in-use = "上一轮还在跑"，按设计**跳过**（不是失败）

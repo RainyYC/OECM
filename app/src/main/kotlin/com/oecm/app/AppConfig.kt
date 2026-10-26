@@ -167,6 +167,29 @@ data class AppConfig(
      */
     val sentryStartOnInspection: Boolean = true,
 
+    /**
+     * **卡死**判据：哨兵落定阶段多久没有任何心跳就判卡死（毫秒，默认 **60000**）。
+     *
+     * 心跳 = 任一条 RPC 完成，或 `settled` 计数增加。
+     * 依据（真机实测 2026-10-26）：272 个哨兵能力口**串行**检测、~1.2s/口
+     * ⇒ 60s 内连**一个**口都没落定 = 约 50 个口的时间什么都没发生，只能是卡住。
+     *
+     * ⚠️ 巡检**没有总预算**：272 口要 4~6 分钟，任何"到点就停"的预算都会让进度条半路死掉。
+     *    唯一判异常的标准是**心跳停了**。
+     */
+    val stallTimeoutSettleMs: Long = 60_000,
+
+    /**
+     * **卡死**判据：没有中间进度的阶段（components / links / topologies / alarms 各是一条 RPC）
+     * 多久没有心跳就判卡死（毫秒，默认 **90000**）。
+     *
+     * 依据：真机 components 一条 RPC 约 5s（865KB 报文），但这些阶段**没有中间进度**，
+     * 用 60s 会把"慢但正常"误判成卡死。取 90s 与单条 RPC 超时（60s）留出余量：
+     * 一条真挂住的 RPC 会先被自己的 60s 超时带出**具体**原因（哪条 RPC、什么错），
+     * 而不是被外层判成含糊的"卡死"。
+     */
+    val stallTimeoutRpcMs: Long = 90_000,
+
     /** 待批申请的有效期（ms）。见 [ConfigKeys.APPROVAL_PENDING_TTL_MS]。 */
     val approvalPendingTtlMs: Long = 300_000,
 
@@ -290,6 +313,21 @@ object ConfigKeys {
      *    猜语义的后果是"我配了却发现它按默认跑"。
      */
     const val SENTRY_START_ON_INSPECTION = "oecm.sentry.startOnInspection"
+
+    /**
+     * **卡死**判据：哨兵落定阶段的心跳阈值（毫秒，缺省 60000）。
+     *
+     * 真机依据：~1.2s/口 ⇒ 60s 无任何口落定即异常。填 0/负数 ⇒ 启动失败（不猜）。
+     * ⚠️ 这不是"总预算"：本仓**没有**巡检总时长上限。
+     */
+    const val INSPECTION_STALL_SETTLE_MS = "oecm.inspection.stallTimeoutSettleMs"
+
+    /**
+     * **卡死**判据：无中间进度阶段（单条 RPC）的心跳阈值（毫秒，缺省 90000）。
+     *
+     * 与单条 RPC 超时（60s）留出余量，避免两个判据抢跑、把原因说糊。填 0/负数 ⇒ 启动失败。
+     */
+    const val INSPECTION_STALL_RPC_MS = "oecm.inspection.stallTimeoutRpcMs"
 
     /** 动态设备表目录（t74）。默认相对工作目录，与 `plugins/`、`api-auth.tsv` 同一约定。 */
     /** 插件目录的默认**名字**（相对配置文件目录；交付包里与 `app.properties` 同目录）。 */
@@ -703,6 +741,12 @@ object AppConfigLoader {
                     "这是一条写路径（会往设备写 sentry-state=START），不能靠猜。",
             )
         }
+        val stallTimeoutSettleMs = positiveMillis(
+            raw(ConfigKeys.INSPECTION_STALL_SETTLE_MS), ConfigKeys.INSPECTION_STALL_SETTLE_MS, "60000",
+        )
+        val stallTimeoutRpcMs = positiveMillis(
+            raw(ConfigKeys.INSPECTION_STALL_RPC_MS), ConfigKeys.INSPECTION_STALL_RPC_MS, "90000",
+        )
         val deviceApprovalPendingTtlMs = longOf(
             raw(ConfigKeys.DEVICE_APPROVAL_PENDING_TTL_MS) ?: "1800000",
             ConfigKeys.DEVICE_APPROVAL_PENDING_TTL_MS,
@@ -872,6 +916,8 @@ object AppConfigLoader {
             checksConfigPath = raw(ConfigKeys.CHECKS_CONFIG)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { resolveAgainstAnchor(ConfigKeys.CHECKS_CONFIG, it) },
             sentryStartOnInspection = sentryStartOnInspection,
+            stallTimeoutSettleMs = stallTimeoutSettleMs,
+            stallTimeoutRpcMs = stallTimeoutRpcMs,
             web = webOf(
                 enabledText = raw(ConfigKeys.WEB_ENABLED),
                 portText = raw(ConfigKeys.WEB_PORT),
@@ -916,6 +962,20 @@ object AppConfigLoader {
 
     private fun longOf(text: String, key: String): Long =
         text.trim().toLongOrNull() ?: throw ConfigException("$key 需要一个整数（原样收到：$text）")
+
+    /**
+     * 正整数毫秒配置（卡死阈值这类）。
+     *
+     * ⚠️ 0/负数一律**启动失败**，不夹成默认值：0 的效果是"立刻判卡死"，
+     *    而夹成默认值会让"我配了 0 却按 60s 跑"变成查不出来的怪事。
+     */
+    private fun positiveMillis(rawValue: String?, key: String, default: String): Long {
+        val value = longOf(rawValue ?: default, key)
+        if (value <= 0) {
+            throw ConfigException("$key 必须是正整数毫秒（原样收到：$value）——0 等于立刻判卡死，不猜。")
+        }
+        return value
+    }
 
     private fun csvOf(text: String?): List<String> =
         text?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()

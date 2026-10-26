@@ -91,11 +91,12 @@ class SentryStartCheckTest {
                 statesByPort = emptyMap(),
                 polls = 12,
                 elapsedMs = 30000,
-                timedOut = true,
+                // ⚠️ t24：timedOut → stalled（语义变了：不是"预算到点"，而是"心跳超时、放弃等待"）
+                stalled = true,
             ),
         )
         assertEquals(CheckStatus.PASS, r.status, "下发本身成功了 ⇒ PASS（超时是收敛问题，不是失败）")
-        assertTrue(r.detail!!.contains("轮询超时"), "超时必须写在 detail 里：${r.detail}")
+        assertTrue(r.detail!!.contains("判卡死"), "卡死必须写在 detail 里（不是含糊的'超时'）：${r.detail}")
         assertTrue(r.actual!!.contains("未落定"), "actual 也要能看出没落定：${r.actual}")
     }
 

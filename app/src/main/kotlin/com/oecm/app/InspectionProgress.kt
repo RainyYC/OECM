@@ -110,6 +110,17 @@ data class SentryProgress(
     val polls: Int? = null,
     /** ran：这一步耗时（毫秒）。 */
     val elapsedMs: Long? = null,
+
+    /**
+     * 检测进行中的**进度估算**；`null` = 还没开始 或 已经结束。
+     *
+     * ⚠️ 只在轮询过程中有意义（第二根进度条）：结束后进度不再变化，
+     *    最终事实由 [ports]/[terminalState]/[polls]/[elapsedMs] 表达。
+     */
+    val progress: SentryRunProgress? = null,
+
+    /** 是否判了**卡死**（心跳超时）而放弃等待（不是"预算到点"）。 */
+    val stalled: Boolean = false,
 ) {
     enum class State(val wire: String) {
         RAN("ran"),
@@ -125,7 +136,16 @@ data class SentryProgress(
      *    "设备遗留的 PASS"当成"刚检测过"。
      */
     fun sentence(): String = when (state) {
-        State.RAN -> "本轮哨兵已执行：$ports 个口，触发后轮询 $polls 次得终态 $terminalState（${elapsedMs}ms）"
+        // ★ 顺序有意义：**判了卡死**优先（此时"检测中"已经不成立——我们不等了）。
+        State.RAN -> if (stalled) {
+            "本轮哨兵未落定：判卡死，已放弃等待（已落定 ${progress?.settled ?: "?"}/${progress?.total ?: "?"}）" +
+                " ⇒ 仍在检测的口不算结果；设备侧可能仍在进行，这不是终态"
+        } else if (progress != null && !progress.complete) {
+            // 检测进行中（progress 非空且还没全部落定）：给"约还需多久"，措辞必须是**约**。
+            "本轮哨兵检测中：${progress.sentence()}"
+        } else {
+            "本轮哨兵已执行：$ports 个口，触发后轮询 $polls 次得终态 $terminalState（${elapsedMs}ms）"
+        }
         State.SKIPPED -> "本轮哨兵未执行：${skipWhy(reason)} ⇒ #9 读到的是设备当前值，不是本轮检测结果"
         State.FAILED -> "本轮哨兵未成：${reason ?: "未知原因"} ⇒ #9 读到的是设备当前值，不是本轮检测结果"
     }
@@ -139,6 +159,9 @@ data class SentryProgress(
                 terminalState = result.terminalState,
                 polls = result.polls,
                 elapsedMs = result.elapsedMs,
+                // 结束后的结构化结果不挂进度（进度条只活在检测过程中）
+                progress = null,
+                stalled = result.stalled,
             )
 
             is InspectionSentry.Result.Skipped -> SentryProgress(
@@ -273,6 +296,33 @@ internal class InspectionProgressStore {
         }
     }
 
+    /**
+     * 检测**进行中**：用当前估算刷新 `sentry`（第二根进度条的数据源）。
+     *
+     * ⚠️ 只改 `progress`（以及 `ports`/`elapsedMs` 这两个当时已知的量），
+     *    **不改** `terminalState`/`polls` —— 它们要等落定才有意义。
+     * ⚠️ 没有终态检查：这是"正在跑"的进度，本来就应当持续刷新；但**终态之后**的迟到进度
+     *    必须被丢弃（否则进度条会在结束后又动起来），故沿用 `cur.terminal` 判断。
+     */
+    fun sentryProgress(deviceId: String, at: Instant, progress: SentryRunProgress) {
+        synchronized(lock) {
+            val cur = byDevice[deviceId] ?: return
+            if (cur.terminal) return
+            val prev = cur.sentry
+            byDevice[deviceId] = cur.copy(
+                currentStep = InspectionPhase.SENTRY,
+                sentry = SentryProgress(
+                    state = SentryProgress.State.RAN,
+                    ports = prev?.ports ?: (progress.total + progress.notTestable),
+                    terminalState = null,
+                    polls = null,
+                    elapsedMs = (at.toEpochMilli() - cur.startedAt.toEpochMilli()).coerceAtLeast(0),
+                    progress = progress,
+                ),
+            )
+        }
+    }
+
     /** 一步取数的三个时刻。**认得出步名才算**（不认识的事件直接忽略，见 [ProgressReportingTransport]）。 */
     fun step(deviceId: String, step: SnapshotStep, phase: StepPhase, at: Instant) {
         synchronized(lock) {
@@ -344,6 +394,18 @@ internal class InspectionProgressStore {
 internal class ProgressReportingTransport(
     private val delegate: NetconfTransport,
     private val onStep: (SnapshotStep, StepPhase) -> Unit,
+    /**
+     * 一条 RPC 多久没回来就判**卡死**（毫秒，缺省 0 = 不判）。
+     *
+     * ⚠️ 这些取数阶段（components/links/topologies/alarms）**没有中间进度**：
+     *    一条 RPC 就是一步，中途没有任何可观测的东西。故用"单条 RPC 的墙钟"当心跳，
+     *    阈值取 90s（`oecm.inspection.stallTimeoutRpcMs`）——比单条 RPC 超时（60s）宽，
+     *    这样**先**由 RPC 自己的超时给出具体原因（哪条 RPC、什么错），
+     *    外层这条兜底只在"超时机制本身没生效"时才说话。
+     * ⚠️ 只能**事后**判（调用返回/抛错之后）：阻塞中的 suspend 调用没有可插的中断点。
+     */
+    private val stallTimeoutRpcMs: Long = 0,
+    private val nowNanos: () -> Long = { System.nanoTime() },
 ) : NetconfTransport {
 
     override val protocol: String get() = delegate.protocol
@@ -352,12 +414,33 @@ internal class ProgressReportingTransport(
         val step = STEP_BY_LABEL[request.label]
         if (step == null) return delegate.rpc(request)
         onStep(step, StepPhase.STARTED)
+        val startedNanos = nowNanos()
         return try {
-            delegate.rpc(request).also { onStep(step, StepPhase.FINISHED) }
+            delegate.rpc(request).also {
+                onStep(step, StepPhase.FINISHED)
+                checkStall(step, request.label, startedNanos)
+            }
         } catch (t: Throwable) {
             // ⚠️ 失败也要报：进度必须能表达"失败在第 3 步"，而不是"99% 卡住"。
             onStep(step, StepPhase.FAILED)
             throw t
+        }
+    }
+
+    /**
+     * 单条 RPC 的**卡死**兜底（见 [stallTimeoutRpcMs]）。
+     *
+     * ⚠️ 判到就抛 [InspectionStalledException]：这一轮巡检**不再继续**——
+     *    卡住的取数步拿不到数据，硬跑下去只会给一份缺数据的报告。
+     */
+    private fun checkStall(step: SnapshotStep, label: String, startedNanos: Long) {
+        if (stallTimeoutRpcMs <= 0) return
+        val elapsedMs = (nowNanos() - startedNanos) / 1_000_000
+        if (elapsedMs >= stallTimeoutRpcMs) {
+            throw InspectionStalledException(
+                "卡在步骤 ${step.wire}：最后一条 RPC 是 $label，耗时 ${elapsedMs}ms（阈值 ${stallTimeoutRpcMs}ms）。" +
+                    "本轮已放弃等待；设备侧可能仍在处理，上述进度不是终态",
+            )
         }
     }
 
@@ -379,5 +462,9 @@ internal class ProgressReportingTransport(
 internal fun progressReportingFactory(
     delegate: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport,
     onStep: (SnapshotStep, StepPhase) -> Unit,
+    /** 单条 RPC 的卡死阈值（毫秒；0 = 不判）。见 [ProgressReportingTransport.stallTimeoutRpcMs]。 */
+    stallTimeoutRpcMs: Long = 0,
 ): (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
-    { profile, credential, policy -> ProgressReportingTransport(delegate(profile, credential, policy), onStep) }
+    { profile, credential, policy ->
+        ProgressReportingTransport(delegate(profile, credential, policy), onStep, stallTimeoutRpcMs)
+    }

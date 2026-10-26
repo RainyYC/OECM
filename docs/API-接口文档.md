@@ -477,7 +477,29 @@ null                                                              // 本轮没�
 {"state":"ran","ports":272,"terminalState":"NORMAL","polls":4,"elapsedMs":2159}
 {"state":"skipped","reason":"no_capability"}                       // reason ∈ disabled/in_use/no_capability/no_sentry_ports
 {"state":"failed","reason":"device_rejected"}
+{"state":"failed","reason":"stalled"}                             // 卡死：放弃等待（设备侧可能仍在检测）
 ```
+
+**检测进行中**（只在 `GET /api/inspection/progress` 上出现）：`sentry` 多一个 `progress` 对象，
+且 `terminalState` / `polls` 此时**没有值**（它们要等落定）：
+
+```jsonc
+{"state":"ran","ports":276,"elapsedMs":150000,
+ "progress":{"settled":120,"total":272,"notTestable":4,"etaMs":180000}}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `progress.settled` | 已落定的**可测**口数（口径：状态已不是 `TESTING`） |
+| `progress.total` | 分母 = 本次触发的口数**减去**不可测口数（`total ≥ settled`） |
+| `progress.notTestable` | 本轮**不可能被测**的口数：`OXC_EXIST`（织构占用）/ `UNKNOWN`（读不到）——**不进分母** |
+| `progress.etaMs` | 剩余时间的**估算**（毫秒）：`剩余 × (已耗时 / 已落定)`；一个口都没落定时按真机实测 **1.2 s/口** 给初值 |
+
+⚠️ `etaMs` 是**估算**：设备没有作业进度 API，只能从"哪些口已离开 `TESTING`"反推 ⇒ 文案一律写"约"。
+⚠️ 落定之后（成功或失败）`progress` 会**消失**（`null`），最终事实以 `terminalState`/`polls`/`elapsedMs` 为准。
+⚠️ **没有总预算**：只要还有口在陆续落定就一直等；只有"一段时间内一个口都没落定"才判**卡死**
+（`stalled`，阈值 `oecm.inspection.stallTimeoutSettleMs`，默认 60s）。卡死时未落定的口**仍是 `TESTING`**，
+报告不会产出，作业记 FAILED，消息里会写清"设备侧可能仍在检测"。
 
 ### 5.3 `reports[].results[]`
 

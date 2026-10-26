@@ -28,6 +28,23 @@
 # 退出码：0 = 全绿；1 = 有失败/有模块没跑起来/自检发现读了陈旧结果；2 = 用法错
 set -euo pipefail
 
+# ============================================================================
+# 【构建锁】多个 agent 在同一个工作区跑 gradle ⇒ 互相写坏产物（真实事故 2026-10-26）
+#
+#   症状：`plugin-api/build/libs/plugin-api-0.1.0-P1.jar` 被两个进程同时写，
+#   读到 `zip END header not found`；随之而来的是各种"假红"与
+#   `NoClassDefFoundError ... $$inlined$...`（陈旧/半截 class），让人误判成代码问题。
+#
+#   ⇒ 所有 gradle 调用（verify / deploy-plugins / 手工构建）都在这里**串行化**：
+#     flock 独占，后到的排队等待，而不是并行写产物。
+# ============================================================================
+BUILD_LOCK="${TMPDIR:-/tmp}/oecm-build.lock"
+exec 9>"$BUILD_LOCK"
+if ! flock -w "${OECM_BUILD_LOCK_WAIT:-1800}" 9; then
+  echo "等构建锁超时（${BUILD_LOCK}）：另有进程正在构建同一工作区" >&2
+  exit 1
+fi
+
 ALL_MODULES=(
   app engine host mock-device plugin-api plugin-checkitem plugin-loader
   session southbound southbound-model

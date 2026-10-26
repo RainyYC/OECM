@@ -254,6 +254,8 @@ class InspectionSentryPreludeTest {
             // ★ 与 InspectionTrigger 的接法**同一份**：哨兵开始/结束都落进进度库
             onSentryStart = { progress.sentryStarted("DEV-1", Instant.now(clock)) },
             onSentry = { r -> progress.sentryFinished("DEV-1", Instant.now(clock), SentryProgress.of(r)) },
+            // ★ 检测进行中的进度（第二根进度条）：与 InspectionTrigger 同一份接线
+            onSentryProgress = { pr -> progress.sentryProgress("DEV-1", Instant.now(clock), pr) },
         )
 
         fun sentryProgress(): SentryProgress? = progress.get("DEV-1")?.sentry

@@ -5587,6 +5587,8 @@ window.__ModuleLoader__.load({
 		    finishedAt: up.finishedAt === null || up.finishedAt === undefined ? "" : textOf(up.finishedAt),
 		    // ★ t16：本轮哨兵阶段（后端 `sentry` 字段）；没有就 null ⇒ 不渲染（旧后端/旧记录）。
 		    sentry: sentryPhaseView(up.sentry),
+		    // ★ t25：哨兵检测自己的推进（第二根条）；没有/不是 ran/数不出来 ⇒ null（不渲染）。
+		    sentryRun: sentryRunView(up.sentry),
 		  };
 		}
 
@@ -5782,6 +5784,78 @@ window.__ModuleLoader__.load({
 		  // ★ 没登记的状态：**不猜**（`sentryPhaseView` 不编名字）；原值仍在技术细节折叠的原始对象里。
 		  return null;
 		}
+		/** 后端给的布尔（两种形状都认：`true` / `"true"`）。 */
+		function sentryFlag(value) {
+		  return value === true || String(value) === "true";
+		}
+
+		/**
+		 * 后端给的**哨兵检测进度**（进度响应里的 `sentry.progress: {settled, total, notTestable, etaMs}`）
+		 * → 第二根进度条要用的形状（纯函数：渲染与测试共用同一份判据）。
+		 *
+		 * @returns `null`（没有这个字段 / `state != "ran"` / 数不出来 ⇒ **不渲染**，不编）
+		 *   | `{ kind, settled, total, percent, percentText, etaText, notes, collapsed, timedOut, raw }`
+		 *   · `kind`: `running`｜`stalled`（卡死、放弃等待）｜`timedOut`（旧词，兼容）｜`done`
+		 *   · `percent`: 0..100（**timedOut 时封顶 99**：等待超了就不许把条画成"满了"）
+		 *   · `collapsed`: 全部落定 ⇒ 收起（只留一行"已完成"）
+		 *
+		 * ⚠️ 三条诚实规则：
+		 *   ① `etaMs` 是**估算** ⇒ 文案必须带"约"（不显示成精确剩余时间）；
+		 *   ② `timedOut` ⇒ 停在最后值 + 中性说明，**不是 100%、不是绿、不是红**（它既不是成功也不是失败）；
+		 *   ③ `settled == total` ⇒ 完成态（收起），不要一直占位。
+		 * ⚠️ 卡死判据：**优先 `stalled`**（后端 t26 起的词：心跳超时被判卡死 ⇒ 放弃等待），
+		 *    同时兼容旧的 `timedOut`（"预算到点、我不等了、继续跑"）。两者位置都容忍
+		 *    `progress.*` 与 `sentry.*` 两处（形状以后端最终报告为准）。
+		 *    两者渲染规则相同，但**文案不同**（`stalled` 更准确：不是"等超时"，是"我们放弃了本轮"）。
+		 */
+		function sentryRunView(sentryRaw) {
+		  const s = sentryRaw !== null && sentryRaw !== undefined && typeof sentryRaw === "object" ? sentryRaw : null;
+		  if (s === null) return null;
+		  if (textOf(s.state) !== "ran") return null; // 没真的在测 ⇒ 没有第二根条
+		  const p = s.progress !== null && s.progress !== undefined && typeof s.progress === "object" && !Array.isArray(s.progress) ? s.progress : null;
+		  if (p === null) return null; // 旧后端：没有这个字段 ⇒ 不渲染（不编）
+		  const settledRaw = Number(p.settled);
+		  const totalRaw = Number(p.total);
+		  if (!Number.isFinite(settledRaw) || !Number.isFinite(totalRaw) || totalRaw <= 0) return null;
+		  const total = Math.max(0, Math.floor(totalRaw));
+		  const settled = Math.max(0, Math.min(Math.floor(settledRaw), total));
+		  const notTestableRaw = Number(p.notTestable);
+		  const notTestable = Number.isFinite(notTestableRaw) && notTestableRaw > 0 ? Math.floor(notTestableRaw) : 0;
+		  const etaRaw = Number(p.etaMs);
+		  const etaMs = Number.isFinite(etaRaw) && etaRaw > 0 ? etaRaw : null;
+		  // ★ 卡死判据：`stalled` 优先（键存在就以它为准），否则退回旧的 `timedOut`。
+		  const hasStalled = p.stalled !== undefined || s.stalled !== undefined;
+		  const stalled = hasStalled
+		    ? sentryFlag(p.stalled === undefined ? s.stalled : p.stalled)
+		    : false;
+		  const timedOut = !hasStalled && sentryFlag(p.timedOut === undefined ? s.timedOut : p.timedOut);
+		  const allSettled = settled >= total;
+		  const done = allSettled && !stalled && !timedOut;
+		  const ratio = Math.round((settled / total) * 100);
+		  // ⚠️ 卡死/超时封顶 99：不是"少报一格"，而是**不许把"我们放弃了等待"画成完成**
+		  //    （数据里 settled/total 仍如实印）。
+		  const percent = (stalled || timedOut) ? Math.min(ratio, 99) : ratio;
+		  const notes = [];
+		  // ⚠️ 两句都必须是**中性事实**：既不说"成功"，也不说"失败"（放弃等待不是检测失败）。
+		  if (stalled) notes.push("本轮已放弃等待：设备侧的检测可能仍在进行，以下不是终态");
+		  else if (timedOut) notes.push("已超出本轮等待，剩余口仍在设备上检测");
+		  if (notTestable > 0) notes.push("另有 " + String(notTestable) + " 个口本轮不可测（织构占用/读不到）");
+		  return {
+		    kind: stalled ? "stalled" : timedOut ? "timedOut" : done ? "done" : "running",
+		    settled: settled,
+		    total: total,
+		    percent: percent,
+		    percentText: String(settled) + " / " + String(total),
+		    // ⚠️ "约" 必须留着：这是推算，不是承诺（四舍五入到分钟，向上取整避免"约还需 0 分钟"）
+		    etaText: done || stalled || timedOut || etaMs === null ? "" : "约还需 " + String(Math.max(1, Math.ceil(etaMs / 60000))) + " 分钟",
+		    notes: notes,
+		    collapsed: done,
+		    stalled: stalled,
+		    timedOut: timedOut,
+		    raw: p,
+		  };
+		}
+
 		/** @oecm-sentry-phase:end */
 
 		/**
@@ -5864,6 +5938,60 @@ window.__ModuleLoader__.load({
 		        ],
 		      });
 		    }),
+		  });
+		}
+
+		/**
+		 * **第二根进度条**：哨兵检测本身的推进（主进度条下方）。
+		 *
+		 * ⚠️ 数据来自**同一次**进度轮询（`sentry.progress`）——这里**不另起定时器**（页面 1s 轮询一次，
+		 *    第二根条跟着同一个响应刷新）。
+		 * ⚠️ 只用中性色（品牌蓝/灰）：绿只给 PASS/FAIL 判定；**timedOut 不是红**（超时不是"检测失败"）。
+		 * ⚠️ 原始字段（settled/total/notTestable/etaMs/timedOut）只在「技术细节」折叠里 ——
+		 *    正文只有「已完成 X / Y」「约还需 N 分钟」与两句中性说明。
+		 */
+		function SentryRunBar(props) {
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  const run = props.run === undefined ? null : props.run;
+		  if (run === null) return null;
+		  // ★ 全部落定 ⇒ 收起（只留一行"已完成"，不再占一根条的位置）
+		  if (run.collapsed === true) {
+		    return jsx("div", {
+		      "data-oecm-spike": "sentry-run",
+		      "data-run-kind": "done",
+		      "data-tone": "neutral",
+		      style: { marginTop: "6px", fontSize: "12px", color: T.ink2 },
+		      children: "哨兵检测已完成 " + run.percentText,
+		    });
+		  }
+		  return jsxs("div", {
+		    "data-oecm-spike": "sentry-run",
+		    "data-run-kind": run.kind,
+		    "data-tone": "neutral",
+		    "data-percent": String(run.percent),
+		    style: { marginTop: "6px", display: "grid", gap: "4px", fontSize: "12px" },
+		    children: [
+		      jsxs("div", {
+		        key: "h",
+		        style: { display: "flex", alignItems: "baseline", gap: "10px", flexWrap: "wrap" },
+		        children: [
+		          jsx("span", { key: "t", style: { color: T.ink, fontWeight: 560 }, children: "哨兵检测" }),
+		          jsx("span", { key: "p", "data-oecm-spike": "sentry-run-count", style: { color: T.ink2 }, children: "已完成 " + run.percentText }),
+		          run.etaText === "" ? null : jsx("span", { key: "e", "data-oecm-spike": "sentry-run-eta", style: { color: T.ink3 }, children: run.etaText }),
+		        ],
+		      }),
+		      jsx("div", {
+		        key: "track",
+		        style: { height: "6px", borderRadius: "3px", background: T.surface2, overflow: "hidden" },
+		        children: jsx("div", {
+		          style: { height: "100%", width: String(run.percent) + "%", background: T.brand, transition: "width .3s" },
+		        }),
+		      }),
+		      run.notes.map(function (n, i) {
+		        return jsx("div", { key: "n" + String(i), "data-oecm-spike": "sentry-run-note", style: { color: T.ink3 }, children: n });
+		      }),
+		    ],
 		  });
 		}
 
@@ -5963,6 +6091,8 @@ window.__ModuleLoader__.load({
 		   */
 		  // ★ 分段与状态都由 `@oecm-progress` 的纯函数给（哨兵是**第 0 段**；分母来自后端 `totalSteps`）。
 		  const bar = jsx(ProgressStepsBar, { key: "bar", view: view, pct: pct });
+		  // ★ t25：第二根条（哨兵检测自己的推进）——数据来自**同一次**进度轮询，不另起轮询。
+		  const sentryBar = jsx(SentryRunBar, { key: "sentry-run", run: view.sentryRun });
 
 		  let body;
 		  if (view.kind === "loading") {
@@ -6021,6 +6151,7 @@ window.__ModuleLoader__.load({
 		      //    ⇒ 问号只用于**机制说明**（下面几个块的"为什么这样设计"），不用于操作信息。
 		      jsx("div", { key: "h", style: { fontSize: "12px", color: T.ink3 }, children: "这台设备的巡检进度（每次现读后端，不缓存 · 每 1 秒刷新）" }),
 		      body,
+		      sentryBar,
 		      // ★ t16：这一轮哨兵跑没跑（后端 `sentry` 字段；没有就整行不渲染）。
 		      jsx(SentryPhaseLine, {
 		        key: "sp",

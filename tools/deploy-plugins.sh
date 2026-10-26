@@ -45,6 +45,14 @@ done
 # 否则「少投了一个」会被静默放过 —— 这正是当初事故的形态。
 EXPECTED=11
 
+# 与 verify.sh 共用一把构建锁：同一工作区禁止并行 gradle（会把 jar 写坏，见 verify.sh 头注）
+BUILD_LOCK="${TMPDIR:-/tmp}/oecm-build.lock"
+exec 9>"$BUILD_LOCK"
+if ! flock -w "${OECM_BUILD_LOCK_WAIT:-1800}" 9; then
+  echo "等构建锁超时：另有进程正在构建同一工作区" >&2
+  exit 1
+fi
+
 START=$(date +%s)
 say() { printf '  %s\n' "$*"; }
 
@@ -102,6 +110,7 @@ say "部署目录 $DEPLOYED 个 jar，全部为本次投放"
 
 if [ "$RESTART" -eq 1 ]; then
   echo "⑤ 重启后端（pid 从 ss 取，不用 pkill）"
+  APP_LOG_BEFORE=$(stat -c%s /tmp/d-app.log 2>/dev/null || echo 0)
   PID=$(ss -ltnp 2>/dev/null | grep ":${PORT} " | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1 || true)
   if [ -n "${PID:-}" ]; then
     say "停止旧进程 pid=$PID"
@@ -113,8 +122,11 @@ if [ "$RESTART" -eq 1 ]; then
   for _ in $(seq 1 40); do ss -ltn 2>/dev/null | grep -q ":${PORT} " && break; sleep 0.5; done
   ss -ltn 2>/dev/null | grep -q ":${PORT} " || { echo "后端没有起来，看 /tmp/d-app.log" >&2; exit 1; }
   say "后端 $PORT 已就绪"
-  if grep -qE "NoClassDefFoundError|NoSuchMethodError" /tmp/d-app.log; then
-    echo "启动日志里有类链接错误 —— 仍可能是 jar 不匹配" >&2
+  # ⚠️ 只看**本次启动之后**追加的日志：日志是追加写的，整文件 grep 会把历史上那次
+  #    NoSuchMethodError（2026-10-23）也算进来，造成"部署失败"的误报。
+  #    另外必须加 -a：日志里混有二进制片段时 grep 会直接放弃（早前就因此漏报过）。
+  if tail -c +"$((APP_LOG_BEFORE + 1))" /tmp/d-app.log 2>/dev/null | grep -aqE "NoClassDefFoundError|NoSuchMethodError"; then
+    echo "本次启动后的日志里有类链接错误 —— 仍可能是 jar 不匹配" >&2
     exit 1
   fi
 fi

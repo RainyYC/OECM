@@ -78,10 +78,29 @@ internal object SentryStart {
 
     /** 轮询预算：设备实测 ~1.2s 落定；给 10s 是给"慢一点的设备/慢速测试模式"留的余量。 */
     /** 轮询预算：3 口实测 ~1.2s 落定；272 口时一次轮询 get 就要 ~4s，故给 60s（真机 2026-10-26 实测）。 */
-    val DEFAULT_POLL_TIMEOUT_MS: Long = 60_000
+    /**
+     * **卡死**阈值（哨兵落定阶段）：多久没有任何心跳就放弃等待。
+     *
+     * 心跳 = 任一条 RPC 完成 **或** `settled` 计数增加。
+     * 依据（真机实测 2026-10-26）：272 个哨兵能力口**串行**检测、~1.2s/口
+     * ⇒ 60s 内连一个口都没落定 = 约 50 个口的时间什么都没发生，只能是卡住。
+     *
+     * ⚠️ 本仓**没有**巡检总时长上限：272 口要 4~6 分钟，任何"到点就停"的预算
+     *    都会让第二根进度条半路死掉。唯一判异常的标准是**心跳停了**。
+     *    巡检侧的实际取值来自配置 `oecm.inspection.stallTimeoutSettleMs`（默认同此）。
+     */
+    val DEFAULT_STALL_TIMEOUT_MS: Long = 60_000
 
     /** 轮询间隔：真机 TESTING 窗口 ~0.4~1.2s，300ms 足够看到它，又不会把设备打满。 */
-    val DEFAULT_POLL_INTERVAL_MS: Long = 300
+    /**
+     * 轮询间隔（毫秒）的**下限**——默认 **2 秒**。
+     *
+     * 依据：一次轮询 get 读的是整棵 `components`，真机约 **4 秒**才回（272 口的子树）。
+     * 原来 300ms 的空转做法在真机上的实际效果是"每次 get 之间几乎没有间隔"，
+     * 只会白白占着会话；这里取 2s 作下限，并在轮询里**自适应**抬到
+     * [max(本值, 上次 get 的耗时)]（见 [pollUntilSettled]）：设备慢，就跟着慢。
+     */
+    val DEFAULT_POLL_INTERVAL_MS: Long = 2_000
 
     /** confirmed-commit 的 confirm-timeout（必须短：pending 期间设备拒绝同一设备的 delete）。 */
     val DEFAULT_CONFIRM_TIMEOUT: Duration = Duration.ofSeconds(60)
@@ -116,10 +135,17 @@ internal object SentryStart {
             /** 是否已在同一会话发出确认 commit。 */
             val confirmed: Boolean,
             val seenTesting: Boolean,
-            val timedOut: Boolean,
+            /** 是否判了**卡死**（心跳超时）而放弃等待。 */
+            val stalled: Boolean,
+            /** 卡死时最后一条完成的 RPC（人话，含字节数）；没卡死时为空串。 */
+            val lastRpcLabel: String,
+            /** 卡死时距上次心跳多久（毫秒）；没卡死时为 0。 */
+            val sinceHeartbeatMs: Long,
             val polls: Int,
             val statesByPort: Map<String, String>,
             val elapsedMs: Long,
+            /** 最后一次观测到的进度（**估算**：已落定/可测总数/不可测/ETA）。 */
+            val progress: SentryRunProgress,
         ) : Outcome
 
         /** 设备回 `in-use`（app-tag 6890829）：上一轮检测还在跑。**不是故障**。 */
@@ -168,9 +194,22 @@ internal object SentryStart {
         sessionConfig: SessionConfig,
         clock: Clock,
         transportFactory: (com.oecm.host.device.DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport,
-        pollTimeoutMs: Long = DEFAULT_POLL_TIMEOUT_MS,
+        /**
+         * **卡死**阈值（毫秒）：这么久没有任何心跳 ⇒ 放弃等待（[Outcome.Settled.stalled]=true）。
+         *
+         * ⚠️ 不是"总预算"：只要还有心跳（RPC 在回、或有口陆续落定），就一直等下去。
+         *    真机 272 口要 4~6 分钟，巡检侧传 60s 的**心跳**阈值而不是总时长。
+         */
+        stallTimeoutMs: Long = DEFAULT_STALL_TIMEOUT_MS,
         pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
         confirmTimeout: Duration = DEFAULT_CONFIRM_TIMEOUT,
+        /**
+         * 每轮询一次报一次进度（**估算**，见 [SentryRunProgress]）。
+         *
+         * ⚠️ 缺省 null = 不报（手动触发那条 HTTP 路由不挂进度条：它是同步返回一个结局的）。
+         *    巡检前置传它，让 `GET /api/inspection/progress` 的第二根进度条能动。
+         */
+        onProgress: ((SentryRunProgress) -> Unit)? = null,
     ): Outcome {
         require(ports.isNotEmpty()) { "sentry 触发的口不得为空：空报文会让设备回一个语法错误的 edit" }
         require(ports.size <= MAX_PORTS) { "一次触发最多 $MAX_PORTS 个口（收到 ${ports.size}）" }
@@ -201,7 +240,15 @@ internal object SentryStart {
 
             // ② 同一会话里轮询（设备实测 ~0.4s 可读到 TESTING，~1.2s 落定）
             val polled = try {
-                pollUntilSettled(arbiter, deviceRef, ports, dir, pollTimeoutMs, pollIntervalMs)
+                pollUntilSettled(
+                    arbiter = arbiter,
+                    device = deviceRef,
+                    ports = ports,
+                    dir = dir,
+                    stallTimeoutMs = stallTimeoutMs,
+                    intervalMs = pollIntervalMs,
+                    onProgress = onProgress,
+                )
             } catch (e: NetconfRpcErrorException) {
                 // 轮询被设备拒绝：先补一次确认（把 pending 收掉），再按设备错误分流。
                 runCatching { confirmOnSameSession(arbiter, deviceRef, sessionId) }
@@ -244,10 +291,13 @@ internal object SentryStart {
                 sessionId = sessionId,
                 confirmed = confirmed,
                 seenTesting = polled.seenTesting,
-                timedOut = polled.timedOut,
+                stalled = polled.stalled,
+                lastRpcLabel = polled.lastRpcLabel,
+                sinceHeartbeatMs = polled.sinceHeartbeatMs,
                 polls = polled.polls,
                 statesByPort = polled.statesByPort,
                 elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000,
+                progress = polled.progress,
             )
         } catch (e: NetconfRpcErrorException) {
             // edit / confirmed-commit 被设备拒绝（in-use 最常出现在这一步）
@@ -299,42 +349,101 @@ internal object SentryStart {
         val statesByPort: Map<String, String>,
         /** 是否**看到过** `TESTING`（看到了 = 触发确实进了测试态）。 */
         val seenTesting: Boolean,
-        /** 是否在预算内没落定（仍为 TESTING）。 */
-        val timedOut: Boolean,
+        /** 是否**判了卡死**（心跳超时）而放弃等待——不是"预算到点"。 */
+        val stalled: Boolean,
+        /** 卡死时最后一条完成的 RPC 是什么（诊断用）；没卡死时为空串。 */
+        val lastRpcLabel: String,
+        /** 卡死时距上次心跳多久（毫秒）；没卡死时为 0。 */
+        val sinceHeartbeatMs: Long,
         /** 轮询次数（运维判断"设备回得多快"的唯一线索）。 */
         val polls: Int,
+        /** 最后一次观测到的进度（**估算**；含不可测口与 ETA）。 */
+        val progress: SentryRunProgress,
     )
 
+    /**
+     * 轮询到**落定**（或判**卡死**）——**没有总预算**。
+     *
+     * 每次轮询回调一次进度（[SentryRunProgress]，第二根进度条的数据源）。
+     * 间隔**自适应**：[intervalMs] 只是下限，实际取 `max(intervalMs, 上次 get 的耗时)`
+     * ——一次 get 读整棵 components，真机约 4s，固定 300ms 空转只会白占会话。
+     *
+     * **两种"还在动"的信号**（分开看，别混）：
+     *   1. **RPC 在回**（本循环里 = 每次 get 返回）——说明连接活着；
+     *   2. **`settled` 在涨**（有口离开 TESTING）——说明**检测真的在推进**。
+     *
+     * **卡死** = [stallTimeoutMs] 内**没有任何口落定**（即使 RPC 一直回也不行）。
+     * 依据（真机实测）：~1.2s/口 ⇒ 60s 连一个口都没落定 = 约 50 个口的时间没进展。
+     * ⚠️ 只看"RPC 在回"是不够的：设备可能一直回 `TESTING`（检测卡在设备侧），
+     *    那时连接完全正常、但一个口也不会落定——那正是要判卡死的形态。
+     *
+     * ⚠️ 卡死**不是**"这些口是 NORMAL"：未落定的口一律保持 `TESTING`（上层据此说
+     *    "仍在检测"），绝不当成通过。设备侧可能仍在检测——这一点必须在消息里说出来。
+     */
     private fun pollUntilSettled(
         arbiter: SessionArbiter,
         device: DeviceRef,
         ports: List<String>,
         dir: SentryDirection,
-        timeoutMs: Long,
+        stallTimeoutMs: Long,
         intervalMs: Long,
+        onProgress: ((SentryRunProgress) -> Unit)? = null,
     ): Polled {
         val filter = renderPollFilter()
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        val startedNanos = System.nanoTime()
         var seenTesting = false
         var polls = 0
         var latest: Map<String, String> = emptyMap()
+        var progress: SentryRunProgress? = null
+        var lastGetMs = intervalMs
+        // 两个时刻分开记：RPC 活着 ≠ 检测在推进（见 KDoc）
+        var lastProgressNanos = startedNanos
+        var lastRpcNanos = startedNanos
+        var lastRpcLabel = "（还没有 RPC 完成）"
         while (true) {
+            val getStartNanos = System.nanoTime()
             val reply = runBlocking {
                 arbiter.rpcSequence(device, listOf(NetconfXml.getSubtree(filter)))
             }.single().reply
+            lastGetMs = (System.nanoTime() - getStartNanos) / 1_000_000
             polls++
+            // 信号①：一条 RPC 回来了（只说明连接活着）。
+            lastRpcNanos = System.nanoTime()
+            lastRpcLabel = "哨兵轮询 get（第 $polls 次，返回 ${reply.xml.length} 字节）"
+
             val parsed = parser.parseComponents(reply.xml)
             latest = ports.associateWith { port ->
                 parsed.opticalPorts[port]?.sentry(dir)?.sentryState?.name ?: SentryState.UNKNOWN.name
             }
             if (latest.values.any { it == SentryState.TESTING.name }) seenTesting = true
+
+            // ★ 进度（估算）：已离开 TESTING 的可测口 / 可测口总数 + ETA。
+            val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000
+            val before = progress
+            val next = SentryProgressEstimator.compute(latest, elapsedMs, before)
+            progress = next
+            // 信号②：有口落定了 ⇒ 检测**真的在推进**（这才是判卡死要看的那个）。
+            if (before == null || next.settled > before.settled) lastProgressNanos = System.nanoTime()
+            onProgress?.invoke(next)
+
             if (latest.values.none { it == SentryState.TESTING.name }) {
-                return Polled(latest, seenTesting, timedOut = false, polls = polls)
+                return Polled(latest, seenTesting, stalled = false, lastRpcLabel = "", sinceHeartbeatMs = 0,
+                    polls = polls, progress = next)
             }
-            if (System.nanoTime() >= deadline) {
-                return Polled(latest, seenTesting, timedOut = true, polls = polls)
+            val sinceHeartbeatMs = (System.nanoTime() - lastProgressNanos) / 1_000_000
+            if (sinceHeartbeatMs >= stallTimeoutMs) {
+                return Polled(
+                    statesByPort = latest,
+                    seenTesting = seenTesting,
+                    stalled = true,
+                    lastRpcLabel = lastRpcLabel,
+                    sinceHeartbeatMs = sinceHeartbeatMs,
+                    polls = polls,
+                    progress = next,
+                )
             }
-            Thread.sleep(intervalMs)
+            // 自适应：设备一次 get 要多久，就至少等那么久再问；下限是配置/常量给的间隔。
+            Thread.sleep(maxOf(intervalMs, lastGetMs))
         }
     }
 
@@ -439,10 +548,10 @@ internal object SentryStart {
      *
      * ⚠️ 多口时：**所有口一致**才给那个状态；不一致给 `UNKNOWN`
      *    （它是"没有单一终态"的如实表达，逐口真值在 `statesByPort` 里）。
-     *    超时未落定同样是 `UNKNOWN`（此时看到的还是 TESTING——用 `timedOut` 区分）。
+     *    判卡死同样是 `UNKNOWN`（此时看到的还是 TESTING——用 `stalled` 区分）。
      */
-    fun terminalStateOf(ports: List<String>, statesByPort: Map<String, String>, timedOut: Boolean): String {
-        if (timedOut) return SentryState.UNKNOWN.name
+    fun terminalStateOf(ports: List<String>, statesByPort: Map<String, String>, stalled: Boolean): String {
+        if (stalled) return SentryState.UNKNOWN.name
         val states = ports.mapNotNull { statesByPort[it] }.distinct()
         return states.singleOrNull() ?: SentryState.UNKNOWN.name
     }

@@ -128,6 +128,14 @@ internal object InspectionRunner {
          *    （`InspectionTrigger` 落进进度库；CLI 只打印一行）。
          */
         onSentry: ((InspectionSentry.Result) -> Unit)? = null,
+
+        /**
+         * 检测**进行中**的进度回调（估算）：每次轮询一次。
+         *
+         * ⚠️ 与 [onSentry] 的分工：`onSentry` 只在**结局**时调一次；本回调在过程中反复调，
+         *    数据源就是第二根进度条（`GET /api/inspection/progress` 的 `sentry.progress`）。
+         */
+        onSentryProgress: ((SentryRunProgress) -> Unit)? = null,
     ): InspectionOutcome {
         // ---- ① 档案（★ 与第 ② 步**同一个来源**）----
         //
@@ -277,7 +285,15 @@ internal object InspectionRunner {
         //      哨兵本来就是巡检的一部分，不是可选的预热）。
         val deviceRef = DeviceRef(allowed.profile.id)
         val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
-            .let { raw -> if (onStep == null) raw else ProgressReportingTransport(raw, onStep) }
+            .let { raw ->
+                if (onStep == null) {
+                    raw
+                } else {
+                    // ★ 取数四步各是一条 RPC、**没有中间进度** ⇒ 用单条 RPC 的墙钟当心跳，
+                    //   阈值 90s（比单条 RPC 超时 60s 宽：先让超时给出具体原因，这条只兜底）。
+                    ProgressReportingTransport(raw, onStep, config.stallTimeoutRpcMs)
+                }
+            }
         var sentryResult: InspectionSentry.Result? = null
         try {
             val loader = NetconfSnapshotLoader(transportFor = { transport }, clock = clock)
@@ -312,9 +328,15 @@ internal object InspectionRunner {
                             clock = clock,
                             transportFactory = transportFactory,
                             onLine = out,
+                            onProgress = onSentryProgress,
                         )
                         sentryResult = result
                         onSentry?.invoke(result)
+                        // ★ 卡死 = **放弃等待**，不是"检测完成"：整轮巡检到此为止（状态 FAILED），
+                        //   否则后续取数会把"还没落定的口"当成正常值一路写进报告。
+                        if (result is InspectionSentry.Result.Started && result.stalled) {
+                            throw InspectionStalledException(stallMessage(result))
+                        }
                         // 把本轮哨兵的**结局**交给判定层：
                         //   · #9 据此区分"本轮触发后轮询"与"快照原值"（statesByPort 为空即没下发）；
                         //   · #8 据此报告"这一次下发成功/失败"（state/reason）。
@@ -323,6 +345,11 @@ internal object InspectionRunner {
                         InspectionSentry.observationOf(result)
                     })
                 }
+            } catch (e: InspectionStalledException) {
+                // ★ 卡死：**没有**产出报告（也就没有任何未落定的口被当成结论）。
+                onStep?.invoke(SnapshotStep.COMPONENTS, StepPhase.FAILED)
+                err("本次巡检判为卡死，已放弃等待：${e.message}")
+                return InspectionOutcome.Stalled(e.message ?: "哨兵检测卡死")
             } catch (e: SnapshotUnavailableException) {
                 // ★ 进度上报"失败在第几步"：异常的 `step` 是权威（RPC 失败与**解析失败**都算）。
                 //   ⚠️ 光靠传输包装层不够：那次 RPC 可能**成功返回**而解析失败 ——

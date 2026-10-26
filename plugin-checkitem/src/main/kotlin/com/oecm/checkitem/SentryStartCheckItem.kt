@@ -125,7 +125,12 @@ class SentryStartCheckItem : BaseCheckItemPlugin() {
                 detail = "本轮巡检已下发哨兵启动命令：${observed.ports} 个口 · 终态 " +
                     "${observed.statesByPort.values.distinct().sorted().joinToString("/").ifEmpty { "未落定" }} · " +
                     "轮询 ${observed.polls} 次 · ${observed.elapsedMs} ms" +
-                    (if (observed.timedOut) "（⚠️ 轮询超时，终态未落定）" else "") +
+                    (if (observed.stalled) {
+                        "（⚠️ 判卡死、已放弃等待：未落定的口仍按 TESTING 处置，不算通过；" +
+                            "设备侧可能仍在检测）"
+                    } else {
+                        ""
+                    }) +
                     "。判据：下发成功即通过（本项判的是下发，不判设备检测结果的好坏——那是检查项 9）。",
             )
 

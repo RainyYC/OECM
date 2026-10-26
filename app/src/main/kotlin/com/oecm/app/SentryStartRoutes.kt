@@ -102,8 +102,8 @@ object SentryStartRoutes {
     /** 端口名的允许字符集（也是**防 XML 注入**的唯一一道：端口名会原样进报文）。 */
     private val PORT_NAME = Regex("""^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$""")
 
-    /** 轮询预算/间隔/确认超时（协议参数在 [SentryStart]，这里只为注入测试值）。 */
-    val DEFAULT_POLL_TIMEOUT_MS: Long = SentryStart.DEFAULT_POLL_TIMEOUT_MS
+    /** 卡死阈值/间隔/确认超时（协议参数在 [SentryStart]，这里只为注入测试值）。 */
+    val DEFAULT_STALL_TIMEOUT_MS: Long = SentryStart.DEFAULT_STALL_TIMEOUT_MS
     val DEFAULT_POLL_INTERVAL_MS: Long = SentryStart.DEFAULT_POLL_INTERVAL_MS
     val DEFAULT_CONFIRM_TIMEOUT: Duration = SentryStart.DEFAULT_CONFIRM_TIMEOUT
 
@@ -132,14 +132,14 @@ object SentryStartRoutes {
         transportFactory: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
             { profile, credential, policy -> CheckRunCommand.buildTransport(profile, credential, policy) },
         /** 轮询预算/间隔（测试传小值以验证超时那条路）。 */
-        pollTimeoutMs: Long = DEFAULT_POLL_TIMEOUT_MS,
+        stallTimeoutMs: Long = DEFAULT_STALL_TIMEOUT_MS,
         pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
         confirmTimeout: Duration = DEFAULT_CONFIRM_TIMEOUT,
     ): WebServer {
         val handler = WebHandler { request ->
             handle(
                 request, config, catalog(), env, clock, audit, transportFactory,
-                pollTimeoutMs, pollIntervalMs, confirmTimeout, snapshotCache,
+                stallTimeoutMs, pollIntervalMs, confirmTimeout, snapshotCache,
             )
         }
         server.register("POST", PATH_SENTRY_START, handler)
@@ -157,7 +157,7 @@ object SentryStartRoutes {
         clock: Clock,
         audit: AuditLog,
         transportFactory: (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport,
-        pollTimeoutMs: Long = DEFAULT_POLL_TIMEOUT_MS,
+        stallTimeoutMs: Long = DEFAULT_STALL_TIMEOUT_MS,
         pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
         confirmTimeout: Duration = DEFAULT_CONFIRM_TIMEOUT,
         /**
@@ -304,14 +304,14 @@ object SentryStartRoutes {
             sessionConfig = config.sessionConfig(),
             clock = clock,
             transportFactory = transportFactory,
-            pollTimeoutMs = pollTimeoutMs,
+            stallTimeoutMs = stallTimeoutMs,
             pollIntervalMs = pollIntervalMs,
             confirmTimeout = confirmTimeout,
         )
         val portsCount = ports.size.toString()
         return when (outcome) {
             is SentryStart.Outcome.Settled -> {
-                val terminal = SentryStart.terminalStateOf(ports, outcome.statesByPort, outcome.timedOut)
+                val terminal = SentryStart.terminalStateOf(ports, outcome.statesByPort, outcome.stalled)
                 HttpActionAudit.append(
                     audit, clock, caller, ACTION_START, "ok",
                     "device" to deviceRef.opaqueId,
@@ -470,7 +470,7 @@ object SentryStartRoutes {
      *   "dirs": ["out"],
      *   "seenTesting": "true",            // 轮询里是否看到过 TESTING
      *   "terminalState": "NORMAL",        // 多口不一致/超时 ⇒ UNKNOWN（逐口看 statesByPort）
-     *   "timedOut": "false",              // 预算内没落定 = true
+     *   "stalled": "false",               // 心跳超时被判卡死 = true（没有"预算到点"这种中间态）
      *   "polls": "4",                     // 轮询次数
      *   "elapsedMs": "1320",
      *   "commitConfirmed": "true",        // 是否已在同一会话发出确认 commit
@@ -497,7 +497,7 @@ object SentryStartRoutes {
         append("\"portsFrom\":").append(WebResponse.quote(portsFrom)).append(',')
         append("\"seenTesting\":").append(WebResponse.quote(polled.seenTesting.toString())).append(',')
         append("\"terminalState\":").append(WebResponse.quote(terminalState)).append(',')
-        append("\"timedOut\":").append(WebResponse.quote(polled.timedOut.toString())).append(',')
+        append("\"stalled\":").append(WebResponse.quote(polled.stalled.toString())).append(',')
         append("\"polls\":").append(WebResponse.quote(polled.polls.toString())).append(',')
         append("\"elapsedMs\":").append(WebResponse.quote(polled.elapsedMs.toString())).append(',')
         append("\"commitConfirmed\":").append(WebResponse.quote(polled.confirmed.toString())).append(',')

@@ -70,6 +70,24 @@ import java.time.Clock
  *        没产出 ⇒ 与 `check run` **同样的退出码**退出（服务起不来就别假装起来了）。
  *    若把两者混成一个"成功/失败"，`serve` 必然会把业务结论当成启动失败。
  */
+/**
+ * 判为**卡死**（心跳超时）时抛出的中止信号。
+ *
+ * ⚠️ 用它而不是让巡检继续跑：卡死之后若照常取数，会把"还没落定的口"当成正常值
+ *    一路写进报告——那是把"不知道"包装成"没问题"。
+ */
+internal class InspectionStalledException(message: String) : RuntimeException(message)
+
+/** 卡死消息（**具体**到能定位：卡在哪、落定了多少、最后一条 RPC、距上次心跳多久）。 */
+internal fun stallMessage(r: InspectionSentry.Result.Started): String = buildString {
+    append("卡在哨兵检测落定：已落定 ${r.progress.settled}/${r.progress.total}")
+    if (r.progress.notTestable > 0) append("（另有 ${r.progress.notTestable} 个口本轮不可测，已排除在分母外）")
+    append("，最后一条 RPC 是 ${r.lastRpcLabel.ifEmpty { "（无）" }}")
+    append("，距上次心跳 ${r.sinceHeartbeatMs / 1000}s")
+    // ⚠️ 字面量里不许出现 `**`（面板不渲染 markdown）：强调只放在注释里。
+    append("。本轮已放弃等待；设备侧的哨兵检测可能仍在进行，上述进度不是终态")
+}
+
 internal sealed interface InspectionOutcome {
 
     /** 产出了报告（`report` 里**可能有 FAIL** —— 那是业务结论，不是失败）。 */
@@ -82,6 +100,14 @@ internal sealed interface InspectionOutcome {
 
     /** 没能产出报告（档案/准入/配置/快照）。[exitCode] **沿用** `check run` 的既有约定。 */
     data class Unavailable(val exitCode: Int) : InspectionOutcome
+
+    /**
+     * 判为**卡死**（心跳超时）而放弃等待。
+     *
+     * ⚠️ 与 [Unavailable] 分开：卡死时**设备侧可能还在检测**，报告里也没有任何结论——
+     *    合成"取不到快照"会让人去查网络，而真正发生的是"我们不等了"。
+     */
+    data class Stalled(val message: String) : InspectionOutcome
 }
 
 /** `check run` 的实现。 */
@@ -95,6 +121,9 @@ internal object CheckRunCommand {
 
     /** 取不到快照 ⇒ **无法产出结论**（与"全绿"和"有业务问题"都不同）。 */
     const val EXIT_SNAPSHOT_UNAVAILABLE: Int = 7
+
+    /** 判为**卡死**而放弃等待（设备侧可能仍在检测；报告里没有任何结论）。 */
+    const val EXIT_STALLED: Int = 8
 
     /**
      * @param useMockDevice 演示/开发路径：进程内起一个 mock 设备并把档案的地址指过去。
@@ -116,6 +145,7 @@ internal object CheckRunCommand {
         val outcome = inspect(config, runtime, deviceId, useMockDevice, env, out, err, clock, transportFactory)
     ) {
         is InspectionOutcome.Unavailable -> outcome.exitCode
+        is InspectionOutcome.Stalled -> CheckRunCommand.EXIT_STALLED
         is InspectionOutcome.Reported -> {
             // ⚠️ 顺序与拆分前**逐字一致**：先提示 HTTP 面可读，再打报告，最后打判据来源。
             //    `check run` 的输出是被测试与运维脚本依赖的（改顺序会让"报告在哪一行"变），

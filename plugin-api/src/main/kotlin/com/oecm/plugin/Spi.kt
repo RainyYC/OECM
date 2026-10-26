@@ -224,7 +224,7 @@ interface CheckContext {
  * @param reason skipped/failed 的原因（机读：`in_use` / `disabled` / `no_capability` /
  *   `no_sentry_ports` / `device_rejected` / …）；ran 时为 null
  * @param ports 本轮真的下发的口**数**（skipped/failed 时为 0）
- * @param timedOut 轮询超时（终态未落定）：仍给值，但"没落定"这件事必须能被读到
+ * @param stalled 判卡死（心跳超时、放弃等待）：仍给值，但"没落定"这件事必须能被读到
  */
 data class SentryObservation(
     val state: String,
@@ -233,7 +233,25 @@ data class SentryObservation(
     val statesByPort: Map<String, String> = emptyMap(),
     val polls: Int = 0,
     val elapsedMs: Long = 0,
-    val timedOut: Boolean = false,
+    /**
+     * 是否因**卡死**（心跳超时）而放弃等待。
+     *
+     * ⚠️ 不是"总预算到点"：本仓没有巡检总时长上限；只有"一段时间内什么都没发生"才判卡死。
+     * ⚠️ 为 true 时**未落定的口仍是 TESTING**，绝不能当成 NORMAL/PASS。
+     */
+    val stalled: Boolean = false,
+    /** 已落定的**可测**口数（**估算**：设备没有作业进度 API，只能从"已离开 TESTING"反推）。 */
+    val settledPorts: Int = 0,
+    /** 分母 = 本次触发的口数**减去**不可测的口数（见 [notTestablePorts]）。 */
+    val totalPorts: Int = 0,
+    /**
+     * 本轮**不可能被测**的口数（`OXC_EXIST` 织构占用 / `UNKNOWN` 读不到）。
+     *
+     * ⚠️ 它们**不进分母**：把"永远进不了 TESTING"的口算进分母，进度只会一直虚高且永远走不满。
+     */
+    val notTestablePorts: Int = 0,
+    /** 按实测速率外推的剩余时间（毫秒）。**估算**，非设备上报；仅用于"约还需 x"这类措辞。 */
+    val etaMs: Long = 0,
 ) {
     /** 真的下发过（这是"设备被写过"的唯一判据）。 */
     val ran: Boolean get() = state == STATE_RAN
@@ -246,11 +264,20 @@ data class SentryObservation(
      */
     fun summary(): String = when (state) {
         STATE_RAN -> "下发成功：" + ports + " 个口 · 终态 " + (terminalState() ?: "未落定") +
-            " · 轮询 " + polls + " 次 · " + elapsedMs + " ms" + (if (timedOut) "（超时未落定）" else "")
+            " · 轮询 " + polls + " 次 · " + elapsedMs + " ms" + (if (stalled) "（判卡死，已放弃等待）" else "")
         STATE_SKIPPED -> "本轮未下发（" + (reason ?: "原因未知") + "）"
         STATE_FAILED -> "下发失败（" + (reason ?: "原因未知") + "）"
         else -> "结局未知（state=" + state + "）"
     }
+
+    /**
+     * 进度一句话（`已落定 N/M（不可测 K）`）；没下发或没有可测口时为 null。
+     *
+     * ⚠️ 与 [summary] 分开：summary 讲"这次下发成不成"，本方法讲"检测走到哪了"。
+     *    合在一句里的后果是"下发成功"与"检测做完"被读成同一件事。
+     */
+    fun settleNote(): String? =
+        if (ran && totalPorts > 0) "已落定 $settledPorts/$totalPorts（不可测 $notTestablePorts）" else null
 
     /** 多口时取"全部一致"的那个终态；不一致则给出众数并标注分歧。 */
     private fun terminalState(): String? {

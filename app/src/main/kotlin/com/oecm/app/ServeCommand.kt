@@ -82,6 +82,11 @@ internal object ServeCommand {
         )
 
         return when (outcome) {
+            is InspectionOutcome.Stalled -> {
+                err("巡检卡死，已放弃等待：${outcome.message}")
+                err("处置：确认设备侧哨兵检测是否仍在进行；必要时手动触发一次哨兵，或等设备落定后重跑。")
+                CheckRunCommand.EXIT_STALLED
+            }
             is InspectionOutcome.Unavailable -> {
                 // ★ 起点②：**没能产出报告**要响亮地退出（沿用 check run 的退出码），
                 //    不要"降级成没有报告的常驻"——那会让运维以为服务正常、面板却永远是 NO_REPORT。

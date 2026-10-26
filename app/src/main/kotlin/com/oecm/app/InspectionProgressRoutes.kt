@@ -147,6 +147,16 @@ object InspectionProgressRoutes {
             s.terminalState?.let { append(",\"terminalState\":").append(WebResponse.quote(it)) }
             s.polls?.let { append(",\"polls\":").append(it) }
             s.elapsedMs?.let { append(",\"elapsedMs\":").append(it) }
+            s.stalled.takeIf { it }?.let { append(",\"stalled\":true") }
+            // ★ 检测进行中的进度（估算）；结束后为 null（进度条该消失，最终事实看上面的字段）
+            s.progress?.let { p ->
+                append(",\"progress\":{")
+                append("\"settled\":").append(p.settled).append(',')
+                append("\"total\":").append(p.total).append(',')
+                append("\"notTestable\":").append(p.notTestable).append(',')
+                append("\"etaMs\":").append(p.etaMs)
+                append('}')
+            }
             append('}')
         }
     }

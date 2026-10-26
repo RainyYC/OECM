@@ -158,6 +158,8 @@ internal class InspectionTrigger(
                 //   结束后要带上结构化结果——否则运维无法判断"这一轮的 #9 是不是刚检测出来的"。
                 onSentryStart = { progress.sentryStarted(id, Instant.now(clock)) },
                 onSentry = { result -> progress.sentryFinished(id, Instant.now(clock), SentryProgress.of(result)) },
+                // ★ 检测**进行中**：每次轮询刷新一次进度（第二根进度条的数据源）。
+                onSentryProgress = { p -> progress.sentryProgress(id, Instant.now(clock), p) },
             )
         }
 
@@ -347,6 +349,12 @@ internal class InspectionTrigger(
                     ok = true
                     val fails = outcome.report.reports.sumOf { r -> r.results.count { it.status == com.oecm.southbound.model.CheckStatus.FAIL } }
                     message = "巡检完成：${outcome.report.reports.size} 项结论，其中 FAIL=$fails"
+                }
+                is InspectionOutcome.Stalled -> {
+                    // ★ 卡死：**具体**原因整段进消息（它是给人看的操作事实），
+                    //   并强调"设备侧可能仍在检测"——否则运维会以为设备那边已经停了。
+                    message = "巡检卡死，已放弃等待：${outcome.message}"
+                    failedStep = InspectionPhase.SENTRY
                 }
                 is InspectionOutcome.Unavailable -> {
                     message = "巡检未产出结论（退出码约定 ${outcome.exitCode}）：${firstLine(err.toString())}"
