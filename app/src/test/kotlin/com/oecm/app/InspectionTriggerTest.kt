@@ -38,6 +38,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+/**
+ * 巡检一轮的等待上限（秒）。见 [InspectionTriggerTest.waitUntilFinished] 的注释：
+ * 巡检已是「动作 + 采数」，20s 在满载并发下不够，故提到 60s（仍是有界等待）。
+ */
+private const val INSPECTION_WAIT_SECONDS: Long = 60
+
+
 class InspectionTriggerTest {
 
     @org.junit.jupiter.api.AfterEach
@@ -418,14 +425,24 @@ class InspectionTriggerTest {
         }
     }
 
-    /** 等到该设备没有在飞的触发（有界，不靠 sleep 猜时长）。 */
+    /**
+     * 等到该设备没有在飞的触发（有界，不靠 sleep 猜时长）。
+     *
+     * ⚠️ 上限从 20s 提到 **[INSPECTION_WAIT_SECONDS]**：巡检自「动作 + 采数」改造后，
+     * 一轮要多做「components 取数（272 口 ~5s）+ 哨兵下发与轮询（~1.5s）+ links/topologies/alarms」，
+     * 满载并发跑全量测试时 20s 会被跑爆（单跑 3/3 过、全量偶发红，是**等待上限不够**而不是功能坏）。
+     * 上限仍是有界的；只是把"机器慢"与"真的挂住"区分开的余量给足。
+     */
     private fun waitUntilFinished(trigger: InspectionTrigger, device: String) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(INSPECTION_WAIT_SECONDS)
         while (System.nanoTime() < deadline) {
             if (!trigger.isRunning(device)) return
             Thread.sleep(10)
         }
-        error("等不到设备 $device 的触发到终态")
+        error(
+            "等不到设备 $device 的触发到终态（已等 ${INSPECTION_WAIT_SECONDS}s）" +
+                "—— 若这是偶发，多半是并发满载；若稳定复现，按此线索查：设备在飞=${trigger.isRunning(device)}",
+        )
     }
 
     // ========================================================================
@@ -791,7 +808,7 @@ class InspectionTriggerTest {
     }
 
     private fun waitForAudit(runtime: AppRuntime, device: String, result: String): AuditRecord {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(INSPECTION_WAIT_SECONDS)
         while (System.nanoTime() < deadline) {
             auditResults(runtime, device).firstOrNull { it.result == result }?.let { return it }
             Thread.sleep(10)
