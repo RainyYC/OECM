@@ -340,12 +340,17 @@ class InspectionSentryPreludeTest {
             }
 
             // ---- 轮询用**一个**过滤 get 读全部口（§4.8 禁止逐口 RPC）----
+            // ⚠️ 过滤器形态在 2026-10-26 按真机实测改过：**不再带口名单**。
+            //    真机 272 口实测：带 272 个 <component><name> 的子树过滤要 ~56s，
+            //    只选 components 整棵只要 ~4s（客户端本来就从回复里按名字取值）。
+            //    ⇒ 本断言保留原意（一次 get、绝不逐口），但不再要求"带全部口名"。
             val poll = sentry.rpcs.first { it.label == "get-subtree" }.xml
-            assertTrue(
-                Regex("<component>").findAll(poll).count() > 1,
-                "轮询必须在**一次** get 里带上全部口（逐口 get 是 §4.8 明令禁止的）",
-            )
             assertEquals(1, Regex("<get>").findAll(poll).count(), "一次轮询只许发一个 <get>：$poll")
+            assertTrue(
+                poll.contains("""<components xmlns="http://openconfig.net/yang/platform"/>"""),
+                "轮询过滤器应只选 components 整棵子树（真机带上 272 个口名会慢 14 倍）：$poll",
+            )
+            assertEquals(0, Regex("<component>").findAll(poll).count(), "轮询过滤器不得逐口列举：$poll")
 
             // ---- 触发报文形态：candidate + 逐层命名空间 + START ----
             assertTrue(edit.contains("<target><candidate/></target>"), "只许写 candidate：$edit")

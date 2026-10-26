@@ -77,7 +77,8 @@ internal object SentryStart {
     const val MAX_PORTS: Int = 284
 
     /** 轮询预算：设备实测 ~1.2s 落定；给 10s 是给"慢一点的设备/慢速测试模式"留的余量。 */
-    val DEFAULT_POLL_TIMEOUT_MS: Long = 10_000
+    /** 轮询预算：3 口实测 ~1.2s 落定；272 口时一次轮询 get 就要 ~4s，故给 60s（真机 2026-10-26 实测）。 */
+    val DEFAULT_POLL_TIMEOUT_MS: Long = 60_000
 
     /** 轮询间隔：真机 TESTING 窗口 ~0.4~1.2s，300ms 足够看到它，又不会把设备打满。 */
     val DEFAULT_POLL_INTERVAL_MS: Long = 300
@@ -94,7 +95,13 @@ internal object SentryStart {
      *    期间设备上还挂着一个 pending confirmed（更别提运维早已等到超时）。
      *    10s 与整条轮询预算同量级：比它更久的单条等待，不如早点把"结果未知"告诉调用方。
      */
-    val MAX_RPC_TIMEOUT: Duration = Duration.ofSeconds(10)
+    /**
+     * 单条 RPC 上限。
+     *
+     * ⚠️ 从 10s 提到 60s：真机 272 口 `commit confirmed` 的回复**实测 13.8s**（2026-10-26 .156），
+     *    10s 上限必然超时，于是"设备其实成功了、我们却报失败"。
+     */
+    val MAX_RPC_TIMEOUT: Duration = Duration.ofSeconds(60)
 
     private val log: Log = Logs.logger("app.sentry-start")
 
@@ -306,7 +313,7 @@ internal object SentryStart {
         timeoutMs: Long,
         intervalMs: Long,
     ): Polled {
-        val filter = renderPortFilter(ports)
+        val filter = renderPollFilter()
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         var seenTesting = false
         var polls = 0
@@ -395,7 +402,7 @@ internal object SentryStart {
      *    巡检前置用的名字来自**设备自己返回的快照**，不可能含 XML 元字符）。
      */
     fun renderPayload(ports: List<String>, dir: SentryDirection): String = buildString {
-        append("<config><components xmlns=\"").append(NS_OC_PLATFORM).append("\">")
+        append("<components xmlns=\"").append(NS_OC_PLATFORM).append("\">")
         for (port in ports) {
             append("<component><name>").append(port).append("</name>")
             append("<optical-port xmlns=\"").append(NS_OC_TRANSPORT_LINE).append("\"><config>")
@@ -404,7 +411,7 @@ internal object SentryStart {
             append("<sentry-state>").append(SentryState.START.name).append("</sentry-state>")
             append("</sentry-config></config></optical-port></component>")
         }
-        append("</components></config>")
+        append("</components>")
     }
 
     /**
@@ -416,13 +423,16 @@ internal object SentryStart {
      * ⚠️ 规格 §4.8 禁止"逐口 RPC"：多个口在**一个**过滤器里（`<component>` 重复），
      *    一次 get 读全部，不是每口一次。
      */
-    fun renderPortFilter(ports: List<String>): String = buildString {
-        append("<components xmlns=\"").append(NS_OC_PLATFORM).append("\">")
-        for (port in ports) {
-            append("<component><name>").append(port).append("</name></component>")
-        }
-        append("</components>")
-    }
+    /**
+     * 轮询用的 subtree 过滤器：**不带口名单**，只选 `components` 整棵子树。
+     *
+     * ⚠️⚠️ 真机实测（2026-10-26 .156，272 口）决定了这个形态：
+     *   · `<components><component><name>X</name>…×272`（按名单过滤）→ 设备求值 **~56s**；
+     *   · `<components/>`（整棵子树，不带名字）→ **~4s**（677KB）。
+     * 名字过滤让 272 口设备的轮询远超 RPC 超时；而"按名字只取关心的口"本来就是客户端的事
+     * （[pollUntilSettled] 一直是这么从回复里取的），设备侧按名单过滤毫无收益。
+     */
+    fun renderPollFilter(): String = "<components xmlns=\"$NS_OC_PLATFORM\"/>"
 
     /**
      * 汇总终态。

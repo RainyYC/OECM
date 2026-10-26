@@ -306,10 +306,16 @@ class SentryStartTest {
             assertTrue(commit.contains("<confirmed/>"), "confirmed 必须是空元素（写成 true 设备会报错）：$commit")
             assertTrue(commit.contains("<confirm-timeout>60</confirm-timeout>"), commit)
 
-            // ---- 轮询：<get> + 单口 subtree 过滤器 ----
+            // ---- 轮询：<get> + components 整棵子树（**不带口名**，见下注）----
+            // ⚠️ 2026-10-26 真机实测改了形态：带 272 个 <component><name> 的过滤要 ~56s，
+            //    只选 components 整棵只需 ~4s。客户端本来就按名字从回复里取值，故不再下发名单。
             val get = t.rpcs[2].xml
             assertTrue(get.contains("<get>"), get)
-            assertTrue(get.contains("<name>PORT-1-1-2</name>"), get)
+            assertTrue(
+                get.contains("""<components xmlns="http://openconfig.net/yang/platform"/>"""),
+                "轮询过滤器应只选 components 整棵子树：$get",
+            )
+            assertFalse(get.contains("<name>"), "轮询过滤器不得再带口名（真机会慢 14 倍）：$get")
 
             // ---- 最后的空 <commit/>：显式确认（不依赖设备自动回滚）----
             val plain = t.rpcs[4].xml
@@ -589,8 +595,20 @@ class SentryStartTest {
         assertEquals(2, Regex("<dir>out</dir>").findAll(payload).count(), payload)
         assertEquals(2, Regex("<sentry-state>START</sentry-state>").findAll(payload).count(), payload)
 
-        val filter = SentryStart.renderPortFilter(listOf("PORT-1-1-2", "PORT-1-1-3"))
-        assertEquals(2, Regex("<component>").findAll(filter).count(), filter)
+        // ★★ 报文体不得自带 <config> 外壳（2026-10-26 真机 .156 实测：双层 ⇒ unknown-element/6890776 ⇒ device_rejected）
+        assertTrue(
+            payload.startsWith("<components xmlns=\""),
+            "renderPayload 必须返回 <config> 的**内部内容**（以 <components 开头），外壳由 editConfigCandidate 负责：$payload",
+        )
+        assertFalse(payload.contains("<config><components"), "payload 内不得出现 <config><components 嵌套：$payload")
+        val wire = com.oecm.session.NetconfXml.editConfigCandidate(payload).xml
+        assertTrue(wire.contains("<config><components xmlns=\""), "最终报文的 <config> 应恰有一层、直接包 <components>：$wire")
+        assertFalse(wire.contains("<config><config>"), "最终报文不得出现 <config><config>（真机 = device_rejected）：$wire")
+
+        // ★★ 轮询过滤器不带逐口名：真机按名单过滤 272 口要 ~56s，整棵只要 ~4s
+        val filter = SentryStart.renderPollFilter()
+        assertTrue(filter.startsWith("<components xmlns=\""), filter)
+        assertFalse(filter.contains("<component>"), "轮询过滤器不应带逐口名（设备侧求值慢）：$filter")
 
         assertEquals(
             "OXC_EXIST",

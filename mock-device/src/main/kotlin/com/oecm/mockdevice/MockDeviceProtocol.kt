@@ -232,6 +232,20 @@ internal class MockDeviceProtocol(
         } ?: return RpcOutcome(errorReply(messageId, "missing-element", "Missing <target> in <edit-config>", "target"))
         val config = NetconfXml.firstChild(op, "config")
             ?: return RpcOutcome(errorReply(messageId, "missing-element", "Missing <config> in <edit-config>", "config"))
+        // 与真机一致的报文体校验：<config> 的直接子元素里若再出现一个 `config`，真机回
+        // unknown-element(app-tag 6890776) "Node \"config\" not found in the \"ietf-netconf\" module"
+        // （2026-10-26 .156 实测）。无真机环境时，这里是唯一能抓住"双层 <config>"的地方。
+        if (NetconfXml.childElements(config).any { NetconfXml.name(it) == "config" }) {
+            return RpcOutcome(
+                errorReply(
+                    messageId,
+                    "unknown-element",
+                    "Node \"config\" not found in the \"ietf-netconf\" module.",
+                    "config",
+                ),
+            )
+        }
+
         val defaultOperation = NetconfXml.firstChild(op, "default-operation")?.textContent?.trim().orEmpty()
             .ifEmpty { EditMerge.DEFAULT_OPERATION }
 
