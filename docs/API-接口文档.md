@@ -1,0 +1,638 @@
+# OECM 后端 HTTP 接口文档（给测试人员）
+
+> **核对基准：提交 `62d226e`，2026-10-26。**
+> 文档里的响应片段来自**运行在 `http://127.0.0.1:3921` 的那个进程**（pid 128484，11:36:48 启动；
+> `oxc-d` 在 11:37 跑过一次巡检）。
+> ⚠️ **被测设备 `oxc-d` 是 mock**（由 `mock-access-lin` 代理到 emulator），不是真机：
+> 下面的数值只用于说明**响应形状**，**不要**当成真机读数。
+> 凡标"**写路径未实测**"的条目，形态按代码逐字写出，**没有**真的下发写请求——那会写到设备上。
+>
+> 本文只讲**怎么调、返回什么**；实现原理不在读者范围内。
+
+---
+
+## 0. 三十秒上手
+
+```bash
+API=http://127.0.0.1:3921
+TOKEN=$(awk '$1 !~ /^#/ && NF>=3 {print $1; exit}' ~/NMLite/.dsh-home/oecm-api-auth.tsv)
+
+curl -s -H "Authorization: Bearer $TOKEN" "$API/api/devices" | head -c 400
+curl -s -H "Authorization: Bearer $TOKEN" "$API/api/inspection-report" | head -c 400
+```
+
+后端**只监听回环地址**（`127.0.0.1`），不对外网开放。
+
+---
+
+## 1. 鉴权
+
+### 1.1 令牌文件
+
+路径：`<配置目录>/oecm-api-auth.tsv`（本机是 `~/NMLite/.dsh-home/oecm-api-auth.tsv`），权限必须是 **0600**。
+
+```
+# 每行：<令牌> <用户 id> <来源 human|agent> [<能力,能力>]
+OiLXD4…（43 字符）  operator   human
+xxxxx…（43 字符）  dsh-agent  agent
+```
+
+| 列 | 必填 | 说明 |
+|---|---|---|
+| 令牌 | 是 | ≥ 16 字符；重复令牌会让进程**启动失败**（来源不可判定） |
+| 用户 id | 是 | 进审计主体；不得含空白 |
+| 来源 | 是 | 只能是 `human` / `agent`（不认识的值 ⇒ 启动失败） |
+| 能力（可选，第 4 列） | 否 | 逗号分隔；**缺省 = 该来源的上限**；写错能力名 ⇒ 启动失败 |
+
+⚠️ 第 4 列只能**收窄**、不能扩张：与来源上限求交（多余的能力被静默降级）。
+⚠️ 改完令牌文件要**重启进程**才生效；进程不会在日志/审计里回显令牌。
+
+### 1.2 请求头与 401
+
+```
+Authorization: Bearer <token>
+```
+
+| 情形 | 状态 | 响应（实测） |
+|---|---|---|
+| 缺头 / 头不是 `Bearer …` | **401** | `{"error":"unauthorized","message":"缺少或格式错误的 Bearer 令牌"}` |
+| 令牌不在文件里 | **401** | `{"error":"unauthorized","message":"令牌无效"}` |
+
+⚠️ **401 不能用来判断"路由是否存在"**：本服务**先鉴权、后路由**，未知路径也先过鉴权。
+用正确令牌访问未知路径才是 404（见下）。
+
+### 1.3 能力（capability）
+
+| 能力 | 管什么 |
+|---|---|
+| `inspection.read` | 读进度 / 读报告 / 设备总览里的巡检块 |
+| `inspection.request` | 发起**巡检申请**（人批后执行） |
+| `inspection.trigger` | **直接**触发巡检（打设备） |
+| `approval.decide` | 批准/拒绝/列待批（巡检申请与设备变更申请都走它） |
+| `device.read` | 读设备列表 / 单台 / 交叉连接 |
+| `device.manage` | 加设备 / 删设备 / 确认或撤销信任锚 / 手动触发哨兵 |
+| `device.credential.write` | 写/覆盖设备口令（**比 device.manage 更强**） |
+| `device.request` | 发起**设备变更申请**（加/删/改凭据/确认锚） |
+
+**来源上限（不可配置）：**
+
+| 来源 | 上限 |
+|---|---|
+| `human` | 全部 8 个 |
+| `agent` | `inspection.read`、`inspection.request`、`device.read`、`device.request`（**不能直接触发、不能批准**） |
+
+### 1.4 401 与 403 的分界（测试最容易搞混的一条）
+
+| 状态 | 含义 | 响应体 |
+|---|---|---|
+| **401** | 令牌**缺失/格式错/无效** | `{"error":"unauthorized", …}` |
+| **403** | 令牌**有效，但缺这项能力** | `{"error":"missing_capability","message":"该令牌没有 <能力> 能力（来源：agent）","required":"<能力>","source":"agent"}` |
+
+实测（agent 令牌`GET /api/inspection/requests`）：
+
+```json
+{"error":"missing_capability", "message":"该令牌没有 approval.decide 能力（来源：agent）", "required":"approval.decide", "source":"agent"}
+```
+
+---
+
+## 2. 统一错误信封与错误码清单
+
+**所有错误**都是扁平 JSON：`{"error":"<code>","message":"<中文说明>"}`，部分带附加字段
+（如 `"required"`、`"device"`、`"retryAfterMillis"`、`"error_tag"`）。
+
+| HTTP | code | 出现在 | 含义 / 处置 |
+|---|---|---|---|
+| 400 | `bad_request` | 全部 | 请求体不是扁平 `{字符串:字符串}`、字段缺失/含控制字符、超长（`reason` ≤ 200 字、体 ≤ 4 KiB） |
+| 401 | `unauthorized` | 鉴权层 | 令牌缺失/格式错/无效 |
+| 403 | `missing_capability` | 全部写/读面 | 令牌有效但缺能力（见 1.3） |
+| 403 | `not_requester` | 巡检申请 execute | 这条申请不是发给你的：执行只能由申请人发起 |
+| 403 | `not_an_approver` | 设备变更申请 approve/reject | 该令牌不能当审批人 |
+| 404 | `not_found` | 路由层 | 没有这条路径 |
+| 404 | `no_device` | 设备/信任/哨兵 | 设备不在表里（或 id 不存在，两者刻意不区分） |
+| 404 | `no_report` | 读报告 | 这台设备还没有报告（**不等于失败**：先跑一次巡检） |
+| 404 | `no_progress` | 读进度 | 没有在跑、也没有历史（**不是"0%"**） |
+| 404 | `no_request` | 两条申请线 | 没有这条申请（不存在或不是你的，刻意不区分） |
+| 404 | `unknown_device` | 触发巡检 / 巡检申请 | 设备不在纳管名单里（与"档案没有"刻意不区分，避免泄露存在性） |
+| 405 | `method_not_allowed` | 路由层 | 路径存在但方法不对（例：`GET /api/devices/trust`） |
+| 409 | `device_exists` | 加设备 | id 已被占用（附 `createdBy`/`createdAt`） |
+| 409 | `trust_not_confirmed` | 触发巡检 / 巡检申请 / 交叉查询 / 哨兵 | 设备在表里但信任锚未确认（**不是 404**：持有人看得到它） |
+| 409 | `host_key_mismatch` | 信任确认 | 对端指纹与已确认的锚不符（按中间人处置） |
+| 409 | `inspection_running` | 触发巡检 / 巡检申请 execute | **单飞**：该设备正在巡检（附 `runningRequestId`/`runningSince`/`runningBy`） |
+| 409 | `sentry_in_use` | 哨兵启动 | 设备回 in-use：上一轮检测还在跑（附 `error_tag`/`error_app_tag`） |
+| 409 | `sentry_no_port_snapshot` | 哨兵启动 | 没给 `ports`，且该设备还没有可推导的最近快照（"先跑一次巡检，或显式给出 ports"） |
+| 409 | `sentry_no_sentry_ports` | 哨兵启动 | 没给 `ports`，且最近快照里没有任何带哨兵配置的口 |
+| 409 | `already_decided` | 两条申请线 | 这条申请已被处理过 |
+| 409 | `expired` | 两条申请线 | 待批有效期已过（不复活，重新申请） |
+| 409 | `ticket_expired` | 两条申请线 | 批准已过票期（批了没执行） |
+| 409 | `already_consumed` | 两条申请线 | 这张票被执行过（一次批准只能执行一次） |
+| 409 | `not_approved` | 两条申请线 | 还没批准就执行 |
+| 409 | `digest_mismatch` | 两条申请线 approve | 回传摘要与申请不一致（防盲签） |
+| 409 | `challenge_mismatch` | 设备变更申请 execute | 挑战回传不一致 |
+| 409 | `fingerprint_mismatch` | 设备变更申请（确认锚） execute | 回传指纹与申请里写的不一致 |
+| 422 | `credential_no_trust_anchor` | 写凭据 / 测凭据 | 还没确认信任锚 ⇒ 拒绝把口令发出去 |
+| 422 | `credential_host_key_failed` | 同上 | 对端主机密钥与锚不符（按中间人处置） |
+| 422 | `credential_auth_failed` | 同上 | 设备拒绝该用户名/口令 |
+| 429 | `too_frequent` | 触发巡检 / 巡检申请 execute | **间隔限制**：距上次触发不足最短间隔；带 `retryAfterMillis` + `Retry-After` 头（秒） |
+| 500 | `internal_error` | 兜底 | 服务端处理失败（细节见服务端日志与审计） |
+| 502 | `credential_unreachable` | 测凭据 | 连不上设备（网络/端口/NETCONF），**凭据未被验证** |
+| 502 | `cross_links_unavailable` | 交叉查询 | 取交叉失败（附 `step`/`reason`）；**绝不降级成空表** |
+| 502 | `probe_failed` | 取指纹 | 连不上/握手失败，拿不到对端指纹 |
+| 502 | `sentry_start_failed` | 哨兵启动 | 写失败（附 `error_tag`/`error_app_tag`/`device_message`） |
+| 502 | `sentry_session_changed` | 哨兵启动 | 写序列中途会话变了（附 `expected_session`/`actual_session`） |
+| 502 | `sentry_timeout` | 哨兵启动 | 轮询超时（终态未落定） |
+
+⚠️ **409 与 429 含义不同**：409 = 这台设备**正在跑**（等它跑完再触发，别当失败重试）；
+429 = **间隔太短**（按 `Retry-After` 等）。
+
+---
+
+## 3. 路由总表
+
+> 共 **26 个「方法 + 路径」组合 / 22 个路径**。下表"能力"= 首检能力（缺 ⇒ 403）。
+
+| # | 方法 | 路径 | 能力 | 副作用 | 实测 |
+|---|---|---|---|---|---|
+| 1 | GET | `/api/devices` | `device.read` | 无 | ✅ |
+| 2 | POST | `/api/devices` | `device.manage` | **写设备表**（可能同时立锚） | 写路径未实测 |
+| 3 | DELETE | `/api/devices` | `device.manage` | **删设备 + 删凭据**（保留历史报告） | 写路径未实测 |
+| 4 | POST | `/api/devices/credentials` | `device.credential.write` | **写 0600 凭据库**（会先连设备验证） | 写路径未实测 |
+| 5 | POST | `/api/devices/credentials/test` | `device.credential.write` | 连设备验证，**不落盘** | 写路径未实测 |
+| 6 | POST | `/api/devices/credentials/test-host` | `device.credential.write` | 连 `host:port` 验证，**不落盘** | 写路径未实测 |
+| 7 | POST | `/api/devices/trust/probe` | `device.manage` | 连设备取指纹，**不写锚** | 写路径未实测 |
+| 8 | POST | `/api/devices/trust/probe-host` | `device.manage` | 连 `host:port` 取指纹，**不写锚** | 写路径未实测 |
+| 9 | POST | `/api/devices/trust/confirm` | `device.manage` | **写信任锚** | 写路径未实测 |
+| 10 | DELETE | `/api/devices/trust` | `device.manage` | **撤销信任锚** | 写路径未实测 |
+| 11 | GET | `/api/devices/overview` | `device.read` | 无 | ✅ |
+| 12 | GET | `/api/devices/cross-links` | `device.read` | **读设备**（一次 RPC） | ✅ |
+| 13 | GET | `/api/devices/trust` | — | **未注册 GET** ⇒ 405（见 §9-①） | ✅（405） |
+| 14 | POST | `/api/inspection/triggers` | `inspection.trigger` | **巡检 = 一次设备写**（哨兵）+ 四次取数 | 写路径未实测 |
+| 15 | GET | `/api/inspection/progress` | `inspection.read` | 无 | ✅ |
+| 16 | GET | `/api/inspection-report` | `inspection.read` | 无 | ✅ |
+| 17 | POST | `/api/inspection/requests` | `inspection.request` | 只建申请（不碰设备） | 写路径未实测 |
+| 18 | GET | `/api/inspection/requests` | `approval.decide` | 无 | ✅（human 200 / agent 403） |
+| 19 | POST | `/api/inspection/requests/approve` | `approval.decide` | 只改申请状态（不碰设备） | 写路径未实测 |
+| 20 | POST | `/api/inspection/requests/reject` | `approval.decide` | 只改申请状态 | 写路径未实测 |
+| 21 | POST | `/api/inspection/requests/execute` | `inspection.trigger` | **真的跑巡检**（含一次设备写） | 写路径未实测 |
+| 22 | POST | `/api/device-requests` | `device.request` | 只建申请 | 写路径未实测 |
+| 23 | GET | `/api/device-requests` | `approval.decide` | 无 | ✅（human 200 / agent 403） |
+| 24 | POST | `/api/device-requests/approve` | `approval.decide` | 只改申请状态 | 写路径未实测 |
+| 25 | POST | `/api/device-requests/reject` | `approval.decide` | 只改申请状态 | 写路径未实测 |
+| 26 | POST | `/api/device-requests/execute` | `approval.decide` | **真的改设备表/凭据** | 写路径未实测 |
+| 27 | POST | `/api/devices/sentry/start` | `device.manage` | **真的写设备**（哨兵 START） | 写路径未实测 |
+
+（第 13 行是"任务清单里以为有、代码里只有 DELETE"的那条，见 §9。）
+
+---
+
+## 4. 逐条详解
+
+### 4.1 设备列表
+
+`GET /api/devices` · 能力 `device.read` · 无副作用
+
+**200**（实测，截断）：
+
+```json
+{"devices":[{"id":"1", "host":"127.10.0.11", "port":"8300", "trust":"CONFIRMED",
+  "fingerprint":"SHA256:i/veWU0j…","credential":"PRESENT","createdBy":"operator",
+  "createdAt":"2026-10-19T02:00:54.071614207Z"}, …],"count":4}
+```
+
+字段：`trust` ∈ `CONFIRMED` / `PENDING_TRUST`；`credential` ∈ `PRESENT` / `MISSING`。
+⚠️ **类型不统一**是既有事实：物品的字段大多是**字符串**（`"port":"8300"`），
+但 `count` 是**数字**（`"count":4`）。脚本按需分别处理，别假设"全是字符串"或"全是数字"。
+
+### 4.2 加设备 · 删设备（**写路径未实测**）
+
+`POST /api/devices` · 能力 `device.manage` · **写设备表**
+
+请求体（扁平 JSON，值都是字符串）：
+
+| 字段 | 必填 | 校验 |
+|---|---|---|
+| `id` | 是 | 非空、无控制字符；重复 ⇒ 409 `device_exists` |
+| `host` | 是 | 非空、无控制字符 |
+| `port` | 否 | 缺省 830；必须 1..65535 |
+| `hostKey` / `fingerprint` | 否 | SHA-256 指纹（`SHA256:<base64>`，与 `ssh-keygen -lf` 同形）；两者都给时 `hostKey` 优先。**手填比 probe 弱**（我们没亲眼见过对端） |
+
+⚠️ 本路由**不接受**口令类字段（`username`/`password` 等）⇒ 400，以免口令落进设备表文件。
+
+**200**：`{"id":"…","state":"CONFIRMED|PENDING_TRUST","host":"…","port":"…","createdAt":"…"}`
+错误：400 `bad_request`、403 `missing_capability`、409 `device_exists`。
+
+`DELETE /api/devices?id=<设备 id>` · 能力 `device.manage` · **删设备 + 删凭据**
+
+**200**：`{"device":"…","credential_deleted":"true|false","deleted":"true"}`
+错误：400（缺 `id`）、404 `no_device`。
+
+### 4.3 凭据（**写路径未实测**）
+
+`POST /api/devices/credentials` · 能力 `device.credential.write` · **写 0600 凭据库**
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | 是 | 设备 id（必须在设备表里，否则 404 `no_device`） |
+| `username` | 是 | 非空、无控制字符 |
+| `password` | 是 | 原样使用，**不进审计**（审计只记长度） |
+
+⚠️ 会**先连设备验证**再写：验证失败**不落盘**，返回 422/502 的具体 `credential_*` 码。
+⚠️ 覆盖已有凭据是"更强"的动作（见 `device.credential.write` 的说明）——审批线里它走 `device-requests`。
+
+**200**：`{"device":"…","key":"…","stored":"true","overwrite":"true|false","username_len":"…","password_len":"…"}`
+
+`POST /api/devices/credentials/test`（按设备 id 测，**不落盘**）字段同上。
+`POST /api/devices/credentials/test-host`（按 `host:port` 测，**不落盘**）：
+
+| 字段 | 必填 | 校验 |
+|---|---|---|
+| `host` | 是 | 非空 |
+| `port` | 是 | 数字 1..65535 |
+| `username` | 是 | — |
+| `password` | 是 | — |
+| `hostKey` | 否 | 给了就按它校验对端，否则取一次再比 |
+
+**200**（test-host）：`{"host":"…","port":"…","tested":"true","stored":"false","username_len":"…","password_len":"…"}`
+
+判错码（两条 test 共用）：`credential_no_trust_anchor`(422)、`credential_host_key_failed`(422)、
+`credential_auth_failed`(422)、`credential_unreachable`(**502**)。
+
+### 4.4 信任锚（**写路径未实测**）
+
+`POST /api/devices/trust/probe` · 能力 `device.manage` · 取指纹，**不写锚**
+请求体：`{"id":"…"}`（必填）。
+
+**200**（实测形态见代码）：`{"id":"…","algorithm":"SHA256","fingerprint":"SHA256:…","short":"ab:cd:…","trusted":"true|false","reason":"…","knownHostsLine":"…"}`
+
+`POST /api/devices/trust/probe-host`：字段 `host`(必)、`port`(必，1..65535)、`hostKey`(选)。
+**200**：`{"host":"…","port":"…","algorithm":"SHA256","fingerprint":"…","short":"…","trusted":"…","reason":"…"}`
+错误：400（字段缺失/非法）、502 `probe_failed`。
+
+`POST /api/devices/trust/confirm` · **写信任锚**
+请求体：`{"id":"…","fingerprint":"SHA256:…","manual":"true|false"}`（`id`/`fingerprint` 必填；`manual=true` 表示人工核对后手填）。
+
+**200**：`{"id":"…","trust":"CONFIRMED","fingerprint":"…","source":"…"}`
+错误：404 `no_device`、409 `host_key_mismatch`（wrong 锚）、409 `fingerprint_mismatch`?（见 §9 注）。
+
+`DELETE /api/devices/trust?id=<设备 id>` · **撤销信任锚**
+**200**：撤销结果（同设备条目形态）；错误：400、404 `no_device`。
+
+### 4.5 总览（实测）
+
+`GET /api/devices/overview` · 能力 `device.read` · 无副作用
+
+```json
+{"devices":{"total":"4","trustConfirmed":"4","trustPending":"0","credentialPresent":"4","credentialMissing":"0"},
+ "inspection":{"available":"true","reportsHeld":"1","devicesWithReport":"1","devicesWithFail":"0",
+   "latestReceivedAt":"2026-10-26T03:37:20.747260966Z",
+   "byDevice":[{"id":"oxc-d","receivedAt":"…","startedAt":"…","results":"1970",
+     "counts":{"pass":"822","fail":"0","observed":"1","skippedIdleCross":"2","skippedRole":"580",
+               "pendingConvergence":"0","dataMissing":"288","disabled":"0","skippedUnused":"277"},
+     "notRun":"0"}]},
+ "approvals":{"available":"true","pending":"0"}}
+```
+
+⚠️ `inspection.available` / `approvals.available` 是**字符串** `"true"/"false"`；为 false 时附 `required`（缺哪个能力）。
+
+### 4.6 交叉连接（实测；**会读设备**）
+
+`GET /api/devices/cross-links?id=<设备 id>` · 能力 `device.read` · 一次 RPC
+
+```json
+{"device":"1","takenAt":"2026-10-26T09:59:18.115051784Z","count":1,
+ "links":[{"srcPort":"PORT-1-1-1","dstPort":"PORT-1-1-2","crossMode":"TWO_WAY",
+   "srcDstState":"LINK_UP","dstSrcState":"LINK_UP","srcDstAbsoluteAttenDbm":6.0,
+   "srcDstRelativeAttenDbm":6.0,"dstSrcAbsoluteAttenDbm":6.0,"dstSrcRelativeAttenDbm":6.0}],
+ "missingPaths":[]}
+```
+
+错误：400（缺 `id`）、404 `no_device`、409 `trust_not_confirmed`（附 `required:"trust.confirm"`）、
+502 `cross_links_unavailable`（附 `step`/`reason`）——**取不到就报错，绝不给空表**
+（空表会被读成"这台设备没有交叉"）。
+
+### 4.7 触发巡检（**写路径未实测**；⚠️ 巡检含一次设备写）
+
+`POST /api/inspection/triggers` · 能力 `inspection.trigger` · **副作用：跑一轮巡检（哨兵写 + 四次取数）**
+
+请求体：
+
+| 字段 | 必填 | 校验 |
+|---|---|---|
+| `device` | 是 | 非空、无控制字符 |
+| `reason` | 否 | ≤ 200 字；审计只记长度，不记原文 |
+
+请求体上限 **4 KiB**；必须是扁平 `{字符串:字符串}`。
+
+**202**（受理）：
+
+```json
+{"requestId":"job-1","state":"RUNNING","device":"oxc-d","startedAt":"2026-10-26T…Z"}
+```
+
+错误：400、403、404 `unknown_device`、409 `trust_not_confirmed`、
+409 `inspection_running`（**单飞**：附 `runningRequestId`/`runningSince`/`runningBy`）、
+429 `too_frequent`（附 `retryAfterMillis` + `Retry-After: <秒>`）。
+
+⚠️ **202 只代表"开始跑了"**：结果要去 `GET /api/inspection/progress` 等终态、
+再用 `GET /api/inspection-report` 取报告。
+
+### 4.8 进度（实测）
+
+`GET /api/inspection/progress?device=<设备 id>` · 能力 `inspection.read`
+
+```json
+{"device":"oxc-d","state":"SUCCESS","doneSteps":5,"totalSteps":5,"currentStep":null,
+ "startedAt":"2026-10-26T03:37:17.849044609Z","finishedAt":"2026-10-26T03:37:20.751146929Z",
+ "failedStep":null,
+ "message":"巡检完成：11 项结论，其中 FAIL=0 · 本轮哨兵已执行：272 个口，触发后轮询 4 次得终态 NORMAL（2159ms）",
+ "sentry":{"state":"ran","ports":272,"terminalState":"NORMAL","polls":4,"elapsedMs":2159}}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `state` | `PENDING` / `RUNNING` / `SUCCESS` / `FAILED` / `CANCELLED`（终态 = 后三个） |
+| `doneSteps` / `totalSteps` | 阶段进度，**今天 totalSteps = 5**（`components → sentry → links → topologies → alarms`） |
+| `currentStep` | 正在做的阶段；`"sentry"` 表示正在写哨兵；`null` = 没在跑 |
+| `failedStep` | 失败停在哪一步（阶段名，可能是 `sentry`） |
+| `sentry` | 本轮哨兵结局；`null` = 还没走到那一步（字段见 §5.2） |
+
+错误：400（缺 `device`）、404 `no_progress`。
+
+### 4.9 读报告（实测；**测试脚本最常读它**）
+
+`GET /api/inspection-report[?id=<设备 id>]` · 能力 `inspection.read`
+
+不带参数 ⇒ 返回**最近收到的那一份**（任何设备）；带 `id` ⇒ 该设备最近一份。
+（`?device=<id>` 是保留的旧别名，两者都给时 **`id` 优先**——面板按 `?id=` 写。）
+
+结构见 §5。错误：404 `no_report`（附"已知设备"提示）。
+
+### 4.10 巡检申请（两条审批线之一；**写路径未实测**）
+
+> ⚠️ **两条审批线不要混**：`/api/inspection/requests*` 是"要不要跑巡检"，
+> `/api/device-requests*` 是"要不要改设备（加/删/凭据/信任锚）"。错误码与状态机相似，但执行的东西完全不同。
+
+`POST /api/inspection/requests` · 能力 `inspection.request` · 只建申请，**不碰设备**
+
+请求体：`{"device":"…"}`（必填）＋ `{"reason":"…"}`（选，≤200 字、无控制字符）。
+
+**202**：`{"id":"…","state":"PENDING","device":"…","digest":"…"}`
+（`digest` 是**参数摘要**：批准时必须原样回传，防"你看到的与要批的不是同一件事"。）
+
+错误：400、403 `missing_capability`、404 `unknown_device`、409 `trust_not_confirmed`、429 `too_frequent`。
+
+`GET /api/inspection/requests[?id=…]` · 能力 `approval.decide`
+**200**（实测，注意 `requests` 是**字符串**，里面才是 JSON 数组——见 §9-②）：
+
+```json
+{"requests":"[]", "count":"0"}
+```
+
+`POST /api/inspection/requests/approve` · 能力 `approval.decide`
+请求体：`{"id":"…","digest":"…"}`（`digest` **必填**，否则 400）+ 可选 `{"note":"…"}`。
+**200**：`{"id":"…","state":"APPROVED","device":"…","digest":"…"}`
+错误：400、403、404 `no_request`、409 `already_decided` / `expired` / `digest_mismatch`。
+
+申请状态（两条线一致）：`PENDING` →（批准）`APPROVED` →（执行）`CONSUMED`；
+拒绝 ⇒ `REJECTED`；待批或票过期 ⇒ `EXPIRED`。**终态**：`CONSUMED`/`REJECTED`/`EXPIRED`。
+
+`POST /api/inspection/requests/reject` · 同上（`digest` 可省）。
+`POST /api/inspection/requests/execute` · 能力 `inspection.trigger`
+请求体：`{"id":"…"}`。**副作用：真的跑巡检（含一次设备写）**。
+**202**：`{"id":"…","state":"RUNNING","device":"…"}`（随后用进度/报告读结果）
+错误：400、403 `not_requester`、404 `no_request`、409 `not_approved` / `ticket_expired` / `already_consumed` / `inspection_running`、429 `too_frequent`。
+
+### 4.11 设备变更申请（**写路径未实测**）
+
+`POST /api/device-requests` · 能力 `device.request` · 只建申请
+
+请求体：
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `kind` | 是 | `device.add` / `device.delete` / `device.trust.confirm` / `device.credential.write` |
+| `device` | 是 | 设备 id |
+| `reason` | 否 | ≤200 字 |
+| `host` / `port` / `fingerprint` | 否 | 仅 `kind=device.add` 时被接收（只存这几个键） |
+
+⚠️ **不接受口令类字段**（口令与用户名在**执行**时才提交，审批人看不到）。
+
+**202**：`{"id":"…","state":"PENDING","device":"…","kind":"…"}`
+`GET /api/device-requests[?id=…]` · 能力 `approval.decide` ⇒ `{"requests":[…],"count":"…"}`（这里是**真数组**）
+`POST /api/device-requests/approve|reject` · 能力 `approval.decide` · 请求体 `{"id":"…","digest":"…","confirm":"…","note":"…"}`
+`POST /api/device-requests/execute` · 能力 `approval.decide` · **真的改设备表/凭据**
+错误码同上加 `challenge_mismatch` / `fingerprint_mismatch` / `host_key_mismatch` / `device_exists` / `not_an_approver`。
+
+### 4.12 手动触发哨兵（**写路径未实测**；⚠️ 真的写设备）
+
+`POST /api/devices/sentry/start` · 能力 `device.manage` · **副作用：向设备下发 START 并轮询到终态**
+
+请求体（**不是**扁平字符串表——这条用真正的 JSON 解析器）：
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | 是 | 设备 id（注意不是 `device`） |
+| `ports` | 否 | 字符串数组；缺省/空 ⇒ 由**该设备最近一份快照**推导"哨兵能力口" |
+| `dirs` | 否 | 只能是**一个**方向，缺省 `["out"]` |
+
+**200**：`{"device":"…","ports":<数>,"ports_from":"explicit|snapshot","dirs":"out",
+"terminal_state":"…","seen_testing":"true|false","confirmed":"true|false","elapsed_ms":"…"}`
+
+错误：400（`ports` 过多（上限 **284** 个）/名字非法/`dirs` 多值）、403、404 `no_device`、409 `trust_not_confirmed`、
+409 `sentry_in_use`、409 `sentry_no_port_snapshot`（附 `required:"先跑一次巡检，或显式给出 ports"`）、
+409 `sentry_no_sentry_ports`、502 `sentry_start_failed` / `sentry_session_changed` / `sentry_timeout`。
+
+---
+
+## 5. 报告 JSON 的结构（实测）
+
+### 5.1 顶层
+
+```json
+{"device":"oxc-d",
+ "startedAt":"2026-10-26T03:37:17.868026936Z",
+ "receivedAt":"2026-10-26T03:37:20.747260966Z",
+ "sentry":{"state":"ran","ports":272,"terminalState":"NORMAL","polls":4,"elapsedMs":2159},
+ "counts":{"checksWithResults":11,"results":1970,"fail":0,"notRun":0},
+ "reports":[ … ],
+ "notRun":[]}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `device` | 设备 id |
+| `startedAt` / `receivedAt` | 巡检开始 / 报告收到的时刻（UTC） |
+| `sentry` | **本轮**哨兵结局；`null` = 本轮没有下发记录（例如旧报告） |
+| `counts.checksWithResults` | 有结论的检查项个数 |
+| `counts.results` | 结果条数（一个口/一块板通常一条） |
+| `counts.fail` | `status=FAIL` 的条数（**只看它判断"有没有失败"**） |
+| `counts.notRun` | 没跑的项数（今天计划内全有实现 ⇒ 恒为 0；不为 0 就要看 `notRun`） |
+| `reports[]` | 每项一节：`{"checkId":"1","name":"…","results":[…]}` |
+| `notRun[]` | 没跑的项：`{"checkId","name","reason","meaning","owner","detail"}` |
+
+### 5.2 `sentry` 的几种形态
+
+```jsonc
+null                                                              // 本轮没有哨兵下发记录
+{"state":"ran","ports":272,"terminalState":"NORMAL","polls":4,"elapsedMs":2159}
+{"state":"skipped","reason":"no_capability"}                       // reason ∈ disabled/in_use/no_capability/no_sentry_ports
+{"state":"failed","reason":"device_rejected"}
+```
+
+### 5.3 `reports[].results[]`
+
+```json
+{"subject":"PORT-1-1-1","status":"PASS",
+ "expected":"in/out 的 sentry-state 全部 == NORMAL； tolerate_sentry_states=[OXC_EXIST]",
+ "actual":"本轮触发后轮询=NORMAL（快照原值 IN=NORMAL, OUT=NORMAL）",
+ "detail":"…（给人看的判定说明）…",
+ "source":"post_trigger"}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `subject` | 主体（端口名 / 组件名 / **设备 id**——设备级项如 #7/#8） |
+| `status` | `PASS` / `FAIL` / `OBSERVED` / `DATA_MISSING` / `SKIPPED_*` / `PENDING_CONVERGENCE` / `DISABLED` |
+| `expected` / `actual` / `detail` | 期望 / 实际 / 说明（都可能为 `null`） |
+| `source` | 判据来源：`post_trigger`（本轮触发后轮询）/ `snapshot`（本次快照原值）/ **`null` = 该项不区分来源** |
+
+⚠️ **只有 `PASS`/`FAIL` 是结论**：`OBSERVED` 是"看见了但不下结论"，`DATA_MISSING` 是"没读到"，
+`SKIPPED_*` 是"本项范围不管它"，`PENDING_CONVERGENCE` 是"等它收敛"。别把后几种当通过。
+
+---
+
+## 6. 脚本示例
+
+### 6.1 bash：触发 → 轮询进度 → 取报告
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+API="${API:-http://127.0.0.1:3921}"
+TOKEN=$(awk '$1 !~ /^#/ && NF>=3 {print $1; exit}' "${TOKEN_FILE:-$HOME/NMLite/.dsh-home/oecm-api-auth.tsv}")
+DEVICE="${1:?用法: inspect.sh <设备id>}"
+
+auth=(-H "Authorization: Bearer $TOKEN")
+
+# ① 设备列表（确认 id 存在、信任已确认、凭据在）
+curl -s "${auth[@]}" "$API/api/devices" | python3 -c 'import json,sys; d=json.load(sys.stdin); print([x["id"] for x in d["devices"]])'
+
+# ② 触发（202 = 已受理；409/429 见文档错误码表）
+code=$(curl -s -o /tmp/trig.json -w '%{http_code}' "${auth[@]}" -X POST \
+  -H 'Content-Type: application/json' \
+  -d "{\"device\":\"$DEVICE\",\"reason\":\"scripted smoke\"}" \
+  "$API/api/inspection/triggers")
+echo "trigger HTTP $code $(cat /tmp/trig.json)"
+
+# ③ 轮询进度（1s 一次，最多 60s）；state 为终态即停
+for i in $(seq 1 60); do
+  curl -s "${auth[@]}" "$API/api/inspection/progress?device=$DEVICE" -o /tmp/prog.json || true
+  state=$(python3 -c 'import json;print(json.load(open("/tmp/prog.json")).get("state","?"))' 2>/dev/null || echo "?")
+  echo "[$i] state=$state"
+  case "$state" in SUCCESS|FAILED|CANCELLED) break;; esac
+  sleep 1
+done
+
+# ④ 报告 counts
+curl -s "${auth[@]}" "$API/api/inspection-report?id=$DEVICE" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d["counts"],ensure_ascii=False)); print("sentry:",json.dumps(d["sentry"],ensure_ascii=False))'
+```
+
+### 6.2 Python（requests）
+
+```python
+import json, time, os, requests
+
+API = os.environ.get("API", "http://127.0.0.1:3921")
+TOKENS = os.path.expanduser("~/NMLite/.dsh-home/oecm-api-auth.tsv")
+token = next(l.split()[0] for l in open(TOKENS) if l.strip() and not l.startswith("#"))
+H = {"Authorization": f"Bearer {token}"}
+
+devices = requests.get(f"{API}/api/devices", headers=H, timeout=10)
+devices.raise_for_status()
+print("devices:", [d["id"] for d in devices.json()["devices"]])
+
+device = "oxc-d"
+r = requests.post(f"{API}/api/inspection/triggers", headers=H,
+                  json={"device": device, "reason": "pytest smoke"}, timeout=10)
+print("trigger:", r.status_code, r.json())
+if r.status_code not in (202, 409):        # 409 = 正在跑，等它结束
+    raise SystemExit(f"触发失败: {r.status_code} {r.text}")
+
+deadline = time.time() + 60
+while time.time() < deadline:              # 进度 1s 一次；整体 ~15s 量级
+    p = requests.get(f"{API}/api/inspection/progress", headers=H,
+                     params={"id": device}, timeout=10)
+    if p.status_code == 404:               # 还没开始
+        time.sleep(1); continue
+    state = p.json()["state"]
+    print("state:", state, p.json().get("doneSteps"), "/", p.json().get("totalSteps"))
+    if state in ("SUCCESS", "FAILED", "CANCELLED"):
+        break
+    time.sleep(1)
+
+rep = requests.get(f"{API}/api/inspection-report", headers=H,
+                   params={"id": device}, timeout=10)
+print("counts:", rep.json()["counts"])
+print("sentry:", rep.json()["sentry"])
+```
+
+**轮询建议**：进度 **1s** 一次；一轮巡检整体 ~**15s** 量级（四次取数 + 一次哨兵 ~1.5–2s），
+脚本超时给 **60s** 足够；不要在 1s 内重复轮询（没有长轮询）。
+
+---
+
+## 7. 测试人员最容易踩的坑
+
+| # | 坑 | 为什么 |
+|---|---|---|
+| 1 | 重启后 `GET /api/inspection-report` 返回 404 | 报告**只存内存**，重启即空。先跑一次巡检再读 |
+| 2 | 把 `409 inspection_running` 当失败重试 | 409 是**单飞**：这台设备正在跑。重试只会拿到新的 409；应等它跑完 |
+| 3 | 把 `429` 和 `409` 混为一谈 | 429 是**间隔限制**（按 `Retry-After` 等）；409 是**正在跑**。两者处置不同 |
+| 4 | 以为巡检是只读 | 巡检**含一次设备写**（触发哨兵）。只读测试请把 `oecm.sentry.startOnInspection=false` |
+| 5 | 用 `401` 判断"路由不存在" | 先鉴权后路由：未知路径 + 无令牌 = 401；有令牌才是 404 |
+| 6 | 把 `403` 当成令牌问题 | 403 = 令牌有效但缺能力（看 `required` 字段）；401 才是令牌问题 |
+| 7 | 假设 JSON 类型统一 | 物品字段大多是**字符串**（`"port":"8300"`），但 `count` 是**数字**（`"count":4`）；按需分别处理 |
+| 8 | 拿 `counts.results` 当"通过数" | 它是结果**条数**；失败看 `counts.fail`，通过看每个 `results[].status` |
+| 9 | 把 `OBSERVED` / `DATA_MISSING` / `SKIPPED_*` 当通过 | 只有 `PASS` 是通过；那几种分别是"观测到但不判"、"没读到"、"范围外" |
+
+---
+
+## 8. 未实测项（如实列出）
+
+1. **所有写路径的成功形态**（§4.2–4.4、4.7、4.10–4.12 里标"写路径未实测"的条目）：
+   请求/响应形状按代码逐字写出，但**没有真的下发**——那会写到设备上。
+2. `POST /api/devices/trust/confirm` 的 `fingerprint_mismatch` 具体触发条件：代码里该码在
+   设备变更申请的 execute 分支；`trust/confirm` 自身返回 `host_key_mismatch`（两者别混）。
+3. `GET /api/devices/trust` 的**成功**响应：代码里**只注册了 DELETE**（见 §9-①）。
+4. 审批两条线的成功响应（approve/reject/execute 的 200/202）：只按代码写。
+5. `POST /api/devices/sentry/start` 的 `ports` 推导分支（409 `sentry_no_port_snapshot` /
+   `sentry_no_sentry_ports`）：按代码写；真机上从未在"无快照"状态下点过。
+6. 真机上的 `429 too_frequent`：`Retry-After` 按秒向上取整（代码可读），未在真机触发过。
+7. **真机告警型别与黑名单是否一致**：未核对（见 §9-⑥）。运行实例里那台是 **mock**，
+   它回 `LOS`、清单写 `R_LOS`——只能说明"字符串可能不同"，不能当真实设备的结论。
+
+---
+
+## 9. 代码与"任务清单/直觉"不一致的地方（单列）
+
+① **`GET /api/devices/trust` 不存在**。代码只注册了 `DELETE /api/devices/trust`（撤销锚）；
+用 GET 打它返回 **405 `method_not_allowed`**（实测）。任务清单里把它列为 GET 是错的。
+（设备列表里已有每台的 `trust` 字段，读"是否已确认"用 `GET /api/devices` 或 `GET /api/devices/overview`。）
+
+② **两条申请线的 `requests` 字段类型不一致**：`GET /api/inspection/requests` 返回
+`{"requests":"[]", "count":"0"}`（**字符串**里套 JSON 数组），而 `GET /api/device-requests` 返回
+`{"requests":[], "count":0}`（**真数组**、数字）。脚本解析时这两条要分开写。
+
+③ **路由条数**：任务清单说"18 条"，实际是 **26 个「方法+路径」组合 / 22 个路径**（见 §3）。
+
+④ **令牌文件是 4 列**（第 4 列可选=能力声明，只能收窄）；任务清单只写了 3 列。
+
+⑤ **`POST /api/devices/sentry/start` 的字段是 `id`**（不是 `device`），而 `POST /api/inspection/triggers`
+用的是 `device`。两条相邻的写路径字段名不同，脚本别照抄。
+
+⑥ **告警 `type-id` 的字符串在不同来源间**可能不同**（实测到的一个例子，**不是真机证据**）：
+运行实例里被巡检的设备 `oxc-d` 是 **mock**（`mock-access-lin` 代理），它回的告警 `type-id` 是
+**`LOS`**，而规格黑名单里写的是 **`R_LOS`**。#7 依"清单外 ⇒ PASS"判 PASS 是对的，
+但这**不能**当作"真机的型别与清单不同"的证据——它只说明"字符串在不同来源间可能不同"。
+⇒ 黑名单仍需内网用真实历史告警校正（《内网验证清单》B1）。
