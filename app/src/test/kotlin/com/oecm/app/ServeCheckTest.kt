@@ -298,7 +298,7 @@ class ServeCheckTest {
     fun worldIsComplete() {
         val dir = tempDir()
         val jars = CheckFixtures.installAllPlugins(dir.resolve("plugins"))
-        assertEquals(10, jars.size, "十个检查项插件 jar（主 jar + #1/#2/#4/#5/#6/#8/#9/#10/#11）")
+        assertEquals(11, jars.size, "十一个检查项插件 jar（主 jar + #1/#2/#4/#5/#6/#7/#8/#9/#10/#11）")
         assertTrue(Files.isRegularFile(CheckFixtures.writeChecksYaml(dir)))
     }
 }

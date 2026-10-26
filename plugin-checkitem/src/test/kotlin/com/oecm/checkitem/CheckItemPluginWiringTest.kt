@@ -62,6 +62,8 @@ class CheckItemPluginWiringTest {
         ExtraPlugin("source-output-power", SourceOutputPowerSpec.PLUGIN, SourceOutputPowerCheckItem::class.java, "6"),
         ExtraPlugin("laser-bias-current", LaserBiasSpec.PLUGIN, LaserBiasCheckItem::class.java, "5"),
         ExtraPlugin("port-usage", PortUsageSpec.PLUGIN, PortUsageCheckItem::class.java, "11"),
+        // ---- 设备级（检查项 7 当前告警）----
+        ExtraPlugin("alarm", AlarmSpec.PLUGIN, AlarmCheckItem::class.java, "7"),
         // ---- 哨兵两件套（检查项 8 下发结果 / 9 逐口状态）----
         // ⚠️ t21：#8 不再是"没有实现的写路径"——它读巡检前置那次下发的结果
         //    （`CheckContext.sentry`），本身不发命令。
@@ -87,8 +89,8 @@ class CheckItemPluginWiringTest {
             val ids = listOf(CheckItemSpec.CHECK_ID) + extras.map { it.checkId }
             assertEquals(ids.size, ids.distinct().size, "§2 检查项编号重复：$ids")
             assertEquals(
-                setOf("1", "2", "3", "4", "5", "6", "8", "9", "10", "11"), ids.toSet(),
-                "编号必须逐字等于 §2 表的序号（t21 补齐 #8 后，仅剩 #7/#12 未实现；#12 是产品裁决不做）",
+                setOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"), ids.toSet(),
+                "编号必须逐字等于 §2 表的序号（t22 补齐 #7 后，计划内 11 项全部有实现；#12 是产品裁决不做）",
             )
         }
 
@@ -422,6 +424,8 @@ class CheckItemPluginWiringTest {
         // ⚠️ #8 没有配置键（判据表由产品给定）；它的判据输入是本轮哨兵结局，
         //    接线测试只验"能跑出结果"，故空配置即可。
         "8" -> emptyMap()
+        // ⚠️ #7 的判据只有 rule（黑名单缺省用规格 31 项），故只给最小配置。
+        "7" -> mapOf("rule" to mapOf("kind" to "blacklist_absent"))
         else -> error("接线测试未覆盖检查项 $checkId：新增检查项时请同时补 Cfg 构造")
     }
 

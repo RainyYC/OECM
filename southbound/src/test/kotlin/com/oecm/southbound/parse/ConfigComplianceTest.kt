@@ -59,7 +59,9 @@ class ConfigComplianceTest {
     )
 
     /** §14.2 `subject` 取值 */
-    private val validSubjects = setOf("board", "port", "alarm", "link")
+    // ⚠️ `device` 是 t21 新增的一格：检查项 8（哨兵下发结果）是设备级判据。
+    //    与 host 的 `ChecksConfigValidator.validSubjects` 必须保持一致（两处各写一份是既有的分叉点）。
+    private val validSubjects = setOf("board", "port", "alarm", "link", "device")
 
     /** 需要 `value_dbm`（dBm 量纲）的 kind */
     private val dbmKinds = setOf("not_equals", "equals_when_idle")

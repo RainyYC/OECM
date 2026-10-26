@@ -16,7 +16,9 @@
  *               以及 #11 在新口径下的两个取值（在登记里 ⇒ IN_REGISTRY；不在 ⇒ NOT_IN_REGISTRY）
  *   sentry-converging ★ 哨兵状态收敛过渡（**构造**）：交叉两端 = `OXC_EXIST`，其余 `NORMAL`
  *               —— 给 #9 判据一张能稳定复现"取值域 = {NORMAL, OXC_EXIST}"的数据
- *   alarms      sample + 一条**构造**的告警（真机当前无告警）：给将来的 #7 与 UI 告警面板留东西
+ *   alarms      sample + 一条**构造**的告警（真机当前无告警）：给 #7 与 UI 告警面板留东西
+ *   alarms-present ★ #7 的**全部三条分支**各一条样本（**构造**）：
+ *               黑名单内（`R_LOS`）、黑名单外（`EQPT_OPT_LOS`）、**缺 type-id 的畸形条目**
  *
  * ⚠️ 数据来源一律**如实**（real-field 直接照 §1.3/§1.4 的实测值构造，见 RealFieldScenario），
  *    唯一的例外是 `alarms` 里那条告警（它在场景说明与启动横幅里都明确标了"构造"），
@@ -127,7 +129,7 @@ object MockScenarios {
     const val DEFAULT_PASSWORD: String = "mockpass"
 
     /** 场景名（声明顺序 = `--list-scenarios` 的输出顺序）。 */
-    val names: List<String> = listOf("healthy", "sample", "real-field", "sentry-converging", "alarms")
+    val names: List<String> = listOf("healthy", "sample", "real-field", "sentry-converging", "alarms", "alarms-present")
 
     /** 取一个场景；名字不认识就**明确列出可选值**（别让人猜）。 */
     fun of(name: String): MockScenario {
@@ -138,6 +140,7 @@ object MockScenarios {
             "real-field" -> realField()
             "sentry-converging" -> sentryConverging()
             "alarms" -> alarms()
+            "alarms-present" -> alarmsPresent()
             else -> throw IllegalArgumentException(
                 "不知道场景 '$name'。可选：${names.joinToString(", ")}（默认 $DEFAULT）。" +
                     "用 --list-scenarios 看每个场景演示什么。",
@@ -275,6 +278,38 @@ object MockScenarios {
         )
     }
 
+    /**
+     * `alarms-present`：给 #7 一张"三条分支都能演出来"的告警样本。
+     *
+     * ⚠️ 这三条告警**全部是构造的**：真机当前告警为空（§4.3 实测 `<data/>`），
+     *    我们没有真实告警样本（§11 B1 要内网导历史告警才补得上）。
+     *    故它们只用于演示判据形态，**不是**设备实测读数——启动横幅与场景说明都标"构造"。
+     *
+     * 三条分别覆盖：
+     *   ① `R_LOS`（**在黑名单里**）⇒ #7 应判 FAIL，并逐项计数；
+     *   ② `EQPT_OPT_LOS`（**不在**黑名单）⇒ 不影响结论（产品口径：清单外告警判 PASS，仅列出）；
+     *   ③ **缺 type-id** 的条目 ⇒ 解析层跳过并记缺失（钉住"跳过而不是猜一个值"）。
+     */
+    fun alarmsPresent(): MockScenario {
+        val base = sample()
+        val element = Regex("(?m)^\\s*<data/>\\s*$")
+        val alarmsReply = base.reply(DataRoot.ALARMS).let { reply ->
+            val hits = element.findAll(reply).count()
+            require(hits == 1) { "alarms-present 场景：期望样本里恰好 1 处 <data/> 元素，实际 $hits 处" }
+            element.replace(reply) { "<data>" + ALARM_PRESENT_SAMPLE + "</data>" }
+        }
+        require(alarmsReply.contains("<type-id>R_LOS</type-id>")) { "alarms-present 没能塞进黑名单内的告警" }
+        return MockScenario(
+            name = "alarms-present",
+            headline = "#7 的三条分支：黑名单内 R_LOS / 黑名单外 EQPT_OPT_LOS / 缺 type-id 的畸形条目",
+            provenance = "⚠️ 三条告警全是构造的：真机当前告警为空（§4.3 实测 <data/>），" +
+                "真实 type-id 需内网导出一次历史告警（《内网验证清单》B1）",
+            replies = DataRoot.entries.associateWith { root ->
+                if (root == DataRoot.ALARMS) alarmsReply else base.reply(root)
+            },
+        )
+    }
+
     // ---------------------------------------------------------------- 内部
 
     /**
@@ -395,6 +430,51 @@ object MockScenarios {
         require(n == 1) { "healthy 修平失败：$what —— 样本里期望 1 处匹配，实际 $n 处" }
         return xml.replace(old, new)
     }
+
+    /**
+     * `alarms-present` 的三条**构造**告警（见该场景的 KDoc）。
+     *
+     * ⚠️ 第三条**故意缺 type-id**：它模拟"设备回了一条不完整的告警"。解析层会跳过它并
+     *    记一条缺失（`system/alarms/alarm/state/type-id`）——#7 据此知道"还有几条没比过"。
+     * ⚠️ 不要为了让样本"看起来干净"把它删掉：那是本仓唯一能钉住"跳过而不是猜"的样本。
+     */
+    private val ALARM_PRESENT_SAMPLE: String = """
+      <system xmlns="http://openconfig.net/yang/system">
+        <alarms>
+          <alarm>
+            <state>
+              <type-id>R_LOS</type-id>
+              <severity>major</severity>
+              <resource>PORT-1-1-3</resource>
+              <time>2026-10-26T01:10:00Z</time>
+            </state>
+          </alarm>
+          <alarm>
+            <state>
+              <type-id>R_LOS</type-id>
+              <severity>major</severity>
+              <resource>PORT-1-1-4</resource>
+              <time>2026-10-26T01:11:00Z</time>
+            </state>
+          </alarm>
+          <alarm>
+            <state>
+              <type-id>EQPT_OPT_LOS</type-id>
+              <severity>minor</severity>
+              <resource>PORT-1-1-7</resource>
+              <time>2026-10-26T01:12:00Z</time>
+            </state>
+          </alarm>
+          <alarm>
+            <state>
+              <severity>warning</severity>
+              <resource>PORT-1-1-9</resource>
+              <time>2026-10-26T01:13:00Z</time>
+            </state>
+          </alarm>
+        </alarms>
+      </system>
+    """.trimIndent()
 
     /** `alarms` 场景里那条**构造**的告警（真机当前无告警，见场景说明与启动横幅）。 */
     private val ALARM_SAMPLE: String = """

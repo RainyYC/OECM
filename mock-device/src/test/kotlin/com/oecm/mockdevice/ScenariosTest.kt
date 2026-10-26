@@ -65,12 +65,12 @@ class ScenariosTest {
     // ------------------------------------------------------------ 注册表
 
     @Test
-    @DisplayName("五个场景都可取，且每个都带一句「演示什么」与数据来源")
+    @DisplayName("六个场景都可取，且每个都带一句「演示什么」与数据来源")
     fun `all scenarios load`() {
         // ⚠️ 这张表**逐字钉死**（不是"至少包含"）：场景是用户可见的数据集，
         //    增删一个都必须是有意识的动作 —— 静默多出一个会让 `--list-scenarios` 与文档分叉。
         assertEquals(
-            listOf("healthy", "sample", "real-field", "sentry-converging", "alarms"),
+            listOf("healthy", "sample", "real-field", "sentry-converging", "alarms", "alarms-present"),
             MockScenarios.names,
         )
         MockScenarios.names.forEach { n ->

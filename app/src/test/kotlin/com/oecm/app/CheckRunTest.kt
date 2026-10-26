@@ -151,9 +151,10 @@ class CheckRunTest {
             )
         }
         // 计划 11 项：9 项有插件且启用（跑过）+ #7 无插件（NO_IMPLEMENTATION）+ #8 写路径默认关闭
+        // ⚠️ t22：计划内 11 项**全部**有插件（#7 补齐）⇒ 全部跑过、notRun 为空。
         assertTrue(
-            text.contains("已跑      : 10    未跑：1"),
-            "示例应跑全十项、其余 1 项（#7 无插件）如实列出\n$text",
+            text.contains("已跑      : 11    未跑：0"),
+            "示例应跑全十一项、没有任何未跑项\n$text",
         )
 
         // ★★ 示例数据的**充分性**：必须把四类结论都喂出来，不能清一色 DATA_MISSING
@@ -171,12 +172,29 @@ class CheckRunTest {
         listOf("PASS", "FAIL", "DATA_MISSING", "SKIPPED_ROLE").forEach { st ->
             assertTrue(seg10.contains(st), "检查项 10 的结论里应有 $st：$seg10")
         }
-        // 写路径仍然默认关闭；未实现的项仍如实登记
-        // ⚠️ 用 #7 举例而不是 #1/#4：**这句话会随插件实现进度过期**——
-        //    #1 曾是"没有插件提供"的典型（t19 补了实现），#4 也曾是（t21 补了实现）。
-        //    故这里挑一个**当前确实没实现**的项，并在上面统一断言"已跑 9 / 未跑 2"。
-        assertTrue(Regex("""\[7] .*—— 未跑：NO_IMPLEMENTATION""").containsMatchIn(text),
-            "没有插件提供的项必须显式登记为 NO_IMPLEMENTATION\n$text")
+        // ★ 计划内 11 项**每一项**都有插件了（t22 补 #7）⇒ 报告里**一条**未跑都不该有。
+        //   ⚠️ 这条抓的仍是"少了一项时必须显式登记"这件事，只是方向反过来了：
+        //      以前用一个"确实没实现"的项来证 NO_IMPLEMENTATION 会登记；
+        //      现在没有这种项了，于是改为断言"没有任何项落进未跑"——
+        //      若将来某项的插件缺失，这里会立刻红（而不是悄悄少一行）。
+        listOf("7", "8", "9").forEach { id ->
+            assertTrue(
+                Regex("""\[$id] .*—— 跑过""").containsMatchIn(text),
+                "第 $id 项必须有结论（计划内每项都有插件）\n$text",
+            )
+        }
+        assertFalse(
+            Regex("""—— 未跑：""").containsMatchIn(text),
+            "计划内 11 项全有实现 ⇒ 报告里不该出现任何「未跑」行\n$text",
+        )
+        // ★ #7 的实际结论：样本里只有 EQPT_OPT_LOS（不在黑名单）⇒ PASS。
+        //   ⚠️ CLI 只在 FAIL/OBSERVED 时打印逐条明细，PASS 行的 actual 不进文本 ——
+        //      故这里断言"结论是 PASS 且没有 FAIL"；"把未登记 type-id 列出来"那条由
+        //      插件单测（SentryStart/AlarmCheckTest）钉住，不在 CLI 文本上重复要求。
+        //   ⚠️ 取「[7] 行到下一个 [ 行」这一段：#7 的段落里不许出现 FAIL（#10 有 FAIL，不能误算进来）
+        val seg7 = text.substringAfter("[7] ").substringBefore("\n[")
+        assertTrue(seg7.contains("PASS"), "#7 在样本上应判 PASS（告警都不在黑名单）：$seg7")
+        assertFalse(seg7.contains("FAIL"), "#7 不该在样本上判 FAIL（EQPT_OPT_LOS 不在缺省黑名单）：$seg7")
         // ★★ 反向断言：#12 **不在计划里**（产品裁决"不做"）。
         //    ⚠️ 这条抓的是"删掉了"而不是"从没存在过"：
         //       · 计划表里没有它；
@@ -925,10 +943,10 @@ class CheckRunTest {
             Regex("""\[9] 哨兵检测状态 —— 未跑：DISABLED_BY_CONFIG""").containsMatchIn(text),
             "配置写 enabled: false 后 #9 必须归 DISABLED_BY_CONFIG（不是跑过）：\n$text",
         )
-        // 计划 11 项：#9 关掉 ⇒ 跑九项（#8 已有实现且默认开）；未跑 2 项（#7 无插件、#9 显式关）
+        // 计划 11 项：#9 关掉 ⇒ 跑十项（其余十项都有实现且启用）；未跑 1 项（#9 显式关）
         assertTrue(
-            text.contains("已跑      : 9    未跑：2"),
-            "关掉 #9 后应跑九项、其余 2 项（#7 无插件、#9 被关）如实列出：\n$text",
+            text.contains("已跑      : 10    未跑：1"),
+            "关掉 #9 后应跑十项、其余 1 项（只有 #9 被关）如实列出：\n$text",
         )
     }
 

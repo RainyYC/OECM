@@ -14,9 +14,14 @@
 #   ① module/build/plugin-jars/*.jar  —— 每项一个（8 个）
 #   ② module/build/libs/*.jar         —— base 插件（1 个）
 #
+# ⚠️ 第二条事故（2026-10-26）：本脚本曾经**默认投放**，而后端有 `PluginsDirectoryWatcher`，
+#    会把新 jar **热装载**进**旧版本引擎**的 JVM ⇒ 插件用新 API、引擎是旧的 ⇒ `NoSuchMethodError`。
+#    ⇒ 后端在跑时，默认**拒绝投放**（必须 --restart，或显式 --allow-hot 并自担风险）。
+#
 # 用法：
-#   tools/deploy-plugins.sh              # 只重编 + 投放，不动运行中的进程
-#   tools/deploy-plugins.sh --restart    # 投放后按 ss 取 pid 重启后端
+#   tools/deploy-plugins.sh --dry-run    # 只重编 + 列出将投放的文件，不写盘
+#   tools/deploy-plugins.sh --restart    # 投放后按 ss 取 pid 重启后端（推荐：配合新引擎一起换）
+#   tools/deploy-plugins.sh --allow-hot  # 后端在跑时也投放（危险：热装载可能与引擎不匹配）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,9 +31,19 @@ PORT="${OECM_PORT:-3921}"
 GRADLE_USER_HOME="$ROOT/.gradle-home"
 export GRADLE_USER_HOME
 
+DRY_RUN=0; RESTART=0; ALLOW_HOT=0
+for a in "$@"; do
+  case "$a" in
+    --dry-run)   DRY_RUN=1 ;;
+    --restart)   RESTART=1 ;;
+    --allow-hot) ALLOW_HOT=1 ;;
+    *) echo "未知参数：$a（可用 --dry-run / --restart / --allow-hot）" >&2; exit 2 ;;
+  esac
+done
+
 # 期望投放的 jar 数（8 + 1）。新增/删除插件项时**必须同步改这个数**，
 # 否则「少投了一个」会被静默放过 —— 这正是当初事故的形态。
-EXPECTED=10
+EXPECTED=11
 
 START=$(date +%s)
 say() { printf '  %s\n' "$*"; }
@@ -52,6 +67,20 @@ say "产出 ${#JARS[@]} 个 jar"
   exit 1
 }
 
+RUNNING_PID=$(ss -ltnp 2>/dev/null | grep ":${PORT} " | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1 || true)
+if [ -n "${RUNNING_PID:-}" ] && [ "$RESTART" -eq 0 ] && [ "$ALLOW_HOT" -eq 0 ]; then
+  echo "拒绝投放：后端正在运行（pid=$RUNNING_PID），而它会热装载插件目录 ——" >&2
+  echo "  热装载的新插件可能与当前引擎版本不匹配（2026-10-26 的 NoSuchMethodError 就是这么来的）。" >&2
+  echo "  请用 --restart（推荐：连同新引擎一起换），或显式 --allow-hot 自担风险。" >&2
+  exit 1
+fi
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "③ [dry-run] 将投放 ${#JARS[@]} 个 jar，不写盘"
+  printf '  %s\n' "${JARS[@]##*/}"
+  echo "完成（dry-run，耗时 $(( $(date +%s) - START ))s）"
+  exit 0
+fi
+
 echo "③ 投放（整体替换）"
 for j in "${JARS[@]}"; do
   cp -f "$j" "$DEST/"
@@ -71,7 +100,7 @@ if [ "$STALE" -ne 0 ]; then
 fi
 say "部署目录 $DEPLOYED 个 jar，全部为本次投放"
 
-if [ "${1:-}" = "--restart" ]; then
+if [ "$RESTART" -eq 1 ]; then
   echo "⑤ 重启后端（pid 从 ss 取，不用 pkill）"
   PID=$(ss -ltnp 2>/dev/null | grep ":${PORT} " | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1 || true)
   if [ -n "${PID:-}" ]; then

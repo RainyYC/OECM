@@ -117,6 +117,7 @@ tasks.withType<Test>().configureEach {
         ":plugin-checkitem:sourceOutputPowerPluginJar",
         ":plugin-checkitem:laserBiasPluginJar",
         ":plugin-checkitem:portUsagePluginJar",
+        ":plugin-checkitem:alarmPluginJar",
         ":plugin-checkitem:sentryStartPluginJar",
         ":plugin-checkitem:sentryStatePluginJar",
     )

@@ -90,6 +90,7 @@ internal object CheckPlan {
         Spec("4", "TKP1OM256 输出光功率"),
         Spec("5", "TKP1OMC 激光器开关"),
         Spec("6", "TKP1OMC 输出光功率"),
+        // ⚠️ #7 自 t22 起有实现（黑名单可配置；清单外告警判 PASS，见 AlarmCheckItem）。
         Spec("7", "当前告警"),
         // ⚠️ #8 自 t21 起**不再自己下发**：它报告"巡检前置那次下发"的结果
         //    （成功 PASS / 失败 FAIL / 未下发按原因分派）。故它不再是"写路径类、默认关"——

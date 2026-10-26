@@ -910,10 +910,19 @@ class InspectionApprovalTest {
                 }
                 assertTrue(report.isNotEmpty(), "执行之后报告必须出现（真的跑了）：${runtime.audit.snapshot().takeLast(3)}")
                 assertTrue(report.contains("\"device\":\"MOCK1\""), report.take(400))
-                // 与真机一致：4 次固定取数 + 一次哨兵下发 ⇒ 计划内 11 项里十项有结论、一项 notRun
-                //（#7 没有实现；#8 自 t21 起有实现 ⇒ 它也在"有结论"里）
-                assertTrue(report.contains("\"checksWithResults\":10"), report.take(600))
-                assertTrue(report.contains("\"notRun\":1"), report.take(600))
+                // 与真机一致：4 次固定取数 + 一次哨兵下发 ⇒ 计划内 11 项**全部**有结论、notRun=0
+                //（#7 自 t22 起有实现 ⇒ 计划内 11 项都有插件；#12 不在计划里）
+                // ★ 取证已做：本报告里恰好 1 条 FAIL，出自检查项 1（下面这条断言钉住"它属于 #1"，与 #7 无关）
+                assertTrue(
+                    report.contains("\"fail\":1"),
+                    "真实场数据里本来就有一条 FAIL（#1 的板型码用例），与 #7 无关：${report.take(300)}",
+                )
+                assertTrue(
+                    Regex("\"checkId\":\"1\".{0,40000}?\"status\":\"FAIL\"").containsMatchIn(report),
+                    "那 1 条 FAIL 必须属于检查项 1（若它挪到别的项，说明判据变了，得重新核对）",
+                )
+                assertTrue(report.contains("\"checksWithResults\":11"), report.take(20000))
+                assertTrue(report.contains("\"notRun\":0"), report.take(20000))
 
                 // ④ 票已消费，且审计链完整
                 val polled = call(port, "GET", InspectionApprovalRoutes.PATH_REQUESTS + "?id=$id", agentToken)
