@@ -308,13 +308,16 @@ class ConfigValidationTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★ §14.4-6：subject 必须在 {board, port, alarm, link} 内")
+    @DisplayName("★ §14.4-6：subject 必须在 {board, port, alarm, link, device} 内")
     fun `subject must be in closed set`() {
-        for (bad in listOf("component", "device", "optical_port", "port_role")) {
+        // ⚠️ t21：闭集新增 device（检查项 8「哨兵下发结果」是设备级判据）。
+        //    这条用例的**意图不变**：闭集之外的值必须被拒、闭集之内的必须放行；
+        //    只是"闭集"多了一格，故 `device` 从非法样例移到了合法样例里。
+        for (bad in listOf("component", "optical_port", "port_role", "devices")) {
             val errs = errors(check(subject = bad))
             assertTrue(errs.any { it.field == "subject" }, "非法 subject=$bad 未报错：$errs")
         }
-        for (ok in listOf("board", "port", "alarm", "link")) {
+        for (ok in listOf("board", "port", "alarm", "link", "device")) {
             assertTrue(errors(check(subject = ok)).isEmpty(), "合法 subject=$ok 被误拒")
         }
     }

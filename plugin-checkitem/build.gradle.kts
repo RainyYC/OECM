@@ -72,7 +72,10 @@ val extraPluginJars = listOf(
     ExtraPluginJar("source-output-power", "sourceOutputPowerPluginJar", "oecm-plugin-checkitem-source-output-power"),
     ExtraPluginJar("laser-bias-current", "laserBiasPluginJar", "oecm-plugin-checkitem-laser-bias-current"),
     ExtraPluginJar("port-usage", "portUsagePluginJar", "oecm-plugin-checkitem-port-usage"),
-    // ---- 写路径类、默认 disabled（检查项 9；§2 表格：依赖 #8，只保留配置入口、不自动跑）----
+    // ---- 哨兵两件套（检查项 8 下发结果 / 检查项 9 逐口状态）----
+    // ⚠️ #8 在 t21 之后**不再自己下发**：它读的是巡检前置那次下发的结果（`CheckContext.sentry`）。
+    //    与 #9 同构（同一份判据输入），但仍各打一个 jar：一个 jar 只能声明一个插件 id。
+    ExtraPluginJar("sentry-start", "sentryStartPluginJar", "oecm-plugin-checkitem-sentry-start"),
     ExtraPluginJar("sentry-state", "sentryStatePluginJar", "oecm-plugin-checkitem-sentry-state"),
 )
 

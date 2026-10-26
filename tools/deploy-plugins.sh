@@ -28,7 +28,7 @@ export GRADLE_USER_HOME
 
 # 期望投放的 jar 数（8 + 1）。新增/删除插件项时**必须同步改这个数**，
 # 否则「少投了一个」会被静默放过 —— 这正是当初事故的形态。
-EXPECTED=9
+EXPECTED=10
 
 START=$(date +%s)
 say() { printf '  %s\n' "$*"; }

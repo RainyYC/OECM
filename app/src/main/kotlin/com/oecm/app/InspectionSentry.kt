@@ -52,6 +52,7 @@ import com.oecm.host.security.Log
 import com.oecm.host.security.Logs
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.AuthenticatedCaller
+import com.oecm.plugin.SentryObservation
 import com.oecm.southbound.model.SentryDirection
 import com.oecm.southbound.transport.NetconfTransport
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
@@ -136,6 +137,34 @@ internal object InspectionSentry {
                 is Failed -> base
             }
         }
+    }
+
+    /**
+     * 把巡检侧的三类结局翻成**判定层**能读的观察值（`CheckContext.sentry`）。
+     *
+     * ⚠️ 这是唯一的转换点：`#8`（下发结果）与 `#9`（逐口状态）都读同一份
+     *    `SentryObservation`——两处各翻一次的话，"ran/skipped/failed"的措辞
+     *    迟早会分叉，而分叉的症状是"#8 说成功、#9 说是遗留值"。
+     */
+    internal fun observationOf(result: Result): SentryObservation = when (result) {
+        is Result.Started -> SentryObservation(
+            state = SentryObservation.STATE_RAN,
+            ports = result.ports,
+            statesByPort = result.statesByPort,
+            polls = result.polls,
+            elapsedMs = result.elapsedMs,
+            timedOut = result.timedOut,
+        )
+
+        is Result.Skipped -> SentryObservation(
+            state = SentryObservation.STATE_SKIPPED,
+            reason = result.skip.wire,
+        )
+
+        is Result.Failed -> SentryObservation(
+            state = SentryObservation.STATE_FAILED,
+            reason = result.reason,
+        )
     }
 
     private val log: Log = Logs.logger("app.inspection.sentry")

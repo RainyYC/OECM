@@ -103,14 +103,15 @@ internal object CheckFixtures {
             emptyList()
         }
         assertEquals(
-            8, extra.size,
-            "额外插件 jar 应为 8 个（#1/#2/#4/#5/#6/#9/#10/#11）：$extra" +
+            9, extra.size,
+            // ⚠️ t21：+1 —— #8（哨兵下发结果）现在也有实现（plugin-checkitem-sentry-start）。
+            "额外插件 jar 应为 9 个（#1/#2/#4/#5/#6/#8/#9/#10/#11）：$extra" +
                 "（请先跑 :plugin-checkitem:pluginJars；数目对不上说明「每项一个 jar」被打包改动破坏）",
         )
         return listOf(checkItemJar()) + extra
     }
 
-    /** 把九个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
+    /** 把十个插件 jar（主 jar + 九个单项）都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
     fun installAllPlugins(pluginsDir: Path): List<Path> {
         Files.createDirectories(pluginsDir)
         return checkItemJars().map { jar ->

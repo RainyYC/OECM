@@ -91,14 +91,14 @@ class CheckRunTest {
     private fun checkItemJar(): Path = CheckFixtures.checkItemJar()
 
     /**
-     * 九个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#9/#10/#11）。
+     * 十个检查项插件的 jar：主 jar（#3）+ 每项一个的额外 jar（#1/#2/#4/#5/#6/#8/#9/#10/#11）。
      *
      * ⚠️ 缺任何一个都要**失败**而不是跳过：少一个插件会让那一项变成 NO_IMPLEMENTATION，
      *    于是"示例跑得全"这条证据静默消失，而报告仍然"绿着"。
      */
     private fun checkItemJars(): List<Path> = CheckFixtures.checkItemJars()
 
-    /** 把九个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
+    /** 把十个插件 jar 都放进插件目录（用各自的 jar 文件名，避免同名覆盖）。 */
     private fun installAllPlugins(pluginsDir: Path): List<Path> = CheckFixtures.installAllPlugins(pluginsDir)
 
     // ========================================================================
@@ -139,18 +139,22 @@ class CheckRunTest {
             )
         }
 
-        // ★ 有插件实现的**九项**都必须是"跑过"（而不是 NO_IMPLEMENTATION / DISABLED_BY_CONFIG）。
+        // ★ 有插件实现的**十项**都必须是"跑过"（而不是 NO_IMPLEMENTATION / DISABLED_BY_CONFIG）。
+        //   ⚠️ t21：#8 也有插件了（哨兵下发结果）——它读的是巡检前置那次下发的结果。
         //    ⚠️ #9 自 2026-10-22 起在示例配置里 `enabled: true`（产品决定：哨兵检测要打开），
-        //       故它从"写路径默认关闭"变成"真跑"——这条断言随之从八项改成九项。
+        //       故它从"写路径默认关闭"变成"真跑"——这条断言随之从八项改成九项（t21 再加 #8 ⇒ 十项）。
         //       （它抓的东西没变：**凡有插件且被启用的项，都必须真的跑出结论**。）
-        listOf("1", "2", "3", "4", "5", "6", "9", "10", "11").forEach { id ->
+        listOf("1", "2", "3", "4", "5", "6", "8", "9", "10", "11").forEach { id ->
             assertTrue(
                 Regex("""\[$id] .*—— 跑过""").containsMatchIn(text),
                 "第 $id 项应由对应插件真跑出结论\n$text",
             )
         }
         // 计划 11 项：9 项有插件且启用（跑过）+ #7 无插件（NO_IMPLEMENTATION）+ #8 写路径默认关闭
-        assertTrue(text.contains("已跑      : 9    未跑：2"), "示例应跑全九项、其余 2 项如实列出\n$text")
+        assertTrue(
+            text.contains("已跑      : 10    未跑：1"),
+            "示例应跑全十项、其余 1 项（#7 无插件）如实列出\n$text",
+        )
 
         // ★★ 示例数据的**充分性**：必须把四类结论都喂出来，不能清一色 DATA_MISSING
         //    （样本太小的失效形态就是"报告看起来跑完了，其实什么都没查到"）
@@ -187,8 +191,20 @@ class CheckRunTest {
             Regex("""\[12]""").containsMatchIn(text),
             "报告里不许出现第 12 项（任何形态都不行）：\n$text",
         )
-        assertTrue(text.contains("[8]") && text.contains("DISABLED_BY_CONFIG"),
-            "§2 的 #8/#9 是写路径，默认 disabled\n$text")
+        // ★★ t21：#8 不再是"没有实现、永远 DISABLED_BY_CONFIG"——它有插件，且读的是本轮下发结果。
+        //    ⚠️ 这条抓的是"插件真的进了计划并跑出结论"（而不是留在 notRun 里）：
+        //       mock 有哨兵能力口 + human 有写权限 ⇒ 本轮下发成功 ⇒ #8 必须是 PASS。
+        assertTrue(
+            Regex("""\[8] .*—— 跑过""").containsMatchIn(text),
+            "#8 已有实现（哨兵下发结果）⇒ 必须跑出结论，而不是 NO_IMPLEMENTATION/DISABLED_BY_CONFIG\n$text",
+        )
+        val idx8 = text.indexOf("[8] ")
+        val seg8 = text.substring(idx8, minOf(text.length, idx8 + 400))
+        assertTrue(seg8.contains("PASS"), "#8 在本轮下发成功 ⇒ PASS：$seg8")
+        assertTrue(
+            !text.contains("""[8] 哨兵下发结果 —— 未跑"""),
+            "#8 不许再落在未跑里：$text",
+        )
         assertTrue(
             Regex("""\[9] .*—— 跑过""").containsMatchIn(text),
             "#9 已启用（产品决定）⇒ 必须跑出结论，而不是 DISABLED_BY_CONFIG\n$text",
@@ -909,8 +925,11 @@ class CheckRunTest {
             Regex("""\[9] 哨兵检测状态 —— 未跑：DISABLED_BY_CONFIG""").containsMatchIn(text),
             "配置写 enabled: false 后 #9 必须归 DISABLED_BY_CONFIG（不是跑过）：\n$text",
         )
-        // 计划 11 项：#9 关掉 ⇒ 跑八项；未跑 3 项（#7 无插件、#8 写路径默认关、#9 显式关）
-        assertTrue(text.contains("已跑      : 8    未跑：3"), "关掉 #9 后应跑八项、其余 3 项如实列出：\n$text")
+        // 计划 11 项：#9 关掉 ⇒ 跑九项（#8 已有实现且默认开）；未跑 2 项（#7 无插件、#9 显式关）
+        assertTrue(
+            text.contains("已跑      : 9    未跑：2"),
+            "关掉 #9 后应跑九项、其余 2 项（#7 无插件、#9 被关）如实列出：\n$text",
+        )
     }
 
     @Test

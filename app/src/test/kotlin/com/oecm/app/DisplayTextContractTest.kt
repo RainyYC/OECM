@@ -11,7 +11,7 @@
  * 任何一处漏了记号，用户就会在终端或面板里看到字面的 `**`。
  *
  * 故这里按**用户实际拿到的产物**来断言：
- *   ① CLI：`check run`（进程内 mock，八项跑全 ⇒ 明细最多）的**全部输出**；
+ *   ① CLI：`check run`（进程内 mock，十项跑全 ⇒ 明细最多）的**全部输出**；
  *   ② CLI：`check run MOCK1` 打**独立假设备的 real-field 场景**（284 个光口那种规模）；
  *   ③ API：`GET /api/inspection-report` 的**整个响应体**（JSON 里的 detail 与 notRun 文本都在里面）。
  *
@@ -76,7 +76,7 @@ class DisplayTextContractTest {
     }
 
     // ========================================================================
-    // ① CLI：进程内 mock（八项跑全，样本场景）
+    // ① CLI：进程内 mock（十项跑全，样本场景）
     // ========================================================================
 
     @Test
@@ -91,7 +91,7 @@ class DisplayTextContractTest {
 
         assertTrue(run.code == AppMain.EXIT_OK || run.code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际退出码=${run.code}\n${run.err}")
         // 对照：内容真的在（空输出也能"不含记号"）
-        assertTrue(run.all.contains("[3] "), "报告应当跑出八项：\n${run.all.takeLast(600)}")
+        assertTrue(run.all.contains("[3] "), "报告应当跑出十项：\n${run.all.takeLast(600)}")
         assertTrue(run.all.contains("FAIL"), "样本场景应当有 FAIL 结论（明细最多的一档）：\n${run.all.takeLast(600)}")
         assertTrue(run.all.contains("OBSERVED"), "样本场景应当有观测值（#11）：\n${run.all.takeLast(600)}")
 

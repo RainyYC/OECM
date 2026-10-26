@@ -203,27 +203,69 @@ interface CheckContext {
 }
 
 /**
- * 一轮巡检里，**我们自己触发**的那次哨兵检测所观察到的终态（按口）。
+ * 一轮巡检里，**我们自己触发**的那次哨兵检测的**结局**（按口 + 整次结果）。
  *
  * 与 [com.oecm.southbound.model.DeviceSnapshot] 里的 `sentry-state` 的区别：
  *   · 快照值 = 取数那一刻设备上看到的值（可能来自上一轮检测，甚至几天前）；
- *   · 本对象 = 本轮触发后轮询到的终态（`polls` 次、耗时 `elapsedMs`）。
- * 检查项要能区分这两者，否则"设备遗留的 NORMAL"会被当成"刚检测过"。
+ *   · 本对象 = 本轮**下发**哨兵启动命令的结果（下面这三类）+ 轮询到的终态（[statesByPort]）。
+ * 检查项要能区分这两者，否则"设备遗留的 NORMAL"会被当成"刚检测过"；
+ * 而"这一次下发到底成没成"也只有这里能回答（#8 的判据就是它）。
  *
- * @param statesByPort 口 → 终态 wire 名（`NORMAL` / `FAILED` / `FAULT` / `OXC_EXIST` / `UNKNOWN` …）
- *   只含**本轮真的触发过**的口；不在表里的口，其状态只能来自快照。
+ * ## state 是**机读闭集**（与巡检进度的 `sentry.state` 逐字一致）
+ * · [STATE_RAN]：命令真的写下去了（终态可能在 [statesByPort] 里，也可能因超时没落定）
+ * · [STATE_SKIPPED]：按规则**没有下发**（见 [reason]）
+ * · [STATE_FAILED]：下发了但**失败**（设备拒绝 / 会话变了 / 异常，原因见 [reason]）
+ *
+ * ⚠️ 只有 ran 是"我们真的动过设备"；skipped 与 failed 都不是。
+ *    "没下发"与"下发失败"是两件事（前者是规则决定、后者是事故），故分成两个词。
+ *
+ * @param statesByPort 口 → 终态 wire 名（`NORMAL` / `FAILED` / `FAULT` / `OXC_EXIST` / `UNKNOWN` …）；
+ *   只含**本轮真的下发过**的口。不在表里的口，其状态只能来自快照。
+ * @param reason skipped/failed 的原因（机读：`in_use` / `disabled` / `no_capability` /
+ *   `no_sentry_ports` / `device_rejected` / …）；ran 时为 null
+ * @param ports 本轮真的下发的口**数**（skipped/failed 时为 0）
  * @param timedOut 轮询超时（终态未落定）：仍给值，但"没落定"这件事必须能被读到
  */
 data class SentryObservation(
-    val statesByPort: Map<String, String>,
-    val polls: Int,
-    val elapsedMs: Long,
+    val state: String,
+    val reason: String? = null,
+    val ports: Int = 0,
+    val statesByPort: Map<String, String> = emptyMap(),
+    val polls: Int = 0,
+    val elapsedMs: Long = 0,
     val timedOut: Boolean = false,
 ) {
-    /** 人话摘要（进结果 detail）：本轮触发后轮询了几次、花了多久。 */
-    fun summary(): String =
-        "本轮触发后轮询 " + statesByPort.size + " 个口（" + polls + " 次，" + elapsedMs + "ms" +
-            (if (timedOut) "，超时未落定" else "") + "）"
+    /** 真的下发过（这是"设备被写过"的唯一判据）。 */
+    val ran: Boolean get() = state == STATE_RAN
+
+    /**
+     * 人话摘要（进结果 detail / 报告）。
+     *
+     * ⚠️ 三种结局各说各的事实，**不共用**一句话：把"没下发"说成"已执行"是
+     *    本仓最忌讳的那种谎（面板会据此把旧值当成新结论）。
+     */
+    fun summary(): String = when (state) {
+        STATE_RAN -> "下发成功：" + ports + " 个口 · 终态 " + (terminalState() ?: "未落定") +
+            " · 轮询 " + polls + " 次 · " + elapsedMs + " ms" + (if (timedOut) "（超时未落定）" else "")
+        STATE_SKIPPED -> "本轮未下发（" + (reason ?: "原因未知") + "）"
+        STATE_FAILED -> "下发失败（" + (reason ?: "原因未知") + "）"
+        else -> "结局未知（state=" + state + "）"
+    }
+
+    /** 多口时取"全部一致"的那个终态；不一致则给出众数并标注分歧。 */
+    private fun terminalState(): String? {
+        val states = statesByPort.values.toList()
+        if (states.isEmpty()) return null
+        val counts = states.groupingBy { it }.eachCount()
+        val top = counts.entries.sortedByDescending { it.value }
+        return if (top.size == 1) top.first().key else top.first().key + "（另有 " + (top.size - 1) + " 种取值）"
+    }
+
+    companion object {
+        const val STATE_RAN: String = "ran"
+        const val STATE_SKIPPED: String = "skipped"
+        const val STATE_FAILED: String = "failed"
+    }
 }
 
 /**

@@ -62,7 +62,10 @@ class CheckItemPluginWiringTest {
         ExtraPlugin("source-output-power", SourceOutputPowerSpec.PLUGIN, SourceOutputPowerCheckItem::class.java, "6"),
         ExtraPlugin("laser-bias-current", LaserBiasSpec.PLUGIN, LaserBiasCheckItem::class.java, "5"),
         ExtraPlugin("port-usage", PortUsageSpec.PLUGIN, PortUsageCheckItem::class.java, "11"),
-        // ---- 写路径类、默认 disabled（检查项 9 / §2-9：依赖 #8）----
+        // ---- 哨兵两件套（检查项 8 下发结果 / 9 逐口状态）----
+        // ⚠️ t21：#8 不再是"没有实现的写路径"——它读巡检前置那次下发的结果
+        //    （`CheckContext.sentry`），本身不发命令。
+        ExtraPlugin("sentry-start", SentryStartSpec.PLUGIN, SentryStartCheckItem::class.java, "8"),
         ExtraPlugin("sentry-state", SentryStateSpec.PLUGIN, SentryStateCheckItem::class.java, "9"),
     )
 
@@ -84,8 +87,8 @@ class CheckItemPluginWiringTest {
             val ids = listOf(CheckItemSpec.CHECK_ID) + extras.map { it.checkId }
             assertEquals(ids.size, ids.distinct().size, "§2 检查项编号重复：$ids")
             assertEquals(
-                setOf("1", "2", "3", "4", "5", "6", "9", "10", "11"), ids.toSet(),
-                "编号必须逐字等于 §2 表的序号（本轮补齐 #9 后，仅剩 #7/#8/#12 未实现）",
+                setOf("1", "2", "3", "4", "5", "6", "8", "9", "10", "11"), ids.toSet(),
+                "编号必须逐字等于 §2 表的序号（t21 补齐 #8 后，仅剩 #7/#12 未实现；#12 是产品裁决不做）",
             )
         }
 
@@ -416,6 +419,9 @@ class CheckItemPluginWiringTest {
         "6" -> CfgOutPower.check6()
         "11" -> CfgUsage.check11()
         "9" -> CfgSentry.check9()
+        // ⚠️ #8 没有配置键（判据表由产品给定）；它的判据输入是本轮哨兵结局，
+        //    接线测试只验"能跑出结果"，故空配置即可。
+        "8" -> emptyMap()
         else -> error("接线测试未覆盖检查项 $checkId：新增检查项时请同时补 Cfg 构造")
     }
 

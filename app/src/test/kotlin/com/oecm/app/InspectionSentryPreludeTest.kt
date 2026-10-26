@@ -592,8 +592,12 @@ class InspectionSentryPreludeTest {
                     judged.map { it.subject to it.source },
             )
             assertTrue(
-                judged.first().detail!!.contains("本轮触发后轮询"),
+                judged.first().detail!!.contains("本口的终态取自触发后轮询"),
                 "detail 也要说清来源：${judged.first().detail}",
+            )
+            assertTrue(
+                judged.first().detail!!.contains("下发成功"),
+                "来源摘要要能读出'本轮触发后轮询了几次、多久'：${judged.first().detail}",
             )
         }
         // ② agent（无 device.manage）⇒ 本轮**没**触发 ⇒ 每条判定标 snapshot（可能是设备遗留值）

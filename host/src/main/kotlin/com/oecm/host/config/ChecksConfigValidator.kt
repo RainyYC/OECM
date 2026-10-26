@@ -82,8 +82,15 @@ class ChecksConfigValidator {
         "ST1", "ST2", "ST3", "ST4",
     )
 
-    /** §14.2 subject 取值闭集。 */
-    val validSubjects: Set<String> = setOf("board", "port", "alarm", "link")
+    /**
+     * §14.2 subject 取值闭集。
+     *
+     * ⚠️ `device` 是 t21 新增的一格：检查项 8（哨兵下发结果）判的是"**整台设备**这一次下发
+     *    成功没有"，它的结果主体既不是板卡也不是端口。原闭集（board/port/alarm/link）
+     *    里没有任何一个能如实表达它，硬套一个（比如 `board`）会让报告说假话。
+     *    宿主只做闭集校验、不解释这个字段的语义，故增加一格不改任何行为。
+     */
+    val validSubjects: Set<String> = setOf("board", "port", "alarm", "link", "device")
 
     /** 需要 value_dbm（dBm 量纲）的 kind。 */
     private val dbmKinds: Set<String> = setOf("not_equals", "equals_when_idle")

@@ -91,7 +91,11 @@ internal object CheckPlan {
         Spec("5", "TKP1OMC 激光器开关"),
         Spec("6", "TKP1OMC 输出光功率"),
         Spec("7", "当前告警"),
-        Spec("8", "主动开始哨兵检测", writePath = true),
+        // ⚠️ #8 自 t21 起**不再自己下发**：它报告"巡检前置那次下发"的结果
+        //    （成功 PASS / 失败 FAIL / 未下发按原因分派）。故它不再是"写路径类、默认关"——
+        //    示例配置里 `enabled: true`，它就会跑；`writePath` 标记保留（它依赖写动作，
+        //    没有写权限时结论是 SKIPPED_ROLE，同样是"跑过"）。
+        Spec("8", "哨兵下发结果", writePath = true),
         Spec("9", "哨兵检测状态", writePath = true),
         Spec("10", "哨兵/MON 灭灯"),
         Spec("11", "TKP1OMC 光口使用"),

@@ -154,6 +154,8 @@ internal fun runItem(
     snapshot: DeviceSnapshot,
     config: Map<String, Any?>,
     ctx: FakeCoreContext = FakeCoreContext(),
+    /** 本轮哨兵结局（#8 的判据输入；#9 也读它区分来源）。 */
+    sentry: com.oecm.plugin.SentryObservation? = null,
 ): List<CheckResult> {
     item.onLoad(ctx)
     item.onStart()
@@ -163,7 +165,7 @@ internal fun runItem(
     val view = RecordingCheckConfigView(config)
     return kotlinx.coroutines.runBlocking {
         try {
-            item.run(FakeCheckContext(snapshot, view)).results
+            item.run(FakeCheckContext(snapshot, view, sentry = sentry)).results
         } finally {
             assertDeclaresEveryAccessedKey(item, view)
         }

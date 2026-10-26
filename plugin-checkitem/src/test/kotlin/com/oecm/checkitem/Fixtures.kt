@@ -58,6 +58,8 @@ internal class FakeCheckContext(
     override val snapshot: DeviceSnapshot,
     override val config: CheckConfigView,
     override val clock: Clock = Clock.systemUTC(),
+    /** 本轮哨兵结局（#8 的判据输入；#9 用它区分"本轮触发后轮询"与"快照原值"）。 */
+    override val sentry: com.oecm.plugin.SentryObservation? = null,
 ) : CheckContext {
     constructor(snapshot: DeviceSnapshot, config: Map<String, Any?>) : this(snapshot, MapCheckConfigView(config))
 }

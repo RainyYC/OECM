@@ -21,6 +21,18 @@ data class CheckResult(
     val expected: String? = null,
     val actual: String? = null,
     val detail: String? = null,
+    /**
+     * 这条结果的**判据来源**（机读闭集；null = 该检查项不区分来源）。
+     *
+     * · `post_trigger`：值来自**本轮巡检自己触发**的那次写 + 轮询（见 `SentryObservation`）；
+     * · `snapshot`：值来自本次取数的快照，即**取数那一刻设备上的值**（可能是上一轮留下的）。
+     *
+     * ⚠️ 为什么必须是结构化的字段而不是 detail 里的一句话：巡检含写操作，
+     *    同一个口的两份值（快照原值 / 触发后轮询）在报表里长得一模一样。
+     *    只写一句话的话，任何消费方（面板、聚合、下游）都得再解析文本才判断得出
+     *    "这条到底是不是本轮测的" —— 那就是把判断责任推给了每个消费方。
+     */
+    val source: String? = null,
 )
 
 /**

@@ -613,11 +613,13 @@ class SentryStateCheckItem : BaseCheckItemPlugin() {
 
     override fun evaluate(ctx: CheckContext): List<CheckResult> {
         val observed = ctx.sentry
+        // ⚠️ 只有**真的下发过**才谈"触发后轮询"：#8 之后 observation 在"没下发/失败"时也非空，
+        //    若照传 summary，本项会在没下发的那一轮说"来源：触发后轮询"——那是假话。
         return SentryStateJudge.run(
             snapshot = ctx.snapshot,
             config = SentryStateReader.read(ctx.config),
             observedStates = observed?.statesByPort ?: emptyMap(),
-            observationSummary = observed?.summary(),
+            observationSummary = observed?.takeIf { it.ran }?.summary(),
         )
     }
 }

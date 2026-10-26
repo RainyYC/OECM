@@ -315,15 +315,12 @@ internal object InspectionRunner {
                         )
                         sentryResult = result
                         onSentry?.invoke(result)
-                        // 把"本轮触发后轮询到的终态"交给判定层（#9 据此区分"本轮"与"遗留"）
-                        (result as? InspectionSentry.Result.Started)?.let {
-                            SentryObservation(
-                                statesByPort = it.statesByPort,
-                                polls = it.polls,
-                                elapsedMs = it.elapsedMs,
-                                timedOut = it.timedOut,
-                            )
-                        }
+                        // 把本轮哨兵的**结局**交给判定层：
+                        //   · #9 据此区分"本轮触发后轮询"与"快照原值"（statesByPort 为空即没下发）；
+                        //   · #8 据此报告"这一次下发成功/失败"（state/reason）。
+                        //   ⚠️ **三种结局都要交**（不只是成功）：否则 #8 在"没下发"/"失败"时
+                        //      只能看到 null，分不清"设备没能力口"与"本轮根本没跑"。
+                        InspectionSentry.observationOf(result)
                     })
                 }
             } catch (e: SnapshotUnavailableException) {
