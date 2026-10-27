@@ -11,6 +11,44 @@
 
 ---
 
+## 0.0 ★ 全程无面板：一条脚本走完（设备操作也在接口里）
+
+**结论：可以完全不依赖 DSH 前端。** DSH 只是这套 HTTP 的 UI；设备增删、信任锚、凭据、
+触发巡检、读进度、取报告**全部有接口**。现成脚本：
+
+```bash
+tools/headless-e2e.sh --id DEV-1 --host 10.0.0.9 --port 830 \
+                      --user <设备账号> --password '<设备口令>' [--keep]
+```
+
+它按顺序做六件事（每步都打印原始响应）：
+
+| 步 | 接口 | 说明 |
+|---|---|---|
+| ① | `POST /api/devices/trust/probe-host` | **无状态**取对端指纹（不落库、不建链到设备之外） |
+| ② | `POST /api/devices` | 带 `hostKey` ⇒ **直接 CONFIRMED**，不需要再走 probe/confirm 两步 |
+| ③ | `POST /api/devices/credentials` | 写设备凭据；**没信任锚会被拒**（fail-closed，不是 bug） |
+| ④ | `POST /api/inspection/triggers` | 触发巡检（⚠️ **含一次设备写**：哨兵检测下发） |
+| ⑤ | `GET /api/inspection/progress?device=` | 轮询；哨兵阶段会带 `progress{settled,total,notTestable,etaMs}` |
+| ⑥ | `GET /api/inspection-report?id=` | 取报告；脚本会打印 `counts` 与结论分布 |
+| ⑦ | `DELETE /api/devices?id=` | 删设备 + 删凭据（报告保留）；`--keep` 可跳过 |
+
+### 三个必须知道的约束（否则会卡住）
+
+1. **令牌必须是 `source=human`**。机器身份（agent）的能力上限是
+   `{inspection.read, inspection.request, device.read, device.request}` —— **没有**
+   `device.manage` / `device.credential.write` / `inspection.trigger`。
+   这是 `ApiCapability.ceilingOf` 里写死的（"每次要单次审批"因此是能力不可达，不是流程约定）。
+   脚本默认从令牌文件里挑 `source=human` 那一行。
+2. **令牌要手工加进文件，且改完必须重启 OECM 进程才生效**（文件头自己写着）。没有自助签发/轮换。
+3. **报告只存内存**：OECM 重启后 `GET /api/inspection-report` 会 `no_report`。外部服务要自己留存。
+
+### 目前接口**没有**做的一件事（若测试场景需要，请提前说）
+
+**交叉连接的建/删**：只有 `GET /api/devices/cross-links`（只读）。
+写路径的引擎能力（同会话 + 提交后读回校验）已经在，但**没有对外路由**。
+如果测试场景包含"建交叉 / 删交叉"，这块要补（约需新增 2 条写路由 + 审计 + 面板）。
+
 ## 0. 三十秒上手
 
 ```bash
