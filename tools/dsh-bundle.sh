@@ -171,6 +171,26 @@ oecm.web.authFile=__DSH_HOME__/oecm-api-auth.tsv
 # devices.<id>.host=…
 EOF
 
+# ---- ⑤.5 skills：把随包的 skill 放进 DSH 的**用户级** skills 目录 -----------
+# ⚠️ 为什么是 `$DSH_HOME/skills`：DSH 的 skill 发现根里有 `<DSH_HOME>/skills/<名字>/SKILL.md`
+#    （见 dsh-skill-filesystem 的 roots()）。包里的 DSH 是 OSS 版、**没有 MCP**，
+#    所以"让对话能查设备状态"只能靠：只读 CLI（`oecm api`）+ 这份 skill 教它怎么读。
+SKILLS_SRC="$ROOT/docs/skills"
+SKILLS_DST="$STAGE_HOME/skills"
+if [ -d "$SKILLS_SRC" ]; then
+  mkdir -p "$SKILLS_DST"
+  for d in "$SKILLS_SRC"/*/; do
+    [ -f "$d/SKILL.md" ] || continue
+    name="$(basename "$d")"
+    rm -rf "$SKILLS_DST/$name"
+    mkdir -p "$SKILLS_DST/$name"
+    cp -a "$d." "$SKILLS_DST/$name/"
+    echo "▸ skill 已随包：$name（$SKILLS_DST/$name/SKILL.md）"
+  done
+else
+  echo "⚠️ 没有 $SKILLS_SRC —— 包内 DSH 将不会知道怎么用 oecm api 查设备状态"
+fi
+
 # ---- ⑥ 启动器（用包里的 node + 相对路径 ⇒ 搬到哪都行）------------------------
 mkdir -p "$BUNDLE_ROOT/bin"
 cat > "$BUNDLE_ROOT/bin/dsh" <<'EOF'

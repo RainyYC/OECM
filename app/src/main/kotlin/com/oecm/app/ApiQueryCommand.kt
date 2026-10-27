@@ -175,7 +175,7 @@ internal object ApiQueryCommand {
      */
     internal fun validatePath(path: String): String? = when {
         path.isBlank() -> "缺少路径（例：/api/devices）"
-        !path.startsWith("/") -> "路径必须以 / 开头（这是**本机**路径，不是完整 URL）：原样收到 '$path'"
+        !path.startsWith("/") -> "路径必须以 / 开头（这是本机路径，不是完整 URL）：原样收到 '$path'"
         path.startsWith("//") -> "路径不得以 // 开头（会被读成另一台主机）：'$path'"
         path.any { it.isWhitespace() || it.isISOControl() } -> "路径不得含空白或控制字符：'$path'"
         else -> null
@@ -191,7 +191,7 @@ internal object ApiQueryCommand {
         if (!Files.exists(authFile)) {
             throw IllegalStateException(
                 "令牌文件不存在：${authFile.toAbsolutePath()}。" +
-                    "（后端首次启动会生成它；若后端还没起过，先起一次 `oecm serve`。）",
+                    "（后端首次启动会生成它；若后端还没起过，先起一次 oecm serve。）",
             )
         }
         val lines = try {
@@ -248,7 +248,7 @@ internal object ApiQueryCommand {
             val cred = Regex("\"credential\":\"([^\"]*)\"").find(seg)?.groupValues?.get(1).orEmpty()
             appendLine("  ${i + 1}. $id  $host:$port  信任=$trust  凭据=$cred")
         }
-        append("提示：要报告就 `oecm api \"/api/inspection-report?id=<设备id>\" --json`")
+        append("提示：要报告就 oecm api \"/api/inspection-report?id=<设备id>\" --json")
     }
 
     /** 报告摘要：counts + 未跑项（不做结论，结论在 JSON 里）。 */

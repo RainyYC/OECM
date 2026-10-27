@@ -81,6 +81,10 @@ object AppMain {
                 out(renderConfig(config))
                 EXIT_OK
             }
+            // ★ 只读查询面（给包内 DSH 的模型用）：**不需要装配运行时**——
+            //   它只发一条 GET，不碰插件/设备/凭据。少装一次就少一片"启动期失败"的面。
+            is Command.Api -> ApiQueryCommand.run(inv.command.path, config, inv.command.json, out, err)
+            is Command.DevicesList -> ApiQueryCommand.run("/api/devices", config, inv.command.json, out, err)
             is Command.PluginsList, is Command.PluginsInstall, is Command.PluginsUnload,
             is Command.PluginsReload, is Command.Demo, is Command.Serve, is Command.CheckRun ->
                 withRuntime(config, env, err) { runtime ->
@@ -164,6 +168,7 @@ object AppMain {
                         }
                         is Command.Help -> EXIT_OK
                         is Command.ConfigShow -> EXIT_OK
+                        is Command.Api, is Command.DevicesList -> EXIT_OK // 上面已处理
                         is Command.PluginsInstall, is Command.PluginsUnload, is Command.PluginsReload -> EXIT_OK
                         is Command.CheckRun -> EXIT_OK // 上面已处理（when 需要穷尽）
                     }

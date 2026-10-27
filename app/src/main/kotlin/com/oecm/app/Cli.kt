@@ -73,6 +73,20 @@ sealed interface Command {
         val mockDevice: Boolean = false,
     ) : Command
 
+    /**
+     * `api <path>` —— 对**本机**只读 HTTP 面发一条 GET，打印 JSON。
+     *
+     * ⚠️ **没有** method/body 参数：本命令只会发 GET（见 `ApiQueryCommand` 的文件头）。
+     *    读者是包内 DSH 里的模型（OSS 版没有 MCP，只能靠命令拿真实数据）。
+     *
+     * @param path 以 `/` 开头的本机路径（`/api/devices`）
+     * @param json true = 原样打印服务端 JSON；false = 人读摘要
+     */
+    data class Api(val path: String, val json: Boolean = false) : Command
+
+    /** `devices list` —— `api /api/devices` 的便捷别名（人读摘要；`--json` 原样）。 */
+    data class DevicesList(val json: Boolean = false) : Command
+
     /** `help` —— 用法。 */
     data object Help : Command
 }
@@ -112,6 +126,10 @@ object Cli {
                                     （--mock = 进程内 mock 设备，仅开发/验收）
           demo                      无设备端到端：进程内 mock 设备 + 真实传输层 → 报告
           config show               打印生效配置（凭据永不打印，§9.2）
+          api <path> [--json]       只读：对 http://127.0.0.1:<oecm.web.port><path> 发一条 GET
+                                    并打印结果（--json = 原样 JSON；缺省 = 人读摘要）
+                                    ⚠️ 本命令只发 GET：不接受写方法/请求体参数（给模型用）
+          devices list [--json]     设备清单（= api /api/devices）；--json 原样
           help                      本用法
 
         退出码：
@@ -124,6 +142,9 @@ object Cli {
           5  设备被拒接入（档案/§9.7 白名单/信任锚/凭据）—— 不是设备有问题，是配置或授权问题
           6  巡检跑完了，但报告里有 FAIL 结论（业务问题）
           7  取不到快照 ⇒ 无法产出结论（如交叉数据不可用；与"全绿"和"有 FAIL"都不同）
+             api / devices list 也用它：连不上本机后端（连接被拒/超时）
+          ⚠️ api 读报告时，no_report（该设备本次启动以来还没跑过巡检）不是失败：
+             退出码 0，JSON 原样保留 —— "没有报告"是一个有效答案。
 
         全局选项：
           --config=<文件>           配置文件路径（键值形式，见 app/src/README.md）
@@ -209,6 +230,8 @@ object Cli {
                 }
                 Command.ConfigShow
             }
+            "api" -> parseApi(rest.drop(1)) ?: return Invocation.Invalid(apiUsageError(rest.drop(1)))
+            "devices" -> parseDevices(rest.drop(1)) ?: return Invocation.Invalid(devicesUsageError(rest.drop(1)))
             else -> return Invocation.Invalid("未知命令：${rest.first()}")
         }
         return Invocation.Run(command, configPath)
@@ -229,6 +252,54 @@ object Cli {
             else -> null
         }
         else -> null
+    }
+
+    /**
+     * `api <path> [--json]` 的解析。
+     *
+     * ⚠️ 这里**主动**把 `--method` / `--data` / `-X` 认出来并拒绝（而不是让它们
+     *    落进"未知参数"）：模型会照着 curl 的习惯去试，提示必须直接说清"本命令只读"。
+     */
+    private fun parseApi(args: List<String>): Command? {
+        val json = args.any { it == "--json" }
+        val rest = args.filterNot { it == "--json" }
+        if (rest.any { it.startsWith("--method") || it.startsWith("--data") || it == "-X" || it.startsWith("-X") }) {
+            return null
+        }
+        val path = rest.firstOrNull() ?: return null
+        if (rest.size != 1) return null
+        if (ApiQueryCommand.validatePath(path) != null) return null
+        return Command.Api(path, json)
+    }
+
+    /** `devices list [--json]`。 */
+    private fun parseDevices(args: List<String>): Command? {
+        if (args.firstOrNull() != "list") return null
+        val rest = args.drop(1)
+        val unknown = rest.firstOrNull { it != "--json" }
+        if (unknown != null) return null
+        return Command.DevicesList(json = rest.any { it == "--json" })
+    }
+
+    /** `api` 的具体提示（把"只读"这件事说在前面）。 */
+    private fun apiUsageError(args: List<String>): String {
+        val writeFlag = args.firstOrNull {
+            it.startsWith("--method") || it.startsWith("--data") || it.startsWith("-X")
+        }
+        if (writeFlag != null) {
+            return "api 是只读命令：不接受 $writeFlag（本命令只会发 GET）。" +
+                "要改设备请走审批线（见 docs/API-接口文档.md 的写路径章节），不要用本命令。"
+        }
+        val path = args.firstOrNull { !it.startsWith("--") }
+            ?: return "api 需要一个路径：oecm api /api/devices [--json]"
+        ApiQueryCommand.validatePath(path)?.let { return "api 的路径不合法：$it" }
+        return "api 只接受 <path> [--json]（原样收到：${args.joinToString(" ")}）"
+    }
+
+    private fun devicesUsageError(args: List<String>): String = when {
+        args.isEmpty() -> "devices 需要子命令：devices list [--json]"
+        args.first() != "list" -> "devices 只支持子命令 list（原样收到：${args.first()}）"
+        else -> "devices list 只接受 --json（原样收到：${args.drop(1).joinToString(" ")}）"
     }
 
     /** `check` 的子命令解析。 */
