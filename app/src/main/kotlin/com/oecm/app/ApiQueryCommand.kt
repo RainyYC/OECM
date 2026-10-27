@@ -30,6 +30,22 @@
  *     只是本命令不发写请求。把"我们借了人令牌"这件事说出来，别让它变成默认的悄悄话。
  *
  * ============================================================================
+ * 【查询命令**不需要完整配置**：没有 `--config` 也能查】
+ *
+ *   `serve` / `check run` / `plugins` 都需要完整配置（插件库、凭据库、设备表……），
+ *   而本命令只用到两个键：`oecm.web.port` 与 `oecm.web.authFile`。
+ *   为了"临时查一下"和"对话里查一下"不必先找配置文件，这里有一套**查询默认值**：
+ *
+ *     · port     = 3921（本仓 `oecm.web.port` 的常用值；见 [DEFAULT_PORT]）
+ *     · authFile = <cwd>/.dsh-home/oecm-api-auth.tsv，找不到再试 ~/.dsh-home/…
+ *
+ *   ⚠️ 这套默认值**只属于查询命令**（见 [resolveTarget] 的唯一出口）。
+ *      仓库类命令的纪律一个字没动：没有配置文件时它们照样"响亮失败"，
+ *      绝不退回 cwd 去决定插件库/凭据库在哪（那是安全问题，不只是卫生问题）。
+ *   ⚠️ 实际用的 port / authFile **打到 stderr**（一行）：排查时第一眼要能看到
+ *      "它到底连的是谁、读的是哪份令牌"，而 stdout 只放数据。
+ *
+ * ============================================================================
  * 【输出：`--json` 原样，非 `--json` 人读摘要】
  *
  *   `--json` 必须**一个字节都不改**：模型/脚本要按服务端真实形状解析；
@@ -63,6 +79,52 @@ internal object ApiQueryCommand {
     /** 单次请求超时：只读查询不该挂住（后端在本机，5s 足够）。 */
     private val REQUEST_TIMEOUT: Duration = Duration.ofSeconds(10)
 
+    /**
+     * **查询默认端口**：没有配置文件时连这个口。
+     *
+     * 依据：本仓开发/现场都用 `oecm.web.port=3921`（见 `docs/API-接口文档.md` 与运维手册）。
+     * ⚠️ 只在**没有** `--config`/`OECM_CONFIG` 时生效；配了就以配置里的为准。
+     */
+    const val DEFAULT_PORT: Int = 3921
+
+    /** 查询默认令牌文件的**相对**部分（依次相对 cwd、用户主目录）。 */
+    private val DEFAULT_AUTH_RELATIVE: Path = Path.of(".dsh-home", "oecm-api-auth.tsv")
+
+    /**
+     * 一次查询要连哪儿、读哪份令牌。
+     *
+     * @param origin 人话来源（"配置文件 / 查询默认值"），只进 stderr 那一行
+     */
+    internal data class QueryTarget(val port: Int, val authFile: Path, val origin: String)
+
+    /**
+     * 解析查询目标（**唯一的默认值出口**）。
+     *
+     * 查找顺序（authFile）：
+     *   ① 有配置 ⇒ 用配置里的 `oecm.web.authFile`（原样）；
+     *   ② 没有配置 ⇒ `<cwd>/.dsh-home/oecm-api-auth.tsv`；
+     *   ③ 它不存在 ⇒ `~/.dsh-home/oecm-api-auth.tsv`；
+     *   ④ 两个都没有 ⇒ 仍返回 ②（让后面的"令牌文件不存在"报错指到一个**具体**路径）。
+     */
+    internal fun resolveTarget(
+        config: AppConfig?,
+        cwd: Path = Path.of("").toAbsolutePath(),
+        home: Path = Path.of(System.getProperty("user.home", ".")),
+        defaultPort: Int = DEFAULT_PORT,
+    ): QueryTarget {
+        if (config != null) {
+            return QueryTarget(config.web.port, config.web.authFile, "配置文件")
+        }
+        val inCwd = cwd.resolve(DEFAULT_AUTH_RELATIVE)
+        val inHome = home.resolve(DEFAULT_AUTH_RELATIVE)
+        val authFile = when {
+            Files.isRegularFile(inCwd) -> inCwd
+            Files.isRegularFile(inHome) -> inHome
+            else -> inCwd
+        }
+        return QueryTarget(defaultPort, authFile, "查询默认值")
+    }
+
     /** 一条令牌（只保留定位与来源，令牌本体不进日志/输出）。 */
     internal data class TokenChoice(val token: String, val userId: String, val source: String)
 
@@ -78,18 +140,25 @@ internal object ApiQueryCommand {
      */
     fun run(
         path: String,
-        config: AppConfig,
+        config: AppConfig?,
         json: Boolean,
         out: (String) -> Unit,
         err: (String) -> Unit,
+        /** 仅供测试注入：cwd / 主目录 / 默认端口。生产用缺省值。 */
+        cwd: Path = Path.of("").toAbsolutePath(),
+        home: Path = Path.of(System.getProperty("user.home", ".")),
+        defaultPort: Int = DEFAULT_PORT,
     ): Int {
         validatePath(path)?.let { problem ->
             err("参数错误：$problem")
             err("用法：oecm api <path> [--json]   例：oecm api /api/devices --json")
             return EXIT_USAGE
         }
+        val target = resolveTarget(config, cwd, home, defaultPort)
+        // ⚠️ 这一行只进 stderr：排查时第一眼要能看到"连的是谁、读的哪份令牌"，但 stdout 只放数据。
+        err("查询目标：http://127.0.0.1:${target.port}（令牌文件 ${target.authFile}；来源：${target.origin}）")
         val choice = try {
-            chooseToken(config.web.authFile)
+            chooseToken(target.authFile)
         } catch (e: IllegalStateException) {
             err("参数错误：${e.message}")
             return EXIT_USAGE
@@ -101,7 +170,7 @@ internal object ApiQueryCommand {
             )
         }
 
-        val url = "http://127.0.0.1:${config.web.port}$path"
+        val url = "http://127.0.0.1:${target.port}$path"
         val request = HttpRequest.newBuilder(URI.create(url))
             .timeout(REQUEST_TIMEOUT)
             .header("Authorization", "Bearer ${choice.token}")
@@ -113,11 +182,11 @@ internal object ApiQueryCommand {
             HttpClient.newBuilder().connectTimeout(REQUEST_TIMEOUT).build()
                 .send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
         } catch (e: ConnectException) {
-            err("连不上 OECM（127.0.0.1:${config.web.port}）：后端没在跑，或 ${ConfigKeys.WEB_ENABLED}=false。")
-            err("处置：先起服务（oecm serve …），或确认配置里的 ${ConfigKeys.WEB_PORT}。")
+            err("连不上 OECM（127.0.0.1:${target.port}）：后端没在跑，或 ${ConfigKeys.WEB_ENABLED}=false。")
+            err("处置：① 先起服务（oecm serve …）；② 或用 --config=<文件>/OECM_CONFIG 指定要连哪份配置。")
             return EXIT_UNREACHABLE
         } catch (e: java.io.IOException) {
-            err("请求失败（127.0.0.1:${config.web.port}）：${e.javaClass.simpleName}: ${e.message}")
+            err("请求失败（127.0.0.1:${target.port}）：${e.javaClass.simpleName}: ${e.message}")
             err("处置：确认后端在跑、端口对得上（${ConfigKeys.WEB_PORT}）。")
             return EXIT_UNREACHABLE
         } catch (e: InterruptedException) {
@@ -146,7 +215,7 @@ internal object ApiQueryCommand {
             }
             401 -> {
                 out(body)
-                err("令牌无效或缺失（HTTP 401）：令牌文件 ${config.web.authFile.toAbsolutePath()} 里的值可能已过期。")
+                err("令牌无效或缺失（HTTP 401）：令牌文件 ${target.authFile.toAbsolutePath()} 里的值可能已过期。")
                 1
             }
             403 -> {

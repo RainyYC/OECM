@@ -82,12 +82,26 @@ class ApiQueryCommandTest {
 
     private data class Run(val code: Int, val out: String, val err: String)
 
-    private fun run(path: String, cfg: AppConfig, json: Boolean = false): Run {
+    private fun run(
+        path: String,
+        cfg: AppConfig?,
+        json: Boolean = false,
+        cwd: Path = Path.of("").toAbsolutePath(),
+        home: Path = Path.of(System.getProperty("user.home", ".")),
+        defaultPort: Int = ApiQueryCommand.DEFAULT_PORT,
+    ): Run {
         val out = StringBuilder()
         val err = StringBuilder()
-        val code = ApiQueryCommand.run(path, cfg, json, { out.appendLine(it) }, { err.appendLine(it) })
+        val code = ApiQueryCommand.run(
+            path = path, config = cfg, json = json,
+            out = { out.appendLine(it) }, err = { err.appendLine(it) },
+            cwd = cwd, home = home, defaultPort = defaultPort,
+        )
         return Run(code, out.toString(), err.toString())
     }
+
+    /** 端点已用完的端口（先绑再放），用来测"连不上"。 */
+    private fun deadPort(): Int = java.net.ServerSocket(0).let { it.localPort.also { _ -> it.close() } }
 
     private val agentToken = "a".repeat(32)
     private val humanToken = "h".repeat(32)
@@ -142,7 +156,9 @@ class ApiQueryCommandTest {
             assertEquals(body, r.out.trim(), "原样透传：一个字节都不许改")
             assertEquals(listOf("GET /api/devices"), stub.requests)
             assertEquals("Bearer $agentToken", stub.authHeaders.single(), "必须带 agent 令牌")
-            assertTrue(r.err.isBlank(), "用 agent 令牌时不该有警告：${r.err}")
+            // ⚠️ t27 起 stderr 恒有一行"查询目标"（排查用）；这里断言的是**没有 human 警告**，
+            //    仍然抓"用 agent 却抱怨令牌"这种噪音。
+            assertFalse(r.err.contains("human"), "用 agent 令牌时不该有 human 警告：${r.err}")
         }
     }
 
@@ -277,7 +293,8 @@ class ApiQueryCommandTest {
             run("/api/devices", config(dir, stub.port, both), json = true).let { r ->
                 assertEquals(0, r.code, r.err)
                 assertEquals("Bearer $agentToken", stub.authHeaders.last(), "必须优先 agent 令牌")
-                assertTrue(r.err.isBlank(), "用 agent 时不该有警告：${r.err}")
+                // 同上：只许有"查询目标"那一行，不许有 human 警告
+                assertFalse(r.err.contains("human"), "用 agent 时不该有 human 警告：${r.err}")
             }
             // ② 只有 human：用它，但**必须**警告（"我们借了能写的令牌"不能是悄悄话）
             val humanOnly = tokens(dir, "$humanToken operator human")
@@ -288,6 +305,104 @@ class ApiQueryCommandTest {
                 assertTrue(r.err.contains("能写设备"), "要说清这条令牌的后果：${r.err}")
             }
         }
+    }
+
+    // ========================================================================
+    // ⑥ 查询命令**不需要** --config（t27）
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ 没有 --config 也能查：用查询默认值（port=3921 的口径），stderr 写明连的是谁/读哪份令牌")
+    fun queryWorksWithoutConfig(@TempDir dir: Path) {
+        // 桩服务绑在临时端口 ⇒ 用 defaultPort 注入口径（生产缺省仍是 3921，下面单独钉住）
+        Stub(200, """{"devices":[],"count":0}""").use { stub ->
+            val cwd = Files.createDirectories(dir.resolve("work"))
+            val auth = Files.createDirectories(cwd.resolve(".dsh-home")).resolve("oecm-api-auth.tsv")
+            Files.writeString(auth, "$agentToken operator agent\n")
+            val r = run("/api/devices", cfg = null, json = true, cwd = cwd, home = dir.resolve("home"), defaultPort = stub.port)
+            assertEquals(0, r.code, r.err)
+            assertEquals("""{"devices":[],"count":0}""", r.out.trim())
+            // ★ stderr 必须写明实际连的地址与令牌文件（排查第一眼）
+            assertTrue(r.err.contains("查询目标：http://127.0.0.1:${stub.port}"), r.err)
+            assertTrue(r.err.contains(auth.toString()), r.err)
+            assertTrue(r.err.contains("查询默认值"), "要说清端口是默认值还是配置来的：${r.err}")
+            assertFalse(r.out.contains("查询目标"), "这行不许进 stdout（stdout 只放数据）：${r.out}")
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 查询默认值就是 3921，令牌文件按 <cwd>/.dsh-home 再 ~/.dsh-home 的顺序找")
+    fun queryDefaultTargetResolution(@TempDir dir: Path) {
+        assertEquals(3921, ApiQueryCommand.DEFAULT_PORT, "缺省端口被钉住（文档/skill 都按 3921 写）")
+
+        val cwd = Files.createDirectories(dir.resolve("cwd"))
+        val home = Files.createDirectories(dir.resolve("home"))
+        val relative = Path.of(".dsh-home", "oecm-api-auth.tsv")
+
+        // ① 两处都没有：返回 cwd 那条（让"令牌文件不存在"报错指到一个具体路径）
+        val neither = ApiQueryCommand.resolveTarget(null, cwd, home)
+        assertEquals(3921, neither.port)
+        assertEquals(cwd.resolve(relative), neither.authFile)
+        assertEquals("查询默认值", neither.origin)
+
+        // ② 只有 home 有 ⇒ 用 home 的
+        Files.createDirectories(home.resolve(".dsh-home"))
+        Files.writeString(home.resolve(relative), "$agentToken operator agent\n")
+        assertEquals(home.resolve(relative), ApiQueryCommand.resolveTarget(null, cwd, home).authFile)
+
+        // ③ cwd 也有 ⇒ cwd 优先（"我就站在这台机器的部署目录里"是更强的意图）
+        Files.createDirectories(cwd.resolve(".dsh-home"))
+        Files.writeString(cwd.resolve(relative), "$humanToken operator human\n")
+        assertEquals(cwd.resolve(relative), ApiQueryCommand.resolveTarget(null, cwd, home).authFile)
+    }
+
+    @Test
+    @DisplayName("★ 给了 --config 就以配置为准（port 与 authFile 都来自配置，不再用查询默认值）")
+    fun configOverridesQueryDefaults(@TempDir dir: Path) {
+        val auth = dir.resolve("from-config.tsv")
+        Files.writeString(auth, "$agentToken operator agent\n")
+        val cfg = config(dir, 45678, auth)
+        val t = ApiQueryCommand.resolveTarget(cfg, dir, dir)
+        assertEquals(45678, t.port)
+        assertEquals(auth, t.authFile)
+        assertEquals("配置文件", t.origin)
+    }
+
+    // ========================================================================
+    // ⑦ OECM_CONFIG 与参数顺序（t27）
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ OECM_CONFIG 与 --config 等价，且 --config 优先")
+    fun oecmConfigEnvAndPrecedence(@TempDir dir: Path) {
+        val fromEnv = dir.resolve("env.properties")
+        val fromFlag = dir.resolve("flag.properties")
+        val envOnly = Cli.parse(listOf("api", "/api/devices"), mapOf("OECM_CONFIG" to fromEnv.toString()))
+        assertEquals(fromEnv, (envOnly as Invocation.Run).configPath, "OECM_CONFIG 应当等价于 --config")
+        val both = Cli.parse(
+            listOf("--config=$fromFlag", "api", "/api/devices"),
+            mapOf("OECM_CONFIG" to fromEnv.toString()),
+        )
+        assertEquals(fromFlag, (both as Invocation.Run).configPath, "--config 优先于 OECM_CONFIG")
+    }
+
+    @Test
+    @DisplayName("★★ 参数顺序两种都能用：--config 在前 / 在后；--json 跟在子命令后面")
+    fun flagOrderIsForgiving() {
+        val a = Cli.parse(listOf("--config=/tmp/a.properties", "api", "/api/devices", "--json"))
+        assertEquals(Command.Api("/api/devices", true), (a as Invocation.Run).command)
+        assertEquals(Path.of("/tmp/a.properties"), a.configPath)
+
+        val b = Cli.parse(listOf("api", "--json", "/api/devices", "--config=/tmp/b.properties"))
+        assertEquals(Command.Api("/api/devices", true), (b as Invocation.Run).command, "路径与 --json 的先后也无所谓")
+        assertEquals(Path.of("/tmp/b.properties"), b.configPath)
+
+        // 把子命令选项写到子命令**前面** ⇒ 给可读提示（而不是"未知命令"）
+        val wrong = Cli.parse(listOf("--json", "api", "/api/devices"))
+        assertTrue(wrong is Invocation.Invalid, "$wrong")
+        val msg = (wrong as Invocation.Invalid).message
+        assertTrue(msg.contains("全局选项只有"), "要说清前面能放什么：$msg")
+        assertTrue(msg.contains("子命令之后"), "要指路：选项写在子命令之后：$msg")
     }
 
     @Test

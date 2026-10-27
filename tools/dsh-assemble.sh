@@ -34,7 +34,13 @@ TOKEN_FILE="${OECM_API_TOKEN_FILE:-$DSH_HOME/oecm-api-auth.tsv}"
 # ---- ⚠️ 必须钉死 launcher ----------------------------------------------------
 # 本机 PATH 上的 `dsh` 是 0.1.2-rc.1（**没有** --from-default-profile），
 # pnpm 全局装的才是 0.2.0-rc.2。发行里出现"用哪个 dsh"的歧义 = 装配出来的东西不可复现。
-DSH_VERSION_EXPECTED="${DSH_VERSION_EXPECTED:-0.2.0-rc.2}"
+# 默认**探测**本机已装的版本，而不是写死：写死会在版本不同的机器上直接失败
+# （2026-10-27 实测：本机装的是 0.2.1-rc.2，脚本钉 0.2.0-rc.2 ⇒ 装配/打包都失败）。
+DSH_VERSION_EXPECTED="${DSH_VERSION_EXPECTED:-$(
+  ls -d "${HOME}/.local/share/pnpm/global/5/.pnpm/@deepseek-ai+dsh@0.2."*_*/ 2>/dev/null \
+    | sed -E 's|.*@deepseek-ai\+dsh@([^_]+)_.*|\1|' | sort -V | tail -1
+)}"
+[ -n "${DSH_VERSION_EXPECTED:-}" ] || { echo "✗ 探测不到已安装的 dsh 版本；请显式设 DSH_VERSION_EXPECTED=<版本>" >&2; exit 2; }
 if [ -z "${DSH_BIN:-}" ]; then
   DSH_BIN="$(ls -d "${HOME}/.local/share/pnpm/global/5/.pnpm/@deepseek-ai+dsh@${DSH_VERSION_EXPECTED}_"*/node_modules/@deepseek-ai/dsh/lib/bin.js 2>/dev/null | head -1 || true)"
 fi

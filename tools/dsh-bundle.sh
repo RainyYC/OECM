@@ -51,7 +51,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-DSH_VERSION_EXPECTED="${DSH_VERSION_EXPECTED:-0.2.0-rc.2}"
+# 默认**探测**本机已装的 DSH 版本，而不是写死一个（写死会在版本不同的机器上直接失败：
+# 2026-10-27 实测，本机 0.2.1-rc.2 而脚本钉 0.2.0-rc.2 ⇒ "找不到 dsh"）。
+DSH_VERSION_EXPECTED="${DSH_VERSION_EXPECTED:-$(
+  ls -d "${HOME}/.local/share/pnpm/global/5/.pnpm/@deepseek-ai+dsh@0.2."*_*/ 2>/dev/null \
+    | sed -E 's|.*@deepseek-ai\+dsh@([^_]+)_.*|\1|' | sort -V | tail -1
+)}"
+[ -n "${DSH_VERSION_EXPECTED:-}" ] || { echo "✗ 探测不到已安装的 dsh 版本；请显式设 DSH_VERSION_EXPECTED=<版本>" >&2; exit 2; }
 BUNDLE_VERSION="${BUNDLE_VERSION:-0.1.0}"
 if [ -z "${DSH_BIN:-}" ]; then
   DSH_BIN="$(ls -d "${HOME}/.local/share/pnpm/global/5/.pnpm/@deepseek-ai+dsh@${DSH_VERSION_EXPECTED}_"*/node_modules/@deepseek-ai/dsh/lib/bin.js 2>/dev/null | head -1 || true)"
@@ -198,7 +204,15 @@ cat > "$BUNDLE_ROOT/bin/dsh" <<'EOF'
 # 启动 DSH（用**包里**的 node 与 dsh，不依赖现场的 PATH/npm）
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export DSH_HOME="${DSH_HOME:-$HERE/dsh-home}"
+# ⚠️ **不要**写 "${DSH_HOME:-...}"：用户机器上很可能已经有一个 DSH（DSH_HOME 被设过），
+#    那样包内 DSH 会去**别人的 home** 找 profile —— 表现为
+#    `profile "oecm" does not exist`，或者更糟：静默启动另一套 profile/插件（2026-10-27 实测）。
+#    所以用**专用**变量 OECM_DSH_HOME 作为唯一逃生口，其余情况一律用包内 home。
+export DSH_HOME="${OECM_DSH_HOME:-$HERE/dsh-home}"
+if [ ! -d "$DSH_HOME/profiles" ]; then
+  echo "✗ DSH_HOME=$DSH_HOME 下没有 profiles/ —— 这个目录不是有效的 DSH home" >&2
+  exit 1
+fi
 exec "$HERE/node/bin/node" "$HERE/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"
 EOF
 cat > "$BUNDLE_ROOT/bin/oecm" <<'EOF'

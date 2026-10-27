@@ -232,7 +232,18 @@ object Cli {
             }
             "api" -> parseApi(rest.drop(1)) ?: return Invocation.Invalid(apiUsageError(rest.drop(1)))
             "devices" -> parseDevices(rest.drop(1)) ?: return Invocation.Invalid(devicesUsageError(rest.drop(1)))
-            else -> return Invocation.Invalid("未知命令：${rest.first()}")
+            // ⚠️ 把"看起来像全局选项"的东西写到子命令**前面**是最常见的写反
+            //    （`oecm --json api /api/devices`）：提示要直接说清该写到哪，
+            //    而不是甩一句"未知命令：--json"。
+            else -> return Invocation.Invalid(
+                if (rest.first().startsWith("-")) {
+                    "全局选项只有 --config=<文件> 与 --help（原样收到：${rest.first()}）。" +
+                        "子命令自己的选项要写在**子命令之后**，例如：" +
+                        "oecm api /api/devices --json、oecm --config=app.properties api /api/devices"
+                } else {
+                    "未知命令：${rest.first()}"
+                },
+            )
         }
         return Invocation.Run(command, configPath)
     }

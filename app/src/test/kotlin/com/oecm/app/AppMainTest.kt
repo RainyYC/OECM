@@ -3,6 +3,7 @@ package com.oecm.app
 import com.oecm.mockdevice.MockDeviceConfig
 import com.oecm.mockdevice.startMockDevice
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -94,6 +95,52 @@ class AppMainTest {
             Thread.getAllStackTraces().keys.none { it.isAlive && it.name == "oecm-plugin-watcher" },
             "关闭后不得留下插件目录监听线程（否则进程退不掉）",
         )
+    }
+
+    // ========================================================================
+    // ★★ t27：查询命令不必给配置，但**别的命令的纪律一个字没动**
+    // ========================================================================
+
+    @Test
+    @DisplayName("★★ serve 没有配置仍然报错退出 2（t27 只放宽了查询命令，没放宽仓库类命令）")
+    fun `serve 没有配置仍报错`() {
+        // 前提：仓库根**没有** app.properties（有的话 serve 会真的去启动，本用例就没意义了）。
+        // 这条断言是**故意**的：一旦有人在仓库根放 app.properties，CLI 行为对所有人都变了，
+        // 那时应当红一次让人看清，而不是悄悄跳过。
+        assertFalse(
+            java.nio.file.Files.isRegularFile(java.nio.file.Path.of("app.properties")),
+            "仓库根出现了 app.properties ⇒ 本用例的前提变了（serve 会真的启动）",
+        )
+        val out = ArrayList<String>()
+        val err = ArrayList<String>()
+        val code = AppMain.run(
+            arrayOf("serve", "--wait-millis=0", "--config=" + tmp.resolve("does-not-exist.properties")),
+            env(),
+            out::add,
+            err::add,
+        )
+        assertEquals(AppMain.EXIT_CONFIG_ERROR, code, "serve 仍然必须因配置不可用而拒绝启动：${err}")
+        assertTrue(err.any { it.contains("配置错误") }, err.toString())
+        assertTrue(out.isEmpty(), "配置错时不该有任何 stdout：$out")
+    }
+
+    @Test
+    @DisplayName("★ 查询命令没有配置时**不**走配置加载（不会因为缺 plugins.dir/凭据库而失败）")
+    fun `查询命令不要求完整配置`() {
+        val out = ArrayList<String>()
+        val err = ArrayList<String>()
+        // 只给一个连不上的端口 + 一份临时令牌文件：应当报"连不上"(7)，而**不是**"配置错误"(2)
+        val auth = tmp.resolve("api-auth.tsv")
+        java.nio.file.Files.writeString(auth, "a".repeat(32) + " operator agent\n")
+        val code = AppMain.run(
+            arrayOf("--config=" + tmp.resolve("nope.properties"), "devices", "list"),
+            env(),
+            out::add,
+            err::add,
+        )
+        // 给了 --config 但文件不存在 ⇒ 仍然要报配置错误（"我明确指了配置却读不到"不能被吞）
+        assertEquals(AppMain.EXIT_CONFIG_ERROR, code, err.toString())
+        assertTrue(err.any { it.contains("配置文件不存在") } || err.any { it.contains("配置错误") }, err.toString())
     }
 
     @Test

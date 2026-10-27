@@ -65,6 +65,26 @@ object AppMain {
             return EXIT_OK
         }
 
+        // ★ 查询命令（api / devices list）**不需要完整配置**：它们只用 port + authFile。
+        //   ⚠️ 其余命令（serve / check run / plugins …）照旧走完整配置加载——
+        //      没有配置文件时它们仍然"响亮失败"，不退回 cwd 去决定插件库/凭据库在哪。
+        if (inv.command is Command.Api || inv.command is Command.DevicesList) {
+            val config = inv.configPath?.let { path ->
+                try {
+                    AppConfigLoader.load(configPath = path, env = env)
+                } catch (e: ConfigException) {
+                    err("配置错误：${e.message}")
+                    return EXIT_CONFIG_ERROR
+                } catch (e: Exception) {
+                    err("配置读取失败：${e.message}")
+                    return EXIT_CONFIG_ERROR
+                }
+            }
+            val target = if (inv.command is Command.Api) inv.command.path else "/api/devices"
+            val json = if (inv.command is Command.Api) inv.command.json else (inv.command as Command.DevicesList).json
+            return ApiQueryCommand.run(target, config, json, out, err)
+        }
+
         val config = try {
             AppConfigLoader.load(configPath = inv.configPath, env = env)
         } catch (e: ConfigException) {
@@ -77,14 +97,12 @@ object AppMain {
 
         return when (inv.command) {
             is Command.Help -> EXIT_OK // 上面已处理（when 需要穷尽）
+            // 查询命令在上面就返回了（它们不需要完整配置）；这里只是让 when 穷尽。
+            is Command.Api, is Command.DevicesList -> EXIT_OK
             is Command.ConfigShow -> {
                 out(renderConfig(config))
                 EXIT_OK
             }
-            // ★ 只读查询面（给包内 DSH 的模型用）：**不需要装配运行时**——
-            //   它只发一条 GET，不碰插件/设备/凭据。少装一次就少一片"启动期失败"的面。
-            is Command.Api -> ApiQueryCommand.run(inv.command.path, config, inv.command.json, out, err)
-            is Command.DevicesList -> ApiQueryCommand.run("/api/devices", config, inv.command.json, out, err)
             is Command.PluginsList, is Command.PluginsInstall, is Command.PluginsUnload,
             is Command.PluginsReload, is Command.Demo, is Command.Serve, is Command.CheckRun ->
                 withRuntime(config, env, err) { runtime ->
