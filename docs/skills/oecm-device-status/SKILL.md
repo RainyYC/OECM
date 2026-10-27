@@ -29,6 +29,11 @@ oecm devices list --json
 oecm api "/api/inspection-report?id=<设备id>" --json
 ```
 
+
+> ⚠️ `oecm api` / `oecm devices list` 需要知道**连哪个后端**：
+> 若报「没有配置文件」，加 `--config=<OECM 配置>`（部署包内通常是安装目录下的 `oecm.properties`），
+> 或设环境变量 `OECM_CONFIG`。**不要**因此改 `serve` 的启动方式——那是两件事。
+
 其他可用路径（同样是 GET）：
 
 | 想知道 | 命令 |
