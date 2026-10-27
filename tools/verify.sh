@@ -35,15 +35,12 @@ set -euo pipefail
 #   读到 `zip END header not found`；随之而来的是各种"假红"与
 #   `NoClassDefFoundError ... $$inlined$...`（陈旧/半截 class），让人误判成代码问题。
 #
-#   ⇒ 所有 gradle 调用（verify / deploy-plugins / 手工构建）都在这里**串行化**：
-#     flock 独占，后到的排队等待，而不是并行写产物。
+#   ⚠️ 必须用 `flock --close`（**不要** `exec 9>` + 继承 fd）：
+#      Gradle daemon 是**长驻进程**，它会把继承来的锁 fd 一直拿着 ⇒ 之后所有构建永久排队
+#      （2026-10-27 实测：一次构建后，后续等了 15 分钟仍拿不到锁）。
+#      `--close` 让子进程不继承该 fd，锁由 flock 进程本身持有到命令结束。
 # ============================================================================
 BUILD_LOCK="${TMPDIR:-/tmp}/oecm-build.lock"
-exec 9>"$BUILD_LOCK"
-if ! flock -w "${OECM_BUILD_LOCK_WAIT:-1800}" 9; then
-  echo "等构建锁超时（${BUILD_LOCK}）：另有进程正在构建同一工作区" >&2
-  exit 1
-fi
 
 ALL_MODULES=(
   app engine host mock-device plugin-api plugin-checkitem plugin-loader
@@ -109,7 +106,8 @@ set +e
 #   ★ 这是【环境导致的假红】，与代码无关；加这个开关后同一棵树立刻全绿
 #   （1293 → 实测 1357 用例 / 0 失败 / 0 跳过）。
 #   ⚠️ 它只关掉 Gradle 的监视（省的是【inotify 实例】），不影响编译缓存与增量编译。
-./gradlew --offline --no-watch-fs --console=plain "${tasks[@]}"
+flock --close -w "${OECM_BUILD_LOCK_WAIT:-1800}" "$BUILD_LOCK" \
+  ./gradlew --offline --no-watch-fs --console=plain "${tasks[@]}"
 gradle_status=$?
 set -e
 elapsed=$(( $(date +%s) - started_epoch ))

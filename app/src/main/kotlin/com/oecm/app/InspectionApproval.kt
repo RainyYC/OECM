@@ -32,6 +32,7 @@ import com.oecm.host.approval.ClaimOutcome
 import com.oecm.host.approval.DecideOutcome
 import com.oecm.host.approval.ApproverIdentity
 import com.oecm.host.approval.InspectionRequest
+import com.oecm.host.approval.RequestState
 import com.oecm.host.audit.Actor
 import com.oecm.host.audit.AuditRecord
 import com.oecm.host.audit.Subject
@@ -199,6 +200,32 @@ internal class InspectionApproval(
                 "trust_not_confirmed",
                 mapOf("device" to request.deviceId, "required" to "trust.confirm"),
             )
+        }
+
+        // ---- ⓪.5 票本身还能不能用？**必须先于**"设备忙"----
+        // ⚠️ 反面情形（真实发生）：票已被消费（第一执行已发起、设备正在巡检），
+        //    第二次 execute 会被 ① 的 `inspection_running` 抢先挡掉 —— 那会让调用方以为
+        //    "等设备空了再重试"，而票**不可归还**，重试永远失败。
+        //    ⇒ 终态票直接给出终态答案；只有仍 APPROVED 的票才去问设备忙不忙
+        //      （"别把票烧在设备忙上"的本意只针对还没用过的票）。
+        when (val st = store.peekState(id)) {
+            RequestState.CONSUMED -> {
+                val d = mapOf("state" to RequestState.CONSUMED.wire)
+                audit(by, "inspection.execute", "failed:already_consumed", "request_id" to id, "device" to request.deviceId)
+                return ExecuteOutcome.Failed("already_consumed", d)
+            }
+            RequestState.REJECTED -> {
+                val d = mapOf("state" to RequestState.REJECTED.wire)
+                audit(by, "inspection.execute", "failed:already_decided", "request_id" to id, "device" to request.deviceId)
+                return ExecuteOutcome.Failed("already_decided", d)
+            }
+            RequestState.EXPIRED -> {
+                val d = mapOf("state" to RequestState.EXPIRED.wire)
+                audit(by, "inspection.execute", "failed:ticket_expired", "request_id" to id, "device" to request.deviceId)
+                return ExecuteOutcome.Failed("ticket_expired", d)
+            }
+            // PENDING / APPROVED / null（不存在）⇒ 交给后面：① 判设备、② claim 再定（claim 会给出准确码）。
+            else -> Unit
         }
 
         // ---- ① 先问设备能不能打（避免把票烧在"设备正忙"上，见文件头）----

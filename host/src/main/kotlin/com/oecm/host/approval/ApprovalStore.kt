@@ -426,6 +426,18 @@ class ApprovalStore(
             ClaimOutcome.Granted(consumed)
         }
 
+    /**
+     * **只读**地取当前有效状态（含"票期已过 ⇒ EXPIRED"的落定语义，与 [claim] 一致）。
+     *
+     * 用途：执行入口要在"问设备忙不忙"**之前**先回答"这张票还能不能用"——
+     * 否则已被消费的票会被 `inspection_running` 抢先挡掉，调用方会以为"等设备空了再来"，
+     * 而实际上它永远失败（票不可归还）。见 `InspectionApproval.execute` 的 ⓪.5。
+     */
+    fun peekState(id: String, now: Instant = Instant.now(clock)): RequestState? = synchronized(lock) {
+        val current = requests[id] ?: return@synchronized null
+        effectiveState(current, now)
+    }
+
     /** 记下这次执行对应的 jobId（执行已发起；仅用于展示/审计，状态已是 CONSUMED）。 */
     fun attachJob(id: String, jobId: String): InspectionRequest? = synchronized(lock) {
         val current = requests[id] ?: return@synchronized null

@@ -45,13 +45,8 @@ done
 # 否则「少投了一个」会被静默放过 —— 这正是当初事故的形态。
 EXPECTED=11
 
-# 与 verify.sh 共用一把构建锁：同一工作区禁止并行 gradle（会把 jar 写坏，见 verify.sh 头注）
+# 与 verify.sh 共用一把构建锁（必须 `flock --close`：Gradle daemon 长驻，会泄漏继承的锁 fd）
 BUILD_LOCK="${TMPDIR:-/tmp}/oecm-build.lock"
-exec 9>"$BUILD_LOCK"
-if ! flock -w "${OECM_BUILD_LOCK_WAIT:-1800}" 9; then
-  echo "等构建锁超时：另有进程正在构建同一工作区" >&2
-  exit 1
-fi
 
 START=$(date +%s)
 say() { printf '  %s\n' "$*"; }
@@ -60,7 +55,8 @@ say() { printf '  %s\n' "$*"; }
 mkdir -p "$DEST"
 
 echo "① 重编插件 jar"
-"$ROOT/gradlew" --offline -q :plugin-checkitem:pluginJars :plugin-checkitem:jar
+flock --close -w "${OECM_BUILD_LOCK_WAIT:-1800}" "$BUILD_LOCK" \
+  "$ROOT/gradlew" --offline -q :plugin-checkitem:pluginJars :plugin-checkitem:jar
 
 echo "② 收集产物（两处）"
 mapfile -t JARS < <(
