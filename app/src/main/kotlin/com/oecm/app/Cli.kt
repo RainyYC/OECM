@@ -238,7 +238,7 @@ object Cli {
             else -> return Invocation.Invalid(
                 if (rest.first().startsWith("-")) {
                     "全局选项只有 --config=<文件> 与 --help（原样收到：${rest.first()}）。" +
-                        "子命令自己的选项要写在**子命令之后**，例如：" +
+                        "子命令自己的选项要写在子命令之后，例如：" +
                         "oecm api /api/devices --json、oecm --config=app.properties api /api/devices"
                 } else {
                     "未知命令：${rest.first()}"

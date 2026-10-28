@@ -14,7 +14,7 @@ description: 用只读命令 `oecm api` 查 OECM 的设备清单、巡检报告�
 - 巡检跑到哪一步了（进度 / 哨兵检测进度）；
 - 交叉连接（哪两个口连在一起）。
 
-## 怎么查（两条命令，都只读）
+## 怎么查（两条命令，都只读；**不需要 --config**）
 
 > ⚠️ 如果 `oecm: command not found`（例如在源码工作区里、CLI 还没装到 PATH），
 > 用仓库内的等价 shim：**`tools/oecm-shim.sh devices list`** / **`tools/oecm-shim.sh api "<path>"`**。
@@ -45,6 +45,11 @@ oecm api "/api/inspection-report?id=<设备id>" --json
 | 交叉连接 | `oecm api "/api/devices/cross-links?id=<id>" --json` |
 
 ⚠️ 路径写**引号**（`?id=` 里的 `&`/`?` 在 shell 里有意义）。
+
+⚠️ **查询命令不需要配置文件**：不给 `--config` 时连 `127.0.0.1:3921`，令牌文件按
+`<当前目录>/.dsh-home/oecm-api-auth.tsv` → `~/.dsh-home/oecm-api-auth.tsv` 的顺序找。
+要连别的实例/别的令牌文件，给 `--config=<app.properties>` 或设环境变量 `OECM_CONFIG`
+（`--config` 优先）。实际连的地址与令牌文件会打在 **stderr** 一行，读错端口时先看它。
 
 ## 报告 JSON 怎么读
 
