@@ -5,6 +5,9 @@
  * ============================================================================
  * 【为什么要一个单独的接线点】
  *
+ *   ⚠️ 钩子挂在**传输层**（`NetconfSshTransport.rpcLocked`）：读路径（快照取数、交叉连接）
+ *      与写路径（哨兵/写通道）**都**经过那里。挂在会话层会漏掉读路径（t32 的缺陷）。
+ *
  *   三件事必须**按顺序**做对，顺序错了症状都很隐蔽：
  *     ① 按 `oecm.log.level` 装日志后端（`Logs.installLevel`）——
  *        不装的话 DEBUG 永远打不出来（`StderrLogBackend` 的 INFO 是写死的）；
@@ -14,8 +17,8 @@
  * ============================================================================
  * 【两条日志行的形状（稳定可 grep）】
  *
- *   `→ device=<id> session=<sid> msg-id=<n> bytes=<n>`
- *   `← device=<id> session=<sid> msg-id=<n> bytes=<n> elapsed=<n>ms`
+ *   `→ peer=<host>:<port> msg-id=<n> bytes=<n>`
+ *   `← peer=<host>:<port> msg-id=<n> bytes=<n> elapsed=<n>ms`
  *
  *   · 第一行**后跟完整 XML**；第二行同理。XML 里可能有换行（缩进保持原样），
  *     故不做任何重排——要能拿去和抓包逐字对。
@@ -37,7 +40,7 @@ package com.oecm.app
 
 import com.oecm.host.security.Level
 import com.oecm.host.security.Logs
-import com.oecm.session.RpcTrace
+import com.oecm.southbound.transport.RpcTrace
 
 internal object RpcLogging {
 
@@ -70,8 +73,7 @@ internal object RpcLogging {
         RpcTrace.sink = { e ->
             val arrow = if (e.direction == RpcTrace.Direction.OUT) "→" else "←"
             val head = buildString {
-                append(arrow).append(" device=").append(e.deviceId)
-                append(" session=").append(e.sessionId)
+                append(arrow).append(" peer=").append(e.peer)
                 append(" msg-id=").append(e.messageId ?: "-")
                 append(" bytes=").append(e.bytes)
                 e.elapsedMs?.let { append(" elapsed=").append(it).append("ms") }

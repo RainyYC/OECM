@@ -77,6 +77,7 @@
 package com.oecm.southbound.transport.netconf
 
 import com.oecm.southbound.transport.NetconfTransport
+import com.oecm.southbound.transport.RpcTrace
 import com.oecm.southbound.transport.Rpc
 import com.oecm.southbound.transport.Reply
 import kotlinx.coroutines.Dispatchers
@@ -95,6 +96,7 @@ class NetconfSshTransport internal constructor(
     constructor(config: NetconfConnectConfig) : this(config, SshNetconfChannelFactory(config))
 
     override val protocol: String get() = PROTOCOL
+
 
     // ========================================================================
     // 会话状态
@@ -167,6 +169,11 @@ class NetconfSshTransport internal constructor(
             }
 
             try {
+                // ★ 原始报文的打点在**协议层**（`NetconfSessionProtocol.rpc`）：
+                //   只有那里同时知道**注入后的** message-id 与真正写出去的报文，
+                //   日志里的 msg-id 才能和设备侧日志对得上。
+                //   ⚠️ 重试循环在本层 ⇒ 每轮 `protocol.rpc(...)` 就是一次物理发送，
+                //      各自会打一对 OUT/IN。
                 val r = s.protocol.rpc(request.xml, config.idleTimeoutMillis)
                 return Reply(xml = r.xml, elapsedMillis = r.elapsedMillis)
             } catch (e: NetconfRpcErrorException) {
@@ -197,7 +204,8 @@ class NetconfSshTransport internal constructor(
     private fun ensureSession(): Session {
         session?.let { return it }
         val channel = channelFactory.open()
-        val protocol = NetconfSessionProtocol(channel.input, channel.output)
+        // peer 只用于报文日志（`host:port`）：southbound 眼里的"是谁"。
+        val protocol = NetconfSessionProtocol(channel.input, channel.output, peer = "${config.host}:${config.port}")
         try {
             protocol.open(config.connectTimeoutMillis)
         } catch (t: Throwable) {

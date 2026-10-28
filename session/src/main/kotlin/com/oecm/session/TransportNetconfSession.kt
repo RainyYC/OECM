@@ -123,66 +123,12 @@ class TransportNetconfSession(
                     "请向会话仲裁器重新申请会话（§9.6 会按同一设备复用/重建）。",
             )
         }
-        // ★ 原始报文旁路（见 RpcTrace 文件头）：
-        //   sink == null 时**什么都不做**（只有这一次 volatile 读）。
-        //   ⚠️ 它只观察：下面的返回值与**异常语义一字未改**（异常原样抛出）。
-        val trace = RpcTrace.sink
-        if (trace == null) {
-            val reply = transport.rpc(request)
-            lastUsedAt = Instant.now(clock)
-            return reply
-        }
-        // 事件形状（两条路径各发一次，不重复）：
-        //   · 成功：OUT（无 error）→ IN（带 elapsed）
-        //   · 失败：**只有** OUT（带 error），没有 IN —— 没有回复就是没有回复
-        val outAt = Instant.now(clock)
-        val outXml = request.xml
-        return try {
-            val reply = transport.rpc(request)
-            val elapsedMs = java.time.Duration.between(outAt, Instant.now(clock)).toMillis()
-            trace(
-                RpcTrace.Event(
-                    direction = RpcTrace.Direction.OUT,
-                    deviceId = device.opaqueId,
-                    sessionId = sessionId,
-                    messageId = RpcTrace.messageIdOf(outXml),
-                    xml = outXml,
-                    bytes = outXml.toByteArray(Charsets.UTF_8).size,
-                    elapsedMs = null,
-                    at = outAt,
-                ),
-            )
-            trace(
-                RpcTrace.Event(
-                    direction = RpcTrace.Direction.IN,
-                    deviceId = device.opaqueId,
-                    sessionId = sessionId,
-                    messageId = RpcTrace.messageIdOf(reply.xml),
-                    xml = reply.xml,
-                    bytes = reply.xml.toByteArray(Charsets.UTF_8).size,
-                    elapsedMs = elapsedMs,
-                    at = Instant.now(clock),
-                ),
-            )
-            lastUsedAt = Instant.now(clock)
-            reply
-        } catch (t: Throwable) {
-            // ⚠️ 失败也要留痕：设备没回时，"报文层面"不能是空白。
-            trace(
-                RpcTrace.Event(
-                    direction = RpcTrace.Direction.OUT,
-                    deviceId = device.opaqueId,
-                    sessionId = sessionId,
-                    messageId = RpcTrace.messageIdOf(outXml),
-                    xml = outXml,
-                    bytes = outXml.toByteArray(Charsets.UTF_8).size,
-                    elapsedMs = null,
-                    at = outAt,
-                    error = "${t::class.simpleName}: ${t.message ?: ""}".removeSuffix(": ").removeSuffix(":"),
-                ),
-            )
-            throw t
-        }
+        // ⚠️ 原始报文的旁路钩子**不在这一层**：读路径（快照取数、交叉连接）根本不经过
+        //    会话对象，只挂在这里会漏掉它们（t32 就是这么修回来的）。
+        //    真正的收口点是物理往返处：`NetconfSshTransport.rpcLocked`（见 RpcTrace 文件头）。
+        val reply = transport.rpc(request)
+        lastUsedAt = Instant.now(clock)
+        return reply
     }
 
     /**

@@ -19,7 +19,7 @@ package com.oecm.app
 
 import com.oecm.host.security.Level
 import com.oecm.host.security.Logs
-import com.oecm.session.RpcTrace
+import com.oecm.southbound.transport.RpcTrace
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -74,8 +74,7 @@ class RpcLoggingTest {
         error: String? = null,
     ) = RpcTrace.Event(
         direction = direction,
-        deviceId = "OXC-1",
-        sessionId = "s-1",
+        peer = "127.10.0.14:8300",
         messageId = messageId,
         xml = xml,
         bytes = xml.toByteArray(Charsets.UTF_8).size,
@@ -112,8 +111,8 @@ class RpcLoggingTest {
             sink!!.invoke(event(RpcTrace.Direction.OUT, "<rpc message-id=\"7\"><get/></rpc>"))
             sink.invoke(event(RpcTrace.Direction.IN, "<rpc-reply message-id=\"7\"><ok/></rpc-reply>", elapsedMs = 42))
         }
-        assertTrue(text.contains("→ device=OXC-1 session=s-1 msg-id=7 bytes="), "OUT 行形状：$text")
-        assertTrue(text.contains("← device=OXC-1 session=s-1 msg-id=7 bytes="), "IN 行形状：$text")
+        assertTrue(text.contains("→ peer=127.10.0.14:8300 msg-id=7 bytes="), "OUT 行形状：$text")
+        assertTrue(text.contains("← peer=127.10.0.14:8300 msg-id=7 bytes="), "IN 行形状：$text")
         assertTrue(text.contains("elapsed=42ms"), "IN 行必须带 elapsed：$text")
         assertTrue(text.contains("<rpc message-id=\"7\"><get/></rpc>"), "下发报文原样进日志：$text")
         assertTrue(text.contains("<rpc-reply message-id=\"7\"><ok/></rpc-reply>"), "回复报文原样进日志：$text")
@@ -128,7 +127,7 @@ class RpcLoggingTest {
             // 即便有人硬塞（模拟"别处漏挂"），后端也应当按级别拦掉
             Logs.logger("rpc").debug("不该出现的一行")
         }
-        assertFalse(text.contains("→ device="), "INFO 级别不该有任何报文行：$text")
+        assertFalse(text.contains("→ peer="), "INFO 级别不该有任何报文行：$text")
         assertFalse(text.contains("不该出现的一行"), "INFO 级别的 debug 必须被后端过滤掉：$text")
     }
 
@@ -234,32 +233,36 @@ class RpcLoggingTest {
     }
 
     @Test
-    @DisplayName("★★ 端到端（跨模块）：DEBUG 下真的跑一次会话 rpc ⇒ stderr 里出现 → 与 ← 两行")
-    fun endToEndThroughRealSession() {
-        val transport = object : com.oecm.southbound.transport.NetconfTransport {
-            override val protocol: String = "fake"
-            override suspend fun rpc(request: com.oecm.southbound.transport.Rpc) =
-                com.oecm.southbound.transport.Reply(xml = "<rpc-reply message-id=\"11\"><ok/></rpc-reply>")
-            override fun close() = Unit
-        }
+    @DisplayName("★★ 钩子不在会话层：把**假传输**包进 TransportNetconfSession ⇒ 零条报文（t32 的反向守卫）")
+    fun hookIsNotInTheSessionLayer() {
+        // ⚠️ `captureStderr` 收的是**非 suspend** 的 lambda，而 `session.rpc` 是 suspend ⇒
+        //    必须把 runBlocking 放在 lambda **里面**（写成 `fun x() = runBlocking { captureStderr { … } }`
+        //    会让 suspend 调用出现在非 suspend 的 lambda 体里，编译期就报
+        //    "Suspension functions can only be called within coroutine body"）。
         val text = captureStderr {
+        kotlinx.coroutines.runBlocking {
             RpcLogging.install(config(LogLevel.DEBUG))
+            val fakeTransport = object : com.oecm.southbound.transport.NetconfTransport {
+                override val protocol: String = "fake"
+                override suspend fun rpc(request: com.oecm.southbound.transport.Rpc) =
+                    com.oecm.southbound.transport.Reply(xml = "<rpc-reply message-id=\"1\"><ok/></rpc-reply>")
+                override fun close() = Unit
+            }
             val session = com.oecm.session.TransportNetconfSession(
                 com.oecm.southbound.model.DeviceRef("OXC-9"),
-                transport,
+                fakeTransport,
                 java.time.Clock.fixed(Instant.parse("2026-10-28T08:00:00Z"), java.time.ZoneOffset.UTC),
             )
-            // 这一行是**真的**一次往返（走 TransportNetconfSession.rpc，与生产同一条路径）
-            kotlinx.coroutines.runBlocking {
-                session.rpc(com.oecm.southbound.transport.Rpc(xml = "<rpc message-id=\"11\"><get/></rpc>", label = "components"))
-            }
+            session.rpc(com.oecm.southbound.transport.Rpc(xml = "<rpc message-id=\"1\"><get/></rpc>", label = "components"))
+            session.close()
         }
-        assertTrue(text.contains("→ device=OXC-9"), "端到端必须打出 OUT 行：$text")
-        assertTrue(text.contains("← device=OXC-9"), "端到端必须打出 IN 行：$text")
-        assertTrue(text.contains("msg-id=11"), "两个方向的 msg-id 都要是 11：$text")
-        assertTrue(text.contains("<rpc message-id=\"11\"><get/></rpc>"), "下发原文：$text")
-        assertTrue(text.contains("<rpc-reply message-id=\"11\"><ok/></rpc-reply>"), "回复原文：$text")
-        assertTrue(Regex("""← device=OXC-9 .*elapsed=\d+ms""").containsMatchIn(text), "IN 行要带 elapsed：$text")
+        }
+        // ⚠️ 这条用例钉的是**钩子的位置**：
+        //    · 若有人把钩子挪回会话层（t32 之前的样子），这里就会冒出两条 —— 立刻红；
+        //    · 而"真实传输层有报文"由 southbound 的 `RpcTraceTest.读路径` 守住。
+        //    两者合起来才是完整的一对：位置对 + 读写两条路都覆盖。
+        assertFalse(text.contains("→ peer="), "钩子不该在会话层（假传输不经传输层 ⇒ 不该有任何报文行）：$text")
+        assertFalse(text.contains("← peer="), "同上：$text")
     }
 
     @Test

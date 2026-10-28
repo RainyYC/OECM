@@ -29,6 +29,7 @@
  */
 package com.oecm.southbound.transport.netconf
 
+import com.oecm.southbound.transport.RpcTrace
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -54,6 +55,12 @@ internal class NetconfSessionProtocol(
     private val output: OutputStream,
     private val clientCapabilities: List<String> = CLIENT_CAPABILITIES,
     private val maxChunkBytes: Int = Rfc6242Framing.DEFAULT_CHUNK_BYTES,
+    /**
+     * 对端标识（`host:port`）：只用于**报文日志**那一行的 `peer=`（见 `RpcTrace`）。
+     *
+     * 缺省空串 ⇒ 日志里显示 `peer=`（测试里不影响任何协议行为）。
+     */
+    private val peer: String = "",
     /**
      * 解码器工厂。默认就是 [NetconfFraming.newDecoder]（行为不变）。
      *
@@ -227,13 +234,59 @@ internal class NetconfSessionProtocol(
             NetconfFraming.CHUNKED -> Rfc6242Framing.encodeMessage(sent, maxChunkBytes)
             NetconfFraming.EOM -> EomFraming.encode(sent)
         }
-        writeBytes(framed)
-
-        val replyBytes = awaitMessage(
-            deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis),
-            what = "RPC(message-id=$messageId) 的回复",
-            timeoutMessage = "等待 RPC 回复超时（${timeoutMillis}ms，message-id=$messageId，${sent.take(120)}...）",
-        )
+        // ★ 原始报文旁路（见 RpcTrace 文件头）：
+        //   打点在这里而不是传输层，因为只有本层同时知道**注入后的** message-id 与
+        //   真正写出去的报文（`sent`）——日志里的 msg-id 要能和设备侧日志对上。
+        //   ⚠️ sink 为 null 时只多一次 volatile 读（走下面那条原路径，一行额外工作都不做）。
+        //   ⚠️ **发送与等待都算在内**：设备不回时失败发生在 `awaitMessage`，
+        //      若只在 `writeBytes` 外面兜，那一类失败在报文层面仍然是空白。
+        val trace = RpcTrace.sink
+        val replyBytes = if (trace == null) {
+            writeBytes(framed)
+            awaitMessage(
+                deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis),
+                what = "RPC(message-id=$messageId) 的回复",
+                timeoutMessage = "等待 RPC 回复超时（${timeoutMillis}ms，message-id=$messageId，${sent.take(120)}...）",
+            )
+        } else {
+            val outAt = java.time.Instant.now()
+            val reply = try {
+                writeBytes(framed)
+                awaitMessage(
+                    deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis),
+                    what = "RPC(message-id=$messageId) 的回复",
+                    timeoutMessage = "等待 RPC 回复超时（${timeoutMillis}ms，message-id=$messageId，${sent.take(120)}...）",
+                )
+            } catch (t: Throwable) {
+                // ⚠️ 失败也要留痕：设备没回 / 写不出去时，"报文层面"不能是一片空白。
+                //    只有**一条** OUT，带 error —— 不再另发一条无 error 的（那会让人以为发成功了）。
+                trace(
+                    RpcTrace.Event(
+                        direction = RpcTrace.Direction.OUT,
+                        peer = peer,
+                        messageId = messageId.toString(),
+                        xml = sent,
+                        bytes = sent.toByteArray(Charsets.UTF_8).size,
+                        elapsedMs = null,
+                        at = outAt,
+                        error = "${t::class.simpleName}: ${t.message ?: ""}".removeSuffix(": ").removeSuffix(":"),
+                    ),
+                )
+                throw t
+            }
+            trace(
+                RpcTrace.Event(
+                    direction = RpcTrace.Direction.OUT,
+                    peer = peer,
+                    messageId = messageId.toString(),
+                    xml = sent,
+                    bytes = sent.toByteArray(Charsets.UTF_8).size,
+                    elapsedMs = null,
+                    at = outAt,
+                ),
+            )
+            reply
+        }
         val replyXml = replyBytes.toString(Charsets.UTF_8)
 
         // ⚠️⚠️ message-id 回显校验：这是**报文身份**校验，与"回复体是否成功"是两件事。
@@ -281,6 +334,19 @@ internal class NetconfSessionProtocol(
 
         // ★ "无 rpc-error 即成功"。**不要**在这里找 `<ok/>`：成功的 `<get>` 回复没有它。
         NetconfMessages.requireSuccess(replyXml, messageId)
+
+        // 成功路径的 IN 事件（带 elapsed）：与上面那条 OUT 成对。
+        RpcTrace.sink?.invoke(
+            RpcTrace.Event(
+                direction = RpcTrace.Direction.IN,
+                peer = peer,
+                messageId = messageId.toString(),
+                xml = replyXml,
+                bytes = replyXml.toByteArray(Charsets.UTF_8).size,
+                elapsedMs = (System.nanoTime() - started) / 1_000_000,
+                at = java.time.Instant.now(),
+            ),
+        )
 
         return ProtocolReply(
             xml = replyXml,
