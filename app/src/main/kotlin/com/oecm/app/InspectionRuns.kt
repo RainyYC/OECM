@@ -308,6 +308,30 @@ internal class InspectionRunStore(
         true
     }
 
+    /**
+     * 列出未结束的会话（运维/面板用）。
+     *
+     * ★ 为什么需要它：分步会话是**有状态**的，且同设备只允许一个（`create` 会 409）。
+     *   没有列表能力时，一旦某个脚本中途放弃，这台设备在空闲超时（30 分钟）之前
+     *   **谁也别想再建会话**，而错误只说"已经有一个"、不说"是哪个、多久了"。
+     *   面板与运维都需要"看见它、赶走它"。
+     *
+     * @param device null = 全部
+     */
+    fun list(device: String? = null, now: Instant = Instant.now(clock)): List<InspectionRun> = synchronized(lock) {
+        pruneLocked(now)
+        byId.values.filter { device == null || it.device == device }.sortedBy { it.createdAt }
+    }
+
+    /** 按设备逐出（运维手段；返回被逐出的会话数）。 */
+    fun discardDevice(device: String, now: Instant = Instant.now(clock)): Int = synchronized(lock) {
+        pruneLocked(now)
+        val runId = deviceToRun[device] ?: return 0
+        val removed = byId.remove(runId) ?: return 0
+        deviceToRun.remove(removed.device)
+        1
+    }
+
     /** 原子地改一个会话（执行一步之后落状态）；返回更新后的会话。 */
     fun update(runId: String, now: Instant = Instant.now(clock), change: (InspectionRun) -> InspectionRun): InspectionRun? =
         synchronized(lock) {

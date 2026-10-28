@@ -43,6 +43,9 @@ internal object InspectionRunRoutes {
     private const val QUERY_RUN_ID: String = "runId"
     private const val QUERY_STEP: String = "step"
 
+    /** 按设备列会话 / 逐出（不带 runId 时用）。 */
+    private const val QUERY_DEVICE: String = "device"
+
     /** 每条路由的能力门槛（见文件头）。 */
     private fun capabilityOf(step: RunStep): ApiCapability = when (step) {
         RunStep.SENTRY -> ApiCapability.INSPECTION_TRIGGER
@@ -89,11 +92,11 @@ internal object InspectionRunRoutes {
             is PreflightResult.UnknownDevice ->
                 return WebResponse.error(404, "unknown_device", "设备不在纳管名单里（或档案里没有这台设备）")
             is PreflightResult.NotTrusted ->
-                return conflict("trust_not_confirmed", "设备的信任锚还没确认：先取指纹并人工核对", "device" to device)
+                return conflict("trust_not_confirmed", "设备的信任锚还没确认：先取指纹并人工核对", "device" to quote(device))
         }
         val now = java.time.Instant.now(clock)
         val run = runs.create(device, now)
-            ?: return conflict("run_in_progress", "这台设备已经有一个未结束的分步会话", "device" to device)
+            ?: return conflict("run_in_progress", "这台设备已经有一个未结束的分步会话", "device" to quote(device))
         return WebResponse(
             status = 202,
             body = json(
@@ -114,7 +117,30 @@ internal object InspectionRunRoutes {
     private fun read(r: WebRequest, runs: InspectionRunStore, clock: java.time.Clock): WebResponse {
         missingCapability(r, ApiCapability.INSPECTION_READ)?.let { return it }
         val runId = r.query[QUERY_RUN_ID]?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return WebResponse.error(400, "bad_request", "缺少查询参数 runId")
+        if (runId == null) {
+            // ★ 不带 runId ⇒ **列会话**。分步会话是有状态的、同设备只允许一个；
+            //   没有列表能力时，脚本中途放弃会让这台设备在空闲超时前谁也别想再建
+            //   （错误只说"已经有一个"，不说"是哪个、多久了"）。
+            val device = r.query[QUERY_DEVICE]?.trim()?.takeIf { it.isNotEmpty() }
+            val now = java.time.Instant.now(clock)
+            val all = runs.list(device, now)
+            return WebResponse(
+                status = 200,
+                body = json(
+                    "count" to all.size.toString(),
+                    "runs" to all.joinToString(",", "[", "]") { run ->
+                        json(
+                            "runId" to quote(run.runId),
+                            "device" to quote(run.device),
+                            "done" to array(run.doneWires()),
+                            "next" to quote(nextOf(run)),
+                            "createdAt" to quote(run.createdAt.toString()),
+                            "idleExpiresAt" to quote(runs.idleExpiresAt(run).toString()),
+                        )
+                    },
+                ),
+            )
+        }
         val run = runs.get(runId, java.time.Instant.now(clock))
             ?: return runNotFound(runId)
         return WebResponse(status = 200, body = renderRun(run, runs))
@@ -127,7 +153,19 @@ internal object InspectionRunRoutes {
     private fun discard(r: WebRequest, runs: InspectionRunStore, clock: java.time.Clock): WebResponse {
         missingCapability(r, ApiCapability.INSPECTION_REQUEST)?.let { return it }
         val runId = r.query[QUERY_RUN_ID]?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return WebResponse.error(400, "bad_request", "缺少查询参数 runId")
+        if (runId == null) {
+            // ★ 按设备逐出（不带 runId）：运维清掉"卡住的遗留会话"的手段。
+            //   与 GET 的列会话配对：先看见，再赶走。
+            val device = r.query[QUERY_DEVICE]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return WebResponse.error(
+                    400, "bad_request", "缺少查询参数 runId（或 device：按设备逐出）",
+                )
+            val evicted = runs.discardDevice(device, java.time.Instant.now(clock))
+            return WebResponse(
+                status = 200,
+                body = json("device" to quote(device), "evicted" to evicted.toString()),
+            )
+        }
         val ok = runs.discard(runId, java.time.Instant.now(clock))
         return if (ok) {
             WebResponse(status = 200, body = json("runId" to quote(runId), "discarded" to "true"))
@@ -247,8 +285,26 @@ internal object InspectionRunRoutes {
     private fun quote(v: String): String = WebResponse.quote(v)
 
     /** 拼对象，值**原样**（调用方保证已是合法 JSON 片段）。 */
-    private fun json(vararg pairs: Pair<String, String>): String =
-        pairs.joinToString(",", "{", "}") { (k, v) -> "${quote(k)}:$v" }
+    private fun json(vararg pairs: Pair<String, String>): String {
+        // ⚠️⚠️ 值必须是**合法 JSON 片段**。裸字面量（如未加引号的 `oxc-d`）会让整个响应体
+        //    解析失败，而调用方（面板代理）只会显示"宿主路由没有返回 JSON"——
+        //    真正的错处离症状很远。2026-10-28 实测踩到：409 里 `"device" to device`
+        //    少了 `quote()`，面板报"没有返回 JSON"，后端一切正常。
+        //    这里**当场断言**：把线上事故变成测试期的失败（只在构造响应时多一次线性扫描）。
+        pairs.forEach { (k, v) ->
+            require(isJsonValue(v)) { "字段 $k 的值不是合法 JSON 片段：'$v'（是不是忘了 quote()？）" }
+        }
+        return pairs.joinToString(",", "{", "}") { (k, v) -> "${quote(k)}:$v" }
+    }
+
+    /** 值是不是一个合法 JSON 片段：以 `"`（字符串）或数字/`true`/`false`/`null`/`[`/`{` 开头即可。 */
+    private fun isJsonValue(v: String): Boolean {
+        val t = v.trim()
+        if (t.isEmpty()) return false
+        val c = t[0]
+        return c == '"' || c == '[' || c == '{' || c == '-' || c.isDigit() ||
+            t == "true" || t == "false" || t == "null"
+    }
 
     private fun conflict(code: String, message: String, vararg extra: Pair<String, String>): WebResponse =
         WebResponse(status = 409, body = json(*arrayOf("error" to quote(code), "message" to quote(message)), *extra))

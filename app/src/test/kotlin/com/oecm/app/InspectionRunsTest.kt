@@ -350,4 +350,25 @@ class InspectionRunsTest {
             "整轮巡检与分步必须同口径（两处写法分叉正是本缺陷的成因）",
         )
     }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("★★ 遗留会话可见、可逐出（否则同设备在空闲超时前谁也别想再建）")
+    fun listAndEvictByDevice() {
+        val store = InspectionRunStore()
+        val a = store.create("oxc-a") ?: error("首建应当成功")
+        org.junit.jupiter.api.Assertions.assertEquals(
+            0, store.list("oxc-b").size, "别的设备不应看见这台会话",
+        )
+        val listed = store.list("oxc-a")
+        org.junit.jupiter.api.Assertions.assertEquals(1, listed.size, "按设备列会话必须能看见它")
+        org.junit.jupiter.api.Assertions.assertEquals(a.runId, listed.single().runId)
+        org.junit.jupiter.api.Assertions.assertEquals(1, store.list().size, "不带设备 = 全部")
+
+        org.junit.jupiter.api.Assertions.assertEquals(1, store.discardDevice("oxc-a"), "逐出应返回 1")
+        org.junit.jupiter.api.Assertions.assertEquals(0, store.list("oxc-a").size, "逐出后应看不见")
+        org.junit.jupiter.api.Assertions.assertNull(store.get(a.runId), "逐出后按 runId 也取不到")
+        // 逐出后必须能重新建（这正是运维要的效果）
+        org.junit.jupiter.api.Assertions.assertNotNull(store.create("oxc-a"), "逐出后应能重建会话")
+        org.junit.jupiter.api.Assertions.assertEquals(0, store.discardDevice("oxc-zzz"), "没有会话时逐出返回 0")
+    }
 }
