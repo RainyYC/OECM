@@ -149,6 +149,20 @@ data class WebApiConfig(
     }
 }
 
+/**
+ * 日志级别（配置里的四档，取值与 `com.oecm.host.security.Level` 同名）。
+ *
+ * ⚠️ 单独一个枚举而不是直接用 host 的 [com.oecm.host.security.Level]：
+ *    配置解析层的错误信息要能列出"合法取值"，而 host 那个枚举在 host 模块里
+ *    （app 依赖它，但配置错误文案不该跟着模块实现走）。
+ */
+enum class LogLevel { ERROR, WARN, INFO, DEBUG;
+    companion object {
+        /** 解析；不认识 ⇒ null（调用方据此启动失败）。 */
+        fun parse(raw: String): LogLevel? = entries.firstOrNull { it.name == raw.trim().uppercase() }
+    }
+}
+
 data class AppConfig(
     val pluginsDir: Path,
     val auditPath: Path?,
@@ -189,6 +203,24 @@ data class AppConfig(
      * 而不是被外层判成含糊的"卡死"。
      */
     val stallTimeoutRpcMs: Long = 90_000,
+
+    /**
+     * 日志级别（默认 [LogLevel.INFO]）。见 [ConfigKeys.LOG_LEVEL]。
+     *
+     * ⚠️ 它**真的生效**：启动时按它装后端（`Logs.installLevel`）。
+     *    在此之前 `StderrLogBackend` 的 INFO 是写死的、`install` 从未被调用 ⇒ DEBUG 打不出来。
+     */
+    val logLevel: LogLevel = LogLevel.INFO,
+
+    /**
+     * 原始报文日志的**单条截断**上限（字节）。见 [ConfigKeys.LOG_RAW_MAX_BYTES]。
+     *
+     * **缺省 0 = 不截断**（产品裁决：决定权留给现场）。
+     * ⚠️ 代价要写清：真机一次 `components` 应答约 **652KB**，DEBUG 级别下一轮 272 口的巡检
+     *    可能产生**几十 MB** 日志 ⇒ DEBUG 是**排查时临时开**的级别，不是常开。
+     * ⚠️ 只有 `oecm.log.level=DEBUG` 时有意义（非 DEBUG 时原始报文一条都不打）。
+     */
+    val logRawMaxBytes: Int = 0,
 
     /** 待批申请的有效期（ms）。见 [ConfigKeys.APPROVAL_PENDING_TTL_MS]。 */
     val approvalPendingTtlMs: Long = 300_000,
@@ -313,6 +345,25 @@ object ConfigKeys {
      *    猜语义的后果是"我配了却发现它按默认跑"。
      */
     const val SENTRY_START_ON_INSPECTION = "oecm.sentry.startOnInspection"
+
+    /**
+     * 日志级别：`ERROR|WARN|INFO|DEBUG`，默认 `INFO`。
+     *
+     * ⚠️ 非法值 ⇒ **启动失败**并列合法取值（不静默退回 INFO）：
+     *    静默退回会让"我明明配了 DEBUG 却没有报文"变成查不出来的怪事。
+     * ⚠️ DEBUG 只多出 **RPC 原始报文**与少量诊断行；MINA SSHD 的 slf4j 绑定是刻意的
+     *    NOP（`StaticLoggerBinder`），**不会**因为开了 DEBUG 就开始刷日志。
+     */
+    const val LOG_LEVEL = "oecm.log.level"
+
+    /**
+     * 原始报文单条截断上限（字节），**缺省 0 = 不截断**。
+     *
+     * 真机 components 应答 ~652KB；DEBUG 下一轮 272 口的巡检日志可能到几十 MB。
+     * ⇒ 想限制体积就配成一个正数（如 65536），日志里会写
+     *   `…(原始 N 字节，已截断到 M)`，原始大小永远不丢。
+     */
+    const val LOG_RAW_MAX_BYTES = "oecm.log.raw.maxBytes"
 
     /**
      * **卡死**判据：哨兵落定阶段的心跳阈值（毫秒，缺省 60000）。
@@ -741,6 +792,21 @@ object AppConfigLoader {
                     "这是一条写路径（会往设备写 sentry-state=START），不能靠猜。",
             )
         }
+        val logLevel = when (val raw = raw(ConfigKeys.LOG_LEVEL)?.trim()?.takeIf { it.isNotEmpty() }) {
+            null -> LogLevel.INFO
+            else -> LogLevel.parse(raw) ?: throw ConfigException(
+                "${ConfigKeys.LOG_LEVEL} 只接受 ${LogLevel.entries.joinToString("|")}（原样收到：'$raw'）。" +
+                    "⚠️ 不静默退回 INFO：那会让『我配了 DEBUG 却没有报文』变成查不出来的怪事。",
+            )
+        }
+        val logRawMaxBytes = longOf(
+            raw(ConfigKeys.LOG_RAW_MAX_BYTES) ?: "0",
+            ConfigKeys.LOG_RAW_MAX_BYTES,
+        ).also {
+            if (it < 0) {
+                throw ConfigException("${ConfigKeys.LOG_RAW_MAX_BYTES} 不得为负（0 = 不截断；原样收到：$it）")
+            }
+        }.toInt()
         val stallTimeoutSettleMs = positiveMillis(
             raw(ConfigKeys.INSPECTION_STALL_SETTLE_MS), ConfigKeys.INSPECTION_STALL_SETTLE_MS, "60000",
         )
@@ -916,6 +982,8 @@ object AppConfigLoader {
             checksConfigPath = raw(ConfigKeys.CHECKS_CONFIG)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { resolveAgainstAnchor(ConfigKeys.CHECKS_CONFIG, it) },
             sentryStartOnInspection = sentryStartOnInspection,
+            logLevel = logLevel,
+            logRawMaxBytes = logRawMaxBytes,
             stallTimeoutSettleMs = stallTimeoutSettleMs,
             stallTimeoutRpcMs = stallTimeoutRpcMs,
             web = webOf(

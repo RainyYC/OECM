@@ -95,6 +95,11 @@ object AppMain {
             return EXIT_CONFIG_ERROR
         }
 
+        // ★ 日志级别尽早生效：配置读成功之后就装（启动期的日志也应当按配置的级别走）。
+        //   ⚠️ DEBUG 时这里同时挂上**原始报文**钩子（见 RpcLogging 文件头）；
+        //      非 DEBUG 时 sink 保持 null ⇒ 运行期零额外开销。
+        RpcLogging.install(config)
+
         return when (inv.command) {
             is Command.Help -> EXIT_OK // 上面已处理（when 需要穷尽）
             // 查询命令在上面就返回了（它们不需要完整配置）；这里只是让 when 穷尽。

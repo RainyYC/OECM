@@ -102,6 +102,27 @@ object Logs {
      */
     internal fun install(b: LogBackend) { backend = b }
 
+    /**
+     * 按**级别**装默认后端（internal：核心启动装配用）。
+     *
+     * ⚠️ 只换级别，不换后端类型：`StderrLogBackend` 仍是 **internal**，
+     *    脱敏仍然在 [Log.emit] 里、**没有**任何绕过入口（见文件头约束 1/2）。
+     * ⚠️ 为什么需要它：`StderrLogBackend` 的缺省级别是 INFO，而 `install` 从没被调用过
+     *    ⇒ 在本次改动之前，**DEBUG 永远打不出来**（配置里写了也没用）。
+     */
+    internal fun installLevel(minLevel: Level) { backend = StderrLogBackend(minLevel) }
+
+    /**
+     * **跨模块**设置级别（装配层用）。
+     *
+     * ⚠️ 为什么这个方法是 public 而 [installLevel] 是 internal：
+     *    app 是另一个模块，拿不到 internal。而"装一个按级别过滤的 stderr 后端"这件事
+     *    必须能从装配层做（否则 DEBUG 永远打不出来）。
+     * ⚠️ 它**只**接受一个 [Level]：既不能注入自定义后端（那就绕开脱敏了），
+     *    也拿不到 [LogBackend] 类型。脱敏仍在 [Log.emit]，入口仍然只有一个。
+     */
+    fun installStderrLevel(minLevel: Level) { backend = StderrLogBackend(minLevel) }
+
     /** 恢复默认后端（internal，与 [install] 同权限）。 */
     internal fun reset() { backend = StderrLogBackend() }
 
