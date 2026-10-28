@@ -558,7 +558,14 @@ internal class InspectionRunSteps(
      *    本方法只是把它们按"分步巡检"的调用形态串起来。
      */
     private fun buildRuns(checksPath: java.nio.file.Path): List<CheckRun>? {
-        val available = AppMain.checkItemsOf(runtime).associateBy { it.descriptor.id }
+        // ⚠️⚠️ 键必须是 **CheckItem.id（"4" 这样的检查项编号）**，不是 `descriptor.id`
+        //    （那是**插件 id**：`plugin-checkitem-output-power`）。计划查的是检查项编号，
+        //    键错一个字段的后果是**全部落空** ⇒ 11 项全被当成"没有插件提供" ⇒
+        //    conclude 产出一份 checksWithResults=0 / notRun=11 的**空报告**，
+        //    而且不报错（看起来像"这台设备什么都没跑"）。2026-10-28 在真后端上实测踩到：
+        //    整轮巡检同一份配置 11 项 / 53 条，分步 conclude 却是 0 项。
+        //    与 InspectionRunner 的那一处（`.associateBy { it.id }`）必须同口径。
+        val available = AppMain.checkItemsOf(runtime).associateBy { it.id }
         val parsed = ChecksConfigYaml.parseFile(
             checksPath,
             declaredPluginKeys = ChecksConfigYaml.declaredKeysOf(available.values),

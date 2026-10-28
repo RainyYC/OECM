@@ -320,4 +320,34 @@ class InspectionRunsTest {
             "conclude 要 4 个取数步；sentry **可选**（没跑就按 snapshot 语义）",
         )
     }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("★★ 判据插件必须按 CheckItem.id 建索引（按插件 id 建 ⇒ 全落空、产出空报告）")
+    fun availableKeyedByCheckId() {
+        // 【这条网抓什么】2026-10-28 在真后端上实测到的缺陷：
+        //   `buildRuns` 曾写 `.associateBy { it.descriptor.id }`，而 `descriptor.id` 是**插件 id**
+        //   （`plugin-checkitem-output-power`），计划查的却是**检查项编号**（`"4"`）。
+        //   键错一个字段 ⇒ 11 项全部落空 ⇒ 被当成"没有插件提供" ⇒
+        //   conclude 产出一份 `checksWithResults=0 / notRun=11` 的**空报告**，且**不报错**。
+        //   同一份配置下整轮巡检是 11 项 / 53 条（实测），分步只有 0 项 —— 症状像"这台设备没跑"。
+        //
+        // ⚠️ 这是**源码级**断言（不是行为级）：真正的行为级证据是那次真后端实测（0 项 → 修后 11 项）。
+        //    之所以还要留这条，是因为键表达式与业务行为之间隔着一层 map 查找，
+        //    而单测里的 fixture 一旦恰好用编号当键就再也抓不到它（本次就是这样漏的）。
+        val src = java.io.File("src/main/kotlin/com/oecm/app/InspectionRuns.kt").readText()
+        org.junit.jupiter.api.Assertions.assertTrue(
+            src.contains("associateBy { it.id }"),
+            "buildRuns 必须按 CheckItem.id（检查项编号）建索引",
+        )
+        org.junit.jupiter.api.Assertions.assertFalse(
+            src.contains("associateBy { it.descriptor.id }"),
+            "按 descriptor.id（插件 id）建索引会让计划全部落空 ⇒ 空报告",
+        )
+        // 同口径：整轮巡检那一处必须是同一个表达式（两处写不一样就是这个缺陷的成因）
+        val runner = java.io.File("src/main/kotlin/com/oecm/app/InspectionRunner.kt").readText()
+        org.junit.jupiter.api.Assertions.assertTrue(
+            runner.contains("associateBy { it.id }"),
+            "整轮巡检与分步必须同口径（两处写法分叉正是本缺陷的成因）",
+        )
+    }
 }
