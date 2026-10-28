@@ -115,7 +115,7 @@ rm -rf "$NM/$PLUGIN_NAME"
 cp -a "$PLUGIN_DIR" "$NM/$PLUGIN_NAME"
 # 干掉拷贝进来的 node_modules / 构建垃圾（插件是零依赖的，不需要）
 rm -rf "$NM/$PLUGIN_NAME/node_modules"
-python3 - "$PKG_JSON" "$PLUGIN_NAME" <<'PY'
+python3 - "$PKG_JSON" "$PLUGIN_NAME" "$PLUGIN_DIR" <<'PY'
 import json, sys
 path, name = sys.argv[1], sys.argv[2]
 doc = json.load(open(path, encoding="utf-8"))
@@ -123,10 +123,25 @@ deps = doc.get("dependencies") or {}
 removed = [k for k, v in deps.items() if isinstance(v, str) and v.startswith("link:")]
 for k in removed:
     deps.pop(k)
+
+# ★★ 关键：`link:` 换成实体拷贝之后，还必须把插件**重新声明**进 deps 与 bundles，
+#    否则 DSH 根本不会加载它 —— 现象就是"包里没有 OECM 入口"（2026-10-27 实测踩到：
+#    文件在 node_modules 里躺着，但 profile 的 bundles 只列了 dsh-base / dsh-web-app）。
 if removed:
+    import os
+    plugin_pkg = os.path.join(sys.argv[3], "package.json") if len(sys.argv) > 3 else None
+    plugin_dir = json.load(open(plugin_pkg, encoding="utf-8")) if plugin_pkg and os.path.isfile(plugin_pkg) else {}
+    ver = plugin_dir.get("version") or "0.0.0"
+    for k in removed:
+        deps[k] = ver            # 实体已在 node_modules 里，版本号只用于满足解析
     doc["dependencies"] = deps
+    prof = (doc.setdefault("dsh", {}).setdefault("profile", {}))
+    bundles = prof.setdefault("bundles", [])
+    for k in removed:
+        if k not in bundles:
+            bundles.append(k)
     json.dump(doc, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-    print(f"    已从 package.json 移除 link: 依赖 {removed}")
+    print(f"    已把 link: 依赖改为实体版本并重新登记为 bundle：{removed}")
 assert not any(isinstance(v, str) and v.startswith("link:") for v in (doc.get("dependencies") or {}).values())
 PY
 # ③ 顺手清掉装配期的 pnpm 台账：现场不跑 pnpm，而 lock 里还记着那条**路径依赖**，
