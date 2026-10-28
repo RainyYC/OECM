@@ -523,6 +523,19 @@ class InspectionTriggerTest {
                 + "InspectionPreflight.check，巡检前置则由上层装配 + 操作者身份保证。"
                 + "transportFactory 是生产注入的真实工厂，不是测试替身。"
                 + "⇒ 后续项：把 preflight 收进 SentryStart 内部更保险",
+            // ★ t28 新增：分步巡检的取数/写步骤 —— 每一处都必须在建链**之前**过同一道准入闸。
+            //   复核方式（与被登记的老条目同一口径）：
+            //     · `runStep()` 第一步就是 `InspectionPreflight.check(config, device, env, deviceCatalog)`；
+            //       被拒（UnknownDevice / NotTrusted）在到达任何工厂之前就 return 了；
+            //     · 工厂拿到的三个入参是 `PreflightResult.Ok.allowed`（profile + credential + hostKey），
+            //       不存在"绕过判定拿到凭据"的形态；
+            //     · 生产装配（AppRuntime 调 InspectionRunRoutes.register）**不传** transportFactory
+            //       ⇒ 用这里声明的默认实现 `CheckRunCommand.buildTransport`（即上面那条）；
+            //       可注入点只为测试存在。
+            ("app/src/main/kotlin/com/oecm/app/InspectionRuns.kt") to
+                "分步巡检：每步建链前先过 InspectionPreflight.check（档案→信任锚→凭据），" +
+                    "工厂入参只来自 PreflightResult.Ok 带出的 ConnectDecision.Allowed；" +
+                    "生产装配不传 transportFactory（默认走 CheckRunCommand.buildTransport），注入点仅测试用",
             // ★ 豁免：演示/模拟路径 —— 报错文本里写着"若这是开发/演示环境，请显式使用 InsecureAcceptAnyHostKey"。
             ("app/src/main/kotlin/com/oecm/app/Adapters.kt") to
                 "豁免：模拟/演示适配器（无真机路径），不参与巡检取数；删了会弄坏无设备验收",
@@ -780,6 +793,14 @@ class InspectionTriggerTest {
                 "DELETE /api/devices/trust",
                 // §2-8 启动哨兵光检测（t8）：candidate + confirmed-commit，写路径
                 "POST /api/devices/sentry/start",
+                // ★ t28 分步巡检：建会话 / 丢弃 / 执行一步。
+                //   ⚠️ 这三条都是 POST/DELETE —— 是**写类**（POST/DELETE 就是写方法），
+                //      但**是否真的写设备取决于那一步**：`sentry` 步写设备（要 inspection.trigger），
+                //      其余步骤只读（要 inspection.read）。把"路由是写方法"与"这一步写不写设备"
+                //      分开看，正是这里需要人看一眼的原因。
+                "POST /api/inspection/runs",
+                "DELETE /api/inspection/runs",
+                "POST /api/inspection/runs/steps",
                 // t74 切片④：设备变更申请的写路径（申请/批准/拒绝/执行）
                 "POST /api/device-requests",
                 "POST /api/device-requests/approve",

@@ -87,6 +87,45 @@ data class CrossLinksReading(
 )
 
 /**
+ * **一步取数的结果**（已解析，还没并进快照）。
+ *
+ * ⚠️ 每个变体都带**这一步自己的** `missingPaths`：分步累积时按步替换（重跑某步后
+ *    这一步的旧缺失必须消失），而不是把四次的缺失一直做并集。
+ */
+/** 能单独触发的**取数步**（`sentry` 是写、`conclude` 是判定，都不在这里）。 */
+val DATA_STEPS: List<SnapshotStep> = listOf(
+    SnapshotStep.COMPONENTS,
+    SnapshotStep.CROSS_LINKS,
+    SnapshotStep.TOPOLOGIES,
+    SnapshotStep.ALARMS,
+)
+
+sealed interface LoadedStep {
+    val missingPaths: com.oecm.southbound.model.MissingPaths
+
+    data class Components(
+        val components: List<com.oecm.southbound.model.Component>,
+        val opticalPorts: Map<String, com.oecm.southbound.model.OpticalPort>,
+        override val missingPaths: com.oecm.southbound.model.MissingPaths,
+    ) : LoadedStep
+
+    data class CrossLinks(
+        val links: List<com.oecm.southbound.model.CrossLink>,
+        override val missingPaths: com.oecm.southbound.model.MissingPaths,
+    ) : LoadedStep
+
+    data class Topologies(
+        val entries: List<com.oecm.southbound.model.TopologyEntry>,
+        override val missingPaths: com.oecm.southbound.model.MissingPaths,
+    ) : LoadedStep
+
+    data class Alarms(
+        val alarms: List<com.oecm.southbound.model.Alarm>,
+        override val missingPaths: com.oecm.southbound.model.MissingPaths,
+    ) : LoadedStep
+}
+
+/**
  * 从真实 NETCONF 传输取快照（§2 / §1.4）。
  *
  * 一次 [load] **只发三次** RPC（[SnapshotStep] 的三步），且都是整棵子树；
@@ -134,9 +173,9 @@ class NetconfSnapshotLoader(
         //       再等后续那次全量 RPC（真机上一次 ~4.6s / 652KB）；
         //    2. 语义统一：无论失败发生在 RPC 层还是解析层，都被同一步的包装统一成
         //       "这一步取不到"，不会出现"RPC 失败会早停、解析失败却继续跑完"的不一致。
-        val components = step(device, SnapshotStep.COMPONENTS, transport) { reply ->
-            parser.parseComponents(reply.xml)
-        }
+        // ⚠️ 走 loadStep（同一个 step(...) 出口）：分步巡检与整轮巡检因此共用
+        //    "这一步失败怎么算"的唯一实现。
+        val components = fetchStep(device, SnapshotStep.COMPONENTS, transport) as LoadedStep.Components
         // ⚠️ links 失败会抛 CrossLinksUnavailableException（见文件头）。
         // ★ ① 之后：把"本轮真的有哪些口带 sentry-config"交给调用方（巡检据此触发哨兵）
         if (afterComponents != null) {
@@ -153,18 +192,12 @@ class NetconfSnapshotLoader(
             )
         }
 
-        val links = step(device, SnapshotStep.CROSS_LINKS, transport) { reply ->
-            parser.parseCrossLinks(reply.xml)
-        }
+        val links = fetchStep(device, SnapshotStep.CROSS_LINKS, transport) as LoadedStep.CrossLinks
         // ⚠️ 第 4 个数据源（topologies）：交叉与拓扑是两个独立事实 ——
         //    现场 links=0 而 topologies=126（已布纤未开通）。缺了它，
         //    "空闲口"与"已布纤未开通"无法区分，检查项 3 会全量误报。
-        val topologies = step(device, SnapshotStep.TOPOLOGIES, transport) { reply ->
-            parser.parseTopologies(reply.xml)
-        }
-        val alarms = step(device, SnapshotStep.ALARMS, transport) { reply ->
-            parser.parseAlarms(reply.xml)
-        }
+        val topologies = fetchStep(device, SnapshotStep.TOPOLOGIES, transport) as LoadedStep.Topologies
+        val alarms = fetchStep(device, SnapshotStep.ALARMS, transport) as LoadedStep.Alarms
 
         // ---- 组装 ----
         // missingPaths 取四次解析的**并集**：四个数据根各自记录自己缺失的叶，
@@ -174,13 +207,64 @@ class NetconfSnapshotLoader(
             takenAt = Instant.now(clock),
             components = components.components,
             opticalPorts = components.opticalPorts,
-            crossLinks = links.value,
-            topologies = topologies.value,
-            alarms = alarms.value,
+            crossLinks = links.links,
+            topologies = topologies.entries,
+            alarms = alarms.alarms,
             missingPaths = components.missingPaths + links.missingPaths +
                 topologies.missingPaths + alarms.missingPaths,
         )
     }
+
+    /**
+     * **只取一步**（分步巡检用；[load] 自己也走它 —— 保持单一实现）。
+     *
+     * @param step 只接受四个取数步（`components` / `links` / `topologies` / `alarms`）；
+     *   `sentry` 是写动作、`conclude` 是判定，二者都不是"取数步"，传进来即**编程错误**（抛 IAE）。
+     * @throws SnapshotUnavailableException 这一步取不到（links 步抛专用子类）
+     *
+     * ⚠️ 每一步**自成一次取数**：调用方可以攒着用（分步巡检），也可以像 [load] 那样连着调四次。
+     *    这样"这一步失败怎么算"只有一份实现（[step]），不会出现两个入口各判一套。
+     * ⚠️ 传输由 [transportFor] 提供：分步巡检每步单独建链（见 app 侧 `InspectionRunSteps` 的说明），
+     *    这里不管连接生命周期。
+     */
+    suspend fun loadStep(device: DeviceRef, step: SnapshotStep): LoadedStep {
+        require(step in DATA_STEPS) {
+            "loadStep 只接受取数步（${DATA_STEPS.joinToString("/") { it.wire }}），" +
+                "收到 '${step.wire}'。sentry 是写动作、conclude 是判定，都不在这里做。"
+        }
+        // ⚠️ 分步巡检每步单独建链（见 app 侧 `InspectionRunSteps` 的说明）；
+        //    整轮 load() 不走这里，它自己建**一条**传输再复用（见下面的 fetchStep）。
+        return fetchStep(device, step, transportFor(device))
+    }
+
+    /** 用**调用方给的**传输走完一步（`load()` 用它把一条会话跑成四步）。 */
+    private suspend fun fetchStep(device: DeviceRef, step: SnapshotStep, transport: NetconfTransport): LoadedStep =
+        when (step) {
+            SnapshotStep.COMPONENTS -> {
+                val parsed = step(device, SnapshotStep.COMPONENTS, transport) { reply ->
+                    parser.parseComponents(reply.xml)
+                }
+                LoadedStep.Components(parsed.components, parsed.opticalPorts, parsed.missingPaths)
+            }
+            SnapshotStep.CROSS_LINKS -> {
+                val parsed = step(device, SnapshotStep.CROSS_LINKS, transport) { reply ->
+                    parser.parseCrossLinks(reply.xml)
+                }
+                LoadedStep.CrossLinks(parsed.value, parsed.missingPaths)
+            }
+            SnapshotStep.TOPOLOGIES -> {
+                val parsed = step(device, SnapshotStep.TOPOLOGIES, transport) { reply ->
+                    parser.parseTopologies(reply.xml)
+                }
+                LoadedStep.Topologies(parsed.value, parsed.missingPaths)
+            }
+            SnapshotStep.ALARMS -> {
+                val parsed = step(device, SnapshotStep.ALARMS, transport) { reply ->
+                    parser.parseAlarms(reply.xml)
+                }
+                LoadedStep.Alarms(parsed.value, parsed.missingPaths)
+            }
+        }
 
     /**
      * 只看一次交叉数据（**一个** RPC；不是 [load] 的四次）。

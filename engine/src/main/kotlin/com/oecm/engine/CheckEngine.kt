@@ -165,4 +165,26 @@ interface CheckEngine {
         checks: List<CheckRun>,
         afterComponents: (suspend (DeviceSnapshot) -> com.oecm.plugin.SentryObservation?)? = null,
     ): InspectionReport
+
+    /**
+     * **只跑判定**：给定一份已经攒好的快照，跑检查项，出报告（**不取数**）。
+     *
+     * 存在的理由：分步巡检（t28）把"取数"拆成了可单独触发的 5 步，数据在服务端累积，
+     * 最后由 `conclude` 一步出结论。那一步需要的正是"给定快照跑判定"——
+     * ⚠️ 若没有这个入口，调用方只能照着 `inspect()` 里那段循环再写一份判定执行，
+     *    而两份"某一项失败怎么算"必然在某次改动后分叉。
+     *
+     * @param sentry 本轮哨兵的观察值（null = 本轮没触发 ⇒ 检查项把来源标成 `snapshot`）
+     * @throws UnsupportedOperationException 实现不支持时（缺省行为）：
+     *   ⚠️ 刻意**不**给一个"看起来能用"的空实现——那会产出一份没有结论的报告。
+     */
+    suspend fun conclude(
+        device: DeviceRef,
+        snapshot: DeviceSnapshot,
+        checks: List<CheckRun>,
+        sentry: com.oecm.plugin.SentryObservation? = null,
+    ): InspectionReport = throw UnsupportedOperationException(
+        "该引擎实现（${this::class.simpleName}）不支持「给定快照跑判定」（conclude）。" +
+            "生产实现是 CheckEngineImpl；测试替身请显式实现它，而不是指望缺省行为。",
+    )
 }

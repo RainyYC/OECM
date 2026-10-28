@@ -1,0 +1,277 @@
+/*
+ * OECM — app
+ * **分步巡检**的 HTTP 面：建会话 / 执行一步 / 看状态 / 丢弃
+ *
+ * ============================================================================
+ * 【路径形态：runId 与 step 走**查询串**（一），不是路径参数】
+ *
+ *   契约里写的是 `POST /api/inspection/runs/{runId}/steps/{step}`，但本仓的 WebServer
+ *   **只有精确匹配**（`HttpApiServer.routes` 是 `RouteKey(method, path)` 的 map，见那里的
+ *   `register`）。要为一条新路由加通配匹配，等于改**所有**既有路由的匹配与鉴权路径
+ *   （"先鉴权后路由"那条次序也要跟着重新论证）——影响面远大于这一笔。
+ *
+ *   ⇒ 采用契约里给的替代形态：
+ *     `POST /api/inspection/runs/steps?runId=<id>&step=<wire>`
+ *   其余三条本来就是"路径 + 查询串"（GET/DELETE 用 `?runId=`）。
+ *
+ * ============================================================================
+ * 【能力：读的用 read，写的用 trigger，建/丢用 request】
+ *
+ *   · 建会话 / 丢弃：`inspection.request`（**发起**一件事，但不打设备）
+ *   · 执行取数步（components/links/topologies/alarms）：`inspection.read`
+ *   · 执行 `sentry` 步：`inspection.trigger`（**写设备**，与整轮巡检同一条门槛）
+ *   · 执行 `conclude` 步：`inspection.read`（只算，不碰设备）
+ *
+ *   ⚠️ `sentry` 用 `inspection.trigger` 是**故意的**：agent 令牌的上限里没有它
+ *      （`ApiCapability.ceilingOf`）⇒ agent 无法借分步巡检去写设备，这是**能力**上的
+ *      不可达，不是流程约定。
+ * ============================================================================
+ */
+package com.oecm.app
+
+import com.oecm.host.web.ApiCapability
+import com.oecm.host.web.WebRequest
+import com.oecm.host.web.WebResponse
+import com.oecm.host.web.WebServer
+import kotlinx.coroutines.runBlocking
+
+internal object InspectionRunRoutes {
+
+    const val PATH_RUNS: String = "/api/inspection/runs"
+    const val PATH_RUN_STEPS: String = "/api/inspection/runs/steps"
+
+    private const val QUERY_RUN_ID: String = "runId"
+    private const val QUERY_STEP: String = "step"
+
+    /** 每条路由的能力门槛（见文件头）。 */
+    private fun capabilityOf(step: RunStep): ApiCapability = when (step) {
+        RunStep.SENTRY -> ApiCapability.INSPECTION_TRIGGER
+        RunStep.CONCLUDE -> ApiCapability.INSPECTION_READ
+        else -> ApiCapability.INSPECTION_READ
+    }
+
+    /**
+     * 注册四条路由。
+     *
+     * ⚠️ `runs`/`steps` 用**惰性访问器**（不是直接对象）：装配期 `AppRuntime` 还没构造完，
+     *    在注册这一行就去取它会抛"仍未装配完成"——而这会连累**所有** HTTP 路由（启动即崩）。
+     */
+    internal fun register(
+        server: WebServer,
+        runs: () -> InspectionRunStore,
+        steps: () -> InspectionRunSteps,
+        config: AppConfig,
+        clock: java.time.Clock,
+    ) {
+        server.register("POST", PATH_RUNS) { r -> create(r, runs(), config, clock) }
+        server.register("GET", PATH_RUNS) { r -> read(r, runs(), clock) }
+        server.register("DELETE", PATH_RUNS) { r -> discard(r, runs(), clock) }
+        server.register("POST", PATH_RUN_STEPS) { r -> steps(r, steps(), runs(), clock) }
+    }
+
+    // ========================================================================
+    // POST /api/inspection/runs  —— 建会话
+    // ========================================================================
+
+    private fun create(r: WebRequest, runs: InspectionRunStore, config: AppConfig, clock: java.time.Clock): WebResponse {
+        missingCapability(r, ApiCapability.INSPECTION_REQUEST)?.let { return it }
+        val body = InspectionTriggerRoutes.parseFlatJson(r.body)
+            ?: return WebResponse.error(400, "bad_request", "请求体必须是扁平的 {字段:字符串} 对象")
+        val device = body["device"]?.trim().orEmpty()
+        if (device.isEmpty()) return WebResponse.error(400, "bad_request", "缺少 device 字段")
+        if (device.any { it.isISOControl() }) {
+            return WebResponse.error(400, "bad_request", "device 字段含控制字符")
+        }
+        // 前置闸口与执行步**同一份**：建会话时就拒绝不存在的设备（否则会在第一步才报 404，
+        // 而那一步可能已经让用户等了一次建链）。
+        when (val pre = InspectionPreflight.check(config, device, emptyMap(), null)) {
+            is PreflightResult.Ok -> Unit
+            is PreflightResult.UnknownDevice ->
+                return WebResponse.error(404, "unknown_device", "设备不在纳管名单里（或档案里没有这台设备）")
+            is PreflightResult.NotTrusted ->
+                return conflict("trust_not_confirmed", "设备的信任锚还没确认：先取指纹并人工核对", "device" to device)
+        }
+        val now = java.time.Instant.now(clock)
+        val run = runs.create(device, now)
+            ?: return conflict("run_in_progress", "这台设备已经有一个未结束的分步会话", "device" to device)
+        return WebResponse(
+            status = 202,
+            body = json(
+                "runId" to quote(run.runId),
+                "device" to quote(run.device),
+                "steps" to RunStep.entries.joinToString(",", "[", "]") { quote(it.wire) },
+                "done" to "[]",
+                "createdAt" to quote(run.createdAt.toString()),
+                "idleExpiresAt" to quote(runs.idleExpiresAt(run).toString()),
+            ),
+        )
+    }
+
+    // ========================================================================
+    // GET /api/inspection/runs?runId=…  —— 看状态
+    // ========================================================================
+
+    private fun read(r: WebRequest, runs: InspectionRunStore, clock: java.time.Clock): WebResponse {
+        missingCapability(r, ApiCapability.INSPECTION_READ)?.let { return it }
+        val runId = r.query[QUERY_RUN_ID]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return WebResponse.error(400, "bad_request", "缺少查询参数 runId")
+        val run = runs.get(runId, java.time.Instant.now(clock))
+            ?: return runNotFound(runId)
+        return WebResponse(status = 200, body = renderRun(run, runs))
+    }
+
+    // ========================================================================
+    // DELETE /api/inspection/runs?runId=…  —— 丢弃
+    // ========================================================================
+
+    private fun discard(r: WebRequest, runs: InspectionRunStore, clock: java.time.Clock): WebResponse {
+        missingCapability(r, ApiCapability.INSPECTION_REQUEST)?.let { return it }
+        val runId = r.query[QUERY_RUN_ID]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return WebResponse.error(400, "bad_request", "缺少查询参数 runId")
+        val ok = runs.discard(runId, java.time.Instant.now(clock))
+        return if (ok) {
+            WebResponse(status = 200, body = json("runId" to quote(runId), "discarded" to "true"))
+        } else {
+            runNotFound(runId)
+        }
+    }
+
+    // ========================================================================
+    // POST /api/inspection/runs/steps?runId=…&step=…  —— 同步执行一步
+    // ========================================================================
+
+    private fun steps(
+        r: WebRequest,
+        steps: InspectionRunSteps,
+        runs: InspectionRunStore,
+        clock: java.time.Clock,
+    ): WebResponse {
+        val runId = r.query[QUERY_RUN_ID]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return WebResponse.error(400, "bad_request", "缺少查询参数 runId")
+        val stepWire = r.query[QUERY_STEP]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return WebResponse.error(400, "bad_request", "缺少查询参数 step")
+        val step = RunStep.ofWire(stepWire)
+            ?: return WebResponse.error(
+                400, "bad_request",
+                "不认识的步骤 '$stepWire'：只接受 ${RunStep.entries.joinToString("/") { it.wire }}",
+            )
+        // 能力按**这一步**判定（见文件头：读步用 read、sentry 用 trigger、conclude 用 read）
+        missingCapability(r, capabilityOf(step))?.let { return it }
+
+        val now = java.time.Instant.now(clock)
+        val run = runs.get(runId, now) ?: return runNotFound(runId)
+        val outcome = runBlocking { steps.runStep(run, step, r.caller) }
+        return when (outcome) {
+            is StepOutcome.PrerequisiteMissing -> conflict(
+                "step_prerequisite_missing",
+                "这一步的前置还没完成：${outcome.missing.joinToString("、") { it.wire }}",
+                "missing" to outcome.missing.joinToString(",", "[", "]") { quote(it.wire) },
+            )
+            is StepOutcome.RunNotFound -> runNotFound(runId)
+            is StepOutcome.Failed -> {
+                // ⚠️ 失败**不是** 500：这是"这一步没成"，会话还在、可重试（文件头）。
+                runs.update(runId, java.time.Instant.now(clock)) { outcome.run }
+                WebResponse(
+                    status = 200,
+                    body = json(
+                        "runId" to quote(runId),
+                        "step" to quote(step.wire),
+                        "state" to quote("failed"),
+                        "code" to quote(outcome.code),
+                        "message" to quote(outcome.message),
+                        "done" to array(outcome.run.doneWires()),
+                        "next" to quote(nextOf(outcome.run)),
+                        "rerun" to renderRerun(RerunEffect(false, emptyList(), emptyList())),
+                    ),
+                )
+            }
+            is StepOutcome.Ok -> {
+                val saved = runs.update(runId, java.time.Instant.now(clock)) { outcome.run } ?: outcome.run
+                val rec = saved.steps[step]
+                WebResponse(
+                    status = 200,
+                    body = json(
+                        "runId" to quote(runId),
+                        "step" to quote(step.wire),
+                        "state" to quote("ok"),
+                        "durationMs" to (rec?.durationMs ?: 0).toString(),
+                        "summary" to renderSummary(rec?.summary ?: emptyList()),
+                        "done" to array(saved.doneWires()),
+                        "next" to quote(nextOf(saved)),
+                        "rerun" to renderRerun(outcome.rerun),
+                        "reportId" to (saved.reportId?.let { quote(it) } ?: "null"),
+                    ),
+                )
+            }
+        }
+    }
+
+    // ========================================================================
+    // 渲染
+    // ========================================================================
+
+    private fun renderRun(run: InspectionRun, runs: InspectionRunStore): String = json(
+        "runId" to quote(run.runId),
+        "device" to quote(run.device),
+        "done" to array(run.doneWires()),
+        "failed" to run.steps.values
+            .filter { it.state == StepState.FAILED }
+            .joinToString(",", "[", "]") { json("step" to quote(it.step.wire), "code" to quote(it.code ?: ""), "message" to quote(it.message ?: "")) },
+        "steps" to RunStep.entries.joinToString(",", "[", "]") { s ->
+            json("step" to quote(s.wire), "state" to quote(run.stateOf(s).wire))
+        },
+        "reportId" to (run.reportId?.let { quote(it) } ?: "null"),
+        "createdAt" to quote(run.createdAt.toString()),
+        "idleExpiresAt" to quote(runs.idleExpiresAt(run).toString()),
+    )
+
+    private fun renderSummary(pairs: List<Pair<String, String>>): String =
+        pairs.joinToString(",", "{", "}") { (k, v) -> "${quote(k)}:${quote(v)}" }
+
+    private fun renderRerun(effect: RerunEffect): String = json(
+        "changed" to effect.changed.toString(),
+        "cleared" to array(effect.cleared),
+        "kept" to array(effect.kept),
+    )
+
+    /** 下一步建议：第一个"前置已满足且还没完成"的步骤（都完成 ⇒ `null`）。 */
+    private fun nextOf(run: InspectionRun): String {
+        val next = RunStep.entries.firstOrNull { s ->
+            run.stateOf(s) != StepState.DONE && s.prerequisites.all { run.stateOf(it) == StepState.DONE }
+        }
+        return next?.wire ?: ""
+    }
+
+    private fun array(values: List<String>): String = values.joinToString(",", "[", "]") { quote(it) }
+
+    private fun quote(v: String): String = WebResponse.quote(v)
+
+    /** 拼对象，值**原样**（调用方保证已是合法 JSON 片段）。 */
+    private fun json(vararg pairs: Pair<String, String>): String =
+        pairs.joinToString(",", "{", "}") { (k, v) -> "${quote(k)}:$v" }
+
+    private fun conflict(code: String, message: String, vararg extra: Pair<String, String>): WebResponse =
+        WebResponse(status = 409, body = json(*arrayOf("error" to quote(code), "message" to quote(message)), *extra))
+
+    /** ⚠️ 会话不存在 = 404：**重启后一律如此**（文件头：半份数据跨重启没有意义，这是刻意的）。 */
+    private fun runNotFound(runId: String): WebResponse = WebResponse.error(
+        404, "run_not_found",
+        "没有这个分步会话（$runId）：可能已被丢弃、空闲过期，或后端重启过" +
+            "（分步会话只存内存：半份数据跨重启没有意义，报告才是耐久产物）。请重新建一个会话。",
+    )
+
+    private fun missingCapability(r: WebRequest, capability: ApiCapability): WebResponse? =
+        if (capability in r.caller.capabilities) {
+            null
+        } else {
+            WebResponse(
+                status = 403,
+                body = json(
+                    "error" to quote("missing_capability"),
+                    "message" to quote("该令牌没有 ${capability.wire} 能力（来源：${r.caller.source.wire}）"),
+                    "required" to quote(capability.wire),
+                    "source" to quote(r.caller.source.wire),
+                ),
+            )
+        }
+}

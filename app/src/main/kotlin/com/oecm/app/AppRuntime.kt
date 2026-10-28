@@ -97,6 +97,9 @@ class AppRuntime internal constructor(
     val config: AppConfig,
     /** ★ 当前在册设备（配置 + 动态表）——触发/执行/审批都从它取（见 DeviceCatalog 的文件头）。 */
     internal val deviceCatalog: DeviceCatalog,
+
+    /** 分步巡检的会话存储（**内存态**：重启即空，见 `InspectionRuns` 文件头）。 */
+    internal val inspectionRuns: InspectionRunStore = InspectionRunStore(),
     val audit: AuditLog,
     val coreAudit: CoreAuditSink,
     val scheduler: JobScheduler,
@@ -497,6 +500,16 @@ class AppRuntime internal constructor(
                 approval = InspectionApproval(config, runtimeProvider, trigger, clock),
                 config = config,
                 env = env,
+            )
+            // ★ 分步巡检（t28）：把一轮巡检拆成 6 个可单独触发的步骤，数据在服务端累积。
+            //   ⚠️ 与整轮巡检（`POST /api/inspection/triggers`）**两条独立路径**：
+            //      那条一行未改（它自己的进度、单飞、间隔限制都在），本条只是另一种跑法。
+            InspectionRunRoutes.register(
+                server = server,
+                runs = { runtimeProvider().inspectionRuns },
+                steps = { InspectionRunSteps(config, runtimeProvider(), env, clock) },
+                config = config,
+                clock = clock,
             )
             val port = server.start()
             log.info(

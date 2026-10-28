@@ -478,6 +478,9 @@ class StatusConsumerNetTest {
                 // 设备总览路由：JSON 键由 entries 推导、每个状态各计一条数 ——
                 // 新增取值会自动多一个键（消费方是面板的计数行），故归 ⌾ 并配 entries 驱动的用例。
                 "app/src/main/kotlin/com/oecm/app/DeviceOverviewRoutes.kt" to "⌾ 逐状态计数 + 键由 entries 推导（DeviceOverviewTest 有 entries 驱动用例）",
+                // t28 新增：分步巡检的 conclude 步只对报告做**聚合计数**（FAIL 条数），
+                // 与 InspectionTrigger 同一口径：不分支状态语义，故归 "· 生产"。
+                "app/src/main/kotlin/com/oecm/app/InspectionRuns.kt" to "· 生产：conclude 的 FAIL 计数聚合（具名常量比较）",
             ),
             "southbound-model" to mapOf(
                 "southbound-model/src/main/kotlin/com/oecm/southbound/model/CheckResult.kt" to "⌾ isVerdict",

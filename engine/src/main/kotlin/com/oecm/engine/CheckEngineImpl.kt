@@ -87,6 +87,35 @@ class CheckEngineImpl(
             staged.load(device, afterComponents = { partial -> sentry = afterComponents.invoke(partial) })
         }
 
+        return conclude(device = device, snapshot = snapshot, checks = checks, sentry = sentry, startedAt = startedAt)
+    }
+
+    /**
+     * 给定快照跑判定（[CheckEngine.conclude] 的实现）。
+     *
+     * ⚠️ 这是**唯一**一份判定执行：`inspect()` 取完数后也走这里。
+     *    分步巡检的 `conclude` 步与整轮巡检因此不会出现"同一项两种算法"。
+     */
+    override suspend fun conclude(
+        device: DeviceRef,
+        snapshot: DeviceSnapshot,
+        checks: List<CheckRun>,
+        sentry: com.oecm.plugin.SentryObservation?,
+    ): InspectionReport = conclude(
+        device = device,
+        snapshot = snapshot,
+        checks = checks,
+        sentry = sentry,
+        startedAt = Instant.now(clock),
+    )
+
+    private suspend fun conclude(
+        device: DeviceRef,
+        snapshot: DeviceSnapshot,
+        checks: List<CheckRun>,
+        sentry: com.oecm.plugin.SentryObservation?,
+        startedAt: Instant,
+    ): InspectionReport {
         val reports = ArrayList<Report>(checks.size)
         val notRun = ArrayList<InspectionReport.NotRun>()
 

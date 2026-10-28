@@ -482,6 +482,61 @@ Authorization: Bearer <token>
 
 ---
 
+## 4.13 分步巡检（6 步可单独触发；缺省不用它）
+
+把一轮巡检拆成 6 个可单独触发的步骤，数据在**服务端累积**，最后一步出报告。
+⚠️ 整轮巡检（`POST /api/inspection/triggers`）行为**一字未变**；这是另一条跑法，两者互不影响。
+
+| 方法 | 路径 | 能力 | 说明 |
+|---|---|---|---|
+| POST | `/api/inspection/runs` | `inspection.request` | 建会话：`{"device":"…"}` ⇒ `202 {runId, device, steps:[6], done:[], createdAt, idleExpiresAt}`；同设备已有未结束会话 ⇒ 409 `run_in_progress` |
+| POST | `/api/inspection/runs/steps?runId=…&step=…` | 读步骤 `inspection.read`；`sentry` 用 `inspection.trigger`；`conclude` 用 `inspection.read` | **同步执行一步** |
+| GET | `/api/inspection/runs?runId=…` | `inspection.read` | `{runId, device, done, failed[{step,code,message}], steps[{step,state}], reportId, createdAt, idleExpiresAt}` |
+| DELETE | `/api/inspection/runs?runId=…` | `inspection.request` | 丢弃：`{runId, discarded:true}` |
+
+**步骤与前置**（wire 名沿用进度里的那套：`components` / `sentry` / `links` / `topologies` / `alarms`，
+最后一步是 `conclude`）：
+
+| 步骤 | 前置 | 副作用 |
+|---|---|---|
+| `components` | — | 读设备 |
+| `sentry` | `components` | **写设备**（要 `inspection.trigger`；agent 令牌没有这个能力） |
+| `links` / `topologies` / `alarms` | — | 读设备 |
+| `conclude` | `components` + `links` + `topologies` + `alarms`（`sentry` **可选**） | 跑检查项 → 报告进 ReportHub |
+
+前置不满足 ⇒ **409 `step_prerequisite_missing`**，响应里带 `missing:["components"]`。
+
+执行一步的响应：
+
+```json
+{"runId":"run-…","step":"components","state":"ok","durationMs":4312,
+ "summary":{"ports":"272","components":"288"},"done":["components"],"next":"sentry",
+ "rerun":{"changed":false,"cleared":[],"kept":[]},"reportId":null}
+```
+
+`summary` 按步给（面板直接用）：`components` ⇒ `ports`/`components`；`sentry` ⇒
+`state`/`ports`/`terminalState`/`polls`/`elapsedMs`；`links` ⇒ `crossLinks`；`topologies` ⇒ `entries`；
+`alarms` ⇒ `active`；`conclude` ⇒ `reportId`/`checksWithResults`/`results`/`fail`/`notRun`。
+
+**可以重跑已完成的步骤**，但会不会清掉后续步骤，取决于**后续那一步的输入有没有变**：
+
+```json
+{"rerun":{"changed":true,"cleared":["conclude"],"kept":["sentry"]}}
+```
+
+· 判据是"这一步执行时实际用到的上游数据"（规范化后取摘要）：**输入变了就清**（结论再像也不留），
+  **输入没变就保留**（清掉只是让人白跑一遍）；
+· 例：重跑 `components` 只改了功率 ⇒ `sentry` 保留（哨兵只关心"要写哪些口 + 每口哨兵配置"）、
+  `conclude` 清掉；哨兵配置本身变了 ⇒ 两者都清；重跑 `conclude` ⇒ 不清任何步骤，只覆盖报告。
+
+⚠️ 会话**只存内存**：后端重启后 `GET`/`DELETE` 一律 **404 `run_not_found`**。这是**刻意**的——
+半份数据跨重启没有意义（凑不齐的前置永远凑不齐），**报告才是耐久产物**（报告在 ReportHub，
+`GET /api/inspection-report?id=<设备>` 照常能取）。
+⚠️ 空闲 **30 分钟**自动过期（每次访问会话时顺手清理，没有后台线程）。
+⚠️ 路径参数走**查询串**（`?runId=&step=`）：本服务的路由是精确匹配，没有通配。
+
+---
+
 ## 5. 报告 JSON 的结构（实测）
 
 ### 5.1 顶层
