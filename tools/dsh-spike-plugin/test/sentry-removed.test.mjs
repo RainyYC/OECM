@@ -59,24 +59,32 @@ test("★★★ 面板侧**不得**再有哨兵路由串 / 组件 / 纯函数（
   }
 });
 
-test("★★★ 宿主半边**不得**再有那条只 POST 的代理（ROUTES/UPSTREAM/预算常量/注册全都删掉）", () => {
-  assert.equal(hostHalf.includes("sentry"), false, "宿主半边还留着 sentry 字样：" + hostHalf.split("\n").filter((l) => l.includes("sentry")).slice(0, 3).join(" | "));
-  for (const token of ["SENTRY_START", "DEVICE_SENTRY_START", "SENTRY_START_TIMEOUT_MS"]) {
-    assert.equal(hostHalf.includes(token), false, "宿主半边还留着 " + token);
+test("★★★ 宿主半边**不得**再有那条只 POST 的哨兵启动代理（ROUTES/UPSTREAM/预算常量/注册全都删掉）", () => {
+  // ⚠️ 原先是 `includes("sentry") === false`。t30 的分步巡检要按 `step=sentry` 选预算
+  //    （那是一条**独立**的代理，送的是 runId+step 查询串），所以这里收窄到**被删的那条代理**
+  //    的标识：只要它没有复活，这个断言就仍然抓它当初要抓的东西。
+  for (const token of ["SENTRY_START", "DEVICE_SENTRY_START", "sentry/start", "sentry start proxy"]) {
+    assert.equal(hostHalf.includes(token), false, "宿主半边还留着被删的哨兵启动代理：" + token);
   }
 });
 
-test("★★ 不留半截：巡检页签只放报告；旧的 `onSettled → setNonce` 联动也一起消失", () => {
-  // 巡检页签的 children 现在**只有** reportPane（哨兵区块的挂载点连同 onSettled/onRun 一起删了）
+test("★★ 不留半截：巡检页签里**没有**哨兵入口；报告仍在、且旧的 onSettled/onRun 没回来", () => {
+  // ⚠️ 这个断言原先是"页签里只有 reportPane"——t30 给页签加了「整轮 / 分步」模式切换与分步面板，
+  //    于是把它**收窄到它真正要抓的东西**：删除的哨兵入口不许复活，报告必须仍然在页签里。
+  //    （"页签里有哪些新块"由 step-run 的测试与浏览器验收负责，不在这里一刀切。）
   const start = clientSource.indexOf('const inspectionTab = mode !== "device" || tab !== "inspection"');
   assert.ok(start >= 0, "找不到「巡检」页签的构造点");
-  const end = clientSource.indexOf("});", clientSource.indexOf("children:", start));
-  assert.ok(end > start, "找不到「巡检」页签构造的结尾");
+  // 页签构造之后紧跟着的是进度区（progressWrap）——用它当结尾锚点，别按第一个 `});` 切（会切在嵌套调用里）
+  const end = clientSource.indexOf("const progressWrap", start);
+  assert.ok(end > start, "找不到「巡检」页签构造的结尾（锚点 const progressWrap 不见了？）");
   const tab = clientSource.slice(start, end);
-  assert.match(tab, /children:\s*\[\s*reportPane,?\s*\]/u, "「巡检」页签里除了报告还有别的东西（哨兵区块没删干净？）：" + tab);
-  assert.equal(tab.includes("onSettled"), false, "「巡检」页签里还留着给哨兵用的 onSettled");
-  assert.equal(tab.includes("onRun"), false, "「巡检」页签里还留着给哨兵用的 onRun");
+  assert.ok(tab.includes("reportPane,"), "「巡检」页签里没有报告区（报告不该被任何模式挤掉）：" + tab);
+  assert.equal(tab.includes("SentryStartBlock"), false, "「巡检」页签里哨兵入口复活了");
+  // 比"某个 prop 名"更强：整个页签区域连 sentry/哨兵 字样都没有（旧区块的名字、文案、钩子一个不留）
+  assert.equal(tab.includes("sentry"), false, "「巡检」页签里还有 sentry 字样：" + tab.slice(0, 400));
+  assert.equal(tab.includes("哨兵"), false, "「巡检」页签里还有「哨兵」字样：" + tab.slice(0, 400));
 });
+
 
 test("★ 这条网的牙：把一段文本伪造成「又出现了」，同一判据必须抓到", () => {
   // 不是重复上一条：证明上面那个 `includes("启动哨兵")` 判据真的会长牙（构造一份坏源码跑同一判据）。

@@ -229,6 +229,24 @@ const ROW_FIELDS = {
  *     （t79 那个 bug 的形态）。其它面板块（DeviceRow / facts / PendingApprovals / ProgressBlock）
  *     只有弱存在性检查。
  */
+test("★★ 面板用到的每个**本地路由**都必须在 ROUTES 表里定义（拼错/漏登记 ⇒ 打出去的是 /undefined）", () => {
+  // 抓面板里所有 `ROUTES.NAME` 的用法，与 ROUTES 表的键对一遍。
+  // ⚠️ 为什么要有这条：t30 加了分步巡检的两个路由，宿主半边登记了、面板**漏登 ROUTES 表**
+  //    ⇒ 浏览器实际请求 `/undefined`（返回 HTML）⇒ 界面只说"宿主路由没有返回 JSON"，
+  //    从现象上完全看不出是"漏了一个登记"。这条网让它一眼可读。
+  const tableStart = CLIENT.indexOf("const ROUTES = {");
+  assert.ok(tableStart >= 0, "找不到面板的 ROUTES 表");
+  const tableEnd = CLIENT.indexOf("};", tableStart);
+  const table = CLIENT.slice(tableStart, tableEnd);
+  const defined = new Set(Array.from(table.matchAll(/^\s*([A-Z][A-Z0-9_]*)\s*:/gmu)).map((m) => m[1]));
+  const used = new Set(Array.from(CLIENT.matchAll(/ROUTES\.([A-Z][A-Z0-9_]*)/gu)).map((m) => m[1]));
+  const missing = Array.from(used).filter((k) => !defined.has(k));
+  assert.deepEqual(missing, [], "面板用了 ROUTES 表里没定义的路由：" + missing.join(", "));
+  // ⚠️ **不做**反向检查（"表里每条都要有人用"）：REPORT 是通过 `ROUTE` 常量用的、
+  //    DEVICE_PROBE / DEVICE_CONFIRM / DEVICE_CREDENTIAL_TEST 有间接用法 —— 反向检查只会
+  //    逼着人去登记/删除无关条目，反而让这条网变成摆设。这里只钉"用了但没定义"（真会打 /undefined）。
+});
+
 test("★★ 字段层（读）：每个行字段既要在**面板源码**里用到，也要在该端点的**渲染函数**里写出去", () => {
   // ⚠️ 刻意**不**做「渲染函数多写的键也必须登记」这种反向检查：后端合法地会给出面板不用的字段
   //    （实测：设备变更行还有 reason_len / payload / note）—— 那种反向检查只会逼白名单去登记

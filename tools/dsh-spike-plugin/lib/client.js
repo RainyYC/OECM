@@ -83,6 +83,12 @@ window.__ModuleLoader__.load({
 		  /** ★ 无状态测连接（设备还不存在）：向导第 ③ 步用这个，报文是 host/port。 */
 		  DEVICE_CREDENTIAL_TEST_HOST: "oecm/devices/credentials/test-host",
 		  DEVICE_REQUESTS: "oecm/device-requests",
+		  /** ★ t78 的「领票执行」：面板要打这条（宿主半边早就登记了；面板这张表曾漏了它 ⇒ 之前打的是 /undefined）。 */
+		  DEVICE_EXECUTE: "oecm/device-requests/execute",
+		  /** ★ t30：分步巡检——建会话 / 看状态 / 丢弃（POST / GET / DELETE，查询串 runId）。 */
+		  INSPECTION_RUNS: "oecm/inspection/runs",
+		  /** ★ t30：分步巡检——**同步执行一步**（POST，查询串 runId+step）。 */
+		  INSPECTION_RUN_STEPS: "oecm/inspection/runs/steps",
 		  DEVICE_APPROVE: "oecm/device-requests/approve",
 		  DEVICE_REJECT: "oecm/device-requests/reject",
 		  /** ★ t83：某台设备的巡检进度（纯读；轮询间隔前端定）。 */
@@ -2506,6 +2512,593 @@ window.__ModuleLoader__.load({
 		 * ⚠️ 两个视图共用本组件（`props.mode`）⇒ 设备页里取到的报告、展开集合、筛选项
 		 *    在"设备 → 完整报告 → 返回设备"之间**不重建**。
 		 */
+		// ============================================================================
+		// ★★ 分步巡检（t30）：6 步可单独运行、服务端累积、出结论
+		//
+		// 【为什么要有它】整轮巡检一次跑完 5 个阶段（真机 4~6 分钟），中间任何一步的失败都只能
+		//   整轮重来。分步运行把每一阶段做成**独立可重跑**的动作：先跑 components（读），再决定
+		//   要不要跑哨兵（写），最后出结论。重跑的语义由后端 t28 定：**数据有变化就清空下游**。
+		//
+		// 【纪律】
+		//   · 正文只有两样：这一步现在是什么状态、用户接下来能做什么决定。
+		//   · 内部标识符（wire 名、runId、错误码、`rerun` 的键名）只在「技术细节（后端原始字段）」折叠里。
+		//   · 颜色只表达结论：完成不是绿（绿只留给 PASS/FAIL 判定），失败才是红，其余中性。
+		//   · 不解释面板自身实现（不写"点击后会调用…"这类话）。
+		// ============================================================================
+		/** @oecm-step-run:begin */
+		/** 六步的定义（顺序 = 后端的 `RunStep` 枚举顺序；`write` 只用于"这一步会写设备"的提示）。 */
+		const RUN_STEP_DEFS = [
+		  ["components", "①", "组件 / 光口 / 功率", false],
+		  ["sentry", "②", "哨兵检测", true],
+		  ["links", "③", "交叉链路", false],
+		  ["topologies", "④", "拓扑登记", false],
+		  ["alarms", "⑤", "当前告警", false],
+		  ["conclude", "⑥", "出结论", false],
+		];
+
+		/** 前置（与后端 `RunStep.prerequisites` 逐字一致；测试对后端源码校验）。 */
+		const RUN_STEP_PREREQ = {
+		  components: [],
+		  sentry: ["components"],
+		  links: [],
+		  topologies: [],
+		  alarms: [],
+		  conclude: ["components", "links", "topologies", "alarms"],
+		};
+
+		/** wire 名 → 定义；认不出返回 null（不编）。 */
+		function runStepDef(wire) {
+		  const w = typeof wire === "string" ? wire : "";
+		  for (const d of RUN_STEP_DEFS) {
+		    if (d[0] === w) return { wire: d[0], no: d[1], name: d[2], write: d[3] };
+		  }
+		  return null;
+		}
+
+		/** 行名：写步骤带「（写设备）」——这是用户点按钮前必须知道的事实。 */
+		function runStepLabel(wire) {
+		  const d = runStepDef(wire);
+		  if (d === null) return "";
+		  return d.no + " " + d.name + (d.write ? "（写设备）" : "");
+		}
+
+		/** 后端/前端都会给的布尔：两种形状都认。 */
+		function runFlag(value) {
+		  return value === true || String(value) === "true";
+		}
+
+		/** 毫秒 → 「1.2 秒」（不足 10 秒给一位小数；再长给整秒）。 */
+		function runDurationText(ms) {
+		  const n = Number(ms);
+		  if (!Number.isFinite(n) || n < 0) return "";
+		  if (n < 10000) return (n / 1000).toFixed(1) + " 秒";
+		  return String(Math.round(n / 1000)) + " 秒";
+		}
+
+		/**
+		 * 一次分步会话 → 每一行要显示的东西（纯函数：渲染与测试共用同一份判据）。
+		 *
+		 * @param input `{ run, busyWire, notices, durations, deviceId }`
+		 *   · `run`: `null`（还没有会话）| `{runId, device, steps, done, failed, reportId}`
+		 *     （`steps` 可以是 `[{step,state}]` 也可以是 wire 名字符串数组）
+		 *   · `busyWire`: 正在执行的那一步（空串 = 没有在跑）
+		 *   · `notices`: `{wire: {kind, text}}`（重跑结果）
+		 *   · `durations`: `{wire: ms}`
+		 * @returns `{ started, complete, header, rows, conclude, canDiscard, sentryNotRun }`
+		 *   · `rows`: 前 5 步；`conclude`: 第 6 步（单独给，因为它有"出结论"的专属语义）
+		 *   · 每行 `{wire, no, name, write, label, state, stateText, actionLabel, enabled, disabledTitle, notice, message}`
+		 *   · `state`: `pending`｜`running`｜`done`｜`failed`
+		 */
+		function stepRunView(input) {
+		  const src = input !== null && input !== undefined ? input : {};
+		  const run = src.run !== null && src.run !== undefined && typeof src.run === "object" ? src.run : null;
+		  const busyWire = typeof src.busyWire === "string" ? src.busyWire : "";
+		  const notices = src.notices !== null && src.notices !== undefined && typeof src.notices === "object" ? src.notices : {};
+		  const durations = src.durations !== null && src.durations !== undefined && typeof src.durations === "object" ? src.durations : {};
+
+		  // ---- 会话状态 → wire → state（后端 GET 给 steps[{step,state}]；建会话时给的是 done:[]） ----
+		  const states = Object.create(null);
+		  const failedByWire = Object.create(null);
+		  let reportId = "";
+		  if (run !== null) {
+		    reportId = textOf(run.reportId);
+		    const rawSteps = Array.isArray(run.steps) ? run.steps : [];
+		    rawSteps.forEach(function (it) {
+		      if (typeof it === "string") {
+		        states[it] = "pending";
+		      } else if (it !== null && typeof it === "object") {
+		        const w = textOf(it.step);
+		        const st = textOf(it.state);
+		        if (w !== "") states[w] = st === "done" || st === "failed" ? st : "pending";
+		      }
+		    });
+		    (Array.isArray(run.done) ? run.done : []).forEach(function (w) {
+		      const wire = textOf(w);
+		      if (wire !== "" && states[wire] === undefined) states[wire] = "done";
+		    });
+		    (Array.isArray(run.failed) ? run.failed : []).forEach(function (it) {
+		      if (it === null || it === undefined || typeof it !== "object") return;
+		      const w = textOf(it.step);
+		      if (w === "") return;
+		      states[w] = "failed";
+		      failedByWire[w] = { code: textOf(it.code), message: textOf(it.message) };
+		    });
+		  }
+
+		  const stateOf = function (wire) {
+		    if (busyWire !== "" && busyWire === wire) return "running";
+		    const st = states[wire];
+		    return st === "done" || st === "failed" ? st : "pending";
+		  };
+		  const doneOf = function (wire) { return stateOf(wire) === "done"; };
+
+		  /** 前置没满足的那些步（空数组 = 可以跑）。 */
+		  const missingOf = function (wire) {
+		    const pre = Object.prototype.hasOwnProperty.call(RUN_STEP_PREREQ, wire) ? RUN_STEP_PREREQ[wire] : [];
+		    return pre.filter(function (w) { return !doneOf(w); });
+		  };
+		  const missingTitle = function (missing) {
+		    const names = missing.map(function (w) {
+		      const d = runStepDef(w);
+		      return d === null ? w : d.no + " " + d.name;
+		    });
+		    return "需要先完成 " + names.join("、");
+		  };
+
+		  const buildRow = function (wire) {
+		    const d = runStepDef(wire);
+		    if (d === null) return null;
+		    const st = stateOf(wire);
+		    const missing = missingOf(wire);
+		    const stateText =
+		      st === "running" ? "运行中…"
+		        : st === "done" ? "完成" + (durations[wire] === undefined ? "" : " · " + runDurationText(durations[wire]))
+		          : st === "failed" ? "✗ 失败"
+		            : wire === "conclude" && missing.length > 0 ? "待 " + missing.map(function (w) { const x = runStepDef(w); return x === null ? w : x.no; }).join("") + " 完成"
+		              : "未运行";
+		    const actionLabel =
+		      st === "running" ? "运行中…"
+		        : st === "done" ? "重跑"
+		          : st === "failed" ? "重试"
+		            : wire === "conclude" ? "出结论" : "运行";
+		    // 单飞：一步在跑的时候，其它按钮都不可点（后端同一会话只跑一步）
+		    let enabled = run !== null && busyWire === "" && !(missing.length > 0 && st === "pending");
+		    if (st === "running") enabled = false;
+		    if (busyWire !== "" && st !== "running") enabled = false;
+		    let disabledTitle = "";
+		    if (busyWire !== "") disabledTitle = "正在执行 " + runStepLabel(busyWire) + "…";
+		    else if (missing.length > 0) disabledTitle = missingTitle(missing);
+		    const notice = Object.prototype.hasOwnProperty.call(notices, wire) ? notices[wire] : null;
+		    const failure = failedByWire[wire] || null;
+		    return {
+		      wire: d.wire,
+		      no: d.no,
+		      name: d.name,
+		      write: d.write,
+		      label: d.no + " " + d.name + (d.write ? "（写设备）" : ""),
+		      state: st,
+		      stateText: stateText,
+		      actionLabel: actionLabel,
+		      enabled: enabled,
+		      disabledTitle: disabledTitle,
+		      notice: notice,
+		      message: failure === null ? "" : failure.message,
+		      code: failure === null ? "" : failure.code,
+		    };
+		  };
+
+		  const rows = RUN_STEP_DEFS.slice(0, 5).map(function (d) { return buildRow(d[0]); });
+		  const conclude = buildRow("conclude");
+		  // ★ 本轮结论是否已失效：曾经出过结论（reportId 非空）而现在会话里没有结论了（被重跑清掉）
+		  //   ⇒ 报告区仍是**上一份**报告，必须说清"它不属于这一轮"，否则会被当成当前结论。
+		  // ⚠️ 不看 `reportId`：后端重跑清掉 conclude 时**保留**旧的 reportId（`reportId ?: run.reportId`），
+		  //    所以判据是"这一轮出过结论、而现在结论不在这一轮里了"。
+		  const staleReport = run !== null && src.hadConclude === true && conclude !== null && conclude.state !== "done";
+		  // ⑥ 的可用性：前置（①③④⑤）全完成即可出结论；② 不影响可用性（见下 sentryNotRun）
+		  const sentryDone = doneOf("sentry");
+		  const started = run !== null;
+		  const complete = started && conclude !== null && conclude.state === "done" && reportId !== "";
+		  return {
+		    started: started,
+		    complete: complete,
+		    header: complete
+		      ? "本次分步已完成"
+		      : "本次分步" + (started && textOf(run.device) !== "" ? " · " + textOf(run.device) : (src.deviceId ? " · " + String(src.deviceId) : "")),
+		    rows: rows.filter(function (r) { return r !== null; }),
+		    conclude: conclude,
+		    canDiscard: started,
+		    // 本轮结论已失效（报告区那份是上一轮的）：中性事实，不进红色
+		    staleReport: staleReport,
+		    // ★ ② 没跑时允许出结论，但必须说清后果（#9 取的是设备当前值）
+		    sentryNotRun: conclude !== null && conclude.enabled && !sentryDone,
+		  };
+		}
+
+		/**
+		 * 一次「执行一步」的返回 → 展示分类（纯函数）。
+		 *
+		 * 宿主半边会把上游响应包一层：`{ok, upstreamStatus, response}`；
+		 * 上游成功/失败都是 **200**（失败用 `state:"failed"` 表达，见 t28 文件头），
+		 * 所以这里先看 `state`，再看 HTTP 码。
+		 */
+		function stepRunResult(result) {
+		  const status = result !== null && result !== undefined && typeof result.status === "number" ? result.status : 0;
+		  const body = result !== null && result !== undefined && result.body !== null && result.body !== undefined && typeof result.body === "object" ? result.body : {};
+		  const up = body.response !== null && body.response !== undefined && typeof body.response === "object" ? body.response : null;
+		  // 宿主半边自己的错误（令牌读不到 / 连不上上游）
+		  if (body.error !== null && body.error !== undefined && typeof body.error === "object") {
+		    return { ok: false, status: status, code: textOf(body.error.code), message: textOf(body.error.message), missing: [], raw: body };
+		  }
+		  if (up === null) {
+		    return { ok: false, status: status, code: "BAD_RESPONSE", message: "后端没有给出这一步的结果", missing: [], raw: body };
+		  }
+		  const state = textOf(up.state);
+		  const rerun = up.rerun !== null && up.rerun !== undefined && typeof up.rerun === "object" ? up.rerun : null;
+		  if (state === "ok" || state === "failed") {
+		    return {
+		      ok: true,
+		      status: status,
+		      state: state,
+		      step: textOf(up.step),
+		      durationMs: Number(up.durationMs),
+		      code: textOf(up.code),
+		      message: textOf(up.message),
+		      done: Array.isArray(up.done) ? up.done.map(function (x) { return textOf(x); }) : [],
+		      rerun: rerun,
+		      reportId: textOf(up.reportId),
+		      raw: up,
+		    };
+		  }
+		  // 409 / 404 / 403 等：**后端原话**照抄（不编诊断）；码只进折叠
+		  return {
+		    ok: false,
+		    status: status,
+		    code: textOf(up.error),
+		    message: textOf(up.message),
+		    missing: Array.isArray(up.missing) ? up.missing.map(function (x) { return textOf(x); }) : [],
+		    raw: up,
+		  };
+		}
+
+		/**
+		 * 宿主半边的包装 → 上游原始对象（或一条错误）。
+		 * `{ok,status,body:{response:{…}}}`；错误在 `body.error{code,message}` 或上游 `response.error`。
+		 */
+		function runEnvelope(result) {
+		  const status = result !== null && result !== undefined && typeof result.status === "number" ? result.status : 0;
+		  const body = result !== null && result !== undefined && result.body !== null && result.body !== undefined && typeof result.body === "object" ? result.body : {};
+		  if (body.error !== null && body.error !== undefined && typeof body.error === "object") {
+		    return { ok: false, status: status, code: textOf(body.error.code), message: textOf(body.error.message), up: null };
+		  }
+		  const up = body.response !== null && body.response !== undefined && typeof body.response === "object" ? body.response : null;
+		  if (up === null) return { ok: false, status: status, code: "BAD_RESPONSE", message: "后端没有给出结果", up: null };
+		  if (typeof up.error === "string" && up.error !== "") {
+		    return { ok: false, status: status, code: up.error, message: textOf(up.message), up: up };
+		  }
+		  return { ok: true, status: status, code: "", message: "", up: up };
+		}
+
+		/**
+		 * GET/建会话的返回 → 会话快照（`{runId, device, steps, done, failed, reportId}`）；错误原样带出。
+		 * ⚠️ 建会话（202）与看状态（200）形状略有不同（`steps` 一个是 wire 数组、一个是对象数组），
+		 *    这里都收成"可渲染"的那一种，`stepRunView` 两种都认。
+		 */
+		function stepRunSnapshot(result) {
+		  const env = runEnvelope(result);
+		  if (!env.ok) return { ok: false, code: env.code, message: env.message, raw: env.up };
+		  const up = env.up;
+		  return {
+		    ok: true,
+		    run: {
+		      runId: textOf(up.runId),
+		      device: textOf(up.device),
+		      steps: Array.isArray(up.steps) ? up.steps : [],
+		      done: Array.isArray(up.done) ? up.done.map(function (x) { return textOf(x); }) : [],
+		      failed: Array.isArray(up.failed) ? up.failed : [],
+		      reportId: up.reportId === null || up.reportId === undefined ? "" : textOf(up.reportId),
+		    },
+		    raw: up,
+		  };
+		}
+
+		/**
+		 * 重跑结果 → 一条**事实陈述**（三种分支：无变化 / 有变化且清空了谁 / 没给这个字段）。
+		 * ⚠️ 不写"因为…所以…"：用户要的是"发生了什么"，不是面板的解释。
+		 */
+		function rerunNotice(rerun) {
+		  if (rerun === null || rerun === undefined || typeof rerun !== "object") return null;
+		  if (!Object.prototype.hasOwnProperty.call(rerun, "changed")) return null;
+		  if (runFlag(rerun.changed) === false) return { kind: "kept", text: "数据无变化，后续步骤保留", cleared: [] };
+		  const cleared = Array.isArray(rerun.cleared) ? rerun.cleared.map(function (w) { return textOf(w); }) : [];
+		  const names = cleared.map(function (w) {
+		    const d = runStepDef(w);
+		    return d === null ? "" : d.no + " " + d.name;
+		  }).filter(function (x) { return x !== ""; });
+		  return {
+		    kind: "cleared",
+		    text: "数据有变化，已清空：" + (names.length === 0 ? "无后续步骤" : names.join("、")),
+		    cleared: cleared,
+		  };
+		}
+		/** @oecm-step-run:end */
+
+		/**
+		 * **分步巡检面板**（t30）。
+		 *
+		 * ⚠️ 每一步都是**同步请求**（后端等这一步做完才回），`components` 真机十几秒 ⇒ 按钮上要能
+		 *    看出"正在执行哪一步"，且执行期间其它按钮不可点（后端同一会话只跑一步）。
+		 * ⚠️ 每次执行完都 **GET 一次会话快照**（不轮询）：服务端才是权威（重跑清空下游、失败信息都在那）。
+		 * ⚠️ 颜色只表达结论：完成用中性（绿只给 PASS/FAIL 判定），失败才是红。
+		 */
+		function StepRunPanel(props) {
+		  const React = require("react");
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  const Button = require(PRIMITIVES).Button;
+
+		  const [run, setRun] = React.useState(null);
+		  const [busy, setBusy] = React.useState("");
+		  const [notices, setNotices] = React.useState({});
+		  const [durations, setDurations] = React.useState({});
+		  /** `{kind:"step", wire}` | `{kind:"discard"}` —— 需要二次确认的动作 */
+		  const [confirm, setConfirm] = React.useState(null);
+		  /** 后端原话（或宿主错误）—— 只在"这次动作没成"时出现 */
+		  const [error, setError] = React.useState(null);
+		  /** 「重跑」/「出结论」的原始返回（技术细节折叠用） */
+		  const [lastRaw, setLastRaw] = React.useState(null);
+		  /** 这一轮是否**出过**结论（用来在重跑后提示"报告已失效"） */
+		  const [hadConclude, setHadConclude] = React.useState(false);
+
+		  const view = stepRunView({
+		    run: run,
+		    busyWire: busy,
+		    notices: notices,
+		    durations: durations,
+		    hadConclude: hadConclude,
+		    deviceId: String(props.deviceId),
+		  });
+
+		  const refresh = function (runId) {
+		    if (runId === "") return;
+		    callJson(ROUTES.INSPECTION_RUNS + "?runId=" + encodeURIComponent(runId)).then(function (r) {
+		      const out = stepRunSnapshot(r);
+		      if (out.ok) {
+		        setRun(out.run);
+		        setLastRaw(out.raw);
+		      } else if (out.code === "run_not_found") {
+		        setRun(null);
+		        setError({ code: out.code, message: out.message });
+		      } else {
+		        setError({ code: out.code, message: out.message });
+		      }
+		    });
+		  };
+
+		  const start = function () {
+		    if (busy !== "") return;
+		    setBusy("start");
+		    callJson(ROUTES.INSPECTION_RUNS, { method: "POST", body: { device: String(props.deviceId) } }).then(function (r) {
+		      const out = stepRunSnapshot(r);
+		      if (out.ok) {
+		        setRun(out.run);
+		        setLastRaw(out.raw);
+		        setError(null);
+		        setNotices({});
+		        setDurations({});
+		        setHadConclude(false);
+		      } else {
+		        setError({ code: out.code, message: out.message });
+		      }
+		    }).finally(function () { setBusy(""); });
+		  };
+
+		  const exec = function (wire, wasDone) {
+		    if (run === null || busy !== "") return;
+		    const runId = textOf(run.runId);
+		    if (runId === "") return;
+		    setConfirm(null);
+		    setBusy(wire);
+		    callJson(ROUTES.INSPECTION_RUN_STEPS + "?runId=" + encodeURIComponent(runId) + "&step=" + encodeURIComponent(wire), { method: "POST" }).then(function (r) {
+		      const out = stepRunResult(r);
+		      setLastRaw(out.raw);
+		      if (!out.ok) {
+		        setError({ code: out.code, message: out.message });
+		        if (out.code === "run_not_found") setRun(null);
+		        return;
+		      }
+		      if (Number.isFinite(out.durationMs)) {
+		        setDurations(function (d) { const n = Object.assign({}, d); n[wire] = out.durationMs; return n; });
+		      }
+		      // ★ 只有**重跑**才给"数据有无变化"的提示（首次运行的 rerun 是空效果，写出来会误导）
+		      if (wasDone) {
+		        const notice = rerunNotice(out.rerun);
+		        setNotices(function (m) { const n = Object.assign({}, m); if (notice === null) delete n[wire]; else n[wire] = notice; return n; });
+		      }
+		      setError(null);
+		      if (wire === "conclude" && out.reportId !== "") setHadConclude(true);
+		      if (wire === "conclude" && out.reportId !== "" && typeof props.onReportRefresh === "function") props.onReportRefresh();
+		      refresh(runId);
+		    }).catch(function (e) {
+		      setError({ code: "PLUGIN_ROUTE_UNAVAILABLE", message: String(e && e.message ? e.message : e) });
+		    }).finally(function () { setBusy(""); });
+		  };
+
+		  const discard = function () {
+		    const runId = run === null ? "" : textOf(run.runId);
+		    setConfirm(null);
+		    if (runId === "") { setRun(null); return; }
+		    setBusy("discard");
+		    callJson(ROUTES.INSPECTION_RUNS + "?runId=" + encodeURIComponent(runId), { method: "DELETE" }).then(function (r) {
+		      const out = stepRunSnapshot(r);
+		      if (out.ok) {
+		        setRun(null);
+		        setNotices({});
+		        setDurations({});
+		        setHadConclude(false);
+		        setError(null);
+		        setLastRaw(out.raw);
+		      } else {
+		        // 会话已经不在（重启/过期）也算"没了"：如实显示后端原话
+		        setError({ code: out.code, message: out.message });
+		        if (out.code === "run_not_found") setRun(null);
+		      }
+		    }).finally(function () { setBusy(""); });
+		  };
+
+		  // 把"有没有未结束会话 / 怎么放弃"交给外层（切回整轮巡检时要二次确认）
+		  if (props.api !== null && props.api !== undefined) {
+		    props.api.current = { open: run !== null, discard: discard };
+		  }
+
+		  const rowNode = function (row, key) {
+		    if (row === null) return null;
+		    const confirmHere = confirm !== null && confirm.kind === "step" && confirm.wire === row.wire;
+		    const confirmText = row.state === "done"
+		      ? "重新取这一步的数据；若数据有变化，依赖它的后续步骤会被清空"
+		      : "会给设备下发一次哨兵检测（写操作）";
+		    return jsxs("div", {
+		      key: key,
+		      "data-oecm-spike": "step-run-row",
+		      "data-step": row.wire,
+		      "data-state": row.state,
+		      style: { borderTop: "1px solid " + T.line, padding: "9px 0", display: "grid", gap: "4px" },
+		      children: [
+		        jsxs("div", {
+		          key: "r",
+		          style: { display: "flex", alignItems: "center", gap: "10px" },
+		          children: [
+		            jsx("span", { key: "l", style: { flex: "1 1 auto", minWidth: 0, fontSize: "13px", color: T.ink }, children: row.label }),
+		            jsx("span", {
+		              key: "s",
+		              "data-oecm-spike": "step-run-state",
+		              style: { flex: "0 0 auto", fontSize: "12px", color: row.state === "failed" ? T.dangerInk : T.ink2 },
+		              children: row.stateText,
+		            }),
+		            jsx(Button, {
+		              key: "b",
+		              "data-oecm-spike": "step-run-" + row.wire,
+		              variant: row.state === "done" || row.write ? "outline" : "outline",
+		              size: "sm",
+		              disabled: row.enabled !== true,
+		              title: row.disabledTitle === "" ? undefined : row.disabledTitle,
+		              onClick: function () {
+		                if (row.enabled !== true) return;
+		                // 写步骤 & 重跑都要二次确认；其余直接跑
+		                const needConfirm = row.write || row.state === "done";
+		                if (!needConfirm) { exec(row.wire, row.state === "done"); return; }
+		                setConfirm({ kind: "step", wire: row.wire });
+		              },
+		              children: row.actionLabel,
+		            }),
+		          ],
+		        }),
+		        confirmHere
+		          ? jsxs("div", {
+		            key: "c",
+		            "data-oecm-spike": "step-run-confirm",
+		            style: { padding: "8px 10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px", color: T.ink2, display: "grid", gap: "6px" },
+		            children: [
+		              jsx("div", { key: "t", children: confirmText }),
+		              jsxs("span", { key: "b", style: { display: "inline-flex", gap: "8px" }, children: [
+		                jsx(Button, { key: "x", "data-oecm-spike": "step-run-confirm-cancel", variant: "outline", size: "sm", onClick: function () { setConfirm(null); }, children: "取消" }),
+		                jsx(Button, { key: "y", "data-oecm-spike": "step-run-confirm-ok", variant: "outline", size: "sm", onClick: function () { exec(row.wire, row.state === "done"); }, children: "确认" }),
+		              ] }),
+		            ],
+		          })
+		          : null,
+		        row.message === ""
+		          ? null
+		          : jsx("div", { key: "m", "data-oecm-spike": "step-run-message", style: { fontSize: "12px", color: T.dangerInk }, children: row.message }),
+		        row.notice === null
+		          ? null
+		          : jsx("div", { key: "n", "data-oecm-spike": "step-run-notice", style: { fontSize: "12px", color: T.ink2 }, children: row.notice.text }),
+		        row.wire === "conclude" && view.sentryNotRun
+		          ? jsx("div", { key: "sn", "data-oecm-spike": "step-run-sentry-not-run", style: { fontSize: "12px", color: T.ink3 }, children: "哨兵未运行：本轮 #9 取的是设备当前值" })
+		          : null,
+		      ],
+		    });
+		  };
+
+		  return jsxs("section", {
+		    "data-oecm-spike": "step-run",
+		    "data-step-run-state": view.complete ? "complete" : view.started ? "active" : "idle",
+		    className: "oecm-card",
+		    children: [
+		      jsxs("div", {
+		        key: "h",
+		        className: "oecm-section-head",
+		        children: [
+		          jsx("h2", { key: "t", "data-oecm-spike": "step-run-header", className: "oecm-section-title", children: view.header }),
+		          jsx(HelpDot, { key: "hd", slot: "help-step-run", text: "分步运行：每一步单独取一次数据；重跑时若数据有变化，依赖它的后续步骤会被清空（需按顺序重跑）。" }),
+		          view.canDiscard
+		            ? jsx(Button, {
+		              key: "d",
+		              "data-oecm-spike": "step-run-discard",
+		              variant: "outline",
+		              size: "sm",
+		              title: "放弃这次分步会话（未出结论的数据会丢弃）",
+		              onClick: function () { setConfirm({ kind: "discard" }); },
+		              children: "放弃本次分步",
+		            })
+		            : null,
+		        ],
+		      }),
+		      jsxs("div", { key: "b", style: { padding: "4px 16px 14px", display: "grid", gap: "6px" }, children: [
+		        view.started
+		          ? null
+		          : jsxs("div", { key: "empty", style: { display: "flex", alignItems: "center", gap: "10px", padding: "8px 0", fontSize: "12px", color: T.ink2 }, children: [
+		            jsx("span", { key: "t", children: "还没有分步会话" }),
+		            jsx(Button, {
+		              key: "s",
+		              "data-oecm-spike": "step-run-start",
+		              variant: "outline",
+		              size: "sm",
+		              disabled: busy !== "",
+		              onClick: start,
+		              children: "开始分步",
+		            }),
+		          ] }),
+		        view.started ? view.rows.map(function (row) { return rowNode(row, row.wire); }) : null,
+		        view.started ? rowNode(view.conclude, "conclude") : null,
+		        confirm !== null && confirm.kind === "discard"
+		          ? jsxs("div", {
+		            key: "disc",
+		            "data-oecm-spike": "step-run-discard-confirm",
+		            style: { marginTop: "6px", padding: "8px 10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px", color: T.ink2, display: "grid", gap: "6px" },
+		            children: [
+		              jsx("div", { key: "t", children: "放弃本次分步？未出结论的步骤数据会被丢弃" }),
+		              jsxs("span", { key: "b", style: { display: "inline-flex", gap: "8px" }, children: [
+		                jsx(Button, { key: "x", "data-oecm-spike": "step-run-discard-cancel", variant: "outline", size: "sm", onClick: function () { setConfirm(null); }, children: "取消" }),
+		                jsx(Button, { key: "y", "data-oecm-spike": "step-run-discard-ok", variant: "outline", size: "sm", onClick: discard, children: "确认放弃" }),
+		              ] }),
+		            ],
+		          })
+		          : null,
+		        view.staleReport === true
+		          ? jsx(WizNote, { key: "stale", slot: "step-run-report-stale", tone: "warn", children: "本轮结论已失效，请重新出结论（下面那份报告是上一轮的）" })
+		          : null,
+		        error === null
+		          ? null
+		          : jsx(WizNote, { key: "e", slot: "step-run-error", tone: "danger", children: error.message }),
+		        jsx("details", {
+		          key: "tech",
+		          "data-oecm-spike": "step-run-tech",
+		          style: { borderTop: "1px solid " + T.line, marginTop: "4px" },
+		          children: [
+		            jsx("summary", { key: "s", style: { cursor: "pointer", userSelect: "none", padding: "7px 0", fontSize: "12px", color: T.ink3 }, children: "技术细节（后端原始字段）" }),
+		            jsxs("div", { key: "b", style: { display: "grid", gap: "6px", padding: "0 0 8px" }, children: [
+		              jsx(TechRow, { key: "route", slot: "step-run-tech-route", label: "路由", value: "POST oecm/inspection/runs · POST oecm/inspection/runs/steps" }),
+		              jsx(TechRow, { key: "run", slot: "step-run-tech-run", label: "会话", value: run === null ? "（没有会话）" : JSON.stringify(run) }),
+		              jsx(TechRow, { key: "last", slot: "step-run-tech-last", label: "最近一次响应", value: lastRaw === null ? "（还没有）" : JSON.stringify(lastRaw) }),
+		              error === null ? null : jsx(TechRow, { key: "err", slot: "step-run-tech-code", label: "错误码", value: error.code }),
+		            ] }),
+		          ],
+		        }),
+		      ] }),
+		    ],
+		  });
+		}
+
 		function DeviceScreen(props) {
 		  const React = require("react");
 		  const jsxs = require("react/jsx-runtime").jsxs;
@@ -2532,6 +3125,22 @@ window.__ModuleLoader__.load({
 
 		  const [state, setState] = React.useState({ phase: "loading" });
 		  const [nonce, setNonce] = React.useState(0);
+
+		  /**
+		   * ★ t30：巡检的两种模式 —— `full`（整轮，默认，行为与今天完全一致）｜`steps`（分步）。
+		   * ⚠️ 换设备就回到整轮：分步会话是**服务端内存**里的（重启即丢），换一台还留着上一个面板状态
+		   *    会让人以为那一步已经跑过了。
+		   */
+		  const [runMode, setRunMode] = React.useState("full");
+		  /** 分步面板暴露给外层的两个能力（切回整轮时要二次确认并真的放弃会话）。 */
+		  const stepApi = React.useRef({ open: false, discard: null });
+		  /** `true` = 正在问"切回整轮会放弃未完成的分步巡检" */
+		  const [switchBackConfirm, setSwitchBackConfirm] = React.useState(false);
+		  React.useEffect(function () {
+		    setRunMode("full");
+		    setSwitchBackConfirm(false);
+		    stepApi.current = { open: false, discard: null };
+		  }, [String(props.deviceId)]);
 
 		  /**
 		   * 这台设备的**只读事实**（身份/信任/凭据）——从设备表里按 id 找那一行。
@@ -3088,11 +3697,83 @@ window.__ModuleLoader__.load({
 		    ],
 		  });
 
-		  const inspectionTab = mode !== "device" || tab !== "inspection" ? null : jsx("div", {
+		  /** 模式切换（分段控件：两个选项同宽）。 */
+		  const runModeSwitch = jsxs("div", {
+		    key: "runmode",
+		    "data-oecm-spike": "run-mode",
+		    "data-run-mode": runMode,
+		    role: "radiogroup",
+		    "aria-label": "巡检方式",
+		    style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" },
+		    children: [
+		      jsx(Button, {
+		        key: "full",
+		        "data-oecm-spike": "run-mode-full",
+		        variant: runMode === "full" ? "primary" : "outline",
+		        size: "sm",
+		        onClick: function () {
+		          if (runMode === "full") return;
+		          // ★ 有未结束的分步会话 ⇒ 二次确认（切换会放弃它）
+		          if (stepApi.current !== null && stepApi.current.open === true) { setSwitchBackConfirm(true); return; }
+		          setRunMode("full");
+		        },
+		        children: "整轮巡检",
+		      }),
+		      jsx(Button, {
+		        key: "steps",
+		        "data-oecm-spike": "run-mode-steps",
+		        variant: runMode === "steps" ? "primary" : "outline",
+		        size: "sm",
+		        onClick: function () {
+		          setSwitchBackConfirm(false);
+		          setRunMode("steps");
+		        },
+		        children: "分步巡检",
+		      }),
+		    ],
+		  });
+
+		  const switchBackBox = switchBackConfirm
+		    ? jsxs("div", {
+		      key: "sw",
+		      "data-oecm-spike": "run-mode-switch-back-confirm",
+		      style: { padding: "8px 10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px", color: T.ink2, display: "grid", gap: "6px" },
+		      children: [
+		        jsx("div", { key: "t", children: "有未完成的分步巡检，切换会放弃它" }),
+		        jsxs("span", { key: "b", style: { display: "inline-flex", gap: "8px" }, children: [
+		          jsx(Button, { key: "x", "data-oecm-spike": "run-mode-switch-back-cancel", variant: "outline", size: "sm", onClick: function () { setSwitchBackConfirm(false); }, children: "取消" }),
+		          jsx(Button, {
+		            key: "y",
+		            "data-oecm-spike": "run-mode-switch-back-ok",
+		            variant: "outline",
+		            size: "sm",
+		            onClick: function () {
+		              if (stepApi.current !== null && typeof stepApi.current.discard === "function") stepApi.current.discard();
+		              setSwitchBackConfirm(false);
+		              setRunMode("full");
+		            },
+		            children: "确认切换",
+		          }),
+		        ] }),
+		      ],
+		    })
+		    : null;
+
+		  const inspectionTab = mode !== "device" || tab !== "inspection" ? null : jsxs("div", {
 		    key: "inspectiontab",
 		    "data-oecm-spike": "page-inspection",
 		    className: "oecm-stack",
 		    children: [
+		      runModeSwitch,
+		      switchBackBox,
+		      runMode === "steps"
+		        ? jsx(StepRunPanel, {
+		          key: "steprun",
+		          deviceId: props.deviceId,
+		          api: stepApi,
+		          onReportRefresh: function () { setNonce(function (n) { return n + 1; }); },
+		        })
+		        : null,
 		      reportPane,
 		    ],
 		  });
@@ -3103,7 +3784,8 @@ window.__ModuleLoader__.load({
 		   * （否则从「设备」页签点「重新巡检」，报告永远不会自己出来）。
 		   * ⚠️ 与旧版同一条接线（`refetchToken: progressToken`）—— 只换了它挂在哪一层。
 		   */
-		  const progressWrap = mode !== "device" ? null : jsx("div", {
+		  // ★ t30：分步模式下整轮的进度条让位（两种进度同屏会让人分不清"哪个在跑"）。
+		  const progressWrap = mode !== "device" || runMode !== "full" ? null : jsx("div", {
 		    key: "pw",
 		    "data-oecm-spike": "progress-wrap",
 		    style: { display: tab === "inspection" ? "block" : "none" },
@@ -3202,7 +3884,8 @@ window.__ModuleLoader__.load({
 		              children: "刷新(只读)",
 		            }),
 		            // ② 「重新巡检」：**只有**令牌带 inspection.trigger 时才出现（按钮不骗人）。
-		            canTrigger
+		            //    ★ t30：分步模式下它让位给分步面板（两种触发方式同屏，谁在跑就分不清了）。
+		            canTrigger && runMode === "full"
 		              ? jsx(Button, {
 		                  key: "t",
 		                  "data-oecm-spike": "trigger",
@@ -3214,7 +3897,7 @@ window.__ModuleLoader__.load({
 		                })
 		              : null,
 		            // ③ 「申请巡检」：只有申请能力（没有触发能力）时出现 —— Agent 形态。
-		            !canTrigger && canRequest
+		            !canTrigger && canRequest && runMode === "full"
 		              ? jsx(Button, {
 		                  key: "q",
 		                  "data-oecm-spike": "request",
