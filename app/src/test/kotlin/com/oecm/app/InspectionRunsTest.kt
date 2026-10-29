@@ -321,7 +321,7 @@ class InspectionRunsTest {
         )
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     @org.junit.jupiter.api.DisplayName("★★ 判据插件必须按 CheckItem.id 建索引（按插件 id 建 ⇒ 全落空、产出空报告）")
     fun availableKeyedByCheckId() {
         // 【这条网抓什么】2026-10-28 在真后端上实测到的缺陷：
@@ -351,7 +351,7 @@ class InspectionRunsTest {
         )
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     @org.junit.jupiter.api.DisplayName("★★ 遗留会话可见、可逐出（否则同设备在空闲超时前谁也别想再建）")
     fun listAndEvictByDevice() {
         val store = InspectionRunStore()

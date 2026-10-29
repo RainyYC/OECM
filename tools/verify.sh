@@ -153,6 +153,42 @@ PY
 )
 fi
 
+# ========================================================================
+# ★ 核对「声明数 == 执行数」（与 CI 的 bundle.yml **同一份判据**）
+#
+# 为什么本地也要有：这条网只在 CI 里跑过，于是出现"本地全绿、CI 红"的落差
+# （2026-10-29 真实踩到：两条用例写成全限定 `@org.junit.jupiter.api.Test`，
+#   CI 那版窄正则不认 ⇒ 声明 373 / 执行 375 ⇒ CI 报假失败，而本地毫无察觉）。
+# 判据口径必须**一处**：完整写法（含全限定）都认。
+if [ "$gradle_status" -eq 0 ] && command -v python3 >/dev/null 2>&1; then
+  python3 - "${targets[@]}" <<'PY2'
+import glob, re, sys
+pat = re.compile(r'^\s*@(?:[A-Za-z_][\w.]*\.)?(Test|ParameterizedTest|RepeatedTest)\b', re.M)
+bad = []
+for m in sys.argv[1:]:
+    d = sum(len(pat.findall(open(p, encoding='utf-8').read()))
+            for src in (f'{m}/src/test', f'{m}/src/loaderTest')
+            for p in glob.glob(src + '/**/*.kt', recursive=True))
+    e = 0
+    # ⚠️ 必须是 `test-results/*/*.xml`（不是 `test-results/test/*.xml`）：plugin-loader 的
+    #    `src/loaderTest` 结果落在**另一个**子目录里，写窄了会把它算成"声明 107 / 执行 43"的假失败。
+    for p in glob.glob(f'{m}/build/test-results/*/*.xml'):
+        mm = re.search(r'tests="(\d+)"', open(p, encoding='utf-8').read())
+        if mm: e += int(mm.group(1))
+    mark = 'OK ' if d == e else '⚠️ '
+    print(f'{mark}声明 {d} / 执行 {e}  {m}')
+    if d != e: bad.append(m)
+if bad:
+    print(f'✗ 这些模块「声明数 ≠ 执行数」：{bad}（写了用例却没被跑，或注解写法不被计数认）', file=sys.stderr)
+    sys.exit(1)
+PY2
+  declared_status=$?
+  if [ "$declared_status" -ne 0 ]; then
+    echo "✗ 声明数/执行数 核对失败" >&2
+    exit 1
+  fi
+fi
+
 echo "──────────────────────────────────────────────"
 echo "耗时 ${elapsed}s ｜ ${summary:-（无 python3，未统计）}"
 if [ "$stale" -ne 0 ]; then

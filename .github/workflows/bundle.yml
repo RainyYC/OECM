@@ -122,7 +122,10 @@ jobs:
           python3 - <<'PY'
           import re, glob, sys, xml.etree.ElementTree as ET
           # ⚠️ 必须写 @Test\b —— `@` 是非单词字符，\b@Test\b 会数出 0 条
-          pat = re.compile(r'^\s*@(Test|ParameterizedTest|RepeatedTest)\b', re.M)
+          # ⚠️⚠️ 也要认**全限定写法** `@org.junit.jupiter.api.Test`：它是合法 Kotlin，
+          #    而窄正则只认短名时，声明数会比执行数**少**，报成"声明≠执行"的假失败
+          #    （2026-10-29 真实踩到：app 声明 373 / 执行 375，就是两条全限定注解）。
+          pat = re.compile(r'^\s*@(?:[A-Za-z_][\w.]*\.)?(Test|ParameterizedTest|RepeatedTest)\b', re.M)
           mods = ['southbound','southbound-model','plugin-api','plugin-loader','host',
                   'session','mock-device','plugin-checkitem','app','engine']
           decl = exe = skip = 0
