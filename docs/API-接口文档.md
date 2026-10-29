@@ -492,7 +492,9 @@ Authorization: Bearer <token>
 | POST | `/api/inspection/runs` | `inspection.request` | 建会话：`{"device":"…"}` ⇒ `202 {runId, device, steps:[6], done:[], createdAt, idleExpiresAt}`；同设备已有未结束会话 ⇒ 409 `run_in_progress` |
 | POST | `/api/inspection/runs/steps?runId=…&step=…` | 读步骤 `inspection.read`；`sentry` 用 `inspection.trigger`；`conclude` 用 `inspection.read` | **同步执行一步** |
 | GET | `/api/inspection/runs?runId=…` | `inspection.read` | `{runId, device, done, failed[{step,code,message}], steps[{step,state}], reportId, createdAt, idleExpiresAt}` |
+| GET | `/api/inspection/runs`（不带 runId，可加 `?device=`） | `inspection.read` | **列未结束会话**：`{count, runs:[{runId,device,done,next,createdAt,idleExpiresAt}]}` |
 | DELETE | `/api/inspection/runs?runId=…` | `inspection.request` | 丢弃：`{runId, discarded:true}` |
+| DELETE | `/api/inspection/runs?device=…`（不带 runId） | `inspection.request` | **按设备逐出**：`{device, evicted:n}`（清理卡住的遗留会话；逐出后即可重建） |
 
 **步骤与前置**（wire 名沿用进度里的那套：`components` / `sentry` / `links` / `topologies` / `alarms`，
 最后一步是 `conclude`）：
