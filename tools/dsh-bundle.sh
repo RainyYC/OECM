@@ -68,6 +68,13 @@ fi
 #   那个路径只在开发机上存在 ⇒ CI / 别的机器上会报"找不到 dsh"（exit 2）。
 # DSH 的"依赖闭包"在 pnpm 全局树里（profile 自己什么都不装）—— 从 bin.js 反推它的根
 DSH_GLOBAL_ROOT="$(cd "$(dirname "$DSH_BIN")/../../../../../.." && pwd)"   # …/global/5
+# ★ 反推对了没有，当场验（这道网原来**只在 CI 里**）：
+#   反推错会打出一个"少东西"的包，而 **tar 照样成功、校验和照样算得出来** —— 最难查的形态。
+[ -d "$DSH_GLOBAL_ROOT/.pnpm" ] || {
+  echo "✗ 反推出的依赖树 $DSH_GLOBAL_ROOT 里没有 .pnpm" >&2
+  echo "  ⇒ DSH_BIN 必须指向 .pnpm 里的**真实路径**，不是 node_modules 里的符号链接" >&2
+  exit 2
+}
 NODE_BIN="${NODE_BIN:-$(command -v node)}"
 export DSH_BIN NODE_BIN   # ★ 赋值之后导出（放在赋值前虽然也能工作，但极易误读）
 
@@ -288,5 +295,38 @@ if [ "$MAKE_TAR" -eq 1 ]; then
   tar czf "$TAR" -C "$STAGE" "$BUNDLE_NAME"
   ( cd "$OUT_DIR" && sha256sum "$BUNDLE_NAME.tar.gz" > "$BUNDLE_NAME.tar.gz.sha256" )
   echo "▸ tar = $(du -h "$TAR" | cut -f1)   $(cat "$OUT_DIR/$BUNDLE_NAME.tar.gz.sha256")"
+
+  # ========================================================================
+  # ★ 交付包自检（这几条正是「搬到别处就坏」的常见形态）
+  #
+  # 这道网原来**只写在 CI 的 bundle.yml 里** ⇒ 本地出包永远不验，
+  # 于是"本地打出来的包能用"只是因为它跑在**开发者那台机器**上。
+  # 判据只能有一份：放在出包脚本里，CI 与本地共用。
+  # ========================================================================
+  echo "▸ 自检：校验和"
+  ( cd "$OUT_DIR" && sha256sum -c "$(basename "$TAR").sha256" >/dev/null )
+  echo "  ✓ 校验和一致"
+
+  echo "▸ 自检：不许有 link: 依赖"
+  if tar xzOf "$TAR" --wildcards '*/profiles/*/package.json' 2>/dev/null | grep -q 'link:'; then
+    echo "✗ profile 的 package.json 里还有 link: —— 部署机上没有仓库，会断链" >&2; exit 1
+  fi
+  echo "  ✓ 无 link:"
+
+  echo "▸ 自检：不许有指向本机绝对路径的符号链接"
+  # $HOME 可能带正则元字符 ⇒ 用 awk 精确比较，不拼进 grep 的 pattern
+  if tar tzvf "$TAR" 2>/dev/null | awk '$1 ~ /^l/ {print $NF}' | awk -v home="$HOME" '
+        index($0, home) == 1 || $0 ~ /^\/home\// || $0 ~ /^\/Users\// { found = 1 } END { exit !found }'; then
+    echo "✗ 包里有指向构建机绝对路径的符号链接" >&2; exit 1
+  fi
+  echo "  ✓ 无绝对路径符号链接"
+
+  echo "▸ 自检：manifest 锁住的 DSH 版本"
+  MF="$(tar xzOf "$TAR" --wildcards '*/manifest.json' 2>/dev/null | head -c 200000)"
+  printf '%s' "$MF" | grep -q "\"$DSH_VERSION_EXPECTED\"" || {
+    echo "✗ manifest 里的 DSH 版本不是 $DSH_VERSION_EXPECTED" >&2; exit 1
+  }
+  echo "  ✓ manifest = $DSH_VERSION_EXPECTED"
+  echo "✓ 交付包自检通过"
 fi
 echo "✓ 出包完成：$BUNDLE_ROOT"

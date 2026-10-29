@@ -154,6 +154,22 @@ PY
 fi
 
 # ========================================================================
+# ★ Gradle 版本必须与钉住的一致（与 CI 的 bundle.yml **同一份判据**）
+#
+# 为什么本地也要有：CI 里那道 `gradle --version` 检查是**只活在云端**的；
+# 一旦有人改了 wrapper 的 distributionUrl（或本地缓存里躺着别的版本），
+# 症状是"同一棵树在两边行为不同"，而两边的日志都不提版本。
+want_gradle="9.7.1"
+# 版本钉在 gradlew 里（本项目**不用官方 wrapper**，见 gradlew 文件头）
+have_gradle="$(sed -n 's|^GRADLE_VERSION="${OECM_GRADLE_VERSION:-\([0-9][0-9.]*\)}"|\1|p' gradlew 2>/dev/null | head -1)"
+if [ "$have_gradle" != "$want_gradle" ]; then
+  echo "✗ Gradle wrapper 是 ${have_gradle:-读不到}，期望 $want_gradle" >&2
+  echo "  （CI 用的是同一个版本；两边不一致时'本地绿'不能代表 CI 绿）" >&2
+  exit 1
+fi
+echo "✓ Gradle wrapper = $have_gradle"
+
+# ========================================================================
 # ★ 核对「声明数 == 执行数」（与 CI 的 bundle.yml **同一份判据**）
 #
 # 为什么本地也要有：这条网只在 CI 里跑过，于是出现"本地全绿、CI 红"的落差
