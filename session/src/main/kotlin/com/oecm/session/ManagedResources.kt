@@ -189,11 +189,19 @@ internal class ManagedExecutorImpl(
     override val resourceKind: String get() = ManagedExecutor.KIND
 
     override fun submit(task: Runnable): ManagedTask {
-        val handle = ManagedTaskImpl(pluginId, this, registry)
+        // ★ 先读一次关闭状态：**关闭之后提交的句柄根本不登记**。
+        //   （登记发生在 ManagedTaskImpl 的 init 里，所以只能靠构造参数控制。）
+        //   ⚠️ 不要试图用 closeManaged() 来"补注销"：`liveCount` 只由 `reclaimAll` 减，
+        //      单次 closeManaged 不减 ⇒ 那样改会让计数继续涨
+        //      （2026-11-02 实测：50 次提交后 liveCount 1 → 51）。
+        val alreadyClosed = closed.get()
+        val handle = ManagedTaskImpl(pluginId, this, registry, registerNow = !alreadyClosed)
         // ⚠️ 已关闭时不得静默接受：静默接受会让插件以为任务在跑，
         //    实际永远不执行，症状是"某些检查项从某次 reload 起再也不出结果"。
-        if (closed.get()) {
+        if (alreadyClosed) {
+            // 未登记 ⇒ 只需要标成已取消并关掉（幂等），不留任何账。
             handle.markCancelled()
+            handle.closeManaged()
             return handle
         }
         submittedCount.incrementAndGet()
@@ -205,9 +213,17 @@ internal class ManagedExecutorImpl(
     }
 
     override fun scheduleAtFixedRate(initialDelay: Duration, period: Duration, task: Runnable): ManagedTask {
-        val handle = ManagedTaskImpl(pluginId, this, registry)
-        if (closed.get()) {
+        // ★ 先读一次关闭状态：**关闭之后提交的句柄根本不登记**。
+        //   （登记发生在 ManagedTaskImpl 的 init 里，所以只能靠构造参数控制。）
+        //   ⚠️ 不要试图用 closeManaged() 来"补注销"：`liveCount` 只由 `reclaimAll` 减，
+        //      单次 closeManaged 不减 ⇒ 那样改会让计数继续涨
+        //      （2026-11-02 实测：50 次提交后 liveCount 1 → 51）。
+        val alreadyClosed = closed.get()
+        val handle = ManagedTaskImpl(pluginId, this, registry, registerNow = !alreadyClosed)
+        if (alreadyClosed) {
+            // 未登记 ⇒ 只需要标成已取消并关掉（幂等），不留任何账。
             handle.markCancelled()
+            handle.closeManaged()
             return handle
         }
         submittedCount.incrementAndGet()
@@ -240,6 +256,8 @@ internal class ManagedTaskImpl(
     private val pluginId: String,
     private val owner: ManagedExecutorImpl,
     private val registry: ManagedResourceRegistry,
+    /** false = 不登记（关闭之后提交的句柄：立刻作废，不留账）。 */
+    registerNow: Boolean = true,
 ) : ManagedTask {
 
     @Volatile private var future: java.util.concurrent.Future<*>? = null
@@ -248,7 +266,7 @@ internal class ManagedTaskImpl(
     private val closed = AtomicBoolean(false)
 
     init {
-        registry.register(pluginId, this)
+        if (registerNow) registry.register(pluginId, this)
     }
 
     fun attach(f: java.util.concurrent.Future<*>) {

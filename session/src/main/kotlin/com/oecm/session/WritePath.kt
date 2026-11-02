@@ -39,6 +39,8 @@
  */
 package com.oecm.session
 
+import kotlinx.coroutines.sync.withLock
+
 import com.oecm.plugin.Reply
 import com.oecm.southbound.model.DeviceRef
 import java.time.Duration
@@ -383,6 +385,24 @@ class WriteChannel(
     /** device -> candidate 暂存状态（仅用于回滚清理）。 */
     private val staged = ConcurrentHashMap<DeviceRef, CandidateState>()
 
+    /**
+     * 每设备一把互斥锁，覆盖「检查 pending → edit/commit → 记账 pending/staged → 读回 → 审计/回滚」整段。
+     *
+     * ⚠️⚠️ 为什么 `pending` 是 ConcurrentHashMap **还不够**：线程安全 ≠ 状态机安全。
+     *    前置检查（`pending[device] == null`）与实际写入 `pending[device] = …` 之间
+     *    隔着 `arbiter.rpcSequence(...)` 的多个挂起点（真机一次 edit+commit 可能几秒）。
+     *    并发下会出三种事故：
+     *      1) 两个 CREATE 都通过检查 ⇒ 后写者覆盖前者的 pending 记录（前者永远确认不了）；
+     *      2) CREATE 还没记账时 DELETE 读到 null ⇒ 照常下发 ⇒ 设备报 21001899；
+     *      3) CREATE 还没记账时 confirm 读到 null ⇒ 返回 NO_PENDING，而设备侧
+     *         的 confirmed 状态会一直挂到超时。
+     *    `SessionArbiter` 只保证**单条 RPC** 串行，它管不到这个跨 RPC 的本地状态机。
+     */
+    private val deviceLocks = ConcurrentHashMap<DeviceRef, kotlinx.coroutines.sync.Mutex>()
+
+    private fun lockOf(device: DeviceRef): kotlinx.coroutines.sync.Mutex =
+        deviceLocks.computeIfAbsent(device) { kotlinx.coroutines.sync.Mutex() }
+
     private val auditSeq = AtomicLong(0)
 
     private companion object {
@@ -412,7 +432,11 @@ class WriteChannel(
      *    写路径【不需要】自己再加锁，重复加锁反而会在提交与确认分两次调用时
      *    让人误以为两次调用是原子的（它们不是，见 [confirm]）。
      */
-    suspend fun write(request: WriteRequest): WriteResult {
+    suspend fun write(request: WriteRequest): WriteResult =
+        // ★ 整段（校验 → 下发 → 记账 → 读回 → 审计/回滚）在**设备级**临界区内。
+        lockOf(request.device).withLock { writeLocked(request) }
+
+    private suspend fun writeLocked(request: WriteRequest): WriteResult {
         val device = request.device
         val messageIds = mutableListOf<String>()
         var backup: String? = null
@@ -528,6 +552,14 @@ class WriteChannel(
                 request.action, device, messageIds.mapNotNull { it.toLongOrNull() },
                 sessionId, outcome, backup, RestoreSemantics.NOT_NEEDED,
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // ⚠️⚠️ 取消**不是**"这次写失败"：它是调用方（进程关闭 / 插件卸载 / 上层超时）
+            //    在要求我们停下。原实现把它一起吞进下面的 `catch (Throwable)`，
+            //    于是会继续执行**会挂起**的回滚 —— 在已取消的协程里那只会立刻再抛，
+            //    最坏情况下还把结构化并发破坏掉（父作用域等的是"子协程结束"，而子协程在硬撑）。
+            //    正确做法：不做挂起重活（回滚需要 RPC），把取消原样抛给上层；
+            //    设备侧是否落地由 timeout / pending 超时兜底，且审计由调用方按"未知"处理。
+            throw e
         } catch (e: Throwable) {
             // ---- 7. 失败回滚（§9.5：下发前备份并在失败时回滚） ----
             val restore = runCatching { rollback(device, request, messageIds) }.getOrNull()
@@ -580,7 +612,14 @@ class WriteChannel(
      *   需要区分"被设备拒绝"与"已过期"时用 [confirmDetailed]。
      */
     suspend fun confirm(device: DeviceRef, subject: WriteSubject): Boolean =
-        confirmDetailed(device, subject) == ConfirmOutcome.CONFIRMED
+        lockOf(device).withLock { confirmLocked(device, subject) }
+
+    private suspend fun confirmLocked(device: DeviceRef, subject: WriteSubject): Boolean =
+        // ⚠️⚠️ 必须调 **AlreadyLocked 版本**：Kotlin 的 `Mutex` **不可重入**，
+        //    这里若调公开的 `confirmDetailed(...)`（它会再取一次同一把锁），
+        //    结果不是报错而是**永久挂住**（2026-11-02 实测：session 测试整批挂起，
+        //    只能靠超时才发现）。这类死锁在真机上表现为"某次确认之后所有写都不动了"。
+        confirmDetailedLocked(device, subject) == ConfirmOutcome.CONFIRMED
 
     /**
      * [confirm] 的详细版：把"为什么没确认成功"分出来（§11.1 A6 [待验] 的落地）。
@@ -592,7 +631,12 @@ class WriteChannel(
      *    - [ConfirmOutcome.AWAIT_AUTO_ROLLBACK]：我们主动选择不确认
      *    合并成 `false` 会让前两者与"没有 pending"无法区分，真机排查时只能猜。
      */
-    suspend fun confirmDetailed(device: DeviceRef, subject: WriteSubject): ConfirmOutcome {
+    suspend fun confirmDetailed(device: DeviceRef, subject: WriteSubject): ConfirmOutcome =
+        // ★ 与 write 同一把锁：confirm 读 pending、成功后清 pending，
+        //   与 CREATE 的"检查 → 记账"交错时会读到半截状态（见 deviceLocks 的说明）。
+        lockOf(device).withLock { confirmDetailedLocked(device, subject) }
+
+    private suspend fun confirmDetailedLocked(device: DeviceRef, subject: WriteSubject): ConfirmOutcome {
         val p = pending[device] ?: return ConfirmOutcome.NO_PENDING
         if (isExpired(p)) {
             // 已过期：**可能**已自动回滚（§4.6-1 只在会话保持时观察到）。

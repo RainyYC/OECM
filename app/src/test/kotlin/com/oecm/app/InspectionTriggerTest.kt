@@ -20,6 +20,7 @@ import com.oecm.host.web.AuthenticatedCaller
 import com.oecm.host.web.CallerSource
 import com.oecm.host.web.HttpApiServer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -848,5 +849,38 @@ class InspectionTriggerTest {
             Thread.sleep(10)
         }
         error("等不到审计 result=$result（device=$device）：${auditResults(runtime, device)}")
+    }
+
+    @Test
+    @DisplayName("★★ 调度器提交失败 ⇒ 占位必须清掉（否则该设备此后一直 409，直到重启）")
+    @Timeout(60)
+    fun submitFailureClearsPlaceholder(@TempDir dir: Path) {
+        val runtime = assemble(dir, extra = listOf("oecm.inspection.minIntervalMs=0"))
+        val trigger = InspectionTrigger(
+            config = runtime.config,
+            runtimeProvider = { runtime },
+            env = emptyMap(),
+            minIntervalOverride = 0,
+            clock = Clock.systemUTC(),
+        ) { _, _, _, _ -> InspectionOutcome.Unavailable(5) }
+
+        // 让 submit 必然抛：调度器的设备队列在 shutdown 之后 trySend 失败，
+        // enqueue 里那条 `check(r.isSuccess)` 会抛 IllegalStateException。
+        kotlinx.coroutines.runBlocking { runtime.scheduler.shutdown() }
+
+        val human = AuthenticatedCaller("alice", CallerSource.HUMAN)
+        val result = trigger.trigger("managed", human)
+        assertTrue(result is TriggerResult.Busy, "提交失败必须以 Busy 报出（不能让调用方以为受理了）：$result")
+
+        // ★ 三条断言分别钉住三个后果：
+        assertFalse(trigger.isRunning("managed"), "占位必须清掉：否则这台设备此后永远 409")
+        assertNull(trigger.status("managed"), "状态也不能停在 'Running(提交中)'：面板会画一条永不动的进度")
+        assertNull(trigger.progress.get("managed"),
+            "进度必须被撤掉（这一轮根本没开始；留着会画一条永不动的条）")
+
+        // 反向对照：清干净之后**同一个调用方可以再次尝试**（不会永久 Busy）。
+        // 这里第二次仍会失败（调度器还是关着），关键是它走到"提交"而不是被占位挡在门外。
+        val again = trigger.trigger("managed", human)
+        assertTrue(again is TriggerResult.Busy, "第二次仍应是提交失败，而不是'设备忙（有人在跑）'")
     }
 }

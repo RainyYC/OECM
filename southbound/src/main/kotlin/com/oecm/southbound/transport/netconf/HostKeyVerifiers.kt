@@ -230,6 +230,24 @@ private class PolicyServerKeyVerifier(
         presentedBase64: String?,
         pasteReady: String,
         allowFirstUse: Boolean,
+    ): Boolean =
+        // ⚠️⚠️ **读 → 判 → 写**三件事必须在同一临界区内完成。
+        //    原来的锁只包住 append：两个并发首次连接会**各自**看到空文件，
+        //    然后把**两个不同的主机密钥**都追加进去；此后"匹配任意一条即放行"，
+        //    TOFU 就退化成了多密钥白名单（2026-11-02 审计发现，这是安全等级的问题）。
+        //    ⚠️ 这只覆盖**同一 JVM**；多进程同时首连仍可能各写一条——
+        //       跨进程需要文件锁（`FileChannel.lock`），当前部署形态（单进程）下未做，
+        //       已记录为已知边界。
+        synchronized(PERSIST_LOCK) {
+            verifyAgainstStoreLocked(path, fingerprint, presentedBase64, pasteReady, allowFirstUse)
+        }
+
+    private fun verifyAgainstStoreLocked(
+        path: Path,
+        fingerprint: String,
+        presentedBase64: String?,
+        pasteReady: String,
+        allowFirstUse: Boolean,
     ): Boolean {
         // ⚠️ 【"文件不存在" ≠ "读不到"】
         //    前者是正常状态：known_hosts 首次使用时本来就不存在；TOFU 的首个设备也是。

@@ -371,4 +371,42 @@ class InspectionRunsTest {
         org.junit.jupiter.api.Assertions.assertNotNull(store.create("oxc-a"), "逐出后应能重建会话")
         org.junit.jupiter.api.Assertions.assertEquals(0, store.discardDevice("oxc-zzz"), "没有会话时逐出返回 0")
     }
+
+    @Test
+    @DisplayName("★★ 同一会话不能被两步同时占用（并发执行会用旧快照覆盖前者）")
+    fun stepRunIsExclusive() {
+        val store = InspectionRunStore()
+        val run = store.create("dev-x") ?: error("首建应当成功")
+        assertTrue(store.tryBegin(run.runId), "第一次占用应当成功")
+        assertFalse(store.tryBegin(run.runId), "同一会话的第二次执行必须被拒（否则整体覆盖写回）")
+        store.end(run.runId)
+        assertTrue(store.tryBegin(run.runId), "归还之后必须能再占用（否则会话永久卡死）")
+        store.end(run.runId)
+        assertFalse(store.isBusy(run.runId))
+        assertFalse(store.isBusy("run-不存在"), "不相干的会话不应被视为 busy")
+    }
+
+    @Test
+    @DisplayName("★★ 并发抢同一会话：**恰好一个**赢（其余必须被拒，不能都放行）")
+    fun stepRunExclusiveUnderContention() {
+        val store = InspectionRunStore()
+        val run = store.create("dev-y") ?: error("首建应当成功")
+        val threads = 16
+        val winners = java.util.concurrent.atomic.AtomicInteger(0)
+        val start = java.util.concurrent.CountDownLatch(1)
+        val done = java.util.concurrent.CountDownLatch(threads)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(threads)
+        repeat(threads) {
+            pool.submit {
+                start.await()
+                if (store.tryBegin(run.runId)) winners.incrementAndGet()
+                done.countDown()
+            }
+        }
+        start.countDown()
+        check(done.await(10, java.util.concurrent.TimeUnit.SECONDS)) { "并发占用超时" }
+        pool.shutdownNow()
+        // 注意：赢家不归还 —— 这里要的正是"占用期间别人进不来"，归还语义由上一条用例覆盖。
+        assertEquals(1, winners.get(), "同一时刻只能有一个执行者（多赢就意味着并发覆盖）")
+    }
 }

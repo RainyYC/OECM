@@ -149,7 +149,14 @@ class NetconfSshTransport internal constructor(
      */
     override suspend fun rpc(request: Rpc): Reply = withContext(Dispatchers.IO) {
         check(!closed.get()) { "传输已关闭：$PROTOCOL@${config.host}:${config.port}" }
-        mutex.withLock { rpcLocked(request) }
+        mutex.withLock {
+            // ⚠️⚠️ **拿到锁之后必须再查一次**：上面的检查发生在等锁之前，
+            //    而这个协程可能在锁外等了几秒；期间 close() 完全可能已经执行完。
+            //    少了这一行，症状是"服务已关闭/设备已删除，却仍有新 SSH 连接出现"——
+            //    ensureSession() 会老老实实再建一条（2026-11-02 审计发现）。
+            check(!closed.get()) { "传输已关闭（等待锁期间被关闭）：$PROTOCOL@${config.host}:${config.port}" }
+            rpcLocked(request)
+        }
     }
 
     private fun rpcLocked(request: Rpc): Reply {
@@ -202,6 +209,8 @@ class NetconfSshTransport internal constructor(
     // ========================================================================
 
     private fun ensureSession(): Session {
+        // ★ 最后一道闸：任何调用路径想建会话，都得先过这个检查。
+        check(!closed.get()) { "传输已关闭，拒绝建立新会话：$PROTOCOL@${config.host}:${config.port}" }
         session?.let { return it }
         val channel = channelFactory.open()
         // peer 只用于报文日志（`host:port`）：southbound 眼里的"是谁"。

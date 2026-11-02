@@ -305,3 +305,29 @@ class ManagedResourcesTest {
         assertEquals(0, registry.liveCount)
     }
 }
+
+/**
+ * 关闭之后再提交（2026-11-02 审计发现）。
+ *
+ * 独立成类：验的是"关闭后提交不得泄漏登记"，与归属/回收的组织方式无关。
+ */
+class ManagedExecutorClosedSubmitTest {
+
+    @Test
+    @DisplayName("★★ 关闭后再提交：句柄必须被注销（否则 liveCount 逐次增长）")
+    fun submitAfterCloseDoesNotLeak() {
+        val registry = ManagedResourceRegistry()
+        val exec = ManagedExecutorImpl("plugin-Z", "exec-z", registry)
+        exec.closeManaged()                       // 先关
+        val before = registry.liveCount
+        repeat(50) {
+            val t = exec.submit(Runnable { })
+            // 关闭后提交必须立刻可取消（不能假装在跑）；幂等，重复取消无副作用。
+            t.cancel()
+        }
+        assertEquals(
+            before, registry.liveCount,
+            "关闭后提交不得留下永远登记的句柄：before=" + before + " after=" + registry.liveCount,
+        )
+    }
+}

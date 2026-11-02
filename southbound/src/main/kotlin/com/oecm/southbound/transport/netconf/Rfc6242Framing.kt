@@ -148,6 +148,16 @@ class NetconfProtocolException(message: String, cause: Throwable? = null) : Exce
  */
 class ChunkedFramingDecoder(
     private val maxChunkBytes: Int = 64 * 1024 * 1024,
+    /**
+     * **单条消息**的总字节上限（跨 chunk 累加）。
+     *
+     * ⚠️⚠️ 只限制单块大小是不够的：对端可以把一条消息切成任意多个"合法的小块"，
+     *    内容持续累积在 [message] 里，直到结束标记前都不会触发任何限制。
+     *    恶意或故障设备因此可以让我们一路吃内存（2026-11-02 审计发现）。
+     *    ⚠️ 取值与 [maxChunkBytes] 同量级：本条只防"无限累积"，
+     *       不改变任何正常报文的解析（真机 components 应答约 652KB）。
+     */
+    private val maxMessageBytes: Int = 64 * 1024 * 1024,
 ) : MessageFramingDecoder {
 
     private enum class State { EXPECT_LF_OR_HASH, SIZE_OR_END, SIZE_DIGITS, BODY, END_EXPECT_LF }
@@ -308,6 +318,13 @@ class ChunkedFramingDecoder(
                 if (avail <= 0) return false
                 val take = minOf(avail, chunkRemaining)
                 if (take <= 0) return false // 理论上不可达（size==0 已在 SIZE_DIGITS 分支处理）
+                // ★ 跨 chunk 的**总量**上限：单块合法 ≠ 整条合法（见构造参数的说明）。
+                if (message.size().toLong() + take > maxMessageBytes) {
+                    fail(
+                        "单条消息累计超过上限 $maxMessageBytes 字节（已收到 ${message.size()} + $take）：" +
+                            "对端在发一条永不结束的消息，按异常处理并关闭会话",
+                    )
+                }
                 message.write(buf, start, take)
                 start += take
                 chunkRemaining -= take

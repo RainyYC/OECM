@@ -275,12 +275,38 @@ internal class InspectionTrigger(
 
         val accepted = decision as TriggerResult.Accepted
         progress.begin(deviceId, now)
-        val job: Job = runtimeProvider().scheduler.submit(
-            device = DeviceRef(deviceId),
-            actor = actor,
-            label = "inspection:$deviceId",
-        ) {
-            runOnce(deviceId, caller, now, reasonLength, approvalRef)
+        // ⚠️⚠️ 提交本身可能抛（调度器已关闭 = 进程在关；队列满 = 资源耗尽）。
+        //    上面的 `(提交中)` 是**先占坑后提交**（防并发插入），所以提交失败时
+        //    必须把坑清掉：否则这台设备此后一直 `Busy`，直到进程重启。
+        //    症状极难查——接口说"有巡检在跑"，而实际什么都没跑。
+        val job: Job = try {
+            runtimeProvider().scheduler.submit(
+                device = DeviceRef(deviceId),
+                actor = actor,
+                label = "inspection:$deviceId",
+            ) {
+                runOnce(deviceId, caller, now, reasonLength, approvalRef)
+            }
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            synchronized(lock) {
+                // 只清**属于本次请求**的占位：并发下别人可能已经接手这台设备。
+                val cur = inFlight[deviceId]
+                if (cur != null && cur.jobId == accepted.jobId) {
+                    inFlight.remove(deviceId)
+                    statuses.remove(deviceId)
+                }
+            }
+            // 失败也要留痕（§9.1）：否则"点了巡检但没跑"在审计里是一片空白。
+            audit(
+                caller, "submit_failed", approvalRef,
+                "device" to deviceId,
+                "error" to (t.javaClass.simpleName + ": " + t.message),
+                "reasonLength" to reasonLength.toString(),
+            )
+            // 进度也要回到"没在跑"：否则面板会显示一条永远不动的进度。
+            progress.clear(deviceId)
+            return TriggerResult.Busy(deviceId, accepted.jobId, by, now)
         }
         synchronized(lock) {
             inFlight[deviceId] = Flight(job.id, by, now, reasonLength, approvalRef)

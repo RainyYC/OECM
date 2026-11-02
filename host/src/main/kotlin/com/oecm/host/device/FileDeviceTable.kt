@@ -65,6 +65,21 @@ class FileDeviceTable private constructor(
     private val log: Log = Logs.logger("device.store"),
 ) : DeviceTable {
 
+    /**
+     * 表项的"内存 + 磁盘"一致更新锁。
+     *
+     * ⚠️⚠️ 原实现的 `setFingerprint` 是【锁内读 → 锁外写盘 → 锁内改内存】，
+     *    中间那段锁外窗口让 `delete()` 能插进来：删完之后写盘那一步用
+     *    `REPLACE_EXISTING` 把文件**重新创建**出来，再把设备放回内存 —— 设备"复活"了。
+     *    并发两次信任更新还会共用同一个 `.tmp` 路径（互相截断）。
+     *    （2026-11-02 审计发现。）
+     *    设备表操作是低频的（人工确认/删除），一把锁足够，不值得为并发粒度做优化。
+     */
+    private val tableLock = Any()
+
+    /** 临时文件名带序号：两个并发写不能共用同一个 `.tmp`。 */
+    private val tmpSeq = java.util.concurrent.atomic.AtomicLong(0)
+
     companion object {
         const val FILE_SUFFIX: String = ".properties"
 
@@ -138,20 +153,23 @@ class FileDeviceTable private constructor(
     }
 
     /** 更新一台设备的**信任锚**（确认/撤销走它；null = 撤销）。**不存在 ⇒ false**。 */
-    override fun setFingerprint(id: String, fingerprint: String?): Boolean {
+    override fun setFingerprint(id: String, fingerprint: String?): Boolean = synchronized(tableLock) {
+        // ★ 读、写盘、改内存**同一临界区**：与 delete 互斥（见 tableLock 的说明）。
         val current = synchronized(this) { devices[id] } ?: return false
         val updated = current.copy(fingerprint = fingerprint)
         persistReplace(fileOf(id), updated)
         synchronized(this) { devices[id] = updated }
-        return true
+        true
     }
 
     /** 删一台设备。**不存在 ⇒ false**。 */
     override fun delete(id: String): Boolean {
         require(DeviceTable.ID_PATTERN.matches(id)) { "设备 id 形状非法" }
-        val removed = synchronized(this) { devices.remove(id) } != null
-        val existed = Files.deleteIfExists(fileOf(id))
-        return removed || existed
+        return synchronized(tableLock) {
+            val removed = synchronized(this) { devices.remove(id) } != null
+            val existed = Files.deleteIfExists(fileOf(id))
+            removed || existed
+        }
     }
 
     // ========================================================================
@@ -218,7 +236,9 @@ class FileDeviceTable private constructor(
         }
     }
 
-    private fun tempOf(target: Path): Path = dir.resolve("." + target.fileName.toString() + ".tmp")
+    private fun tempOf(target: Path): Path = dir.resolve(
+        "." + target.fileName.toString() + "." + tmpSeq.incrementAndGet() + ".tmp",
+    )
 
     /** 写一份 0600 的临时文件（`CREATE_NEW` 由调用方保证；这里用 TRUNCATE 供替换路径复用）。 */
     private fun writePrivate(tmp: Path, device: DeviceRecord) {

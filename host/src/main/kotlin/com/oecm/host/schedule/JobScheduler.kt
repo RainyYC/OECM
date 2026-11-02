@@ -290,6 +290,18 @@ class JobScheduler(
     /** 每台设备的执行容量（§6.4）。默认 1。见类 KDoc 与本参数的说明。 */
     val deviceCapacity: Int = DeviceExecutionGate.DEFAULT_CAPACITY,
 ) {
+    /**
+     * 是否已关闭。
+     *
+     * ⚠️⚠️ 必须有这个标志：`shutdown()` 做的是 `queues.clear()` + 逐个 close，
+     *    而 `submit()` 用 `computeIfAbsent` 取队列 —— 关闭之后再来一次提交会
+     *    **新建一个全新的队列**（连带新的派发器），于是"已关闭的调度器"复活了：
+     *    提交方拿到一个正常 Job，任务照跑，`pendingCount()` 也重新开始计数。
+     *    2026-11-02 由审计发现，实测确认（关闭后 submit 仍返回 job-1）。
+     */
+    @Volatile
+    private var closed: Boolean = false
+
     init {
         require(maxConcurrent > 0) {
             "有界并发上限必须为正，实际=$maxConcurrent。" +
@@ -330,6 +342,13 @@ class JobScheduler(
         label: String = "",
         block: suspend (TaskContext) -> Unit,
     ): Job {
+        // ★ 关闭之后一律拒绝：静默受理会让调用方以为任务在跑（实际永远不会被执行）。
+        //   抛异常（而不是返回一个立刻 FAILED 的 Job）是刻意的：这是**调用方用错生命周期**，
+        //   与"任务执行失败"是两回事，不该混进任务结果里。
+        check(!closed) {
+            "调度器已关闭，不能再提交任务（device=${device.opaqueId}）：" +
+                "这属于调用方用错生命周期（进程正在关 / 插件已卸载），不是设备故障。"
+        }
         val id = "job-" + seq.incrementAndGet()
         val cancellation = CompletableDeferred<Unit>()
         val job = Job(id, device, actor, clock, cancellation)
@@ -358,6 +377,9 @@ class JobScheduler(
      *    而不必自己加 sleep 或重试。
      */
     suspend fun shutdown() {
+        // ★ 先置位再清队列：反过来的话，"清空 map" 与 "并发 submit 的 computeIfAbsent"
+        //   之间会有一个窗口，正好让新队列被建出来（正是本标志要堵的那个洞）。
+        closed = true
         val all = queues.values.toList()
         queues.clear()
         all.forEach { it.close() }

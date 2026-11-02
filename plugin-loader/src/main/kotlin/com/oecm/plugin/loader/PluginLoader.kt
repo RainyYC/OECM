@@ -437,6 +437,23 @@ class PluginLoader(
             markCall(rec.id, "onStart")
             rec.instance?.onStart()
         } catch (e: Exception) {
+            // ⚠️⚠️ **半启动**：onStart 已经跑了一半（可能起了线程、注册了监听、开了外部资源）。
+            //    SPI 契约明确要求"onStop 必须能在 onStart 未成功的情况下被调用"，
+            //    而原实现直接跳到 cleanup（回收受管资源 → onUnload → 关 ClassLoader），
+            //    **从不调用 onStop** —— 插件自己申请的东西无人收尾，而文案还写着
+            //    "已按卸载时序回收（onStop → 回收 → …）"，等于把没做的事写成了做了。
+            //    （2026-11-02 审计发现。）
+            //    ⚠️ onStop 自身抛异常不能挡住核心回收：异常记录进 reason，继续往下走。
+            try {
+                markCall(rec.id, "onStop")
+                rec.instance?.onStop()
+            } catch (stopErr: Exception) {
+                rec.reason = "onStop 在'半启动'清理时抛出异常（已忽略并继续回收）：" +
+                    "${stopErr.javaClass.name}: ${stopErr.message}"
+            } catch (stopErr: LinkageError) {
+                rec.reason = "onStop 在'半启动'清理时触发类加载错误（已忽略并继续回收）：" +
+                    "${stopErr.javaClass.name}: ${stopErr.message}"
+            }
             setDisabledLocked(
                 rec,
                 "onStart 抛出异常，插件已停用：${e.javaClass.name}: ${e.message}。" +

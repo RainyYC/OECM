@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -963,4 +964,82 @@ class AdvanceableClock(
     override fun instant(): java.time.Instant = now
     override fun getZone(): java.time.ZoneId = java.time.ZoneOffset.UTC
     override fun withZone(zone: java.time.ZoneId): java.time.Clock = this
+}
+
+/**
+ * 写路径的**并发与取消**（2026-11-02 审计发现的两条）。
+ *
+ * 单独成一个类，理由：这两条验的是 WriteChannel 的**状态机原子性**，
+ * 与 WriteChannelTest 的"报文形态/权限/回滚"是两回事；夹具也只用到公开构造。
+ */
+class WriteChannelConcurrencyTest {
+
+    private val subject = WriteSubject.Plugin("cross-plugin", "conc-42")
+
+    private fun fixtureHost(latencyMillis: Long): Triple<FakeNetconfDevice, SessionArbiter, WriteChannel> {
+        val clock = java.time.Clock.systemUTC()
+        val fake = FakeNetconfDevice(com.oecm.southbound.model.DeviceRef("OXC-CONC"), clock = clock)
+        val host = FakeDeviceHost(mapOf(fake.device to fake), latencyMillis)
+        val config = SessionConfig()
+        val arbiter = SessionArbiter(host.factory, config, clock = clock)
+        val channel = WriteChannel(arbiter, InMemoryWriteAuditSink(), clock = clock, config = config)
+        return Triple(fake, arbiter, channel)
+    }
+
+    private fun request(device: com.oecm.southbound.model.DeviceRef) = WriteRequest(
+        device = device,
+        action = "cross.add",
+        kind = WriteKind.CREATE,
+        payload = "<cross><src-port>PORT-1-1-1</src-port><dst-port>PORT-1-1-2</dst-port></cross>",
+        subject = subject,
+    )
+
+    @Test
+    @DisplayName("★★ 同一设备的两次写不得在设备侧交错（RPC 序列必须成对）")
+    fun concurrentWritesOnSameDeviceDoNotInterleave() = runBlocking {
+        val (fake, arbiter, channel) = fixtureHost(latencyMillis = 80)
+        // 两次写并发提交。
+        val jobs = (1..2).map {
+            async(Dispatchers.IO) { channel.write(request(fake.device)) }
+        }
+        jobs.awaitAll()
+
+        // ★ 判据放在**设备侧收到的报文顺序**上，而不是"有几个协程在 write 里"
+        //   （后者必然为 2：没拿到锁的那个也在函数里等着，量它等于没量）。
+        //   串行 ⇒ 每组写自己成块：[edit, commit] [edit, commit]
+        //   交错 ⇒ [edit, edit, commit, commit] —— 这正是修复前会出现的形态。
+        val labels = fake.received.map { it.label }
+        assertEquals(6, labels.size, "两次 CREATE 各 3 条 RPC（edit / commit / 读回备份）：" + labels)
+        val first = labels.take(3)
+        val second = labels.drop(3)
+        assertEquals(first, second, "两次写的 RPC 必须各自成块，不得交错：" + labels)
+        assertEquals("edit-config-candidate", first.first(), "每块的第一条应当是 edit（实际：" + labels + "）")
+        arbiter.close()
+    }
+
+    @Test
+    @DisplayName("★★ 取消之后不得继续发回滚 RPC（取消不是写失败）")
+    fun cancellationDoesNotTriggerRollback() = runBlocking {
+        val (fake, arbiter, channel) = fixtureHost(latencyMillis = 3_000)
+        val job = launch(Dispatchers.IO) {
+            runCatching { channel.write(request(fake.device)) }
+        }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (fake.received.isEmpty() && System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(20)
+        }
+        assertTrue(fake.received.isNotEmpty(), "写必须已经开始（否则本用例测不到取消点）")
+        val beforeCancel = fake.received.size
+        job.cancel()
+        job.join()
+        // 修复前的实现会在这里继续走 rollback（发 delete/edit 报文）。
+        kotlinx.coroutines.delay(500)
+        assertEquals(
+            beforeCancel, fake.received.size,
+            "取消之后仍在发报文（说明把取消当成写失败去回滚了）：取消前=" + beforeCancel +
+                "，取消后=" + fake.received.size +
+                "，新增=" + fake.received.drop(beforeCancel).map { it.label },
+        )
+        arbiter.close()
+    }
 }

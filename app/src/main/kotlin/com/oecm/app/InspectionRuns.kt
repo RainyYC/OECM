@@ -296,6 +296,27 @@ internal class InspectionRunStore(
         run
     }
 
+    /**
+     * 正在执行中的会话（**同会话同一时刻只允许一步**）。
+     *
+     * ⚠️⚠️ 为什么必须有它：执行一步是"读整个会话 → 长时间设备操作 → 整体覆盖写回"，
+     *    两个 HTTP 请求并发跑同一会话时，后完成者会用**基于旧快照算出的**会话覆盖前者
+     *    ⇒ 先完成那一步的记录消失、快照字段回退，严重时 `conclude` 永远缺前置。
+     *    路由层没有、也给不出这种保证：HTTP 服务是线程池，调用方说什么都不算数。
+     */
+    private val inFlight = HashSet<String>()
+
+    /** 尝试占用会话；已被占用 ⇒ false（调用方回 409 `run_busy`）。 */
+    fun tryBegin(runId: String): Boolean = synchronized(lock) { inFlight.add(runId) }
+
+    /** 归还占用（**必须**在 finally 里调，否则会话会永久卡在 busy）。 */
+    fun end(runId: String) {
+        synchronized(lock) { inFlight.remove(runId) }
+    }
+
+    /** 观测用：当前是否有会话在执行。 */
+    fun isBusy(runId: String): Boolean = synchronized(lock) { inFlight.contains(runId) }
+
     fun get(runId: String, now: Instant = Instant.now(clock)): InspectionRun? = synchronized(lock) {
         pruneLocked(now)
         byId[runId]?.also { byId[runId] = it.copy(lastTouchedAt = now) }

@@ -159,4 +159,29 @@ class ScheduleConcurrencyTest {
             scope.cancel()
         }
     }
+
+    @Test
+    @DisplayName("★★ 关闭之后不能再提交（computeIfAbsent 会新建队列 ⇒ 已关闭的调度器复活）")
+    fun `关闭后提交被拒`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val scheduler = JobScheduler(scope, maxConcurrent = 2)
+            kotlinx.coroutines.runBlocking { scheduler.shutdown() }
+            val e = kotlin.runCatching {
+                scheduler.submit(com.oecm.southbound.model.DeviceRef("dev-after-close"), actor) { }
+            }.exceptionOrNull()
+            assertNotNull(e, "关闭后提交必须失败，而不是静默新建一个队列让任务照跑")
+            assertTrue(
+                e is IllegalStateException,
+                "应为 IllegalStateException（调用方用错生命周期），实际 $e",
+            )
+            // ★ 反向对照：关闭前提交是正常的（本用例不能把正常路径一起堵了）
+            val fresh = JobScheduler(scope, maxConcurrent = 2)
+            val job = fresh.submit(com.oecm.southbound.model.DeviceRef("dev-open"), actor) { }
+            assertNotNull(job.id)
+            kotlinx.coroutines.runBlocking { fresh.shutdown() }
+        } finally {
+            scope.cancel()
+        }
+    }
 }

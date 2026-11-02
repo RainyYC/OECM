@@ -246,6 +246,17 @@ internal class InspectionProgressStore {
     private val lock = Any()
     private val byDevice = LinkedHashMap<String, InspectionProgress>()
 
+    /**
+     * 撤掉一台设备的进度（**提交调度失败时用**）。
+     *
+     * ⚠️ 与 [begin] 的区别：begin 是"这一轮要开始了"，而这里是"这一轮**根本没开始**"。
+     *    留着一条 `RUNNING` 的进度比没有更坏：面板会画一条永远不动的条，
+     *    运维会以为巡检卡住了，而实际上它从未被提交到调度器。
+     */
+    fun clear(deviceId: String) {
+        synchronized(lock) { byDevice.remove(deviceId) }
+    }
+
     /** 巡检开始（或重开）：分子归零、清掉上一次的终态与失败步。 */
     fun begin(deviceId: String, at: Instant, totalSteps: Int = InspectionPhase.entries.size) {
         synchronized(lock) {

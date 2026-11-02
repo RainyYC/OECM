@@ -197,8 +197,24 @@ internal object InspectionRunRoutes {
         missingCapability(r, capabilityOf(step))?.let { return it }
 
         val now = java.time.Instant.now(clock)
-        val run = runs.get(runId, now) ?: return runNotFound(runId)
-        val outcome = runBlocking { steps.runStep(run, step, r.caller) }
+        // ⚠️⚠️ **同会话同一时刻只允许一步**：执行是"读整个会话 → 长时间设备操作 → 整体覆盖写回"，
+        //    两个请求并发时会用旧快照覆盖前者（先完成的步骤消失、快照字段回退，
+        //    甚至让 conclude 永远缺前置）。HTTP 是线程池，调用方保证不了这件事。
+        //    冲突时明确回 409，让调用方自己排队——不要在这里默默串行化（那会让超时看起来像卡住）。
+        if (!runs.tryBegin(runId)) {
+            return conflict(
+                "run_busy",
+                "这个分步会话正在执行另一步：等它返回后再试",
+                "runId" to quote(runId),
+            )
+        }
+        val outcome = try {
+            val run = runs.get(runId, now) ?: return runNotFound(runId)
+            runBlocking { steps.runStep(run, step, r.caller) }
+        } finally {
+            // ★ 必须在 finally：异常/提前 return 也要归还，否则会话永久 busy。
+            runs.end(runId)
+        }
         return when (outcome) {
             is StepOutcome.PrerequisiteMissing -> conflict(
                 "step_prerequisite_missing",
