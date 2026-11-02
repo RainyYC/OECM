@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -362,5 +363,57 @@ class HostKeyVerificationTest {
             if (old == null) System.clearProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY)
             else System.setProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY, old)
         }
+    }
+}
+
+/**
+ * TOFU 首次信任的**并发**语义（2026-11-02 审计发现）。
+ *
+ * 独立成组：两个并发首连若各自看到空文件，会各写一条主机密钥，
+ * 此后"匹配任意一条即放行" ⇒ TOFU 退化成多密钥白名单。
+ */
+class TofuFirstUseRaceTest {
+
+    private fun keyOf(vararg seeds: Int): java.security.PublicKey {
+        val gen = java.security.KeyPairGenerator.getInstance("RSA")
+        gen.initialize(2048, java.security.SecureRandom().apply { setSeed(seeds.fold(0L) { a, b -> a * 31 + b }) })
+        return gen.generateKeyPair().public
+    }
+
+    @Test
+    @DisplayName("★★ 两个并发首连：只能写入**一条**，另一个必须被拒")
+    fun `并发首次信任只允许一个指纹`(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
+        val store = dir.resolve("known_hosts")
+        val k1 = keyOf(1)
+        val k2 = keyOf(2)
+        val threads = 2
+        val start = java.util.concurrent.CountDownLatch(1)
+        val done = java.util.concurrent.CountDownLatch(threads)
+        val accepted = java.util.concurrent.atomic.AtomicInteger(0)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(threads)
+
+        listOf(k1, k2).forEach { key ->
+            pool.submit {
+                val verifier = HostKeyVerifiers.create(
+                    HostKeyPolicy.TrustOnFirstUse(store), "127.0.0.1", 830,
+                ) { }
+                start.await()
+                if (verifier.verifyServerKey(null, null, key)) {
+                    accepted.incrementAndGet()
+                }
+                done.countDown()
+            }
+        }
+        start.countDown()
+        check(done.await(30, java.util.concurrent.TimeUnit.SECONDS)) { "并发验证超时" }
+        pool.shutdownNow()
+
+        assertEquals(
+            1, accepted.get(),
+            "两个不同主机密钥并发首连只能有一个被信任；" +
+                "都放行意味着 TOFU 变成了多密钥白名单（accepted=" + accepted.get() + "）",
+        )
+        val lines = java.nio.file.Files.readAllLines(store).filter { it.isNotBlank() }
+        assertEquals(1, lines.size, "信任库里只能有一条记录，实际：" + lines)
     }
 }

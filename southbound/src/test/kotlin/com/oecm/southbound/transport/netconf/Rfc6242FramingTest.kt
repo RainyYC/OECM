@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.nio.charset.StandardCharsets
 
@@ -204,5 +205,45 @@ class Rfc6242FramingTest {
         assertThrows(NetconfProtocolException::class.java) {
             decoder.feed("\n##X".toByteArray(StandardCharsets.US_ASCII))
         }
+    }
+}
+
+/**
+ * 单条消息的**总量**上限（2026-11-02 审计发现）。
+ *
+ * 独立成组：验的是"单块合法 ≠ 整条合法"，与编码形态无关。
+ */
+class ChunkedFramingMessageCapTest {
+
+    @Test
+    @DisplayName("★★ 跨 chunk 累计超限 ⇒ 立刻失败（不能一路吃到结束标记）")
+    fun `单条消息总量超限立刻失败`() {
+        // 每块 1KB（远小于 maxChunkBytes），上限压到 4KB ⇒ 第 5 块必须失败。
+        val decoder = ChunkedFramingDecoder(maxChunkBytes = 1024, maxMessageBytes = 4096)
+        val chunk = ByteArray(1000) { 'a'.code.toByte() }
+        var failed = false
+        try {
+            repeat(10) {
+                decoder.feed(("\n#" + chunk.size + "\n").toByteArray())
+                decoder.feed(chunk)
+            }
+        } catch (e: Throwable) {
+            failed = true
+            assertTrue(
+                (e.message ?: "").contains("上限") || (e.message ?: "").contains("超过"),
+                "失败原因必须说清是'累计超限'，实际：" + e.message,
+            )
+        }
+        assertTrue(failed, "10 个 1KB 块（共 10KB）超过 4KB 上限，必须失败而不是无限累积")
+    }
+
+    @Test
+    @DisplayName("★ 正常报文（小块、总量在上限内）不受影响")
+    fun `正常报文仍然解析`() {
+        val decoder = ChunkedFramingDecoder(maxChunkBytes = 8, maxMessageBytes = 1024)
+        val payload = "<rpc-reply><ok/></rpc-reply>"
+        val encoded = Rfc6242Framing.encodeMessage(payload, maxChunkBytes = 8)
+        decoder.feed(encoded)
+        assertEquals(payload, decoder.pollMessage(), "切块编码后必须原样还原")
     }
 }
