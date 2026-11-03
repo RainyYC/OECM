@@ -274,7 +274,8 @@ internal class InspectionRunStore(
     /** 建会话；同设备已有未结束会话 ⇒ null（调用方回 409 `run_in_progress`）。 */
     fun create(device: String, now: Instant = Instant.now(clock)): InspectionRun? = synchronized(lock) {
         pruneLocked(now)
-        if (deviceToRun.containsKey(device)) return null
+        // ⚠️ 两条都要看：会话记录（常规）+ 设备占用（记录了被 force 丢弃但仍在执行的步骤）。
+        if (deviceToRun.containsKey(device) || busyDevices.containsValue(device)) return null
         val runId = "run-" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
         val run = InspectionRun(
             runId = runId,
@@ -306,12 +307,34 @@ internal class InspectionRunStore(
      */
     private val inFlight = HashSet<String>()
 
-    /** 尝试占用会话；已被占用 ⇒ false（调用方回 409 `run_busy`）。 */
-    fun tryBegin(runId: String): Boolean = synchronized(lock) { inFlight.add(runId) }
+    /**
+     * runId → device：**正在执行的会话占着哪台设备**。
+     *
+     * ⚠️⚠️ 必须与"会话记录"分开记：`force=1` 放弃的是**记录**，不是**设备占用**。
+     *    否则逐出之后同一台设备能立刻建新会话，而旧的那一步可能仍在设备上跑 ——
+     *    正是 ① 要防的并发访问（2026-11-03 审计第二轮追问的就是这条）。
+     *    占用只在 `end(runId)` 时释放（= 那一步真的返回了）。
+     */
+    private val busyDevices = HashMap<String, String>()
 
-    /** 归还占用（**必须**在 finally 里调，否则会话会永久卡在 busy）。 */
+    /** 尝试占用会话；已被占用 ⇒ false（调用方回 409 `run_busy`）。 */
+    fun tryBegin(runId: String): Boolean = synchronized(lock) {
+        if (!inFlight.add(runId)) return false
+        // 记下"这一步占着哪台设备"：即使记录被 force 丢弃，占用也要留到 end()。
+        byId[runId]?.let { busyDevices[runId] = it.device }
+        true
+    }
+
+    /**
+     * 归还占用（**必须**在 finally 里调，否则该设备会永久 busy）。
+     *
+     * ⚠️ 这是"设备占用"唯一的释放点 —— 丢弃会话**不**释放它（见 [busyDevices]）。
+     */
     fun end(runId: String) {
-        synchronized(lock) { inFlight.remove(runId) }
+        synchronized(lock) {
+            inFlight.remove(runId)
+            busyDevices.remove(runId)
+        }
     }
 
     /** 观测用：当前是否有会话在执行。 */
@@ -340,10 +363,12 @@ internal class InspectionRunStore(
         force: Boolean = false,
     ): DiscardOutcome = synchronized(lock) {
         pruneLocked(now)
-        if (!force && inFlight.contains(runId)) return DiscardOutcome.BUSY
+        val busy = inFlight.contains(runId)
+        if (busy && !force) return DiscardOutcome.BUSY
         val removed = byId.remove(runId) ?: return DiscardOutcome.NOT_FOUND
         deviceToRun.remove(removed.device)
-        inFlight.remove(runId)
+        // ⚠️ 只删**记录**：占用（inFlight / busyDevices）留给 end(runId) ——
+        //    force 的语义是"放弃这份会话记录"，**不是**"允许另一路马上动这台设备"。
         DiscardOutcome.DISCARDED
     }
 
@@ -378,10 +403,11 @@ internal class InspectionRunStore(
     ): DeviceEviction = synchronized(lock) {
         pruneLocked(now)
         val runId = deviceToRun[device] ?: return DeviceEviction(0, 0)
-        if (!force && inFlight.contains(runId)) return DeviceEviction(0, 1)
+        val busy = inFlight.contains(runId)
+        if (busy && !force) return DeviceEviction(0, 1)
         val removed = byId.remove(runId) ?: return DeviceEviction(0, 0)
         deviceToRun.remove(removed.device)
-        inFlight.remove(runId)
+        // 同上：占用不随记录一起消失。
         DeviceEviction(1, 0)
     }
 

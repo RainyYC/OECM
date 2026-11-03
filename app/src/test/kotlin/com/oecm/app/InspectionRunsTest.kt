@@ -440,8 +440,20 @@ class InspectionRunsTest {
             InspectionRunStore.DiscardOutcome.DISCARDED, store.discard(run.runId, force = true),
             "force 是运维逃生口，语义是'明确放弃在飞的那一步'",
         )
-        assertNull(store.get(run.runId))
-        assertFalse(store.isBusy(run.runId), "force 丢弃必须同时释放占用")
-        assertNotNull(store.create("dev-busy"), "丢弃之后必须能重建会话")
+        assertNull(store.get(run.runId), "force 之后记录应当消失（GET 404）")
+
+        // ★★ 关键语义（审计第二轮追问的那条）：force **只放弃记录**，
+        //    不释放**设备占用** —— 那一步可能仍在设备上跑，
+        //    此时若能新建会话，就会出现两个步骤并发访问同一台设备。
+        assertTrue(store.isBusy(run.runId), "force 之后占用仍在（直到那一步真的返回）")
+        assertNull(
+            store.create("dev-busy"),
+            "旧步骤仍在执行时，同设备**不得**能建新会话（否则并发访问设备）",
+        )
+
+        // 那一步返回 ⇒ end() 释放占用 ⇒ 这时才允许重建
+        store.end(run.runId)
+        assertFalse(store.isBusy(run.runId))
+        assertNotNull(store.create("dev-busy"), "占用释放之后必须能重建会话")
     }
 }

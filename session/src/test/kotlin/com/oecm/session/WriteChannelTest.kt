@@ -1043,3 +1043,110 @@ class WriteChannelConcurrencyTest {
         arbiter.close()
     }
 }
+
+/**
+ * confirmed 超时清理必须与写/确认**共用同一把设备锁**（2026-11-03 审计）。
+ *
+ * 行为测试，不暴露内部状态：用**闩锁**把确认流程精确卡在 RPC 里
+ * （那一刻它必然持有设备锁），再用"已过期"的时间调用清理，
+ * 断言清理**跳过**该设备、并且**没有**记超时审计。
+ *
+ * ⚠️ 用闩锁而不是 latency：latency 只说明"可能慢"，确认完全可能在断言之前就收尾
+ *    （我第一版就是这么写的，反例下照样绿 —— 等于没测到）。
+ */
+class WritePathExpireWhileConfirmingTest {
+
+    private val subject = WriteSubject.Plugin("cross-plugin", "exp-2")
+
+    private class MutableClock(var now: java.time.Instant) : java.time.Clock() {
+        override fun instant(): java.time.Instant = now
+        override fun getZone(): java.time.ZoneId = java.time.ZoneOffset.UTC
+        override fun withZone(zone: java.time.ZoneId): java.time.Clock = this
+    }
+
+    /**
+     * 会把 **commit 报文**卡住的假设备：进入 handle 时放行 [entered]，
+     * 然后等 [release]，再交给父类处理。
+     */
+    private class BlockingCommitDevice(
+        device: com.oecm.southbound.model.DeviceRef,
+        clock: java.time.Clock,
+        private val entered: java.util.concurrent.CountDownLatch,
+        private val release: java.util.concurrent.CountDownLatch,
+    ) : FakeNetconfDevice(device, clock = clock) {
+
+        /**
+         * ⚠️ 只在 [armed] 之后才卡 commit：写入阶段自己也会发 commit-confirmed，
+         *    不加这个开关就会把**写**卡住，等到测试去等确认时锁已经空了
+         *    —— 那会让用例在"没锁"的情况下也绿（我第一版就是这样）。
+         */
+        @Volatile
+        var armed: Boolean = false
+
+        override fun handle(rpc: com.oecm.plugin.Rpc): FakeNetconfDevice.ReplyOrError {
+            if (armed && rpc.label.startsWith("commit")) {
+                entered.countDown()
+                release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            return super.handle(rpc)
+        }
+    }
+
+    private fun request(device: com.oecm.southbound.model.DeviceRef) = WriteRequest(
+        device = device,
+        action = "cross.add",
+        kind = WriteKind.CREATE,
+        payload = "<cross><src-port>PORT-1-1-1</src-port><dst-port>PORT-1-1-2</dst-port></cross>",
+        subject = subject,
+    )
+
+    @Test
+    @DisplayName("★★ 确认流程持有设备锁时，超时清理必须跳过（不清 pending、不记超时审计）")
+    fun expirePendingSkipsWhileConfirmHoldsLock() = runBlocking {
+        val clock = MutableClock(java.time.Instant.parse("2026-11-03T00:00:00Z"))
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val fake = BlockingCommitDevice(
+            com.oecm.southbound.model.DeviceRef("OXC-EXP2"), clock, entered, release,
+        )
+        val host = FakeDeviceHost(mapOf(fake.device to fake))
+        val config = SessionConfig()
+        val arbiter = SessionArbiter(host.factory, config, clock = clock)
+        val audit = InMemoryWriteAuditSink()
+        val channel = WriteChannel(arbiter, audit, clock = clock, config = config)
+
+        // ① 造一条 pending（未过期）
+        val first = channel.write(request(fake.device))
+        assertEquals(WriteResult.Outcome.PENDING_CONFIRMED, first.outcome, "前置：需要一条 pending")
+        val beforeAudit = audit.snapshot().size
+
+        // ② 写入已经结束 ⇒ 现在才"装上卡子"，只卡**确认**的那一次 commit
+        fake.armed = true
+
+        // 起确认；它会在 commit 处卡住 ⇒ **持锁**
+        val confirming = launch(Dispatchers.IO) {
+            runCatching { channel.confirmDetailed(fake.device, subject) }
+        }
+        assertTrue(
+            entered.await(10, java.util.concurrent.TimeUnit.SECONDS),
+            "确认流程必须真的卡在 commit 上（否则本用例测不到锁内窗口）",
+        )
+
+        // ③ 卡住的这一刻把时钟推过期，再调清理：必须跳过
+        clock.now = clock.now.plusSeconds(120)
+        val expired = channel.expirePending()
+        assertTrue(expired.isEmpty(), "确认流程持锁时，清理必须跳过，实际清了：" + expired)
+        assertNotNull(
+            channel.pendingOf(fake.device),
+            "pending 不得被清理删掉：确认流程正拿着它跑 commit",
+        )
+        val timeouts = audit.snapshot().drop(beforeAudit).filter { it.result == "timeout" }
+        assertTrue(timeouts.isEmpty(), "跳过时不得写'超时'审计，实际：" + timeouts.size + " 条")
+
+        // ④ 放行，确认流程正常收尾
+        release.countDown()
+        confirming.join()
+        assertTrue(confirming.isCompleted, "确认流程必须能正常收尾，不被清理打断")
+        arbiter.close()
+    }
+}
