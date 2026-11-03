@@ -46,6 +46,9 @@ internal object InspectionRunRoutes {
     /** 按设备列会话 / 逐出（不带 runId 时用）。 */
     private const val QUERY_DEVICE: String = "device"
 
+    /** 明确放弃执行中的会话（默认拒绝）。 */
+    private const val QUERY_FORCE: String = "force"
+
     /** 每条路由的能力门槛（见文件头）。 */
     private fun capabilityOf(step: RunStep): ApiCapability = when (step) {
         RunStep.SENTRY -> ApiCapability.INSPECTION_TRIGGER
@@ -152,6 +155,11 @@ internal object InspectionRunRoutes {
 
     private fun discard(r: WebRequest, runs: InspectionRunStore, clock: java.time.Clock): WebResponse {
         missingCapability(r, ApiCapability.INSPECTION_REQUEST)?.let { return it }
+        // ★ `force=1` = **明确放弃**（在飞的那一步结果作废，且它可能仍在设备上跑）。
+        //   默认**拒绝**执行中的会话：否则会释放同设备的会话槽位，
+        //   紧接着就能建新会话 ⇒ 两个步骤并发访问同一台设备（正是 run_busy 要防的事）。
+        val force = r.query[QUERY_FORCE]?.trim()?.let { it == "1" || it.equals("true", true) } == true
+
         val runId = r.query[QUERY_RUN_ID]?.trim()?.takeIf { it.isNotEmpty() }
         if (runId == null) {
             // ★ 按设备逐出（不带 runId）：运维清掉"卡住的遗留会话"的手段。
@@ -160,17 +168,28 @@ internal object InspectionRunRoutes {
                 ?: return WebResponse.error(
                     400, "bad_request", "缺少查询参数 runId（或 device：按设备逐出）",
                 )
-            val evicted = runs.discardDevice(device, java.time.Instant.now(clock))
+            val eviction = runs.discardDevice(device, java.time.Instant.now(clock), force)
+            if (eviction.busy > 0) {
+                return conflict(
+                    "run_busy",
+                    "这台设备的分步会话正在执行，未逐出：等它返回，或加 force=1 明确放弃",
+                    "device" to quote(device),
+                )
+            }
             return WebResponse(
                 status = 200,
-                body = json("device" to quote(device), "evicted" to evicted.toString()),
+                body = json("device" to quote(device), "evicted" to eviction.evicted.toString()),
             )
         }
-        val ok = runs.discard(runId, java.time.Instant.now(clock))
-        return if (ok) {
-            WebResponse(status = 200, body = json("runId" to quote(runId), "discarded" to "true"))
-        } else {
-            runNotFound(runId)
+        return when (runs.discard(runId, java.time.Instant.now(clock), force)) {
+            InspectionRunStore.DiscardOutcome.DISCARDED ->
+                WebResponse(status = 200, body = json("runId" to quote(runId), "discarded" to "true"))
+            InspectionRunStore.DiscardOutcome.BUSY -> conflict(
+                "run_busy",
+                "这个分步会话正在执行，未丢弃：等它返回，或加 force=1 明确放弃",
+                "runId" to quote(runId),
+            )
+            InspectionRunStore.DiscardOutcome.NOT_FOUND -> runNotFound(runId)
         }
     }
 

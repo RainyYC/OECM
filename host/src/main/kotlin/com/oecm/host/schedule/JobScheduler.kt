@@ -302,6 +302,12 @@ class JobScheduler(
     @Volatile
     private var closed: Boolean = false
 
+    /**
+     * 生命周期锁：`submit` 的"检查 → 取/建队列 → 入队"与 `shutdown` 的"置位 → 清空"
+     * 互斥。锁内**不得挂起**（区间里只有内存操作与 `trySend`）。
+     */
+    private val lifecycleLock = Any()
+
     init {
         require(maxConcurrent > 0) {
             "有界并发上限必须为正，实际=$maxConcurrent。" +
@@ -341,10 +347,12 @@ class JobScheduler(
         actor: Actor,
         label: String = "",
         block: suspend (TaskContext) -> Unit,
-    ): Job {
-        // ★ 关闭之后一律拒绝：静默受理会让调用方以为任务在跑（实际永远不会被执行）。
-        //   抛异常（而不是返回一个立刻 FAILED 的 Job）是刻意的：这是**调用方用错生命周期**，
-        //   与"任务执行失败"是两回事，不该混进任务结果里。
+    ): Job = synchronized(lifecycleLock) {
+        // ⚠️⚠️ 「检查 closed」与「取/建队列」必须在**同一临界区**，且与 shutdown 互斥。
+        //    否则存在这个窗口：提交方通过了检查 → 关停清空 queues → 提交方
+        //    `computeIfAbsent` **新建一个队列**并把任务塞进去 ⇒ 任务在"已关闭"的调度器上
+        //    照跑（没人再关它），或者排进一个已被 close 的队列而永远拿不到终态。
+        //    2026-11-03 由审计发现；这正是上一轮"加 closed 标志"没覆盖到的并发窗口。
         check(!closed) {
             "调度器已关闭，不能再提交任务（device=${device.opaqueId}）：" +
                 "这属于调用方用错生命周期（进程正在关 / 插件已卸载），不是设备故障。"
@@ -358,7 +366,7 @@ class JobScheduler(
 
         auditTransition(job, label, "submitted")
         queue.enqueue(EnqueuedJob(job, label, ctx, block))
-        return job
+        job
     }
 
     /** 等待任务到达终态。 */
@@ -377,11 +385,15 @@ class JobScheduler(
      *    而不必自己加 sleep 或重试。
      */
     suspend fun shutdown() {
-        // ★ 先置位再清队列：反过来的话，"清空 map" 与 "并发 submit 的 computeIfAbsent"
-        //   之间会有一个窗口，正好让新队列被建出来（正是本标志要堵的那个洞）。
-        closed = true
-        val all = queues.values.toList()
-        queues.clear()
+        // ★ 置位 + 清空 + 快照必须在同一临界区内（与 submit 互斥）：
+        //   只"先置位"是不够的 —— 通过了检查的提交方会在清空之后再建一个队列。
+        //   close() 放到锁外做：它可能等任务收尾，不该占着生命周期锁。
+        val all = synchronized(lifecycleLock) {
+            closed = true
+            val snapshot = queues.values.toList()
+            queues.clear()
+            snapshot
+        }
         all.forEach { it.close() }
     }
 

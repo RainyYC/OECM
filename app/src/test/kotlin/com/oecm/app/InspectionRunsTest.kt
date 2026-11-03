@@ -256,8 +256,11 @@ class InspectionRunsTest {
         assertNull(store.create("DEV-1"), "同设备第二个会话必须被拒（409 run_in_progress 的依据）")
         assertNotNull(store.create("DEV-2"), "别的设备不受影响")
 
-        assertTrue(store.discard(first!!.runId))
-        assertFalse(store.discard("run-nope"), "不存在的会话丢弃返回 false（404 的依据）")
+        assertEquals(InspectionRunStore.DiscardOutcome.DISCARDED, store.discard(first!!.runId))
+        assertEquals(
+            InspectionRunStore.DiscardOutcome.NOT_FOUND, store.discard("run-nope"),
+            "不存在的会话丢弃返回 NOT_FOUND（404 的依据）",
+        )
         assertNotNull(store.create("DEV-1"), "丢弃之后可以重新建")
     }
 
@@ -293,7 +296,10 @@ class InspectionRunsTest {
         val run = old.create("DEV-1")!!
         val restarted = InspectionRunStore(clock)
         assertNull(restarted.get(run.runId), "重启后会话丢失是**刻意**的（半份数据跨重启没有意义）")
-        assertFalse(restarted.discard(run.runId), "DELETE 也要 404")
+        assertEquals(
+            InspectionRunStore.DiscardOutcome.NOT_FOUND, restarted.discard(run.runId),
+            "DELETE 也要 404",
+        )
         assertNotNull(restarted.create("DEV-1"), "重启后同设备可以重新建会话（不受旧会话影响）")
     }
 
@@ -364,12 +370,12 @@ class InspectionRunsTest {
         org.junit.jupiter.api.Assertions.assertEquals(a.runId, listed.single().runId)
         org.junit.jupiter.api.Assertions.assertEquals(1, store.list().size, "不带设备 = 全部")
 
-        org.junit.jupiter.api.Assertions.assertEquals(1, store.discardDevice("oxc-a"), "逐出应返回 1")
+        org.junit.jupiter.api.Assertions.assertEquals(1, store.discardDevice("oxc-a").evicted, "逐出应返回 1")
         org.junit.jupiter.api.Assertions.assertEquals(0, store.list("oxc-a").size, "逐出后应看不见")
         org.junit.jupiter.api.Assertions.assertNull(store.get(a.runId), "逐出后按 runId 也取不到")
         // 逐出后必须能重新建（这正是运维要的效果）
         org.junit.jupiter.api.Assertions.assertNotNull(store.create("oxc-a"), "逐出后应能重建会话")
-        org.junit.jupiter.api.Assertions.assertEquals(0, store.discardDevice("oxc-zzz"), "没有会话时逐出返回 0")
+        org.junit.jupiter.api.Assertions.assertEquals(0, store.discardDevice("oxc-zzz").evicted, "没有会话时逐出返回 0")
     }
 
     @Test
@@ -408,5 +414,34 @@ class InspectionRunsTest {
         pool.shutdownNow()
         // 注意：赢家不归还 —— 这里要的正是"占用期间别人进不来"，归还语义由上一条用例覆盖。
         assertEquals(1, winners.get(), "同一时刻只能有一个执行者（多赢就意味着并发覆盖）")
+    }
+
+    @Test
+    @DisplayName("★★ 执行中的会话默认不许丢弃/逐出（否则同设备能立刻再建会话 ⇒ 并发访问设备）")
+    fun busyRunCannotBeDiscardedOrEvicted() {
+        val store = InspectionRunStore()
+        val run = store.create("dev-busy") ?: error("首建应当成功")
+        assertTrue(store.tryBegin(run.runId), "先占用（模拟某一步正在执行）")
+
+        // ① 按 runId 丢弃：必须被拒
+        assertEquals(
+            InspectionRunStore.DiscardOutcome.BUSY, store.discard(run.runId),
+            "执行中的会话不得被丢弃：丢了会释放设备槽位，紧接着就能建新会话",
+        )
+        // ② 按设备逐出：也必须被拒（busy 计数为 1）
+        val eviction = store.discardDevice("dev-busy")
+        assertEquals(0, eviction.evicted, "执行中的会话不得被逐出")
+        assertEquals(1, eviction.busy, "应当明确报出'因为它在执行而没逐出'")
+        // ③ 会话还在
+        assertNotNull(store.get(run.runId), "被拒之后会话必须原样还在")
+
+        // ④ force = 明确放弃：允许，且会清掉占用（否则这台设备永远建不了新会话）
+        assertEquals(
+            InspectionRunStore.DiscardOutcome.DISCARDED, store.discard(run.runId, force = true),
+            "force 是运维逃生口，语义是'明确放弃在飞的那一步'",
+        )
+        assertNull(store.get(run.runId))
+        assertFalse(store.isBusy(run.runId), "force 丢弃必须同时释放占用")
+        assertNotNull(store.create("dev-busy"), "丢弃之后必须能重建会话")
     }
 }

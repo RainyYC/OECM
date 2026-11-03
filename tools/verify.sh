@@ -106,8 +106,18 @@ set +e
 #   ★ 这是【环境导致的假红】，与代码无关；加这个开关后同一棵树立刻全绿
 #   （1293 → 实测 1357 用例 / 0 失败 / 0 跳过）。
 #   ⚠️ 它只关掉 Gradle 的监视（省的是【inotify 实例】），不影响编译缓存与增量编译。
+# ★ `OECM_VERIFY_RERUN=1` ⇒ 强制**真的执行**测试体（`--rerun-tasks` + `--no-build-cache`）。
+#   为什么需要它：Gradle 的 `FROM-CACHE` 会把上一次的结果**原样还原**，
+#   于是"全绿 + 用例数正确"可以在**一次测试体都没执行**的情况下成立
+#   （本项目 2026-11-03 被外部审计指出：验证报告是 FROM-CACHE 的）。
+#   日常迭代仍用默认（快）；**交付/审计前**必须跑一次 `OECM_VERIFY_RERUN=1`。
+extra_args=()
+if [ "${OECM_VERIFY_RERUN:-0}" = "1" ]; then
+  extra_args+=(--rerun-tasks --no-build-cache)
+  echo "▸ 真跑模式：--rerun-tasks --no-build-cache（编译也会重做，慢几分钟）"
+fi
 flock --close -w "${OECM_BUILD_LOCK_WAIT:-1800}" "$BUILD_LOCK" \
-  ./gradlew --offline --no-watch-fs --console=plain "${tasks[@]}"
+  ./gradlew --offline --no-watch-fs --console=plain "${extra_args[@]}" "${tasks[@]}"
 gradle_status=$?
 set -e
 elapsed=$(( $(date +%s) - started_epoch ))

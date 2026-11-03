@@ -322,11 +322,29 @@ internal class InspectionRunStore(
         byId[runId]?.also { byId[runId] = it.copy(lastTouchedAt = now) }
     }
 
-    fun discard(runId: String, now: Instant = Instant.now(clock)): Boolean = synchronized(lock) {
+    /** 丢弃结果：**区分"不存在"与"正在执行"**，路由据此给 404 / 409。 */
+    enum class DiscardOutcome { DISCARDED, NOT_FOUND, BUSY }
+
+    /**
+     * 丢弃一个会话。
+     *
+     * ⚠️⚠️ 执行中的会话**默认不许丢**（[force] = false）：丢了之后 `tryBegin` 的占用还在，
+     *    但 `deviceToRun` 已释放 ⇒ 可以立刻为同一台设备**再建一个会话**，
+     *    两个步骤就会并发访问同一台设备（正是 ① 要防的事），而旧步骤的结果也写不回。
+     *    [force] = true 是运维的逃生口，语义是**明确放弃**：在飞的那一步结果作废，
+     *    且它可能仍在设备上继续执行（我们不等它）。
+     */
+    fun discard(
+        runId: String,
+        now: Instant = Instant.now(clock),
+        force: Boolean = false,
+    ): DiscardOutcome = synchronized(lock) {
         pruneLocked(now)
-        val removed = byId.remove(runId) ?: return false
+        if (!force && inFlight.contains(runId)) return DiscardOutcome.BUSY
+        val removed = byId.remove(runId) ?: return DiscardOutcome.NOT_FOUND
         deviceToRun.remove(removed.device)
-        true
+        inFlight.remove(runId)
+        DiscardOutcome.DISCARDED
     }
 
     /**
@@ -344,13 +362,27 @@ internal class InspectionRunStore(
         byId.values.filter { device == null || it.device == device }.sortedBy { it.createdAt }
     }
 
-    /** 按设备逐出（运维手段；返回被逐出的会话数）。 */
-    fun discardDevice(device: String, now: Instant = Instant.now(clock)): Int = synchronized(lock) {
+    /** 按设备逐出的结果：`evicted` = 真被赶走的数目，`busy` = 因为正在执行而被拒的数目。 */
+    data class DeviceEviction(val evicted: Int, val busy: Int)
+
+    /**
+     * 按设备逐出（运维手段）。
+     *
+     * ⚠️ 与 [discard] 同一口径：**执行中的会话默认不动**（[force] = false）。
+     *    否则"赶走遗留会话"会顺带干掉正在跑的那一步，随后立刻能建新会话 ⇒ 并发访问设备。
+     */
+    fun discardDevice(
+        device: String,
+        now: Instant = Instant.now(clock),
+        force: Boolean = false,
+    ): DeviceEviction = synchronized(lock) {
         pruneLocked(now)
-        val runId = deviceToRun[device] ?: return 0
-        val removed = byId.remove(runId) ?: return 0
+        val runId = deviceToRun[device] ?: return DeviceEviction(0, 0)
+        if (!force && inFlight.contains(runId)) return DeviceEviction(0, 1)
+        val removed = byId.remove(runId) ?: return DeviceEviction(0, 0)
         deviceToRun.remove(removed.device)
-        1
+        inFlight.remove(runId)
+        DeviceEviction(1, 0)
     }
 
     /** 原子地改一个会话（执行一步之后落状态）；返回更新后的会话。 */

@@ -185,3 +185,70 @@ class ScheduleConcurrencyTest {
         }
     }
 }
+
+/**
+ * 提交与关闭**并发**（2026-11-03 审计发现）。
+ *
+ * 上一轮只覆盖了"完全关闭之后提交"；这里覆盖"提交正在路上，关停同时发生"——
+ * 那个窗口里 `computeIfAbsent` 会新建队列，任务在已关闭的调度器上照跑。
+ *
+ * 判据用**契约**而不是"任务有没有跑"：
+ *   · 提交要么被拒，要么被受理；
+ *   · 被受理的任务在 `shutdown()` 返回时**必须已到终态**（这是 shutdown 的承诺：
+ *     返回即"没有任务还挂在 PENDING"）；
+ *   · `shutdown()` 之后队列表必须为空、新的提交必须被拒（不得复活新队列）。
+ */
+class SchedulerSubmitShutdownRaceTest {
+
+    @Test
+    @DisplayName("★★ 提交与关停并发：受理的任务必须全部到终态，且关闭后不得复活队列")
+    fun `并发关停不得留下未完成的任务`() {
+        val problems = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        repeat(20) { round ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val scheduler = JobScheduler(scope, maxConcurrent = 4)
+                val gate = java.util.concurrent.CountDownLatch(1)
+                val accepted = java.util.concurrent.ConcurrentLinkedQueue<com.oecm.host.schedule.Job>()
+
+                val producer = Thread {
+                    gate.await()
+                    repeat(20) {
+                        runCatching {
+                            scheduler.submit(
+                                com.oecm.southbound.model.DeviceRef("race-$round-$it"),
+                                Actor(Subject.System("race")),
+                            ) { }
+                        }.onSuccess { accepted.add(it) }
+                    }
+                }
+                producer.start()
+                gate.countDown()
+                kotlinx.coroutines.runBlocking { scheduler.shutdown() }
+                producer.join(10_000)
+
+                // ① 被受理的任务：shutdown 返回时必须已到终态
+                accepted.forEach { job ->
+                    if (!job.completion.isCompleted) {
+                        problems.add("round $round：已受理的任务 ${job.id} 在 shutdown 返回后仍未到终态")
+                    }
+                }
+                // ② 队列表必须为空（不复活）
+                if (scheduler.pendingCount() != 0) {
+                    problems.add("round $round：shutdown 后 pendingCount=${scheduler.pendingCount()}（应为 0）")
+                }
+                // ③ 关闭后再提交必须被拒
+                val afterClose = runCatching {
+                    scheduler.submit(
+                        com.oecm.southbound.model.DeviceRef("after-$round"),
+                        Actor(Subject.System("race")),
+                    ) { }
+                }.exceptionOrNull()
+                if (afterClose == null) problems.add("round $round：关闭后提交未被拒")
+            } finally {
+                scope.cancel()
+            }
+        }
+        assertTrue(problems.isEmpty(), "并发关停窗口里出现了不该发生的事：" + problems.take(5))
+    }
+}

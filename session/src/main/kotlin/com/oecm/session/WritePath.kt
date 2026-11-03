@@ -784,25 +784,40 @@ class WriteChannel(
      */
     fun expirePending(now: Instant = clock.instant()): List<DeviceRef> {
         val expired = pending.entries.filter { isExpired(it.value, now) }.map { it.key }
+        val actuallyExpired = ArrayList<DeviceRef>(expired.size)
         for (device in expired) {
-            val p = pending.remove(device) ?: continue
-            audit.record(
-                WriteAuditRecord(
-                    action = "${p.action}.rollback",
-                    result = "timeout",
-                    subject = p.subject,
-                    sessionId = p.sessionId,
-                    messageIds = listOf(nextAuditId()),
-                    at = now,
-                    device = device,
-                    detail = mapOf(
-                        "note" to "confirmed 超时未确认 → 设备侧自动回滚（§4.6-1）；" +
-                            "客户端不再补发回滚报文，避免与自动回滚竞态"
+            // ⚠️⚠️ 清理必须走与 write/confirm **同一把设备锁**：
+            //    否则它可能在"确认流程刚读完 pending、还没用完"的中间把记录删掉，
+            //    产生一次假的"超时"审计，或让确认状态与本地记账不一致；
+            //    也可能与新写入的 pending 记录竞争（旧的清理把新的删了）。
+            //    本方法是**非挂起**的（由定时/轮询调用），故用 tryLock：
+            //    拿不到就跳过，下一轮再清 —— 宁可晚一点，也不要绕过锁。
+            val mutex = lockOf(device)
+            if (!mutex.tryLock()) continue
+            try {
+                val p = pending.remove(device) ?: continue
+                audit.record(
+                    WriteAuditRecord(
+                        action = "${p.action}.rollback",
+                        result = "timeout",
+                        subject = p.subject,
+                        sessionId = p.sessionId,
+                        messageIds = listOf(nextAuditId()),
+                        at = now,
+                        device = device,
+                        detail = mapOf(
+                            "note" to "confirmed 超时未确认 → 设备侧自动回滚（§4.6-1）；" +
+                                "客户端不再补发回滚报文，避免与自动回滚竞态",
+                        ),
                     ),
                 )
-            )
+                actuallyExpired += device
+            } finally {
+                mutex.unlock()
+            }
         }
-        return expired
+        // ⚠️ 返回**真的清掉**的那些（不是"看起来过期"的那些）。
+        return actuallyExpired
     }
 
     private fun isExpired(p: PendingConfirmed, now: Instant = clock.instant()): Boolean =
