@@ -134,6 +134,16 @@ class FileDeviceTable private constructor(
         val now = Instant.now(clock)
         val device = DeviceRecord(id, host, port, fingerprint, now, createdBy)
         val target = fileOf(id)
+        // ⚠️⚠️ 整段必须与 delete / setFingerprint 共锁：
+        //    独占性由 O_EXCL 保证的是**文件**，而"文件 + 内存"是一对。
+        //    不加锁的交错：create 建好文件 → delete 删文件（内存里本没有它）→ create 再把设备写进内存
+        //    ⇒ 得到一台"内存里有、磁盘上没有"的幽灵设备：重启即丢，而当下的一切都正常。
+        return synchronized(tableLock) {
+            createLocked(id, device, target)
+        }
+    }
+
+    private fun createLocked(id: String, device: DeviceRecord, target: Path): DeviceCreateResult {
         // ★ 独占创建：文件系统替我们做 CAS。
         val created = try {
             persistNew(target, device)
@@ -199,7 +209,15 @@ class FileDeviceTable private constructor(
         // ⚠️ 先把内容渲染好（把"空文件窗口"压到一次 write 系统调用）
         val bytes = render(device).toByteArray(StandardCharsets.UTF_8)
         Files.createFile(target, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-        Files.write(target, bytes)
+        try {
+            Files.write(target, bytes)
+        } catch (t: Throwable) {
+            // ⚠️⚠️ 写内容失败（磁盘满/IO 错）必须把**刚建的空文件**删掉：
+            //    留着它的后果是"同一 id 从此再也建不出来"（O_EXCL 一直报 Exists），
+            //    而且**重启时读它会解析失败**，整张设备表都打不开 —— 一台设备的坏文件拖垮全表。
+            runCatching { Files.deleteIfExists(target) }
+            throw t
+        }
     }
 
     /**

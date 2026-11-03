@@ -456,4 +456,60 @@ class InspectionRunsTest {
         assertFalse(store.isBusy(run.runId))
         assertNotNull(store.create("dev-busy"), "占用释放之后必须能重建会话")
     }
+
+    @Test
+    @DisplayName("★★ 重跑上游不得误清下游：下游的输入在它**自己执行时**才成型")
+    fun rerunUpstreamDoesNotClearDownstreamThatSawLaterData() {
+        // 场景（审计第 4 轮发现）：components 先跑（那时 links 还是空）→ 再采 links →
+        // conclude。若拿"components 执行时替 conclude 算的投影"当基线，
+        // 重跑 components 就会用"空 vs 有"去比 ⇒ **误清一个并未受影响的结论**。
+        val store = InspectionRunStore()
+        val run = store.create("dev-proj") ?: error("首建应当成功")
+        assertTrue(store.tryBegin(run.runId))
+
+        fun snapshot(links: List<com.oecm.southbound.model.CrossLink>) = DeviceSnapshot(
+            deviceRef = DeviceRef("dev-proj"),
+            takenAt = java.time.Instant.parse("2026-11-03T00:00:00Z"),
+            components = emptyList(),
+            opticalPorts = emptyMap(),
+            crossLinks = links,
+            alarms = emptyList(),
+        )
+
+        val empty = snapshot(emptyList())
+        val withLinks = snapshot(
+            listOf(
+                com.oecm.southbound.model.CrossLink(
+                    srcPort = "PORT-1-1-1",
+                    dstPort = "PORT-1-1-2",
+                    crossMode = com.oecm.southbound.model.CrossMode.TWO_WAY,
+                ),
+            ),
+        )
+
+        var t = java.time.Instant.parse("2026-11-03T00:00:01Z")
+        fun step(prev: InspectionRun, st: RunStep, snap: DeviceSnapshot): InspectionRun {
+            t = t.plusSeconds(1)
+            val out = RunLedger.commit(
+                run = prev, step = st, merged = snap,
+                summary = emptyList(), durationMs = 1, now = t,
+            )
+            check(out is StepOutcome.Ok) { "本步应当成功：$out" }
+            return out.run
+        }
+
+        var cur = step(run, RunStep.COMPONENTS, empty)   // ① 下游数据尚未采集
+        cur = step(cur, RunStep.LINKS, withLinks)        // ② links 到位
+        cur = step(cur, RunStep.CONCLUDE, withLinks)     // ③ 出结论
+        assertEquals(StepState.DONE, cur.stateOf(RunStep.CONCLUDE))
+
+        // ④ 重跑 components，数据未变。⚠️ 传的必须是**累积后的**快照：
+        //    真实流程里 components 的数据是并进当前快照的（links/topologies 不会被丢掉），
+        //    这里若图省事传 `empty`，等于假装"links 也没了" —— 那 concl 被清是**正确**行为。
+        val after = step(cur, RunStep.COMPONENTS, withLinks)
+        assertEquals(
+            StepState.DONE, after.stateOf(RunStep.CONCLUDE),
+            "重跑 components 且数据未变时，conclude 必须保留（基线应当是 conclude 自己执行时的输入）",
+        )
+    }
 }

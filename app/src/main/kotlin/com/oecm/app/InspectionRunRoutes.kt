@@ -68,8 +68,11 @@ internal object InspectionRunRoutes {
         steps: () -> InspectionRunSteps,
         config: AppConfig,
         clock: java.time.Clock,
+        /** 运行期设备目录（惰性）：建会话的准入判定必须与执行步骤看**同一份**设备表。 */
+        catalog: () -> DeviceCatalog? = { null },
     ) {
-        server.register("POST", PATH_RUNS) { r -> create(r, runs(), config, clock) }
+        // catalog 用惰性访问器：装配期 AppRuntime 还没构造完。
+        server.register("POST", PATH_RUNS) { r -> create(r, runs(), config, clock, catalog()) }
         server.register("GET", PATH_RUNS) { r -> read(r, runs(), clock) }
         server.register("DELETE", PATH_RUNS) { r -> discard(r, runs(), clock) }
         server.register("POST", PATH_RUN_STEPS) { r -> steps(r, steps(), runs(), clock) }
@@ -79,7 +82,13 @@ internal object InspectionRunRoutes {
     // POST /api/inspection/runs  —— 建会话
     // ========================================================================
 
-    private fun create(r: WebRequest, runs: InspectionRunStore, config: AppConfig, clock: java.time.Clock): WebResponse {
+    private fun create(
+        r: WebRequest,
+        runs: InspectionRunStore,
+        config: AppConfig,
+        clock: java.time.Clock,
+        catalog: com.oecm.app.DeviceCatalog? = null,
+    ): WebResponse {
         missingCapability(r, ApiCapability.INSPECTION_REQUEST)?.let { return it }
         val body = InspectionTriggerRoutes.parseFlatJson(r.body)
             ?: return WebResponse.error(400, "bad_request", "请求体必须是扁平的 {字段:字符串} 对象")
@@ -90,7 +99,10 @@ internal object InspectionRunRoutes {
         }
         // 前置闸口与执行步**同一份**：建会话时就拒绝不存在的设备（否则会在第一步才报 404，
         // 而那一步可能已经让用户等了一次建链）。
-        when (val pre = InspectionPreflight.check(config, device, emptyMap(), null)) {
+        // ⚠️ 必须传**运行期目录**：不传的话只看 `config.devices`（启动那一刻的静态快照），
+        //    于是"启动之后用 POST /api/devices 加的设备"在建会话时被 404 拒绝，
+        //    而执行步骤走的是动态 catalog —— 同一台设备"建不了会话却能跑步骤"，自相矛盾。
+        when (val pre = InspectionPreflight.check(config, device, emptyMap(), catalog)) {
             is PreflightResult.Ok -> Unit
             is PreflightResult.UnknownDevice ->
                 return WebResponse.error(404, "unknown_device", "设备不在纳管名单里（或档案里没有这台设备）")

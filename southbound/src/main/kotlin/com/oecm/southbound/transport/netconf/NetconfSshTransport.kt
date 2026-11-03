@@ -104,6 +104,9 @@ class NetconfSshTransport internal constructor(
 
     private val mutex = Mutex()
     private val closed = AtomicBoolean(false)
+
+    /** 保护 `session` 的"发布 / 关闭"这一对动作（见 close 与 ensureSession 的注释）。 */
+    private val sessionLock = Any()
     private val connectCount = AtomicInteger(0)
 
     @Volatile
@@ -226,7 +229,28 @@ class NetconfSshTransport internal constructor(
             )
         }
         val s = Session(channel, protocol)
-        session = s
+        // ⚠️⚠️ 建连期间（可能好几秒）close() 完全可能已经跑过：
+        //    它看到 `session == null` 就返回了，什么也没关。
+        //    若这里不加检查直接把新会话发布出去，就会出现"**已关闭的传输上留了一条活的 SSH 连接**"，
+        //    没人再关它（close 已经返回），进程退出/设备删除后它仍在。
+        //    故发布前后都要看 closed：命中就把刚建的连接就地关掉并抛关闭异常。
+        if (closed.get()) {
+            runCatching { s.protocol.close() }
+            runCatching { s.channel.close() }
+            throw IllegalStateException(
+                "传输在建立会话期间被关闭：$PROTOCOL@${config.host}:${config.port}（已丢弃刚建的连接）",
+            )
+        }
+        synchronized(sessionLock) {
+            if (closed.get()) {
+                runCatching { s.protocol.close() }
+                runCatching { s.channel.close() }
+                throw IllegalStateException(
+                    "传输在建立会话期间被关闭：$PROTOCOL@${config.host}:${config.port}（已丢弃刚建的连接）",
+                )
+            }
+            session = s
+        }
         connectCount.incrementAndGet()
         return s
     }
@@ -242,7 +266,9 @@ class NetconfSshTransport internal constructor(
     /** 关闭传输：幂等。 */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        session?.let { s ->
+        // ⚠️ 与 ensureSession 的"发布"互斥：否则 close 读到 session==null 提前返回，
+        //    而建连方随后把新会话发布出来 —— 关闭之后仍有一条活连接（见 ensureSession 的注释）。
+        synchronized(sessionLock) { session }?.let { s ->
             session = null
             runCatching { s.protocol.close() }
             runCatching { s.channel.close() }

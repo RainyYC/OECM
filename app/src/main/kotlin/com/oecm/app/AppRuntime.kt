@@ -510,6 +510,8 @@ class AppRuntime internal constructor(
                 steps = { InspectionRunSteps(config, runtimeProvider(), env, clock) },
                 config = config,
                 clock = clock,
+                // ★ 与执行步骤同一份设备表：否则"运行期加的设备"在建会话时 404、跑步骤却可以。
+                catalog = { runtimeProvider().deviceCatalog },
             )
             val port = server.start()
             log.info(

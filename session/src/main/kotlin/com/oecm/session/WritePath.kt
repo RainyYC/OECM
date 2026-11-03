@@ -697,10 +697,19 @@ class WriteChannel(
         val currentSessionId = arbiter.currentSessionId(device)
         if (currentSessionId != p.sessionId) {
             pending.remove(device)
-            val readBack = runCatching {
-                verifyLanded(device, p.kind, p.stagedNodes, p.payload, mutableListOf())
+            // ⚠️ 不能用 `runCatching { }`：它会把 CancellationException 一并吞掉，
+            //    于是"进程正在关/上层取消"被记成一次 `write_not_landed`（一条假失败）。
+            var readBackText = "unavailable:?"
+            val landed = try {
+                val rb = verifyLanded(device, p.kind, p.stagedNodes, p.payload, mutableListOf())
+                readBackText = rb.summary
+                true
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                readBackText = "unavailable:" + (t.message ?: "?")
+                false
             }
-            val landed = readBack.isSuccess
             audit.record(
                 WriteAuditRecord(
                     action = "${p.action}.confirm",
@@ -714,11 +723,7 @@ class WriteChannel(
                         put("error_code", if (landed) "session_changed" else "write_not_landed")
                         put("expected_session", p.sessionId)
                         put("actual_session", currentSessionId ?: SessionArbiter.CLOSED_SESSION)
-                        put(
-                            "readback",
-                            readBack.getOrNull()?.summary
-                                ?: ("unavailable:" + (readBack.exceptionOrNull()?.message ?: "?")),
-                        )
+                        put("readback", readBackText)
                         put(
                             "note",
                             if (landed) {
@@ -750,6 +755,9 @@ class WriteChannel(
                 )
             )
             ConfirmOutcome.CONFIRMED
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // 取消不是"设备拒绝"：它必须向上传播，否则会在已取消的协程里继续记账/审计。
+            throw e
         } catch (e: Throwable) {
             // ⚠️ **不摘除 pending**：设备侧的 confirmed 仍在计时，
             //    保留它才能继续拦住 pending 期间的 delete（§4.6-2）。
@@ -795,7 +803,17 @@ class WriteChannel(
             val mutex = lockOf(device)
             if (!mutex.tryLock()) continue
             try {
-                val p = pending.remove(device) ?: continue
+                // ⚠️⚠️ 锁内**必须复检**：`expired` 是锁外采样的快照，
+                //    在这之后一次成功的写入完全可能把 pending 换成**新的**（期限未到）。
+                //    无条件 `pending.remove(device)` 会把那条新记录删掉 ——
+                //    症状是"确认突然报 NO_PENDING、DELETE 前置检查失效、还留下一条假的 timeout 审计"。
+                //    故：只删**我们看到的那个实例**，且它此刻仍然过期（CAS 语义）。
+                val snapshotAtLock = pending[device] ?: continue
+                if (!isExpired(snapshotAtLock, now)) continue
+                // `remove(k, v)` 返回 Boolean（CAS 是否成功），**不是**被删的值。
+                // 用法是按值删除：只有当前记录仍是"我们刚检过的那个"才删。
+                if (!pending.remove(device, snapshotAtLock)) continue
+                val p = snapshotAtLock
                 audit.record(
                     WriteAuditRecord(
                         action = "${p.action}.rollback",
@@ -864,6 +882,8 @@ class WriteChannel(
                     RestoreSemantics.DATA_NOT_RESTORED
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Throwable) {
             null
         }

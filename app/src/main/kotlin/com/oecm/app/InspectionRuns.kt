@@ -437,7 +437,15 @@ internal class InspectionRunStore(
      *    而且**永远不会**出现"清理线程把正在写的会话清掉"这种竞态。
      */
     private fun pruneLocked(now: Instant) {
-        val dead = byId.values.filter { it.lastTouchedAt.plus(idleTimeout).isBefore(now) }.map { it.runId }
+        val dead = byId.values
+            // ⚠️⚠️ **执行中的会话永不按空闲过期**：一步可能跑很久（哨兵 60s、设备慢则更久），
+            //    而"空闲"是按 lastTouchedAt 算的 —— 正在跑的那段时间恰恰不更新它。
+            //    删掉记录的后果很难查：步骤结束时 `update` 落空但仍回 200，
+            //    之后 GET 变成 404、create 却因 `busyDevices` 仍占用而 409，
+            //    而 `list` / 按设备逐出**都看不到**那个占用（记录没了）——设备被幽灵占用。
+            .filter { it.runId !in inFlight }
+            .filter { it.lastTouchedAt.plus(idleTimeout).isBefore(now) }
+            .map { it.runId }
         dead.forEach { id ->
             byId.remove(id)?.let { deviceToRun.remove(it.device) }
         }
@@ -787,8 +795,12 @@ internal object RunLedger {
                 code = failure?.first,
                 message = failure?.second,
                 summary = summary,
-                // 本步执行时，把**以本步为前置**的下游投影都记下来（给将来重跑比对用）
-                inputDigests = downstreamDigests(step, newSnapshot, newSentry),
+                // ★ 只记**本步自己**的输入投影（= 本步结果所依据的那份数据）。
+                //    ⚠️ 原来记的是"各下游在当前快照下的投影"，而那一刻下游数据往往**还没采**
+                //    （例如 components 跑完时 links 还是空）⇒ 等下游采到数据后，
+                //    重跑上游会拿"空 vs 有"去比，把**并未受影响**的 conclude 清掉。
+                //    证据与修法见本文件 commit() 里的比较逻辑。
+                inputDigests = mapOf(DIGEST_SELF to Canonical.digest(projectionOf(step, newSnapshot, newSentry))),
             )),
         )
 
@@ -799,9 +811,12 @@ internal object RunLedger {
             // ⚠️ conclude 重跑**不清任何步骤**（它没有下游）：cleared 恒空。
             val downstream = RunStep.entries.filter { step in it.prerequisites && next.stateOf(it) == StepState.DONE }
             downstream.forEach { down ->
-                val old = previousRecord?.inputDigests?.get(digestKey(step, down))
+                // ★ 基线取**这个下游自己**执行时记的摘要（它的结果就是基于那份数据算出来的），
+                //   而不是"上游上次执行时替它记的"——后者可能是在下游数据还没采集时记的。
+                val old = next.steps[down]?.inputDigests?.get(DIGEST_SELF)
                 val fresh = Canonical.digest(projectionOf(down, newSnapshot, newSentry))
-                if (old != null && old != fresh) {
+                // 没有基线（理论上不会：每个成功的步都会记）⇒ 保守清除，宁可让人重跑一次。
+                if (old == null || old != fresh) {
                     next = next.copy(steps = next.steps - down)
                     cleared += down.wire
                 } else {
@@ -813,20 +828,8 @@ internal object RunLedger {
         return if (failure == null) StepOutcome.Ok(next, step, effect) else StepOutcome.Failed(next, step, failure.first, failure.second)
     }
 
-    /**
-     * 记下"本步执行时，各下游步骤的输入投影"。
-     *
-     * ⚠️ 只有**以本步为前置**的下游才需要记（别的下游与本步无关）。
-     */
-    private fun downstreamDigests(
-        executed: RunStep,
-        snapshot: DeviceSnapshot,
-        sentry: SentryObservation?,
-    ): Map<String, String> = RunStep.entries
-        .filter { executed in it.prerequisites }
-        .associate { down -> digestKey(executed, down) to Canonical.digest(projectionOf(down, snapshot, sentry)) }
-
-    private fun digestKey(upstream: RunStep, downstream: RunStep): String = "${upstream.wire}->${downstream.wire}"
+    /** 步记录里"本步输入投影"的键（只此一项；曾经是 `上游->下游` 的多键形态）。 */
+    private const val DIGEST_SELF = "self"
 
     /** 某下游步骤的**输入投影**（只有这些数据变了才需要清它）。 */
     private fun projectionOf(down: RunStep, snapshot: DeviceSnapshot, sentry: SentryObservation?): String =
