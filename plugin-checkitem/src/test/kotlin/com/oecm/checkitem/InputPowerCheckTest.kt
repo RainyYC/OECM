@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 class InputPowerCheckTest {
 
@@ -308,10 +309,10 @@ class InputPowerCheckTest {
             CheckStatus.DATA_MISSING,
             Fx.bySubject(Fx.runCheck(snapshot, Cfg.check3()))["PORT-1-1-1"]!!.status,
         )
-        assertEquals(
-            CheckStatus.PASS,
-            Fx.bySubject(Fx.runCheck(snapshot, Cfg.check3(missingDataPolicy = "pass")))["PORT-1-1-1"]!!.status,
-        )
+        // ⚠️ 2026-11 产品裁决：缺失是异常，**不得视为 PASS** ⇒ `pass` 取值已移除（配置期即拒）。
+        assertThrows<CheckConfigException> {
+            Fx.runCheck(snapshot, Cfg.check3(missingDataPolicy = "pass"))
+        }
         assertEquals(
             CheckStatus.FAIL,
             Fx.bySubject(Fx.runCheck(snapshot, Cfg.check3(missingDataPolicy = "fail")))["PORT-1-1-1"]!!.status,

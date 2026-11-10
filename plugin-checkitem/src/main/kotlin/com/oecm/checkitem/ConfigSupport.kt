@@ -201,7 +201,8 @@ internal object ConfigCommon {
             subject = subject,
             status = when (policy) {
                 MissingDataPolicy.REPORT -> CheckStatus.DATA_MISSING
-                MissingDataPolicy.PASS -> CheckStatus.PASS
+                // ⚠️ `MissingDataPolicy.PASS` 已按产品裁决移除（缺失不得视为通过）：
+                //    见 CheckConfig.kt 里 MissingDataPolicy 的注释。
                 MissingDataPolicy.FAIL -> CheckStatus.FAIL
             },
             detail = detail,

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 class BoardConfigCheckTest {
 
@@ -121,10 +122,10 @@ class BoardConfigCheckTest {
                 CheckStatus.FAIL,
                 bySubject(runBoardConfig(snapshot, CfgBoards.check1(missingDataPolicy = "fail"))).getValue("OCS-1-1").status,
             )
-            assertEquals(
-                CheckStatus.PASS,
-                bySubject(runBoardConfig(snapshot, CfgBoards.check1(missingDataPolicy = "pass"))).getValue("OCS-1-1").status,
-            )
+            // ⚠️ 2026-11 产品裁决：缺失是异常，**不得视为 PASS** ⇒ `pass` 取值已移除。
+            assertThrows<CheckConfigException> {
+                runBoardConfig(snapshot, CfgBoards.check1(missingDataPolicy = "pass"))
+            }
         }
 
         @Test

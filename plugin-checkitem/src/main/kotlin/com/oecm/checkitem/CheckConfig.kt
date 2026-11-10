@@ -191,13 +191,22 @@ enum class PortRole(val wireName: String) {
 
 /** §14.3 `defaults.missing_data_policy`：叶缺失时怎么处理。 */
 enum class MissingDataPolicy(val wire: String) {
-    /** 报 DATA_MISSING（§14.3 的强烈建议，也是本实现的缺省）。 */
+    /** 报 DATA_MISSING（缺省；也是唯一"不替设备下结论"的取值）。 */
     REPORT("report"),
 
-    /** 按通过处理。 */
-    PASS("pass"),
-
-    /** 按失败处理。 */
+    /**
+     * 按失败处理（宁可误报，也不放过）。
+     *
+     * ⚠️ 原来还有 `PASS`（缺失按通过处理），2026-11 已按**产品裁决**移除：
+     *    「数据缺失是异常，不应视作 PASS」。
+     *    理由不是偏好：`goal-V2.2.md:792` 明写「DATA_MISSING：字段为 null →
+     *    **不得算 PASS 或 FAIL**」，而把缺失判成 PASS 恰恰是最危险的一种——
+     *    没取到数据却让报告看起来"全绿"，运维据此下结论会漏掉真实故障。
+     *    规格 §14.3 的示例里曾列出 `pass` 选项（`goal-V2.2.md:842`），此处**有意偏离**
+     *    并以此注释为准（与 #12 从计划移除同一处理方式：偏离写在这里，不改冻结规格）。
+     *    ⚠️ 现场配置里写了 `pass` 的，现在会**启动失败**并给出明确原因——
+     *    响亮失败优于静默把它当成 report 或 pass。
+     */
     FAIL("fail"),
     ;
 

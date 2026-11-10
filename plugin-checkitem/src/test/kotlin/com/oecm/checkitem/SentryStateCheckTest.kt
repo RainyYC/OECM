@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 class SentryStateCheckTest {
 
@@ -194,7 +195,8 @@ class SentryStateCheckTest {
         val snapshot = SentryFx.snapshot(
             ports = mapOf("PORT-1-1-1" to SentryFx.port("PORT-1-1-1", inState = SentryState.UNKNOWN)),
         )
-        listOf(null, "pass", "fail").forEach { policy ->
+        // `pass` 已按产品裁决移除（缺失不得视为通过）⇒ 这里只验可用的两档
+        listOf(null, "fail").forEach { policy ->
             val only = runSentry(snapshot, CfgSentry.check9(missingDataPolicy = policy)).single()
             assertEquals(
                 CheckStatus.DATA_MISSING, only.status,
@@ -232,7 +234,9 @@ class SentryStateCheckTest {
             ports = mapOf("PORT-1-1-1" to SentryFx.port("PORT-1-1-1", inState = null, outState = null)),
             missing = setOf(SentryFx.missingWholeConfig("PORT-1-1-1")),
         )
-        val only = runSentry(snapshot, CfgSentry.check9(missingDataPolicy = "pass")).single()
+        // 原用 "pass" 证"整块缺席不得变绿"；`pass` 已被移除，改用 "fail"
+        // （该路径下 fail 与 report 都必须是 DATA_MISSING，而不是 PASS）
+        val only = runSentry(snapshot, CfgSentry.check9(missingDataPolicy = "fail")).single()
 
         assertEquals(
             CheckStatus.DATA_MISSING, only.status,

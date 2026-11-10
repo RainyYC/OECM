@@ -298,11 +298,29 @@ class CheckConfigValidationTest {
     }
 
     @Test
-    @DisplayName("§14.3 missing_data_policy 取值必须是 report/pass/fail")
+    @DisplayName("§14.3 missing_data_policy 取值必须是 report/fail（`pass` 已按产品裁决移除）")
     fun invalidMissingDataPolicyIsRejected() {
         val ex = rejection(Cfg.check3(missingDataPolicy = "ignore"))
         assertTrue(ex.message!!.contains("ignore"), ex.message!!)
         assertTrue(ex.message!!.contains("report"), ex.message!!)
+    }
+
+    @Test
+    @DisplayName("★★ 缺失不得视为通过：`missing_data_policy: pass` 必须在**配置期**被拒（不是运行期悄悄放过）")
+    fun passPolicyIsRejectedAtConfigTime() {
+        // 产品裁决（2026-11）：「数据缺失是异常，不应视作 PASS」。
+        // 这条网钉的是**失败时机**：必须是配置期抛错、并说明已移除；
+        // 若哪天有人把 PASS 加回枚举，这里立刻变红。
+        val ex = rejection(Cfg.check3(missingDataPolicy = "pass"))
+        assertTrue(ex.message!!.contains("pass"), "报错必须提到那个非法取值：" + ex.message!!)
+        assertTrue(
+            ex.message!!.contains("report") && ex.message!!.contains("fail"),
+            "报错必须列出**合法取值**（report/fail），让现场知道改什么：" + ex.message!!,
+        )
+        assertTrue(
+            !ex.message!!.contains("report/pass/fail") && !ex.message!!.contains("report|pass|fail"),
+            "报错里不得再把 pass 列为合法取值：" + ex.message!!,
+        )
     }
 
     @Test
