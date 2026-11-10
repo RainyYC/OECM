@@ -701,11 +701,34 @@ class JobScheduler(
          */
         suspend fun close() {
             channel.close()
-            // 让停在提示上的派发器先醒一次，走"已关闭且已排空 ⇒ 收工"的正常出口；
-            // ⚠️ 即便它是在提示上被 cancel 打断的，下面 finally 的排空循环同样兜得住。
+            // 让停在提示上的派发器先醒一次，走"已关闭且已排空 ⇒ 收工"的正常出口。
             wakeup.getAndSet(CompletableDeferred())?.complete(Unit)
             queueJob.cancel()
             queueJob.join()
+
+            // ⚠️⚠️⚠️ **排空与交付的责任必须落在 close() 自己身上**（2026-11 CI 间歇失败查出）。
+            //
+            //   反例时序（真实存在，不是理论）：
+            //     1. `submit` 在线程 P 里建好队列，`queueScope.launch { … }` 只是**提交**了
+            //        dispatcher，它还没被线程池真正执行（`launch` 不保证立刻开始）；
+            //     2. 任务已 `trySend` 进 channel，`submit` 返回 ⇒ 调用方认为"已受理"；
+            //     3. shutdown 在线程 M：`queueJob.cancel()`。此时 dispatcher **尚未进入协程体**
+            //        ⇒ 协程体里的 `try/finally` **一次都不运行** ⇒ 下面那段"排空 channel"的
+            //        兜底逻辑**根本不存在**；
+            //     4. `join()` 正常返回（它只保证协程结束，不保证 channel 被排空）。
+            //   ⇒ 任务永远留在 channel 里，`completion` 永不完成，调用方 `await` **永久挂起**：
+            //      没有异常、没有日志，只有一个不返回的等待方。
+            //
+            //   ⚠️ `join()` 不能替代这一步：它是"协程结束了"，不是"队列里每个任务都交付了"。
+            //   ⚠️ 幂等：`finishAsCancelled → deliverFinal` 按"通道是否已交付"判重，
+            //      所以与 dispatcher finally 里那次排空**重复接手是安全的**（不会重复交付）。
+            //   ⚠️ 顺序：`join()` 之后再排空 ⇒ dispatcher 已彻底结束，不存在两边同时取走同一条目。
+            dispatching.getAndSet(null)?.let { finishAsCancelled(it) }
+            while (true) {
+                val left = channel.tryReceive().getOrNull() ?: break
+                pending.decrementAndGet()
+                finishAsCancelled(left)
+            }
         }
     }
 
