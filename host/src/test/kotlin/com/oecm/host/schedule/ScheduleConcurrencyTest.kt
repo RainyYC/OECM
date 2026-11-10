@@ -352,5 +352,11 @@ class SchedulerShutdownBeforeDispatchTest {
             job.completion.isCompleted,
             "★ 关停返回后必须已交付终态：只靠 dispatcher 的 finally 排空时，这里会**永久挂起**",
         )
+        // 契约级断言（审阅建议）：没被执行就被关停 ⇒ 终态必须是 CANCELLED，不能是 SUCCESS。
+        // 否则"完成是完成了"，但语义是错的 —— 那比挂起更隐蔽。
+        assertEquals(
+            JobState.CANCELLED, job.state,
+            "没执行就被关停的任务必须是 CANCELLED（不是 SUCCESS）：实际=${job.state}",
+        )
     }
 }
