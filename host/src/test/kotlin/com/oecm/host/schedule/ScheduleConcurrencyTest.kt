@@ -256,61 +256,73 @@ class SchedulerSubmitShutdownRaceTest {
 /**
  * **确定性**钉子：dispatcher 还没开始运行就被关停（2026-11 CI 间歇失败的真因）。
  *
- * 为什么需要它：`SchedulerSubmitShutdownRaceTest` 是概率型的 —— 它要等"某轮恰好赶上
- * dispatcher 尚未被线程池执行"这个窗口，CI 上偶发、本地几乎跑不出来（我本地 5 次里 1 次）。
+ * 做法：一个"**只在协程已被取消后才放行**"的调度器 [CancelGatedDispatcher]。
+ *   submit 之后不泵 ⇒ dispatcher 协程体一行没跑；
+ *   另起线程 shutdown（卡在 `queueJob.join()`）；
+ *   测试循环里只把"其 Job 已被取消"的 Runnable 放行 ⇒ 协程**必然**在进入协程体之前结束
+ *   （体内的 `finally` 因此一次都不运行），随后 shutdown 返回。
  *
- * 做法：用一个"**手动泵**"调度器 —— 提交进来的 Runnable 只在测试说 `pump()` 时才执行。
- *   1. submit 之后**不泵** ⇒ dispatcher 的协程体一行都没跑；
- *   2. 另起线程调 shutdown（它会卡在 `queueJob.join()`）；
- *   3. 在 shutdown 进行中**泵一次** ⇒ 协程此时才被调度，而它已经被 cancel，
- *      于是**在进入协程体之前**就抛出取消异常 ⇒ 体内的 `finally` 一次都不执行；
- *   4. shutdown 返回后断言：任务已交付终态。
+ * ⚠️⚠️ 这个"只在已取消后放行"的门是**关键**，不是讲究：
+ *    第一版我直接"泵一次"，结果主线程可能在 shutdown 线程执行 `cancel()` **之前**就泵了 ——
+ *    那样 dispatcher 正常跑完、任务正常完成，于是**把修复删掉也照样绿**（假网）。
+ *    独立模型审阅时指出了这一点，故改成由取消状态来决定放行时机。
  *
- * ⚠️ 这正是生产里那条缝：`launch` 只负责"提交"，线程池可能晚一点才跑到它。
- * ⚠️ 若 `close()` 退回"只靠 dispatcher 的 finally 排空"，这条会**稳定红**（不是偶发）。
- * ⚠️ 上一版我用了"只收不发"的调度器 ⇒ `join()` 永远等不到（把"延迟"变成了"永不"），
- *    所以必须**泵**，不能不泵。
+ * ⚠️ 也不能"只收不发、永不执行"：那样 `queueJob.join()` 永久阻塞、测试挂死
+ *    （把"延迟"变成"永不"）。必须**在取消之后执行**。
  */
 class SchedulerShutdownBeforeDispatchTest {
 
-    /** 手动泵：`dispatch` 只排队，`pump()` 时才真正执行（可反复调用）。 */
-    private class ManualPumpDispatcher : kotlinx.coroutines.CoroutineDispatcher() {
-        private val queued = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+    /**
+     * 保存 `dispatch` 进来的 (Job, Runnable)，只在**该 Job 已被取消**时才执行 Runnable。
+     *
+     * 效果：被调度的协程一定是在"已取消"状态下才第一次运行 ⇒ 在进入协程体前结束。
+     */
+    private class CancelGatedDispatcher : kotlinx.coroutines.CoroutineDispatcher() {
+        private class Item(val job: kotlinx.coroutines.Job?, val block: Runnable)
+
+        private val pending = java.util.concurrent.ConcurrentLinkedQueue<Item>()
+
         override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
-            queued.add(block)
+            pending.add(Item(context[kotlinx.coroutines.Job], block))
         }
 
-        fun pump(): Int {
+        /** 放行所有"所属协程已被取消"的 Runnable；返回放行个数。 */
+        fun releaseCancelled(): Int {
             var n = 0
-            while (true) {
-                val r = queued.poll() ?: return n
-                r.run()
-                n++
+            val snapshot = pending.toList()
+            for (it in snapshot) {
+                if (it.job?.isCancelled == true) {
+                    if (pending.remove(it)) {
+                        it.block.run()
+                        n++
+                    }
+                }
             }
+            return n
         }
+
+        fun queuedCount(): Int = pending.size
     }
 
     @Test
     @DisplayName("★★ dispatcher 尚未开始就被关停：已受理任务仍必须拿到终态（不得永久挂起）")
     fun `关停时未开始的派发器也不得漏交付`() = kotlinx.coroutines.runBlocking {
-        val pump = ManualPumpDispatcher()
-        val scope = CoroutineScope(SupervisorJob() + pump)
+        val gate = CancelGatedDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + gate)
         val scheduler = JobScheduler(scope, maxConcurrent = 4)
 
+        val bodyRan = java.util.concurrent.atomic.AtomicBoolean(false)
         val job = scheduler.submit(
             com.oecm.southbound.model.DeviceRef("never-dispatched"),
             Actor(Subject.System("test")),
-        ) { }
+        ) { bodyRan.set(true) }
 
-        assertTrue(
-            !job.completion.isCompleted,
-            "前置不成立：尚未泵过，任务本就不该已完成",
-        )
+        assertTrue(gate.queuedCount() > 0, "前置不成立：dispatcher 的协程体应当已被提交（只是还没跑）")
+        assertTrue(!job.completion.isCompleted, "前置不成立：尚未放行，任务本就不该已完成")
 
-        // shutdown 放到别的线程：它会停在 queueJob.join()，等我们把那次 launch 泵出来。
         val shutdownDone = java.util.concurrent.CountDownLatch(1)
         val shutdownError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
-        val t = Thread {
+        Thread {
             try {
                 kotlinx.coroutines.runBlocking { scheduler.shutdown() }
             } catch (e: Throwable) {
@@ -318,26 +330,27 @@ class SchedulerShutdownBeforeDispatchTest {
             } finally {
                 shutdownDone.countDown()
             }
-        }
-        t.isDaemon = true
-        t.start()
+        }.apply { isDaemon = true }.start()
 
-        // 在 shutdown 进行中泵：此刻协程已被 cancel ⇒ 它会在**进入协程体之前**结束，
-        // 体内的 finally 不会运行（这就是那条缝）。
-        val pumpDeadline = System.currentTimeMillis() + 5_000
-        var pumped = 0
-        while (!shutdownDone.await(20, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-            pumped += pump.pump()
-            if (System.currentTimeMillis() > pumpDeadline) break
+        // 只放行"已被取消"的协程：这保证它是在取消之后才第一次运行（= 不进入协程体）
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!shutdownDone.await(10, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            gate.releaseCancelled()
+            if (System.currentTimeMillis() > deadline) break
         }
-        pumped += pump.pump()
+        gate.releaseCancelled()
 
         assertTrue(shutdownDone.await(5, java.util.concurrent.TimeUnit.SECONDS), "shutdown 必须能返回（不得挂死）")
         shutdownError.get()?.let { throw AssertionError("shutdown 抛了异常：$it", it) }
 
+        // ★ 判别力自检：若任务体真的执行过，说明没命中"协程体未运行"的窗口，这条用例就不是在测目标路径
+        assertTrue(
+            !bodyRan.get(),
+            "前置不成立：任务体被执行了 ⇒ 没命中'协程体未运行'的窗口，这条用例失去判别力",
+        )
         assertTrue(
             job.completion.isCompleted,
-            "★ 关停返回后必须已交付终态（泵了 $pumped 个 Runnable 之后仍未完成）",
+            "★ 关停返回后必须已交付终态：只靠 dispatcher 的 finally 排空时，这里会**永久挂起**",
         )
     }
 }
