@@ -187,7 +187,9 @@ Authorization: Bearer <token>
 
 ## 3. 路由总表
 
-> 共 **26 个「方法 + 路径」组合 / 22 个路径**。下表"能力"= 首检能力（缺 ⇒ 403）。
+> 共 **33 个「方法 + 路径」组合 / 24 个路径**。下表"能力"= 首检能力（缺 ⇒ 403）。
+> ⚠️ 这个数是**手数**出来的，改路由时**必须同步改它**（历史遗留：分步巡检 6 条曾只写在 §4.13，
+> 总表漏计数，生成覆盖清单时会漏掉它们）。
 
 | # | 方法 | 路径 | 能力 | 副作用 | 实测 |
 |---|---|---|---|---|---|
@@ -218,6 +220,12 @@ Authorization: Bearer <token>
 | 25 | POST | `/api/device-requests/reject` | `approval.decide` | 只改申请状态 | 写路径未实测 |
 | 26 | POST | `/api/device-requests/execute` | `approval.decide` | **真的改设备表/凭据** | 写路径未实测 |
 | 27 | POST | `/api/devices/sentry/start` | `device.manage` | **真的写设备**（哨兵 START） | 写路径未实测 |
+| 28 | POST | `/api/inspection/runs` | `inspection.request` | 只建分步会话（不碰设备） | ✅ |
+| 29 | POST | `/api/inspection/runs/steps?runId=&step=` | 读步骤 `inspection.read` / `sentry` 步 `inspection.trigger` | **同步执行一步**（sentry 步含设备写） | ✅ |
+| 30 | GET | `/api/inspection/runs?runId=` | `inspection.read` | 无 | ✅ |
+| 31 | GET | `/api/inspection/runs`（可带 `?device=`） | `inspection.read` | 无（列未结束会话） | ✅ |
+| 32 | DELETE | `/api/inspection/runs?runId=` | `inspection.request` | 丢弃会话（执行中默认拒，`force=1` 才放弃） | ✅ |
+| 33 | DELETE | `/api/inspection/runs?device=` | `inspection.request` | 按设备逐出（同上，执行中默认拒） | ✅ |
 
 （第 13 行是"任务清单里以为有、代码里只有 DELETE"的那条，见 §9。）
 

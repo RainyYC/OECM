@@ -181,6 +181,19 @@ cp -a "$ROOT/app/build/install/app/." "$BUNDLE_ROOT/oecm/app/"
 mkdir -p "$BUNDLE_ROOT/oecm/plugins"
 cp -a "$ROOT/plugin-checkitem/build/libs/." "$BUNDLE_ROOT/oecm/plugins/" 2>/dev/null || true
 cp -a "$ROOT/plugin-checkitem/build/plugin-jars/." "$BUNDLE_ROOT/oecm/plugins/" 2>/dev/null || true
+# ⚠️⚠️ `|| true` 是必要的（某些构建形态下 plugin-jars 目录可能不存在），但**必须随后核对**：
+#    否则一次"目录在但空的"构建会打出一个**没有检查项实现**的包，而 tar 照样成功、
+#    校验和照样算得出来 —— 现场装上后所有检查项都变 NO_IMPLEMENTATION。
+#    期望值 = 基础插件 jar（build/libs）+ 每项一个 jar（build/plugin-jars），共 11 个。
+EXPECTED_PLUGIN_JARS="${EXPECTED_PLUGIN_JARS:-11}"
+ACTUAL_PLUGIN_JARS=$(ls -1 "$BUNDLE_ROOT/oecm/plugins"/*.jar 2>/dev/null | wc -l | tr -d ' ')
+if [ "$ACTUAL_PLUGIN_JARS" -lt "$EXPECTED_PLUGIN_JARS" ]; then
+  echo "✗ 包里的插件 jar 只有 $ACTUAL_PLUGIN_JARS 个（期望 $EXPECTED_PLUGIN_JARS）：" >&2
+  echo "    先构建：GRADLE_USER_HOME=\$PWD/.gradle-home ./gradlew --offline :plugin-checkitem:pluginJars" >&2
+  echo "    缺件的包会让现场所有检查项变成 NO_IMPLEMENTATION，且 tar/校验和都不会报错。" >&2
+  exit 1
+fi
+echo "▸ 插件 jar = $ACTUAL_PLUGIN_JARS 个（≥ $EXPECTED_PLUGIN_JARS）"
 # 判据 YAML 也必须随包：现场没有仓库，而"没有判据文件就跑不了巡检"（§15 红线 4）
 cp -a "$ROOT/app/src/main/resources/checks-sample.yaml" "$BUNDLE_ROOT/oecm/checks-sample.yaml"
 # 现场要改的都是**一处**：DSH 的站点层 + OECM 的 properties（模板随包，deploy 脚本按参数生成）

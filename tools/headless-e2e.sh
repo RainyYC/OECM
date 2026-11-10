@@ -16,7 +16,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BASE="${OECM_BASE:-http://127.0.0.1:3921}"
 AUTH_FILE="${OECM_AUTH_FILE:-$ROOT/.dsh-home/oecm-api-auth.tsv}"
-DEV_ID=""; DEV_HOST=""; DEV_PORT="8300"; DEV_USER=""; DEV_PASS=""; KEEP=0
+DEV_ID=""; DEV_HOST=""; DEV_PORT="8300"; DEV_USER=""; DEV_PASS=""; KEEP=0; PASS_FROM_ARGV=0
 POLL_SECS="${POLL_SECS:-3}"; POLL_MAX="${POLL_MAX:-240}"   # 240×3s = 12 分钟上限（272 口串行 ~5.4 分钟）
 
 while [ $# -gt 0 ]; do
@@ -25,11 +25,19 @@ while [ $# -gt 0 ]; do
     --host)     DEV_HOST="$2"; shift 2 ;;
     --port)     DEV_PORT="$2"; shift 2 ;;
     --user)     DEV_USER="$2"; shift 2 ;;
-    --password) DEV_PASS="$2"; shift 2 ;;
+    # ⚠️ 口令走命令行会出现在 `ps` 里（同机任意用户可见）。优先用环境变量：
+    #      OECM_DEVICE_PASSWORD='…' tools/headless-e2e.sh --id … --host …
+    #    `--password` 仍保留（兼容既有脚本），但会告警。
+    --password) DEV_PASS="$2"; PASS_FROM_ARGV=1; shift 2 ;;
     --keep)     KEEP=1; shift ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
+# ★ 环境变量优先于命令行（命令行会把口令暴露在进程列表里）
+if [ -n "${OECM_DEVICE_PASSWORD:-}" ]; then DEV_PASS="$OECM_DEVICE_PASSWORD"; PASS_FROM_ARGV=0; fi
+if [ "${PASS_FROM_ARGV:-0}" -eq 1 ]; then
+  echo "⚠️ 口令来自命令行参数：同机其它用户可通过 ps 看到。建议改用 OECM_DEVICE_PASSWORD 环境变量。" >&2
+fi
 [ -n "$DEV_ID" ] && [ -n "$DEV_HOST" ] && [ -n "$DEV_USER" ] && [ -n "$DEV_PASS" ] || {
   echo "缺少必填参数（--id/--host/--user/--password）" >&2; exit 2; }
 

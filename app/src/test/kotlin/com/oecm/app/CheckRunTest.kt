@@ -690,7 +690,15 @@ class CheckRunTest {
             "一次取数只允许四次固定取数（components / links / topologies / alarms；§2），" +
                 "且**不随端口数增长**：实际=${counting.calls}",
         )
-        assertTrue(snapshot.crossLinks.isEmpty() || snapshot.crossLinks.isNotEmpty(), "快照应被组装出来")
+        // ⚠️⚠️ 这里原来写的是 `isEmpty() || isNotEmpty()` —— **恒真**，等于没断言。
+        //    而这条用例真正要证明的是"四次固定 RPC 之后快照确实被组装出来了"，
+        //    所以断言必须**具体**：设备标识对得上、且四个数据根都走到了解析路径
+        //    （样本里 links 至少有一条；若样本改了，这条会红 —— 那正是我们要的提醒）。
+        assertEquals(DeviceRef("d1"), snapshot.deviceRef, "快照必须属于被取数的那台设备")
+        assertTrue(
+            snapshot.crossLinks.isNotEmpty(),
+            "四对样本里 links 至少有一条交叉：为空说明解析根本没走到（实际=${snapshot.crossLinks.size}）",
+        )
     }
 
     @Test

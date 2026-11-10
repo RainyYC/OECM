@@ -212,7 +212,11 @@ class FileAuditLog(private val path: Path) : AuditLog {
 
     override fun append(record: AuditRecord): AuditRecord {
         val written = synchronized(lock) {
-            val r = record.withSeq(nextSeq++)
+            // ⚠️⚠️ 序号只在**写成功之后**才推进：原来用的是 `nextSeq++`（先自增再写），
+            //    一次写盘失败就会**吃掉一个序号**，下一条记录随即跳号，
+            //    而完整性校验（哈希链/序号连续性）会因此判定整条链断裂。
+            //    一次磁盘抖动不该把审计日志变成"被篡改"的样子。
+            val r = record.withSeq(nextSeq)
             // 脱敏在落盘前统一做一次（§9.2：兜底比"每个调用点记得脱敏"可靠）
             val safe = r.withDetail(Redactor.redactMap(r.detail))
             // 用 Files.write 的**单次调用**追加一条完整记录：
@@ -240,7 +244,10 @@ class FileAuditLog(private val path: Path) : AuditLog {
             //   "锚点指向一条不存在的记录" → 一次**正常崩溃**被报成篡改。
             //   当前顺序下崩溃只会让锚点**落后**于文件，而落后是可判定的良性情形
             //   （见 verifyIntegrity 的处理）。
-            writeAnchor(nextSeq - 1, lastHash)
+            // ★ 走到这里说明记录已经**成功落盘** ⇒ 此刻才推进序号。
+            //   （上面若抛出，nextSeq 保持不变，下一条仍用同一个号，链不会断。）
+            nextSeq = r.seq + 1
+            writeAnchor(r.seq, lastHash)
             records += safe
             safe
         }

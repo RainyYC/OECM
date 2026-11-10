@@ -243,8 +243,12 @@ if command -v python3 >/dev/null 2>&1; then
   python3 tools/user-paths-check.py
   paths_status=$?
 else
-  echo "⚠️ 没有 python3 ⇒ 跳过用户路径清单校验（这不是绿，是没查）" >&2
-  paths_status=0
+  # ⚠️ 不能给 0：跳过检查 ≠ 检查通过。缺依赖时给绿，等于把"没查"伪装成"没问题"
+  #    （本项目的纪律：缺依赖必须响亮失败）。python3 同时还是
+  #    「声明数==执行数」与用例统计的前置，缺它这几道网都不成立。
+  echo "✗ 没有 python3：用户路径清单、声明/执行计数、用例统计都无法执行" >&2
+  echo "  处置：装上 python3，或明确知道这几道网本轮**没查**（那时不要宣称全绿）。" >&2
+  paths_status=1
 fi
 if [ "$paths_status" -ne 0 ]; then
   echo "✗ 用户路径清单校验失败（见上）：路径没人钉，或钉它的网被删/改名了" >&2

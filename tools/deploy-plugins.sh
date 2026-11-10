@@ -85,6 +85,23 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
+# ⚠️⚠️ **必须先停、后投放**（当 --restart 时）。
+#    反过来的话：运行中的后端有 PluginsDirectoryWatcher，它会盯着插件目录，
+#    我们逐个 cp 的过程中它就会把**新 jar 当热更新加载**进旧 JVM ——
+#    新引擎 + 旧插件（或反之）在同一进程里混跑，症状是类链接错误、个别检查项突然缺失，
+#    而且这些现象看起来像"某项的 bug"，不像部署问题。2026-11 审计发现。
+if [ "$RESTART" -eq 1 ]; then
+  echo "③ 先停止后端（pid 从 ss 取，不用 pkill）——然后再投放，避免热加载半截升级"
+  PID=$(ss -ltnp 2>/dev/null | grep ":${PORT} " | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1 || true)
+  if [ -n "${PID:-}" ]; then
+    say "停止旧进程 pid=$PID"
+    kill "$PID"
+    for _ in $(seq 1 20); do ss -ltn 2>/dev/null | grep -q ":${PORT} " || break; sleep 0.5; done
+  else
+    say "没有在跑的旧进程（端口 $PORT 空闲）"
+  fi
+fi
+
 echo "③ 投放（整体替换）"
 for j in "${JARS[@]}"; do
   cp -f "$j" "$DEST/"
@@ -105,11 +122,12 @@ fi
 say "部署目录 $DEPLOYED 个 jar，全部为本次投放"
 
 if [ "$RESTART" -eq 1 ]; then
-  echo "⑤ 重启后端（pid 从 ss 取，不用 pkill）"
+  echo "⑤ 启动后端（旧进程已在投放前停止）"
   APP_LOG_BEFORE=$(stat -c%s /tmp/d-app.log 2>/dev/null || echo 0)
+  # 兜底：万一投放前那次没停掉（例如当时还没有进程、之后被别人拉起），这里再停一次。
   PID=$(ss -ltnp 2>/dev/null | grep ":${PORT} " | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1 || true)
   if [ -n "${PID:-}" ]; then
-    say "停止旧进程 pid=$PID"
+    say "仍有进程占用 $PORT（pid=$PID），停止后再启动"
     kill "$PID"
     for _ in $(seq 1 20); do ss -ltn 2>/dev/null | grep -q ":${PORT} " || break; sleep 0.5; done
   fi
