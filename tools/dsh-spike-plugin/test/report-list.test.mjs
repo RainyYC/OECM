@@ -210,14 +210,15 @@ test("★★ 颜色：PASS 绿 / FAIL 红 / OBSERVED 蓝 / 缺失 橙 / 跳过 �
   assert.notEqual(L.statusStyle("PENDING_CONVERGENCE").tone, "success");
 });
 
-test("★ 措辞：短标签在正文、长解释在 suffix（两样都在，且短标签不是原始状态名）", () => {
+test("★ 结构：每个状态都有短标签与色阶（短标签不是原始枚举名）+ 形状可区分", () => {
   const L = loadClient();
   for (const k of Object.keys(L.STATUS_STYLE)) {
     const st = L.statusStyle(k);
     assert.equal(typeof st.short, "string");
     assert.ok(st.short.trim().length > 0, k + " 没有短标签");
-    assert.equal(typeof st.suffix, "string");
-    assert.ok(st.suffix.trim().length >= st.short.length, k + " 的长解释比短标签还短（是不是登记错了）");
+    // ⚠️ 原有一条 `suffix.length >= short.length`（"长解释不能比短标签还短"）。
+    //    2026-11 裁决：`suffix`（长解释）**整体删除** —— 文案不由测试约束。
+    //    本用例改为只钉**结构**：短标签存在、色阶存在、形状可与别的状态区分。
   }
   // 正文印的是**后端原名**（PASS/SKIPPED_ROLE），短标签只是旁边那句 —— 不是把原名换掉
   assert.notEqual(L.statusStyle("SKIPPED_ROLE").short, "SKIPPED_ROLE");

@@ -205,7 +205,7 @@ test("★★ 回执的归属：通过时记下「它测的是哪一版」，失�
   assert.match(of, /credTest\.rev === credRev/u, "credTestOf 没有比对版次：" + of);
 });
 
-test("★★ 四个 422 code 各有各的中文解释（不许塌成一句无差别的「验证失败」）", () => {
+test("★★ 四个 422 code 各有各的说法（不许塌成一句无差别的「验证失败」）", () => {
   const g = loadCredGate();
   const codes = ["credential_no_trust_anchor", "credential_host_key_failed", "credential_auth_failed", "credential_unreachable"];
   const texts = [];
@@ -214,7 +214,10 @@ test("★★ 四个 422 code 各有各的中文解释（不许塌成一句无差
       source.slice(source.indexOf("const CRED_TEST_FAIL = {"), source.indexOf("\n};", source.indexOf("const CRED_TEST_FAIL = {"))),
     );
     assert.ok(hit !== null, "CRED_TEST_FAIL 里没有 " + code + "（后端 422 的四个 code 之一，拼写必须逐字一致）");
-    assert.ok(hit[1].length >= 25, code + " 的解释太短，像是敷衍的一句「失败」：" + hit[1]);
+    // ⚠️ 这里原有一条 `hit[1].length >= 25`（"解释太短像敷衍"）。2026-11 产品裁决：
+    //    **文案不该由测试用例约束** —— 篇幅属于写作，不属于正确性。
+    //    本用例真正要钉的是"四个 code 各有各的说法、不塌成一句"（那才是故障），
+    //    所以只保留下面那些**互不相同**的断言。
     texts.push(hit[1]);
   }
   assert.equal(new Set(texts).size, 4, "四条解释里有重复 —— 那等于塌成一句（停在中间人面前重试与改口令是两个相反的动作）");

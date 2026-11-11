@@ -296,11 +296,14 @@ test("★★ 行为：通过之后改用户名或口令 ⇒ 回执作废、「�
 
 test("★★ 行为：四个 422 code 各显示各的那句话，且都不放行「完成」", async () => {
   // 每一条都要有**独有**的判据（否则"四句话不同"这件事没被验到）
+  // ⚠️ 判据不再依赖旧文案里的"该做什么"（那部分已按 2026-11 裁决删除）：
+  //    这里只钉**四个 code 各自显示各自的那句事实**，且四句互不相同 ——
+  //    "塌成一句无差别的失败"才是真故障，措辞本身不由测试管。
   const cases = [
-    ["credential_no_trust_anchor", /信任锚/u, "先去核对指纹"],
-    ["credential_host_key_failed", /中间人/u, "停手、带外核对"],
-    ["credential_auth_failed", /认证失败/u, "改口令再试"],
-    ["credential_unreachable", /根本没有被验证过/u, "查连通性"],
+    ["credential_no_trust_anchor", /信任锚/u, "信任锚未确认"],
+    ["credential_host_key_failed", /密钥与已确认的指纹不一致/u, "主机密钥不符"],
+    ["credential_auth_failed", /拒绝了这个用户名/u, "认证被拒"],
+    ["credential_unreachable", /连不上这台设备/u, "连不上"],
   ];
   const sentences = new Set();
   for (const [code, needle, why] of cases) {

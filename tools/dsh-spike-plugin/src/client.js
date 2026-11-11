@@ -762,12 +762,14 @@ const PRIMITIVES = "@deepseek-ai/dsh-client-ui-primitives";
  *    绝不猜它是好是坏。
  */
 const STATUS_STYLE = {
-  PASS: { tone: "success", short: "通过", suffix: "通过（本次判据满足）" },
-  FAIL: { tone: "danger", short: "不满足判据", suffix: "不满足判据" },
-  OBSERVED: { tone: "info", short: "观测值 · 不是结论", suffix: "观测值 · 不是结论（既不代表通过，也不代表故障）" },
-  DATA_MISSING: { tone: "warning", short: "没读到", suffix: "取数缺叶（本次没读到，不等于没有问题）" },
-  SKIPPED_ROLE: { tone: "neutral", short: "角色跳过", suffix: "不适用（按角色跳过：本项不评估该角色的对象）" },
-  SKIPPED_IDLE_CROSS: { tone: "neutral", short: "交叉活跃时跳过", suffix: "交叉活跃时跳过哨兵检查" },
+  PASS: { tone: "success", short: "通过" },
+  FAIL: { tone: "danger", short: "不满足判据" },
+  // 2026-11 裁决：短标签只留**状态名**。"不是结论"这类解释由 tone（info 档，不绿）承担 ——
+  // 用户看到"观测值"就知道它不是通过/失败，不需要旁边再写一句辩解。
+  OBSERVED: { tone: "info", short: "观测值" },
+  DATA_MISSING: { tone: "warning", short: "没读到" },
+  SKIPPED_ROLE: { tone: "neutral", short: "角色跳过" },
+  SKIPPED_IDLE_CROSS: { tone: "neutral", short: "交叉活跃时跳过" },
   // ⚠️ t52 新增的状态（`CheckStatus` 序号 8，只追加）。三条纪律，改措辞时不许破：
   //   ① 不得着绿：它是"没评估"，不是"通过"（纪律③）；
   //   ② 不得暗示"不适用"：维护侧 R15 的原话是"未使用并不天然意味着 FAIL，
@@ -777,7 +779,7 @@ const STATUS_STYLE = {
   //      一个是"按角色跳过"（这个对象本项永远不管），一个是"按范围跳过"（本项只管
   //      范围内的对象，范围由配置口径给出）。混在一起的后果是 t52 那笔的意义
   //      （按角色筛选不再捞到空口）在界面上又糊回去。
-  SKIPPED_UNUSED: { tone: "neutral", short: "范围跳过", suffix: "范围跳过（本项的范围不覆盖这个对象，故不评估它；不是「不适用」——该不该被使用是规划问题，本项判不了）" },
+  SKIPPED_UNUSED: { tone: "neutral", short: "范围跳过" },
   // ⚠️ t58 补的两个状态：后端枚举里**早就有**，面板此前漏登记 ⇒ 落 `UNKNOWN_STYLE`
   //    （不猜好坏、也不会着绿，所以此前是**外观问题**，不是正确性问题）。
   //    文案是**后端 `CheckStatus` 的 KDoc + app 的报告口径（`CheckRun.explainStatus`）的转述**，
@@ -798,16 +800,16 @@ const STATUS_STYLE = {
   //   理由：t60 分支基于 t58 之前的 master ⇒ 它的"灰档"归属是【分支落后】造成的，
   //   不是独立结论；而后端**明说** `PENDING_CONVERGENCE` 非异常（§4.7）
   //   ⇒ 它是"**事实 · 不是结论**"那一档（同 `OBSERVED`），与"没什么可看的灰"是**不同的事实**。
-  PENDING_CONVERGENCE: { tone: "info", short: "收敛过渡期", suffix: "交叉作业后的收敛过渡期（OXC_EXIST），后端明说非异常（§4.7）；不是判据结论" },
-  DISABLED: { tone: "neutral", short: "配置关闭", suffix: "该检查项被配置关闭（§14 的 checks 8/9 默认关闭）—— 不是「不适用」，也不是「跳过」" },
+  PENDING_CONVERGENCE: { tone: "info", short: "收敛过渡期" },
+  DISABLED: { tone: "neutral", short: "配置关闭" },
 };
 
-const UNKNOWN_STYLE = { tone: "outline", short: "未登记的状态名", suffix: "未登记的状态（后端报出来的名字，原样显示、不猜好坏）" };
+const UNKNOWN_STYLE = { tone: "outline", short: "未登记的状态名" };
 
 function statusStyle(status) {
   const known = STATUS_STYLE[status];
   if (known !== undefined) return known;
-  return { tone: UNKNOWN_STYLE.tone, short: UNKNOWN_STYLE.short, suffix: UNKNOWN_STYLE.suffix };
+  return { tone: UNKNOWN_STYLE.tone, short: UNKNOWN_STYLE.short };
 }
 
 // ============================================================================
@@ -1192,9 +1194,9 @@ function ResultRow(props) {
         children: [
           // ⚠️ 用我们自己的 `Pill`（不是 DSH 原语 `Tag`）：`Tag` 的 neutral 档**无描边**，
           //    在画布上看不见框（用户实测报的就是这个）。`Pill` 有 ink 派生的描边，两套主题都有形。
-          jsx(Pill, { key: "t", tone: style.tone, glyph: statusGlyphKind(r.status), title: style.suffix, children: r.status }),
+          jsx(Pill, { key: "t", tone: style.tone, glyph: statusGlyphKind(r.status), children: r.status }),
           jsx("span", {
-            key: "d", title: style.suffix,
+            key: "d",
             style: { fontSize: "10.5px", color: T.ink3, lineHeight: 1.35, overflowWrap: "anywhere" },
             children: style.short,
           }),
@@ -1539,7 +1541,7 @@ function CheckItem(props) {
 
   // ── 折叠态的一行：编号 + 名称 + 各状态的**计数胶囊** ────────────────────────
   //    ⚠️ 胶囊上印**后端状态名原样**（`PASS` / `SKIPPED_ROLE`），不造中文别名；
-  //       短标签与长解释留在 `title`（`STATUS_STYLE` 的 `.short` / `.suffix` 分工不变）。
+  //       2026-11：`suffix`（长解释）已整体删除，状态含义由 short + tone + glyph 承担。
   //    ⚠️ 每个数字都是后端 `status` 的一次计数（0 条的状态不占位置）。
   const countPills = orderedStatuses(counts).map(function (k) {
     const st = statusStyle(k);
@@ -1547,7 +1549,7 @@ function CheckItem(props) {
       key: k,
       slot: "report-count-" + k,
       tone: st.tone,
-      title: String(counts[k]) + " 条 · " + st.short + "（" + st.suffix + "）",
+      title: String(counts[k]) + " 条 · " + st.short,
       children: k + " " + String(counts[k]),
     });
   });
@@ -2337,7 +2339,7 @@ function ReportPane(props) {
    * ⚠️ 印的是**后端的状态名原样**（`PASS` / `SKIPPED_UNUSED`…），不造中文别名 ——
    *    与下面那个 Legend 同一条纪律（"状态名一律照抄后端给的词汇表"），
    *    也与逐项渲染用的 `STATUS_STYLE` **同一份**色调（不另起一套）。
-   * ⚠️ 别写字面量以外的字段：`STATUS_STYLE` 里**只有** `tone` 与 `suffix`，
+   * ⚠️ 别写字面量以外的字段：`STATUS_STYLE` 里**只有** `tone` 与 `short`，
    *    写 `label` 会静默渲染出 `undefined`（正是 t71 那族"静默写错"）。
    */
   const famPill = function (k) {
@@ -2347,7 +2349,7 @@ function ReportPane(props) {
       key: k,
       slot: "count-" + k,
       tone: st.tone ?? "neutral",
-      title: String(famOf(k)) + " 条 · " + String(st.suffix ?? "（未登记的状态名）"),
+      title: String(famOf(k)) + " 条 · " + String(st.short ?? "（未登记的状态名）"),
       children: String(k) + " " + String(famOf(k)),
     });
   };
@@ -3430,7 +3432,7 @@ function DeviceScreen(props) {
                   jsx(Pill, {
                     key: "p",
                     tone: "danger",
-                    title: (STATUS_STYLE.FAIL ?? {}).suffix ?? "不满足判据",
+                    title: (STATUS_STYLE.FAIL ?? {}).short ?? "不满足判据",
                     children: "FAIL " + String(x.count),
                   }),
                 ],
@@ -3457,7 +3459,7 @@ function DeviceScreen(props) {
             return jsx(Pill, {
               key: k,
               tone: st.tone,
-              title: String(statusCount[k]) + " 条 · " + st.suffix,
+              title: String(statusCount[k]) + " 条 · " + st.short,
               children: String(k) + " " + String(statusCount[k]),
             });
           }) }),
@@ -4364,11 +4366,13 @@ function DeleteDeviceConfirm(props) {
  *      不能据此认为这份凭据可用。
  * ⚠️ 文案里不许出现 markdown 记号（本面板没有渲染器；`bundle.mjs --check` 会拦 `**`）。
  */
+// 2026-11 产品裁决：这里**只写事实**（哪个环节不成立），不再写"该做什么"。
+// 操作指导由控件与「口令发出去了吗」那条事实承担（`kind.meta`），不在这里重复。
 const CRED_TEST_FAIL = {
-  credential_no_trust_anchor: "这台设备还没有确认过信任锚（指纹）：OECM 拒绝把口令发给一个身份未确认的对端。请先回到第 ② 步与设备控制台核对指纹，再回来测试。",
-  credential_host_key_failed: "对端的密钥与已确认的指纹不一致 —— 这可能是中间人在冒充这台设备。请停手，改用设备控制台等带外方式核对；在这里重试并不能解决它。",
-  credential_auth_failed: "对端身份已确认，但它拒绝了这个用户名/口令（认证失败）。请核对账号与权限后重新输入，再测一次。",
-  credential_unreachable: "连不上这台设备（网络 / 端口 / NETCONF 服务），所以这份凭据根本没有被验证过 —— 不能据此认为它可用。请先查通不通。",
+  credential_no_trust_anchor: "这台设备还没有确认过信任锚（指纹）。",
+  credential_host_key_failed: "对端的密钥与已确认的指纹不一致。",
+  credential_auth_failed: "对端身份已确认，但它拒绝了这个用户名/口令。",
+  credential_unreachable: "连不上这台设备（网络 / 端口 / NETCONF 服务）。",
 };
 
 /** 认得出这四个 code 之一 ⇒ 给出那一条中文解释；认不出 ⇒ null（调用方显示后端原话，不替它编原因）。 */
