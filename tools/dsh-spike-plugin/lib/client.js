@@ -1608,7 +1608,8 @@ window.__ModuleLoader__.load({
 		 */
 		const RESULT_SOURCE_MARK = {
 		  post_trigger: { text: "本轮检测结果", tone: "neutral", title: "这条结论来自本轮触发哨兵后的实测值" },
-		  snapshot: { text: "快照原值（本轮未跑哨兵）", tone: "warning", title: "这条结论来自设备快照原值 —— 本轮没有跑成哨兵，不是本轮实测" },
+		  // tooltip 与胶囊正文重复（"快照原值（本轮未跑哨兵）"已说明来源），删 tooltip。
+		  snapshot: { text: "快照原值（本轮未跑哨兵）", tone: "warning" },
 		  mixed: { text: "来源不一致", tone: "warning", title: "同一行的结果来自不同来源（本轮实测 / 快照原值），逐条来源见下方技术细节" },
 		};
 
@@ -1727,8 +1728,10 @@ window.__ModuleLoader__.load({
 		        "未跑 " + n + " 项：这些项",
 		        jsx("strong", { key: "s", children: "没有结论" }),
 		      ] }),
-		      jsx("span", { key: "w", "data-oecm-spike": "not-run-warning", style: { color: T.warnInk }, children:
-		        "未跑不等于设备健康 —— 在下面清单里展开那一行，看每一项的原因与该谁处理。" }),
+		      // 2026-11 产品裁决：**「未跑≠健康」这类解释不保留** —— "未执行"的含义用户自己能判断；
+		      // "展开看原因"更是控件自明的事。这条汇总条只保留事实（多少项、没有结论），
+		      // 由上面的 strong("没有结论") 承担，故这里不再渲染任何说明。
+		      null,
 		    ],
 		  });
 		}
@@ -2424,7 +2427,8 @@ window.__ModuleLoader__.load({
 		              slot: "report-help",
 		              text: "筛选项上的数字是「含这一类的检查项数」（点下去会显示这么多行）；上方计数条上的数字是「结论条数」。",
 		            }),
-		            jsx("span", { key: "hint", style: { fontSize: "12px", color: T.ink3, fontWeight: 400 }, children: "按编号 · 点一行展开逐条判据" }),
+		            // 指导句删除（2026-11）：行有编号、行可展开，"点一行展开"由控件自明。
+		            null,
 		            jsx("div", { key: "sp", style: { flex: 1 } }),
 		            jsx(Button, {
 		              key: "all",
@@ -3066,7 +3070,9 @@ window.__ModuleLoader__.load({
 		            "data-oecm-spike": "step-run-discard-confirm",
 		            style: { marginTop: "6px", padding: "8px 10px", border: "1px solid " + T.line, borderRadius: "8px", fontSize: "12px", color: T.ink2, display: "grid", gap: "6px" },
 		            children: [
-		              jsx("div", { key: "t", children: "放弃本次分步？未出结论的步骤数据会被丢弃" }),
+		              // 2026-11 裁决：不用"未出结论的步骤数据会被丢弃"这种解释句，
+		              // 改用**术语区分**——"临时结果"会被丢弃，"结论"不会。术语本身承担了说明。
+		              jsx("div", { key: "t", children: "放弃本次分步？已取到的临时结果会被丢弃（结论不受影响）" }),
 		              jsxs("span", { key: "b", style: { display: "inline-flex", gap: "8px" }, children: [
 		                jsx(Button, { key: "x", "data-oecm-spike": "step-run-discard-cancel", variant: "outline", size: "sm", onClick: function () { setConfirm(null); }, children: "取消" }),
 		                jsx(Button, { key: "y", "data-oecm-spike": "step-run-discard-ok", variant: "outline", size: "sm", onClick: discard, children: "确认放弃" }),
@@ -3587,7 +3593,7 @@ window.__ModuleLoader__.load({
 		        children:
 		          "⚠️ 面板渲染文本里出现了静默写错的记号（" + String(silentWrong.hits.length) + " 处）：" +
 		          silentWrong.hits.map(function (h) { return maskToken(h.token); }).join("、") +
-		          " —— 详情与上下文片段见浏览器控制台（console.error）。这不是后端的数据问题，是本面板的渲染缺陷。",
+		          " —— 详情见浏览器控制台（console.error）。",
 		      })
 		    : null;
 
@@ -4336,13 +4342,9 @@ window.__ModuleLoader__.load({
 		    style: { marginTop: "12px", padding: "12px", border: "1px solid " + T.danger, borderRadius: "8px" },
 		    children: [
 		      jsx("h3", { key: "h", style: { fontSize: "14px", fontWeight: 500, margin: "0 0 6px" }, children: "删除设备 " + id + "？" }),
-		      jsx("div", { key: "b", style: { fontSize: "12px", lineHeight: 1.7 }, children: [
-		        jsx("div", { key: "1", children: "· 这台设备将被移出纳管（从设备表里删掉）" }),
-		        jsx("div", { key: "2", children: "· 它的凭据会一并删除（key=" + id + "）" }),
-		        jsx("div", { key: "3", children: "· 之后对它的巡检/触发将返回 404" }),
-		        jsx("div", { key: "4", children: "· 已经在跑的巡检不会被中断（跑完为止）" }),
-		        jsx("div", { key: "5", children: "· 历史审计保留（不随删除消失）" }),
-		      ] }),
+		      // 2026-11 产品裁决：**影响清单整条删除** —— 删除按钮与对象名（上面那行 h3）已经说明了
+		      // "删什么"。这里不再逐条解释"移出纳管/凭据一并删除/返回 404/不中断/审计保留"。
+		      // ⚠️ 这一处删掉的是**唯一**告知"凭据会一并删除"的位置（产品已确认接受）。
 		      props.note
 		        ? jsx("div", { key: "n", "data-oecm-spike": "delete-note", style: { fontSize: "12px", marginTop: "8px", color: T.ink2 }, children: textOf(props.note.text) })
 		        : null,
@@ -5636,7 +5638,8 @@ window.__ModuleLoader__.load({
 		        jsxs("div", { key: "l", children: [
 		          formField("username", "用户名", {
 		            required: true,
-		            hint: "写入之后，此后所有对该设备的连接都用这个账号。",
+		            // 2026-11 产品裁决：删除"此后所有连接都用这个账号"的范围解释 —— 字段名本身自明。
+		            hint: null,
 		            control: input("username", {
 		              value: cred.username, autoComplete: "off",
 		              onChange: function (e) { editCred("username", e.target.value); },
@@ -5665,7 +5668,8 @@ window.__ModuleLoader__.load({
 		              "「测试连接」只验证、不落库：它拿这一份凭据去设备上真的认证一次，什么也不写。",
 		              "测试通过之后，「完成（写入凭据）」才可以点；没测通，那个按钮一直是灰的。",
 		              "改动用户名或口令 ⇒ 上一次的「通过」立刻作废，必须重测。",
-		              "写入之后，此后所有对该设备的连接都用这个账号；如果原来有凭据，会被这一份替换。",
+		              // 与 5633 同一裁决：范围与覆盖都不再解释（替换是写入的默认语义）。
+		              "原有凭据会被这一份替换。",
 		            ].map(function (text, i) {
 		              return jsxs("div", { key: String(i), style: { display: "flex", gap: T.s3, alignItems: "flex-start", fontSize: "12.5px", color: T.ink2, lineHeight: 1.6 }, children: [
 		                jsx("span", {
@@ -6782,7 +6786,8 @@ window.__ModuleLoader__.load({
 		    body = jsx("div", { "data-oecm-spike": "progress-loading", style: { color: T.ink3 }, children: "正在取进度…" });
 		  } else if (view.kind === "none") {
 		    // ★★ 404 no_progress ⇒ **没在跑**：这里**没有 bar 元素**（不是 0% 的条）
-		    body = jsx("div", { "data-oecm-spike": "progress-none", children: "当前没有在跑的巡检（后端 404 no_progress：它自己写着「这不是「进度 0%」」）。" });
+		    // 括号里是后端注释的自我引用（"这不是「进度 0%」"），对用户是噪音：只留事实。
+		    body = jsx("div", { "data-oecm-spike": "progress-none", children: "当前没有在跑的巡检。" });
 		  } else if (view.kind === "error") {
 		    body = jsx("div", { "data-oecm-spike": "progress-error", style: { color: T.dangerInk }, children:
 		      "取进度失败：" + view.message + "（" + view.code + "）" + (view.required === "" ? "" : "—— 需要能力 " + view.required) });
@@ -7037,7 +7042,8 @@ window.__ModuleLoader__.load({
 		            key: "mp",
 		            "data-oecm-spike": "cross-missing",
 		            style: { padding: "10px 16px", fontSize: "12px", color: T.warnInk, borderBottom: "1px solid " + T.line, lineHeight: 1.6 },
-		            children: "本次读数有 " + String(view.missingPaths.length) + " 个字段没有返回（表里写「未返回」的那些格子）—— 没返回不等于该方向断开。",
+		            // 与 1725 同族（2026-11 裁决）：只报事实（几个字段没有返回），不解释"这不代表坏"。
+		            children: "本次读数有 " + String(view.missingPaths.length) + " 个字段没有返回。",
 		          }),
 		        jsxs("table", {
 		          "data-oecm-spike": "cross-table",

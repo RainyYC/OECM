@@ -355,7 +355,10 @@ test("★★★ 技术细节：9 个原始状态名的对照表**由 STATUS_STYL
 test("★★★ 报告正文的 `data-oecm-spike` 钩子一个都没删（几个测试按它们切片/量测）", () => {
   const required = [
     "check", "check-dot", "check-counts", "check-body", "result", "subject", "detail",
-    "legend", "not-run-section", "not-run-headline", "not-run-warning",
+    "legend", "not-run-section", "not-run-headline",
+    // ⚠️ `not-run-warning` 已随文案一起**移除**（2026-11 产品裁决：
+    //    「未跑≠健康」这类解释不保留 —— "未执行"的含义用户自己能判断）。
+    //    这里不是放宽：钩子没了就要求它不再出现，与上面 cross-body 同一处理方式。
     "not-run-item", "not-run-reason", "not-run-meaning", "not-run-owner",
     "counts", "counts-raw", "meta", "started-at", "received-at", "fetched-at",
     "toggle-all", "checks", "panel-root", "loading",
@@ -371,6 +374,12 @@ test("★★★ 报告正文的 `data-oecm-spike` 钩子一个都没删（几个
   //   在报告屏里的两个容器钩子（cross-body / cross-body-empty）随它一起消失。
   //   ⇒ 这条断言**反过来钉**：它们必须不再出现（否则就是那一页又被挂回来了）。
   //   这不是放宽：原来钉"那一页存在"，现在钉"那一页不存在"，同一个意图的另一半。
+  // 同一口径：`not-run-warning` 只能**不再出现**（它随那条解释句一起被删）
+  assert.equal(
+    source.includes('"data-oecm-spike": "not-run-warning"'),
+    false,
+    "not-run-warning 应当已随「未跑≠健康」那句一起移除",
+  );
   for (const name of ["cross-body", "cross-body-empty"]) {
     assert.equal(
       source.includes('"data-oecm-spike": "' + name + '"'),
