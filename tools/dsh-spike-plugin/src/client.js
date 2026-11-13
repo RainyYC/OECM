@@ -1897,12 +1897,8 @@ function ReportEmpty(props) {
     },
     children: [
       jsx("div", { key: "t", style: { fontSize: "14.5px", fontWeight: 600, color: T.ink }, children: "这台设备还没有巡检报告" }),
-      jsx("div", { key: "h", style: { fontSize: "12.5px", color: T.ink3, lineHeight: 1.7, maxWidth: "480px" }, children:
-        run === null
-          ? "需要有人为这台设备跑一次巡检，报告才会出现在这里。"
-          : props.runLabel === "申请巡检"
-            ? "先发起一次巡检申请，批准执行之后报告会出现在这里。"
-            : "跑一次巡检之后，报告会出现在这里。" }),
+      // 2026-11 裁决：空态只留**标题 + 动作**。正文那三句（"跑一次之后会出现在这里"等）
+      // 都在解释紧邻的按钮，属于可自行推断 → 删。
       run === null ? null : jsx(Button, {
         key: "b",
         "data-oecm-spike": "page-report-empty-run",
@@ -3394,7 +3390,8 @@ function DeviceScreen(props) {
   const noReportSummary = state.phase === "loading"
     ? "正在取这台设备的巡检报告…"
     : noReport
-      ? "这台设备还没有巡检报告。"
+      // 与上方卡片标题重复（真渲染时同一屏出现两次），删。
+      ? ""
       : "取不到这台设备的巡检报告 —— 完整报告页里会显示后端的原话。";
 
   // ── 「设备」页签：结论摘要（未通过在最前）＋ 关键事实 ────────────────────
@@ -3441,7 +3438,9 @@ function DeviceScreen(props) {
       ],
     });
 
-  const verdictRest = jsxs("section", {
+  // ⚠️ 没有报告时**不渲染这一块**：标题下空着（真渲染截图里就是一个空盒子，看起来像坏了）。
+  //    "没有内容"应当由「没有这一块」表达，而不是由一句话解释。
+  const verdictRest = rep === null ? null : jsxs("section", {
     key: "rest",
     "data-oecm-spike": "page-verdict-rest",
     className: "oecm-card",
@@ -5051,7 +5050,8 @@ function AddDeviceWizard(props) {
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
       setConnRejected(true);
-      setNote({ tone: "danger", text: "请先改好标红的字段。" });
+      // 2026-11 裁决：字段级错误已经逐条标红，不再加一句汇总。
+      setNote({ tone: "danger", text: "" });
       return;
     }
     setConnRejected(false);
@@ -5493,7 +5493,7 @@ function AddDeviceWizard(props) {
   if (step === 1) {
     head = cardHead(
       "① 连接信息",
-      "NETCONF over SSH · 端口缺省 830",
+      "NETCONF over SSH",
       connRejected ? "danger" : "neutral",
       connRejected ? "填写有误" : "待填写",
     );
@@ -5501,24 +5501,30 @@ function AddDeviceWizard(props) {
       formField("id", "设备 id", {
         required: true,
         help: "它同时是设备表里的文件名 —— 长度与字符集由后端最终判定。",
-        hint: "只允许字母、数字、下划线与连字符，长度 1 到 32。",
-        control: input("id", { value: form.id, placeholder: "OXC-161", onChange: function (e) { editForm("id", e.target.value); } }),
+        // 2026-11 裁决：合法字符集与长度由**报错**承担（见校验），不常驻解释。
+        hint: null,
+        // 2026-11 裁决：删掉示例占位符 —— 它看起来像"已填好"，与下面的"请填写设备 id"自相矛盾
+        // （真渲染时用户第一反应是"我明明填了"）。必填标记 + 字段报错足够表达格式。
+        control: input("id", { value: form.id, placeholder: "", onChange: function (e) { editForm("id", e.target.value); } }),
       }),
       formField("host", "主机", {
         required: true,
-        hint: "IP 或域名都行。",
-        control: input("host", { value: form.host, placeholder: "10.20.31.161 或 oxc161.example.net", onChange: function (e) { editForm("host", e.target.value); } }),
+        // 占位符已同时给出两种形态（IP / 域名），不必再写一句。
+        hint: null,
+        control: input("host", { value: form.host, placeholder: "", onChange: function (e) { editForm("host", e.target.value); } }),
       }),
       formField("port", "端口", {
-        hint: "NETCONF over SSH 的端口，缺省就是 830，不填也可以。",
-        control: input("port", { value: form.port, placeholder: "830", onChange: function (e) { editForm("port", e.target.value); } }),
+        // 默认值 830 已经填在框里，这句话是重复。
+        hint: null,
+        // 端口有默认值 830（已填在框里），占位符是重复。
+        control: input("port", { value: form.port, placeholder: "", onChange: function (e) { editForm("port", e.target.value); } }),
       }),
       jsxs("div", { key: "a", style: WIZ_ACTIONS, children: [
         jsx(Button, {
           key: "n", "data-oecm-spike": "wizard-next-1", variant: "primary", size: "md",
           icon: wizIcon("arrow", 14), onClick: stepOne, children: "下一步：取指纹",
         }),
-        jsx("span", { key: "h", style: WIZ_AH, children: "下一步只做一次握手取指纹 —— 这一步不创建设备、也不发凭据。" }),
+        // 2026-11 裁决：删"这一步不创建设备、也不发凭据"这类机制说明。
       ] }),
     ] });
     fold = techFold("conn", "技术细节（后端原始字段）", [
@@ -5806,7 +5812,8 @@ function AddDeviceWizard(props) {
         jsxs("div", { key: "l", style: { minWidth: 0 }, children: [
           jsx("h2", { key: "t", "data-oecm-spike": "wizard-title", style: { margin: 0, fontSize: "16px", fontWeight: 620, letterSpacing: "-.01em" }, children: "添加设备" }),
           jsx("div", { key: "s", style: { marginTop: "4px", fontSize: "12.5px", color: T.ink3 }, children:
-            "三步向导 · 目标设备 " + target + " · 指纹确认排在凭据之前" }),
+            // 步骤条就在下面，三处信息（几步 / 目标设备 / 顺序）都由控件自明 → 只留标题。
+            "" }),
         ] }),
         jsx(Button, {
           key: "a", "data-oecm-spike": "wizard-abandon", variant: "ghost", size: "md",
@@ -5828,7 +5835,7 @@ function AddDeviceWizard(props) {
         }),
       // 「失败会怎样」是**跨三步**的那条操作信息（会不会留下东西、能不能救）⇒ 常驻，不进 tooltip
       jsx("div", { key: "t", style: { marginTop: T.s3, fontSize: "11.5px", color: T.ink3, lineHeight: 1.6 }, children:
-        "设备只在最后一步创建；凭据写不进去会当场撤销刚创建的设备，不会留下半台。" }),
+        "" }),
       note
         ? jsxs("div", {
           key: "n",
@@ -6835,7 +6842,8 @@ function ProgressBlock(props) {
       //    那两句是 t81 特意定死的（此前写的是"后端快照"，会让人以为不会动）——
       //    把它们藏进 tooltip 等于把"这页是活的"这件事藏起来，那是**倒退**。
       //    ⇒ 问号只用于**机制说明**（下面几个块的"为什么这样设计"），不用于操作信息。
-      jsx("div", { key: "h", style: { fontSize: "12px", color: T.ink3 }, children: "这台设备的巡检进度（每次现读后端，不缓存 · 每 1 秒刷新）" }),
+      // 2026-11 裁决：删掉"不缓存 / 每 1 秒刷新"这类**机制说明** —— 进度条会动这件事自明。
+      jsx("div", { key: "h", style: { fontSize: "12px", color: T.ink3 }, children: "巡检进度" }),
       body,
       sentryBar,
       // ★ t16：这一轮哨兵跑没跑（后端 `sentry` 字段；没有就整行不渲染）。
@@ -7396,7 +7404,7 @@ function DeviceListScreen(props) {
       jsxs("div", { key: "h", className: "oecm-section-head", style: { padding: "14px 24px", borderBottom: "1px solid " + T.line }, children: [
         jsx("h2", { key: "t", className: "oecm-section-title", children: "设备清单" }),
         // ⚠️ 不写「按状态排序」：本屏**不排序**，行序就是后端给的序
-        jsx("span", { key: "hint", className: "oecm-muted", children: "点任意一行进入设备页" }),
+        // 2026-11 裁决：删"点任意一行进入设备页" —— 行是按钮、右侧有箭头，自明。
       ] }),
       listBody,
       techFold,
