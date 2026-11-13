@@ -181,7 +181,25 @@ const CAP = {
 //       ② `--o-ctl-inset`：输入框的内阴影。它是**光**不是**色**（设计稿里 .field .ctl
 //          的那一条），故和 `--o-sh-1` 一样留在令牌层；深色下它看不出来，也不需要。
 // ============================================================================
+/**
+ * 「技术细节（后端原始字段）」是否可见。
+ *
+ * ★ 2026-11 产品裁决：**默认不显示** —— 用户不需要感知内部标识符（路由、wire 名、异常类名）。
+ *   排障时在页面 URL 上加 `?raw=1` 即可打开，代码与数据都还在（删掉就只能靠 CLI 了）。
+ */
+const OECM_SHOW_RAW = (function () {
+  try {
+    return new URLSearchParams(window.location.search).get("raw") === "1" ? "1" : "0";
+  } catch (e) {
+    return "0";
+  }
+})();
 const OECM_TOKEN_CSS = `
+/* 2026-11 裁决：「技术细节（后端原始字段）」默认不给用户看 ——
+   用户不需要感知内部标识符。排障时 URL 加 ?raw=1 才会出现。
+   ⚠️ 不删代码：删掉之后排障只能靠 CLI，而留着零成本。 */
+.oecm-panel .oecm-tech{display:none}
+.oecm-panel[data-oecm-raw="1"] .oecm-tech{display:block}
 .oecm-panel{
   --o-bg:light-dark(color-mix(in srgb,var(--dsw-alias-bg-overlay) 45%,var(--dsw-alias-bg-base)),var(--dsw-alias-bg-base));
   --o-surface:var(--dsw-alias-bg-layer-1);
@@ -613,6 +631,43 @@ async function callJson(path, options) {
  * ⚠️ 上游的 JSON 是原样带回来的（宿主半边不重写）⇒ 这里能拿到 OECM 自己的
  *    `code` / `message` / `detail` / `required`，照抄即可。
  */
+/**
+ * 把后端那条**长失败消息**压成一句人话。
+ *
+ * 后端（`NetconfSnapshotLoader`）的消息里塞了三样用户不需要的东西：
+ *   ① 异常链（`NetconfConnectException：…：SshException：…`）；
+ *   ② 内部标识（`openconfig platform 的 <components/>`、`RPC 标签 get-components-full`、`步骤 components`）；
+ *   ③ 一段"为什么拒绝产出"的机制说明（三句）。
+ *
+ * 2026-11 裁决：用户不需要感知这些。正文只留"取不到什么 + 一句原因"，
+ * 原话仍在技术细节里（URL 加 ?raw=1 可见）。
+ */
+function humanStepError(msg) {
+  var m = String(msg === null || msg === undefined ? "" : msg);
+  // ② 去掉含内部标识的括号（`<components/>`、`步骤 xxx`、`RPC 标签 xxx`）
+  m = m.replace(/（[^）]*(?:<[^>]*>|步骤\s|RPC 标签)[^）]*）/g, "");
+  // ① 去掉异常链：`—— ` 之后全是排障细节；再从链里挑出最后一句人能读的原因
+  var chain = "";
+  var cut = m.indexOf("——");
+  if (cut >= 0) {
+    chain = m.slice(cut + 2);
+    m = m.slice(0, cut);
+  }
+  // ③ 去掉"为什么拒绝产出"那段机制说明（以"缺少任何一份数据"开头）
+  var why = m.indexOf("缺少任何一份数据");
+  if (why >= 0) m = m.slice(0, why);
+  m = m.trim().replace(/[。，,]$/, "");
+  // 卡片头已经写着"本次分步 · oxc-d" ⇒ 消息里的"设备 oxc-d 本次"是重复
+  m = m.replace(/^设备\s+\S+\s*本次取不到/, "取不到");
+  // 从异常链里找一个短原因（只认这几种，认不出就不猜）
+  var short = "";
+  var known = ["连接被拒绝", "连接超时", "认证失败", "主机密钥不符", "名称解析失败"];
+  for (var i = 0; i < known.length; i++) {
+    if (chain.indexOf(known[i]) >= 0) { short = known[i]; break; }
+  }
+  return short === "" ? m : m + "：" + short;
+}
+
 function describeCall(result) {
   // ⚠️ 宿主半边自己的错误（连不上上游 / 令牌读不到…）：**对象**形状 {code,message,detail}
   if (result.body.error !== undefined) {
@@ -1840,6 +1895,7 @@ function ReportTech(props) {
   });
   return jsxs("details", {
     "data-oecm-spike": "report-tech",
+    className: "oecm-tech",
     style: { borderTop: "1px solid " + T.line },
     children: [
       jsxs("summary", {
@@ -1910,7 +1966,7 @@ function ReportEmpty(props) {
       jsxs("details", {
         key: "tech",
         "data-oecm-spike": "page-report-empty-tech",
-        className: "oecm-details",
+        className: "oecm-details oecm-tech",
         style: { marginTop: T.s2, width: "100%", maxWidth: "560px", textAlign: "left" },
         children: [
           jsx("summary", { key: "s", className: "oecm-details-summary", children: "技术细节（后端原始字段）" }),
@@ -3004,7 +3060,8 @@ function StepRunPanel(props) {
           : null,
         row.message === ""
           ? null
-          : jsx("div", { key: "m", "data-oecm-spike": "step-run-message", style: { fontSize: "12px", color: T.dangerInk }, children: row.message }),
+          // 正文只给人话：异常链 / 内部标识 / "为什么拒绝产出"都不进正文（技术细节里另有原始字段）
+          : jsx("div", { key: "m", "data-oecm-spike": "step-run-message", style: { fontSize: "12px", color: T.dangerInk }, children: humanStepError(row.message) }),
         row.notice === null
           ? null
           : jsx("div", { key: "n", "data-oecm-spike": "step-run-notice", style: { fontSize: "12px", color: T.ink2 }, children: row.notice.text }),
@@ -3077,10 +3134,12 @@ function StepRunPanel(props) {
           : null,
         error === null
           ? null
-          : jsx(WizNote, { key: "e", slot: "step-run-error", tone: "danger", children: error.message }),
+          // 正文只给人话（异常链 / 内部标识 / 机制说明都不进正文）
+          : jsx(WizNote, { key: "e", slot: "step-run-error", tone: "danger", children: humanStepError(error.message) }),
         jsx("details", {
           key: "tech",
           "data-oecm-spike": "step-run-tech",
+          className: "oecm-tech",
           style: { borderTop: "1px solid " + T.line, marginTop: "4px" },
           children: [
             jsx("summary", { key: "s", style: { cursor: "pointer", userSelect: "none", padding: "7px 0", fontSize: "12px", color: T.ink3 }, children: "技术细节（后端原始字段）" }),
@@ -3531,7 +3590,7 @@ function DeviceScreen(props) {
   const deviceTechFold = jsxs("details", {
     key: "tech",
     "data-oecm-spike": "tech-details",
-    className: "oecm-details",
+    className: "oecm-details oecm-tech",
     children: [
       jsx("summary", {
         key: "s",
@@ -4053,6 +4112,7 @@ function DeviceScreen(props) {
     // ⚠️ 令牌层的挂载点：`--o-*` 只声明在 `.oecm-panel` 上（由 OecmPanel 的那个 <style> 注入）
     //    ⇒ 每一屏的根都必须带这个 class，否则这一屏里的 `var(--o-*)` 全是空值。
     className: "oecm-page oecm-panel",
+    "data-oecm-raw": OECM_SHOW_RAW,
     // 视图名在这里落成属性：浏览器量测/排障一眼能看出现在在哪一屏（单一真源是 OecmPanel 的 view）
     "data-view": mode,
     "data-device-id": deviceId,
@@ -5392,6 +5452,7 @@ function AddDeviceWizard(props) {
     return jsxs("details", {
       key: key,
       "data-oecm-spike": "wizard-tech-" + key,
+    className: "oecm-tech",
       style: { borderTop: "1px solid " + T.line },
       children: [
         jsxs("summary", {
@@ -6570,6 +6631,7 @@ function SentryPhaseLine(props) {
     kids.push(jsx("details", {
       key: "d",
       "data-oecm-spike": props.slot + "-tech",
+    className: "oecm-tech",
       style: { borderTop: "1px solid " + T.line },
       children: [
         jsx("summary", {
@@ -7095,7 +7157,7 @@ function CrossLinksView(props) {
   const tech = raw === null ? null : jsxs("details", {
     key: "tech",
     "data-oecm-spike": "cross-tech",
-    className: "oecm-details",
+    className: "oecm-details oecm-tech",
     children: [
       jsx("summary", { key: "s", className: "oecm-details-summary", children: "技术细节（后端原始字段）" }),
       jsxs("div", { key: "b", style: { padding: "0 14px 12px", display: "grid", gap: "7px" }, children: [
@@ -7370,6 +7432,7 @@ function DeviceListScreen(props) {
   const techFold = jsxs("details", {
     key: "tech",
     "data-oecm-spike": "tech-details",
+    className: "oecm-tech",
     open: techOpen,
     onToggle: function (e) { setTechOpen(e.target.open); },
     style: { borderTop: "1px solid " + T.line },
@@ -7416,6 +7479,7 @@ function DeviceListScreen(props) {
     // ⚠️ 令牌层挂在这个 class 上（见文件上方的 `.oecm-panel`）：**每个屏的根都要带它**，
     //    否则那一屏里的 `var(--o-*)` 全是空值（会静默退化成"没有颜色"）。
     className: "oecm-page oecm-panel",
+    "data-oecm-raw": OECM_SHOW_RAW,
     "data-view": "list",
     children: [
       jsxs("header", {
@@ -7516,6 +7580,7 @@ function AddDevicePage(props) {
   return jsxs("div", {
     "data-oecm-spike": "panel-root",
     className: "oecm-page oecm-panel",
+    "data-oecm-raw": OECM_SHOW_RAW,
     "data-view": "add",
     children: [
       jsxs("header", {

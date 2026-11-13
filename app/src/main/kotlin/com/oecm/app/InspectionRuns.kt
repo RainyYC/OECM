@@ -517,8 +517,14 @@ internal class InspectionRunSteps(
                 step = step, state = StepState.FAILED,
                 durationMs = elapsedMs(startedNanos),
                 code = "step_failed",
-                message = "这一步取不到：${e.message}（步骤 ${e.step.wire}）",
-            ))), step, "step_failed", "这一步取不到：${e.message}")
+                // 2026-11：**原样**转出引擎的消息，不再套"这一步取不到：…（步骤 xxx）"。
+                //   · 前缀"这一步取不到"是废话：失败的步骤本身就在 `step` 字段里，
+                //     面板那一行也写着"✗ 失败"；
+                //   · 后缀"（步骤 xxx）"与 `step` 字段、与面板的行标题**三处重复**；
+                //   · 套壳还把消息推长到 400+ 字，把"连接被拒绝"这个唯一有用的信息埋掉。
+                //   压缩成人话由**展示侧**负责（面板 `humanStepError`），后端只给事实。
+                message = e.message ?: "取不到这一步的数据",
+            ))), step, "step_failed", e.message ?: "取不到这一步的数据")
         } finally {
             runCatching { transport.close() }
         }
