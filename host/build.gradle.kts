@@ -26,6 +26,10 @@ dependencies {
     //   本轮只让**新的**变化记录与设备数据进库；存量文件（设备表/凭据/审计）不动，
     //   避免一次性大迁移。
     implementation(libs.sqlite.jdbc)
+    implementation(libs.exposed.core)
+    implementation(libs.exposed.jdbc)
+    implementation(libs.exposed.java.time)
+    // JDBI 暂时保留（旧存储层未删完）：等 B 批次收尾一起移除
     implementation(libs.jdbi.core)
     implementation(libs.jdbi.kotlin)
 

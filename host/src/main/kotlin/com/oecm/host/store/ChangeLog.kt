@@ -1,34 +1,26 @@
 /*
- * OECM — host
- * **变化记录**（每次巡检刷新设备数据，追加一条）
+ * OECM — host.store
+ * **变化记录**（追加）+ **每设备当前数据**（覆盖写）
  *
- * ============================================================================
- * 【它回答什么问题】
- *
- *   · "刚才那一步改了什么？"                   ⇒ 直接读
- *   · "结论为什么从 PASS 变成 FAIL？"          ⇒ 看最后几条
- *   · "这台设备今天被谁刷新过几次？"           ⇒ 按 device+at 聚合
- *
- * 【它不回答什么】
- *
- *   · "重建三天前 10:03 的完整数据状态" —— 那需要"基线 + 连续 diff"，
- *     中间有缺口（重启/清理）就会失真。本轮**不做重放**，只做"变了什么"。
- *     要重放时，再加定期 checkpoint（这是有意的边界，不是遗漏）。
- *
- * ============================================================================
- * 【为什么不进审计日志】
- *
- *   审计日志是"谁做了什么"（哈希链、每次完整性校验要读全文件）；把每次巡检的
- *   几千条字段变化塞进去，会把完整性校验拖垮，也让两种信息互相污染。
- *   ⇒ 变化记录独立成表；审计里只留一条摘要（含 digest 对比）。
- * ============================================================================
+ * 两者都在 Exposed 的 DSL 上；关键性质见各方法注释：
+ *   · 原子（与业务变更同事务，由调用方用 `SqliteStore.tx {}` 包住）；
+ *   · 防重（`(attempt_id, kind)` 唯一索引）；
+ *   · "从未取过"与"取过但空"可区分（`read` 返回 null vs 空 payload）。
  */
 package com.oecm.host.store
 
-import org.jdbi.v3.core.Handle
-import org.jdbi.v3.core.Jdbi
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.ResultRow
+import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.deleteWhere
+import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.upsert
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.greaterEq
 
-/** 变化记录。字段含义见 [ChangeLog] 的说明。 */
 data class ChangeRecord(
     val device: String,
     val at: Long,
@@ -43,16 +35,15 @@ data class ChangeRecord(
     val removed: List<String> = emptyList(),
     val changed: List<FieldChange> = emptyList(),
     val truncated: Boolean = false,
+    val generation: Int = 1,
 ) {
     enum class Outcome { OK, PARTIAL, FAILED }
-
     data class FieldChange(val key: String, val field: String, val before: String, val after: String)
 
     val countAdded: Int get() = added.size
     val countRemoved: Int get() = removed.size
     val countChanged: Int get() = changed.size
 
-    /** 一句话摘要（进审计日志用）：`+3 −1 ~47 ab12→cd34`。 */
     fun summary(): String =
         "device=$device step=$step kind=$kind outcome=${outcome.name.lowercase()} " +
             "+$countAdded -$countRemoved ~$countChanged " +
@@ -60,120 +51,69 @@ data class ChangeRecord(
             (if (truncated) " truncated=true" else "")
 }
 
-class ChangeLog(private val jdbi: Jdbi) {
+class ChangeLog(private val db: Database) {
 
-    /**
-     * 追加一条。返回自增 id。
-     *
-     * ⚠️ 唯一索引 `(attempt_id, kind)`：同一 attempt 的同一类数据只允许一条。
-     *    一次重试若重复写入，会**抛异常**而不是静默再多一条 —— 让"变化发生了两次"
-     *    这种假象无法产生。（调用方在事务里，异常即整体回滚。）
-     */
-    fun append(record: ChangeRecord): Long = jdbi.open().use { append(it, record) }
-
-    /**
-     * 在**调用方的事务**里追加。
-     *
-     * ⚠️⚠️ 这是本类最容易被写错的地方：如果内部自己 `open()`，它会用**另一条连接**，
-     *    于是"事务回滚"管不到它 —— 测试里出现的现象是"数据回滚了、记录还在"（或反之）。
-     *    JDBI 的 Handle 是连接的载体，必须由事务方传进来。
-     */
-    fun append(h: Handle, record: ChangeRecord): Long {
-            return h.createUpdate(
-                """
-                INSERT INTO data_changes
-                  (device, at, step, attempt_id, actor, outcome, kind,
-                   before_digest, after_digest, added, removed, changed,
-                   n_added, n_removed, n_changed, truncated)
-                VALUES
-                  (:device, :at, :step, :attemptId, :actor, :outcome, :kind,
-                   :beforeDigest, :afterDigest, :added, :removed, :changed,
-                   :nAdded, :nRemoved, :nChanged, :truncated)
-                """.trimIndent(),
-            )
-                .bind("device", record.device)
-                .bind("at", record.at)
-                .bind("step", record.step)
-                .bind("attemptId", record.attemptId)
-                .bind("actor", record.actor)
-                .bind("outcome", record.outcome.name)
-                .bind("kind", record.kind)
-                .bind("beforeDigest", record.beforeDigest)
-                .bind("afterDigest", record.afterDigest)
-                .bind("added", encodeList(record.added))
-                .bind("removed", encodeList(record.removed))
-                .bind("changed", encodeChanges(record.changed))
-                .bind("nAdded", record.countAdded)
-                .bind("nRemoved", record.countRemoved)
-                .bind("nChanged", record.countChanged)
-                .bind("truncated", if (record.truncated) 1 else 0)
-                .executeAndReturnGeneratedKeys("id")
-                .mapTo(Long::class.java)
-                .one()
+    fun append(record: ChangeRecord): Long = transaction(db) {
+        DataChanges.insert {
+            it[deviceId] = record.device
+            it[generation] = record.generation
+            it[at] = record.at
+            it[step] = record.step
+            it[attemptId] = record.attemptId
+            it[actor] = record.actor
+            it[outcome] = record.outcome.name
+            it[kind] = record.kind
+            it[beforeDigest] = record.beforeDigest
+            it[afterDigest] = record.afterDigest
+            it[added] = encodeList(record.added)
+            it[removed] = encodeList(record.removed)
+            it[changed] = encodeChanges(record.changed)
+            it[nAdded] = record.countAdded
+            it[nRemoved] = record.countRemoved
+            it[nChanged] = record.countChanged
+            it[truncated] = if (record.truncated) 1 else 0
+        } get DataChanges.id
     }
 
-    /** 某设备最近 [limit] 条（按时间倒序）。 */
-    fun recent(device: String, limit: Int = 50): List<ChangeRecord> =
-        jdbi.open().use { recent(it, device, limit) }
-
-    fun recent(h: Handle, device: String, limit: Int = 50): List<ChangeRecord> {
-            return h.createQuery(
-                "SELECT * FROM data_changes WHERE device = :device ORDER BY at DESC, id DESC LIMIT :limit",
-            )
-                .bind("device", device)
-                .bind("limit", limit)
-                .map { rs, _ -> fromRow(rs) }
-                .list()
+    fun recent(device: String, limit: Int = 50): List<ChangeRecord> = transaction(db) {
+        DataChanges.selectAll()
+            .where { DataChanges.deviceId eq device }
+            .orderBy(DataChanges.at to SortOrder.DESC)
+            .limit(limit)
+            .map { it.toRecord() }
     }
 
-    /** 某设备在 [sinceMillis] 之后的变化（按时间正序，用于"数据是怎么变成现在这样的"）。 */
-    fun since(device: String, sinceMillis: Long): List<ChangeRecord> =
-        jdbi.open().use { since(it, device, sinceMillis) }
-
-    fun since(h: Handle, device: String, sinceMillis: Long): List<ChangeRecord> {
-            return h.createQuery(
-                "SELECT * FROM data_changes WHERE device = :device AND at >= :since ORDER BY at, id",
-            )
-                .bind("device", device)
-                .bind("since", sinceMillis)
-                .map { rs, _ -> fromRow(rs) }
-                .list()
+    fun since(device: String, sinceMillis: Long): List<ChangeRecord> = transaction(db) {
+        DataChanges.selectAll()
+            .where { DataChanges.deviceId eq device and (DataChanges.at greaterEq sinceMillis) }
+            .orderBy(DataChanges.at to SortOrder.ASC)
+            .map { it.toRecord() }
     }
 
-    fun countFor(device: String): Int =
-        jdbi.open().use { h ->
-            h.createQuery("SELECT COUNT(*) FROM data_changes WHERE device = :device")
-                .bind("device", device)
-                .mapTo(Int::class.java)
-                .one()
-        }
+    fun countFor(device: String): Int = transaction(db) {
+        DataChanges.selectAll().where { DataChanges.deviceId eq device }.count().toInt()
+    }
 
-    private fun fromRow(rs: java.sql.ResultSet): ChangeRecord = ChangeRecord(
-        device = rs.getString("device"),
-        at = rs.getLong("at"),
-        step = rs.getString("step"),
-        attemptId = rs.getString("attempt_id"),
-        actor = rs.getString("actor"),
-        outcome = ChangeRecord.Outcome.valueOf(rs.getString("outcome")),
-        kind = rs.getString("kind"),
-        beforeDigest = rs.getString("before_digest"),
-        afterDigest = rs.getString("after_digest"),
-        added = decodeList(rs.getString("added")),
-        removed = decodeList(rs.getString("removed")),
-        changed = decodeChanges(rs.getString("changed")),
-        truncated = rs.getInt("truncated") != 0,
+    private fun ResultRow.toRecord() = ChangeRecord(
+        device = this[DataChanges.deviceId],
+        at = this[DataChanges.at],
+        step = this[DataChanges.step],
+        attemptId = this[DataChanges.attemptId],
+        actor = this[DataChanges.actor],
+        outcome = ChangeRecord.Outcome.valueOf(this[DataChanges.outcome]),
+        kind = this[DataChanges.kind],
+        beforeDigest = this[DataChanges.beforeDigest],
+        afterDigest = this[DataChanges.afterDigest],
+        added = decodeList(this[DataChanges.added]),
+        removed = decodeList(this[DataChanges.removed]),
+        changed = decodeChanges(this[DataChanges.changed]),
+        truncated = this[DataChanges.truncated] != 0,
+        generation = this[DataChanges.generation],
     )
 
-    /**
-     * 列表编码：用 **US（0x1F）** 分隔，不用逗号 —— 设备返回的字符串里可能有逗号
-     * （`"a,b"` 这种口名少见但合法），用逗号会把一条劈成两条。
-     */
     private fun encodeList(items: List<String>): String = items.joinToString(SEP)
+    private fun decodeList(raw: String): List<String> = if (raw.isEmpty()) emptyList() else raw.split(SEP)
 
-    private fun decodeList(raw: String): List<String> =
-        if (raw.isEmpty()) emptyList() else raw.split(SEP)
-
-    /** `key\u001Ffield\u001Fbefore\u001Fafter` 一组，组间用 RS（0x1E）。 */
     private fun encodeChanges(items: List<ChangeRecord.FieldChange>): String =
         items.joinToString(GROUP_SEP) { it.key + SEP + it.field + SEP + it.before + SEP + it.after }
 
@@ -181,8 +121,7 @@ class ChangeLog(private val jdbi: Jdbi) {
         if (raw.isEmpty()) return emptyList()
         return raw.split(GROUP_SEP).mapNotNull { part ->
             val f = part.split(SEP)
-            if (f.size < 4) return@mapNotNull null
-            ChangeRecord.FieldChange(f[0], f[1], f[2], f[3])
+            if (f.size < 4) null else ChangeRecord.FieldChange(f[0], f[1], f[2], f[3])
         }
     }
 
@@ -190,4 +129,75 @@ class ChangeLog(private val jdbi: Jdbi) {
         const val SEP = "\u001F"
         const val GROUP_SEP = "\u001E"
     }
+}
+
+// ============================================================================
+// 每设备一份当前巡检数据
+// ============================================================================
+
+data class DeviceDataRow(
+    val device: String,
+    val kind: String,
+    val payload: ByteArray,
+    val fetchedAt: Long,
+    val digest: String,
+    val partial: Boolean,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is DeviceDataRow && device == other.device && kind == other.kind &&
+            payload.contentEquals(other.payload) && fetchedAt == other.fetchedAt &&
+            digest == other.digest && partial == other.partial
+
+    override fun hashCode(): Int {
+        var r = device.hashCode()
+        r = 31 * r + kind.hashCode()
+        r = 31 * r + payload.contentHashCode()
+        r = 31 * r + fetchedAt.hashCode()
+        r = 31 * r + digest.hashCode()
+        r = 31 * r + partial.hashCode()
+        return r
+    }
+}
+
+class DeviceDataTable(private val db: Database) {
+
+    fun upsert(row: DeviceDataRow) {
+        transaction(db) {
+            DeviceData.upsert {
+                it[deviceId] = row.device
+                it[kind] = row.kind
+                it[payload] = row.payload
+                it[fetchedAt] = row.fetchedAt
+                it[digest] = row.digest
+                it[partial] = if (row.partial) 1 else 0
+            }
+        }
+    }
+
+    fun read(device: String, kind: String): DeviceDataRow? = transaction(db) {
+        DeviceData.selectAll()
+            .where { DeviceData.deviceId eq device and (DeviceData.kind eq kind) }
+            .map { it.toRow() }
+            .singleOrNull()
+    }
+
+    fun readAll(device: String): List<DeviceDataRow> = transaction(db) {
+        DeviceData.selectAll()
+            .where { DeviceData.deviceId eq device }
+            .orderBy(DeviceData.kind to SortOrder.ASC)
+            .map { it.toRow() }
+    }
+
+    fun delete(device: String): Int = transaction(db) {
+        DeviceData.deleteWhere { DeviceData.deviceId eq device }
+    }
+
+    private fun ResultRow.toRow() = DeviceDataRow(
+        device = this[DeviceData.deviceId],
+        kind = this[DeviceData.kind],
+        payload = this[DeviceData.payload],
+        fetchedAt = this[DeviceData.fetchedAt],
+        digest = this[DeviceData.digest],
+        partial = this[DeviceData.partial] != 0,
+    )
 }
