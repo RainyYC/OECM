@@ -2644,22 +2644,20 @@ function runDurationText(ms) {
 /**
  * 一次分步会话 → 每一行要显示的东西（纯函数：渲染与测试共用同一份判据）。
  *
- * @param input `{ run, busyWire, notices, durations, deviceId }`
+ * @param input `{ run, busyWire, durations, deviceId }`
  *   · `run`: `null`（还没有会话）| `{runId, device, steps, done, failed, reportId}`
  *     （`steps` 可以是 `[{step,state}]` 也可以是 wire 名字符串数组）
  *   · `busyWire`: 正在执行的那一步（空串 = 没有在跑）
- *   · `notices`: `{wire: {kind, text}}`（重跑结果）
  *   · `durations`: `{wire: ms}`
  * @returns `{ started, complete, header, rows, conclude, canDiscard, sentryNotRun }`
  *   · `rows`: 前 5 步；`conclude`: 第 6 步（单独给，因为它有"出结论"的专属语义）
- *   · 每行 `{wire, no, name, write, label, state, stateText, actionLabel, enabled, disabledTitle, notice, message}`
+ *   · 每行 `{wire, no, name, write, label, state, stateText, actionLabel, enabled, disabledTitle, message}`
  *   · `state`: `pending`｜`running`｜`done`｜`failed`
  */
 function stepRunView(input) {
   const src = input !== null && input !== undefined ? input : {};
   const run = src.run !== null && src.run !== undefined && typeof src.run === "object" ? src.run : null;
   const busyWire = typeof src.busyWire === "string" ? src.busyWire : "";
-  const notices = src.notices !== null && src.notices !== undefined && typeof src.notices === "object" ? src.notices : {};
   const durations = src.durations !== null && src.durations !== undefined && typeof src.durations === "object" ? src.durations : {};
 
   // ---- 会话状态 → wire → state（后端 GET 给 steps[{step,state}]；建会话时给的是 done:[]） ----
@@ -2749,7 +2747,6 @@ function stepRunView(input) {
     let disabledTitle = "";
     if (busyWire !== "") disabledTitle = "正在执行 " + runStepLabel(busyWire) + "…";
     else if (missing.length > 0) disabledTitle = missingTitle(missing);
-    const notice = Object.prototype.hasOwnProperty.call(notices, wire) ? notices[wire] : null;
     const failure = failedByWire[wire] || null;
     return {
       wire: d.wire,
@@ -2762,7 +2759,6 @@ function stepRunView(input) {
       actionLabel: actionLabel,
       enabled: enabled,
       disabledTitle: disabledTitle,
-      notice: notice,
       message: failure === null ? "" : failure.message,
       code: failure === null ? "" : failure.code,
     };
@@ -2774,7 +2770,9 @@ function stepRunView(input) {
   //   ⇒ 报告区仍是**上一份**报告，必须说清"它不属于这一轮"，否则会被当成当前结论。
   // ⚠️ 不看 `reportId`：后端重跑清掉 conclude 时**保留**旧的 reportId（`reportId ?: run.reportId`），
   //    所以判据是"这一轮出过结论、而现在结论不在这一轮里了"。
-  const staleReport = run !== null && src.hadConclude === true && conclude !== null && conclude.state !== "done";
+  // ★ 结论是否失效由**服务端**派生（结论时刻 < 最新取数时刻），面板不再自己推：
+  //    自己推会出现"面板以为失效、后端以为没事"两套判据。
+  const staleReport = run !== null && conclusionStale && concludedAt !== "";
   // ⑥ 的可用性：前置（①③④⑤）全完成即可出结论；② 不影响可用性（见下 sentryNotRun）
   const sentryDone = doneOf("sentry");
   const started = run !== null;
@@ -2887,25 +2885,6 @@ function stepRunSnapshot(result) {
   };
 }
 
-/**
- * 重跑结果 → 一条**事实陈述**（三种分支：无变化 / 有变化且清空了谁 / 没给这个字段）。
- * ⚠️ 不写"因为…所以…"：用户要的是"发生了什么"，不是面板的解释。
- */
-function rerunNotice(rerun) {
-  if (rerun === null || rerun === undefined || typeof rerun !== "object") return null;
-  if (!Object.prototype.hasOwnProperty.call(rerun, "changed")) return null;
-  if (runFlag(rerun.changed) === false) return { kind: "kept", text: "数据无变化，后续步骤保留", cleared: [] };
-  const cleared = Array.isArray(rerun.cleared) ? rerun.cleared.map(function (w) { return textOf(w); }) : [];
-  const names = cleared.map(function (w) {
-    const d = runStepDef(w);
-    return d === null ? "" : d.no + " " + d.name;
-  }).filter(function (x) { return x !== ""; });
-  return {
-    kind: "cleared",
-    text: "数据有变化，已清空：" + (names.length === 0 ? "无后续步骤" : names.join("、")),
-    cleared: cleared,
-  };
-}
 /** @oecm-step-run:end */
 
 /**
@@ -2924,7 +2903,6 @@ function StepRunPanel(props) {
 
   const [run, setRun] = React.useState(null);
   const [busy, setBusy] = React.useState("");
-  const [notices, setNotices] = React.useState({});
   const [durations, setDurations] = React.useState({});
   /** `{kind:"step", wire}` | `{kind:"discard"}` —— 需要二次确认的动作 */
   const [confirm, setConfirm] = React.useState(null);
@@ -2938,7 +2916,6 @@ function StepRunPanel(props) {
   const view = stepRunView({
     run: run,
     busyWire: busy,
-    notices: notices,
     durations: durations,
     hadConclude: hadConclude,
     deviceId: String(props.deviceId),
@@ -2965,7 +2942,6 @@ function StepRunPanel(props) {
   const start = function () {
     if (busy !== "") return;
     setConfirm(null);
-    setNotices({});
     setDurations({});
     setHadConclude(false);
     refresh();
@@ -2996,10 +2972,6 @@ function StepRunPanel(props) {
         setDurations(function (d) { const n = Object.assign({}, d); n[wire] = out.durationMs; return n; });
       }
       // ★ 只有**重跑**才给"数据有无变化"的提示（首次运行的 rerun 是空效果，写出来会误导）
-      if (wasDone) {
-        const notice = rerunNotice(out.rerun);
-        setNotices(function (m) { const n = Object.assign({}, m); if (notice === null) delete n[wire]; else n[wire] = notice; return n; });
-      }
       setError(null);
       if (wire === "conclude" && out.reportId !== "") setHadConclude(true);
       if (wire === "conclude" && out.reportId !== "" && typeof props.onReportRefresh === "function") props.onReportRefresh();
@@ -3016,8 +2988,7 @@ function StepRunPanel(props) {
       const out = stepRunSnapshot(r);
       if (out.ok) {
         setRun(null);
-        setNotices({});
-        setDurations({});
+            setDurations({});
         setHadConclude(false);
         setError(null);
         setLastRaw(out.raw);
@@ -3094,11 +3065,8 @@ function StepRunPanel(props) {
           ? null
           // 正文只给人话：异常链 / 内部标识 / "为什么拒绝产出"都不进正文（技术细节里另有原始字段）
           : jsx("div", { key: "m", "data-oecm-spike": "step-run-message", style: { fontSize: "12px", color: T.dangerInk }, children: humanStepError(row.message) }),
-        row.notice === null
-          ? null
-          : jsx("div", { key: "n", "data-oecm-spike": "step-run-notice", style: { fontSize: "12px", color: T.ink2 }, children: row.notice.text }),
         row.wire === "conclude" && view.sentryNotRun
-          ? jsx("div", { key: "sn", "data-oecm-spike": "step-run-sentry-not-run", style: { fontSize: "12px", color: T.ink3 }, children: "哨兵未运行：本轮 #9 取的是设备当前值" })
+          ? jsx("div", { key: "sn", "data-oecm-spike": "step-run-sentry-not-run", style: { fontSize: "12px", color: T.ink3 }, children: "哨兵未运行：#9 取的是设备当前值" })
           : null,
       ],
     });
@@ -3176,8 +3144,8 @@ function StepRunPanel(props) {
           children: [
             jsx("summary", { key: "s", style: { cursor: "pointer", userSelect: "none", padding: "7px 0", fontSize: "12px", color: T.ink3 }, children: "技术细节（后端原始字段）" }),
             jsxs("div", { key: "b", style: { display: "grid", gap: "6px", padding: "0 0 8px" }, children: [
-              jsx(TechRow, { key: "route", slot: "step-run-tech-route", label: "路由", value: "POST oecm/inspection/runs · POST oecm/inspection/runs/steps" }),
-              jsx(TechRow, { key: "run", slot: "step-run-tech-run", label: "会话", value: run === null ? "（没有会话）" : JSON.stringify(run) }),
+              jsx(TechRow, { key: "route", slot: "step-run-tech-route", label: "路由", value: "GET/POST/DELETE oecm/inspection/steps?device=&step=" }),
+              jsx(TechRow, { key: "run", slot: "step-run-tech-run", label: "当前数据", value: run === null ? "（没读到）" : JSON.stringify(run) }),
               jsx(TechRow, { key: "last", slot: "step-run-tech-last", label: "最近一次响应", value: lastRaw === null ? "（还没有）" : JSON.stringify(lastRaw) }),
               error === null ? null : jsx(TechRow, { key: "err", slot: "step-run-tech-code", label: "错误码", value: error.code }),
             ] }),

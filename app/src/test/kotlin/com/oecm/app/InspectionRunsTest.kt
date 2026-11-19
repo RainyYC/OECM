@@ -74,7 +74,6 @@ class InspectionRunsTest {
     )
 
     private fun runWith(snapshot: DeviceSnapshot): InspectionRun = InspectionRun(
-        runId = "run-test",
         device = "DEV-1",
         snapshot = snapshot,
         steps = emptyMap(),

@@ -127,7 +127,6 @@ internal data class StepRecord(
 
 /** 一个分步会话。 */
 internal data class InspectionRun(
-    val runId: String,
     val device: String,
     /** 累积中的快照片段（每步 copy 合并）。 */
     val snapshot: DeviceSnapshot,
@@ -296,7 +295,6 @@ internal class InspectionRunSteps(
             if (DeviceDataStore.Kind.SENTRY in have) put(RunStep.SENTRY, StepRecord(RunStep.SENTRY, StepState.DONE))
         }
         val synthetic = InspectionRun(
-            runId = "current:" + device,
             device = device,
             snapshot = emptySnapshot(device),
             steps = steps,
@@ -382,7 +380,7 @@ internal class InspectionRunSteps(
                 step = step.wire,
                 actor = "api",
                 // ⚠️ 一次执行一个 attempt 值：同一 run 里重跑同一步不该被唯一索引拒掉
-                attemptId = "${run.runId}:${step.wire}:${System.nanoTime()}",
+                attemptId = "${run.device}:${step.wire}:${System.nanoTime()}",
             )
         }
     }

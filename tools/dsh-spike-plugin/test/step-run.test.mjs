@@ -52,7 +52,7 @@ function loadClient() {
   const exportsObj = {};
   const factory = new Function(
     "require", "exports", "module",
-    source + "\nreturn { RUN_STEP_DEFS, RUN_STEP_PREREQ, runStepDef, runStepLabel, runDurationText, stepRunView, stepRunResult, stepRunSnapshot, rerunNotice };",
+    source + "\nreturn { RUN_STEP_DEFS, RUN_STEP_PREREQ, runStepDef, runStepLabel, runDurationText, stepRunView, stepRunResult, stepRunSnapshot };",
   );
   return factory(requireStub, exportsObj, { exports: exportsObj });
 }
@@ -68,7 +68,7 @@ function runOf(states, extra) {
     reportId: "",
   }, extra ?? {});
 }
-const view = (states, extra) => loadClient().stepRunView(Object.assign({ run: runOf(states), busyWire: "", notices: {}, durations: {}, deviceId: "oxc-d" }, extra ?? {}));
+const view = (states, extra) => loadClient().stepRunView(Object.assign({ run: runOf(states), busyWire: "", durations: {}, deviceId: "oxc-d" }, extra ?? {}));
 const rowOf = (v, wire) => (wire === "conclude" ? v.conclude : v.rows.filter(function (r) { return r.wire === wire; })[0]);
 
 // ===========================================================================
@@ -105,7 +105,7 @@ test("★★① 六步顺序与前置**对后端 `RunStep` 枚举逐字校验**�
 test("★★② 按钮文案：未运行=运行、完成=重跑、失败=重试、运行中=运行中…（且单飞）", () => {
   const L = loadClient();
   // 刚建会话：① 可点；② 被①挡住；③④⑤ 可点；⑥ 被①③④⑤挡住
-  const idle = L.stepRunView({ run: runOf({}), busyWire: "", notices: {}, durations: {}, deviceId: "oxc-d" });
+  const idle = L.stepRunView({ run: runOf({}), busyWire: "", durations: {}, deviceId: "oxc-d" });
   assert.equal(idle.started, true);
   assert.equal(rowOf(idle, "components").actionLabel, "运行");
   assert.equal(rowOf(idle, "components").enabled, true);
@@ -154,28 +154,6 @@ test("★★② 按钮文案：未运行=运行、完成=重跑、失败=重试�
 // ③ 重跑提示三分支
 // ===========================================================================
 
-test("★★③ 重跑提示：无变化 / 有变化且清空了谁 / 没给字段就不提示", () => {
-  const L = loadClient();
-  assert.deepEqual(
-    [L.rerunNotice({ changed: false, cleared: [], kept: ["components", "sentry"] }).text],
-    ["数据无变化，后续步骤保留"],
-  );
-  const cleared = L.rerunNotice({ changed: true, cleared: ["sentry", "links"], kept: ["components"] });
-  assert.equal(cleared.kind, "cleared");
-  assert.equal(cleared.text, "数据有变化，已清空：② 哨兵检测、③ 交叉链路");
-  assert.deepEqual(cleared.cleared, ["sentry", "links"]);
-  // 有变化但没清任何东西（例如 conclude 重跑）：也说"有变化"，不编"无后续步骤"
-  assert.equal(L.rerunNotice({ changed: true, cleared: [], kept: [] }).text, "数据有变化，已清空：无后续步骤");
-  // 没给这个字段 ⇒ 不提示（旧后端）
-  assert.equal(L.rerunNotice(undefined), null);
-  assert.equal(L.rerunNotice({}), null);
-  assert.equal(L.rerunNotice(null), null);
-});
-
-// ===========================================================================
-// ④ 响应解析（成功 / 失败 / 409 / 404 / 宿主错误）
-// ===========================================================================
-
 test("★★④ 响应解析：成功/失败都看 `state`；409/404 只转述后端原话（码进折叠）", () => {
   const L = loadClient();
   const ok = L.stepRunResult({ status: 200, body: { ok: true, response: { runId: "r1", step: "components", state: "ok", durationMs: 1200, summary: { ports: "272" }, done: ["components"], next: "sentry", rerun: { changed: false, cleared: [], kept: ["components"] }, reportId: null } } });
@@ -208,30 +186,25 @@ test("★★④ 响应解析：成功/失败都看 `state`；409/404 只转述�
   assert.deepEqual(snap.run.steps.map(function (x) { return x.step; }), ["components", "sentry"]);
 });
 
-test("★★③-补 重跑把结论清掉后 ⇒ **本轮结论已失效**（报告区那份是上一轮）；没出过结论则不提示", () => {
+test("★★③-补 结论过时由**服务端**派生：conclusionStale ⇒ 提示；没有结论 ⇒ 不提示", () => {
   const L = loadClient();
-  // 出过结论（hadConclude），但重跑 components 把 conclude 清了 ⇒ 必须提示
   const stale = L.stepRunView({
-    run: runOf({ components: "done", sentry: "done", links: "done", topologies: "done", alarms: "done" }, { reportId: "oxc-d@2026" }),
-    busyWire: "", notices: {}, durations: {}, hadConclude: true, deviceId: "oxc-d",
+    run: Object.assign(runOf({ components: "done", sentry: "done", links: "done", topologies: "done", alarms: "done" }), {
+      concludedAt: "2026-11-19T08:00:00Z", conclusionStale: true,
+    }),
+    busyWire: "", durations: {}, deviceId: "oxc-d",
   });
-  assert.equal(stale.staleReport, true, "结论被清掉后没有提示报告已失效");
-  // 没出过结论 ⇒ 不提示（报告区可能是更早的整轮报告，不归这一轮管）
-  const never = L.stepRunView({ run: runOf({ components: "done" }), busyWire: "", notices: {}, durations: {}, deviceId: "oxc-d" });
-  assert.equal(never.staleReport, false);
-  // 结论还在 ⇒ 不提示
-  const ok = L.stepRunView({
-    run: runOf({ components: "done", sentry: "done", links: "done", topologies: "done", alarms: "done", conclude: "done" }, { reportId: "oxc-d@2026" }),
-    busyWire: "", notices: {}, durations: {}, hadConclude: true, deviceId: "oxc-d",
+  assert.equal(stale.staleReport, true, "过时的结论必须提示（否则用户会把它当成这一轮的）");
+  const fresh = L.stepRunView({
+    run: Object.assign(runOf({ components: "done", sentry: "done", links: "done", topologies: "done", alarms: "done" }), {
+      concludedAt: "2026-11-19T08:00:00Z", conclusionStale: false,
+    }),
+    busyWire: "", durations: {}, deviceId: "oxc-d",
   });
-  assert.equal(ok.staleReport, false);
-  assert.equal(ok.complete, true);
-  assert.equal(ok.header, "本次分步已完成");
+  assert.equal(fresh.staleReport, false, "不过时就不该提示");
+  const none = L.stepRunView({ run: runOf({}), busyWire: "", durations: {}, deviceId: "oxc-d" });
+  assert.equal(none.staleReport, false, "没出过结论不提示");
 });
-
-// ===========================================================================
-// ⑤ 宿主半边：三条路由 + 120s 单步预算 + 查询串透传
-// ===========================================================================
 
 test("★★⑤ 宿主半边：/oecm/inspection/steps（GET/POST/DELETE）在，device+step 原样透传，单步 120s", async () => {
   const { mkdtemp, writeFile } = await import("node:fs/promises");
