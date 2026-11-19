@@ -53,6 +53,7 @@ class AppRuntimeTest {
                 appendLine("oecm.credentials.file=${tmp.resolve("oecm-credentials.tsv").asPropsValue()}")
                 appendLine("oecm.web.authFile=${tmp.resolve("api-auth.tsv").asPropsValue()}")
                 appendLine("oecm.devices.dir=${tmp.resolve("oecm-devices").asPropsValue()}")
+                appendLine("oecm.store.db=${tmp.resolve("oecm.db").asPropsValue()}")
                 appendLine("oecm.scheduler.maxConcurrent=4")
                 append(extra)
             },
@@ -70,7 +71,7 @@ class AppRuntimeTest {
      */
     private fun assertLandsWhereConfigured(cfg: AppConfig) {
         assertEquals(tmp.resolve("plugins"), cfg.pluginsDir, "插件目录被配置解析改写了（properties 转义？）")
-        assertEquals(tmp.resolve("audit.jsonl"), cfg.auditPath, "审计落点被配置解析改写了（properties 转义？）")
+        assertEquals(tmp.resolve("oecm.db"), cfg.storeDb, "数据库落点被配置解析改写了（properties 转义？）")
     }
 
     @Test
@@ -125,15 +126,15 @@ class AppRuntimeTest {
 
         // ★ 断言半径：审计**文件**必须落在配置指定的位置（关掉之后才可能落盘完成）
         assertTrue(
-            Files.isRegularFile(tmp.resolve("audit.jsonl")),
-            "审计记录没有落在配置指定的路径 ${tmp.resolve("audit.jsonl")}——" +
+            Files.isRegularFile(tmp.resolve("oecm.db")),
+            "审计没有落在数据库（oecm.db）——" +
                 "这正是 properties 反斜杠转义会造成的失效形态（落到相对位置，且不会报错）",
         )
         // ★ 反向断言：模块目录（测试进程的工作目录）里**不得**出现被转义吃坏的审计文件。
         //    这条在 Linux 上恒真（没有反斜杠），但它是给 Windows 留的防线：
         //    一旦有人再写裸路径，Windows 上就会在这里红，而不是"静默换个地方写"。
         val stray = Files.list(Path.of(".")).use { s ->
-            s.map { it.fileName.toString() }.filter { it.contains("audit.jsonl") }.toList()
+            s.map { it.fileName.toString() }.filter { it.contains("oecm.db") }.toList()
         }
         assertTrue(stray.isEmpty(), "模块目录里出现了审计文件：$stray（路径被转义吃掉的典型症状）")
 

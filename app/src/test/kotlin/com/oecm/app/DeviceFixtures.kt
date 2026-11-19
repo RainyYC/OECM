@@ -29,7 +29,8 @@ internal object DeviceFixtures {
         fingerprint: String? = null,
         createdBy: String = "test",
     ): Path {
-        FileDeviceTable.open(devicesDir(dir)).create(id, host, port, fingerprint, createdBy)
+        val store = com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))
+        com.oecm.host.device.SqliteDeviceTable(store).create(id, host, port, fingerprint, createdBy)
         return devicesDir(dir)
     }
 

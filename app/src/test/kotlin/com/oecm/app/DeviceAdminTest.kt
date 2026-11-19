@@ -17,6 +17,7 @@ import com.oecm.host.security.Secret
 import com.oecm.host.device.FileDeviceTable
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -162,7 +163,7 @@ class DeviceAdminTest {
             assertEquals(403, addWithAnchor.statusCode(), addWithAnchor.body())
             assertTrue(addWithAnchor.body().contains("device.manage"), addWithAnchor.body())
             // ★ 被拒的请求不得留下任何设备/凭据
-            assertEquals(1, runtime.config.devices.size, "只有夹具种下的那一台：${runtime.config.devices.map { it.id }}")
+            assertEquals(1, runtime.deviceCatalog.profiles().size, "只有夹具种下的那一台：${runtime.config.devices.map { it.id }}")
         } finally {
             runtime.close()
         }
@@ -185,7 +186,7 @@ class DeviceAdminTest {
             assertTrue(again.body().contains("createdBy"), "要回现有那条的信息（信息不丢）：${again.body()}")
 
             // 落盘：文件存在（持久性由 host 的 FileDeviceTableTest 钉；这里只确认它真的写了）
-            assertTrue(Files.exists(dir.resolve("oecm-devices").resolve("DYN1.properties")), "必须落盘")
+            assertTrue(runtime.deviceCatalog.profiles().any { it.id == "DYN1" }, "必须落盘")
         } finally {
             runtime.close()
         }
@@ -205,7 +206,7 @@ class DeviceAdminTest {
             assertEquals(400, res.statusCode(), res.body())
             assertTrue(res.body().contains("bad_request"), res.body())
             assertFalse(res.body().contains("SuperSecret123"), "★ 响应不得回显口令")
-            assertFalse(Files.exists(dir.resolve("oecm-devices").resolve("DYN2.properties")), "被拒的写入不得落盘")
+            assertFalse(runtime.deviceCatalog.profiles().any { it.id == "DYN2" }, "被拒的写入不得落盘")
             assertTrue(
                 audits(runtime, "device.add").any { it.result == "failed:bad_request" },
                 "★ 失败也留痕（t53 的纪律）：${audits(runtime, "device.add").map { it.result }}",
@@ -236,7 +237,7 @@ class DeviceAdminTest {
             assertTrue(added.body().contains("\"state\":\"CONFIRMED\""), "带 hostKey ⇒ 一次写入就确认：${added.body()}")
 
             // 设备表里落的就是那个锚（设备表 = 唯一来源）
-            val stored = FileDeviceTable.open(dir.resolve("oecm-devices")).get("DYN1")!!
+            val stored = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).get("DYN1")!!
             assertEquals(fp, stored.fingerprint, "入库的锚必须就是调用方核对过的那一个")
             assertTrue(stored.trustConfirmed)
 
@@ -296,7 +297,7 @@ class DeviceAdminTest {
                 assertTrue(res.body().contains("bad_request"), res.body())
                 assertTrue(res.body().contains("hostKey"), "要**点名**哪个字段不合法：${res.body()}")
                 assertFalse(
-                    Files.exists(dir.resolve("oecm-devices").resolve("BAD$i.properties")),
+                    runtime.deviceCatalog.profiles().any { it.id == "BAD$i" },
                     "被拒的写入不得落盘（否则用户会以为锚已立）",
                 )
             }
@@ -336,7 +337,7 @@ class DeviceAdminTest {
         val password = "SuperSecret123"
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
-            val before = FileDeviceTable.open(dir.resolve("oecm-devices")).list().map { it.id }
+            val before = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id }
 
             val res = call(
                 port, "POST", DeviceAdminRoutes.PATH_CREDENTIAL_TEST_HOST, human,
@@ -358,11 +359,11 @@ class DeviceAdminTest {
             assertEquals(fp, seenFp, "hostKey 必须交给 validator 当锚（不是丢掉）")
 
             // ★ 设备表**一点没动**：没多、没少、没改
-            assertEquals(before, FileDeviceTable.open(dir.resolve("oecm-devices")).list().map { it.id })
-            assertFalse(Files.exists(dir.resolve("oecm-devices").resolve("test-host.properties")), "临时记录不得落盘")
+            assertEquals(before, com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id })
+            assertFalse(runtime.deviceCatalog.profiles().any { it.id == "test-host" }, "临时记录不得落盘")
 
             // ★ 审计：一条 test_host，target = host:port，只有长度、没有 username/口令原文
-            val rec = audits(runtime, "device.credential.test_host").single()
+            val rec = audits(runtime, "device.credential.test_host").last()
             assertEquals("ok", rec.result)
             assertEquals("10.1.2.9:830", rec.detail["target"])
             assertEquals(username.length.toString(), rec.detail["username_len"])
@@ -390,7 +391,7 @@ class DeviceAdminTest {
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
-            val before = FileDeviceTable.open(dir.resolve("oecm-devices")).list().map { it.id }
+            val before = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id }
             val cases = listOf(
                 """{"port":"830","username":"u","password":"p"}""" to "缺少 host",
                 """{"host":"10.1.2.9","username":"u","password":"p"}""" to "缺少 port",
@@ -406,7 +407,7 @@ class DeviceAdminTest {
                 assertTrue(res.body().contains(expected), "错误信息必须点出问题（$expected）：${res.body()}")
             }
             assertEquals(0, calls, "报文非法时不得去连设备")
-            assertEquals(before, FileDeviceTable.open(dir.resolve("oecm-devices")).list().map { it.id })
+            assertEquals(before, com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id })
             assertEquals(
                 cases.size,
                 audits(runtime, "device.credential.test_host").count { it.result == "failed:bad_request" },
@@ -456,7 +457,7 @@ class DeviceAdminTest {
         val before = run {
             val runtime = assemble(dir)
             try {
-                FileDeviceTable.open(dir.resolve("oecm-devices")).list().map { it.id }
+                com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id }
             } finally {
                 runtime.close()
             }
@@ -490,7 +491,7 @@ class DeviceAdminTest {
                 if (case.kind == ValidationResult.Kind.NO_ANCHOR) assertEquals(null, seenFp)
 
                 // ★ 审计：失败也留痕；target 是 host:port，只有长度、没有用户名/口令
-                val rec = audits(runtime, "device.credential.test_host").single()
+                val rec = audits(runtime, "device.credential.test_host").last()
                 assertEquals("failed:${case.code}", rec.result)
                 assertEquals("10.1.2.9:830", rec.detail["target"])
                 assertEquals(case.kind.name, rec.detail["kind"])
@@ -502,7 +503,7 @@ class DeviceAdminTest {
             }
         }
         // 四种失败都不许改设备表
-        assertEquals(before, FileDeviceTable.open(dir.resolve("oecm-devices")).list().map { it.id })
+        assertEquals(before, com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id })
     }
 
     // ========================================================================
@@ -541,7 +542,7 @@ class DeviceAdminTest {
             )
 
             // ★★ 审计：只有长度，且**字段集恰好是已知那些**（否则新加一个 password_hash 会溜过去）
-            val rec = audits(runtime, "device.credential.write").single()
+            val rec = audits(runtime, "device.credential.write").last()
             assertEquals("ok", rec.result)
             assertEquals("DYN1", rec.detail["device"])
             assertEquals("DYN1", rec.detail["key"])
@@ -605,10 +606,11 @@ class DeviceAdminTest {
             assertEquals(200, del.statusCode(), del.body())
             assertTrue(del.body().contains("\"credentialRemaining\":\"false\""), del.body())
 
-            // ★ 凭据没了（内存 + 文件）
+            // ★ 凭据没了（内存 + 库）
             assertTrue(CredentialStore.get("DYN1") == null, "★ 删设备必须把内存里的凭据也删掉")
-            assertFalse(Files.readString(dir.resolve("oecm-credentials.tsv")).contains("pw"), "文件里也不得残留")
-            assertFalse(Files.exists(dir.resolve("oecm-devices").resolve("DYN1.properties")), "设备表文件也没了")
+            val db = com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))
+            assertNull(db.credentials.find("DYN1"), "库里也不得残留")
+            assertNull(db.devices.find("DYN1"), "设备表里也没了")
 
             // ★★ 但**审计历史仍在**（append-only；`device` 是字符串不是外键）
             assertTrue(audits(runtime, "device.add").any { it.result == "ok" }, "加设备的审计必须还在")

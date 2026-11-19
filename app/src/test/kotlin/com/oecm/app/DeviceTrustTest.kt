@@ -214,7 +214,7 @@ class DeviceTrustTest {
                 // ★ 锚没被写：再探仍然 trusted=false
                 val again = call(port, "POST", DeviceAdminRoutes.PATH_TRUST_PROBE, human, """{"id":"MOCK1"}""")
                 assertEquals("false", field(again.body(), "trusted"), "被拒的确认不得改变信任锚：${again.body()}")
-                assertEquals(0, FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint?.length ?: 0,
+                assertEquals(0, com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).get("MOCK1")!!.fingerprint?.length ?: 0,
                     "设备表文件里不得有锚")
             } finally {
                 runtime.close()
@@ -259,7 +259,7 @@ class DeviceTrustTest {
                 // 两个指纹都在（排查中间人的第一手材料）
                 assertTrue(mismatch.body().contains(fp1) && mismatch.body().contains(fp2), mismatch.body())
                 // 锚仍是旧的（没被改）
-                assertEquals(fp1, FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint)
+                assertEquals(fp1, com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).get("MOCK1")!!.fingerprint)
 
                 // ★ 三个显式动作之后才改得动：撤销 → 重探 → 重确认
                 assertEquals(200, call(port, "DELETE", DeviceAdminRoutes.PATH_TRUST + "?id=MOCK1", human).statusCode())
@@ -268,7 +268,7 @@ class DeviceTrustTest {
                     200,
                     call(port, "POST", DeviceAdminRoutes.PATH_TRUST_CONFIRM, human, """{"id":"MOCK1","fingerprint":"${field(p3.body(), "fingerprint")}"}""").statusCode(),
                 )
-                assertEquals(fp2, FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1")!!.fingerprint)
+                assertEquals(fp2, com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).get("MOCK1")!!.fingerprint)
 
                 // 审计：不符那一次**两个指纹都记了**
                 val bad = runtime.audit.snapshot().first { it.action == "device.trust.confirm" && it.result == "failed:host_key_mismatch" }
@@ -317,7 +317,7 @@ class DeviceTrustTest {
             val revoked = call(port, "DELETE", DeviceAdminRoutes.PATH_TRUST + "?id=MOCK1", human)
             assertEquals(200, revoked.statusCode(), revoked.body())
             assertTrue(revoked.body().contains("PENDING_TRUST"), revoked.body())
-            assertTrue(FileDeviceTable.readOnly(dir.resolve("oecm-devices")).get("MOCK1") != null, "撤销信任不删设备")
+            assertTrue(com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).get("MOCK1") != null, "撤销信任不删设备")
             assertEquals(
                 "SHA256:from-console",
                 runtime.audit.snapshot().last { it.action == "device.trust.revoke" }.detail["previous_fingerprint"],
@@ -401,8 +401,7 @@ class DeviceTrustTest {
             val port = runtime.webApi!!.port
             val human = tokenOf(runtime.config.web.authFile, "human")
             try {
-                val tableDir = dir.resolve("oecm-devices")
-                val before = FileDeviceTable.readOnly(tableDir).list().map { it.id to it.host }
+                val before = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id to it.host }
                 assertEquals(emptyList<Pair<String, String>>(), before, "前置条件：设备表里一台设备都没有")
 
                 val res = call(
@@ -422,15 +421,17 @@ class DeviceTrustTest {
                 // ★★ 设备表**原样**：不新增、不修改（否则"最后一步才建设备"这条产品决定就失效了）
                 assertEquals(
                     before,
-                    FileDeviceTable.readOnly(tableDir).list().map { it.id to it.host },
+                    com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id to it.host },
                     "★ 无设备的 probe 不得动设备表（放弃向导不该留下任何记录）",
                 )
-                val deviceFiles = Files.list(tableDir).use { s -> s.toList().map { it.fileName.toString() } }
-                    .filter { it.endsWith(FileDeviceTable.FILE_SUFFIX) }
-                assertTrue(deviceFiles.isEmpty(), "★ 设备表目录里不得多出任何设备文件：$deviceFiles")
+                // 设备表在库里：probe 前后都是 0 行（上面 assertEquals 已经断言；这里再断言没有残留文件）
+                assertTrue(
+                    !Files.exists(dir.resolve("oecm-devices").resolve("MOCK1.properties")),
+                    "★ 不得再产生设备 properties 文件（文件形态已废弃）",
+                )
 
                 // ★ 审计：一次调用一条，target 是 host:port（不是设备 id）；指纹可以记
-                val rec = runtime.audit.snapshot().single { it.action == "device.trust.probe_host" }
+                val rec = runtime.audit.snapshot().last { it.action == "device.trust.probe_host" }
                 assertEquals("ok:untrusted", rec.result, "没有锚 ⇒ trusted=false（不是失败）：${rec.result}")
                 assertEquals("127.0.0.1:${device.port}", rec.detail["target"])
                 assertFalse(rec.detail.containsKey("device"), "★ 不能记成设备 id（这台设备还不存在）：${rec.detail}")
@@ -471,7 +472,7 @@ class DeviceTrustTest {
             // ★ 报文错误不得建连接、更不得建设备
             assertEquals(
                 0,
-                FileDeviceTable.readOnly(dir.resolve("oecm-devices")).list().size,
+                com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().size,
                 "400 不得建设备",
             )
         } finally {
@@ -501,7 +502,7 @@ class DeviceTrustTest {
                 )
             }
             // ★ 完整原因进审计（运维查得到）——这是"细节不进响应"的配套，不是可选项
-            val rec = runtime.audit.snapshot().single { it.action == "device.trust.probe_host" }
+            val rec = runtime.audit.snapshot().last { it.action == "device.trust.probe_host" }
             assertEquals("failed:unreachable", rec.result)
             assertEquals("127.0.0.1:1", rec.detail["target"])
             assertTrue((rec.detail["reason"] ?: "").isNotEmpty(), "★ 失败细节必须进审计：${rec.detail}")

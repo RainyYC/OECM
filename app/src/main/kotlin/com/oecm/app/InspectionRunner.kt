@@ -145,7 +145,8 @@ internal object InspectionRunner {
         //    ⇒ 这道闸会把**所有**设备都拦下（用户实测：表里 3 台，逐台"档案里没有"）。
         //    ★ 判据：**"这台设备在不在册"只能看活的设备表**（catalog）。
         //    故两处共用**同一个局部量** —— 靠"两处写法一致"是靠不住的（这次就是例证）。
-        val known: List<DeviceProfile> = catalog?.profiles() ?: config.devices
+        val known: List<DeviceProfile> =
+            (catalog ?: runtime?.deviceCatalog)?.profiles() ?: config.devices
         val registered = known.firstOrNull { it.id == deviceId }
         if (registered == null) {
             err(

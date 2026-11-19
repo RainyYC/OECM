@@ -410,7 +410,7 @@ class InspectionTriggerTest {
                         reports = emptyList(),
                         notRun = emptyList(),
                     ),
-                    profile = runtime.config.devices.first { it.id == "outsider" },
+                    profile = runtime.deviceCatalog.find("outsider")!!,
                     checksPath = Path.of("/dev/null"),
                     runs = emptyList(),
                 )

@@ -91,7 +91,7 @@ class SessionHostKeyScopeTest {
             ),
         )
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
-        val store = com.oecm.host.device.FileDeviceTable.open(config.devicesDir)
+        val store = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db")))
         val catalog = DeviceCatalog(store = store)
 
         // 设备那条路的判据：只看设备表里的指纹
@@ -124,7 +124,7 @@ class SessionHostKeyScopeTest {
             ),
         )
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
-        val catalog = DeviceCatalog(store = com.oecm.host.device.FileDeviceTable.open(config.devicesDir))
+        val catalog = DeviceCatalog(store = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))))
         val decision = DeviceRegistry.of(catalog.profiles()).decide("PORT1") { "x" }
         assertTrue(
             decision is ConnectDecision.Allowed,

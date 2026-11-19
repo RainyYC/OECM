@@ -267,6 +267,9 @@ data class AppConfig(
      *   · **没有配置文件时相对路径/默认值一律响亮失败**（不许退回 cwd）。
      *   ⇒ 两个字段**故意没有默认值**：默认值若写成 `Path.of("...")` 就又变回"取决于站在哪"。
      */
+    /** 数据库文件（null = 内存库，仅供无配置文件的纯内存用例）。 */
+    val storeDb: Path?,
+
     val devicesDir: Path,
 
     /**
@@ -322,6 +325,9 @@ data class AppConfig(
  *    它只会**静默失效**（用了默认值），而"我明明配了却不生效"是运维最难查的形态之一。
  */
 object ConfigKeys {
+    const val STORE_DB = "oecm.store.db"
+    const val STORE_DB_DEFAULT = "oecm.db"
+
     const val PLUGINS_DIR = "oecm.plugins.dir"
     const val AUDIT_PATH = "oecm.audit.path"
     const val MAX_CONCURRENT = "oecm.scheduler.maxConcurrent"
@@ -931,6 +937,9 @@ object AppConfigLoader {
         }
 
         // ---- 动态设备表 + 文件凭据库（t74 切片①②）----
+        val storeDb = raw(ConfigKeys.STORE_DB)?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { resolveAgainstAnchor(ConfigKeys.STORE_DB, it) }
+            ?: anchor?.resolve(ConfigKeys.STORE_DB_DEFAULT)?.normalize()
         val devicesDir = raw(ConfigKeys.DEVICES_DIR)?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { resolveAgainstAnchor(ConfigKeys.DEVICES_DIR, it) }
             ?: resolveDefault(ConfigKeys.DEVICES_DIR, FileDeviceTable.DIR_DEFAULT)
@@ -981,6 +990,7 @@ object AppConfigLoader {
             credentialsFile = credentialsFile,
             checksConfigPath = raw(ConfigKeys.CHECKS_CONFIG)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { resolveAgainstAnchor(ConfigKeys.CHECKS_CONFIG, it) },
+            storeDb = storeDb,
             sentryStartOnInspection = sentryStartOnInspection,
             logLevel = logLevel,
             logRawMaxBytes = logRawMaxBytes,

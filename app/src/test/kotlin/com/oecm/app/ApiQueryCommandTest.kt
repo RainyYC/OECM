@@ -69,6 +69,7 @@ class ApiQueryCommandTest {
         pluginRaw = emptyMap(),
         demo = DemoConfig(),
         hostKey = HostKeyConfig(),
+        storeDb = dir.resolve("oecm.db"),
         devicesDir = dir.resolve("devices"),
         credentialsFile = dir.resolve("credentials.tsv"),
         source = "test",

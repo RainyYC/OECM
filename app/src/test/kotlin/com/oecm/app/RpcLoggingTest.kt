@@ -61,6 +61,7 @@ class RpcLoggingTest {
         pluginRaw = emptyMap(),
         demo = DemoConfig(),
         hostKey = HostKeyConfig(),
+        storeDb = java.nio.file.Path.of("oecm.db"),
         devicesDir = java.nio.file.Path.of("devices"),
         credentialsFile = java.nio.file.Path.of("creds.tsv"),
         source = "test",

@@ -324,9 +324,12 @@ object DeviceAdminRoutes {
             audit(runtimeProvider(), clock, request.caller, "device.delete", "failed:no_device", "device" to id)
             return noDevice()
         }
+        // ⚠️ 先记"有没有凭据"再删设备：库里有外键 CASCADE，删设备会把凭据行一并带走，
+        //    之后再 remove() 只会返回 false —— 审计就会漏记"凭据也删了"。
+        val hadCredential = credentials.has(id)
         store.delete(id)
         // ★ 删设备即删凭据（key=deviceId ⇒ 不可能共享 ⇒ 无孤儿、无连坐）。
-        val credentialRemoved = credentials.remove(id)
+        val credentialRemoved = credentials.remove(id) || hadCredential
         audit(
             runtimeProvider(), clock, request.caller, "device.delete", "ok",
             "device" to id,

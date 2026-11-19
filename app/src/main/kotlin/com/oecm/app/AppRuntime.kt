@@ -206,12 +206,18 @@ class AppRuntime internal constructor(
             val clock = overrides.clock
             val scope = overrides.scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-            // ── 1. host：审计 ────────────────────────────────────────────────
-            val audit: AuditLog = config.auditPath?.let { FileAuditLog(it) } ?: InMemoryAuditLog()
-            val coreAudit = CoreAuditSink(audit, Actor(Subject.System("core")), clock)
-            log.info(
-                "审计出口：${if (config.auditPath != null) "落盘 ${config.auditPath}" else "内存（demo/测试；重启即失）"}",
+            // ── 0. 数据库 ────────────────────────────────────────────────
+            val store = com.oecm.host.store.SqliteStore.open(config.storeDb)
+            val keyring = config.storeDb?.let { db ->
+                com.oecm.host.security.CredentialKeyring.loadOrProvision(db.toAbsolutePath().parent.resolve("oecm-cred.key"))
+            } ?: com.oecm.host.security.CredentialKeyring(
+                mapOf("v1" to java.security.SecureRandom().let { b -> ByteArray(32).also(b::nextBytes) }), "v1",
             )
+
+            // ── 1. host：审计（进库；产品裁定不要文件日志）────────────────
+            val audit: AuditLog = com.oecm.host.audit.SqliteAuditLog(store)
+            val coreAudit = CoreAuditSink(audit, Actor(Subject.System("core")), clock)
+            log.info("审计出口：数据库（audit_events）")
 
             // ── 2. host：白名单（§9.7）───────────────────────────────────────
             // ★ §9.7 纳管白名单已删除（t74）：原本这里有"空白名单 ⇒ 拒绝一切"与
@@ -293,7 +299,10 @@ class AppRuntime internal constructor(
             //    **延迟取用**的持有者：装配期注册路由，运行期才真正取 runtime。
             val runtimeRef = java.util.concurrent.atomic.AtomicReference<AppRuntime?>(null)
             // ★ 设备目录：装配期在下面建好（与路由共用同一个 FileDeviceTable），运行期由 AppRuntime 持有。
-            var deviceCatalog: DeviceCatalog? = null
+            // ★ 设备表/凭据库不依赖 HTTP 面（web 关闭时 CLI 也要能读设备）
+            val deviceStore = com.oecm.host.device.SqliteDeviceTable(store, clock)
+            val credentialFile = com.oecm.host.security.SqliteCredentialVault.open(store, keyring)
+            var deviceCatalog: DeviceCatalog? = DeviceCatalog(store = deviceStore)
 
             // ---- 只读 HTTP 面（默认关闭）----
             // ⚠️ 放在 app.start 审计**之前**：端口实际是多少要能进那条审计（§9.1），
@@ -303,8 +312,7 @@ class AppRuntime internal constructor(
             val webApi: com.oecm.host.web.WebServer? = try {
                 // ★ 设备表/凭据库/信任流**各一个实例**：目录与路由必须共用同一份，
                 //   否则会出现「加了设备但目录看不见」（本笔的信任流用例正是这么撞上的）。
-                val deviceStore = com.oecm.host.device.FileDeviceTable.open(config.devicesDir)
-                val credentialFile = com.oecm.host.security.FileCredentialVault.open(config.credentialsFile)
+                // ★ 设备表/凭据库已在上面建好
                 // ★ 装配点：设备表 / 凭据库 / 取指纹用的空信任库 —— 换 DB 时改的就是这几行
                 val deviceTrust = DeviceTrust(
                     clock = clock,
@@ -394,8 +402,8 @@ class AppRuntime internal constructor(
             clock: Clock,
             env: Map<String, String>,
             /** 设备表 / 凭据库 / 信任流：与目录**同一实例**（由调用方建好传进来）。 */
-            deviceStore: com.oecm.host.device.FileDeviceTable,
-            credentialFile: com.oecm.host.security.FileCredentialVault,
+            deviceStore: com.oecm.host.device.DeviceTable,
+            credentialFile: com.oecm.host.security.CredentialVault,
             deviceTrust: DeviceTrust,
             /** 凭据验证器：由装配处决定"真连设备"还是替身（见 [AssemblyOverrides]）。 */
             credentialValidator: CredentialValidator,

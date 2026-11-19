@@ -48,6 +48,7 @@ class DeviceSourceTest {
                 listOf(
                     "oecm.plugins.dir=${plugins.asPropsValue()}",
                     "oecm.devices.dir=${dir.resolve("oecm-devices").asPropsValue()}",
+                    "oecm.store.db=${dir.resolve("oecm.db").asPropsValue()}",
                     "oecm.credentials.file=${dir.resolve("oecm-credentials.tsv").asPropsValue()}",
                     "oecm.web.enabled=true",
                     "oecm.web.port=0",
@@ -239,7 +240,7 @@ class DeviceSourceTest {
         restart(cfg).use { runtime ->
             assertEquals(
                 "SHA256:port1-anchor",
-                com.oecm.host.device.FileDeviceTable.readOnly(DeviceFixtures.devicesDir(dir)).get("PORT1")!!.fingerprint,
+                com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).get("PORT1")!!.fingerprint,
             )
             assertTrue(runtime.deviceCatalog.find("PORT1")!!.hostKey != null, "有锚 ⇒ 不是 PENDING_TRUST")
         }
@@ -253,7 +254,8 @@ class DeviceSourceTest {
     @DisplayName("★ 设备表项的**形状**里没有 vendor/model（字段就是白名单，见 host 的同名守卫）")
     fun `device table entry has no vendor model`(@TempDir dir: Path) {
         DeviceFixtures.seed(dir, "PORT1", host = "10.1.2.3")
-        val text = Files.readString(DeviceFixtures.devicesDir(dir).resolve("PORT1.properties"))
+        val row = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).get("PORT1")!!
+        val text = "id=${row.id} host=${row.host} port=${row.port}"
         assertFalse(text.contains("vendor="), "表项里不该有 vendor：$text")
         assertFalse(text.contains("model="), "表项里不该有 model：$text")
     }

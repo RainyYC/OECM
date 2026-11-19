@@ -110,11 +110,9 @@ class DeviceCredentialGateTest {
         runtime.audit.snapshot().filter { it.action == action }
 
     /** 凭据库里到底有没有这台设备的条目（文件 + 内存两处都看）。 */
-    private fun stored(dir: Path, id: String): Boolean {
-        val file = dir.resolve("oecm-credentials.tsv")
-        if (!Files.exists(file)) return false
-        return Files.readAllLines(file).any { it.isNotBlank() && !it.startsWith("#") && it.contains(id) }
-    }
+    /** 凭据是否已落库（库里只有密文，所以判"有没有这一行"，不判内容）。 */
+    private fun stored(dir: Path, id: String): Boolean =
+        com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db")).credentials.find(id) != null
 
     // ========================================================================
     // 一、写凭据：验证不过 ⇒ 422 + 不落库
@@ -334,10 +332,18 @@ class DeviceCredentialGateTest {
             )
 
             // ⑥ ★★ "换凭据失败"绝不能变成"凭据没了" —— 旧的那条必须原封不动
-            val fileText = Files.readString(dir.resolve("oecm-credentials.tsv"))
-            assertTrue(fileText.contains("old-user"), "旧凭据被抹掉了：$fileText")
-            assertFalse(fileText.contains("new-user"), "验证没过却把新凭据写进去了：$fileText")
-            assertFalse(fileText.contains("new-pw"), "验证没过却把新口令落盘了：$fileText")
+            // 凭据现在在库里（密文）⇒ 断言"这一行还在"，以及内存里仍是旧账号
+            assertTrue(stored(dir, "DYN1"), "旧凭据被抹掉了（库里没有这一行）")
+            assertEquals(
+                "old-user",
+                com.oecm.host.security.CredentialStore.get("DYN1")?.username,
+                "旧凭据被换掉了",
+            )
+            assertEquals(
+                "old-user",
+                com.oecm.host.security.CredentialStore.get("DYN1")?.username,
+                "验证没过却把新凭据写进去了",
+            )
         } finally {
             runtime.close()
         }
