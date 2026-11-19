@@ -82,7 +82,11 @@ class SqliteCredentialVault private constructor(
         require(id.isNotBlank()) { "凭据的 key（设备 id）不得为空" }
         require(username.isNotBlank()) { "凭据的用户名不得为空" }
         require(!username.contains('\u0000') && !username.contains('\n')) { "用户名含非法字符" }
-        val plain = (username + "\u0000" + secret.revealForSessionUse()).toByteArray(Charsets.UTF_8)
+        // ⚠️ `revealForSessionUse()` 返回 **CharArray**：直接字符串拼接会得到 `[C@1a2b3c`，
+        //    而不是口令本身 —— 症状是"凭据存进去了、写库成功、连设备却认证失败"。
+        //    必须显式 `concatToString()`（实测踩过；单测里 `roundTripRememberedCredential` 钉住它）。
+        val password = secret.revealForSessionUse().concatToString()
+        val plain = (username + "\u0000" + password).toByteArray(Charsets.UTF_8)
         val sealed = cipher.seal(id, plain)
         synchronized(lock) {
             store.credentials.upsert(CredentialRow(id, sealed.keyId, sealed.blob, System.currentTimeMillis()))

@@ -229,11 +229,15 @@ class AppRuntime internal constructor(
             //   "非法条目告警"两段。它们的**替代**是设备表本身：
             //   · 表为空 ⇒ 没有任何在册设备 ⇒ 一切 id 都撞 `UNKNOWN_DEVICE`（同样是 fail-closed）；
             //   · 表项**解析失败会拒绝启动**（`FileDeviceTable.open` 抛错），而不是"忽略这一条"。
-            if (config.devices.isEmpty()) {
+            // ⚠️ 判据必须是**运行期目录**（库里那张表），不是 `config.devices`（旧快照，恒空）
+            val registered = store.devices.all().map { it.id }
+            if (registered.isEmpty()) {
                 log.warn(
                     "设备表为空 → 没有在册设备：任何 id 都会被拒（UNKNOWN_DEVICE）。" +
-                        "这与删除前的空 §9.7 白名单同为 fail-closed，但入口是「加设备」而不是「改配置段」。",
+                        "入口是「加设备」（POST /api/devices），不是改配置段。",
                 )
+            } else {
+                log.info("在册设备：${registered.size} 台（${registered.joinToString("、")}）")
             }
 
             // ── 3. host：调度（§6.4 / §9.6）─────────────────────────────────

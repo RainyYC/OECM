@@ -2627,6 +2627,19 @@ window.__ModuleLoader__.load({
 		}
 
 		/** 毫秒 → 「1.2 秒」（不足 10 秒给一位小数；再长给整秒）。 */
+		/** ISO 时刻 → 「HH:MM」（今天）/「MM-DD HH:MM」（不是今天）；解析不了就空串。 */
+		function runClockText(iso) {
+		  const t = textOf(iso);
+		  if (t === "") return "";
+		  const d = new Date(t);
+		  if (Number.isNaN(d.getTime())) return "";
+		  const pad = function (n) { return n < 10 ? "0" + n : String(n); };
+		  const now = new Date();
+		  const hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+		  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+		  return sameDay ? hm : (pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + hm);
+		}
+
 		function runDurationText(ms) {
 		  const n = Number(ms);
 		  if (!Number.isFinite(n) || n < 0) return "";
@@ -2658,6 +2671,8 @@ window.__ModuleLoader__.load({
 		  // ---- 会话状态 → wire → state（后端 GET 给 steps[{step,state}]；建会话时给的是 done:[]） ----
 		  const states = Object.create(null);
 		  const failedByWire = Object.create(null);
+		  /** wire → 取数时刻（ISO 串）：用户据此判断"这份数据是不是已经过时" */
+		  const fetchedByWire = Object.create(null);
 		  let reportId = "";
 		  const concludedAt = run !== null ? textOf(run.concludedAt) : "";
 		  const conclusionStale = run !== null && run.conclusionStale === true;
@@ -2670,7 +2685,11 @@ window.__ModuleLoader__.load({
 		      } else if (it !== null && typeof it === "object") {
 		        const w = textOf(it.step);
 		        const st = textOf(it.state);
-		        if (w !== "") states[w] = st === "done" || st === "failed" ? st : "pending";
+		        if (w !== "") {
+		          states[w] = st === "done" || st === "failed" ? st : "pending";
+		          const fa = textOf(it.fetchedAt);
+		          if (fa !== "") fetchedByWire[w] = fa;
+		        }
 		      }
 		    });
 		    // ★ 结论不落"步骤状态"（它不持久化在 device_data 里）：由"上次结论的时刻 + 是否过时"决定
@@ -2712,10 +2731,15 @@ window.__ModuleLoader__.load({
 		    const d = runStepDef(wire);
 		    if (d === null) return null;
 		    const st = stateOf(wire);
+		    // ★ 结论是当前数据的视图：有旧结论但数据更新了 ⇒ 显示"已过时"，不是"未运行"
+		    const concludedStale = wire === "conclude" && concludedAt !== "" && conclusionStale;
 		    const missing = missingOf(wire);
+		    const fetchedText = runClockText(fetchedByWire[wire]);
+		    const staleNote = concludedStale ? "已过时" : "";
 		    const stateText =
 		      st === "running" ? "运行中…"
-		        : st === "done" ? "完成" + (durations[wire] === undefined ? "" : " · " + runDurationText(durations[wire]))
+		        : st === "done" ? "完成" + (fetchedText === "" ? "" : " · 取于 " + fetchedText) +
+		          (durations[wire] === undefined ? "" : " · " + runDurationText(durations[wire]))
 		          : st === "failed" ? "✗ 失败"
 		            : wire === "conclude" && missing.length > 0 ? "待 " + missing.map(function (w) { const x = runStepDef(w); return x === null ? w : x.no; }).join("") + " 完成"
 		              : "未运行";
@@ -2740,7 +2764,7 @@ window.__ModuleLoader__.load({
 		      write: d.write,
 		      label: d.no + " " + d.name + (d.write ? "（写设备）" : ""),
 		      state: st,
-		      stateText: stateText,
+		      stateText: staleNote !== "" ? staleNote : stateText,
 		      actionLabel: actionLabel,
 		      enabled: enabled,
 		      disabledTitle: disabledTitle,

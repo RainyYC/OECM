@@ -188,6 +188,10 @@ class DeviceDataTable(private val db: Database) {
             .map { it.toRow() }
     }
 
+    fun delete(device: String, kind: String): Int = transaction(db) {
+        DeviceData.deleteWhere { DeviceData.deviceId eq device and (DeviceData.kind eq kind) }
+    }
+
     fun delete(device: String): Int = transaction(db) {
         DeviceData.deleteWhere { DeviceData.deviceId eq device }
     }

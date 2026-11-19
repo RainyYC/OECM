@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 
 /**
  * 凭据加密的网：这些性质**必须是构造性的**，不能靠"我用了 AES"这句话。
@@ -62,5 +64,35 @@ class CredentialCipherTest {
         val sealed = c.seal("oxc-a", "pw".toByteArray())
         val other = CredentialCipher(ring(id = "v2", seed = 9))
         assertThrows(IllegalStateException::class.java) { other.open("oxc-a", sealed) }
+    }
+}
+
+/**
+ * 库版凭据：写入 → 重开 → 解出来的口令必须**逐字**等于原文。
+ *
+ * ⚠️ 这条专门钉一个真实踩过的 bug：`Secret.revealForSessionUse()` 返回 CharArray，
+ *    字符串拼接会得到 `[C@1a2b3c`（看起来"存成功"，连设备却认证失败）。
+ */
+class SqliteCredentialVaultTest {
+
+    @Test
+    @DisplayName("★★ 重开库：用户名与口令逐字还原（不是 [C@hash）")
+    fun roundTripRememberedCredential(@TempDir dir: Path) {
+        val keyring = CredentialKeyring(mapOf("v1" to ByteArray(32) { 3 }), "v1")
+        val store = com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))
+        store.devices.insert(com.oecm.host.store.DeviceRow("DEV1", "127.0.0.1", 830, null, 1, 1L, "t"))
+        SqliteCredentialVault.lockedForTest(store, keyring)
+            .put("DEV1", "mockuser", com.oecm.host.security.Secret.of("mockpass".toCharArray()))
+
+        // 重开一个 store（模拟进程重启）
+        val reopened = com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))
+        SqliteCredentialVault.lockedForTest(reopened, keyring)
+        val got = com.oecm.host.security.CredentialStore.get("DEV1")
+        org.junit.jupiter.api.Assertions.assertEquals("mockuser", got?.username)
+        org.junit.jupiter.api.Assertions.assertEquals(
+            "mockpass",
+            got?.password?.revealForSessionUse()?.concatToString(),
+            "口令被存成了 CharArray.toString()（[C@hash）—— 这会让设备认证失败",
+        )
     }
 }
