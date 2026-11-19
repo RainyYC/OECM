@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="64" y="72" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="30" font-weight="700" fill="#0F172A">模型和供应商也是插件</text>
+  <text x="64" y="100" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="14" fill="#64748B">换模型不需要改代码，改一行配置。同一个会话里，人机协作的方式不变。</text>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <text x="64" y="146" font-size="12" font-weight="700" fill="#64748B">配置层（一行）</text>
+    <rect x="64" y="158" width="832" height="46" rx="9" fill="#0F172A"/>
+    <text x="84" y="186" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#6EE7B7">agent-default-model:</text>
+    <text x="264" y="186" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#94A3B8">provider:</text>
+    <text x="348" y="186" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#FCD34D">deepseek-official</text>
+    <text x="504" y="186" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#6EE7B7">model:</text>
+    <text x="576" y="186" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#FCD34D">deepseek-flash</text>
+
+    <text x="64" y="240" font-size="12" font-weight="700" fill="#64748B">provider 插件层（可替换的实现）</text>
+  </g>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="64" y="254" width="252" height="112" rx="12" fill="#EFF6FF" stroke="#BFDBFE"/>
+    <text x="84" y="282" font-size="13" font-weight="700" fill="#1E40AF">官方直连</text>
+    <text x="84" y="304" font-size="11" fill="#3B5BA5">dsh-llm-deepseek-api-key</text>
+    <text x="84" y="326" font-size="11" fill="#64748B">API key 从环境变量读，</text>
+    <text x="84" y="344" font-size="11" fill="#64748B">密钥不进配置、不进日志</text>
+
+    <rect x="336" y="254" width="252" height="112" rx="12" fill="#F0FDFA" stroke="#99F6E4"/>
+    <text x="356" y="282" font-size="13" font-weight="700" fill="#0F766E">聚合网关</text>
+    <text x="356" y="304" font-size="11" fill="#0F766E">dsh-opencode-go</text>
+    <text x="356" y="326" font-size="11" fill="#334155">一个入口接多家模型，</text>
+    <text x="356" y="344" font-size="11" fill="#334155">按 task 路由到不同供应商</text>
+
+    <rect x="608" y="254" width="288" height="112" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+    <text x="628" y="282" font-size="13" font-weight="700" fill="#334155">自建 / 私有部署</text>
+    <text x="628" y="304" font-size="11" fill="#64748B">任何 OpenAI 兼容 endpoint</text>
+    <text x="628" y="326" font-size="11" fill="#64748B">baseURL 与模型清单都可配，</text>
+    <text x="628" y="344" font-size="11" fill="#64748B">内网部署不需要外部网络</text>
+  </g>
+
+  <path d="M 316 310 L 336 310" stroke="#94A3B8" stroke-width="1.5"/>
+  <path d="M 588 310 L 608 310" stroke="#94A3B8" stroke-width="1.5"/>
+
+  <rect x="64" y="390" width="832" height="76" rx="12" fill="#FFF7ED" stroke="#FED7AA"/>
+  <text x="88" y="416" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#9A3412">一个真实场景</text>
+  <text x="88" y="440" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#7C2D12">把交付包发到客户现场时，包里只放"插件位"，不放任何密钥。客户用自己的 key 起一次，模型侧就通了。</text>
+  <text x="88" y="460" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#7C2D12">同一个包，在开发机用聚合网关、在客户现场用私有 endpoint —— 包不用改。</text>
+
+  <text x="64" y="500" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="500" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">07</text>
+</svg>

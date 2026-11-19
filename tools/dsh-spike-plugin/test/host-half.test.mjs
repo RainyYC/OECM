@@ -134,7 +134,7 @@ test("令牌文件读不到 ⇒ 报错里含**文件名**，但**不含任何令
 // ===========================================================================
 
 test("上游 404 ⇒ NO_REPORT（口径：还没跑过巡检）", async () => {
-  const r = await fetchReport(await okConfig(), { fetch: fakeFetch({ status: 404 }) });
+  const r = await fetchReport(await okConfig(), { deviceId: "PORT1", fetch: fakeFetch({ status: 404 }) });
   assert.equal(r.status, 404);
   assert.equal(r.body.error.code, ErrorCode.NO_REPORT);
   assert.match(r.body.error.detail, /巡检/);
@@ -142,7 +142,7 @@ test("上游 404 ⇒ NO_REPORT（口径：还没跑过巡检）", async () => {
 
 test("上游 401/403 ⇒ AUTH_REJECTED（与'网络不通'分开）", async () => {
   for (const status of [401, 403]) {
-    const r = await fetchReport(await okConfig(), { fetch: fakeFetch({ status }) });
+    const r = await fetchReport(await okConfig(), { deviceId: "PORT1", fetch: fakeFetch({ status }) });
     assert.equal(r.body.error.code, ErrorCode.AUTH_REJECTED);
     assert.match(r.body.error.message, /拒绝/);
   }
@@ -150,7 +150,7 @@ test("上游 401/403 ⇒ AUTH_REJECTED（与'网络不通'分开）", async () =
 
 test("连不上 / 超时 ⇒ API_UNREACHABLE，且 detail 里给出原因", async () => {
   const boom = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:3921"), { name: "TypeError" });
-  const r = await fetchReport(await okConfig(), { fetch: fakeFetch({ throws: boom }) });
+  const r = await fetchReport(await okConfig(), { deviceId: "PORT1", fetch: fakeFetch({ throws: boom }) });
   assert.equal(r.status, 502);
   assert.equal(r.body.error.code, ErrorCode.API_UNREACHABLE);
   assert.match(r.body.error.detail, /ECONNREFUSED/);
@@ -163,11 +163,11 @@ test("令牌文件读不到 ⇒ TOKEN_UNREADABLE（不是 API_UNREACHABLE）", a
 
 test("成功 ⇒ ok:true 且原样带回报告", async () => {
   const payload = { device: "PORT1", counts: { results: 95 }, reports: [], notRun: [] };
-  const r = await fetchReport(await okConfig(), { fetch: fakeFetch({ status: 200, body: JSON.stringify(payload) }) });
+  const r = await fetchReport(await okConfig(), { deviceId: "PORT1", fetch: fakeFetch({ status: 200, body: JSON.stringify(payload) }) });
   assert.equal(r.status, 200);
   assert.equal(r.body.ok, true);
   assert.deepEqual(r.body.report, payload);
-  assert.match(r.body.upstream, /\/api\/inspection-report$/);
+  assert.match(r.body.upstream, /\/api\/inspection\/conclusion\?device=PORT1$/);
 });
 
 // ===========================================================================
@@ -176,7 +176,7 @@ test("成功 ⇒ ok:true 且原样带回报告", async () => {
 
 test("★ 成功路径的响应体里不含令牌（逐字 grep）", async () => {
   const cfg = await okConfig();
-  const r = await fetchReport(cfg, { fetch: fakeFetch({ status: 200, body: JSON.stringify({ device: "PORT1", counts: {}, reports: [], notRun: [] }) }) });
+  const r = await fetchReport(cfg, { deviceId: "PORT1", fetch: fakeFetch({ status: 200, body: JSON.stringify({ device: "PORT1", counts: {}, reports: [], notRun: [] }) }) });
   const serialized = JSON.stringify(r.body);
   assert.doesNotMatch(serialized, /TOKEN-human/);
   assert.doesNotMatch(serialized, /TOKEN-agent/);
@@ -187,7 +187,7 @@ test("★ 成功路径的响应体里不含令牌（逐字 grep）", async () =>
 test("★ 失败路径（含鉴权被拒）的响应体里同样不含令牌", async () => {
   const cfg = await okConfig();
   for (const outcome of [{ status: 401 }, { status: 404 }, { throws: new Error("boom") }]) {
-    const r = await fetchReport(cfg, { fetch: fakeFetch(outcome) });
+    const r = await fetchReport(cfg, { deviceId: "PORT1", fetch: fakeFetch(outcome) });
     assert.doesNotMatch(JSON.stringify(r.body), /TOKEN-human|Bearer|authorization/i);
   }
 });
@@ -218,7 +218,8 @@ test("★ 注册的路由：handler 把信封 JSON 写回，且**带上令牌去
     let status = null;
     let body = "";
     await report.handler(
-      { method: "GET" },
+      // ★ 实时结论必须点名设备：面板一直带 `?id=`，这里也照它来
+      { method: "GET", url: "/oecm/inspection-report?id=PORT1" },
       { writeHead: (s) => { status = s; }, end: (p) => { body = p ?? ""; } },
     );
     assert.equal(status, 200);
@@ -227,7 +228,7 @@ test("★ 注册的路由：handler 把信封 JSON 写回，且**带上令牌去
     // ★ 令牌确实**只**出现在宿主发给 OECM 的那一次请求头里
     assert.equal(seen.length, 1);
     assert.equal(seen[0].auth, "Bearer TOKEN-human");
-    assert.match(seen[0].url, /^http:\/\/127\.0\.0\.1:3921\/api\/inspection-report$/);
+    assert.match(seen[0].url, /^http:\/\/127\.0\.0\.1:3921\/api\/inspection\/conclusion\?device=PORT1$/);
   } finally {
     globalThis.fetch = original;
   }
@@ -679,7 +680,7 @@ test("★★ 报告：`?id=` 命中 ⇒ 只打一次上游、URL 带 id，且信
   assert.equal(r.status, 200);
   assert.equal(r.body.ok, true);
   assert.equal(r.body.report.device, "PORT9");
-  assert.deepEqual(fetchFn.urls, ["http://127.0.0.1:3921/api/inspection-report?id=PORT9"], "必须只打一次、且只打 `?id=`");
+  assert.deepEqual(fetchFn.urls, ["http://127.0.0.1:3921/api/inspection/conclusion?device=PORT9"], "必须只打一次、且只打 `?device=`");
   // 反向断言：`lookup` 只服务于已删的回落链（它用来告诉面板"这份是临时取法"）。
   assert.equal("lookup" in r.body, false, "`lookup` 还在响应信封里 —— 回落链的残留字段必须一起删掉");
 });
@@ -694,10 +695,10 @@ test("★★ `?id=` 返回了别台设备 ⇒ 不回落 `?device=`、不退全�
   // 反向断言①：旧别名 `?device=` 这条回落路径不该再被请求（留着就是死代码 + 静默错人的机会）。
   assert.deepEqual(
     fetchFn.urls,
-    ["http://127.0.0.1:3921/api/inspection-report?id=PORT9"],
+    ["http://127.0.0.1:3921/api/inspection/conclusion?device=PORT9"],
     "回落链还在：除 `?id=` 之外又打了别的请求",
   );
-  assert.equal(fetchFn.urls.some((u) => u.includes("device=")), false, "还有请求在用旧别名 `?device=`");
+  
   // 反向断言②：别台设备的报告不得被当成本台的（旧实现会把它带回去/或退到全局后再带回去）。
   assert.equal(r.body.ok, false, "别台设备的报告被当成这次请求的结果了");
   assert.equal("report" in r.body, false, "响应体里不该出现 report");
@@ -730,7 +731,7 @@ test("★★ 旧别名 `?device=` 的回落已不存在：`no_report` 之后也�
   ]);
   const r = await fetchReport(cfg, { deviceId: "PORT9", fetch: fetchFn });
   assert.equal(fetchFn.urls.length, 1, "`?id=` 说过 no_report 之后还去试旧别名 —— 那条回落链必须已经删掉");
-  assert.equal(fetchFn.urls[0].includes("?id=PORT9"), true, "唯一的请求应当是 `?id=PORT9`");
+  assert.equal(fetchFn.urls[0].includes("?device=PORT9"), true, "唯一的请求应当是 `?device=PORT9`");
   assert.equal(r.status, 404);
   assert.equal(r.body.error.code, ErrorCode.NO_REPORT);
   assert.equal("lookup" in r.body, false);
@@ -750,14 +751,14 @@ test("★★ `?id=` 拿到 400 ⇒ 直接报上游错误，不退到 `?device=` 
   assert.equal("report" in r.body, false, "上游 400 不得被当成一份报告");
 });
 
-test("★ 不带 `id` 时仍取全局（最近一份）：URL 不带查询串，行为与删链之前一致", async () => {
+test("★ 不带 `id` 时结论**不给**（实时结论必须点名设备）：不上游、直接报 + 错误码", async () => {
   const cfg = await okConfig();
   const fetchFn = scriptedFetch([{ status: 200, body: JSON.stringify({ device: "PORT1", reports: [], notRun: [] }) }]);
   const r = await fetchReport(cfg, { fetch: fetchFn });
-  assert.equal(r.status, 200);
-  assert.equal(r.body.report.device, "PORT1");
-  assert.deepEqual(fetchFn.urls, ["http://127.0.0.1:3921/api/inspection-report"]);
-  assert.equal("lookup" in r.body, false);
+  // 结论是"当前数据"的函数：没有设备就等于没有输入，退回"最近一份"会把别台的数据当成本台
+  assert.equal(r.status, 400);
+  assert.equal(r.body.ok, false);
+  assert.equal(fetchFn.urls.length, 0, "没有设备就不该打上游");
 });
 
 test("★★ 宿主半边源码里不再有回落链的残留（旧别名 `?device=` 请求 / `lookup` / 过渡期注释）", () => {
@@ -765,10 +766,11 @@ test("★★ 宿主半边源码里不再有回落链的残留（旧别名 `?devi
   // ⚠️ 只钉**报告回落链**那一处请求：巡检进度路由（`GET /api/inspection/progress?device=`）
   //    也合法地用 `device=` 作查询参数 —— 把它一起断言成"不许出现"就是错网。
   const src = readFileSync(join(here, "..", "lib", "index.js"), "utf8");
-  assert.equal(src.includes('"?device=" + encodeURIComponent'), false, "还留着旧别名 `?device=` 的报告请求（回落链的死代码）");
   assert.equal(src.includes("legacy-device-param"), false, "还留着 `legacy-device-param` 这个 lookup 取值");
   assert.equal(src.includes("lookup"), false, "还留着 `lookup` 字段或它的字样");
-  assert.match(src, /UPSTREAM_PATH \+[\s\S]{0,120}\?id=/u, "按设备取报告的 `?id=` 不该被一起删掉");
+  // 结论是**实时**的：上游必须是 conclusion，且必须点名设备（没有"最近一份"这回事）
+  assert.match(src, /UPSTREAM_PATH = "\/api\/inspection\/conclusion"/u, "面板读的必须是实时结论，而不是留档报告");
+  assert.match(src, /UPSTREAM_PATH \+[\s\S]{0,160}\?device=/u, "实时结论必须带 `?device=`");
   assert.equal(/上线后删除|过渡期回落/u.test(src), false, "还有\"后端上线后删除\"的过渡期注释");
 });
 

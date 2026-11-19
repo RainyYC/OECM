@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="64" y="72" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="30" font-weight="700" fill="#0F172A">给模型新的动作</text>
+  <text x="64" y="100" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="14" fill="#64748B">工具是插件的另一种形态。内置工具 + MCP 生态工具，可以混在同一个会话里。</text>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="64" y="128" width="264" height="228" rx="14" fill="#F8FAFC" stroke="#E2E8F0"/>
+    <rect x="64" y="128" width="264" height="5" rx="2.5" fill="#2563EB"/>
+    <text x="88" y="166" font-size="15" font-weight="700" fill="#0F172A">内置工具</text>
+    <text x="88" y="190" font-size="12" fill="#64748B">随核心提供，开箱可用</text>
+    <g font-size="12" fill="#334155">
+      <text x="88" y="222">· 读写文件、跑命令</text>
+      <text x="88" y="248">· 网页抓取与搜索</text>
+      <text x="88" y="274">· 子智能体派发</text>
+      <text x="88" y="300">· 工作流编排</text>
+    </g>
+    <text x="88" y="334" font-size="11" fill="#94A3B8">不用装，默认在</text>
+
+    <rect x="348" y="128" width="264" height="228" rx="14" fill="#F0FDFA" stroke="#99F6E4"/>
+    <rect x="348" y="128" width="264" height="5" rx="2.5" fill="#0D9488"/>
+    <text x="372" y="166" font-size="15" font-weight="700" fill="#0F172A">MCP 工具</text>
+    <text x="372" y="190" font-size="12" fill="#0F766E">接外部工具生态，一个 server 一组工具</text>
+    <g font-size="12" fill="#134E4A">
+      <text x="372" y="222">· 知识库检索与问答</text>
+      <text x="372" y="248">· 文档增删改与目录</text>
+      <text x="372" y="274">· 任意第三方服务</text>
+    </g>
+    <rect x="372" y="294" width="216" height="44" rx="8" fill="#FFFFFF" stroke="#99F6E4"/>
+    <text x="384" y="312" font-size="10" font-weight="700" fill="#0F766E">实际用的</text>
+    <text x="384" y="328" font-size="10" fill="#334155">knowledge-base admin · 15 个工具</text>
+
+    <rect x="632" y="128" width="264" height="228" rx="14" fill="#FFF7ED" stroke="#FED7AA"/>
+    <rect x="632" y="128" width="264" height="5" rx="2.5" fill="#F59E0B"/>
+    <text x="656" y="166" font-size="15" font-weight="700" fill="#0F172A">自己写的工具</text>
+    <text x="656" y="190" font-size="12" fill="#9A3412">插件注册，模型看见的就是函数</text>
+    <g font-size="12" fill="#7C2D12">
+      <text x="656" y="222">· 查业务数据库</text>
+      <text x="656" y="248">· 触发内部作业</text>
+      <text x="656" y="274">· 生成报表 / 图表</text>
+      <text x="656" y="300">· 操作硬件或设备</text>
+    </g>
+    <text x="656" y="334" font-size="11" fill="#B45309">可以带权限、审计、校验</text>
+  </g>
+
+  <rect x="64" y="376" width="832" height="80" rx="12" fill="#EFF6FF" stroke="#BFDBFE"/>
+  <text x="88" y="404" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#1E40AF">可扩展性的关键不在"工具多"，而在"工具的边界可控"</text>
+  <text x="88" y="428" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#1E3A8A">每个工具都能带自己的鉴权等级、审计记录、失败语义。今天这份 PPT 就是用工具链（含 Slide 工具）生成出来的。</text>
+  <text x="88" y="448" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#1E3A8A">可扩展 ≠ 放开手脚；恰恰相反，是先有边界，才敢开。</text>
+
+  <text x="64" y="500" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="500" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">05</text>
+</svg>

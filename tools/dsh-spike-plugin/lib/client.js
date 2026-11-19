@@ -2423,6 +2423,16 @@ window.__ModuleLoader__.load({
 		  };
 		  // ⚠️ 后端给的计数**只在与我们数出来的对不上时**才显示：平时它是字段名噪声
 		  //    （用户已经看见下面的计数条了），对不上时它**是诊断**（解析漏了条目）。
+		  const basedOnRaw = report.basedOn !== undefined && report.basedOn !== null && typeof report.basedOn === "object" ? report.basedOn : {};
+		  const basedTimes = Object.keys(basedOnRaw).map(function (k) { return textOf(basedOnRaw[k]); }).filter(function (x) { return x !== ""; }).sort();
+		  const basedText = basedTimes.length === 0
+		    ? ""
+		    : (function () {
+		      const first = runClockText(basedTimes[0]);
+		      const last = runClockText(basedTimes[basedTimes.length - 1]);
+		      return first === last ? first : first + " – " + last;
+		    })();
+
 		  const rawCounts = "checksWithResults=" + String(counts.checksWithResults) + " · results=" + String(counts.results) + " · fail=" + String(counts.fail) + " · notRun=" + String(counts.notRun);
 		  const countsMismatch = String(counts.results) !== String(countedResults) || String(counts.fail) !== String(famOf("FAIL"));
 
@@ -2433,8 +2443,15 @@ window.__ModuleLoader__.load({
 		      style: { display: "flex", flexWrap: "wrap", gap: "4px 16px", fontSize: "12px" },
 		      children: [
 		        jsx("span", { key: "d", style: { color: T.ink3 }, children: "设备 " + String(report.device) }),
-		        jsx(TimeItem, { key: "s", slot: "started-at", label: "巡检开始", iso: report.startedAt }),
-		        jsx(TimeItem, { key: "r", slot: "received-at", label: "OECM 收到", iso: report.receivedAt }),
+		        // ★ 结论是**当前数据的视图**：真正该显示的是"依据哪一段数据算出来的"，
+		        //   而不是"这一页什么时候取的"（后者每次刷新都变，等于没说）。
+		        //   ⚠️ 没有 basedOn（整轮报告留档）⇒ 退回原来的三个时刻，不编一个。
+		        basedText === ""
+		          ? jsx(TimeItem, { key: "s", slot: "started-at", label: "巡检开始", iso: report.startedAt })
+		          : jsx("span", { key: "b", "data-oecm-spike": "meta-based", style: { color: T.ink3 }, children: "依据数据 " + basedText }),
+		        basedText === ""
+		          ? jsx(TimeItem, { key: "r", slot: "received-at", label: "OECM 收到", iso: report.receivedAt })
+		          : null,
 		        jsx(TimeItem, { key: "f", slot: "fetched-at", label: "本页取数", iso: state.envelope.fetchedAt, hint: relativeHint(state.envelope.fetchedAt) }),
 		      ],
 		    }),
@@ -2592,7 +2609,6 @@ window.__ModuleLoader__.load({
 		  ["links", "③", "交叉链路", false],
 		  ["topologies", "④", "拓扑登记", false],
 		  ["alarms", "⑤", "当前告警", false],
-		  ["conclude", "⑥", "出结论", false],
 		];
 
 		/** 前置（与后端 `RunStep.prerequisites` 逐字一致；测试对后端源码校验）。 */
@@ -2602,7 +2618,6 @@ window.__ModuleLoader__.load({
 		  links: [],
 		  topologies: [],
 		  alarms: [],
-		  conclude: ["components", "links", "topologies", "alarms"],
 		};
 
 		/** wire 名 → 定义；认不出返回 null（不编）。 */
@@ -2655,11 +2670,42 @@ window.__ModuleLoader__.load({
 		 *     （`steps` 可以是 `[{step,state}]` 也可以是 wire 名字符串数组）
 		 *   · `busyWire`: 正在执行的那一步（空串 = 没有在跑）
 		 *   · `durations`: `{wire: ms}`
-		 * @returns `{ started, complete, header, rows, conclude, canDiscard, sentryNotRun }`
-		 *   · `rows`: 前 5 步；`conclude`: 第 6 步（单独给，因为它有"出结论"的专属语义）
+		 * @returns `{ started, allFetched, header, rows, canDiscard, sentryNotRun }`
+		 *   · `rows`: 五步取数（**没有"出结论"这一步**：结论是当前数据的纯函数，见报告区）
 		 *   · 每行 `{wire, no, name, write, label, state, stateText, actionLabel, enabled, disabledTitle, message}`
 		 *   · `state`: `pending`｜`running`｜`done`｜`failed`
 		 */
+		/**
+		 * 报告状态 → 一行结论事实（`null` = 还没有可说的）。
+		 *
+		 * ⚠️ 结论**不自己算**：直接读结论视图（`state.envelope.report`）。面板只做计数与措辞，
+		 *    判定本身永远来自后端，避免"面板算的 PASS 与后端不一致"。
+		 */
+		function conclusionSummary(state) {
+		  if (state === null || state === undefined || typeof state !== "object") return null;
+		  if (state.phase === "loading") return { text: "取数中…", fail: 0, basedText: "" };
+		  // ⚠️ 报告状态机的"就绪"叫 `ok`（不是 `ready`）——写错就是这一行永远不出现
+		  if (state.phase !== "ok") return null;
+		  const report = state.envelope !== undefined && state.envelope !== null ? state.envelope.report : null;
+		  if (report === null || report === undefined || typeof report !== "object") return null;
+		  let pass = 0;
+		  let fail = 0;
+		  for (const block of (Array.isArray(report.reports) ? report.reports : [])) {
+		    for (const r of (Array.isArray(block.results) ? block.results : [])) {
+		      if (r.status === "PASS") pass += 1;
+		      else if (r.status === "FAIL") fail += 1;
+		    }
+		  }
+		  const basedOn = report.basedOn !== undefined && report.basedOn !== null && typeof report.basedOn === "object" ? report.basedOn : {};
+		  const times = Object.keys(basedOn).map(function (k) { return textOf(basedOn[k]); }).filter(function (x) { return x !== ""; }).sort();
+		  const oldest = times.length === 0 ? "" : runClockText(times[0]);
+		  return {
+		    text: fail === 0 ? "通过" + (pass === 0 ? "" : " · PASS " + pass) : "未通过 · FAIL " + fail + (pass === 0 ? "" : " / PASS " + pass),
+		    fail: fail,
+		    basedText: oldest === "" ? "" : "· 依据 " + oldest + " 的数据",
+		  };
+		}
+
 		function stepRunView(input) {
 		  const src = input !== null && input !== undefined ? input : {};
 		  const run = src.run !== null && src.run !== undefined && typeof src.run === "object" ? src.run : null;
@@ -2672,8 +2718,6 @@ window.__ModuleLoader__.load({
 		  /** wire → 取数时刻（ISO 串）：用户据此判断"这份数据是不是已经过时" */
 		  const fetchedByWire = Object.create(null);
 		  let reportId = "";
-		  const concludedAt = run !== null ? textOf(run.concludedAt) : "";
-		  const conclusionStale = run !== null && run.conclusionStale === true;
 		  if (run !== null) {
 		    reportId = textOf(run.reportId);
 		    const rawSteps = Array.isArray(run.steps) ? run.steps : [];
@@ -2690,8 +2734,6 @@ window.__ModuleLoader__.load({
 		        }
 		      }
 		    });
-		    // ★ 结论不落"步骤状态"（它不持久化在 device_data 里）：由"上次结论的时刻 + 是否过时"决定
-		    if (concludedAt !== "" && !conclusionStale) states["conclude"] = "done";
 		    (Array.isArray(run.done) ? run.done : []).forEach(function (w) {
 		      const wire = textOf(w);
 		      if (wire !== "" && states[wire] === undefined) states[wire] = "done";
@@ -2729,11 +2771,8 @@ window.__ModuleLoader__.load({
 		    const d = runStepDef(wire);
 		    if (d === null) return null;
 		    const st = stateOf(wire);
-		    // ★ 结论是当前数据的视图：有旧结论但数据更新了 ⇒ 显示"已过时"，不是"未运行"
-		    const concludedStale = wire === "conclude" && concludedAt !== "" && conclusionStale;
 		    const missing = missingOf(wire);
 		    const fetchedText = runClockText(fetchedByWire[wire]);
-		    const staleNote = concludedStale ? "已过时" : "";
 		    const stateText =
 		      st === "running" ? "运行中…"
 		        : st === "done" ? "完成" + (fetchedText === "" ? "" : " · 取于 " + fetchedText) +
@@ -2745,7 +2784,7 @@ window.__ModuleLoader__.load({
 		      st === "running" ? "运行中…"
 		        : st === "done" ? "重跑"
 		          : st === "failed" ? "重试"
-		            : wire === "conclude" ? "出结论" : "运行";
+		            : "运行";
 		    // 单飞：一步在跑的时候，其它按钮都不可点（后端同一会话只跑一步）
 		    let enabled = run !== null && busyWire === "" && !(missing.length > 0 && st === "pending");
 		    if (st === "running") enabled = false;
@@ -2761,7 +2800,7 @@ window.__ModuleLoader__.load({
 		      write: d.write,
 		      label: d.no + " " + d.name + (d.write ? "（写设备）" : ""),
 		      state: st,
-		      stateText: staleNote !== "" ? staleNote : stateText,
+		      stateText: stateText,
 		      actionLabel: actionLabel,
 		      enabled: enabled,
 		      disabledTitle: disabledTitle,
@@ -2770,32 +2809,18 @@ window.__ModuleLoader__.load({
 		    };
 		  };
 
-		  const rows = RUN_STEP_DEFS.slice(0, 5).map(function (d) { return buildRow(d[0]); });
-		  const conclude = buildRow("conclude");
-		  // ★ 本轮结论是否已失效：曾经出过结论（reportId 非空）而现在会话里没有结论了（被重跑清掉）
-		  //   ⇒ 报告区仍是**上一份**报告，必须说清"它不属于这一轮"，否则会被当成当前结论。
-		  // ⚠️ 不看 `reportId`：后端重跑清掉 conclude 时**保留**旧的 reportId（`reportId ?: run.reportId`），
-		  //    所以判据是"这一轮出过结论、而现在结论不在这一轮里了"。
-		  // ★ 结论是否失效由**服务端**派生（结论时刻 < 最新取数时刻），面板不再自己推：
-		  //    自己推会出现"面板以为失效、后端以为没事"两套判据。
-		  const staleReport = run !== null && conclusionStale && concludedAt !== "";
-		  // ⑥ 的可用性：前置（①③④⑤）全完成即可出结论；② 不影响可用性（见下 sentryNotRun）
+		  const rows = RUN_STEP_DEFS.map(function (d) { return buildRow(d[0]); });
 		  const sentryDone = doneOf("sentry");
 		  const started = run !== null;
-		  const complete = started && conclude !== null && conclude.state === "done" && reportId !== "";
 		  return {
 		    started: started,
-		    complete: complete,
-		    header: complete
-		      ? "本次分步已完成"
-		      : "本次分步" + (started && textOf(run.device) !== "" ? " · " + textOf(run.device) : (src.deviceId ? " · " + String(src.deviceId) : "")),
+		    // 五步全取过 = 这一屏的事实齐了（结论另算：它是这些数据的纯函数，见报告区）
+		    allFetched: started && RUN_STEP_DEFS.every(function (d) { return doneOf(d[0]); }),
+		    header: "本次分步" + (started && textOf(run.device) !== "" ? " · " + textOf(run.device) : (src.deviceId !== undefined ? " · " + String(src.deviceId) : "")),
 		    rows: rows.filter(function (r) { return r !== null; }),
-		    conclude: conclude,
 		    canDiscard: started,
-		    // 本轮结论已失效（报告区那份是上一轮的）：中性事实，不进红色
-		    staleReport: staleReport,
-		    // ★ ② 没跑时允许出结论，但必须说清后果（#9 取的是设备当前值）
-		    sentryNotRun: conclude !== null && conclude.enabled && !sentryDone,
+		    // ★ ② 没跑时仍然可以看结论，但要说清后果（#9 取的是设备当前值）
+		    sentryNotRun: !sentryDone,
 		  };
 		}
 
@@ -2877,11 +2902,6 @@ window.__ModuleLoader__.load({
 		    run: {
 		      runId: textOf(up.device),
 		      device: textOf(up.device),
-		      canConclude: up.canConclude === true,
-		      // 结论是当前数据的视图：有 concludedAt 且未过时 ⇒ conclude 步记为 done
-		      concludedAt: up.concludedAt === null || up.concludedAt === undefined ? "" : textOf(up.concludedAt),
-		      conclusionStale: up.conclusionStale === true,
-		      verdict: up.verdict === null || up.verdict === undefined ? "" : textOf(up.verdict),
 		      steps: Array.isArray(up.steps) ? up.steps : [],
 		      done: Array.isArray(up.done) ? up.done.map(function (x) { return textOf(x); }) : [],
 		      failed: Array.isArray(up.failed) ? up.failed : [],
@@ -2916,16 +2936,17 @@ window.__ModuleLoader__.load({
 		  const [error, setError] = React.useState(null);
 		  /** 「重跑」/「出结论」的原始返回（技术细节折叠用） */
 		  const [lastRaw, setLastRaw] = React.useState(null);
-		  /** 这一轮是否**出过**结论（用来在重跑后提示"报告已失效"） */
-		  const [hadConclude, setHadConclude] = React.useState(false);
 
 		  const view = stepRunView({
 		    run: run,
 		    busyWire: busy,
 		    durations: durations,
-		    hadConclude: hadConclude,
 		    deviceId: String(props.deviceId),
 		  });
+
+		  // ★ 结论**不是一步**：它是父级那份报告的实时读取结果（每次取数完会自动刷新）。
+		  //   这里只把它压缩成一行事实：判定 + 通过/未通过条数 + 依据时刻。
+		  const conclusion = conclusionSummary(props.conclusionState);
 
 		  const refresh = function () {
 		    const device = String(props.deviceId);
@@ -2949,7 +2970,6 @@ window.__ModuleLoader__.load({
 		    if (busy !== "") return;
 		    setConfirm(null);
 		    setDurations({});
-		    setHadConclude(false);
 		    refresh();
 		  };
 
@@ -2979,8 +2999,8 @@ window.__ModuleLoader__.load({
 		      }
 		      // ★ 只有**重跑**才给"数据有无变化"的提示（首次运行的 rerun 是空效果，写出来会误导）
 		      setError(null);
-		      if (wire === "conclude" && out.reportId !== "") setHadConclude(true);
-		      if (wire === "conclude" && out.reportId !== "" && typeof props.onReportRefresh === "function") props.onReportRefresh();
+		      // ★ 任何一步取数完成后，结论都可能变（它是当前数据的纯函数）⇒ 报告区跟着刷新
+		      if (typeof props.onReportRefresh === "function") props.onReportRefresh();
 		      refresh();
 		    }).catch(function (e) {
 		      setError({ code: "PLUGIN_ROUTE_UNAVAILABLE", message: String(e && e.message ? e.message : e) });
@@ -2995,8 +3015,7 @@ window.__ModuleLoader__.load({
 		      if (out.ok) {
 		        setRun(null);
 		            setDurations({});
-		        setHadConclude(false);
-		        setError(null);
+		            setError(null);
 		        setLastRaw(out.raw);
 		      } else {
 		        // 会话已经不在（重启/过期）也算"没了"：如实显示后端原话
@@ -3071,9 +3090,6 @@ window.__ModuleLoader__.load({
 		          ? null
 		          // 正文只给人话：异常链 / 内部标识 / "为什么拒绝产出"都不进正文（技术细节里另有原始字段）
 		          : jsx("div", { key: "m", "data-oecm-spike": "step-run-message", style: { fontSize: "12px", color: T.dangerInk }, children: humanStepError(row.message) }),
-		        row.wire === "conclude" && view.sentryNotRun
-		          ? jsx("div", { key: "sn", "data-oecm-spike": "step-run-sentry-not-run", style: { fontSize: "12px", color: T.ink3 }, children: "哨兵未运行：#9 取的是设备当前值" })
-		          : null,
 		      ],
 		    });
 		  };
@@ -3103,6 +3119,27 @@ window.__ModuleLoader__.load({
 		        ],
 		      }),
 		      jsxs("div", { key: "b", style: { padding: "4px 16px 14px", display: "grid", gap: "6px" }, children: [
+		        // ★ 结论**不是一步**：读的是父级那份实时结论（每次取数完自动刷新）
+		        conclusion === null
+		          ? null
+		          : jsxs("div", {
+		            key: "c",
+		            "data-oecm-spike": "step-run-conclusion",
+		            style: { display: "flex", alignItems: "center", gap: "8px", padding: "2px 0 6px", fontSize: "12px", color: T.ink2 },
+		            children: [
+		              jsx("span", { key: "l", style: { color: T.ink3 }, children: "结论" }),
+		              jsx("span", {
+		                key: "v",
+		                "data-oecm-spike": "step-run-conclusion-text",
+		                style: { color: conclusion.fail === 0 ? T.okInk : T.dangerInk, fontWeight: 600 },
+		                children: conclusion.text,
+		              }),
+		              jsx("span", { key: "b", style: { color: T.ink3 }, children: conclusion.basedText }),
+		              typeof props.onOpenReport === "function"
+		                ? jsx(Button, { key: "o", "data-oecm-spike": "step-run-conclusion-open", variant: "outline", size: "sm", onClick: props.onOpenReport, children: "查看完整报告" })
+		                : null,
+		            ],
+		          }),
 		        view.started
 		          ? null
 		          : jsxs("div", { key: "empty", style: { display: "flex", alignItems: "center", gap: "10px", padding: "8px 0", fontSize: "12px", color: T.ink2 }, children: [
@@ -3118,7 +3155,7 @@ window.__ModuleLoader__.load({
 		            }),
 		          ] }),
 		        view.started ? view.rows.map(function (row) { return rowNode(row, row.wire); }) : null,
-		        view.started ? rowNode(view.conclude, "conclude") : null,
+
 		        confirm !== null && confirm.kind === "discard"
 		          ? jsxs("div", {
 		            key: "disc",
@@ -3134,9 +3171,6 @@ window.__ModuleLoader__.load({
 		              ] }),
 		            ],
 		          })
-		          : null,
-		        view.staleReport === true
-		          ? jsx(WizNote, { key: "stale", slot: "step-run-report-stale", tone: "warn", children: "本轮结论已失效，请重新出结论（下面那份报告是上一轮的）" })
 		          : null,
 		        error === null
 		          ? null
@@ -3837,6 +3871,9 @@ window.__ModuleLoader__.load({
 		          key: "steprun",
 		          deviceId: props.deviceId,
 		          api: stepApi,
+		          // 结论是当前数据的实时读取结果：父级这份 state 变了，结论行就跟着变
+		          conclusionState: state,
+		          onOpenReport: typeof props.onOpenReport === "function" ? props.onOpenReport : null,
 		          onReportRefresh: function () { setNonce(function (n) { return n + 1; }); },
 		        })
 		        : null,

@@ -145,7 +145,15 @@ object WebApiRoutes {
     }
 
     /** 报告 → JSON（手工拼装：本项目的离线约束下不引 JSON 库，见 host 的 `WebResponse.quote`）。 */
-    internal fun renderReportJson(stored: ReportHub.Stored): String {
+    internal fun renderReportJson(stored: ReportHub.Stored): String = renderReportJson(stored, emptyMap())
+
+    /**
+     * 同上，另加若干顶层字段。
+     *
+     * ⚠️ 给"实时结论"用：它要知道**这份结论基于哪一刻的数据**（`basedOn`）。
+     *    用参数而不是事后拼字符串：那会让"JSON 是否合法"取决于拼接点，且极易漏逗号。
+     */
+    internal fun renderReportJson(stored: ReportHub.Stored, extras: Map<String, String>): String {
         val report = stored.report
         // ⚠️ 用**具名常量**比较，不用字符串 "FAIL"（t55）：字符串比较会在改名时静默失配，
         //    也会让"这个汇总依赖哪些状态"这件事变得不可搜索。
@@ -164,6 +172,7 @@ object WebApiRoutes {
             append("\"fail\":").append(failCount).append(',')
             append("\"notRun\":").append(report.notRun.size)
             append("},")
+            extras.forEach { (k, v) -> append(quote(k)).append(':').append(v).append(',') }
             append("\"reports\":[")
             report.reports.forEachIndexed { i, r ->
                 if (i > 0) append(',')

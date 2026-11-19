@@ -148,22 +148,23 @@ class InspectionRunsTest {
     // ========================================================================
 
     @Test
-    @DisplayName("★★ 六步的 wire 名与前 5 步的 InspectionPhase 逐字一致，第 6 步是 conclude")
+    @DisplayName("★★ 五步的 wire 名与 InspectionPhase 逐字一致（结论不是步骤）")
     fun stepVocabularyMatchesPhases() {
         assertEquals(
-            InspectionPhase.entries.map { it.wire } + "conclude",
+            InspectionPhase.entries.map { it.wire },
             RunStep.entries.map { it.wire },
-            "分步巡检与进度条必须用同一套词（不造第二套）",
+            "分步巡检与进度条必须用同一套词（不造第二套）；结论不是步骤",
         )
         assertEquals(
             listOf("components"),
             RunStep.SENTRY.prerequisites.map { it.wire },
             "sentry 只依赖 components（口清单只能来自本轮 components）",
         )
+        // ★ 没有"出结论"这一步：结论是当前数据的纯函数（见 InspectionConclusion）
         assertEquals(
-            listOf("components", "links", "topologies", "alarms"),
-            RunStep.CONCLUDE.prerequisites.map { it.wire },
-            "conclude 要 4 个取数步；sentry **可选**（没跑就按 snapshot 语义）",
+            listOf("components", "sentry", "links", "topologies", "alarms"),
+            RunStep.entries.map { it.wire },
+            "五步取数；结论不是步骤",
         )
     }
 
@@ -180,7 +181,7 @@ class InspectionRunsTest {
         // ⚠️ 这是**源码级**断言（不是行为级）：真正的行为级证据是那次真后端实测（0 项 → 修后 11 项）。
         //    之所以还要留这条，是因为键表达式与业务行为之间隔着一层 map 查找，
         //    而单测里的 fixture 一旦恰好用编号当键就再也抓不到它（本次就是这样漏的）。
-        val src = java.io.File("src/main/kotlin/com/oecm/app/InspectionRuns.kt").readText()
+        val src = java.io.File("src/main/kotlin/com/oecm/app/InspectionConclusion.kt").readText()
         org.junit.jupiter.api.Assertions.assertTrue(
             src.contains("associateBy { it.id }"),
             "buildRuns 必须按 CheckItem.id（检查项编号）建索引",

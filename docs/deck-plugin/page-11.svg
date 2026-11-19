@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="64" y="70" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="30" font-weight="700" fill="#0F172A">我们做了什么：把知识收成一个能问的地方</text>
+  <text x="64" y="100" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="14" fill="#64748B">没有上新系统让大家学。只是把散着的东西归到一处，然后让它能被"问"出来。</text>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <text x="64" y="140" font-size="12" font-weight="700" fill="#94A3B8">以前</text>
+    <rect x="64" y="152" width="392" height="168" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+    <g font-size="12" fill="#64748B">
+      <text x="88" y="184">· 部署步骤在某个人电脑的笔记里</text>
+      <text x="88" y="212">· 上次为什么这么改，只在聊天记录里</text>
+      <text x="88" y="240">· 踩过的坑，靠人记着</text>
+      <text x="88" y="268">· 新人来了，靠问人</text>
+      <text x="88" y="300" font-size="11" fill="#94A3B8">不是没写，是写了也找不到</text>
+    </g>
+
+    <path d="M 470 236 L 508 236" stroke="#2563EB" stroke-width="2"/>
+    <path d="M 500 230 L 508 236 L 500 242" fill="none" stroke="#2563EB" stroke-width="2"/>
+
+    <text x="528" y="140" font-size="12" font-weight="700" fill="#0D9488">现在</text>
+    <rect x="528" y="152" width="368" height="168" rx="12" fill="#F0FDFA" stroke="#99F6E4"/>
+    <g font-size="12" fill="#134E4A">
+      <text x="552" y="184">· 一处存放：Markdown 文件，能看改动历史</text>
+      <text x="552" y="212">· 三种问法：飞书 / 网页 / 对话里</text>
+      <text x="552" y="240">· 回答带出处，能点回原文核对</text>
+      <text x="552" y="268">· 谁改的都留痕，不会互相覆盖</text>
+      <text x="552" y="300" font-size="11" fill="#0F766E">能问、能查、能追</text>
+    </g>
+  </g>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="64" y="344" width="272" height="88" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="84" y="374" font-size="24" font-weight="700" fill="#0F172A">30 篇</text>
+    <text x="84" y="398" font-size="11" fill="#64748B">覆盖部署、运维、决策、</text>
+    <text x="84" y="414" font-size="11" fill="#64748B">多个项目的过程记录</text>
+
+    <rect x="352" y="344" width="272" height="88" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="372" y="374" font-size="24" font-weight="700" fill="#0F172A">3 种入口</text>
+    <text x="372" y="398" font-size="11" fill="#64748B">飞书群里、网页上、</text>
+    <text x="372" y="414" font-size="11" fill="#64748B">还有在对话里直接问</text>
+
+    <rect x="640" y="344" width="256" height="88" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="660" y="374" font-size="24" font-weight="700" fill="#0F172A">0 新增</text>
+    <text x="660" y="398" font-size="11" fill="#64748B">没有要大家换工具、</text>
+    <text x="660" y="414" font-size="11" fill="#64748B">也没有新的账号体系</text>
+  </g>
+
+  <text x="64" y="470" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#0F766E">一句话：知识不再靠"谁记得"，靠"谁会问"。</text>
+
+  <text x="64" y="508" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="508" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">11</text>
+</svg>

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="64" y="70" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="30" font-weight="700" fill="#0F172A">用得好的两个习惯</text>
+  <text x="64" y="100" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="14" fill="#64748B">一个关于"怎么问"，一个关于"怎么写"。都只有三条，都很朴素。</text>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="64" y="128" width="400" height="286" rx="14" fill="#EFF6FF" stroke="#BFDBFE"/>
+    <text x="88" y="166" font-size="15" font-weight="700" fill="#1E40AF">怎么问</text>
+
+    <text x="88" y="204" font-size="12" font-weight="700" fill="#0F172A">① 问具体的，别问泛的</text>
+    <text x="88" y="226" font-size="11" fill="#1E3A8A">"部署在什么配置上" ＞ "介绍下这个系统"</text>
+
+    <text x="88" y="262" font-size="12" font-weight="700" fill="#0F172A">② 拿不准就换个说法再问</text>
+    <text x="88" y="284" font-size="11" fill="#1E3A8A">它按意思找，不按关键词找。</text>
+    <text x="88" y="302" font-size="11" fill="#1E3A8A">第一遍没中，换几个词就好。</text>
+
+    <text x="88" y="338" font-size="12" font-weight="700" fill="#0F172A">③ 引用为空 = 库里没有，别硬信</text>
+    <text x="88" y="360" font-size="11" fill="#1E3A8A">能点回出处的答案才当真。</text>
+    <text x="88" y="378" font-size="11" fill="#1E3A8A">答不上来正好说明该补一条。</text>
+  </g>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="496" y="128" width="400" height="286" rx="14" fill="#F0FDFA" stroke="#99F6E4"/>
+    <text x="520" y="166" font-size="15" font-weight="700" fill="#0F766E">怎么写</text>
+
+    <text x="520" y="204" font-size="12" font-weight="700" fill="#0F172A">① 用你会问到的词做标题</text>
+    <text x="520" y="226" font-size="11" fill="#134E4A">文件名叫《部署说明》比《deploy》好找。</text>
+
+    <text x="520" y="262" font-size="12" font-weight="700" fill="#0F172A">② 写"为什么"，不只写"是什么"</text>
+    <text x="520" y="284" font-size="11" fill="#134E4A">半年后最想知道的往往不是配置值，</text>
+    <text x="520" y="302" font-size="11" fill="#134E4A">而是当初为什么这么配。</text>
+
+    <text x="520" y="338" font-size="12" font-weight="700" fill="#0F172A">③ 别把聊天里的问句原样贴进去</text>
+    <text x="520" y="360" font-size="11" fill="#134E4A">那样会让这一句永远排在最前面，</text>
+    <text x="520" y="378" font-size="11" fill="#134E4A">把真正的答案压下去。</text>
+  </g>
+
+  <rect x="64" y="434" width="832" height="52" rx="12" fill="#0F172A"/>
+  <text x="88" y="458" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#FFFFFF">写进去的每一条，都是在帮以后的人（包括你自己）省一次问人</text>
+  <text x="88" y="476" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="11" fill="#94A3B8">文档不用写得漂亮，能查得到就行。发现哪里答错了，直接改那一条。</text>
+
+  <text x="64" y="516" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="516" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">14</text>
+</svg>

@@ -1,0 +1,120 @@
+[Heading 1] 【DC-OXC】多QP 细调方案详细设计
+[Heading 1] 1. 需求背景：
+[p] 组网：
+[p] 目标：细调阶段目标是打散跨group通信上行流量，该过程需感知OXC的光电拓扑、跨group通信对关系
+[Heading 1] 2. 接口与关键数据结构设计（以实际头文件为准）
+[p] 新增接口：
+[p] /**
+     *
+     * @brief NetMind执行细调路径规划
+     *
+     * @param taskInfo deviceIp列表，包含本次任务所需的全部NPU的信息，由MindX提供
+     * @param topo 网络拓扑，由交换机提供
+     * @param topoChangeList oxc拓扑变动列表
+     * @param involvedTasks oxc拓扑变动影响任务列表
+     * @return 返回生成ACL规律列表，空代表失败
+     *
+     */
+    std::vector<AclRule> C3TurboPolish(const TaskInfo &taskInfo, const TopoInfo &topoInfo,
+        const std::set<OxcChannel> &topoChangeList, const std::vector<std::string> &involvedTasks);
+[p] // qp相关信息
+    struct QpTuple {
+        std::string srcDeviceIp;
+        std::string dstDeviceIp;
+        uint32_t srcPort;
+        uint32_t qpNum;
+    };
+
+    // ACL规则
+    struct AclRule {
+        QpTuple qp;
+        std::string nextHopIp;
+        std::string mngIp;
+        std::string taskId;
+    };
+[p] // 任务信息
+    struct TaskInfo {
+        std::string taskId;                     // 任务ID
+        std::vector<DeviceInfo> deviceList;     // 当前任务涉及到的NPU卡信息
+        std::vector<CommPair> commPairList;     // HCCL获取到的通信对信息
+    };
+[p] struct TopoPort {
+        std::string peerNodeIp;             // 连接对端设备管理IP
+        std::string peerPortIp;             // 对端的端口IP
+        std::string peerGroupId;            // 对端的GroupID
+    };
+    
+    struct NodeInfo {
+        std::string nodeId;                 // 节点的ID
+        std::string groupId;                // 节点的GroupId
+        std::vector<TopoPort> portList;     // 节点上行的连接情况
+    };
+
+    // 参数面拓扑信息
+    struct TopoInfo {
+        uint32_t spineNum;               // 有多少个Spine
+        uint32_t pathPerLink;            // Tor-Spine和NPU-Tor之间的带宽比
+        std::vector<NodeInfo> nodeList;  // Device和Tor之间的连接关系
+        std::vector<NodeInfo> torList;   // Tor和Spine之间的连接关系
+        std::vector<NodeInfo> spineList; // OXC场景下描述Spine-Spine间的连接关系
+    };
+[p] using OxcChannel = std::pair<std::string, std::string>;
+using CommPair = std::pair<std::string, std::string>;
+[Heading 1] 3. 关键流程
+[Heading 2] 外部调用流程
+[p] netmind需识别受影响老任务：对于某个srcGroup to DestGroup pair，srcGroup中该方向spine上行链路数量或位置有任意变化，则所有在该方向由有流量的老任务都会被影响。
+[p] 老任务ACL规则需删除，OXC Links需重构。
+[Heading 2] 内部处理流程
+[Heading 2] 整体流程：
+[p] 维护OxcLinksMap：
+[p] key：pair<string srcGroupId, string dstGroupId>
+[p] value: priority_queue<Links>
+[p] class Link {
+public:
+    Link() = default;
+    Link(const std::string &srcMngIp, const std::string &dstMngIp, const std::string &dstPortIp)
+        : mSrcMngIp(srcMngIp), mDstMngIp(dstMngIp), mDstPortIp(dstPortIp), mBandWidth(0) {};
+[p] •ACL规则生成：基于srcIP-destIP-UDPport三元组生成ACL规则，其中UDPport是粗调时为每张NPU指定的源端口号。因此，ACL方案要求粗调阶段对多QP的配置一定要生效，否则无法基于三元组为多QP配置ACL规则。
+[Heading 1] 4. DFX设计
+[Heading 2] 异常设计：
+[Heading 1] 5. 测试建议
+[p] 测试用例示例:
+[p] TEST(Polish, case_polish_1) {
+    auto taskInfo = GenerateTaskInfoFromFile("task_info_3.json");
+    auto topoInfo = GenerateTopoInfoFromFile("topo_oxc_1.json");
+    RawResult res = C3TurboRawStart(taskInfo, topoInfo, 4);
+    ASSERT_FALSE(res.empty());
+    for (auto it = res.cbegin(); it != res.cend(); ++it) {
+        ASSERT_FALSE(it->second.empty());
+        std::cout << "server: " << it->first << '\n';
+        std::cout << "config: \n" << it->second << '\n';
+    }
+
+    auto oxcTopoInfo = GenerateTopoInfoFromFile("topo_oxc_1.json");
+    taskInfo.commPairList.push_back(std::make_pair("deviceIp0", "deviceIp16"));
+    taskInfo.commPairList.push_back(std::make_pair("deviceIp1", "deviceIp17"));
+    taskInfo.commPairList.push_back(std::make_pair("deviceIp8", "deviceIp18"));
+    taskInfo.commPairList.push_back(std::make_pair("deviceIp9", "deviceIp19"));
+    std::set<OxcChannel> topoChangeList;
+    topoChangeList.insert(std::make_pair("0", "1"));
+    std::vector<std::string> involvedTasks;
+    std::vector<AclRule> polishResult = C3TurboPolish(taskInfo, oxcTopoInfo, topoChangeList, involvedTasks);
+    ASSERT_FALSE(polishResult.empty());
+    PrintAclRules(polishResult);
+
+    ASSERT_EQ(C3TurboRawStop(taskInfo.taskId), 0);
+    ASSERT_EQ(C3TurboReset(), 0);
+}
+[p] 输出结果：
+[p] ACL#0 sip:deviceIp0 dip:deviceIp16 sport:4800 nextHop:spine0-3Ip0 mngIp:torIp0 task:task1
+[p] ACL#1 sip:deviceIp0 dip:deviceIp16 sport:4800 nextHop:spine1-3Ip1000 mngIp:spineIp0-3 task:task1
+[p] ACL#2 sip:deviceIp0 dip:deviceIp16 sport:4801 nextHop:spine0-3Ip0 mngIp:torIp0 task:task1
+[p] ACL#3 sip:deviceIp0 dip:deviceIp16 sport:4801 nextHop:spine1-3Ip1001 mngIp:spineIp0-3 task:task1
+[p] ACL#4 sip:deviceIp0 dip:deviceIp16 sport:4802 nextHop:spine0-5Ip0 mngIp:torIp0 task:task1
+[p] ACL#5 sip:deviceIp0 dip:deviceIp16 sport:4802 nextHop:spine1-5Ip1000 mngIp:spineIp0-5 task:task1
+[p] ACL#6 sip:deviceIp0 dip:deviceIp16 sport:4803 nextHop:spine0-3Ip0 mngIp:torIp0 task:task1
+[p] ACL#7 sip:deviceIp0 dip:deviceIp16 sport:4803 nextHop:spine1-3Ip1000 mngIp:spineIp0-3 task:task1
+[p] （省略）
+[Heading 1] 6. 周边依赖
+[p] 1. 依赖Netmind传入参数面全量拓扑，及拓扑变更列表，拓扑变更影响任务列表。
+[p] 2. 依赖HCCL收集上报任务通信对信息。

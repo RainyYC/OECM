@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="64" y="72" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="30" font-weight="700" fill="#0F172A">把业务系统长进侧栏</text>
+  <text x="64" y="100" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="14" fill="#64748B">真实的例子：给设备管理台写一个客户端插件，它就成了 DSH 的一个入口。<tspan fill="#0D9488" font-weight="700">下面是实际运行的界面，不是示意图。</tspan></text>
+
+  <rect x="64" y="126" width="600" height="271" rx="10" fill="#0F172A"/>
+  <image x="64" y="126" width="600" height="271" href="shots/real/panel-list.png"/>
+  <rect x="64" y="126" width="600" height="271" rx="10" fill="none" stroke="#1E293B" stroke-width="2"/>
+  <text x="64" y="412" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="11" fill="#94A3B8">↑ 侧栏多出一项 OECM；设备清单、信任状态、凭据状态都在这里</text>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <text x="696" y="150" font-size="13" font-weight="700" fill="#0D9488">插件给了你什么</text>
+    <g font-size="12" fill="#334155">
+      <text x="696" y="182">① 一个真实入口</text>
+      <text x="708" y="200" fill="#64748B">侧栏多一项，不是外挂网页</text>
+      <text x="696" y="230">② 自己的视觉语言</text>
+      <text x="708" y="248" fill="#64748B">令牌映射到宿主主题</text>
+      <text x="696" y="278">③ 自己的数据面</text>
+      <text x="708" y="296" fill="#64748B">同源代理，浏览器不直连</text>
+      <text x="696" y="326">④ 与对话共存</text>
+      <text x="708" y="344" fill="#64748B">人和 agent 看同一份事实</text>
+    </g>
+  </g>
+
+  <rect x="696" y="366" width="232" height="72" rx="10" fill="#F0FDFA" stroke="#99F6E4"/>
+  <text x="712" y="388" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="11" font-weight="700" fill="#0F766E">带来的差异</text>
+  <text x="712" y="406" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="11" fill="#134E4A">不用在两个系统之间切换；</text>
+  <text x="712" y="422" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="11" fill="#134E4A">可以边看边问 agent。</text>
+
+  <text x="64" y="480" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="480" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">04</text>
+</svg>

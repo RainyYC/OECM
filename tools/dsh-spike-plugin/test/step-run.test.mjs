@@ -104,7 +104,7 @@ test("★★① 六步顺序与前置**对后端 `RunStep` 枚举逐字校验**�
 
 test("★★② 按钮文案：未运行=运行、完成=重跑、失败=重试、运行中=运行中…（且单飞）", () => {
   const L = loadClient();
-  // 刚建会话：① 可点；② 被①挡住；③④⑤ 可点；⑥ 被①③④⑤挡住
+  // 没有任何数据：① 可点；② 被①挡住；③④⑤ 可点（**没有 ⑥**：结论是当前数据的纯函数）
   const idle = L.stepRunView({ run: runOf({}), busyWire: "", durations: {}, deviceId: "oxc-d" });
   assert.equal(idle.started, true);
   assert.equal(rowOf(idle, "components").actionLabel, "运行");
@@ -113,21 +113,19 @@ test("★★② 按钮文案：未运行=运行、完成=重跑、失败=重试�
   assert.match(rowOf(idle, "sentry").disabledTitle, /需要先完成 ① 组件 \/ 光口 \/ 功率/u);
   assert.equal(rowOf(idle, "links").enabled, true);
   assert.equal(rowOf(idle, "alarms").enabled, true);
-  assert.equal(rowOf(idle, "conclude").enabled, false, "⑥ 缺 ①③④⑤ ⇒ 不许点");
-  assert.equal(rowOf(idle, "conclude").stateText, "待 ①③④⑤ 完成");
-  assert.equal(idle.sentryNotRun, false, "还没到能出结论的时候，不该先给 #9 的提示");
+  assert.equal(idle.rows.length, 5, "只有五步取数：出结论不再是一步");
+  assert.equal(idle.sentryNotRun, true, "② 没跑 ⇒ 结论区要说明 #9 取的是设备当前值");
 
   // ① 已完成：② 放行、⑥ 还差 ③④⑤
   const after1 = view({ components: "done" }, { durations: { components: 1200 } });
   assert.equal(rowOf(after1, "components").stateText, "完成 · 1.2 秒");
   assert.equal(rowOf(after1, "components").actionLabel, "重跑");
   assert.equal(rowOf(after1, "sentry").enabled, true);
-  assert.equal(rowOf(after1, "conclude").enabled, false);
 
-  // ①③④⑤ 完成：⑥ 可用；② 没跑 ⇒ 给出"#9 取的是设备当前值"
+  // ①③④⑤ 完成但 ② 没跑 ⇒ 仍提示"#9 取的是设备当前值"
   const ready = view({ components: "done", links: "done", topologies: "done", alarms: "done" });
-  assert.equal(rowOf(ready, "conclude").enabled, true);
-  assert.equal(rowOf(ready, "conclude").actionLabel, "出结论");
+  // ⚠️ `allFetched` 只统计**五步**（含哨兵）；这里 ② 没跑 ⇒ false 是对的
+  assert.equal(ready.allFetched, false, "哨兵没跑 ⇒ 五步未全");
   assert.equal(ready.sentryNotRun, true);
   // ② 也跑完 ⇒ 不给那句提示
   const withSentry = view({ components: "done", sentry: "done", links: "done", topologies: "done", alarms: "done" });
@@ -184,26 +182,6 @@ test("★★④ 响应解析：成功/失败都看 `state`；409/404 只转述�
   assert.equal(snap.ok, true);
   assert.equal(snap.run.runId, "oxc-d", "没有 runId 了：设备 id 就是身份");
   assert.deepEqual(snap.run.steps.map(function (x) { return x.step; }), ["components", "sentry"]);
-});
-
-test("★★③-补 结论过时由**服务端**派生：conclusionStale ⇒ 提示；没有结论 ⇒ 不提示", () => {
-  const L = loadClient();
-  const stale = L.stepRunView({
-    run: Object.assign(runOf({ components: "done", sentry: "done", links: "done", topologies: "done", alarms: "done" }), {
-      concludedAt: "2026-11-19T08:00:00Z", conclusionStale: true,
-    }),
-    busyWire: "", durations: {}, deviceId: "oxc-d",
-  });
-  assert.equal(stale.staleReport, true, "过时的结论必须提示（否则用户会把它当成这一轮的）");
-  const fresh = L.stepRunView({
-    run: Object.assign(runOf({ components: "done", sentry: "done", links: "done", topologies: "done", alarms: "done" }), {
-      concludedAt: "2026-11-19T08:00:00Z", conclusionStale: false,
-    }),
-    busyWire: "", durations: {}, deviceId: "oxc-d",
-  });
-  assert.equal(fresh.staleReport, false, "不过时就不该提示");
-  const none = L.stepRunView({ run: runOf({}), busyWire: "", durations: {}, deviceId: "oxc-d" });
-  assert.equal(none.staleReport, false, "没出过结论不提示");
 });
 
 test("★★⑤ 宿主半边：/oecm/inspection/steps（GET/POST/DELETE）在，device+step 原样透传，单步 120s", async () => {

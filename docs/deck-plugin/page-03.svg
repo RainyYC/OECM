@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="64" y="72" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="30" font-weight="700" fill="#0F172A">一切从"层"开始</text>
+  <text x="64" y="100" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="14" fill="#64748B">profile 是补丁栈：底层的默认行为，上层的差异覆盖，顺序即优先级。</text>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="64" y="128" width="520" height="58" rx="10" fill="#EFF6FF" stroke="#BFDBFE"/>
+    <text x="86" y="152" font-size="14" font-weight="700" fill="#1E40AF">① 站点层</text>
+    <text x="86" y="172" font-size="12" fill="#3B5BA5">只放本机差异：apiBase、令牌文件路径、端口</text>
+    <text x="540" y="163" text-anchor="end" font-size="11" fill="#64748B">你说的</text>
+
+    <rect x="64" y="194" width="520" height="58" rx="10" fill="#F0FDFA" stroke="#99F6E4"/>
+    <text x="86" y="218" font-size="14" font-weight="700" fill="#0F766E">② 插件 bundle</text>
+    <text x="86" y="238" font-size="12" fill="#0F766E">每个插件带自己的默认补丁；声明即加载</text>
+    <text x="540" y="229" text-anchor="end" font-size="11" fill="#64748B">插件作者</text>
+
+    <rect x="64" y="260" width="520" height="58" rx="10" fill="#F8FAFC" stroke="#E2E8F0"/>
+    <text x="86" y="284" font-size="14" font-weight="700" fill="#334155">③ 基础 bundle</text>
+    <text x="86" y="304" font-size="12" fill="#64748B">dsh-base / dsh-web-app —— 工具、UI 框架、存储</text>
+    <text x="540" y="295" text-anchor="end" font-size="11" fill="#94A3B8">DSH</text>
+  </g>
+
+  <path d="M 604 128 L 604 318" stroke="#E2E8F0" stroke-width="1"/>
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">
+    <text x="618" y="152">后应用 = 优先级高</text>
+    <text x="618" y="222">可整条线替换</text>
+    <text x="618" y="288">默认值提供者</text>
+  </g>
+
+  <rect x="64" y="344" width="520" height="112" rx="12" fill="#FFF7ED" stroke="#FED7AA"/>
+  <text x="86" y="372" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#9A3412">关键性质</text>
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#7C2D12">
+    <text x="86" y="396">· 同一个插件，在不同 profile 里行为可不同 —— 无需改代码</text>
+    <text x="86" y="418">· 关掉一行配置就能退回默认，不用卸载包</text>
+    <text x="86" y="440">· 补丁是数据，不是编译期开关 —— 现场可改、可回滚</text>
+  </g>
+
+  <text x="64" y="500" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="500" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">03</text>
+</svg>

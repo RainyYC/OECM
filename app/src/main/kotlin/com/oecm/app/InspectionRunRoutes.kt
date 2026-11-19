@@ -28,6 +28,14 @@ internal object InspectionRunRoutes {
 
     const val PATH_STEPS: String = "/api/inspection/steps"
 
+    /**
+     * **实时结论**：`GET /api/inspection/conclusion?device=<id>`。
+     *
+     * ⚠️ 它不是一个"步骤"，而是当前数据的一个**纯函数**：每次读都重算，
+     *    所以界面上的结论永远跟当前数据一致（没有"点了才刷新"、也没有"已过时"）。
+     */
+    const val PATH_CONCLUSION: String = "/api/inspection/conclusion"
+
     private const val QUERY_DEVICE = "device"
     private const val QUERY_STEP = "step"
 
@@ -40,6 +48,8 @@ internal object InspectionRunRoutes {
         deviceData: () -> DeviceDataStore,
         /** 运行期设备目录：状态与执行都必须**同一份**设备表（否则"看起来能跑、其实不在册"）。 */
         catalog: () -> DeviceCatalog? = { null },
+        /** 实时结论的计算入口（由装配处注入 config/runtime/env，见 [InspectionConclusion]）。 */
+        conclusion: (String) -> InspectionConclusion.Outcome,
         clock: Clock,
     ) {
         server.register("GET", PATH_STEPS, AccessPolicy.fixed(ApiCapability.INSPECTION_READ)) { r ->
@@ -63,6 +73,10 @@ internal object InspectionRunRoutes {
                 }
             },
         ) { r -> run(r, steps(), deviceData()) }
+
+        server.register("GET", PATH_CONCLUSION, AccessPolicy.fixed(ApiCapability.INSPECTION_READ)) { r ->
+            conclusionOf(r, catalog(), conclusion)
+        }
 
         server.register("DELETE", PATH_STEPS, AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST)) { r ->
             clear(r, deviceData())
@@ -93,25 +107,15 @@ internal object InspectionRunRoutes {
             )
         }
         val done = RunStep.entries.filter { kindOf(it)?.let { k -> k in slices } == true }
-        // ★ 结论是**当前数据的视图**：上次结论若早于最新的取数，它就已经过时了
-        val lastOutcome = data.lastOutcome(device)
-        val newestFetch = slices.values.maxOfOrNull { it.fetchedAt.toEpochMilli() } ?: 0L
-        val stale = lastOutcome != null && lastOutcome.at < newestFetch
-        val required = setOf(
-            DeviceDataStore.Kind.COMPONENTS, DeviceDataStore.Kind.LINKS,
-            DeviceDataStore.Kind.TOPOLOGIES, DeviceDataStore.Kind.ALARMS,
-        )
+        // ⚠️ 这里**只说数据**：结论不在这个响应里（它是 `GET …/conclusion` 的实时结果）。
+        //    曾经这里有 canConclude / concludedAt / verdict / conclusionStale —— 那是
+        //    "结论是一步"的产物；现在结论随当前数据实时变化，把它们留着就是两套判据。
         return WebResponse(
             status = 200,
             body = json(
                 "device" to quote(device),
                 "steps" to steps.joinToString(",", "[", "]"),
                 "done" to done.joinToString(",", "[", "]") { quote(it.wire) },
-                "canConclude" to required.all { it in slices }.toString(),
-                "concludedAt" to (lastOutcome?.let { quote(Instant.ofEpochMilli(it.at).toString()) } ?: "null"),
-                "verdict" to (lastOutcome?.let { quote(it.verdict) } ?: "null"),
-                // 结论早于最新取数 ⇒ 报告区那份已经不代表了
-                "conclusionStale" to stale.toString(),
                 "serverTime" to quote(Instant.now(clock).toString()),
             ),
         )
@@ -190,7 +194,40 @@ internal object InspectionRunRoutes {
         RunStep.TOPOLOGIES -> DeviceDataStore.Kind.TOPOLOGIES
         RunStep.ALARMS -> DeviceDataStore.Kind.ALARMS
         RunStep.SENTRY -> DeviceDataStore.Kind.SENTRY
-        RunStep.CONCLUDE -> null
+    }
+
+    private fun conclusionOf(
+        r: WebRequest,
+        catalog: DeviceCatalog?,
+        compute: (String) -> InspectionConclusion.Outcome,
+    ): WebResponse {
+        val device = r.query[QUERY_DEVICE]?.trim().orEmpty()
+        if (device.isEmpty()) return badRequest("缺少查询参数 $QUERY_DEVICE")
+        if (catalog != null && catalog.find(device) == null) {
+            return WebResponse.error(404, "unknown_device", "设备不在纳管名单里（或档案里没有这台设备）")
+        }
+        return when (val out = compute(device)) {
+            is InspectionConclusion.Outcome.Ok -> {
+                val stored = ReportHub.Stored(out.report, java.time.Instant.now())
+                val extras = mapOf(
+                    "verdict" to quote(out.verdict),
+                    "pass" to out.pass.toString(),
+                    "fail" to out.fail.toString(),
+                    "basedOn" to out.basedOn.entries.sortedBy { it.key }.joinToString(",", "{", "}") {
+                        quote(it.key) + ":" + quote(it.value.toString())
+                    },
+                )
+                WebResponse(status = 200, body = WebApiRoutes.renderReportJson(stored, extras))
+            }
+            is InspectionConclusion.Outcome.MissingData -> conflict(
+                "missing_data",
+                "这台设备还没取过某些数据：${out.kinds.joinToString("、")}",
+                "missing" to out.kinds.joinToString(",", "[", "]") { quote(it) },
+                "device" to quote(device),
+            )
+            is InspectionConclusion.Outcome.BadConfig -> conflict("bad_config", out.message, "device" to quote(device))
+            is InspectionConclusion.Outcome.Failed -> conflict("conclude_failed", out.message, "device" to quote(device))
+        }
     }
 
     private fun badRequest(message: String): WebResponse = WebResponse.error(400, "bad_request", message)

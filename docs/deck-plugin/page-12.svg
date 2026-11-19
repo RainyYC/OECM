@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="64" y="70" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="30" font-weight="700" fill="#0F172A">你怎么接入：挑一个顺手的就行</text>
+  <text x="64" y="100" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="14" fill="#64748B">三个入口查的是同一个知识库。不用注册、不用装东西，用你现成的方式。</text>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="64" y="128" width="264" height="252" rx="14" fill="#F8FAFC" stroke="#E2E8F0"/>
+    <rect x="64" y="128" width="264" height="6" rx="3" fill="#2563EB"/>
+    <text x="86" y="168" font-size="17" font-weight="700" fill="#0F172A">① 飞书群里问</text>
+    <text x="86" y="196" font-size="12" fill="#64748B">最省事。不用离开聊天窗口。</text>
+    <rect x="86" y="212" width="220" height="86" rx="8" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="100" y="236" font-size="11" font-weight="700" fill="#334155">怎么开始</text>
+    <text x="100" y="258" font-size="11" fill="#0F172A">1. 加入知识库所在的群</text>
+    <text x="100" y="278" font-size="11" fill="#0F172A">2. 直接在群里提问</text>
+    <text x="100" y="294" font-size="10" fill="#94A3B8">约 4~6 秒一句</text>
+    <text x="86" y="330" font-size="11" fill="#2563EB">适合：日常查"那个参数是多少"</text>
+    <text x="86" y="352" font-size="11" fill="#94A3B8">一句话就够，不用组织语言</text>
+
+    <rect x="348" y="128" width="264" height="252" rx="14" fill="#F8FAFC" stroke="#E2E8F0"/>
+    <rect x="348" y="128" width="264" height="6" rx="3" fill="#0D9488"/>
+    <text x="370" y="168" font-size="17" font-weight="700" fill="#0F172A">② 网页上查</text>
+    <text x="370" y="196" font-size="12" fill="#64748B">要核对出处、或者翻其它文档时用。</text>
+    <rect x="370" y="212" width="220" height="86" rx="8" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="384" y="236" font-size="11" font-weight="700" fill="#334155">怎么开始</text>
+    <text x="384" y="258" font-size="11" fill="#0F172A">1. 打开知识库网页</text>
+    <text x="384" y="278" font-size="11" fill="#0F172A">2. 搜索或直接提问</text>
+    <text x="384" y="294" font-size="10" fill="#94A3B8">回答会标出处</text>
+    <text x="370" y="330" font-size="11" fill="#0D9488">适合：要"它凭什么这么答"</text>
+    <text x="370" y="352" font-size="11" fill="#94A3B8">也能自己看/改文档</text>
+
+    <rect x="632" y="128" width="264" height="252" rx="14" fill="#EFF6FF" stroke="#BFDBFE"/>
+    <rect x="632" y="128" width="264" height="6" rx="3" fill="#7C3AED"/>
+    <text x="654" y="168" font-size="17" font-weight="700" fill="#0F172A">③ 写东西时问</text>
+    <text x="654" y="196" font-size="12" fill="#64748B">正在写文档/代码，不想切窗口。</text>
+    <rect x="654" y="212" width="220" height="86" rx="8" fill="#FFFFFF" stroke="#BFDBFE"/>
+    <text x="668" y="236" font-size="11" font-weight="700" fill="#334155">怎么开始</text>
+    <text x="668" y="258" font-size="11" fill="#0F172A">1. 在 DSH 对话里说</text>
+    <text x="684" y="278" font-size="11" fill="#0F172A">"查一下知识库…"</text>
+    <text x="668" y="294" font-size="10" fill="#94A3B8">它会自己去找</text>
+    <text x="654" y="330" font-size="11" fill="#7C3AED">适合：边写边查、要引用</text>
+    <text x="654" y="352" font-size="11" fill="#94A3B8">也能让它顺手补一条进去</text>
+  </g>
+
+  <rect x="64" y="400" width="832" height="66" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="88" y="426" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#0F172A">第一次用，建议从 ① 开始</text>
+  <text x="88" y="448" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#334155">在群里问一个你最近真的困惑过的问题。如果它答不上来，那正好 —— 说明该补一条进去了。</text>
+
+  <text x="64" y="504" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="504" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">12</text>
+</svg>

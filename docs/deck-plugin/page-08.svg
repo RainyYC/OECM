@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="64" y="72" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="30" font-weight="700" fill="#0F172A">Profile：把插件组装成一个产品</text>
+  <text x="64" y="100" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="14" fill="#64748B">同一套插件，换一个 profile 就是另一种产品 —— 这是"可扩展"和"可交付"之间缺的那一环。</text>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="64" y="128" width="240" height="120" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+    <text x="84" y="154" font-size="12" font-weight="700" fill="#334155">profile A · 开发</text>
+    <text x="84" y="180" font-size="11" fill="#64748B">base + web-app</text>
+    <text x="84" y="200" font-size="11" fill="#64748B">+ 自己的面板插件</text>
+    <text x="84" y="220" font-size="11" fill="#64748B">+ agent-teams · genui</text>
+
+    <rect x="336" y="128" width="240" height="120" rx="12" fill="#EFF6FF" stroke="#BFDBFE"/>
+    <text x="356" y="154" font-size="12" font-weight="700" fill="#1E40AF">profile B · 交付</text>
+    <text x="356" y="180" font-size="11" fill="#3B5BA5">base + web-app</text>
+    <text x="356" y="200" font-size="11" fill="#3B5BA5">+ 面板块（实体拷贝）</text>
+    <text x="356" y="220" font-size="11" fill="#3B5BA5">+ skill 目录 · 无模型密钥</text>
+
+    <rect x="608" y="128" width="288" height="120" rx="12" fill="#F0FDFA" stroke="#99F6E4"/>
+    <text x="628" y="154" font-size="12" font-weight="700" fill="#0F766E">profile C · 只读巡检机</text>
+    <text x="628" y="180" font-size="11" fill="#0F766E">base + CLI</text>
+    <text x="628" y="200" font-size="11" fill="#134E4A">不开 web-app，纯命令行</text>
+    <text x="628" y="220" font-size="11" fill="#134E4A">体积小、无 UI 依赖</text>
+  </g>
+
+  <text x="64" y="288" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#64748B">组装出来的东西才能交付</text>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="64" y="302" width="196" height="92" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="84" y="328" font-size="12" font-weight="700" fill="#0F172A">① 插件声明</text>
+    <text x="84" y="350" font-size="11" fill="#64748B">dependencies +</text>
+    <text x="84" y="368" font-size="11" fill="#64748B">bundles 列表</text>
+
+    <path d="M 268 348 L 284 348" stroke="#94A3B8" stroke-width="1.5"/>
+
+    <rect x="292" y="302" width="196" height="92" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="312" y="328" font-size="12" font-weight="700" fill="#0F172A">② 实体化</text>
+    <text x="312" y="350" font-size="11" fill="#64748B">符号链接 → 真目录</text>
+    <text x="312" y="368" font-size="11" fill="#64748B">现场不需要 pnpm</text>
+
+    <path d="M 496 348 L 512 348" stroke="#94A3B8" stroke-width="1.5"/>
+
+    <rect x="520" y="302" width="196" height="92" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="540" y="328" font-size="12" font-weight="700" fill="#0F172A">③ 清台账</text>
+    <text x="540" y="350" font-size="11" fill="#64748B">去掉 lock 里的路径依赖</text>
+    <text x="540" y="368" font-size="11" fill="#64748B">产物可复现</text>
+
+    <path d="M 724 348 L 740 348" stroke="#94A3B8" stroke-width="1.5"/>
+
+    <rect x="748" y="302" width="148" height="92" rx="12" fill="#F0FDFA" stroke="#99F6E4"/>
+    <text x="768" y="328" font-size="12" font-weight="700" fill="#0F766E">④ 开箱即用</text>
+    <text x="768" y="350" font-size="11" fill="#0F766E">解包 → 启动</text>
+    <text x="768" y="368" font-size="11" fill="#0F766E">没有第二步</text>
+  </g>
+
+  <rect x="64" y="412" width="832" height="66" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="88" y="438" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#0F172A">所以"可扩展"最终要落成三件事</text>
+  <text x="88" y="462" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#334155">能写插件 · 能组装成产品 · 能在没有网络的现场装起来</text>
+
+  <text x="64" y="502" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="502" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">08</text>
+</svg>

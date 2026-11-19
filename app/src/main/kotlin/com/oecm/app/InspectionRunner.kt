@@ -296,21 +296,29 @@ internal object InspectionRunner {
                 }
             }
         var sentryResult: InspectionSentry.Result? = null
+        // 落库用"最终那份快照"：与报告基于同一份数据
+        val finalSnapshot = java.util.concurrent.atomic.AtomicReference<com.oecm.southbound.model.DeviceSnapshot?>(null)
         try {
-            val loader = NetconfSnapshotLoader(transportFor = { transport }, clock = clock)
+            // ★ 整轮巡检也把取到的原文写进"设备当前数据"：结论只有一份来源（见 CurrentDataWriter）
+            val capturedXml = java.util.concurrent.ConcurrentHashMap<String, String>()
+            val loader = NetconfSnapshotLoader(
+                transportFor = { transport },
+                onStepReply = { step, xml -> capturedXml[step.wire] = xml },
+                clock = clock,
+            )
             // ⚠️ 快照仍留一份在内存：**手动触发**那条路由（`POST /api/devices/sentry/start`
             //    不带 ports）要靠"这台设备最近一份快照"推导端口。巡检自己**不再**用它定口清单。
             // ⚠️ 必须**原样**转发 StagedSnapshotLoader（而不是包成 SAM lambda）：引擎要靠它
             //    在 ① components 之后插一次写动作；包成 lambda 就丢了这个能力（启动即报错）。
             val cachedLoader = object : StagedSnapshotLoader {
                 override suspend fun load(device: com.oecm.southbound.model.DeviceRef): com.oecm.southbound.model.DeviceSnapshot =
-                    loader.load(device).also { runtime.snapshotCache.put(it) }
+                    loader.load(device).also { runtime.snapshotCache.put(it); finalSnapshot.set(it) }
 
                 override suspend fun load(
                     device: com.oecm.southbound.model.DeviceRef,
                     afterComponents: (suspend (com.oecm.southbound.model.DeviceSnapshot) -> Unit)?,
                 ): com.oecm.southbound.model.DeviceSnapshot =
-                    loader.load(device, afterComponents).also { runtime.snapshotCache.put(it) }
+                    loader.load(device, afterComponents).also { runtime.snapshotCache.put(it); finalSnapshot.set(it) }
             }
             val engine: CheckEngine = CheckEngineImpl(cachedLoader, clock)
             val report = try {
@@ -363,6 +371,25 @@ internal object InspectionRunner {
             // 报告入内存，供只读 HTTP 面取用。
             // ⚠️ 这里**只存不触发**：谁在什么时候巡检仍由显式的 `check run` / `serve --check` 决定
             //    （见 ReportHub 的文件头：HTTP 面能触发巡检 = 任何持令牌者都能让设备被巡检）。
+            // ★ 与分步巡检**同一份当前数据**：整轮跑完也写库（否则结论视图会说"没取过数据"）。
+            finalSnapshot.get()?.let { snapshot ->
+                listOf(
+                    SnapshotStep.COMPONENTS to DeviceDataStore.Kind.COMPONENTS,
+                    SnapshotStep.CROSS_LINKS to DeviceDataStore.Kind.LINKS,
+                    SnapshotStep.TOPOLOGIES to DeviceDataStore.Kind.TOPOLOGIES,
+                    SnapshotStep.ALARMS to DeviceDataStore.Kind.ALARMS,
+                ).forEach { (step, kind): Pair<SnapshotStep, String> ->
+                    CurrentDataWriter.write(
+                        deviceData = runtime.deviceData,
+                        device = allowed.profile.id,
+                        kind = kind,
+                        snapshot = snapshot,
+                        rawXml = capturedXml[step.wire],
+                        actor = "inspection",
+                        step = step.wire,
+                    )
+                }
+            }
             runtime.reportHub.put(report, sentryResult?.let { SentryProgress.of(it) })
             return InspectionOutcome.Reported(
                 report = report,

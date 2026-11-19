@@ -1,0 +1,101 @@
+[Heading 1] 【DC-OXC】多QP方案-粗调
+[Heading 1] 1. 背景
+[p] OXC网络初始化的时候，接近一个fullmesh的组网。在训练任务开始前会进行粗调，粗调包括基于权重的OXC端口分配，和HCCL多QP源端口配置。
+[p] 其中粗调OXC端口分配的结果，是将group两两打通。group1-group2间的链路数量，等于min(group1中的任务卡数，group2中的任务卡数)/path_per_link。并且这些端口在group内的spine间接近均匀分布。
+[p] HCCL多QP源端口配置，目的是将leaf->spine的上行流量均匀散开，避免冲突。原理：srcDevice->dstDevice之间建立多对QP，每对QP赋予不同的udp src port，这些RoCE数据包在交换机被转发的时候，交换机对udp src port进行hash运算，并将运算结果对ECMP数量取余，最终选择下一跳进行转发。
+[Heading 1] 2. 对外接口
+[Heading 2] 2.1 头文件和库
+[p] 头文件：c3engine.h，提供外部所需的错误码、结构体和函数声明。默认安装在/usr/include/umdk/c3engine.h。
+[p] 库文件：libc3engine.so，提供接口实现，默认安装在/usr/lib64/libc3engine.so。
+[p] 命名空间：umdk，由c3engine.h提供，下述所有定义都包含在此namespace中。
+[Heading 2] 2.2 错误码定义
+[p] enum ErrorCode {
+    SUCCESS = 0,
+    INVALID_VALUE = -1,
+    INNER_ERR = -2,
+};
+[Heading 2] 2.3 结构体定义
+[p] // NPU卡的信息
+struct DeviceInfo {
+    std::string deviceIp;   // NPU卡的IP
+    uint32_t rankId;        // 全局rank id
+    std::string serverIp;   // NPU所属的Server IP
+};
+
+// 任务信息
+struct TaskInfo {
+    std::string taskId;                     // 任务ID
+    std::vector<DeviceInfo> deviceList;     // 当前任务涉及到的NPU卡信息
+};
+
+struct TopoPort {
+    std::string peerNodeIp;             // 连接对端的IP
+    std::string peerPortId;             // 连接对端的ID
+    std::string localPortIp;            // ACL规则所需，TOR/SPINE出端口的IP
+    std::string peerPortIp;             // ACL规则所需，TOR/SPINE对端端口的IP
+};
+
+struct NodeInfo {
+    std::string nodeId;                 // NPU或者Tor的ID
+    std::vector<TopoPort> portList;     // NPU和Tor的连接情况，或者Tor和Spine的连接情况
+};
+
+// 参数面拓扑信息
+struct TopoInfo {
+    uint32_t spineNum;               // 有多少个Spine
+    uint32_t pathPerLink;            // Tor-Spine和NPU-Tor之间的带宽比
+    std::vector<NodeInfo> nodeList;  // Device和Tor之间的连接关系
+    std::vector<NodeInfo> torList;   // Tor和Spine之间的连接关系
+    std::vector<NodeInfo> spineList; // OXC场景下描述Spine-Spine间的连接关系
+};
+
+/**
+ *
+ * @brief: 按照Server分类的HCCL多QP源端口配置文件内容
+ *
+ * key: 计算节点(server)的IP地址
+ * value: 多QP源端口配置文件内容
+ */
+using RawResult = std::unordered_map<std::string, std::string>;
+[Heading 2] 2.4 接口定义
+[p] /**
+ *
+ * @brief NetMind执行粗调后开始路径规划
+ *
+ * @param taskInfo deviceIp列表，包含本次任务所需的全部NPU的信息，由MindX提供
+ * @param topo 网络拓扑，由交换机提供
+ * @param qpNum 每个NPU设备的QP数量，由MindX提供
+ * @return 返回一个map，成功时key是server IP，value是该server内部的NPU卡的源端口配置内容；失败返回空map
+ *
+ */
+RawResult C3TurboRawStart(const TaskInfo &taskInfo, const TopoInfo &topoInfo, int qpNum);
+
+/**
+ *
+ * @brief 触发任务结束；该接口对应粗调后规划的路径
+ *
+ * @param taskId 任务的唯一标识，由MindX提供
+ * @return 0代表执行成功；<0代表失败，具体返回值含义见错误码定义
+ */
+int C3TurboRawStop(const std::string &taskId);
+
+/**
+ *
+ * @brief 清理内部所有资源，恢复未初始化状态
+ *
+ * @return 0代表执行成功；-1代表失败
+ */
+int C3TurboReset();
+[Heading 1] 3. 外部调用流程图
+[Heading 1] 4. 内部实现流程图
+[Heading 2] 4.1 C3TurboRawStart
+[Heading 1] 5. 线程模型
+[p] 内部实现采用单线程模型，支持外部多线程并发调用，接口层面已实现并发保护。
+[p] 接口层面使用互斥锁（mutex）保护，未做超时处理，持有锁的线程正常执行，等待锁的线程会被阻塞直到锁释放。
+[Heading 1] 6. 异常处理
+[Heading 2] 6.1 输入的taskId和之前重复
+[ul_li] 调用C3TurboRawStart()会返回空map。
+[Heading 2] 6.2 输入的taskId合法，但deviceIp有重复
+[ul_li] 通过重复的deviceIp查找之前taskId，结束之前的task并释放资源，使用新的taskId分配资源，返回有效的多QP配置结果。
+[Heading 2] 6.3 未调用C3TurboRawStop，直接调用C3TurboReset
+[ul_li] 是一种正常情况，用于处理训练任务异常结束未通知的场景，强制c3engine恢复初始状态。

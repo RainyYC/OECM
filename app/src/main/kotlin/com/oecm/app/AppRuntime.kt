@@ -529,6 +529,9 @@ class AppRuntime internal constructor(
                 steps = { InspectionRunSteps(config, runtimeProvider(), env, clock) },
                 deviceData = { runtimeProvider().deviceData },
                 catalog = { runtimeProvider().deviceCatalog },
+                conclusion = { device ->
+                    InspectionConclusion.compute(config, runtimeProvider(), device, env, clock)
+                },
                 clock = clock,
             )
             val port = server.start()

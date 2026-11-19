@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <rect x="0" y="0" width="960" height="4" fill="#2563EB"/>
+  <text x="64" y="76" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="30" font-weight="700" fill="#0F172A">核心只做三件事</text>
+  <text x="64" y="104" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="14" fill="#64748B">会话循环 · 工具调度 · 插件装载。其余能力都从插件来。</text>
+
+  <rect x="64" y="136" width="400" height="300" rx="14" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="88" y="172" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#2563EB">宿主核心（不扩展它，只扩展插件）</text>
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="88" y="190" width="352" height="52" rx="9" fill="#FFFFFF" stroke="#DBEAFE"/>
+    <text x="106" y="212" font-size="14" font-weight="600" fill="#0F172A">Agent 循环</text>
+    <text x="106" y="231" font-size="12" fill="#64748B">模型调用、工具分发、流式输出</text>
+
+    <rect x="88" y="252" width="352" height="52" rx="9" fill="#FFFFFF" stroke="#DBEAFE"/>
+    <text x="106" y="274" font-size="14" font-weight="600" fill="#0F172A">插件容器</text>
+    <text x="106" y="293" font-size="12" fill="#64748B">profile 合成、依赖排序、补丁层</text>
+
+    <rect x="88" y="314" width="352" height="52" rx="9" fill="#FFFFFF" stroke="#DBEAFE"/>
+    <text x="106" y="336" font-size="14" font-weight="600" fill="#0F172A">调试与回放</text>
+    <text x="106" y="355" font-size="12" fill="#64748B">会话存储、快照、遥测</text>
+  </g>
+  <text x="88" y="404" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">≈ 3 个关注点。其余 10 类能力都在右边。</text>
+
+  <rect x="496" y="136" width="400" height="300" rx="14" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="520" y="172" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="13" font-weight="700" fill="#0D9488">插件层（想加什么加什么）</text>
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="13">
+    <circle cx="530" cy="200" r="3.5" fill="#2563EB"/><text x="546" y="205" fill="#0F172A">UI 插件 <tspan fill="#94A3B8">— 侧栏、面板、页面</tspan></text>
+    <circle cx="530" cy="232" r="3.5" fill="#2563EB"/><text x="546" y="237" fill="#0F172A">工具插件 <tspan fill="#94A3B8">— 给模型新的动作</tspan></text>
+    <circle cx="530" cy="264" r="3.5" fill="#2563EB"/><text x="546" y="269" fill="#0F172A">Skill 插件 <tspan fill="#94A3B8">— 教模型怎么用</tspan></text>
+    <circle cx="530" cy="296" r="3.5" fill="#2563EB"/><text x="546" y="301" fill="#0F172A">Provider 插件 <tspan fill="#94A3B8">— 换模型/换供应商</tspan></text>
+    <circle cx="530" cy="328" r="3.5" fill="#2563EB"/><text x="546" y="333" fill="#0F172A">MCP 客户端 <tspan fill="#94A3B8">— 接外部工具生态</tspan></text>
+    <circle cx="530" cy="360" r="3.5" fill="#2563EB"/><text x="546" y="365" fill="#0F172A">协作插件 <tspan fill="#94A3B8">— 多智能体、审批</tspan></text>
+    <circle cx="530" cy="392" r="3.5" fill="#2563EB"/><text x="546" y="397" fill="#0F172A">可观测插件 <tspan fill="#94A3B8">— 成本、回放、上下文</tspan></text>
+  </g>
+
+  <text x="64" y="480" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="480" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">02</text>
+</svg>

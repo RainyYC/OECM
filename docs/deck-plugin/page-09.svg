@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="64" y="62" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="28" font-weight="700" fill="#0F172A">问一句话，它自己去查</text>
+  <text x="64" y="88" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="13" fill="#64748B">装上一个 skill 之后，模型不再是"猜一个看起来合理的答案"，而是真的去调命令、拿到数据再回答。<tspan fill="#0D9488" font-weight="700">下面是真实对话记录。</tspan></text>
+
+  <rect x="72" y="96" width="816" height="352" rx="10" fill="#F1F5F9"/>
+  <image x="80" y="104" width="800" height="336" href="shots/real/chat-answer-crop.png"/>
+  <rect x="80" y="104" width="800" height="336" rx="6" fill="none" stroke="#94A3B8" stroke-width="1.5"/>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="64" y="444" width="264" height="62" rx="10" fill="#F0FDFA" stroke="#99F6E4"/>
+    <text x="80" y="466" font-size="11" font-weight="700" fill="#0F766E">① 数字对得上</text>
+    <text x="80" y="486" font-size="11" fill="#134E4A">3 台设备、都 CONFIRMED</text>
+    <text x="80" y="500" font-size="11" fill="#134E4A">与界面里看到的完全一致</text>
+
+    <rect x="344" y="444" width="264" height="62" rx="10" fill="#EFF6FF" stroke="#BFDBFE"/>
+    <text x="360" y="466" font-size="11" font-weight="700" fill="#1E40AF">② 它还给了上下文</text>
+    <text x="360" y="486" font-size="11" fill="#1E3A8A">创建者、添加时间、</text>
+    <text x="360" y="500" font-size="11" fill="#1E3A8A">以及"下一步能查什么"</text>
+
+    <rect x="624" y="444" width="272" height="62" rx="10" fill="#FFF7ED" stroke="#FED7AA"/>
+    <text x="640" y="466" font-size="11" font-weight="700" fill="#9A3412">③ 15 秒 · 7 步</text>
+    <text x="640" y="486" font-size="11" fill="#7C2D12">没有 skill 时它只会描述</text>
+    <text x="640" y="500" font-size="11" fill="#7C2D12">"通常有哪些设备"，不会去查</text>
+  </g>
+
+  <text x="64" y="528" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="11" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="528" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="11" fill="#94A3B8">09</text>
+</svg>

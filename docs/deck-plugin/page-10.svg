@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <defs>
+    <linearGradient id="endBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1220"/><stop offset="1" stop-color="#132A4A"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="540" fill="url(#endBg)"/>
+  <circle cx="880" cy="470" r="190" fill="#0D9488" opacity="0.10"/>
+
+  <text x="64" y="76" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="28" font-weight="700" fill="#FFFFFF">三条可以带走的结论</text>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <rect x="64" y="112" width="264" height="196" rx="14" fill="#FFFFFF" opacity="0.07"/>
+    <text x="86" y="150" font-size="13" font-weight="700" fill="#7DD3FC">01</text>
+    <text x="86" y="182" font-size="17" font-weight="700" fill="#FFFFFF">扩展点要够多</text>
+    <text x="86" y="212" font-size="12" fill="#94A3B8">UI、工具、skill、模型、</text>
+    <text x="86" y="232" font-size="12" fill="#94A3B8">协作、可观测 —— 一个产品</text>
+    <text x="86" y="252" font-size="12" fill="#94A3B8">往往一次要用上四五种。</text>
+    <text x="86" y="282" font-size="11" fill="#64748B">够多，才不用改核心。</text>
+
+    <rect x="348" y="112" width="264" height="196" rx="14" fill="#FFFFFF" opacity="0.07"/>
+    <text x="370" y="150" font-size="13" font-weight="700" fill="#7DD3FC">02</text>
+    <text x="370" y="182" font-size="17" font-weight="700" fill="#FFFFFF">边界比能力重要</text>
+    <text x="370" y="212" font-size="12" fill="#94A3B8">只读命令写死 GET、</text>
+    <text x="370" y="232" font-size="12" fill="#94A3B8">能力上限压制写操作、</text>
+    <text x="370" y="252" font-size="12" fill="#94A3B8">失败要能读出原因。</text>
+    <text x="370" y="282" font-size="11" fill="#64748B">先有边界，才敢开放。</text>
+
+    <rect x="632" y="112" width="264" height="196" rx="14" fill="#FFFFFF" opacity="0.07"/>
+    <text x="654" y="150" font-size="13" font-weight="700" fill="#7DD3FC">03</text>
+    <text x="654" y="182" font-size="17" font-weight="700" fill="#FFFFFF">装配清单是开关</text>
+    <text x="654" y="212" font-size="12" fill="#94A3B8">文件放进包里 ≠ 功能在</text>
+    <text x="654" y="232" font-size="12" fill="#94A3B8">包里。声明、路径、时序，</text>
+    <text x="654" y="252" font-size="12" fill="#94A3B8">一个都不能少。</text>
+    <text x="654" y="282" font-size="11" fill="#64748B">只有真包能验证。</text>
+  </g>
+
+  <rect x="64" y="340" width="832" height="92" rx="14" fill="#2563EB"/>
+  <text x="88" y="374" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="15" font-weight="700" fill="#FFFFFF">所以真正的可扩展性不是"能加东西"</text>
+  <text x="88" y="404" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="15" font-weight="700" fill="#BFDBFE">而是"加完之后，换个场景还装得起来、说得清、收得住"</text>
+  <text x="88" y="424" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="11" fill="#93C5FD">这份演示稿本身，就是由同一个架构里的 Slide 工具生成的。</text>
+
+  <text x="64" y="484" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#475569">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="484" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#475569">10</text>
+</svg>

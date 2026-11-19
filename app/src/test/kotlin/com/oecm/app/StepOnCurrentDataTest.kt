@@ -48,17 +48,45 @@ class StepOnCurrentDataTest {
             HttpResponse.BodyHandlers.ofString(),
         )
 
+    private fun get(port: Int, path: String, token: String): HttpResponse<String> =
+        HttpClient.newHttpClient().send(
+            HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
+                .header("Authorization", "Bearer $token")
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+
     @Test
-    @DisplayName("★★ 没有取过数据 ⇒ conclude 被拒（409 missing_data），且说清缺哪几类")
-    fun concludeRequiresData(@TempDir dir: Path) {
+    @DisplayName("★★ 没有取过数据 ⇒ 结论给不出（missing_data），且说清缺哪几类")
+    fun conclusionRequiresData(@TempDir dir: Path) {
+        val rt = assemble(dir)
+        try {
+            // ⚠️ 直接问结论视图：这一层不经过 HTTP（HTTP 上"不在册"先被 404 挡住，见下一条）
+            val out = InspectionConclusion.compute(rt.config, rt, "DEV1", emptyMap())
+            assertTrue(out is InspectionConclusion.Outcome.MissingData, "没数据就该拒绝给结论：$out")
+            val kinds = (out as InspectionConclusion.Outcome.MissingData).kinds
+            assertEquals(
+                listOf("components", "links", "topologies", "alarms"),
+                kinds,
+                "要逐一说出缺哪几类（否则用户不知道该先跑哪一步）",
+            )
+        } finally {
+            rt.close()
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 不在册的设备 ⇒ 结论与状态都 404（不给一份看起来正常的空结论）")
+    fun conclusionRejectsUnknownDevice(@TempDir dir: Path) {
         val rt = assemble(dir)
         try {
             val human = token(rt.config.web.authFile, "human")
-            val res = post(rt.webApi!!.port, InspectionRunRoutes.PATH_STEPS + "?device=DEV1&step=conclude", human)
-            assertEquals(409, res.statusCode(), res.body())
-            assertTrue(res.body().contains("missing_data"), res.body())
-            listOf("components", "links", "topologies", "alarms").forEach {
-                assertTrue(res.body().contains(it), "要指出缺哪一类：${res.body()}")
+            val port = rt.webApi!!.port
+            listOf(InspectionRunRoutes.PATH_CONCLUSION, InspectionRunRoutes.PATH_STEPS).forEach { path ->
+                val res = get(port, "$path?device=NOPE", human)
+                assertEquals(404, res.statusCode(), "$path：${res.body()}")
+                assertTrue(res.body().contains("unknown_device"), res.body())
             }
         } finally {
             rt.close()

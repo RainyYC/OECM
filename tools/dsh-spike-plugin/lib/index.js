@@ -46,7 +46,14 @@ import { isAbsolute } from "node:path";
 export const ROUTE_PATH = "/oecm/inspection-report";
 
 /** OECM 侧的只读路径（与 app 的 `WebApiRoutes.PATH_INSPECTION_REPORT` 一致）。 */
-export const UPSTREAM_PATH = "/api/inspection-report";
+/**
+ * ★ 面板读的是**实时结论**（当前数据的纯函数），不是"上次跑完存下来的报告"。
+ *
+ * ⚠️ 这两者不是同一件东西：`/api/inspection-report` 是"某一轮跑完的留档"，
+ *    而 `/api/inspection/conclusion` 每次都按当前数据重算 —— 后者才符合
+ *    "结论跟随当前状态"这条产品语义。
+ */
+export const UPSTREAM_PATH = "/api/inspection/conclusion";
 
 /**
  * 本插件注册的**全部**同源路由（浏览器那半只认这些；每一条都在宿主侧带上 Bearer）。
@@ -357,7 +364,11 @@ export async function fetchReport(config, deps = {}) {
     return envelope(503, ErrorCode.TOKEN_UNREADABLE, "取不到访问 OECM 的令牌", String(e.message ?? e));
   }
 
-  const url = config.apiBase + UPSTREAM_PATH + (deviceId === null ? "" : "?id=" + encodeURIComponent(deviceId));
+  // ★ 实时结论必须点名设备：没有设备的"结论"只能是别台的（或全局最近一份），那是**静默错人**。
+  if (deviceId === null) {
+    return envelope(400, "BAD_REQUEST", "缺少设备 id", "结论是这台设备当前数据的函数：请带 ?id=<设备 id>（宿主会转成 ?device=）。");
+  }
+  const url = config.apiBase + UPSTREAM_PATH + "?device=" + encodeURIComponent(deviceId);
   let response;
   try {
     response = await fetchFn(url, {
@@ -400,6 +411,21 @@ export async function fetchReport(config, deps = {}) {
       "OECM 那边还没有巡检报告",
       "本次 OECM 启动以来还没跑过巡检（报告只在内存里，重启后要重跑一次）。",
     );
+  }
+  // ★ 409 `missing_data`：这台设备还没取过数据 ⇒ 结论**给不出来**（不是失败）。
+  //   面板把它当"空态"处理：引导去取数，而不是显示一份假报告或一个红色错误。
+  if (status === 409 && parsed && parsed.error === "missing_data") {
+    return {
+      status: 200,
+      body: {
+        ok: false,
+        error: {
+          code: ErrorCode.NO_REPORT,
+          message: "这台设备还没有取数：先在「分步巡检」里把 ①③④⑤ 跑一遍",
+          detail: Array.isArray(parsed.missing) ? parsed.missing.join("、") : "",
+        },
+      },
+    };
   }
   if (!response.ok) {
     return envelope(502, ErrorCode.UPSTREAM_ERROR, `OECM 返回了 HTTP ${status}`, text.slice(0, 500));

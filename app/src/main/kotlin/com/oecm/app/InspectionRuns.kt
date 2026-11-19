@@ -77,9 +77,6 @@ internal enum class RunStep(val wire: String, val phase: InspectionPhase?) {
     LINKS("links", InspectionPhase.CROSS_LINKS),
     TOPOLOGIES("topologies", InspectionPhase.TOPOLOGIES),
     ALARMS("alarms", InspectionPhase.ALARMS),
-
-    /** 第 6 步：跑检查项 → 出报告（不取数）。 */
-    CONCLUDE("conclude", null),
     ;
 
     /** 需要先完成哪些步骤（顺序即语义，见文件头）。 */
@@ -88,7 +85,6 @@ internal enum class RunStep(val wire: String, val phase: InspectionPhase?) {
             COMPONENTS -> emptyList()
             SENTRY -> listOf(COMPONENTS)
             LINKS, TOPOLOGIES, ALARMS -> emptyList()
-            CONCLUDE -> listOf(COMPONENTS, LINKS, TOPOLOGIES, ALARMS)
         }
 
     companion object {
@@ -278,10 +274,6 @@ internal class InspectionRunSteps(
         val needed: List<String> = when (step) {
             RunStep.COMPONENTS, RunStep.LINKS, RunStep.TOPOLOGIES, RunStep.ALARMS -> emptyList()
             RunStep.SENTRY -> listOf(DeviceDataStore.Kind.COMPONENTS)
-            RunStep.CONCLUDE -> listOf(
-                DeviceDataStore.Kind.COMPONENTS, DeviceDataStore.Kind.LINKS,
-                DeviceDataStore.Kind.TOPOLOGIES, DeviceDataStore.Kind.ALARMS,
-            )
         }
         val missing = needed.filterNot { it in have }
         if (missing.isNotEmpty()) return StepOutcome.MissingData(missing)
@@ -333,7 +325,6 @@ internal class InspectionRunSteps(
 
         val startedNanos = System.nanoTime()
         val outcome: StepOutcome = when (step) {
-            RunStep.CONCLUDE -> conclude(run, step, startedNanos)
             RunStep.SENTRY -> sentry(run, step, allowed, caller, startedNanos)
             else -> data(run, step, allowed, startedNanos)
         }
@@ -344,47 +335,6 @@ internal class InspectionRunSteps(
     // ------------------------------------------------------------------ 当前数据（C 批次）
 
     /** 把这一步取到的数据写成"设备当前数据"，并记一条变化记录（与写库同事务）。 */
-    private fun persistCurrent(
-        run: InspectionRun,
-        step: RunStep,
-        merged: DeviceSnapshot,
-        rawXml: String?,
-    ) {
-        val entries: List<Pair<String, String>> = when (step) {
-            RunStep.COMPONENTS -> buildList {
-                merged.opticalPorts.forEach { (name, p) -> add("port:$name" to Canonical.opticalPort(p)) }
-                merged.components.forEach { add("component:${it.name}" to Canonical.component(it)) }
-            }
-            RunStep.LINKS -> merged.crossLinks.map { Canonical.crossLink(it) to Canonical.crossLink(it) }
-            RunStep.TOPOLOGIES -> merged.topologies.map { Canonical.topology(it) to Canonical.topology(it) }
-            RunStep.ALARMS -> merged.alarms.map { Canonical.alarm(it) to Canonical.alarm(it) }
-            RunStep.SENTRY -> emptyList()
-            RunStep.CONCLUDE -> emptyList()
-        }
-        val kind = when (step) {
-            RunStep.COMPONENTS -> DeviceDataStore.Kind.COMPONENTS
-            RunStep.LINKS -> DeviceDataStore.Kind.LINKS
-            RunStep.TOPOLOGIES -> DeviceDataStore.Kind.TOPOLOGIES
-            RunStep.ALARMS -> DeviceDataStore.Kind.ALARMS
-            RunStep.SENTRY -> DeviceDataStore.Kind.SENTRY
-            RunStep.CONCLUDE -> return
-        }
-        // ⚠️ payload = **设备原文**（可重建）；entries 只用于 diff（文本投影，不可重建）
-        val payload = (rawXml ?: entries.joinToString("\n") { "${it.first}\t${it.second}" }).toByteArray()
-        runCatching {
-            runtime.deviceData.refresh(
-                device = run.device,
-                kind = kind,
-                payload = payload,
-                entries = entries,
-                step = step.wire,
-                actor = "api",
-                // ⚠️ 一次执行一个 attempt 值：同一 run 里重跑同一步不该被唯一索引拒掉
-                attemptId = "${run.device}:${step.wire}:${System.nanoTime()}",
-            )
-        }
-    }
-
     // ------------------------------------------------------------------ 取数步
 
     private suspend fun data(
@@ -447,7 +397,23 @@ internal class InspectionRunSteps(
                 missingPaths = unionMissing,
             ) to listOf("active" to loaded.alarms.size.toString())
         }
-        persistCurrent(run, step, merged, rawXml.get())
+        CurrentDataWriter.write(
+            deviceData = runtime.deviceData,
+            device = run.device,
+            kind = step.let {
+                when (it) {
+                    RunStep.COMPONENTS -> DeviceDataStore.Kind.COMPONENTS
+                    RunStep.LINKS -> DeviceDataStore.Kind.LINKS
+                    RunStep.TOPOLOGIES -> DeviceDataStore.Kind.TOPOLOGIES
+                    RunStep.ALARMS -> DeviceDataStore.Kind.ALARMS
+                    RunStep.SENTRY -> DeviceDataStore.Kind.SENTRY
+                }
+            },
+            snapshot = merged,
+            rawXml = rawXml.get(),
+            actor = "api",
+            step = step.wire,
+        )
         return commit(run.copy(stepMissing = missingAfter), step, merged, summary, startedNanos)
     }
 
@@ -511,118 +477,6 @@ internal class InspectionRunSteps(
     }
 
     // ------------------------------------------------------------------ conclude 步
-
-    private suspend fun conclude(run: InspectionRun, step: RunStep, startedNanos: Long): StepOutcome {
-        val checksPath = config.checksConfigPath
-            ?: return StepOutcome.Failed(
-                run, step, "bad_request",
-                "没有配置判据文件（§14）：请给出 ${ConfigKeys.CHECKS_CONFIG}=<checks.yaml>",
-            )
-        val runs: List<CheckRun> = kotlinx.coroutines.runBlocking {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { buildRuns(checksPath) }
-        } ?: return StepOutcome.Failed(run, step, "bad_request", "判据配置不合法：$checksPath（详见服务端日志）")
-
-        // ★★ 视图语义：结论从**当前数据**算，而不是从这一轮会话里累积的快照算。
-        //    唯一该拒绝的情形：这台设备还没取过某一类数据（用户定的规则）。
-        val current: DeviceSnapshot = runtime.deviceData.rebuildSnapshot(run.device)
-            ?: return StepOutcome.Failed(
-                run, step, "missing_data",
-                "这台设备还没取全四类数据（components/links/topologies/alarms）：先跑取数步，再出结论",
-            )
-        val report = try {
-            kotlinx.coroutines.runBlocking {
-                com.oecm.engine.CheckEngineImpl(
-                    com.oecm.engine.NetconfSnapshotLoader({ error("conclude 不取数") }, clock = clock),
-                    clock,
-                ).conclude(
-                    device = DeviceRef(run.device),
-                    snapshot = current,
-                    checks = runs,
-                    sentry = run.sentry,
-                )
-            }
-        } catch (e: Throwable) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            return StepOutcome.Failed(run, step, "step_failed", "判定执行失败：${e.javaClass.simpleName}: ${e.message}")
-        }
-
-        // 报告进 ReportHub（与整轮巡检**同一条通路**：GET /api/inspection-report?id=<device> 能取到）
-        // ⚠️ ReportHub.Stored 没有 reportId 字段：用"设备@收到时刻"组成一个稳定可读的 id
-        //    （报告本体在 ReportHub 里按设备存，这个 id 只用于分步会话回指那份报告）。
-        val stored = runtime.reportHub.put(report, run.sentry?.let { observationToProgress(it) })
-        val reportId = "${run.device}@${stored.receivedAt}"
-        val fail = report.reports.sumOf { r -> r.results.count { it.status == com.oecm.southbound.model.CheckStatus.FAIL } }
-        val summary = listOf(
-            "reportId" to reportId,
-            "checksWithResults" to report.reports.size.toString(),
-            "results" to report.reports.sumOf { it.results.size }.toString(),
-            "fail" to fail.toString(),
-            "notRun" to report.notRun.size.toString(),
-        )
-        // ★ 结论快照：只存"判定 + 依据摘要"，明细仍由当前数据/变化记录提供。
-        //   ⚠️ 与报告落库同一步骤内完成 —— 否则"有报告没结论"或反过来。
-        runCatching {
-            val inputsDigest = listOfNotNull(
-                runtime.deviceData.read(run.device, DeviceDataStore.Kind.COMPONENTS)?.digest,
-                runtime.deviceData.read(run.device, DeviceDataStore.Kind.LINKS)?.digest,
-                runtime.deviceData.read(run.device, DeviceDataStore.Kind.TOPOLOGIES)?.digest,
-                runtime.deviceData.read(run.device, DeviceDataStore.Kind.ALARMS)?.digest,
-            ).joinToString(",").ifEmpty { "none" }
-            runtime.outcomes.append(
-                com.oecm.host.store.OutcomeRow(
-                    deviceId = run.device,
-                    generation = 1,
-                    at = clock.millis(),
-                    pass = report.reports.sumOf { r -> r.results.count { it.status == com.oecm.southbound.model.CheckStatus.PASS } },
-                    fail = fail,
-                    dataMissing = report.notRun.size,
-                    notRun = report.notRun.size,
-                    verdict = if (fail == 0) "PASS" else "FAIL",
-                    rulesDigest = "sha256:" + Canonical.digest(checksPath.toString()),
-                    inputsDigest = inputsDigest,
-                    // 依据的时刻：让"这次结论基于哪一刻的数据"可查
-
-                    actor = "api",
-                    reason = null,
-                ),
-            )
-        }
-        val committed = commit(
-            run = run,
-            step = step,
-            merged = run.snapshot,
-            summary = summary,
-            startedNanos = startedNanos,
-            reportId = reportId,
-        ) as StepOutcome.Ok
-        return committed.copy(run = committed.run.copy(reportId = reportId))
-    }
-
-    /**
-     * 建检查计划（与整轮巡检**同一份**：`ChecksConfigYaml` 解析 + `CheckPlan.build`）。
-     *
-     * ⚠️ 这里没有第二份判定：解析/校验/建计划都调既有的那几个函数，
-     *    本方法只是把它们按"分步巡检"的调用形态串起来。
-     */
-    private fun buildRuns(checksPath: java.nio.file.Path): List<CheckRun>? {
-        // ⚠️⚠️ 键必须是 **CheckItem.id（"4" 这样的检查项编号）**，不是 `descriptor.id`
-        //    （那是**插件 id**：`plugin-checkitem-output-power`）。计划查的是检查项编号，
-        //    键错一个字段的后果是**全部落空** ⇒ 11 项全被当成"没有插件提供" ⇒
-        //    conclude 产出一份 checksWithResults=0 / notRun=11 的**空报告**，
-        //    而且不报错（看起来像"这台设备什么都没跑"）。2026-10-28 在真后端上实测踩到：
-        //    整轮巡检同一份配置 11 项 / 53 条，分步 conclude 却是 0 项。
-        //    与 InspectionRunner 的那一处（`.associateBy { it.id }`）必须同口径。
-        val available = AppMain.checkItemsOf(runtime).associateBy { it.id }
-        val parsed = ChecksConfigYaml.parseFile(
-            checksPath,
-            declaredPluginKeys = ChecksConfigYaml.declaredKeysOf(available.values),
-            declaredPluginKinds = ChecksConfigYaml.declaredKindsOf(available.values),
-        )
-        if (!parsed.ok) return null
-        val document = parsed.document ?: return null
-        val plan = CheckPlan.build(available = available, configFor = { document.viewFor(it) })
-        return if (plan.ok) plan.runs else null
-    }
 
     // ------------------------------------------------------------------ 合并/记账
 
@@ -691,7 +545,7 @@ internal fun RunStep.toSnapshotStep(): SnapshotStep = when (this) {
     RunStep.LINKS -> SnapshotStep.CROSS_LINKS
     RunStep.TOPOLOGIES -> SnapshotStep.TOPOLOGIES
     RunStep.ALARMS -> SnapshotStep.ALARMS
-    RunStep.SENTRY, RunStep.CONCLUDE -> error("$wire 不是取数步（见 RunStep.toSnapshotStep 的调用点）")
+    RunStep.SENTRY -> error("$wire 不是取数步（见 RunStep.toSnapshotStep 的调用点）")
 }
 
 /**
@@ -757,7 +611,6 @@ internal object RunLedger {
     private fun projectionOf(down: RunStep, snapshot: DeviceSnapshot, sentry: SentryObservation?): String =
         when (down) {
             RunStep.SENTRY -> Canonical.sentryProjection(snapshot)
-            RunStep.CONCLUDE -> Canonical.concludeProjection(snapshot, sentry)
             // 其余取数步没有"上游数据"意义上的输入（它们直接读设备）
             else -> ""
         }

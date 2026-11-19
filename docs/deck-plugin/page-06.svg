@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="64" y="72" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="30" font-weight="700" fill="#0F172A">Skill：教它怎么用，而不只是给它工具</text>
+  <text x="64" y="100" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="14" fill="#64748B">工具是能力，skill 是判断力。一段 Markdown，就能把一个通用模型变成某个领域的熟手。</text>
+
+  <rect x="64" y="124" width="472" height="316" rx="14" fill="#0F172A"/>
+  <rect x="64" y="124" width="472" height="32" rx="14" fill="#1E293B"/>
+  <text x="84" y="146" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="11" fill="#7DD3FC">skills/oecm-device-status/SKILL.md</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">
+    <text x="84" y="182" fill="#94A3B8">---</text>
+    <text x="84" y="202" fill="#A5F3FC">name: <tspan fill="#E2E8F0">oecm-device-status</tspan></text>
+    <text x="84" y="222" fill="#A5F3FC">description: <tspan fill="#E2E8F0">查 OECM 的真实状态…只读</tspan></text>
+    <text x="84" y="242" fill="#94A3B8">---</text>
+
+    <text x="84" y="272" fill="#E2E8F0">## 怎么查</text>
+    <text x="84" y="294" fill="#6EE7B7">tools/oecm-query.sh devices</text>
+    <text x="84" y="314" fill="#6EE7B7">tools/oecm-query.sh get "/api/…"</text>
+
+    <text x="84" y="344" fill="#E2E8F0">## 必须守的四条</text>
+    <text x="84" y="366" fill="#FCD34D">1. 不要编数据：no_report 是有效答案</text>
+    <text x="84" y="386" fill="#FCD34D">2. 区分"没结论"与"通过"</text>
+    <text x="84" y="406" fill="#FCD34D">3. 报告只在内存，重启即空</text>
+    <text x="84" y="426" fill="#FCD34D">4. 不要试图触发巡检（本工具只读）</text>
+  </g>
+
+  <g font-family="-apple-system, Segoe UI, Noto Sans, sans-serif">
+    <text x="568" y="148" font-size="13" font-weight="700" fill="#0D9488">为什么这一步决定成败</text>
+    <g font-size="12" fill="#334155">
+      <text x="568" y="180">没有 skill：模型看到一堆路径，</text>
+      <text x="568" y="200"> 它会猜、会挑一个看起来对的，</text>
+      <text x="568" y="220"> 甚至直接编一个合理答案。</text>
+      <text x="568" y="252">有 skill：它知道先查什么、</text>
+      <text x="568" y="272"> 什么情况下必须说"拿不到"，</text>
+      <text x="568" y="292"> 哪些字段不能当成结论。</text>
+    </g>
+  </g>
+
+  <rect x="568" y="318" width="328" height="122" rx="12" fill="#F0FDFA" stroke="#99F6E4"/>
+  <text x="588" y="344" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#0F766E">实际效果</text>
+  <text x="588" y="368" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#134E4A">问"设备状态怎么样"，它去跑命令，</text>
+  <text x="588" y="390" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#134E4A">然后报出 3 台设备的真实信任状态；</text>
+  <text x="588" y="412" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#134E4A">没有报告时，它说"本轮还没跑过"，</text>
+  <text x="588" y="432" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" font-weight="700" fill="#0F766E">而不是"设备一切正常"。</text>
+
+  <text x="64" y="480" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">DSH 插件架构 · 可扩展性演示</text>
+  <text x="896" y="480" text-anchor="end" font-family="-apple-system, Segoe UI, Noto Sans, sans-serif" font-size="12" fill="#94A3B8">06</text>
+</svg>
