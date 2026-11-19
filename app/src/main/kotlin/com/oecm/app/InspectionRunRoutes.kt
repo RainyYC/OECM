@@ -150,6 +150,8 @@ internal object InspectionRunRoutes {
                             "step" to quote(step.wire),
                             "state" to quote("ok"),
                             "fetchedAt" to (slice?.let { quote(it.fetchedAt.toString()) } ?: "null"),
+                            // 这一步花了多久（面板直接显示；不是解释，是事实）
+                            "durationMs" to (outcome.run.steps[step]?.durationMs?.toString() ?: "null"),
                             "reportId" to (outcome.run.reportId?.let { quote(it) } ?: "null"),
                         ),
                     )
