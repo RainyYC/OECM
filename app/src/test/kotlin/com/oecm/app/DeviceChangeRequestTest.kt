@@ -267,22 +267,24 @@ class DeviceChangeRequestTest {
             assertEquals(400, sneaky.statusCode(), sneaky.body())
             assertFalse(sneaky.body().contains("SuperSecret123"), "★ 响应不得回显口令")
 
-            // 人申请、agent 执行 ⇒ 404（不承认存在）
+            // Agent 申请（真实流程：Agent 只能申请）、人批准、人越权执行 ⇒ 404（不承认存在）
+            // ⚠️ 2026-11 起**不能自批**（`self_approval`）：所以申请必须由 agent 发起，
+            //    批准由人做 —— 这条用例同时验证了"自批被禁"之后的正常链路仍然通。
             val mine = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, human,
+                port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, agent,
                 """{"kind":"device.delete","device":"DYN1"}""",
             )
             assertEquals(202, mine.statusCode(), mine.body())
             val id = field(mine.body(), "id")
             val digest = field(mine.body(), "paramsDigest")
             call(port, "POST", DeviceChangeRequestRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"$digest"}""")
-            val stolen = call(port, "POST", DeviceChangeRequestRoutes.PATH_EXECUTE, agent, """{"id":"$id"}""")
+            val stolen = call(port, "POST", DeviceChangeRequestRoutes.PATH_EXECUTE, human, """{"id":"$id"}""")
             assertEquals(404, stolen.statusCode(), stolen.body())
             assertTrue(stolen.body().contains("no_request"), stolen.body())
             assertTrue(runtime.deviceCatalog.find("DYN1") != null, "★ 越权执行不得真的删掉设备")
 
             // 反向对照：申请人自己执行 ⇒ 成功
-            val ok = call(port, "POST", DeviceChangeRequestRoutes.PATH_EXECUTE, human, """{"id":"$id"}""")
+            val ok = call(port, "POST", DeviceChangeRequestRoutes.PATH_EXECUTE, agent, """{"id":"$id"}""")
             assertEquals(202, ok.statusCode(), ok.body())
             assertTrue(runtime.deviceCatalog.find("DYN1") == null, "执行后设备应已删除")
         } finally {

@@ -261,6 +261,9 @@ object InspectionApprovalRoutes {
         "no_request" -> noRequest()
         // ⚠️ not_requester 用 403：他不是"看不见这条"，而是"这条不是给他执行的"（契约 §5.4）。
         "not_requester" -> WebResponse.error(403, "not_requester", "这条申请不是发给你的：执行只能由申请人发起")
+        // ★ 自批：自己申请的自己批 —— 409 而不是 403（请求合法，"状态不允许"才是原因），
+        //   与 digest_mismatch 同一档。审计里会记下这次尝试（见 decide 的调用方）。
+        "self_approval" -> conflict("self_approval", "不能批自己发起的申请：审批的意义是另一个人看过", detail)
         "already_decided" -> conflict("already_decided", "这条申请已经被处理过（不重复处理）", detail)
         "expired" -> conflict("expired", "这条申请已经过了待批有效期（不复活，请重新申请）", detail)
         "ticket_expired" -> conflict("ticket_expired", "批准已过票期（批了但没执行）—— 请重新申请", detail)

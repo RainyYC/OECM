@@ -172,7 +172,7 @@ sealed interface DecideOutcome {
     /**
      * 未生效的批准/拒绝。
      *
-     * @param code ∈ `no_request` / `expired` / `already_decided` / `digest_mismatch`
+     * @param code ∈ `no_request` / `expired` / `already_decided` / `digest_mismatch` / `self_approval`
      * @param detail 给 body 用的补充信息（如当前状态与批准人 —— "信息不丢"，契约 §3.6）
      */
     data class Failed(val code: String, val detail: Map<String, String> = emptyMap()) : DecideOutcome
@@ -332,6 +332,17 @@ class ApprovalStore(
         now: Instant = Instant.now(clock),
     ): DecideOutcome = synchronized(lock) {
         val current = requests[id] ?: return@synchronized DecideOutcome.Failed("no_request")
+
+        // ★★ 自批禁止：**按 userId 判，不按令牌**。
+        //   同一人两个令牌、或 human/agent 共用 userId，都不构成"两个主体"——
+        //   审批的意义是"另一个人看过"，不是"另一串字符点过"。
+        //   （Agent 那一半已由能力上限堵死：`ceiling(agent)` 不含 approval.decide。）
+        if (current.requestedBy == by.userId) {
+            return@synchronized DecideOutcome.Failed(
+                "self_approval",
+                mapOf("state" to RequestState.PENDING.wire),
+            )
+        }
         val state = effectiveState(current, now)
         if (state == RequestState.EXPIRED) {
             requests[id] = current.copy(state = RequestState.EXPIRED)

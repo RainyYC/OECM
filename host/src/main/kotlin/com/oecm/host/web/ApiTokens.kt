@@ -130,6 +130,14 @@ class ApiTokenEntry(
     val source: CallerSource,
     /** 令牌文件第 4 列声明（缺省 = [ApiCapability.ceilingOf] 来源上限）；已与上限求交。 */
     val capabilities: Set<ApiCapability> = ApiCapability.ceilingOf(source),
+    /**
+     * 文件里已经给的是**摘要**（`sha256:<hex>`）时，这里带着它。
+     *
+     * ⚠️ 2026-11：令牌文件**不必**再存明文 —— 存 `sha256:<hex>` 即可，
+     *    校验时直接比对摘要。明文形态仍然接受（兼容现场既有文件），
+     *    但会打一条 WARN：文件泄漏 = 令牌泄漏，这个风险该被看见。
+     */
+    val givenDigest: ByteArray? = null,
 )
 
 /**
@@ -226,7 +234,8 @@ class ApiTokenFile private constructor(
                     )
                 }
                 val (token, userId, sourceWire) = parts
-                if (token.length < MIN_TOKEN_LENGTH) {
+                val hashed = parseHashed(token)
+                if (hashed == null && token.length < MIN_TOKEN_LENGTH) {
                     throw ApiTokenFileException(
                         "令牌文件 $path 第 ${i + 1} 行的令牌过短（< $MIN_TOKEN_LENGTH 字符）：" +
                             "短令牌可被爆破，后果是别人能冒充人（来源与主体都会失真）。",
@@ -254,7 +263,16 @@ class ApiTokenFile private constructor(
                             )
                         }.toSet()
                 }
-                entries += entryOf(token, userId, source, declared)
+                val warn = Logs.logger("host.web.tokens")
+                if (hashed != null) {
+                    warn.debug("令牌文件里存的是摘要（推荐形态）：$path 第 ${i + 1} 行")
+                } else {
+                    warn.warn(
+                        "⚠️ 令牌文件里存着明文令牌：$path 第 ${i + 1} 行。" +
+                            "文件泄漏即令牌泄漏；建议改为 sha256:<hex>（本进程两种都认）。",
+                    )
+                }
+                entries += entryOf(if (hashed == null) token else "", userId, source, declared, hashed)
             }
             if (entries.isEmpty()) {
                 throw ApiTokenFileException("令牌文件 $path 里没有任何有效令牌（只有注释/空行）——API 会全部 401。")
@@ -277,11 +295,24 @@ class ApiTokenFile private constructor(
             return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
         }
 
+        /** `sha256:<64 hex>` ⇒ 摘要字节；否则 null（明文形态）。 */
+        private fun parseHashed(token: String): ByteArray? {
+            if (!token.startsWith("sha256:")) return null
+            val hex = token.removePrefix("sha256:").trim()
+            if (hex.length != 64 || !hex.all { it in "0123456789abcdefABCDEF" }) {
+                throw ApiTokenFileException(
+                    "令牌文件里的 sha256: 值形状不对（要 64 个十六进制字符）。⚠️ 行内容不回显。",
+                )
+            }
+            return ByteArray(32) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+        }
+
         private fun entryOf(
             token: String,
             userId: String,
             source: CallerSource,
             declared: Set<ApiCapability>?,
+            givenDigest: ByteArray? = null,
         ): ApiTokenEntry {
             val trimmedUser = userId.trim()
             if (trimmedUser.isEmpty() || trimmedUser.any { it.isWhitespace() }) {
@@ -291,7 +322,7 @@ class ApiTokenFile private constructor(
             //   声明的多余能力被**静默降级**为上限（契约 §2.4：不报错，因为那是"更安全"的方向）。
             val ceiling = ApiCapability.ceilingOf(source)
             val effective = declared?.intersect(ceiling) ?: ceiling
-            return ApiTokenEntry(Secret.of(token), trimmedUser, source, effective)
+            return ApiTokenEntry(Secret.of(token), trimmedUser, source, effective, givenDigest)
         }
 
         private fun writeNew(path: Path, entries: List<ApiTokenEntry>) {
@@ -448,7 +479,7 @@ class ApiTokenVerifier(entries: List<ApiTokenEntry>) {
     private val stored: List<Pair<ByteArray, AuthenticatedCaller>> = entries.map {
         // ⚠️ 必须把**求交后**的能力带过去：漏了这一步，令牌第 4 列的"收窄"就静默失效
         //    （默认值 = 上限，而默认值恰好是最宽的那个）。
-        digest(it.token) to AuthenticatedCaller(it.userId, it.source, it.capabilities)
+        (it.givenDigest ?: digest(it.token)) to AuthenticatedCaller(it.userId, it.source, it.capabilities)
     }
 
     /** 校验通过返回调用方；否则 null（**不区分**"没这条令牌"与"令牌错"）。 */

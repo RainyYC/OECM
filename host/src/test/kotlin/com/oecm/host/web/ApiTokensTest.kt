@@ -310,4 +310,20 @@ class ApiTokensTest {
         assertNotNull(human.source.wire)
         assertEquals("user:ci-runner", human.subjectId, "来源不改变主体形状（R17：不硬扩第四类 principal）")
     }
+
+    @Test
+    @DisplayName("★★ 令牌文件可以只存 sha256（文件泄漏 ≠ 令牌泄漏）；明文形态仍然兼容")
+    fun hashedTokensAreAccepted(@TempDir dir: Path) {
+        val token = "0123456789abcdef0123456789abcdef"     // 32 字符，明文形态也合法
+        val hex = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
+        val file = dir.resolve("api-auth.tsv")
+        Files.writeString(file, "sha256:$hex operator human\n")
+        Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+
+        val loaded = ApiTokenFile.loadOrCreate(file)
+        val verifier = loaded.verifier()
+        assertNotNull(verifier.verify(token), "文件里只有摘要，也必须能校验明文令牌")
+        assertNull(verifier.verify("ffffffffffffffffffffffffffffffff"), "错令牌必须拒绝")
+    }
 }

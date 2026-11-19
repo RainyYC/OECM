@@ -357,8 +357,8 @@ class InspectionApprovalTest {
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
-            val a = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed","reason":"第一条"}""")
-            val b = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed","reason":"第二条"}""")
+            val a = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, tokenOf(runtime.config.web.authFile, "agent"), """{"device":"managed","reason":"第一条"}""")
+            val b = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, tokenOf(runtime.config.web.authFile, "agent"), """{"device":"managed","reason":"第二条"}""")
             assertEquals(202, a.statusCode(), a.body())
             assertEquals(202, b.statusCode(), b.body())
             val idB = Regex("\"id\":\"([^\"]+)\"").find(b.body())!!.groupValues[1]
@@ -595,7 +595,7 @@ class InspectionApprovalTest {
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
-            val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed"}""")
+            val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, tokenOf(runtime.config.web.authFile, "agent"), """{"device":"managed"}""")
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
             // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
             //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
@@ -741,7 +741,7 @@ class InspectionApprovalTest {
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
-            val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed"}""")
+            val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, tokenOf(runtime.config.web.authFile, "agent"), """{"device":"managed"}""")
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
             // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
             //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
@@ -817,7 +817,7 @@ class InspectionApprovalTest {
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
-            val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, human, """{"device":"managed"}""")
+            val created = call(port, "POST", InspectionApprovalRoutes.PATH_REQUESTS, tokenOf(runtime.config.web.authFile, "agent"), """{"device":"managed"}""")
             val id = Regex("\"id\":\"([^\"]+)\"").find(created.body())!!.groupValues[1]
             // ⚠️ 必须用**申请里那一份**摘要：硬编码 "sha256:<设备>" 是缺陷时代的产物，
             //    它会立刻撞 409 digest_mismatch（那正是新摘要要保证的）。
@@ -828,9 +828,9 @@ class InspectionApprovalTest {
             val failed = audits(runtime, "inspection.approve")
             assertTrue(failed.any { it.result == "failed:digest_mismatch" }, "失败必须留痕：${failed.map { it.result }}")
 
-            // 未批准就执行 ⇒ 失败也留痕
+            // 未批准就执行 ⇒ 失败也留痕（执行人必须是申请者本人，否则先被 not_requester 拦下）
             val agentToken = tokenOf(runtime.config.web.authFile, "agent")
-            val exec = call(port, "POST", InspectionApprovalRoutes.PATH_EXECUTE, human, """{"id":"$id"}""")
+            val exec = call(port, "POST", InspectionApprovalRoutes.PATH_EXECUTE, agentToken, """{"id":"$id"}""")
             assertEquals(409, exec.statusCode(), exec.body())
             assertTrue(
                 audits(runtime, "inspection.execute").any { it.result == "failed:not_approved" },

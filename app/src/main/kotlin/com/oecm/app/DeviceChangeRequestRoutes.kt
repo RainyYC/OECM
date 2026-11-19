@@ -251,6 +251,8 @@ object DeviceChangeRequestRoutes {
         "not_approved" -> "这条申请还没被批准（或批准已过期），不能执行"
         "already_consumed" -> "这张票已经用过了（单次消费：执行失败也不归还）"
         "already_decided" -> "这条申请已经被决定过了"
+        // ★ 自批：自己申请的自己批 —— 审计里会记下这次尝试
+        "self_approval" -> "不能批自己发起的申请：审批的意义是另一个人看过"
         "expired" -> "这条申请已过期（设备变更的待批窗口是 30 分钟）"
         "device_exists" -> "该设备 id 已被占用"
         "fingerprint_mismatch" -> "回传的指纹与申请里写的不一致"
