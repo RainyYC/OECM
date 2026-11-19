@@ -52,6 +52,8 @@ internal object InspectionConclusion {
             val fail: Int,
             val dataMissing: Int,
             val notRun: Int,
+            /** 还没采到的数据类别（有数据就出结论，缺的这几类在界面上标成灰） */
+            val missing: List<String> = emptyList(),
         ) : Outcome {
             val verdict: String get() = if (fail == 0) "PASS" else "FAIL"
         }
@@ -87,11 +89,11 @@ internal object InspectionConclusion {
             DeviceDataStore.Kind.TOPOLOGIES,
             DeviceDataStore.Kind.ALARMS,
         )
-        val missing = kinds.filter { data.read(device, it) == null }
-        if (missing.isNotEmpty()) return Outcome.MissingData(missing)
-
-        val snapshot: DeviceSnapshot = data.rebuildSnapshot(device)
-            ?: return Outcome.MissingData(kinds)
+        // ★ 有**任意一类**数据就出结论：缺的那几类标灰（用户要"采集后能看到采了什么"）。
+        //    一类都没有 ⇒ 才拒绝（这时确实无可显示）。
+        val rebuilt = data.rebuildPartial(device) ?: return Outcome.MissingData(kinds)
+        val snapshot: DeviceSnapshot = rebuilt.first
+        val missing: List<String> = rebuilt.second
 
         val checksPath = config.checksConfigPath
             ?: return Outcome.BadConfig("没有配置判据文件（§14）：请给出 ${ConfigKeys.CHECKS_CONFIG}=<checks.yaml>")
@@ -118,8 +120,9 @@ internal object InspectionConclusion {
             basedOn = basedOn,
             pass = pass,
             fail = fail,
-            dataMissing = basedOn.size.let { _ -> report.notRun.size },
+            dataMissing = report.notRun.size,
             notRun = report.notRun.size,
+            missing = missing,
         )
     }
 

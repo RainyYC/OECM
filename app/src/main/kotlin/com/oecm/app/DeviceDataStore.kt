@@ -179,6 +179,48 @@ class DeviceDataStore(
      *
      * @return null = 有某类数据**从未取过**（这时不能下结论 —— 唯一该拒绝的情形）
      */
+    /**
+     * 用**现有的**数据重建快照；缺的那几类按空处理，并把缺了哪些一并返回。
+     *
+     * ⚠️ 这是给"结论是视图"用的：只要**有一类**数据，结论就该显示出来（缺的部分标出来），
+     *    而不是整块变成"还没有报告"。全都没有时返回 `null`。
+     *
+     * @return (快照, 缺失的 kind 列表)；一类都没有 ⇒ null
+     */
+    fun rebuildPartial(
+        device: String,
+    ): Pair<com.oecm.southbound.model.DeviceSnapshot, List<String>>? {
+        val parser = com.oecm.southbound.parse.NetconfXmlParserImpl()
+        val componentsXml = read(device, Kind.COMPONENTS)
+        val linksXml = read(device, Kind.LINKS)
+        val topologiesXml = read(device, Kind.TOPOLOGIES)
+        val alarmsXml = read(device, Kind.ALARMS)
+        if (componentsXml == null && linksXml == null && topologiesXml == null && alarmsXml == null) return null
+
+        val missing = ArrayList<String>(4)
+        if (componentsXml == null) missing += Kind.COMPONENTS
+        if (linksXml == null) missing += Kind.LINKS
+        if (topologiesXml == null) missing += Kind.TOPOLOGIES
+        if (alarmsXml == null) missing += Kind.ALARMS
+
+        val components = componentsXml
+            ?.let { parser.parseComponents(it.payload.toString(Charsets.UTF_8)) }
+        val links = linksXml?.let { parser.parseCrossLinks(it.payload.toString(Charsets.UTF_8)) }
+        val topologies = topologiesXml?.let { parser.parseTopologies(it.payload.toString(Charsets.UTF_8)) }
+        val alarms = alarmsXml?.let { parser.parseAlarms(it.payload.toString(Charsets.UTF_8)) }
+        val taken = listOfNotNull(componentsXml, linksXml, topologiesXml, alarmsXml).minOf { it.fetchedAt }
+        return com.oecm.southbound.model.DeviceSnapshot(
+            deviceRef = com.oecm.southbound.model.DeviceRef(device),
+            takenAt = taken,
+            components = components?.components ?: emptyList(),
+            opticalPorts = components?.opticalPorts ?: emptyMap(),
+            crossLinks = links?.value ?: emptyList(),
+            topologies = topologies?.value ?: emptyList(),
+            alarms = alarms?.value ?: emptyList(),
+            missingPaths = emptySet(),
+        ) to missing
+    }
+
     fun rebuildSnapshot(device: String): com.oecm.southbound.model.DeviceSnapshot? {
         val parser = com.oecm.southbound.parse.NetconfXmlParserImpl()
         val componentsXml = read(device, Kind.COMPONENTS) ?: return null

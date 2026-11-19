@@ -2455,6 +2455,29 @@ window.__ModuleLoader__.load({
 		        jsx(TimeItem, { key: "f", slot: "fetched-at", label: "本页取数", iso: state.envelope.fetchedAt, hint: relativeHint(state.envelope.fetchedAt) }),
 		      ],
 		    }),
+		    // ★ 还没采到的数据：灰色条列出类别（这是"采了什么、还差什么"的答案，不是错误）
+		    (Array.isArray(report.missing) && report.missing.length > 0)
+		      ? jsxs("div", {
+		        key: "miss",
+		        "data-oecm-spike": "report-missing",
+		        style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", fontSize: "12px", color: T.ink3 },
+		        children: [
+		          jsx("span", { key: "l", children: "还没采到" }),
+		          jsx("span", {
+		            key: "v",
+		            style: {
+		              padding: "1px 8px",
+		              borderRadius: "999px",
+		              border: "1px dashed " + T.line,
+		              color: T.ink3,
+		              background: "transparent",
+		            },
+		            children: report.missing.map(function (k) { return dataKindLabel(k); }).join("、"),
+		          }),
+		          jsx("span", { key: "h", children: "这几类的检查项会显示为缺失" }),
+		        ],
+		      })
+		      : null,
 		    // ★ t16：这一轮的哨兵跑没跑 —— 看到 #9=PASS 时据此分清"刚检测的"还是"设备遗留值"。
 		    //   旧报告没有该字段 ⇒ `sentryPhaseView` 返回 null ⇒ 整行不渲染（不编）。
 		    jsx(SentryPhaseLine, {
@@ -2681,6 +2704,20 @@ window.__ModuleLoader__.load({
 		 * ⚠️ 结论**不自己算**：直接读结论视图（`state.envelope.report`）。面板只做计数与措辞，
 		 *    判定本身永远来自后端，避免"面板算的 PASS 与后端不一致"。
 		 */
+		/** 数据类别 → 面板上的名字（与分步巡检的步骤名同一套说法）。 */
+		const DATA_KIND_LABEL = {
+		  components: "① 组件 / 光口 / 功率",
+		  links: "③ 交叉链路",
+		  topologies: "④ 拓扑登记",
+		  alarms: "⑤ 当前告警",
+		  sentry: "② 哨兵检测",
+		};
+
+		function dataKindLabel(kind) {
+		  const k = textOf(kind);
+		  return Object.prototype.hasOwnProperty.call(DATA_KIND_LABEL, k) ? DATA_KIND_LABEL[k] : k;
+		}
+
 		function conclusionSummary(state) {
 		  if (state === null || state === undefined || typeof state !== "object") return null;
 		  if (state.phase === "loading") return { text: "取数中…", fail: 0, basedText: "" };
@@ -2699,10 +2736,12 @@ window.__ModuleLoader__.load({
 		  const basedOn = report.basedOn !== undefined && report.basedOn !== null && typeof report.basedOn === "object" ? report.basedOn : {};
 		  const times = Object.keys(basedOn).map(function (k) { return textOf(basedOn[k]); }).filter(function (x) { return x !== ""; }).sort();
 		  const oldest = times.length === 0 ? "" : runClockText(times[0]);
+		  const missing = Array.isArray(report.missing) ? report.missing.map(function (k) { return dataKindLabel(k); }) : [];
 		  return {
 		    text: fail === 0 ? "通过" + (pass === 0 ? "" : " · PASS " + pass) : "未通过 · FAIL " + fail + (pass === 0 ? "" : " / PASS " + pass),
 		    fail: fail,
 		    basedText: oldest === "" ? "" : "· 依据 " + oldest + " 的数据",
+		    missing: missing,
 		  };
 		}
 
@@ -3135,6 +3174,12 @@ window.__ModuleLoader__.load({
 		                children: conclusion.text,
 		              }),
 		              jsx("span", { key: "b", style: { color: T.ink3 }, children: conclusion.basedText }),
+		              jsx("span", {
+		                key: "m",
+		                "data-oecm-spike": "step-run-conclusion-missing",
+		                style: { color: T.ink3 },
+		                children: conclusion.missing.length === 0 ? "" : "· 缺 " + conclusion.missing.join("、"),
+		              }),
 		              typeof props.onOpenReport === "function"
 		                ? jsx(Button, { key: "o", "data-oecm-spike": "step-run-conclusion-open", variant: "outline", size: "sm", onClick: props.onOpenReport, children: "查看完整报告" })
 		                : null,
@@ -3784,6 +3829,23 @@ window.__ModuleLoader__.load({
 		              children: "查看完整报告",
 		            }),
 		          ] }),
+		          // ★ 还没采到的数据：灰条列出类别 —— "采了什么、还差什么"要一眼看得出来，
+		          //   而不是等用户自己数分步巡检里哪几步没跑。
+		          (Array.isArray(rep !== null && rep.missing) && rep.missing.length > 0)
+		            ? jsxs("div", {
+		              key: "miss",
+		              "data-oecm-spike": "verdict-missing",
+		              style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", padding: "0 16px 10px", fontSize: "12px", color: T.ink3 },
+		              children: [
+		                jsx("span", { key: "l", children: "还没采到" }),
+		                jsxs("span", {
+		                  key: "v",
+		                  style: { padding: "1px 8px", borderRadius: "999px", border: "1px dashed " + T.line, color: T.ink3 },
+		                  children: [rep.missing.map(function (k) { return dataKindLabel(k); }).join("、")],
+		                }),
+		              ],
+		            })
+		            : null,
 		          // FAIL 块在**结构上**排第一（不靠颜色）：即使 0 条，它也占据第一块，
 		          // 让"这台设备要不要我现在处理"在第一屏就有答案。
 		          verdictFail,

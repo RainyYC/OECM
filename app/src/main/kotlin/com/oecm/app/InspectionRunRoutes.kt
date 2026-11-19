@@ -210,6 +210,8 @@ internal object InspectionRunRoutes {
             is InspectionConclusion.Outcome.Ok -> {
                 val stored = ReportHub.Stored(out.report, java.time.Instant.now())
                 val extras = mapOf(
+                    // ★ 还没采到的数据类别：面板把它们画成灰条（不是"没有报告"）
+                    "missing" to out.missing.joinToString(",", "[", "]") { quote(it) },
                     "verdict" to quote(out.verdict),
                     "pass" to out.pass.toString(),
                     "fail" to out.fail.toString(),
