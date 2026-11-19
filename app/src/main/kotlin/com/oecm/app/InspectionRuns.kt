@@ -497,6 +497,45 @@ internal class InspectionRunSteps(
         return outcome
     }
 
+
+    // ------------------------------------------------------------------ 当前数据（C 批次）
+
+    /** 把这一步取到的数据写成"设备当前数据"，并记一条变化记录（与写库同事务）。 */
+    private fun persistCurrent(run: InspectionRun, step: RunStep, merged: DeviceSnapshot) {
+        val entries: List<Pair<String, String>> = when (step) {
+            RunStep.COMPONENTS -> buildList {
+                merged.opticalPorts.forEach { (name, p) -> add("port:$name" to Canonical.opticalPort(p)) }
+                merged.components.forEach { add("component:${it.name}" to Canonical.component(it)) }
+            }
+            RunStep.LINKS -> merged.crossLinks.map { Canonical.crossLink(it) to Canonical.crossLink(it) }
+            RunStep.TOPOLOGIES -> merged.topologies.map { Canonical.topology(it) to Canonical.topology(it) }
+            RunStep.ALARMS -> merged.alarms.map { Canonical.alarm(it) to Canonical.alarm(it) }
+            RunStep.SENTRY -> emptyList()
+            RunStep.CONCLUDE -> emptyList()
+        }
+        val kind = when (step) {
+            RunStep.COMPONENTS -> DeviceDataStore.Kind.COMPONENTS
+            RunStep.LINKS -> DeviceDataStore.Kind.LINKS
+            RunStep.TOPOLOGIES -> DeviceDataStore.Kind.TOPOLOGIES
+            RunStep.ALARMS -> DeviceDataStore.Kind.ALARMS
+            RunStep.SENTRY -> DeviceDataStore.Kind.SENTRY
+            RunStep.CONCLUDE -> return
+        }
+        val payload = entries.joinToString("\n") { "${it.first}\t${it.second}" }.toByteArray()
+        runCatching {
+            runtime.deviceData.refresh(
+                device = run.device,
+                kind = kind,
+                payload = payload,
+                entries = entries,
+                step = step.wire,
+                actor = "api",
+                // ⚠️ 一次执行一个 attempt 值：同一 run 里重跑同一步不该被唯一索引拒掉
+                attemptId = "${run.runId}:${step.wire}:${System.nanoTime()}",
+            )
+        }
+    }
+
     // ------------------------------------------------------------------ 取数步
 
     private suspend fun data(
@@ -553,6 +592,7 @@ internal class InspectionRunSteps(
                 missingPaths = unionMissing,
             ) to listOf("active" to loaded.alarms.size.toString())
         }
+        persistCurrent(run, step, merged)
         return commit(run.copy(stepMissing = missingAfter), step, merged, summary, startedNanos)
     }
 

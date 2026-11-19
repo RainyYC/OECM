@@ -101,6 +101,9 @@ class AppRuntime internal constructor(
     /** 分步巡检的会话存储（**内存态**：重启即空，见 `InspectionRuns` 文件头）。 */
     internal val inspectionRuns: InspectionRunStore = InspectionRunStore(),
     val audit: AuditLog,
+
+    /** 每设备一份当前巡检数据（C 批次：没有会话，步骤 = 刷新某类数据）。 */
+    val deviceData: DeviceDataStore,
     val coreAudit: CoreAuditSink,
     val scheduler: JobScheduler,
     val sessionConfig: SessionConfig,
@@ -300,6 +303,7 @@ class AppRuntime internal constructor(
             val runtimeRef = java.util.concurrent.atomic.AtomicReference<AppRuntime?>(null)
             // ★ 设备目录：装配期在下面建好（与路由共用同一个 FileDeviceTable），运行期由 AppRuntime 持有。
             // ★ 设备表/凭据库不依赖 HTTP 面（web 关闭时 CLI 也要能读设备）
+            val deviceData = DeviceDataStore(store, clock)
             val deviceStore = com.oecm.host.device.SqliteDeviceTable(store, clock)
             val credentialFile = com.oecm.host.security.SqliteCredentialVault.open(store, keyring)
             var deviceCatalog: DeviceCatalog? = DeviceCatalog(store = deviceStore)
@@ -362,6 +366,7 @@ class AppRuntime internal constructor(
             val runtime = AppRuntime(
                 config = config,
                 deviceCatalog = deviceCatalog ?: error("设备目录未初始化"),
+                deviceData = deviceData,
                 audit = audit,
                 coreAudit = coreAudit,
                 scheduler = scheduler,
