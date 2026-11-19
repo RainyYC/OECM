@@ -460,6 +460,8 @@ internal class InspectionRunSteps(
                 "state" to SentryProgress.State.FAILED.wire, "reason" to result.reason,
             )
         }
+        // ★ 观察值落库：状态接口与结论视图都靠它知道"② 跑过没有、结果如何"
+        CurrentDataWriter.writeSentry(runtime.deviceData, run.device, observation, actor = "api")
         val failed = result is InspectionSentry.Result.Failed
         return commit(
             run = run,

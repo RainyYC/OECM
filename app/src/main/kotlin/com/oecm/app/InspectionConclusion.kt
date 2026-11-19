@@ -95,6 +95,9 @@ internal object InspectionConclusion {
         val snapshot: DeviceSnapshot = rebuilt.first
         val missing: List<String> = rebuilt.second
 
+        // ★ 本轮哨兵的观察值（可能没有）：有它 #8/#9 才判"这次跑过的结果"，没有就是设备遗留值
+        val sentryObs = readSentryObservation(data, device)
+
         val checksPath = config.checksConfigPath
             ?: return Outcome.BadConfig("没有配置判据文件（§14）：请给出 ${ConfigKeys.CHECKS_CONFIG}=<checks.yaml>")
         val allRuns: List<CheckRun> = buildRuns(runtime, checksPath)
@@ -109,7 +112,7 @@ internal object InspectionConclusion {
         val computed = try {
             kotlinx.coroutines.runBlocking {
                 CheckEngineImpl(NetconfSnapshotLoader({ error("结论只是视图，不取数") }, clock = clock), clock)
-                    .conclude(device = DeviceRef(device), snapshot = snapshot, checks = runs, sentry = sentry)
+                    .conclude(device = DeviceRef(device), snapshot = snapshot, checks = runs, sentry = sentry ?: sentryObs)
             }
         } catch (e: Throwable) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -169,6 +172,12 @@ internal object InspectionConclusion {
         val crossAwareOn = crossAware == true || (crossAware as? String)?.trim()?.equals("true", ignoreCase = true) == true
         if (crossAwareOn) needed += DeviceDataStore.Kind.LINKS
         return needed.toList()
+    }
+
+    /** 从 `device_data` 里读回哨兵观察值（没有 ⇒ null）。 */
+    private fun readSentryObservation(data: DeviceDataStore, device: String): SentryObservation? {
+        val slice = data.read(device, DeviceDataStore.Kind.SENTRY) ?: return null
+        return CurrentDataWriter.readSentry(slice.payload.toString(Charsets.UTF_8))
     }
 
     private fun kindLabel(kind: String): String = when (kind) {

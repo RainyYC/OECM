@@ -220,9 +220,10 @@ Authorization: Bearer <token>
 | 25 | POST | `/api/device-requests/reject` | `approval.decide` | 只改申请状态 | 写路径未实测 |
 | 26 | POST | `/api/device-requests/execute` | `approval.decide` | **真的改设备表/凭据** | 写路径未实测 |
 | 27 | POST | `/api/devices/sentry/start` | `device.manage` | **真的写设备**（哨兵 START） | 写路径未实测 |
-| 28 | GET | `/api/inspection/steps?device=` | `inspection.read` | 这台设备的当前数据到了哪一步（steps/fetchedAt/canConclude） | ✅ |
-| 29 | POST | `/api/inspection/steps?device=&step=` | 取数/sentry：`inspection.trigger`；`conclude`：`inspection.read` | **跑一步**（同步；同设备单飞） | ✅ |
+| 28 | GET | `/api/inspection/steps?device=` | `inspection.read` | 这台设备的当前数据到了哪一步（steps/fetchedAt/partial） | ✅ |
+| 29 | POST | `/api/inspection/steps?device=&step=` | 取数/sentry：`inspection.trigger` | **跑一步取数**（同步；同设备单飞） | ✅ |
 | 30 | DELETE | `/api/inspection/steps?device=` | `inspection.request` | 清掉这台设备的当前数据（历史保留） | ✅ |
+| 31 | GET | `/api/inspection/conclusion?device=` | `inspection.read` | **实时结论**（当前数据的纯函数；有部分数据也出） | ✅ |
 
 （第 13 行是"任务清单里以为有、代码里只有 DELETE"的那条，见 §9。）
 
@@ -489,42 +490,139 @@ Authorization: Bearer <token>
 
 ## 4.13 分步巡检（6 步可单独触发；缺省不用它）
 
-把一轮巡检拆成 6 个可单独触发的步骤。**每一步都独立跑，直接作用在设备的当前数据上**——
-没有会话、没有 runId、没有"同设备唯一/空闲过期/force 丢弃"。
+巡检拆成 **5 步取数**，外加一个**只读的实时结论**。每一步都独立跑，直接作用在设备的**当前数据**上——
+没有会话、没有 runId、没有「同设备唯一 / 空闲过期 / force 丢弃」。
 
-⚠️ 整轮巡检（`POST /api/inspection/triggers`）行为**一字未变**；这是另一条跑法，两者互不影响。
+⚠️ 整轮巡检（`POST /api/inspection/triggers`）行为未变；两条跑法现在**写同一份当前数据**。
 
 | 方法 | 路径 | 能力 | 说明 |
 |---|---|---|---|
-| GET | `/api/inspection/steps?device=…` | `inspection.read` | `{device, steps:[{step,state,fetchedAt,partial}], done:[wire], canConclude, concludedAt, verdict, conclusionStale, serverTime}`；不在册的设备 ⇒ 404 `unknown_device` |
-| POST | `/api/inspection/steps?device=…&step=…` | 取数/sentry：`inspection.trigger`；`conclude`：`inspection.read` | 跑一步（同步）⇒ `202 {device, step, state:"ok", fetchedAt, reportId}` |
-| DELETE | `/api/inspection/steps?device=…` | `inspection.request` | 清掉这台设备的当前数据（`{device, cleared:n}`；**历史变化记录保留**） |
+| GET | `/api/inspection/steps?device=…` | `inspection.read` | 这台设备的数据到了哪一步 |
+| POST | `/api/inspection/steps?device=…&step=…` | 取数/sentry：`inspection.trigger` | **跑一步取数**（同步） |
+| DELETE | `/api/inspection/steps?device=…` | `inspection.request` | 清掉这台设备的当前数据（历史保留） |
+| GET | `/api/inspection/conclusion?device=…` | `inspection.read` | **实时结论**（当前数据的纯函数） |
 
-**步骤与前提**（wire 名沿用进度里的那套）：
+### 5.1 状态：`GET /api/inspection/steps?device=…`
+
+```json
+{"device":"oxc-a",
+ "steps":[{"step":"components","state":"done","fetchedAt":"2026-11-19T10:14:33.006Z","partial":false},
+          {"step":"sentry","state":"pending","fetchedAt":null,"partial":false},
+          {"step":"links","state":"done","fetchedAt":"2026-11-19T10:14:56.511Z","partial":false},
+          {"step":"topologies","state":"pending","fetchedAt":null,"partial":false},
+          {"step":"alarms","state":"pending","fetchedAt":null,"partial":false}],
+ "done":["components","links"],
+ "serverTime":"2026-11-19T10:16:02.110Z"}
+```
+
+- `state`：`done` / `pending`（`failed` 只在响应里出现，不落库）；
+- `fetchedAt`：**取自设备**的时刻（不是入库时刻）——判断"是否可能已过时"只能看它；
+- ⚠️ 这里**只说数据**。结论不在这个响应里（见 5.4）：`concludedAt` / `conclusionStale`
+  这类字段已随"结论是一步"一起去掉。
+
+### 5.2 跑一步：`POST /api/inspection/steps?device=…&step=…`
+
+步骤只有五个：`components` / `sentry` / `links` / `topologies` / `alarms`。
+**没有 `conclude`**（结论不是步骤，见 5.4）。送 `step=conclude` ⇒ 400。
 
 | 步骤 | 前提（缺则 409 `missing_data`） | 副作用 |
 |---|---|---|
 | `components` | — | 读设备 |
-| `sentry` | 当前数据里有 `components` | **写设备**（要 `inspection.trigger`；agent 令牌没有） |
+| `sentry` | 当前数据里有 `components` | **写设备**（要 `inspection.trigger`；agent 令牌没有）；成败与逐口状态**落库**（见 5.2 末） |
 | `links` / `topologies` / `alarms` | — | 读设备 |
-| `conclude` | 当前数据里有 `components`+`links`+`topologies`+`alarms` | 跑检查项 → 报告 + 一条结论快照 |
+
+成功 ⇒ `202`：
+
+```json
+{"device":"oxc-a","step":"components","state":"ok",
+ "fetchedAt":"2026-11-19T10:14:33.006Z","durationMs":191,"reportId":null}
+```
+
+`reportId` 恒为 `null`（只有整轮巡检会产出报告）。
+
+**`sentry` 的结局会落库**（`device_data.kind=sentry`）：否则状态接口永远显示「② 未运行」，
+结论视图也拿不到"本轮跑过哨兵"，#8/#9 只能退回"设备当前值"语义。
+落库内容 = `state|reason|ports|polls|elapsedMs|stalled` 一行 + 每个口一行 `端口=状态`；
+读回后作为 `sentry` 观察值交给检查引擎。
 
 **唯一会被拒的情形**是"这台设备还没取过这一步需要的数据"：
 
 ```json
-{"error":"missing_data","message":"这台设备还没取过这一步需要的数据：components、links、topologies、alarms",
- "missing":["components","links","topologies","alarms"],"device":"MOCK1"}
+{"error":"missing_data",
+ "message":"这台设备还没取过这一步需要的数据：components",
+ "missing":["components"],"device":"oxc-a","step":"sentry"}
 ```
 
-**每类数据带 `fetchedAt`**（取自设备的时刻）：界面据此显示「完成 · 取于 16:52」，
-用户自己判断是否可能已过时。
+其他错误码：`step_failed`（设备侧失败，附原始原因）、`step_in_progress`（同设备已有一步在跑，
+409；设备端并发会报 `21001899`）、`unknown_device`（404）、`bad_request`（400，缺参数/未知 step）。
 
-**结论是当前数据的视图**：`conclude` 每次从当前数据重算（设备原文 → 解析 → 检查引擎），
-并写一条轻量结论快照（`inspection_outcomes`：verdict/计数/规则与输入摘要）。
-重新取数后旧结论自动**过时**——`GET` 的 `conclusionStale=true`，界面显示「已过时」。
+### 5.3 清空：`DELETE /api/inspection/steps?device=…`
 
-⚠️ 同一台设备**不允许两步并行**（设备端会报 `21001899`）：并发请求 ⇒ 409 `step_in_progress`。
-⚠️ 当前数据**持久**在数据库里（重启后仍在）；只有"清空当前数据"才会消失，且历史变化记录不受影响。
+```json
+{"device":"oxc-a","cleared":3}
+```
+
+只清**当前数据**（`device_data`）；`data_changes` / `inspection_outcomes` / `audit_events` 全部保留。
+
+### 5.4 实时结论：`GET /api/inspection/conclusion?device=…`
+
+**结论 = 当前数据的纯函数**。每次请求都重算（实测 0.2–0.3 s），所以它永远对应当前数据，
+不存在"过时"这件事。
+
+```json
+{"device":"oxc-a","startedAt":"…","receivedAt":"…","sentry":null,
+ "counts":{"checksWithResults":11,"results":1118,"fail":2,"notRun":3},
+ "verdict":"FAIL","pass":819,"fail":2,
+ "missing":["links","topologies","alarms"],
+ "basedOn":{"components":"2026-11-19T10:14:33.006Z"},
+ "reports":[{"checkId":"1","name":"单板配置/逻辑板 ×6板型","results":[…]}, …],
+ "notRun":[{"checkId":"7","reason":"DATA_NOT_COLLECTED","detail":"…"}]}
+```
+
+三条必须知道的约定：
+
+1. **有部分数据也出结论**（用户要"采了就能看见"）：`missing` 列出还没采的类别
+   （`components` / `links` / `topologies` / `alarms`），界面把它们标成灰；
+   `basedOn` 给出每类数据**取自设备**的时刻。
+2. **一类都没有** ⇒ `409 missing_data`（这时确实无可显示）：
+   ```json
+   {"error":"missing_data","message":"这台设备还没取过某些数据：components、links、topologies、alarms",
+    "missing":["components","links","topologies","alarms"],"device":"oxc-a"}
+   ```
+3. **缺数据不会被判成"通过"**：依赖缺失类别的检查项不进 `reports`，而是进 `notRun`
+   且 `reason="DATA_NOT_COLLECTED"`。拿空列表去跑"黑名单不能有 X"必然 PASS —— 那是假绿。
+   同类原因还有 `disabled_by_config` / `no_implementation` / `failed` / `skipped_by_item`。
+
+能力：`inspection.read`。不在册设备 ⇒ 404 `unknown_device`；缺 `device` ⇒ 400 `bad_request`。
+
+⚠️ 当前数据**持久**在数据库里（重启后仍在）；只有"清空当前数据"才会消失。
+⚠️ 整轮巡检（`POST /api/inspection/triggers`）也会把这一轮取到的数据写进同一份当前数据，
+故两条跑法之后 `GET …/conclusion` 都能直接出结论。
+
+### 5.5 纯 API 一条龙（可直接复用）
+
+`tools/api-inspection-smoke.sh` 把整套流程跑了一遍，也是"只通过 API 完成采集"的参考实现：
+
+```bash
+BASE=http://127.0.0.1:3921 TOKEN_FILE=~/.oecm-api-auth.tsv \
+DEV=dev1 HOST=10.0.0.9 PORT=8300 FINGERPRINT=SHA256:… \
+USERNAME=u PASSWORD=p tools/api-inspection-smoke.sh
+```
+
+它断言（失败即非零退出）：
+
+| # | 断言 |
+|---|---|
+| 1 | 未登记设备 ⇒ 404 `unknown_device` |
+| 2 | `POST /api/devices` + `POST /api/devices/credentials` ⇒ 200 |
+| 3 | 清空后无数据 ⇒ 409 `missing_data`（带 `missing` 列表） |
+| 4 | 五步 `POST …/steps`（含 `sentry`）⇒ 202 |
+| 5 | 状态里**五步都有** `fetchedAt` |
+| 6 | 结论 200，`missing` 为空、`reports` 非空 |
+| 7 | `step=conclude` / `step=nope` / 缺 `device` ⇒ 400；未知设备 ⇒ 404 |
+| 8 | 只采组件 ⇒ 200 + `missing` 非空 + 至少一项 `DATA_NOT_COLLECTED` |
+
+---
 
 ---
 
