@@ -1,0 +1,66 @@
+package com.oecm.host.security
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+
+/**
+ * 凭据加密的网：这些性质**必须是构造性的**，不能靠"我用了 AES"这句话。
+ */
+class CredentialCipherTest {
+
+    private fun ring(id: String = "v1", seed: Byte = 7): CredentialKeyring =
+        CredentialKeyring(mapOf(id to ByteArray(32) { seed }), id)
+
+    @Test
+    @DisplayName("★ 往返：加密再解密得到原文")
+    fun roundTrip() {
+        val c = CredentialCipher(ring())
+        val plain = "user=ops-ro&pass=S3cret!".toByteArray()
+        val sealed = c.seal("oxc-a", plain)
+        assertTrue(c.open("oxc-a", sealed).contentEquals(plain))
+    }
+
+    @Test
+    @DisplayName("★★ 每条密文不同（nonce 独立）：同一明文两次加密不得得到同一密文")
+    fun nonceIsUnique() {
+        val c = CredentialCipher(ring())
+        val plain = "same".toByteArray()
+        val a = c.seal("oxc-a", plain)
+        val b = c.seal("oxc-a", plain)
+        assertNotEquals(a.blob.toList(), b.blob.toList(), "nonce 复用会泄露明文异或值")
+        assertTrue(c.open("oxc-a", a).contentEquals(plain))
+        assertTrue(c.open("oxc-a", b).contentEquals(plain))
+    }
+
+    @Test
+    @DisplayName("★★ AAD 绑设备：把 A 设备的密文搬到 B 设备行上必须解不开")
+    fun aadBindsDevice() {
+        val c = CredentialCipher(ring())
+        val sealed = c.seal("oxc-a", "pw".toByteArray())
+        assertThrows(Exception::class.java) {
+            c.open("oxc-b", sealed)
+        }
+    }
+
+    @Test
+    @DisplayName("★★ 篡改一个 bit 必须失败（GCM 的认证标签），不得解出乱码当明文")
+    fun tamperedCiphertextFails() {
+        val c = CredentialCipher(ring())
+        val sealed = c.seal("oxc-a", "pw".toByteArray())
+        val broken = sealed.copy(blob = sealed.blob.copyOf().also { it[it.size - 2] = (it[it.size - 2] + 1).toByte() })
+        assertThrows(Exception::class.java) { c.open("oxc-a", broken) }
+    }
+
+    @Test
+    @DisplayName("★ 未知钥匙 id ⇒ 明确失败（轮换后旧钥必须保留，不能静默当成没凭据）")
+    fun unknownKeyIdFails() {
+        val c = CredentialCipher(ring())
+        val sealed = c.seal("oxc-a", "pw".toByteArray())
+        val other = CredentialCipher(ring(id = "v2", seed = 9))
+        assertThrows(IllegalStateException::class.java) { other.open("oxc-a", sealed) }
+    }
+}
