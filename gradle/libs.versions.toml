@@ -9,6 +9,9 @@ junit = "5.11.4"
 # ⚠️ 用 2.20.0（稳定版），不要用 3.0.0-Mx —— 那是里程碑版。
 sshd = "2.20.0"
 slf4j = "1.7.36"
+# §6 技术选型：SQLite(WAL) + JDBI（规格明确要求；2026-11 补齐）
+sqlite = "3.47.1.0"
+jdbi = "3.47.0"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -18,6 +21,9 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 sshd-core = { module = "org.apache.sshd:sshd-core", version.ref = "sshd" }
 sshd-common = { module = "org.apache.sshd:sshd-common", version.ref = "sshd" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
+jdbi-core = { module = "org.jdbi:jdbi3-core", version.ref = "jdbi" }
+jdbi-kotlin = { module = "org.jdbi:jdbi3-kotlin", version.ref = "jdbi" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

@@ -21,6 +21,14 @@ dependencies {
     implementation(project(":southbound-model"))
     implementation(libs.kotlinx.coroutines.core)
 
+    // ★ §6 技术选型：「JDBI 或 Exposed + SQLite(WAL) 起步」。
+    //   2026-11 补上 —— 在此之前实现是**纯文件**（设备表/凭据/审计），偏离了规格。
+    //   本轮只让**新的**变化记录与设备数据进库；存量文件（设备表/凭据/审计）不动，
+    //   避免一次性大迁移。
+    implementation(libs.sqlite.jdbc)
+    implementation(libs.jdbi.core)
+    implementation(libs.jdbi.kotlin)
+
     // ⚠️ 设备档案要携带**对端主机密钥策略**，而 `HostKeyPolicy` 定义在传输层
     //    （`southbound`，t12 落地的 fail-closed 修复）。刻意直接用它、不另造一套平行的
     //    "策略枚举"：两套命名必然漂移，而漂移的方向恰好是"档案说校验、传输层不校验"。
