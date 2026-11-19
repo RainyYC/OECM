@@ -3096,16 +3096,16 @@ window.__ModuleLoader__.load({
 		        className: "oecm-section-head",
 		        children: [
 		          jsx("h2", { key: "t", "data-oecm-spike": "step-run-header", className: "oecm-section-title", children: view.header }),
-		          jsx(HelpDot, { key: "hd", slot: "help-step-run", text: "分步运行：每一步单独取一次数据；重跑时若数据有变化，依赖它的后续步骤会被清空（需按顺序重跑）。" }),
+		          jsx(HelpDot, { key: "hd", slot: "help-step-run", text: "分步运行：每一步都可独立跑，直接作用在这台设备的当前数据上；出结论需要 ①③④⑤ 都取过。" }),
 		          view.canDiscard
 		            ? jsx(Button, {
 		              key: "d",
 		              "data-oecm-spike": "step-run-discard",
 		              variant: "outline",
 		              size: "sm",
-		              title: "放弃这次分步会话（未出结论的数据会丢弃）",
+		              title: "清空这台设备的当前数据（历史记录保留）",
 		              onClick: function () { setConfirm({ kind: "discard" }); },
-		              children: "放弃本次分步",
+		              children: "清空当前数据",
 		            })
 		            : null,
 		        ],
@@ -3114,7 +3114,7 @@ window.__ModuleLoader__.load({
 		        view.started
 		          ? null
 		          : jsxs("div", { key: "empty", style: { display: "flex", alignItems: "center", gap: "10px", padding: "8px 0", fontSize: "12px", color: T.ink2 }, children: [
-		            jsx("span", { key: "t", children: "还没有分步会话" }),
+		            jsx("span", { key: "t", children: "还没有读到这台设备的数据" }),
 		            jsx(Button, {
 		              key: "s",
 		              "data-oecm-spike": "step-run-start",
@@ -3122,7 +3122,7 @@ window.__ModuleLoader__.load({
 		              size: "sm",
 		              disabled: busy !== "",
 		              onClick: start,
-		              children: "开始分步",
+		              children: "重新读取",
 		            }),
 		          ] }),
 		        view.started ? view.rows.map(function (row) { return rowNode(row, row.wire); }) : null,
@@ -3135,7 +3135,7 @@ window.__ModuleLoader__.load({
 		            children: [
 		              // 2026-11 裁决：不用"未出结论的步骤数据会被丢弃"这种解释句，
 		              // 改用**术语区分**——"临时结果"会被丢弃，"结论"不会。术语本身承担了说明。
-		              jsx("div", { key: "t", children: "放弃本次分步？已取到的临时结果会被丢弃（结论不受影响）" }),
+		              jsx("div", { key: "t", children: "清空这台设备的当前数据？已取到的数据会被清掉（历史记录与结论不受影响）" }),
 		              jsxs("span", { key: "b", style: { display: "inline-flex", gap: "8px" }, children: [
 		                jsx(Button, { key: "x", "data-oecm-spike": "step-run-discard-cancel", variant: "outline", size: "sm", onClick: function () { setConfirm(null); }, children: "取消" }),
 		                jsx(Button, { key: "y", "data-oecm-spike": "step-run-discard-ok", variant: "outline", size: "sm", onClick: discard, children: "确认放弃" }),

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  demo 样本：交叉 links 的回复（形状与 §4.5 真机 read-back 一致）
+
+  ⚠️ 判定只允许看 cross 的 state 叶（§13.3 第 2 条）：本例的 link 都是 LINK_UP，
+     而 PORT-1-1-255/256 的光功率是 -60.0（无光）——两者相互独立，不得互相推导。
+
+  ★ 第 2 条 link 是**故意留着的对照**：`PORT-1-1-SR1` **不在 topologies 里**
+    （没有布纤登记），却在交叉表里。
+    ⚠️ 口径已由用户改过（见 DOC-EXCHANGE R26）：检查项 11 **只按自己的数据源判**
+    （`topologies`），`links` **不参与它的判定** ⇒ 这条口在 #11 里是"未使用"
+    （`NOT_IN_REGISTRY` ⇒ 缺省 `SKIPPED_UNUSED`）。
+    旧口径下它报 `UNPATCHED_BUT_CROSSED` 且在范围内；那个"矛盾形态"已被整体删除，
+    理由是用户不再关心"配置态与物理态是否同步"。
+    ★ 它现在的作用是**留一份交叉数据**，让"喂进 links 也不改变 #11 任何结论"这条
+      单源性质有东西可喂（见 plugin-checkitem 的 PortUsageCheckTest 与此处的 DisplayTextContractTest）。
+-->
+<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="2">
+  <data>
+    <links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross">
+      <link>
+        <src-port>PORT-1-1-255</src-port>
+        <dst-port>PORT-1-1-256</dst-port>
+        <cross-mode>TWO_WAY</cross-mode>
+        <src-dst-state>LINK_UP</src-dst-state>
+        <src-dst-absolute-atten>60.0</src-dst-absolute-atten>
+        <src-dst-relative-atten>60.0</src-dst-relative-atten>
+        <dst-src-state>LINK_UP</dst-src-state>
+        <dst-src-absolute-atten>60.0</dst-src-absolute-atten>
+        <dst-src-relative-atten>60.0</dst-src-relative-atten>
+      </link>
+      <!-- ★ 对照：无布纤登记（不在 topologies）却有交叉 ⇒ #11 仍判"未使用"（links 不参与判定） -->
+      <link>
+        <src-port>PORT-1-1-SR1</src-port>
+        <dst-port>PORT-1-1-255</dst-port>
+        <cross-mode>TWO_WAY</cross-mode>
+        <src-dst-state>LINK_UP</src-dst-state>
+        <src-dst-absolute-atten>60.0</src-dst-absolute-atten>
+        <src-dst-relative-atten>60.0</src-dst-relative-atten>
+        <dst-src-state>LINK_UP</dst-src-state>
+        <dst-src-absolute-atten>60.0</dst-src-absolute-atten>
+        <dst-src-relative-atten>60.0</dst-src-relative-atten>
+      </link>
+    </links>
+  </data>
+</rpc-reply>
