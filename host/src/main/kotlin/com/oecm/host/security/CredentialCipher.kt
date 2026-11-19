@@ -90,6 +90,32 @@ class CredentialKeyring(
             return bytes
         }
 
+        /**
+         * **加载或首次生成**：环境变量 > 已有密钥文件 > （都无）生成一把并写进 `path`（0600）。
+         *
+         * ⚠️ 自动生成是为了"第一次跑就是加密的"，不是图省事：
+         *    要求运维先配好密钥，实际结果是"先明文跑起来，密钥以后再说"。
+         * ⚠️ 密钥文件**必须备份**：丢了 ⇒ 库里的凭据全部解不开（设计如此，不是缺陷）。
+         */
+        fun loadOrProvision(
+            keyFile: Path,
+            env: Map<String, String> = System.getenv(),
+        ): CredentialKeyring {
+            env[ENV_VAR]?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                return CredentialKeyring(mapOf(KEY_ID to decode(raw, ENV_VAR)), KEY_ID)
+            }
+            if (Files.exists(keyFile)) {
+                val raw = Files.readString(keyFile).trim()
+                if (raw.isNotEmpty()) return CredentialKeyring(mapOf(KEY_ID to decode(raw, keyFile.toString())), KEY_ID)
+            }
+            val generated = generate()
+            keyFile.toAbsolutePath().parent?.let { Files.createDirectories(it) }
+            val perms = java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")
+            Files.createFile(keyFile, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(perms))
+            Files.writeString(keyFile, generated)
+            return CredentialKeyring(mapOf(KEY_ID to decode(generated, keyFile.toString())), KEY_ID)
+        }
+
         /** 首次部署时生成一把（运维把它存进环境变量/0600 文件）。 */
         fun generate(): String {
             val key = ByteArray(32).also { SecureRandom().nextBytes(it) }

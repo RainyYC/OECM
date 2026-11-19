@@ -56,8 +56,10 @@ class SqliteAuditLog(private val store: SqliteStore) : AuditLog {
 
             AuditEvents.insert {
                 it[seq] = nextSeq
-                it[at] = stamped.at.toEpochMilli()
+                it[at] = stamped.at.toString()
                 it[actor] = stamped.actor.subject.id
+                it[sessionId] = stamped.actor.sessionId
+                it[rpcMessageId] = stamped.actor.rpcMessageId
                 it[action] = stamped.action
                 it[result] = stamped.result
                 it[subject] = null
@@ -73,8 +75,12 @@ class SqliteAuditLog(private val store: SqliteStore) : AuditLog {
         AuditEvents.selectAll().orderBy(AuditEvents.seq to SortOrder.ASC).map { row ->
             AuditRecord(
                 seq = row[AuditEvents.seq],
-                at = java.time.Instant.ofEpochMilli(row[AuditEvents.at]),
-                actor = Actor(subjectOf(row[AuditEvents.actor])),
+                at = java.time.Instant.parse(row[AuditEvents.at]),
+                actor = Actor(
+                    subjectOf(row[AuditEvents.actor]),
+                    row[AuditEvents.sessionId],
+                    row[AuditEvents.rpcMessageId],
+                ),
                 action = row[AuditEvents.action],
                 result = row[AuditEvents.result],
                 detail = decodeDetail(row[AuditEvents.detail]),
@@ -104,8 +110,12 @@ class SqliteAuditLog(private val store: SqliteStore) : AuditLog {
             val rebuilt = AuditCodec.chainHash(
                 AuditRecord(
                     seq = seq,
-                    at = java.time.Instant.ofEpochMilli(row[AuditEvents.at]),
-                    actor = Actor(subjectOf(row[AuditEvents.actor])),
+                    at = java.time.Instant.parse(row[AuditEvents.at]),
+                    actor = Actor(
+                    subjectOf(row[AuditEvents.actor]),
+                    row[AuditEvents.sessionId],
+                    row[AuditEvents.rpcMessageId],
+                ),
                     action = row[AuditEvents.action],
                     result = row[AuditEvents.result],
                     detail = decodeDetail(row[AuditEvents.detail]),

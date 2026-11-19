@@ -138,8 +138,19 @@ object InspectionOutcomes : Table("inspection_outcomes") {
 /** 审计事件（追加型；库内哈希链 + 外部锚点另行规划）。 */
 object AuditEvents : Table("audit_events") {
     val seq = long("seq").autoIncrement()
-    val at = long("at")
+
+    /**
+     * ⚠️ 存 **ISO-8601 文本**，不是 epoch millis。
+     *
+     * 链哈希里用的是 `Instant.toString()`；`Instant` 有纳秒精度，存 millis 再还原会**丢精度**，
+     * 于是校验报"内容被改" —— 实际是自己把精度截掉了（我们踩过这个坑）。
+     */
+    val at = text("at")
     val actor = text("actor")
+
+    /** 会话 id / NETCONF message-id：链哈希包含它们 ⇒ 必须能原样还原。 */
+    val sessionId = text("session_id").nullable()
+    val rpcMessageId = text("rpc_message_id").nullable()
     val action = text("action")
     val result = text("result")
     val subject = text("subject").nullable()

@@ -131,6 +131,22 @@ class CredentialDao(private val db: Database) {
         }
     }
 
+    /** 全部凭据行（启动装载用；**只含密文**）。 */
+    fun all(): List<CredentialRow> = transaction(db) {
+        DeviceCredentials.selectAll().map {
+            CredentialRow(
+                it[DeviceCredentials.deviceId],
+                it[DeviceCredentials.keyId],
+                it[DeviceCredentials.secret],
+                it[DeviceCredentials.updatedAt],
+            )
+        }
+    }
+
+    fun ids(): List<String> = transaction(db) {
+        DeviceCredentials.selectAll().map { it[DeviceCredentials.deviceId] }
+    }
+
     fun delete(deviceId: String): Boolean = transaction(db) {
         DeviceCredentials.deleteWhere { DeviceCredentials.deviceId eq deviceId } > 0
     }
