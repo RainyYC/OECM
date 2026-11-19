@@ -2714,7 +2714,9 @@ function dataKindLabel(kind) {
 
 function conclusionSummary(state) {
   if (state === null || state === undefined || typeof state !== "object") return null;
-  if (state.phase === "loading") return { text: "取数中…", fail: 0, basedText: "" };
+  // ⚠️ 形状必须与下面的分支**一致**（都带 `missing`）：少一个字段，渲染处 `.length` 就会抛，
+  //    而 React 渲染期抛异常 = 整页白屏（用户看到的"点完 ① 就白屏"）。
+  if (state.phase === "loading") return { text: "取数中…", fail: 0, basedText: "", missing: [] };
   // ⚠️ 报告状态机的"就绪"叫 `ok`（不是 `ready`）——写错就是这一行永远不出现
   if (state.phase !== "ok") return null;
   const report = state.envelope !== undefined && state.envelope !== null ? state.envelope.report : null;
@@ -2980,6 +2982,8 @@ function StepRunPanel(props) {
   // ★ 结论**不是一步**：它是父级那份报告的实时读取结果（每次取数完会自动刷新）。
   //   这里只把它压缩成一行事实：判定 + 通过/未通过条数 + 依据时刻。
   const conclusion = conclusionSummary(props.conclusionState);
+  // 形状兜底：缺字段时渲染不炸（白屏的代价远大于少画一条灰字）
+  const missingKinds = conclusion !== null && Array.isArray(conclusion.missing) ? conclusion.missing : [];
 
   const refresh = function () {
     const device = String(props.deviceId);
@@ -3172,7 +3176,7 @@ function StepRunPanel(props) {
                 key: "m",
                 "data-oecm-spike": "step-run-conclusion-missing",
                 style: { color: T.ink3 },
-                children: conclusion.missing.length === 0 ? "" : "· 缺 " + conclusion.missing.join("、"),
+                children: missingKinds.length === 0 ? "" : "· 缺 " + missingKinds.join("、"),
               }),
               typeof props.onOpenReport === "function"
                 ? jsx(Button, { key: "o", "data-oecm-spike": "step-run-conclusion-open", variant: "outline", size: "sm", onClick: props.onOpenReport, children: "查看完整报告" })

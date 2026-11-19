@@ -52,7 +52,7 @@ function loadClient() {
   const exportsObj = {};
   const factory = new Function(
     "require", "exports", "module",
-    source + "\nreturn { RUN_STEP_DEFS, RUN_STEP_PREREQ, runStepDef, runStepLabel, runDurationText, stepRunView, stepRunResult, stepRunSnapshot };",
+    source + "\nreturn { RUN_STEP_DEFS, RUN_STEP_PREREQ, runStepDef, runStepLabel, runDurationText, conclusionSummary, stepRunView, stepRunResult, stepRunSnapshot };",
   );
   return factory(requireStub, exportsObj, { exports: exportsObj });
 }
@@ -251,4 +251,38 @@ test("★★⑥ 反向断言：报告区永远在页签里；进度条与「重�
   // 切回整轮的二次确认存在
   assert.ok(source.includes('"data-oecm-spike": "run-mode-switch-back-confirm"'), "缺少「有未完成分步巡检」的二次确认");
   assert.ok(source.includes("有未完成的分步巡检，切换会放弃它"), "二次确认文案不对");
+});
+
+// ===========================================================================
+// ★ 结论行：形状必须稳定（少一个字段 = 渲染期抛 = 整页白屏）
+// ===========================================================================
+
+test("★★ 结论行在**每个**状态下的形状一致（loading/ok/error/空），且 missing 恒为数组", () => {
+  const L = loadClient();
+  const cases = [
+    null,
+    undefined,
+    { phase: "loading" },
+    { phase: "error", error: { code: "NO_REPORT", message: "x" } },
+    { phase: "ok", envelope: { report: { device: "oxc-a", reports: [], notRun: [], missing: ["links"] } } },
+    { phase: "ok", envelope: { report: { device: "oxc-a", reports: [], notRun: [] } } },
+  ];
+  for (const c of cases) {
+    const out = L.conclusionSummary(c);
+    if (out === null) continue;
+    assert.equal(typeof out.text, "string", "text 必须是字符串：" + JSON.stringify(c));
+    assert.equal(typeof out.basedText, "string", "basedText 必须是字符串：" + JSON.stringify(c));
+    assert.equal(typeof out.fail, "number", "fail 必须是数字：" + JSON.stringify(c));
+    // ⚠️ 这条就是白屏的直接原因：渲染处读 `missing.length`，而 loading 分支曾漏掉这个字段
+    assert.equal(Array.isArray(out.missing), true, "missing 必须是数组（否则 .length 抛、整页白屏）：" + JSON.stringify(c));
+  }
+});
+
+test("★ 结论行：缺的数据类别带出来（人话名，与分步步骤一致）", () => {
+  const L = loadClient();
+  const out = L.conclusionSummary({
+    phase: "ok",
+    envelope: { report: { device: "oxc-a", reports: [], notRun: [], missing: ["links", "alarms"] } },
+  });
+  assert.deepEqual(out.missing, ["③ 交叉链路", "⑤ 当前告警"]);
 });
