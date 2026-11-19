@@ -525,6 +525,11 @@ Authorization: Bearer <token>
 步骤只有五个：`components` / `sentry` / `links` / `topologies` / `alarms`。
 **没有 `conclude`**（结论不是步骤，见 5.4）。送 `step=conclude` ⇒ 400。
 
+⚠️ **能力**：所有 POST 步骤（含只读的 `components`/`links`/`topologies`/`alarms`）都需要
+`inspection.trigger`——"读设备"是要设备配合的动作，不是读 OECM 自己的数据。
+agent 令牌没有这个能力 ⇒ **403 `missing_capability`**（响应里带 `required`）。
+结论（5.4）只要 `inspection.read`，agent 令牌**可以**读。
+
 | 步骤 | 前提（缺则 409 `missing_data`） | 副作用 |
 |---|---|---|
 | `components` | — | 读设备 |

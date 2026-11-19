@@ -135,5 +135,13 @@ if not any(n["reason"] == "DATA_NOT_COLLECTED" for n in d.get("notRun", [])):
 PY
 if [ $? -ne 0 ]; then FAILS=$((FAILS + 1)); else echo "  ✓ 部分数据行为正确"; fi
 
+echo "== 9. 能力：agent 令牌读结论可以，跑取数步必须 403"
+if [ -n "${AGENT_TOKEN:-}" ]; then
+  check "agent 读结论" 200 "$(hit -H "Authorization: Bearer $AGENT_TOKEN" "$BASE/api/inspection/conclusion?device=$DEV")"
+  check "agent 跑取数步 ⇒ 403" 403 "$(hit -X POST -H "Authorization: Bearer $AGENT_TOKEN" "$BASE/api/inspection/steps?device=$DEV&step=components")"
+else
+  echo "  · 未给 AGENT_TOKEN，跳过"
+fi
+
 echo
 if [ "$FAILS" -eq 0 ]; then echo "全部通过"; else echo "失败 $FAILS 条"; exit 1; fi

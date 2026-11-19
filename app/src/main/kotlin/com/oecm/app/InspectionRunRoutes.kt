@@ -57,11 +57,11 @@ internal object InspectionRunRoutes {
         }
         server.register(
             "POST", PATH_STEPS,
+            // ⚠️ **所有**取数步骤（含只读的 components/links/topologies/alarms）都要 `inspection.trigger`：
+            //    "读设备"本身就是要设备配合的动作，不是读 OECM 自己的数据。
+            //    结论（GET …/conclusion）只要 `inspection.read`，agent 令牌也能读。
             AccessPolicy.custom("steps:by-step") { caller, r ->
-                val needed = when (r.query[QUERY_STEP]) {
-                    "conclude" -> ApiCapability.INSPECTION_READ
-                    else -> ApiCapability.INSPECTION_TRIGGER
-                }
+                val needed = ApiCapability.INSPECTION_TRIGGER
                 if (needed in caller.capabilities) {
                     AccessDecision.Allow
                 } else {
