@@ -3553,13 +3553,26 @@ window.__ModuleLoader__.load({
 		      className: "oecm-fail-first",
 		      children: [
 		        jsxs("div", { key: "h", className: "oecm-fail-head", children: [
-		          jsx("span", { key: "t", style: { fontSize: "13px", fontWeight: 620 }, children: "未通过" }),
+		          // ★ 标题说的是**事实**，不是"通过/未通过"的判决：
+		          //   0 条 FAIL 时写"没有未通过"（并在有未跑项时点出来），
+		          //   因为"通过"是一个需要数据齐全才敢下的结论（见 notRunCount）。
+		          jsx("span", {
+		            key: "t",
+		            style: { fontSize: "13px", fontWeight: 620 },
+		            children: failCount > 0
+		              ? "未通过"
+		              : (notRunCount > 0 ? "没有未通过（有 " + String(notRunCount) + " 项未跑）" : "没有未通过"),
+		          }),
 		          jsx(Pill, {
 		            key: "c",
 		            slot: "page-verdict-count",
-		            tone: "danger",
-		            title: "本次报告里 status=FAIL 的结果条数（后端的状态名原样，未重算）",
-		            children: "FAIL " + String(failCount),
+		            tone: failCount > 0 ? "danger" : "ok",
+		            title: failCount > 0
+		              ? "本次报告里 status=FAIL 的结果条数（后端的状态名原样，未重算）"
+		              : "本次报告里 status=FAIL 的结果条数为 0；括号里是通过的条数",
+		            children: failCount > 0
+		              ? "FAIL " + String(failCount)
+		              : "FAIL 0 · PASS " + String(statusCount.PASS ?? 0),
 		          }),
 		        ] }),
 		        failItems.length === 0

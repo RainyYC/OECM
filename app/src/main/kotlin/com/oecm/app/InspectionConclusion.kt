@@ -97,10 +97,16 @@ internal object InspectionConclusion {
 
         val checksPath = config.checksConfigPath
             ?: return Outcome.BadConfig("没有配置判据文件（§14）：请给出 ${ConfigKeys.CHECKS_CONFIG}=<checks.yaml>")
-        val runs: List<CheckRun> = buildRuns(runtime, checksPath)
+        val allRuns: List<CheckRun> = buildRuns(runtime, checksPath)
             ?: return Outcome.BadConfig("判据配置不合法：$checksPath（详见服务端日志）")
 
-        val report = try {
+        // ★ 缺哪类数据 ⇒ **依赖它的检查项不跑**，记成"还没采集"。
+        //   ⚠️ 绝不能拿空数据去跑：拿空告警列表跑"黑名单里不能有 X"，结论必然是 PASS ——
+        //      看起来是绿的，其实什么都没看见（实测踩到）。
+        val (runnable, blocked) = allRuns.partition { run -> neededKindsOf(run).none { it in missing } }
+        val runs: List<CheckRun> = runnable
+
+        val computed = try {
             kotlinx.coroutines.runBlocking {
                 CheckEngineImpl(NetconfSnapshotLoader({ error("结论只是视图，不取数") }, clock = clock), clock)
                     .conclude(device = DeviceRef(device), snapshot = snapshot, checks = runs, sentry = sentry)
@@ -109,6 +115,16 @@ internal object InspectionConclusion {
             if (e is kotlinx.coroutines.CancellationException) throw e
             return Outcome.Failed("判定执行失败：${e.javaClass.simpleName}: ${e.message}")
         }
+
+        // 被"缺数据"挡下的检查项：如实列进 notRun（面板按"缺失"呈现，不是绿色通过）
+        val skipped = blocked.map { run ->
+            InspectionReport.NotRun(
+                checkId = run.checkId,
+                reason = InspectionReport.NotRunReason.DATA_NOT_COLLECTED,
+                detail = "判断这一项需要的${neededKindsOf(run).filter { it in missing }.joinToString("、") { kindLabel(it) }}还没采集",
+            )
+        }
+        val report = computed.copy(notRun = computed.notRun + skipped)
 
         val pass = report.reports.sumOf { r -> r.results.count { it.status == CheckStatus.PASS } }
         val fail = report.reports.sumOf { r -> r.results.count { it.status == CheckStatus.FAIL } }
@@ -124,6 +140,43 @@ internal object InspectionConclusion {
             notRun = report.notRun.size,
             missing = missing,
         )
+    }
+
+    /**
+     * 这个检查项**读哪类数据**（由它自己的 `metric` 根判定）。
+     *
+     * ⚠️ 不维护"检查项编号 → 数据"的硬编码表：编号与数据的对应关系写在 §14 配置里
+     *    （`metric=` 是唯一事实来源）。配置换了数据源，这里自动跟着走。
+     */
+    private fun neededKindsOf(run: CheckRun): List<String> {
+        val needed = LinkedHashSet<String>()
+        val metric = run.config.get("metric")?.trim().orEmpty()
+        when {
+            metric.startsWith("components") || metric.startsWith("optical_port") -> needed += DeviceDataStore.Kind.COMPONENTS
+            metric.startsWith("system.alarms") -> needed += DeviceDataStore.Kind.ALARMS
+            metric.startsWith("topologies") -> needed += DeviceDataStore.Kind.TOPOLOGIES
+            metric.startsWith("links") || metric.startsWith("cross") -> needed += DeviceDataStore.Kind.LINKS
+        }
+        // ★ 判据本身也会读别的数据：规则 kind 与 `cross_aware` 是**配置里写明的**依赖。
+        val ruleKind = ((run.config.raw()["rule"] as? Map<*, *>)?.get("kind") as? String)?.trim().orEmpty()
+        when (ruleKind) {
+            // "在布纤登记中 ⇒ 期望有光"：布纤登记来自交叉/拓扑数据
+            "power_by_fiber_presence", "present_in_topologies" -> needed += DeviceDataStore.Kind.TOPOLOGIES
+        }
+        // `cross_aware: true` = 本项要用交叉成员判断"空闲"（§2/§13.3）
+        // ⚠️ YAML 里可能给布尔，也可能给字符串（`cross_aware: "true"`）——两种都认
+        val crossAware = run.config.raw()["cross_aware"]
+        val crossAwareOn = crossAware == true || (crossAware as? String)?.trim()?.equals("true", ignoreCase = true) == true
+        if (crossAwareOn) needed += DeviceDataStore.Kind.LINKS
+        return needed.toList()
+    }
+
+    private fun kindLabel(kind: String): String = when (kind) {
+        DeviceDataStore.Kind.COMPONENTS -> "组件数据"
+        DeviceDataStore.Kind.LINKS -> "交叉链路数据"
+        DeviceDataStore.Kind.TOPOLOGIES -> "拓扑登记数据"
+        DeviceDataStore.Kind.ALARMS -> "当前告警数据"
+        else -> kind
     }
 
     /** 判定变化 ⇒ 追加一条结论记录（回答"结论什么时候变过"）。 */

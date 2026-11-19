@@ -452,6 +452,9 @@ internal object CheckReportRenderer {
         InspectionReport.NotRunReason.FAILED ->
             "执行中抛异常（隔离：只影响这一项）。这是缺陷——按 detail 里的异常类型与消息定位。"
 
+        InspectionReport.NotRunReason.DATA_NOT_COLLECTED ->
+            "判断这一项所需的数据还没采集（去「分步巡检」把缺的那几步跑一遍）。缺数据不是通过。"
+
         InspectionReport.NotRunReason.SKIPPED_BY_ITEM ->
             "检查项自己判定'本设备不适用'（如 §2 的 ST1-4 无 input 叶）。这是有信息量的结论，" +
                 "不是失败；若与预期不符，查该检查项的取数范围。"
