@@ -142,6 +142,13 @@ sealed interface LoadedStep {
 class NetconfSnapshotLoader(
     private val transportFor: (DeviceRef) -> NetconfTransport,
     private val parser: NetconfXmlParser = NetconfXmlParserImpl(),
+    /**
+     * 取数原文回调（C 批次）：每次 RPC 成功解析前把**原始 XML** 交出去。
+     *
+     * ⚠️ 存在的理由：`device_data` 要存**可重建**的表示。类型化的模型无法原样落库，
+     *    而原文 + 现有解析器可以 —— 既不侵入领域模型，也让"重启后重算结论"成立。
+     */
+    private val onStepReply: ((SnapshotStep, String) -> Unit)? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : StagedSnapshotLoader {
 
@@ -150,7 +157,7 @@ class NetconfSnapshotLoader(
         transport: NetconfTransport,
         parser: NetconfXmlParser = NetconfXmlParserImpl(),
         clock: Clock = Clock.systemUTC(),
-    ) : this({ transport }, parser, clock)
+    ) : this({ transport }, parser, null, clock)
 
     override suspend fun load(device: DeviceRef): DeviceSnapshot = load(device, afterComponents = null)
 
@@ -312,7 +319,9 @@ class NetconfSnapshotLoader(
         transport: NetconfTransport,
         body: (Reply) -> T,
     ): T = try {
-        body(transport.rpc(InspectionFilters.of(step)))
+        val reply = transport.rpc(InspectionFilters.of(step))
+        runCatching { onStepReply?.invoke(step, reply.xml) }
+        body(reply)
     } catch (c: CancellationException) {
         throw c
     } catch (e: Throwable) {

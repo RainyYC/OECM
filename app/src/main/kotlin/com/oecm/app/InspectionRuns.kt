@@ -501,7 +501,12 @@ internal class InspectionRunSteps(
     // ------------------------------------------------------------------ 当前数据（C 批次）
 
     /** 把这一步取到的数据写成"设备当前数据"，并记一条变化记录（与写库同事务）。 */
-    private fun persistCurrent(run: InspectionRun, step: RunStep, merged: DeviceSnapshot) {
+    private fun persistCurrent(
+        run: InspectionRun,
+        step: RunStep,
+        merged: DeviceSnapshot,
+        rawXml: String?,
+    ) {
         val entries: List<Pair<String, String>> = when (step) {
             RunStep.COMPONENTS -> buildList {
                 merged.opticalPorts.forEach { (name, p) -> add("port:$name" to Canonical.opticalPort(p)) }
@@ -521,7 +526,8 @@ internal class InspectionRunSteps(
             RunStep.SENTRY -> DeviceDataStore.Kind.SENTRY
             RunStep.CONCLUDE -> return
         }
-        val payload = entries.joinToString("\n") { "${it.first}\t${it.second}" }.toByteArray()
+        // ⚠️ payload = **设备原文**（可重建）；entries 只用于 diff（文本投影，不可重建）
+        val payload = (rawXml ?: entries.joinToString("\n") { "${it.first}\t${it.second}" }).toByteArray()
         runCatching {
             runtime.deviceData.refresh(
                 device = run.device,
@@ -546,9 +552,15 @@ internal class InspectionRunSteps(
     ): StepOutcome {
         val snapshotStep = step.toSnapshotStep()
         val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
+        // ★ 原文：`device_data` 存**可重建**的表示（类型化模型没法原样落库，原文 + 解析器可以）
+        val rawXml = java.util.concurrent.atomic.AtomicReference<String?>(null)
         val loaded = try {
             kotlinx.coroutines.runBlocking {
-                com.oecm.engine.NetconfSnapshotLoader({ transport }, clock = clock).loadStep(DeviceRef(run.device), snapshotStep)
+                com.oecm.engine.NetconfSnapshotLoader(
+                    { transport },
+                    onStepReply = { _, xml -> rawXml.set(xml) },
+                    clock = clock,
+                ).loadStep(DeviceRef(run.device), snapshotStep)
             }
         } catch (e: com.oecm.engine.SnapshotUnavailableException) {
             // ⚠️ 一步取不到 ≠ 会话作废：记下来，其余步骤照跑（文件头：失败要被记住、可重试）。
@@ -592,7 +604,7 @@ internal class InspectionRunSteps(
                 missingPaths = unionMissing,
             ) to listOf("active" to loaded.alarms.size.toString())
         }
-        persistCurrent(run, step, merged)
+        persistCurrent(run, step, merged, rawXml.get())
         return commit(run.copy(stepMissing = missingAfter), step, merged, summary, startedNanos)
     }
 
@@ -667,6 +679,13 @@ internal class InspectionRunSteps(
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { buildRuns(checksPath) }
         } ?: return StepOutcome.Failed(run, step, "bad_request", "判据配置不合法：$checksPath（详见服务端日志）")
 
+        // ★★ 视图语义：结论从**当前数据**算，而不是从这一轮会话里累积的快照算。
+        //    唯一该拒绝的情形：这台设备还没取过某一类数据（用户定的规则）。
+        val current: DeviceSnapshot = runtime.deviceData.rebuildSnapshot(run.device)
+            ?: return StepOutcome.Failed(
+                run, step, "missing_data",
+                "这台设备还没取全四类数据（components/links/topologies/alarms）：先跑取数步，再出结论",
+            )
         val report = try {
             kotlinx.coroutines.runBlocking {
                 com.oecm.engine.CheckEngineImpl(
@@ -674,7 +693,7 @@ internal class InspectionRunSteps(
                     clock,
                 ).conclude(
                     device = DeviceRef(run.device),
-                    snapshot = run.snapshot,
+                    snapshot = current,
                     checks = runs,
                     sentry = run.sentry,
                 )
@@ -718,6 +737,8 @@ internal class InspectionRunSteps(
                     verdict = if (fail == 0) "PASS" else "FAIL",
                     rulesDigest = "sha256:" + Canonical.digest(checksPath.toString()),
                     inputsDigest = inputsDigest,
+                    // 依据的时刻：让"这次结论基于哪一刻的数据"可查
+
                     actor = "api",
                     reason = null,
                 ),

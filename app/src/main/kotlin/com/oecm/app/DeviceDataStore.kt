@@ -173,6 +173,35 @@ class DeviceDataStore(
         )
     }
 
+
+    /**
+     * 用**存的原文**重建类型化快照（C 批次：conclude 变视图的基础）。
+     *
+     * @return null = 有某类数据**从未取过**（这时不能下结论 —— 唯一该拒绝的情形）
+     */
+    fun rebuildSnapshot(device: String): com.oecm.southbound.model.DeviceSnapshot? {
+        val parser = com.oecm.southbound.parse.NetconfXmlParserImpl()
+        val componentsXml = read(device, Kind.COMPONENTS) ?: return null
+        val linksXml = read(device, Kind.LINKS) ?: return null
+        val topologiesXml = read(device, Kind.TOPOLOGIES) ?: return null
+        val alarmsXml = read(device, Kind.ALARMS) ?: return null
+
+        val components = parser.parseComponents(componentsXml.payload.toString(Charsets.UTF_8))
+        val links = parser.parseCrossLinks(linksXml.payload.toString(Charsets.UTF_8))
+        val topologies = parser.parseTopologies(topologiesXml.payload.toString(Charsets.UTF_8))
+        val alarms = parser.parseAlarms(alarmsXml.payload.toString(Charsets.UTF_8))
+        return com.oecm.southbound.model.DeviceSnapshot(
+            deviceRef = com.oecm.southbound.model.DeviceRef(device),
+            takenAt = componentsXml.fetchedAt,
+            components = components.components,
+            opticalPorts = components.opticalPorts,
+            crossLinks = links.value,
+            topologies = topologies.value,
+            alarms = alarms.value,
+            missingPaths = emptySet(),
+        )
+    }
+
     fun history(device: String, limit: Int = 50): List<ChangeRecord> = store.changes.recent(device, limit)
 
     private fun encodeEntries(entries: Map<String, String>): ByteArray =
