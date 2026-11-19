@@ -85,10 +85,11 @@ window.__ModuleLoader__.load({
 		  DEVICE_REQUESTS: "oecm/device-requests",
 		  /** ★ t78 的「领票执行」：面板要打这条（宿主半边早就登记了；面板这张表曾漏了它 ⇒ 之前打的是 /undefined）。 */
 		  DEVICE_EXECUTE: "oecm/device-requests/execute",
-		  /** ★ t30：分步巡检——建会话 / 看状态 / 丢弃（POST / GET / DELETE，查询串 runId）。 */
-		  INSPECTION_RUNS: "oecm/inspection/runs",
-		  /** ★ t30：分步巡检——**同步执行一步**（POST，查询串 runId+step）。 */
-		  INSPECTION_RUN_STEPS: "oecm/inspection/runs/steps",
+		  /**
+		   * ★ 分步巡检（C 批次后**没有会话**）：GET 看当前数据 / POST 跑一步 / DELETE 清数据。
+		   * 设备 id + step 是全部输入 —— 没有 runId。
+		   */
+		  INSPECTION_STEPS: "oecm/inspection/steps",
 		  DEVICE_APPROVE: "oecm/device-requests/approve",
 		  DEVICE_REJECT: "oecm/device-requests/reject",
 		  /** ★ t83：某台设备的巡检进度（纯读；轮询间隔前端定）。 */
@@ -2658,6 +2659,8 @@ window.__ModuleLoader__.load({
 		  const states = Object.create(null);
 		  const failedByWire = Object.create(null);
 		  let reportId = "";
+		  const concludedAt = run !== null ? textOf(run.concludedAt) : "";
+		  const conclusionStale = run !== null && run.conclusionStale === true;
 		  if (run !== null) {
 		    reportId = textOf(run.reportId);
 		    const rawSteps = Array.isArray(run.steps) ? run.steps : [];
@@ -2670,6 +2673,8 @@ window.__ModuleLoader__.load({
 		        if (w !== "") states[w] = st === "done" || st === "failed" ? st : "pending";
 		      }
 		    });
+		    // ★ 结论不落"步骤状态"（它不持久化在 device_data 里）：由"上次结论的时刻 + 是否过时"决定
+		    if (concludedAt !== "" && !conclusionStale) states["conclude"] = "done";
 		    (Array.isArray(run.done) ? run.done : []).forEach(function (w) {
 		      const wire = textOf(w);
 		      if (wire !== "" && states[wire] === undefined) states[wire] = "done";
@@ -2848,8 +2853,13 @@ window.__ModuleLoader__.load({
 		  return {
 		    ok: true,
 		    run: {
-		      runId: textOf(up.runId),
+		      runId: textOf(up.device),
 		      device: textOf(up.device),
+		      canConclude: up.canConclude === true,
+		      // 结论是当前数据的视图：有 concludedAt 且未过时 ⇒ conclude 步记为 done
+		      concludedAt: up.concludedAt === null || up.concludedAt === undefined ? "" : textOf(up.concludedAt),
+		      conclusionStale: up.conclusionStale === true,
+		      verdict: up.verdict === null || up.verdict === undefined ? "" : textOf(up.verdict),
 		      steps: Array.isArray(up.steps) ? up.steps : [],
 		      done: Array.isArray(up.done) ? up.done.map(function (x) { return textOf(x); }) : [],
 		      failed: Array.isArray(up.failed) ? up.failed : [],
@@ -2916,14 +2926,15 @@ window.__ModuleLoader__.load({
 		    deviceId: String(props.deviceId),
 		  });
 
-		  const refresh = function (runId) {
-		    if (runId === "") return;
-		    callJson(ROUTES.INSPECTION_RUNS + "?runId=" + encodeURIComponent(runId)).then(function (r) {
+		  const refresh = function () {
+		    const device = String(props.deviceId);
+		    if (device === "") return;
+		    callJson(ROUTES.INSPECTION_STEPS + "?device=" + encodeURIComponent(device)).then(function (r) {
 		      const out = stepRunSnapshot(r);
 		      if (out.ok) {
 		        setRun(out.run);
 		        setLastRaw(out.raw);
-		      } else if (out.code === "run_not_found") {
+		      } else if (out.code === "unknown_device") {
 		        setRun(null);
 		        setError({ code: out.code, message: out.message });
 		      } else {
@@ -2932,36 +2943,35 @@ window.__ModuleLoader__.load({
 		    });
 		  };
 
+		  // ★ 没有"建会话"这一步：状态就是**设备当前数据**。这里只做一次读。
 		  const start = function () {
 		    if (busy !== "") return;
-		    setBusy("start");
-		    callJson(ROUTES.INSPECTION_RUNS, { method: "POST", body: { device: String(props.deviceId) } }).then(function (r) {
-		      const out = stepRunSnapshot(r);
-		      if (out.ok) {
-		        setRun(out.run);
-		        setLastRaw(out.raw);
-		        setError(null);
-		        setNotices({});
-		        setDurations({});
-		        setHadConclude(false);
-		      } else {
-		        setError({ code: out.code, message: out.message });
-		      }
-		    }).finally(function () { setBusy(""); });
+		    setConfirm(null);
+		    setNotices({});
+		    setDurations({});
+		    setHadConclude(false);
+		    refresh();
 		  };
 
+		  // 面板一打开（或换了设备）就读一次：用户看到的是"这台设备现在有什么"。 */
+		  React.useEffect(function () {
+		    refresh();
+		  }, [String(props.deviceId)]);
+
 		  const exec = function (wire, wasDone) {
-		    if (run === null || busy !== "") return;
-		    const runId = textOf(run.runId);
-		    if (runId === "") return;
+		    if (busy !== "") return;
 		    setConfirm(null);
 		    setBusy(wire);
-		    callJson(ROUTES.INSPECTION_RUN_STEPS + "?runId=" + encodeURIComponent(runId) + "&step=" + encodeURIComponent(wire), { method: "POST" }).then(function (r) {
+		    callJson(
+		      ROUTES.INSPECTION_STEPS + "?device=" + encodeURIComponent(String(props.deviceId)) +
+		        "&step=" + encodeURIComponent(wire),
+		      { method: "POST" },
+		    ).then(function (r) {
 		      const out = stepRunResult(r);
 		      setLastRaw(out.raw);
 		      if (!out.ok) {
 		        setError({ code: out.code, message: out.message });
-		        if (out.code === "run_not_found") setRun(null);
+		        if (out.code === "unknown_device") setRun(null);
 		        return;
 		      }
 		      if (Number.isFinite(out.durationMs)) {
@@ -2975,18 +2985,16 @@ window.__ModuleLoader__.load({
 		      setError(null);
 		      if (wire === "conclude" && out.reportId !== "") setHadConclude(true);
 		      if (wire === "conclude" && out.reportId !== "" && typeof props.onReportRefresh === "function") props.onReportRefresh();
-		      refresh(runId);
+		      refresh();
 		    }).catch(function (e) {
 		      setError({ code: "PLUGIN_ROUTE_UNAVAILABLE", message: String(e && e.message ? e.message : e) });
 		    }).finally(function () { setBusy(""); });
 		  };
 
 		  const discard = function () {
-		    const runId = run === null ? "" : textOf(run.runId);
 		    setConfirm(null);
-		    if (runId === "") { setRun(null); return; }
 		    setBusy("discard");
-		    callJson(ROUTES.INSPECTION_RUNS + "?runId=" + encodeURIComponent(runId), { method: "DELETE" }).then(function (r) {
+		    callJson(ROUTES.INSPECTION_STEPS + "?device=" + encodeURIComponent(String(props.deviceId)), { method: "DELETE" }).then(function (r) {
 		      const out = stepRunSnapshot(r);
 		      if (out.ok) {
 		        setRun(null);
@@ -2998,7 +3006,7 @@ window.__ModuleLoader__.load({
 		      } else {
 		        // 会话已经不在（重启/过期）也算"没了"：如实显示后端原话
 		        setError({ code: out.code, message: out.message });
-		        if (out.code === "run_not_found") setRun(null);
+		        if (out.code === "unknown_device") setRun(null);
 		      }
 		    }).finally(function () { setBusy(""); });
 		  };

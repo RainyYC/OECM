@@ -72,8 +72,8 @@ class StepOnCurrentDataTest {
         try {
             val human = token(rt.config.web.authFile, "human")
             val port = rt.webApi!!.port
-            assertEquals(409, post(port, InspectionRunRoutes.PATH_STEPS + "?step=components", human).statusCode())
-            assertEquals(409, post(port, InspectionRunRoutes.PATH_STEPS + "?device=DEV1&step=nope", human).statusCode())
+            assertEquals(400, post(port, InspectionRunRoutes.PATH_STEPS + "?step=components", human).statusCode())
+            assertEquals(400, post(port, InspectionRunRoutes.PATH_STEPS + "?device=DEV1&step=nope", human).statusCode())
         } finally {
             rt.close()
         }

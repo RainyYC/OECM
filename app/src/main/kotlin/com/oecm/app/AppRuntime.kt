@@ -99,7 +99,6 @@ class AppRuntime internal constructor(
     internal val deviceCatalog: DeviceCatalog,
 
     /** 分步巡检的会话存储（**内存态**：重启即空，见 `InspectionRuns` 文件头）。 */
-    internal val inspectionRuns: InspectionRunStore = InspectionRunStore(),
     val audit: AuditLog,
 
     /** 每设备一份当前巡检数据（C 批次：没有会话，步骤 = 刷新某类数据）。 */
@@ -523,12 +522,9 @@ class AppRuntime internal constructor(
             //      那条一行未改（它自己的进度、单飞、间隔限制都在），本条只是另一种跑法。
             InspectionRunRoutes.register(
                 server = server,
-                runs = { runtimeProvider().inspectionRuns },
                 steps = { InspectionRunSteps(config, runtimeProvider(), env, clock) },
-                config = config,
+                deviceData = { runtimeProvider().deviceData },
                 clock = clock,
-                // ★ 与执行步骤同一份设备表：否则"运行期加的设备"在建会话时 404、跑步骤却可以。
-                catalog = { runtimeProvider().deviceCatalog },
             )
             val port = server.start()
             log.info(

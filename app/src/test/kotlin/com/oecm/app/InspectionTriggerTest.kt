@@ -806,14 +806,12 @@ class InspectionTriggerTest {
                 "DELETE /api/devices/trust",
                 // §2-8 启动哨兵光检测（t8）：candidate + confirmed-commit，写路径
                 "POST /api/devices/sentry/start",
-                // ★ t28 分步巡检：建会话 / 丢弃 / 执行一步。
-                //   ⚠️ 这三条都是 POST/DELETE —— 是**写类**（POST/DELETE 就是写方法），
-                //      但**是否真的写设备取决于那一步**：`sentry` 步写设备（要 inspection.trigger），
-                //      其余步骤只读（要 inspection.read）。把"路由是写方法"与"这一步写不写设备"
-                //      分开看，正是这里需要人看一眼的原因。
-                "POST /api/inspection/runs",
-                "DELETE /api/inspection/runs",
-                "POST /api/inspection/runs/steps",
+                // ★ t28 分步巡检（C 批次后**没有会话**）：一条路径三种方法。
+                //   POST 是写类（取数/哨兵都可能打设备）；DELETE 只清本机当前数据。
+                //   ⚠️ "路由是写方法"与"这一步写不写设备"要分开看：`conclude` 只读，
+                //      其余步都可能连设备（需要 inspection.trigger）。
+                "POST /api/inspection/steps",
+                "DELETE /api/inspection/steps",
                 // t74 切片④：设备变更申请的写路径（申请/批准/拒绝/执行）
                 "POST /api/device-requests",
                 "POST /api/device-requests/approve",

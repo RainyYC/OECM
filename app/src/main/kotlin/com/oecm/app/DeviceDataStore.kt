@@ -202,6 +202,29 @@ class DeviceDataStore(
         )
     }
 
+    /**
+     * 清掉一台设备的**当前数据**（历史变化记录保留）。
+     * @return 清掉了几类
+     */
+    fun clear(device: String): Int {
+        val kinds = listOf(
+            Kind.COMPONENTS, Kind.LINKS, Kind.TOPOLOGIES, Kind.ALARMS, Kind.SENTRY,
+        )
+        var n = 0
+        store.tx {
+            kinds.forEach { kind ->
+                if (store.deviceData.read(device, kind) != null) n += 1
+                store.deviceData.delete(device, kind)
+                store.deviceData.delete(device, "$kind.__entries")
+            }
+        }
+        return n
+    }
+
+    /** 最近一次结论（没有就是 null）。 */
+    fun lastOutcome(device: String): com.oecm.host.store.OutcomeRow? =
+        store.outcomes.recent(device, 1).firstOrNull()
+
     fun history(device: String, limit: Int = 50): List<ChangeRecord> = store.changes.recent(device, limit)
 
     private fun encodeEntries(entries: Map<String, String>): ByteArray =

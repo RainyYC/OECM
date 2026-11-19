@@ -106,10 +106,11 @@ export const ROUTES = {
   DEVICE_EXECUTE: "/oecm/device-requests/execute",
   /** ★ t83：某台设备的巡检进度（**纯读、立刻返回**；轮询间隔由前端定）。 */
   PROGRESS: "/oecm/inspection/progress",
-  /** ★ t30：分步巡检——建会话（POST）/ 看状态（GET `?runId=`）/ 丢弃（DELETE `?runId=`）。 */
-  INSPECTION_RUNS: "/oecm/inspection/runs",
-  /** ★ t30：分步巡检——**同步执行一步**（POST `?runId=&step=`；写步骤要等设备）。 */
-  INSPECTION_RUN_STEPS: "/oecm/inspection/runs/steps",
+  /**
+   * ★ 分步巡检（C 批次后**没有会话**）：GET 看当前数据 / POST 跑一步 / DELETE 清数据。
+   * 设备 id + step 是全部输入。
+   */
+  INSPECTION_STEPS: "/oecm/inspection/steps",
   /**
    * ★ 某台设备的**交叉连接**（`?id=`；只读）。
    * ⚠️ 与 [REPORT] 不是一回事：报告来自 OECM 的内存，而**这条会真的现读设备**
@@ -574,9 +575,8 @@ export const UPSTREAM = {
   PROGRESS: "/api/inspection/progress",
   /** ★ 交叉连接（`GET`，`?id=`；**现读设备**，见 [CROSS_LINKS_TIMEOUT_MS]）。 */
   DEVICE_CROSS_LINKS: "/api/devices/cross-links",
-  /** ★ t30：分步巡检（t28 的四条路由里，面板用这三条；路径参数走**查询串**）。 */
-  INSPECTION_RUNS: "/api/inspection/runs",
-  INSPECTION_RUN_STEPS: "/api/inspection/runs/steps",
+  /** ★ 分步巡检（无会话）：设备 id + step 走查询串。 */
+  INSPECTION_STEPS: "/api/inspection/steps",
 };
 
 /**
@@ -893,30 +893,20 @@ export function apply(ctx, config) {
       timeoutMs: CROSS_LINKS_TIMEOUT_MS,
     }));
 
-  // ⑲ 分步巡检：建会话 / 看状态 / 丢弃（POST / GET / DELETE）
-  //     ⚠️ 查询串透传 `runId`：后端只有**精确匹配**路由，`{runId}` 路径参数做不到（t28 文件头）。
-  registerJson(ROUTES.INSPECTION_RUNS, "oecm-dsh-spike: inspection runs proxy", ["POST", "GET", "DELETE"], async (req) => {
-    if (req.method === "POST") {
-      const b = await bodyOrError(req);
-      if (b.error) return b.error;
-      return callUpstream(cfg, { method: "POST", path: UPSTREAM.INSPECTION_RUNS, body: b.value });
+  // ⑲ 分步巡检（无会话）：`?device=` + `?step=`
+  //     GET 看当前数据（立刻返回）/ POST 跑一步（要等设备）/ DELETE 清当前数据。
+  registerJson(ROUTES.INSPECTION_STEPS, "oecm-dsh-spike: inspection steps proxy", ["POST", "GET", "DELETE"], (req) => {
+    const parts = [queryOf(req, "device"), queryOf(req, "step")].filter(function (x) { return x !== undefined; });
+    const query = parts.length === 0 ? undefined : parts.join("&");
+    if (req.method !== "POST") {
+      return callUpstream(cfg, { method: req.method, path: UPSTREAM.INSPECTION_STEPS, query: query });
     }
-    return callUpstream(cfg, {
-      method: req.method,
-      path: UPSTREAM.INSPECTION_RUNS,
-      query: queryOf(req, "runId"),
-    });
-  });
-
-  // ⑳ 分步巡检：**同步执行一步**（`?runId=&step=`）—— 用它自己的 120s 预算（见 [RUN_STEP_TIMEOUT_MS]）
-  registerJson(ROUTES.INSPECTION_RUN_STEPS, "oecm-dsh-spike: inspection run step proxy", ["POST"], (req) => {
-    const parts = [queryOf(req, "runId"), queryOf(req, "step")].filter(function (x) { return x !== undefined; });
-    // ⚠️ 哨兵步要等设备跑完（实测 60s）⇒ 单独一档 300s；其余步 120s（见两个常量的注释）
+    // ⚠️ 哨兵步要等设备跑完（实测 60s）⇒ 单独一档 300s；其余步 120s
     const isSentry = String(req.url ?? "").indexOf("step=sentry") >= 0;
     return callUpstream(cfg, {
       method: "POST",
-      path: UPSTREAM.INSPECTION_RUN_STEPS,
-      query: parts.length === 0 ? undefined : parts.join("&"),
+      path: UPSTREAM.INSPECTION_STEPS,
+      query: query,
       timeoutMs: isSentry ? RUN_SENTRY_STEP_TIMEOUT_MS : RUN_STEP_TIMEOUT_MS,
     });
   });

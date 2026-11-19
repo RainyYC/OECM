@@ -197,11 +197,15 @@ test("★★④ 响应解析：成功/失败都看 `state`；409/404 只转述�
   assert.equal(notFound.code, "run_not_found");
   const host = L.stepRunResult({ status: 502, body: { ok: false, error: { code: "API_UNREACHABLE", message: "连不上 OECM" } } });
   assert.equal(host.code, "API_UNREACHABLE");
-  // 建会话/GET：steps 是 wire 数组也能收成快照
-  const snap = L.stepRunSnapshot({ status: 202, body: { ok: true, response: { runId: "r9", device: "oxc-d", steps: ["components", "sentry"], done: [], createdAt: "2026-10-28T00:00:00Z" } } });
+  // GET 状态（C 批次后没有会话）：runId 就是设备 id；steps 是对象数组
+  const snap = L.stepRunSnapshot({ status: 200, body: { ok: true, response: {
+    device: "oxc-d",
+    steps: [{ step: "components", state: "done" }, { step: "sentry", state: "pending" }],
+    done: ["components"], canConclude: false, concludedAt: null, conclusionStale: false,
+  } } });
   assert.equal(snap.ok, true);
-  assert.equal(snap.run.runId, "r9");
-  assert.deepEqual(snap.run.steps, ["components", "sentry"]);
+  assert.equal(snap.run.runId, "oxc-d", "没有 runId 了：设备 id 就是身份");
+  assert.deepEqual(snap.run.steps.map(function (x) { return x.step; }), ["components", "sentry"]);
 });
 
 test("★★③-补 重跑把结论清掉后 ⇒ **本轮结论已失效**（报告区那份是上一轮）；没出过结论则不提示", () => {
@@ -229,7 +233,7 @@ test("★★③-补 重跑把结论清掉后 ⇒ **本轮结论已失效**（报
 // ⑤ 宿主半边：三条路由 + 120s 单步预算 + 查询串透传
 // ===========================================================================
 
-test("★★⑤ 宿主半边：/oecm/inspection/runs（POST/GET/DELETE）与 /steps（POST，120s）都在，查询串原样透传", async () => {
+test("★★⑤ 宿主半边：/oecm/inspection/steps（GET/POST/DELETE）在，device+step 原样透传，单步 120s", async () => {
   const { mkdtemp, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const dir = await mkdtemp(join(tmpdir(), "oecm-steps-"));
@@ -238,17 +242,15 @@ test("★★⑤ 宿主半边：/oecm/inspection/runs（POST/GET/DELETE）与 /st
   const registered = [];
   apply({ effect: (fn) => fn(), webServer: { register: (r) => { registered.push(r); return () => {}; } }, logger: { info: () => {} } }, { apiBase: "http://127.0.0.1:3921", tokenFile: tokenPath });
 
-  const runs = registered.find(function (r) { return r.path === ROUTES.INSPECTION_RUNS; });
-  const step = registered.find(function (r) { return r.path === ROUTES.INSPECTION_RUN_STEPS; });
-  assert.ok(runs !== undefined, "缺少分步会话路由");
-  assert.ok(step !== undefined, "缺少单步执行路由");
+  const steps = registered.find(function (r) { return r.path === ROUTES.INSPECTION_STEPS; });
+  assert.ok(steps !== undefined, "缺少分步巡检路由");
   // 方法闸在 handler 里（405 + 允许列表）：用 PUT 打一次确认
   const put = await (async function () {
     let out = null;
-    await runs.handler({ method: "PUT", url: "/oecm/inspection/runs", headers: {}, on: () => {} }, { writeHead: () => {}, end: (v) => { out = v; } });
+    await steps.handler({ method: "PUT", url: "/oecm/inspection/steps", headers: {}, on: () => {} }, { writeHead: () => {}, end: (v) => { out = v; } });
     return out;
   })();
-  assert.ok(put !== null && put.indexOf("METHOD_NOT_ALLOWED") >= 0, "分步会话路由没有方法闸：" + put);
+  assert.ok(put !== null && put.indexOf("METHOD_NOT_ALLOWED") >= 0, "分步路由没有方法闸：" + put);
   assert.ok(put.indexOf("POST") >= 0 && put.indexOf("GET") >= 0 && put.indexOf("DELETE") >= 0, "405 里没列出允许的方法：" + put);
   assert.equal(RUN_STEP_TIMEOUT_MS, 120000, "普通单步预算 120s（真机 components 十几秒）");
   // ★ 哨兵步实测 60s ⇒ 单独一档 300s（captain 实测：用 120s 会等到代理超时而后端还在跑）
@@ -257,7 +259,7 @@ test("★★⑤ 宿主半边：/oecm/inspection/runs（POST/GET/DELETE）与 /st
   const indexSrc = readFileSync(join(here, "..", "lib", "index.js"), "utf8");
   assert.ok(/timeoutMs: isSentry \? RUN_SENTRY_STEP_TIMEOUT_MS : RUN_STEP_TIMEOUT_MS/u.test(indexSrc), "单步代理没有按 step 选预算（sentry 300s / 其它 120s）");
 
-  // 用替身 fetch 抓 URL：GET/DELETE 透传 runId；steps 透传 runId+step
+  // 用替身 fetch 抓 URL：三条方法都透传 device（POST 再带 step）
   const calls = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async function (url, init) { calls.push({ url: String(url), init: init }); return { status: 200, ok: true, text: async () => "{}" }; };
@@ -267,13 +269,13 @@ test("★★⑤ 宿主半边：/oecm/inspection/runs（POST/GET/DELETE）与 /st
       await route.handler({ method: method, url: url, headers: {}, on: () => {} }, { writeHead: () => {}, end: (s) => { sent = s; } });
       return sent;
     };
-    await send(runs, "GET", "/oecm/inspection/runs?runId=abc-1");
-    await send(runs, "DELETE", "/oecm/inspection/runs?runId=abc-1");
-    await send(step, "POST", "/oecm/inspection/runs/steps?runId=abc-1&step=sentry");
+    await send(steps, "GET", "/oecm/inspection/steps?device=oxc-d");
+    await send(steps, "DELETE", "/oecm/inspection/steps?device=oxc-d");
+    await send(steps, "POST", "/oecm/inspection/steps?device=oxc-d&step=sentry");
     const urls = calls.map(function (c) { return c.url; });
-    assert.ok(urls[0].indexOf("/api/inspection/runs?runId=abc-1") >= 0, "GET 没透传 runId：" + urls[0]);
-    assert.ok(urls[1].indexOf("/api/inspection/runs?runId=abc-1") >= 0, "DELETE 没透传 runId：" + urls[1]);
-    assert.ok(urls[2].indexOf("/api/inspection/runs/steps?runId=abc-1&step=sentry") >= 0, "单步没透传 runId+step：" + urls[2]);
+    assert.ok(urls[0].indexOf("/api/inspection/steps?device=oxc-d") >= 0, "GET 没透传 device：" + urls[0]);
+    assert.ok(urls[1].indexOf("/api/inspection/steps?device=oxc-d") >= 0, "DELETE 没透传 device：" + urls[1]);
+    assert.ok(urls[2].indexOf("/api/inspection/steps?device=oxc-d&step=sentry") >= 0, "单步没透传 device+step：" + urls[2]);
   } finally {
     globalThis.fetch = realFetch;
   }
