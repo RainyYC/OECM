@@ -104,6 +104,9 @@ class AppRuntime internal constructor(
 
     /** 每设备一份当前巡检数据（C 批次：没有会话，步骤 = 刷新某类数据）。 */
     val deviceData: DeviceDataStore,
+
+    /** 结论快照（`inspection_outcomes`）：回答"某天这台判过 PASS 吗"，不存完整报告。 */
+    val outcomes: com.oecm.host.store.OutcomeDao,
     val coreAudit: CoreAuditSink,
     val scheduler: JobScheduler,
     val sessionConfig: SessionConfig,
@@ -367,6 +370,7 @@ class AppRuntime internal constructor(
                 config = config,
                 deviceCatalog = deviceCatalog ?: error("设备目录未初始化"),
                 deviceData = deviceData,
+                outcomes = store.outcomes,
                 audit = audit,
                 coreAudit = coreAudit,
                 scheduler = scheduler,

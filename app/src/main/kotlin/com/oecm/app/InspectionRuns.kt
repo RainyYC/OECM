@@ -697,6 +697,32 @@ internal class InspectionRunSteps(
             "fail" to fail.toString(),
             "notRun" to report.notRun.size.toString(),
         )
+        // ★ 结论快照：只存"判定 + 依据摘要"，明细仍由当前数据/变化记录提供。
+        //   ⚠️ 与报告落库同一步骤内完成 —— 否则"有报告没结论"或反过来。
+        runCatching {
+            val inputsDigest = listOfNotNull(
+                runtime.deviceData.read(run.device, DeviceDataStore.Kind.COMPONENTS)?.digest,
+                runtime.deviceData.read(run.device, DeviceDataStore.Kind.LINKS)?.digest,
+                runtime.deviceData.read(run.device, DeviceDataStore.Kind.TOPOLOGIES)?.digest,
+                runtime.deviceData.read(run.device, DeviceDataStore.Kind.ALARMS)?.digest,
+            ).joinToString(",").ifEmpty { "none" }
+            runtime.outcomes.append(
+                com.oecm.host.store.OutcomeRow(
+                    deviceId = run.device,
+                    generation = 1,
+                    at = clock.millis(),
+                    pass = report.reports.sumOf { r -> r.results.count { it.status == com.oecm.southbound.model.CheckStatus.PASS } },
+                    fail = fail,
+                    dataMissing = report.notRun.size,
+                    notRun = report.notRun.size,
+                    verdict = if (fail == 0) "PASS" else "FAIL",
+                    rulesDigest = "sha256:" + Canonical.digest(checksPath.toString()),
+                    inputsDigest = inputsDigest,
+                    actor = "api",
+                    reason = null,
+                ),
+            )
+        }
         val committed = commit(
             run = run,
             step = step,
