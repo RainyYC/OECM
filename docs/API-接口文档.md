@@ -220,12 +220,9 @@ Authorization: Bearer <token>
 | 25 | POST | `/api/device-requests/reject` | `approval.decide` | 只改申请状态 | 写路径未实测 |
 | 26 | POST | `/api/device-requests/execute` | `approval.decide` | **真的改设备表/凭据** | 写路径未实测 |
 | 27 | POST | `/api/devices/sentry/start` | `device.manage` | **真的写设备**（哨兵 START） | 写路径未实测 |
-| 28 | POST | `/api/inspection/runs` | `inspection.request` | 只建分步会话（不碰设备） | ✅ |
-| 29 | POST | `/api/inspection/runs/steps?runId=&step=` | 读步骤 `inspection.read` / `sentry` 步 `inspection.trigger` | **同步执行一步**（sentry 步含设备写） | ✅ |
-| 30 | GET | `/api/inspection/runs?runId=` | `inspection.read` | 无 | ✅ |
-| 31 | GET | `/api/inspection/runs`（可带 `?device=`） | `inspection.read` | 无（列未结束会话） | ✅ |
-| 32 | DELETE | `/api/inspection/runs?runId=` | `inspection.request` | 丢弃会话（执行中默认拒，`force=1` 才放弃） | ✅ |
-| 33 | DELETE | `/api/inspection/runs?device=` | `inspection.request` | 按设备逐出（同上，执行中默认拒） | ✅ |
+| 28 | GET | `/api/inspection/steps?device=` | `inspection.read` | 这台设备的当前数据到了哪一步（steps/fetchedAt/canConclude） | ✅ |
+| 29 | POST | `/api/inspection/steps?device=&step=` | 取数/sentry：`inspection.trigger`；`conclude`：`inspection.read` | **跑一步**（同步；同设备单飞） | ✅ |
+| 30 | DELETE | `/api/inspection/steps?device=` | `inspection.request` | 清掉这台设备的当前数据（历史保留） | ✅ |
 
 （第 13 行是"任务清单里以为有、代码里只有 DELETE"的那条，见 §9。）
 
@@ -492,58 +489,42 @@ Authorization: Bearer <token>
 
 ## 4.13 分步巡检（6 步可单独触发；缺省不用它）
 
-把一轮巡检拆成 6 个可单独触发的步骤，数据在**服务端累积**，最后一步出报告。
+把一轮巡检拆成 6 个可单独触发的步骤。**每一步都独立跑，直接作用在设备的当前数据上**——
+没有会话、没有 runId、没有"同设备唯一/空闲过期/force 丢弃"。
+
 ⚠️ 整轮巡检（`POST /api/inspection/triggers`）行为**一字未变**；这是另一条跑法，两者互不影响。
 
 | 方法 | 路径 | 能力 | 说明 |
 |---|---|---|---|
-| POST | `/api/inspection/runs` | `inspection.request` | 建会话：`{"device":"…"}` ⇒ `202 {runId, device, steps:[6], done:[], createdAt, idleExpiresAt}`；同设备已有未结束会话 ⇒ 409 `run_in_progress` |
-| POST | `/api/inspection/runs/steps?runId=…&step=…` | 读步骤 `inspection.read`；`sentry` 用 `inspection.trigger`；`conclude` 用 `inspection.read` | **同步执行一步** |
-| GET | `/api/inspection/runs?runId=…` | `inspection.read` | `{runId, device, done, failed[{step,code,message}], steps[{step,state}], reportId, createdAt, idleExpiresAt}` |
-| GET | `/api/inspection/runs`（不带 runId，可加 `?device=`） | `inspection.read` | **列未结束会话**：`{count, runs:[{runId,device,done,next,createdAt,idleExpiresAt}]}` |
-| DELETE | `/api/inspection/runs?runId=…` | `inspection.request` | 丢弃：`{runId, discarded:true}` |
-| DELETE | `/api/inspection/runs?device=…`（不带 runId） | `inspection.request` | **按设备逐出**：`{device, evicted:n}`（清理卡住的遗留会话；逐出后即可重建） |
+| GET | `/api/inspection/steps?device=…` | `inspection.read` | `{device, steps:[{step,state,fetchedAt,partial}], done:[wire], canConclude, concludedAt, verdict, conclusionStale, serverTime}`；不在册的设备 ⇒ 404 `unknown_device` |
+| POST | `/api/inspection/steps?device=…&step=…` | 取数/sentry：`inspection.trigger`；`conclude`：`inspection.read` | 跑一步（同步）⇒ `202 {device, step, state:"ok", fetchedAt, reportId}` |
+| DELETE | `/api/inspection/steps?device=…` | `inspection.request` | 清掉这台设备的当前数据（`{device, cleared:n}`；**历史变化记录保留**） |
 
-**步骤与前置**（wire 名沿用进度里的那套：`components` / `sentry` / `links` / `topologies` / `alarms`，
-最后一步是 `conclude`）：
+**步骤与前提**（wire 名沿用进度里的那套）：
 
-| 步骤 | 前置 | 副作用 |
+| 步骤 | 前提（缺则 409 `missing_data`） | 副作用 |
 |---|---|---|
 | `components` | — | 读设备 |
-| `sentry` | `components` | **写设备**（要 `inspection.trigger`；agent 令牌没有这个能力） |
+| `sentry` | 当前数据里有 `components` | **写设备**（要 `inspection.trigger`；agent 令牌没有） |
 | `links` / `topologies` / `alarms` | — | 读设备 |
-| `conclude` | `components` + `links` + `topologies` + `alarms`（`sentry` **可选**） | 跑检查项 → 报告进 ReportHub |
+| `conclude` | 当前数据里有 `components`+`links`+`topologies`+`alarms` | 跑检查项 → 报告 + 一条结论快照 |
 
-前置不满足 ⇒ **409 `step_prerequisite_missing`**，响应里带 `missing:["components"]`。
-
-执行一步的响应：
+**唯一会被拒的情形**是"这台设备还没取过这一步需要的数据"：
 
 ```json
-{"runId":"run-…","step":"components","state":"ok","durationMs":4312,
- "summary":{"ports":"272","components":"288"},"done":["components"],"next":"sentry",
- "rerun":{"changed":false,"cleared":[],"kept":[]},"reportId":null}
+{"error":"missing_data","message":"这台设备还没取过这一步需要的数据：components、links、topologies、alarms",
+ "missing":["components","links","topologies","alarms"],"device":"MOCK1"}
 ```
 
-`summary` 按步给（面板直接用）：`components` ⇒ `ports`/`components`；`sentry` ⇒
-`state`/`ports`/`terminalState`/`polls`/`elapsedMs`；`links` ⇒ `crossLinks`；`topologies` ⇒ `entries`；
-`alarms` ⇒ `active`；`conclude` ⇒ `reportId`/`checksWithResults`/`results`/`fail`/`notRun`。
+**每类数据带 `fetchedAt`**（取自设备的时刻）：界面据此显示「完成 · 取于 16:52」，
+用户自己判断是否可能已过时。
 
-**可以重跑已完成的步骤**，但会不会清掉后续步骤，取决于**后续那一步的输入有没有变**：
+**结论是当前数据的视图**：`conclude` 每次从当前数据重算（设备原文 → 解析 → 检查引擎），
+并写一条轻量结论快照（`inspection_outcomes`：verdict/计数/规则与输入摘要）。
+重新取数后旧结论自动**过时**——`GET` 的 `conclusionStale=true`，界面显示「已过时」。
 
-```json
-{"rerun":{"changed":true,"cleared":["conclude"],"kept":["sentry"]}}
-```
-
-· 判据是"这一步执行时实际用到的上游数据"（规范化后取摘要）：**输入变了就清**（结论再像也不留），
-  **输入没变就保留**（清掉只是让人白跑一遍）；
-· 例：重跑 `components` 只改了功率 ⇒ `sentry` 保留（哨兵只关心"要写哪些口 + 每口哨兵配置"）、
-  `conclude` 清掉；哨兵配置本身变了 ⇒ 两者都清；重跑 `conclude` ⇒ 不清任何步骤，只覆盖报告。
-
-⚠️ 会话**只存内存**：后端重启后 `GET`/`DELETE` 一律 **404 `run_not_found`**。这是**刻意**的——
-半份数据跨重启没有意义（凑不齐的前置永远凑不齐），**报告才是耐久产物**（报告在 ReportHub，
-`GET /api/inspection-report?id=<设备>` 照常能取）。
-⚠️ 空闲 **30 分钟**自动过期（每次访问会话时顺手清理，没有后台线程）。
-⚠️ 路径参数走**查询串**（`?runId=&step=`）：本服务的路由是精确匹配，没有通配。
+⚠️ 同一台设备**不允许两步并行**（设备端会报 `21001899`）：并发请求 ⇒ 409 `step_in_progress`。
+⚠️ 当前数据**持久**在数据库里（重启后仍在）；只有"清空当前数据"才会消失，且历史变化记录不受影响。
 
 ---
 

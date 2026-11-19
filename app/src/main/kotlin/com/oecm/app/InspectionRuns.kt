@@ -1,51 +1,47 @@
 /*
  * OECM — app
- * **分步巡检**：把一轮巡检拆成 6 个可单独触发的步骤，数据在服务端累积，最后一步出结论
+ * **分步巡检**：六步巡检，每一步都能单独跑，作用在**设备的当前数据**上
  *
  * ============================================================================
  * 【步骤词汇：沿用 [InspectionPhase]，不造第二套】
  *
  *   `components → sentry → links → topologies → alarms → conclude`
  *
- *   前 5 步的 wire 名就是 [InspectionPhase] 的 wire（`components`/`sentry`/`links`/
- *   `topologies`/`alarms`），第 6 步 `conclude`（跑检查项）是分步巡检新增的那一步。
+ *   前 5 步的 wire 名就是 [InspectionPhase] 的 wire，第 6 步 `conclude` 是分步新增的。
  *   ⚠️ 与进度条共用同一套词：同一件事在进度、报告、日志里必须叫同一个名字。
  *
  * ============================================================================
- * 【前置约束：顺序是语义，不是约定】
+ * 【没有"会话"：每设备一份当前数据（2026-11 用户裁定）】
  *
- *   · `sentry` 需要 `components` 完成：写哪些口**只能**由本轮 components 回答
- *     （拿旧快照决定今天动哪根光纤 = 拿旧照片决定今天动哪根光纤）。
- *   · `conclude` 需要 components + links + topologies + alarms **全部**完成；
- *     `sentry` 可选（没跑 ⇒ 检查项读快照值，结果 `source=snapshot`，与整轮巡检同义）。
+ *   · 每一步都可以**独立跑**；独立跑时只刷新**这一步涉及的那类数据**；
+ *   · 所有单步巡检直接作用在**设备的当前数据**上（`device_data`，按设备×kind 覆盖写）；
+ *   · 不存在 runId / 同设备唯一 / 空闲过期 / force 丢弃 —— 这些是旧会话模型的东西；
+ *   · **唯一不允许跑的情况**：当前设备还没有取过这一步需要的数据：
+ *       `sentry` 需要 components；`conclude` 需要 components+links+topologies+alarms。
  *
- *   不满足 ⇒ 409 `step_prerequisite_missing` + `missing:[…]`。
- *
- * ============================================================================
- * 【★ 重跑与"下游要不要清"：看**输入投影**，不看结论（产品裁决 2026-10-28）
- *
- *   每一步执行时，给它**每条下游边**记一份摘要（[StepRecord.inputDigests]）：
- *   那条下游"当初执行时实际用到的上游数据"，规范化后 SHA-256 取前 16 字节。
- *   重跑某步后，逐条下游边重新算投影并比对：
- *     · 相同 ⇒ 保留（进 `kept`）—— 输入没变，清掉只是让用户白跑一遍；
- *     · 不同 ⇒ 清掉完成态（进 `cleared`）—— 输入变了，结论再像也不能留。
- *
- *   ⚠️ **为什么不比结论**：功率从 -10 变到 -9 仍然合格，结论一样但输入变了；
- *      这时留着旧结论就是在拿旧数据冒充新账。反过来，输入没变却清掉，
- *      只是"看起来严谨"的浪费。
- *   ⚠️ **为什么不用 hashCode()**：Kotlin/JVM 的 Map/Set hashCode 对顺序敏感、跨版本不稳，
- *      用它做"数据变了没有"的判据会出现"同一份数据两次摘要不同"——那会让清理逻辑发疯。
- *      故：[Canonical] 显式排序 + null 显式 + 浮点用 toString，再 SHA-256。
+ *   ⚠️ 每类数据带 `fetchedAt`（取自设备的时刻）：用户据此判断"是否可能已过时"。
  *
  * ============================================================================
- * 【生命周期：内存态，按设备只允许一个未结束会话】
+ * 【结论是**视图**，不是一份持久对象】
  *
- *   · 键 = runId；`deviceToRun` 保证同设备只有一个未结束会话（否则两个会话各自
- *     攒一半数据，"这份快照到底是谁的"就说不清了）。
- *   · 空闲 **30 分钟**过期：**每次访问 store 时顺手清**（不起线程/定时器——
- *     一个只为清缓存而活的线程，在"进程随时可能被 kill"的现场是纯负担）。
- *   · 后端重启 ⇒ 会话全丢：GET/DELETE 一律 404 `run_not_found`。这是**刻意**的：
- *     半份数据跨重启没有意义（凑不齐的前置永远凑不齐），报告才是耐久产物。
+ *   `conclude` 每次都从当前数据重算（`rebuildSnapshot` → 检查引擎），
+ *   并把一条**轻量结论快照**写进 `inspection_outcomes`（verdict/计数/规则与输入摘要）。
+ *   ⇒ "上周三判过 PASS 吗"一条 SQL 答得出来；重新取数后旧结论自动**过时**
+ *      （`conclusionStale` = 结论时刻 < 最新取数时刻）。
+ *
+ * ============================================================================
+ * 【存原文，不存投影】
+ *
+ *   `device_data.payload` 存**设备原文 XML**：读时用现有解析器重建模型。
+ *   文本投影（[Canonical]）只用来算 diff（"变了没有"），它丢了结构、重建不出模型。
+ *   ⚠️ 曾有两条实现走反：存投影 ⇒ conclude 只能用会话内存快照 ⇒ 等于会话没删掉。
+ *
+ * ============================================================================
+ * 【重跑不再"清下游"】
+ *
+ *   旧模型用"输入投影"决定清掉哪些下游完成态；现在没有下游完成态可清：
+ *   数据步只覆盖当前数据，结论是否可信由时间戳比较派生。`Canonical` 仍保留，
+ *   用于变化记录的 diff（added/removed/changed）。
  * ============================================================================
  */
 package com.oecm.app
@@ -152,7 +148,7 @@ internal data class InspectionRun(
 
 /** 一步执行的结果（供路由渲染）。 */
 internal sealed interface StepOutcome {
-    data class Ok(val run: InspectionRun, val step: RunStep, val rerun: RerunEffect) : StepOutcome
+    data class Ok(val run: InspectionRun, val step: RunStep) : StepOutcome
     data class Failed(val run: InspectionRun, val step: RunStep, val code: String, val message: String) : StepOutcome
     data class PrerequisiteMissing(val missing: List<RunStep>) : StepOutcome
 
@@ -165,25 +161,6 @@ internal sealed interface StepOutcome {
     data object RunNotFound : StepOutcome
 }
 
-/**
- * 重跑的效果（要清哪些下游、保留哪些）。
- *
- * 见文件头：判据是**输入投影**，不是结论。
- */
-internal data class RerunEffect(
-    val changed: Boolean,
-    val cleared: List<String>,
-    val kept: List<String>,
-)
-
-/**
- * **确定性规范化 + 摘要**（文件头那条"不许用 hashCode"的落地）。
- *
- * 规范化的三条纪律：
- *   ① 集合一律**排序**后用分隔符连接；
- *   ② null 显式写成占位串（不能与"空字符串"混）；
- *   ③ 浮点用 `toString()`（同一台机器同一份数据结果稳定；跨版本也不受 hashCode 影响）。
- */
 internal object Canonical {
 
     private const val SEP: Char = '\u0001'
@@ -263,6 +240,7 @@ internal object Canonical {
         )
     }
 }
+
 
 /**
  * 一步一步地执行（把取数/写/判定接到既有实现上）。
@@ -764,28 +742,14 @@ internal object RunLedger {
             )),
         )
 
-        // ---- 重跑：逐下游比投影（见文件头：看输入，不看结论）----
-        val cleared = ArrayList<String>()
-        val kept = ArrayList<String>()
-        if (failure == null) {
-            // ⚠️ conclude 重跑**不清任何步骤**（它没有下游）：cleared 恒空。
-            val downstream = RunStep.entries.filter { step in it.prerequisites && next.stateOf(it) == StepState.DONE }
-            downstream.forEach { down ->
-                // ★ 基线取**这个下游自己**执行时记的摘要（它的结果就是基于那份数据算出来的），
-                //   而不是"上游上次执行时替它记的"——后者可能是在下游数据还没采集时记的。
-                val old = next.steps[down]?.inputDigests?.get(DIGEST_SELF)
-                val fresh = Canonical.digest(projectionOf(down, newSnapshot, newSentry))
-                // 没有基线（理论上不会：每个成功的步都会记）⇒ 保守清除，宁可让人重跑一次。
-                if (old == null || old != fresh) {
-                    next = next.copy(steps = next.steps - down)
-                    cleared += down.wire
-                } else {
-                    kept += down.wire
-                }
-            }
+        // ⚠️ 这里**不再"清下游"**：新模型里没有会话状态，步骤之间没有"已完成的连锁"。
+        //    数据步只覆盖当前数据；"结论是否可信"由 `inspection_outcomes.at` 与各类
+        //    `device_data.fetched_at` 比较派生（见 InspectionRunRoutes.status 的 conclusionStale）。
+        return if (failure == null) {
+            StepOutcome.Ok(next, step)
+        } else {
+            StepOutcome.Failed(next, step, failure.first, failure.second)
         }
-        val effect = RerunEffect(changed = cleared.isNotEmpty(), cleared = cleared, kept = kept)
-        return if (failure == null) StepOutcome.Ok(next, step, effect) else StepOutcome.Failed(next, step, failure.first, failure.second)
     }
 
     /** 步记录里"本步输入投影"的键（只此一项；曾经是 `上游->下游` 的多键形态）。 */

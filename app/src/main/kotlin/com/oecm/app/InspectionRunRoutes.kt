@@ -38,10 +38,12 @@ internal object InspectionRunRoutes {
         server: WebServer,
         steps: () -> InspectionRunSteps,
         deviceData: () -> DeviceDataStore,
+        /** 运行期设备目录：状态与执行都必须**同一份**设备表（否则"看起来能跑、其实不在册"）。 */
+        catalog: () -> DeviceCatalog? = { null },
         clock: Clock,
     ) {
         server.register("GET", PATH_STEPS, AccessPolicy.fixed(ApiCapability.INSPECTION_READ)) { r ->
-            status(r, deviceData(), clock)
+            status(r, deviceData(), catalog(), clock)
         }
         server.register(
             "POST", PATH_STEPS,
@@ -67,9 +69,18 @@ internal object InspectionRunRoutes {
         }
     }
 
-    private fun status(r: WebRequest, data: DeviceDataStore, clock: Clock): WebResponse {
+    private fun status(
+        r: WebRequest,
+        data: DeviceDataStore,
+        catalog: DeviceCatalog?,
+        clock: Clock,
+    ): WebResponse {
         val device = r.query[QUERY_DEVICE]?.trim().orEmpty()
         if (device.isEmpty()) return badRequest("缺少查询参数 $QUERY_DEVICE")
+        // ⚠️ 不在册的设备不给"看起来正常"的状态：那会让人以为"跑一下就好了"
+        if (catalog != null && catalog.find(device) == null) {
+            return WebResponse.error(404, "unknown_device", "设备不在纳管名单里（或档案里没有这台设备）")
+        }
 
         val slices = data.readAll(device).associateBy { it.kind }
         val steps = RunStep.entries.map { step ->
