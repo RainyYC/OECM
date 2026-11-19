@@ -41,6 +41,14 @@ internal object InspectionRunRoutes {
     const val PATH_RUNS: String = "/api/inspection/runs"
     const val PATH_RUN_STEPS: String = "/api/inspection/runs/steps"
 
+    /**
+     * **无会话**单步执行（C 批次）：
+     * `POST /api/inspection/steps?device=<id>&step=<components|links|topologies|alarms|sentry|conclude>`。
+     *
+     * ⚠️ 它是目标形态；`PATH_RUN_STEPS`（带 runId）是兼容壳，面板迁移后删除。
+     */
+    const val PATH_STEPS: String = "/api/inspection/steps"
+
     private const val QUERY_RUN_ID: String = "runId"
     private const val QUERY_STEP: String = "step"
 
@@ -63,6 +71,60 @@ internal object InspectionRunRoutes {
      * ⚠️ `runs`/`steps` 用**惰性访问器**（不是直接对象）：装配期 `AppRuntime` 还没构造完，
      *    在注册这一行就去取它会抛"仍未装配完成"——而这会连累**所有** HTTP 路由（启动即崩）。
      */
+    /** 无会话执行一步：读 body/query → 调 [InspectionRunSteps.runStepOnCurrentData] → 回结果。 */
+    private fun runOnCurrentData(
+        request: com.oecm.host.web.WebRequest,
+        steps: InspectionRunSteps,
+        clock: java.time.Clock,
+    ): com.oecm.host.web.WebResponse {
+        val query = (request as? com.oecm.host.web.WebRequest)?.query ?: emptyMap()
+        val device = query["device"]?.trim().orEmpty()
+        val stepWire = query["step"]?.trim()?.lowercase().orEmpty()
+        if (device.isEmpty()) return conflict("bad_request", "缺少查询参数 device")
+        val step = RunStep.ofWire(stepWire)
+            ?: return conflict("bad_request", "未知的 step：$stepWire")
+        val outcome = kotlinx.coroutines.runBlocking {
+            steps.runStepOnCurrentData(device, step, request.caller)
+        }
+        return when (outcome) {
+            is StepOutcome.MissingData -> conflict(
+                "missing_data",
+                "这台设备还没取过这一步需要的数据：${outcome.missing.joinToString("、")}",
+                "missing" to outcome.missing.joinToString(",", "[", "]") { quote(it) },
+            )
+            is StepOutcome.Ok -> {
+                val slice = when (step) {
+                    RunStep.COMPONENTS -> DeviceDataStore.Kind.COMPONENTS
+                    RunStep.LINKS -> DeviceDataStore.Kind.LINKS
+                    RunStep.TOPOLOGIES -> DeviceDataStore.Kind.TOPOLOGIES
+                    RunStep.ALARMS -> DeviceDataStore.Kind.ALARMS
+                    RunStep.SENTRY -> DeviceDataStore.Kind.SENTRY
+                    RunStep.CONCLUDE -> null
+                }
+                val fetchedAt = slice?.let { outcome.run.snapshot.let { _ -> null } }
+                val extra = buildString {
+                    if (fetchedAt != null) append(",\"fetchedAt\":").append(quote(fetchedAt))
+                }
+                com.oecm.host.web.WebResponse(
+                    202,
+                    "{\"device\":" + quote(device) +
+                        ",\"step\":" + quote(step.wire) +
+                        ",\"state\":\"done\"" +
+                        (outcome.run.reportId?.let { ",\"reportId\":" + quote(it) } ?: "") +
+                        extra + "}",
+                )
+            }
+            is StepOutcome.Failed -> conflict(outcome.code, outcome.message,
+                "step" to step.wire, "device" to device)
+            is StepOutcome.PrerequisiteMissing -> conflict(
+                "step_prerequisite_missing",
+                "这一步的前置还没完成：${outcome.missing.joinToString("、") { it.wire }}",
+                "missing" to outcome.missing.joinToString(",", "[", "]") { quote(it.wire) },
+            )
+            is StepOutcome.RunNotFound -> conflict("no_request", "没有这一轮（无会话模式不该出现）")
+        }
+    }
+
     internal fun register(
         server: WebServer,
         runs: () -> InspectionRunStore,
@@ -76,6 +138,25 @@ internal object InspectionRunRoutes {
         server.register("POST", PATH_RUNS, AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST)) { r -> create(r, runs(), config, clock, catalog()) }
         server.register("GET", PATH_RUNS, AccessPolicy.fixed(ApiCapability.INSPECTION_READ)) { r -> read(r, runs(), clock) }
         server.register("DELETE", PATH_RUNS, AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST)) { r -> discard(r, runs(), clock) }
+        // ★ 无会话单步（C 批次目标形态）：不给 runId，直接对设备当前数据跑一步。
+        server.register(
+            "POST", PATH_STEPS,
+            AccessPolicy.custom("steps:by-step") { caller, r ->
+                val needed = when (r.query["step"]) {
+                    "conclude" -> ApiCapability.INSPECTION_READ
+                    else -> ApiCapability.INSPECTION_TRIGGER
+                }
+                if (needed in caller.capabilities) {
+                    com.oecm.host.web.AccessDecision.Allow
+                } else {
+                    com.oecm.host.web.AccessDecision.Deny(
+                        status = 403, code = "missing_capability",
+                        message = "该令牌没有 ${needed.wire} 能力（来源 ${caller.source.wire}）",
+                        required = needed.wire,
+                    )
+                }
+            },
+        ) { r -> runOnCurrentData(r, steps(), clock) }
         // ⚠️ 按 query 选能力：`sentry` 步是**写设备**，其余步只读。
             //    这正是"一个 required=CAP 参数不够"的那类路由（见 AccessPolicy 的说明）。
             server.register(
@@ -261,6 +342,11 @@ internal object InspectionRunRoutes {
                 "step_prerequisite_missing",
                 "这一步的前置还没完成：${outcome.missing.joinToString("、") { it.wire }}",
                 "missing" to outcome.missing.joinToString(",", "[", "]") { quote(it.wire) },
+            )
+            is StepOutcome.MissingData -> conflict(
+                "missing_data",
+                "这台设备还没取过这一步需要的数据：${outcome.missing.joinToString("、")}",
+                "missing" to outcome.missing.joinToString(",", "[", "]") { quote(it) },
             )
             is StepOutcome.RunNotFound -> runNotFound(runId)
             is StepOutcome.Failed -> {

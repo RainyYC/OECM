@@ -155,6 +155,13 @@ internal sealed interface StepOutcome {
     data class Ok(val run: InspectionRun, val step: RunStep, val rerun: RerunEffect) : StepOutcome
     data class Failed(val run: InspectionRun, val step: RunStep, val code: String, val message: String) : StepOutcome
     data class PrerequisiteMissing(val missing: List<RunStep>) : StepOutcome
+
+    /**
+     * 这台设备**还没取过**这一步需要的数据（C 批次：唯一该拒绝的情形）。
+     *
+     * @param missing 缺哪几类（按 kind 名给，便于上层直接说人话）
+     */
+    data class MissingData(val missing: List<String>) : StepOutcome
     data object RunNotFound : StepOutcome
 }
 
@@ -471,6 +478,61 @@ internal class InspectionRunSteps(
         CheckRunCommand.buildTransport(p, c, h)
     },
 ) {
+
+    /**
+     * **无会话**执行一步：直接作用在这台设备的**当前数据**上。
+     *
+     * 这是 C 批次的目标形态：
+     *   · 前提 = 当前数据是否存在（不查任何 runId/会话）；
+     *   · 唯一拒绝的情形 = 某类数据**从没取过**；
+     *   · 执行结果写回 `device_data` + `data_changes`（`data()` 里已经这么做）。
+     */
+    suspend fun runStepOnCurrentData(
+        device: String,
+        step: RunStep,
+        caller: AuthenticatedCaller?,
+    ): StepOutcome {
+        val have = runtime.deviceData.readAll(device).map { it.kind }.toSet()
+        val needed: List<String> = when (step) {
+            RunStep.COMPONENTS, RunStep.LINKS, RunStep.TOPOLOGIES, RunStep.ALARMS -> emptyList()
+            RunStep.SENTRY -> listOf(DeviceDataStore.Kind.COMPONENTS)
+            RunStep.CONCLUDE -> listOf(
+                DeviceDataStore.Kind.COMPONENTS, DeviceDataStore.Kind.LINKS,
+                DeviceDataStore.Kind.TOPOLOGIES, DeviceDataStore.Kind.ALARMS,
+            )
+        }
+        val missing = needed.filterNot { it in have }
+        if (missing.isNotEmpty()) return StepOutcome.MissingData(missing)
+
+        // 合成一个"只为跑这一步"的 run：步骤状态取自当前数据，快照用它自己的（conclude 会用重建体）
+        val steps = buildMap {
+            if (DeviceDataStore.Kind.COMPONENTS in have) put(RunStep.COMPONENTS, StepRecord(RunStep.COMPONENTS, StepState.DONE))
+            if (DeviceDataStore.Kind.LINKS in have) put(RunStep.LINKS, StepRecord(RunStep.LINKS, StepState.DONE))
+            if (DeviceDataStore.Kind.TOPOLOGIES in have) put(RunStep.TOPOLOGIES, StepRecord(RunStep.TOPOLOGIES, StepState.DONE))
+            if (DeviceDataStore.Kind.ALARMS in have) put(RunStep.ALARMS, StepRecord(RunStep.ALARMS, StepState.DONE))
+            if (DeviceDataStore.Kind.SENTRY in have) put(RunStep.SENTRY, StepRecord(RunStep.SENTRY, StepState.DONE))
+        }
+        val synthetic = InspectionRun(
+            runId = "current:" + device,
+            device = device,
+            snapshot = emptySnapshot(device),
+            steps = steps,
+            createdAt = clock.instant(),
+            lastTouchedAt = clock.instant(),
+        )
+        return runStep(synthetic, step, caller)
+    }
+
+    private fun emptySnapshot(device: String): DeviceSnapshot = DeviceSnapshot(
+        deviceRef = DeviceRef(device),
+        takenAt = clock.instant(),
+        components = emptyList(),
+        opticalPorts = emptyMap(),
+        crossLinks = emptyList(),
+        alarms = emptyList(),
+        topologies = emptyList(),
+        missingPaths = emptySet(),
+    )
 
     /** 执行一步（同步；调用方保证这不是并发触发的同一会话——store 里没有跨线程执行同一 run 的入口）。 */
     suspend fun runStep(run: InspectionRun, step: RunStep, caller: AuthenticatedCaller?): StepOutcome {

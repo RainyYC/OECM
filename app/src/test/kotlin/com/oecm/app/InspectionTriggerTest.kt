@@ -781,6 +781,8 @@ class InspectionTriggerTest {
             //    多一条/少一条都要**有人看一眼**，这正是本用例的目的。
             val frozenWriteRoutes = setOf(
                 "POST /api/inspection/triggers",
+                // C 批次：无会话单步（打设备的那几步是写路径；conclude 是读，但路由同一条）
+                "POST /api/inspection/steps",
                 "POST /api/inspection/requests",
                 "POST /api/inspection/requests/approve",
                 "POST /api/inspection/requests/reject",
