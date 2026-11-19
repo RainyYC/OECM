@@ -740,6 +740,16 @@ class InspectionTriggerTest {
         try {
             val registered = runtime.webApi!!.registered()
             assertTrue(registered.size >= 2, "路由集合读不到（接缝失效）：$registered")
+
+            // ★★ 每条路由都必须**声明访问策略**（2026-11 补的网）。
+            //    这是"忘写检查 = 默认放行"那类缺陷的**结构性**防线：
+            //    `register()` 现在强制要策略，本断言再从**装配出来的真实面**上确认
+            //    没有一条是空的 —— 空串意味着"声明了但没名字"，与"没声明"同样危险。
+            val undeclared = registered.filter { it.policy.isBlank() }.map { "${it.method} ${it.path}" }
+            assertTrue(
+                undeclared.isEmpty(),
+                "这些路由没有声明访问策略（等于默认放行）：$undeclared",
+            )
             val nonGet = registered.filter { it.method != "GET" }.map { "${it.method} ${it.path}" }.toSet()
 
             // ⚠️⚠️ 【本断言的形态：断言**今天真实**的集合 —— 不跳过、不弱化】

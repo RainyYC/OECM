@@ -51,6 +51,7 @@ package com.oecm.app
 import com.oecm.engine.InspectionReport
 import com.oecm.host.device.DeviceTable
 import com.oecm.host.security.CredentialVault
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebHandler
 import com.oecm.host.web.WebRequest
@@ -88,6 +89,7 @@ object DeviceOverviewRoutes {
         server.register(
             "GET",
             PATH_DEVICE_OVERVIEW,
+            AccessPolicy.fixed(ApiCapability.DEVICE_READ),
             WebHandler { request -> handle(request, store, credentials, reportHub, pendingRequests) },
         )
         return server

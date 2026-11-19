@@ -21,6 +21,8 @@
  */
 package com.oecm.host.web
 
+import com.oecm.host.web.AccessDecision
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.audit.AuditResult
 import com.oecm.host.audit.InMemoryAuditLog
 import com.oecm.host.security.CapturingLogBackend
@@ -91,7 +93,7 @@ class HttpApiServerTest {
             verifier = verifier(),
             audit = ApiAccessAudit(auditLog, clock),
         )
-        s.register("GET", "/api/ping") {
+        s.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) {
             calls.incrementAndGet()
             WebResponse.json("""{"pong":true}""")
         }
@@ -321,7 +323,7 @@ class HttpApiServerTest {
             verifier = verifier(),
             audit = ApiAccessAudit(auditLog, clock),
         )
-        server.register("GET", "/api/boom") {
+        server.register("GET", "/api/boom", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) {
             throw IllegalStateException("$secretDetail: 连接池已关闭")
         }
         server.start()
@@ -369,14 +371,14 @@ class HttpApiServerTest {
     @DisplayName("注册期契约：方法白名单 / 路径形状 / 重复路由 / start 之后不得注册")
     fun registrationContract() {
         val server = HttpApiServer(requestedPort = 0, verifier = verifier(), audit = ApiAccessAudit(auditLog, clock))
-        assertThrows(IllegalArgumentException::class.java) { server.register("GETT", "/api/x") { WebResponse.json("{}") } }
-        assertThrows(IllegalArgumentException::class.java) { server.register("GET", "api/x") { WebResponse.json("{}") } }
-        assertThrows(IllegalArgumentException::class.java) { server.register("GET", "/api/x?y=1") { WebResponse.json("{}") } }
-        server.register("GET", "/api/x") { WebResponse.json("{}") }
-        assertThrows(IllegalStateException::class.java) { server.register("GET", "/api/x") { WebResponse.json("{}") } }
+        assertThrows(IllegalArgumentException::class.java) { server.register("GETT", "/api/x", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") } }
+        assertThrows(IllegalArgumentException::class.java) { server.register("GET", "api/x", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") } }
+        assertThrows(IllegalArgumentException::class.java) { server.register("GET", "/api/x?y=1", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") } }
+        server.register("GET", "/api/x", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") }
+        assertThrows(IllegalStateException::class.java) { server.register("GET", "/api/x", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") } }
         server.start()
         server.use {
-            assertThrows(IllegalStateException::class.java) { server.register("GET", "/api/y") { WebResponse.json("{}") } }
+            assertThrows(IllegalStateException::class.java) { server.register("GET", "/api/y", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") } }
             assertThrows(IllegalStateException::class.java) { server.start() }
         }
     }

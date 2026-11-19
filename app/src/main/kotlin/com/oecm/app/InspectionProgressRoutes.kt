@@ -26,6 +26,7 @@
  */
 package com.oecm.app
 
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebHandler
 import com.oecm.host.web.WebRequest
@@ -42,7 +43,7 @@ object InspectionProgressRoutes {
 
     internal fun register(server: WebServer, trigger: InspectionTrigger): WebServer {
         val handler = WebHandler { request -> handle(request, trigger) }
-        server.register("GET", PATH_INSPECTION_PROGRESS, handler)
+        server.register("GET", PATH_INSPECTION_PROGRESS, AccessPolicy.fixed(ApiCapability.INSPECTION_READ), handler)
         return server
     }
 

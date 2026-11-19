@@ -38,6 +38,7 @@ package com.oecm.app
 import com.oecm.host.approval.ApproverIdentity
 import com.oecm.host.approval.DecideOutcome
 import com.oecm.host.approval.InspectionRequest
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebRequest
 import com.oecm.host.web.WebResponse
@@ -75,11 +76,11 @@ object InspectionApprovalRoutes {
     )
 
     internal fun register(server: WebServer, approval: InspectionApproval, config: AppConfig, env: Map<String, String>): WebServer {
-        server.register("POST", PATH_REQUESTS) { r -> create(r, approval, config, env) }
-        server.register("GET", PATH_REQUESTS) { r -> read(r, approval) }
-        server.register("POST", PATH_APPROVE) { r -> decide(r, approval, approve = true) }
-        server.register("POST", PATH_REJECT) { r -> decide(r, approval, approve = false) }
-        server.register("POST", PATH_EXECUTE) { r -> execute(r, approval) }
+        server.register("POST", PATH_REQUESTS, AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST)) { r -> create(r, approval, config, env) }
+        server.register("GET", PATH_REQUESTS, AccessPolicy.listOrOwn("id", ApiCapability.APPROVAL_DECIDE)) { r -> read(r, approval) }
+        server.register("POST", PATH_APPROVE, AccessPolicy.fixed(ApiCapability.APPROVAL_DECIDE)) { r -> decide(r, approval, approve = true) }
+        server.register("POST", PATH_REJECT, AccessPolicy.fixed(ApiCapability.APPROVAL_DECIDE)) { r -> decide(r, approval, approve = false) }
+        server.register("POST", PATH_EXECUTE, AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST)) { r -> execute(r, approval) }
         return server
     }
 

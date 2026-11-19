@@ -30,6 +30,7 @@
  */
 package com.oecm.app
 
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebHandler
 import com.oecm.host.web.WebRequest
@@ -61,7 +62,7 @@ object InspectionTriggerRoutes {
         env: Map<String, String>,
     ): WebServer {
         val handler = WebHandler { request -> handle(request, trigger, config, env) }
-        server.register("POST", PATH_INSPECTION_TRIGGERS, handler)
+        server.register("POST", PATH_INSPECTION_TRIGGERS, AccessPolicy.fixed(ApiCapability.INSPECTION_TRIGGER), handler)
         return server
     }
 

@@ -117,7 +117,12 @@ data class WebResponse(
 }
 
 /** 一条已注册的路由（[WebServer.registered] 的返回元素）。 */
-data class RegisteredRoute(val method: String, val path: String)
+data class RegisteredRoute(
+    val method: String,
+    val path: String,
+    /** 该路由的访问策略标签（测试用：断言每条路由都**声明了**策略，而不是空/未设）。 */
+    val policy: String = "",
+)
 
 /** 路由处理体。**同步**执行（JDK 服务器是线程模型；一次请求一个线程）。 */
 fun interface WebHandler {
@@ -157,7 +162,13 @@ interface WebServer : AutoCloseable {
      * ⚠️ 只允许在 [start] **之前**注册（装配期一次性接线）：
      *    允许运行期注册会让"路由集合"可变，而路由集合是审计与鉴权判定的输入。
      */
-    fun register(method: String, path: String, handler: WebHandler)
+    /**
+     * 注册一条路由**并声明它的访问策略**。
+     *
+     * ⚠️ 策略是**必填**的（旧的三参数重载已删除）：漏声明在编译期就过不去，
+     *    而不是等到运行期"默认放行"。见 [AccessPolicy] 的说明。
+     */
+    fun register(method: String, path: String, policy: AccessPolicy, handler: WebHandler)
 
     /**
      * **只读**地列出已注册的路由（方法 + 路径，注册顺序）。

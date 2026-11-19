@@ -29,6 +29,7 @@
  */
 package com.oecm.app
 
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebRequest
 import com.oecm.host.web.WebResponse
@@ -72,10 +73,19 @@ internal object InspectionRunRoutes {
         catalog: () -> DeviceCatalog? = { null },
     ) {
         // catalog 用惰性访问器：装配期 AppRuntime 还没构造完。
-        server.register("POST", PATH_RUNS) { r -> create(r, runs(), config, clock, catalog()) }
-        server.register("GET", PATH_RUNS) { r -> read(r, runs(), clock) }
-        server.register("DELETE", PATH_RUNS) { r -> discard(r, runs(), clock) }
-        server.register("POST", PATH_RUN_STEPS) { r -> steps(r, steps(), runs(), clock) }
+        server.register("POST", PATH_RUNS, AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST)) { r -> create(r, runs(), config, clock, catalog()) }
+        server.register("GET", PATH_RUNS, AccessPolicy.fixed(ApiCapability.INSPECTION_READ)) { r -> read(r, runs(), clock) }
+        server.register("DELETE", PATH_RUNS, AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST)) { r -> discard(r, runs(), clock) }
+        // ⚠️ 按 query 选能力：`sentry` 步是**写设备**，其余步只读。
+            //    这正是"一个 required=CAP 参数不够"的那类路由（见 AccessPolicy 的说明）。
+            server.register(
+                "POST", PATH_RUN_STEPS,
+                AccessPolicy.byQuery(
+                    "step",
+                    mapOf("sentry" to ApiCapability.INSPECTION_TRIGGER),
+                    fallback = ApiCapability.INSPECTION_READ,
+                ),
+            ) { r -> steps(r, steps(), runs(), clock) }
     }
 
     // ========================================================================

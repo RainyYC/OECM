@@ -79,6 +79,7 @@ import com.oecm.host.device.DeviceProfile
 import com.oecm.host.security.DeviceCredential
 import com.oecm.host.security.Log
 import com.oecm.host.security.Logs
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebHandler
 import com.oecm.host.web.WebRequest
@@ -153,7 +154,7 @@ object DeviceCrossLinksRoutes {
         val handler = WebHandler { request ->
             handle(request, config, catalog(), env, clock, audit, transportFactory, readTimeoutMillis)
         }
-        server.register("GET", PATH_DEVICE_CROSS_LINKS, handler)
+        server.register("GET", PATH_DEVICE_CROSS_LINKS, AccessPolicy.fixed(ApiCapability.DEVICE_READ), handler)
         return server
     }
 

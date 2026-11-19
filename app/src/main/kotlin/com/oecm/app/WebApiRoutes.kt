@@ -47,6 +47,7 @@
  */
 package com.oecm.app
 
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebResponse
 import com.oecm.host.web.WebServer
@@ -90,7 +91,7 @@ object WebApiRoutes {
          */
         capability: ApiCapability = ApiCapability.INSPECTION_READ,
     ): WebServer {
-        server.register("GET", PATH_INSPECTION_REPORT) { request ->
+        server.register("GET", PATH_INSPECTION_REPORT, AccessPolicy.fixed(ApiCapability.INSPECTION_READ)) { request ->
             if (capability !in request.caller.capabilities) {
                 // 与触发路由同一形状的 403（能力不足是**对外可见**的代价，不回显令牌）。
                 return@register WebResponse(

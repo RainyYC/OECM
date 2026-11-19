@@ -53,6 +53,7 @@ import com.oecm.host.security.CredentialFieldLint
 import com.oecm.host.security.CredentialVault
 import com.oecm.host.security.FileCredentialVault
 import com.oecm.host.security.Secret
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.AuthenticatedCaller
 import com.oecm.host.web.WebRequest
@@ -130,16 +131,16 @@ object DeviceAdminRoutes {
         /** ★ 由**装配处**注入（它带着"这台设备已确认的锚"这个前提）⇒ 没有默认值。 */
         credentialValidator: CredentialValidator,
     ): WebServer {
-        server.register("GET", PATH_DEVICES) { r -> list(r, config, catalog(), credentials) }
-        server.register("POST", PATH_DEVICES) { r -> add(r, config, store, runtimeProvider, clock) }
-        server.register("DELETE", PATH_DEVICES) { r -> delete(r, config, store, credentials, runtimeProvider, clock) }
-        server.register("POST", PATH_CREDENTIALS) { r -> putCredential(r, config, store, credentials, runtimeProvider, clock, credentialValidator) }
-        server.register("POST", PATH_CREDENTIAL_TEST) { r -> testCredential(r, store, runtimeProvider, clock, credentialValidator) }
-        server.register("POST", PATH_CREDENTIAL_TEST_HOST) { r -> testCredentialHost(r, runtimeProvider, clock, credentialValidator) }
-        server.register("POST", PATH_TRUST_PROBE) { r -> probe(r, config, store, trust, runtimeProvider, clock) }
-        server.register("POST", PATH_TRUST_PROBE_HOST) { r -> probeHost(r, trust, runtimeProvider, clock) }
-        server.register("POST", PATH_TRUST_CONFIRM) { r -> confirm(r, config, store, trust, runtimeProvider, clock) }
-        server.register("DELETE", PATH_TRUST) { r -> revoke(r, config, store, trust, runtimeProvider, clock) }
+        server.register("GET", PATH_DEVICES, AccessPolicy.fixed(ApiCapability.DEVICE_READ)) { r -> list(r, config, catalog(), credentials) }
+        server.register("POST", PATH_DEVICES, AccessPolicy.fixed(ApiCapability.DEVICE_MANAGE)) { r -> add(r, config, store, runtimeProvider, clock) }
+        server.register("DELETE", PATH_DEVICES, AccessPolicy.fixed(ApiCapability.DEVICE_MANAGE)) { r -> delete(r, config, store, credentials, runtimeProvider, clock) }
+        server.register("POST", PATH_CREDENTIALS, AccessPolicy.fixed(ApiCapability.DEVICE_CREDENTIAL_WRITE)) { r -> putCredential(r, config, store, credentials, runtimeProvider, clock, credentialValidator) }
+        server.register("POST", PATH_CREDENTIAL_TEST, AccessPolicy.fixed(ApiCapability.DEVICE_CREDENTIAL_WRITE)) { r -> testCredential(r, store, runtimeProvider, clock, credentialValidator) }
+        server.register("POST", PATH_CREDENTIAL_TEST_HOST, AccessPolicy.fixed(ApiCapability.DEVICE_CREDENTIAL_WRITE)) { r -> testCredentialHost(r, runtimeProvider, clock, credentialValidator) }
+        server.register("POST", PATH_TRUST_PROBE, AccessPolicy.fixed(ApiCapability.DEVICE_MANAGE)) { r -> probe(r, config, store, trust, runtimeProvider, clock) }
+        server.register("POST", PATH_TRUST_PROBE_HOST, AccessPolicy.fixed(ApiCapability.DEVICE_MANAGE)) { r -> probeHost(r, trust, runtimeProvider, clock) }
+        server.register("POST", PATH_TRUST_CONFIRM, AccessPolicy.fixed(ApiCapability.DEVICE_MANAGE)) { r -> confirm(r, config, store, trust, runtimeProvider, clock) }
+        server.register("DELETE", PATH_TRUST, AccessPolicy.fixed(ApiCapability.DEVICE_MANAGE)) { r -> revoke(r, config, store, trust, runtimeProvider, clock) }
         return server
     }
 

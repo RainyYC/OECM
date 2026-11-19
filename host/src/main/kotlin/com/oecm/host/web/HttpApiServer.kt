@@ -68,7 +68,7 @@ class HttpApiServer(
 
     private data class RouteKey(val method: String, val path: String)
 
-    private val routes = LinkedHashMap<RouteKey, WebHandler>()
+    private val routes = LinkedHashMap<RouteKey, RouteEntry>()
     private val started = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
 
@@ -85,9 +85,9 @@ class HttpApiServer(
         get() = server?.address?.address
 
     override fun registered(): List<RegisteredRoute> =
-        routes.keys.map { RegisteredRoute(it.method, it.path) }
+        routes.entries.map { (k, v) -> RegisteredRoute(k.method, k.path, v.policy.label()) }
 
-    override fun register(method: String, path: String, handler: WebHandler) {
+    override fun register(method: String, path: String, policy: AccessPolicy, handler: WebHandler) {
         check(!started.get()) {
             "路由只能在 start() 之前注册：运行期改路由集合会让审计与鉴权判定的输入变得不可复现"
         }
@@ -99,7 +99,7 @@ class HttpApiServer(
         require(path.startsWith("/")) { "路由路径必须以 / 开头：'$path'" }
         require(!path.contains('?')) { "路由路径不得含查询串：'$path'（查询参数在 handler 里取）" }
         val key = RouteKey(normalizedMethod, path)
-        check(routes.put(key, handler) == null) { "路由重复注册：$normalizedMethod $path" }
+        check(routes.put(key, RouteEntry(policy, handler)) == null) { "路由重复注册：$normalizedMethod $path" }
     }
 
     override fun start(): Int {
@@ -199,8 +199,8 @@ class HttpApiServer(
             caller = authenticated
 
             // ---- 3) 路由查找 ----
-            val handler = routes[RouteKey(method, path)]
-            if (handler == null) {
+            val entry = routes[RouteKey(method, path)]
+            if (entry == null) {
                 val status = if (routes.keys.any { it.path == path }) 405 else 404
                 val response = WebResponse.error(
                     status,
@@ -213,10 +213,39 @@ class HttpApiServer(
                 return
             }
 
+            // ---- 3.5) 访问策略（**先于读 body、先于 handler**）----
+            //   ⚠️ 401 已经在上一步发生过 ⇒ 这里不存在"未认证先判权"。
+            //   ⚠️ 用 head 版请求判定：策略只看 method/path/query/headers，
+            //      不读 body —— 未授权的请求不该先把 body 读进内存。
+            val head = requestHead(exchange, authenticated)
+            val decision = entry.policy.check(authenticated, head)
+            if (decision is AccessDecision.Deny) {
+                // ⚠️ 403 的 body 必须带 `required` 与 `source`（契约 §5.4）：
+                //    "缺哪个能力、你是什么来源"是这条拒绝**唯一可据以自救**的信息。
+                //    只给一句 message 会让调用方只能猜（旧实现是每个 handler 自己拼的，
+                //    现在统一在这里拼 —— 形状只有这样才不可能某个路由漏字段）。
+                val response = if (decision.required != null) {
+                    WebResponse(
+                        decision.status,
+                        "{\"error\":" + WebResponse.quote(decision.code) +
+                            ",\"message\":" + WebResponse.quote(decision.message) +
+                            ",\"required\":" + WebResponse.quote(decision.required) +
+                            ",\"source\":" + WebResponse.quote(authenticated.source.wire) + "}",
+                    )
+                } else {
+                    WebResponse.error(decision.status, decision.code, decision.message)
+                }
+                audit.recordAuthorized(authenticated, method, path, response.status, elapsedMs(startedAt))
+                audited = true
+                respond(exchange, response)
+                log.debug("HTTP ${response.status}：$method $path（${decision.code}）")
+                return
+            }
+
             // ---- 4) 执行 handler ----
             // ⚠️ 这里**只算响应**、不回：回响应必须排在审计**之后**（见下方"次序"注释）。
             val response = try {
-                handler.handle(requestOf(exchange, authenticated))
+                entry.handler.handle(requestOf(exchange, authenticated))
             } catch (e: Throwable) {
                 if (e is InterruptedException) Thread.currentThread().interrupt()
                 // ⚠️ 堆栈只进**服务端日志**（它会脱敏），响应体只给稳定 code。
@@ -243,6 +272,18 @@ class HttpApiServer(
             exchange.close()
         }
     }
+
+    /** 只含"判定需要"的部分（**不读 body**）：策略与 404 判定都用它。 */
+    private fun requestHead(exchange: HttpExchange, caller: AuthenticatedCaller): WebRequest = WebRequest(
+        method = exchange.requestMethod.uppercase(),
+        path = exchange.requestURI.path ?: "/",
+        query = parseQuery(exchange.requestURI.rawQuery),
+        headers = exchange.requestHeaders.entries.associate { (k, v) -> k.lowercase() to (v.firstOrNull() ?: "") },
+        body = "",
+        caller = caller,
+    )
+
+    private data class RouteEntry(val policy: AccessPolicy, val handler: WebHandler)
 
     private fun requestOf(exchange: HttpExchange, caller: AuthenticatedCaller): WebRequest = WebRequest(
         method = exchange.requestMethod.uppercase(),

@@ -63,6 +63,7 @@ import com.oecm.host.security.DeviceCredential
 import com.oecm.host.device.DeviceProfile
 import com.oecm.host.security.Log
 import com.oecm.host.security.Logs
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebHandler
 import com.oecm.host.web.WebRequest
@@ -142,7 +143,7 @@ object SentryStartRoutes {
                 stallTimeoutMs, pollIntervalMs, confirmTimeout, snapshotCache,
             )
         }
-        server.register("POST", PATH_SENTRY_START, handler)
+        server.register("POST", PATH_SENTRY_START, AccessPolicy.fixed(ApiCapability.DEVICE_MANAGE), handler)
         return server
     }
 

@@ -28,6 +28,7 @@ import com.oecm.host.approval.ApproverIdentity
 import com.oecm.host.approval.DecideOutcome
 import com.oecm.host.approval.InspectionRequest
 import com.oecm.host.security.CredentialFieldLint
+import com.oecm.host.web.AccessPolicy
 import com.oecm.host.web.ApiCapability
 import com.oecm.host.web.WebRequest
 import com.oecm.host.web.WebResponse
@@ -54,14 +55,14 @@ object DeviceChangeRequestRoutes {
     )
 
     internal fun register(server: WebServer, requests: DeviceChangeRequests, config: AppConfig): WebServer {
-        server.register("POST", PATH_REQUESTS) { r -> create(r, requests) }
-        server.register("GET", PATH_REQUESTS) { r ->
+        server.register("POST", PATH_REQUESTS, AccessPolicy.fixed(ApiCapability.DEVICE_REQUEST)) { r -> create(r, requests) }
+        server.register("GET", PATH_REQUESTS, AccessPolicy.listOrOwn("id", ApiCapability.APPROVAL_DECIDE)) { r ->
             // 同一个路径两种行为：带 `?id=` ⇒ 单条（本人或批准人）；不带 ⇒ 待批列表（要 approval.decide）。
             if (r.query[QUERY_ID].isNullOrBlank()) list(r, requests) else one(r, requests)
         }
-        server.register("POST", PATH_APPROVE) { r -> decide(r, requests, approve = true) }
-        server.register("POST", PATH_REJECT) { r -> decide(r, requests, approve = false) }
-        server.register("POST", PATH_EXECUTE) { r -> execute(r, requests) }
+        server.register("POST", PATH_APPROVE, AccessPolicy.fixed(ApiCapability.APPROVAL_DECIDE)) { r -> decide(r, requests, approve = true) }
+        server.register("POST", PATH_REJECT, AccessPolicy.fixed(ApiCapability.APPROVAL_DECIDE)) { r -> decide(r, requests, approve = false) }
+        server.register("POST", PATH_EXECUTE, AccessPolicy.fixed(ApiCapability.DEVICE_REQUEST)) { r -> execute(r, requests) }
         return server
     }
 
