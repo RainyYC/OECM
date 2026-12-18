@@ -82,7 +82,24 @@ class SwitchPortLoadTest {
         <SW>
     """.trimIndent()
 
-    private fun outputsFor(brief: String = briefFixture, detail: String = detailFixture): List<CliCommandOutput> = listOf(
+    private val configFixture = """
+        <SW> display current-configuration | include flow-stat
+        set flow-stat interval 300
+        <SW>
+    """.trimIndent()
+
+    private fun outputsFor(
+        brief: String = briefFixture,
+        config: String = configFixture,
+    ): List<CliCommandOutput> = listOf(
+        CliCommandOutput(SwitchCliCommands.DISPLAY_INTERFACE_BRIEF, brief),
+        CliCommandOutput(SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG, config),
+    )
+
+    private fun legacyDetailOutputs(
+        brief: String = briefFixture,
+        detail: String = detailFixture,
+    ): List<CliCommandOutput> = listOf(
         CliCommandOutput(SwitchCliCommands.DISPLAY_INTERFACE_BRIEF, brief),
         CliCommandOutput(SwitchCliCommands.DISPLAY_INTERFACE, detail),
     )
@@ -283,7 +300,7 @@ class SwitchPortLoadTest {
     // ========================================================================
 
     @Test
-    @DisplayName("VRP brief/detail 解析：拆分口 :1/:2 保留、-(缺值)保持 null、窗口来自设备输出")
+    @DisplayName("VRP brief + flow-stat 配置解析：拆分口 :1/:2 保留、-(缺值)保持 null、窗口来自配置")
     fun parserNormalizesBriefAndWindows() {
         val parsed = SwitchPortCliParser.parse(outputsFor())
         assertEquals(4, parsed.briefRowCount)
@@ -301,10 +318,136 @@ class SwitchPortLoadTest {
         assertNull(p3.outUti)
         assertEquals("down", p3.phy)
         assertEquals("down", p3.protocol)
-        assertEquals(30, p3.windowSec)
+        assertEquals(300, p3.windowSec)
         val p4 = parsed.rows.getValue("400GE1/0/4:1")
         assertEquals(12.5, p4.inUti)
         assertNull(p4.outUti)
+    }
+
+    @Test
+    @DisplayName("flow-stat 配置窗口：读取 10/60；无配置行默认 300；报错/空/截断保持未知不回退 300")
+    fun configFlowStatWindowsDefaultsAndErrors() {
+        fun parsedWith(config: String) = SwitchPortCliParser.parse(outputsFor(config = config))
+
+        val p10 = parsedWith(
+            """
+            <SW> display current-configuration | include flow-stat
+            set flow-stat interval 10
+            <SW>
+            """.trimIndent(),
+        )
+        assertEquals(10, p10.globalWindowSec)
+        assertEquals(10, p10.rows.getValue("400GE1/0/1:1").windowSec)
+        assertEquals(10, p10.rows.getValue("400GE1/0/3:1").windowSec)
+
+        val p60 = parsedWith(
+            """
+            <SW> display current-configuration | include flow-stat
+            set flow-stat interval 60
+            <SW>
+            """.trimIndent(),
+        )
+        assertEquals(60, p60.globalWindowSec)
+        assertTrue(p60.rows.values.all { it.windowSec == 60 })
+
+        val default300 = parsedWith(
+            """
+            <SW> display current-configuration | include flow-stat
+            <SW>
+            """.trimIndent(),
+        )
+        assertEquals(300, default300.globalWindowSec)
+        assertEquals(300, default300.rows.getValue("400GE1/0/1:1").windowSec)
+
+        // 配置查询给出的窗口优先于旧 brief 行自带的 Window 列（显式配置与缺省 300 都优先）。
+        val briefWithOldWindows = """
+            Interface PHY Protocol InUti OutUti Window
+            400GE1/0/1:1 up up 0.10% 0.20% 10s
+            400GE1/0/3:1 up up 0.10% 0.20% 30s
+        """.trimIndent()
+        fun parsedWithBriefAndConfig(config: String) = SwitchPortCliParser.parse(
+            listOf(
+                CliCommandOutput(SwitchCliCommands.DISPLAY_INTERFACE_BRIEF, briefWithOldWindows),
+                CliCommandOutput(SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG, config),
+            ),
+        )
+        val overriddenByExplicit = parsedWithBriefAndConfig(
+            """
+            <SW> display current-configuration | include flow-stat
+            set flow-stat interval 60
+            <SW>
+            """.trimIndent(),
+        )
+        assertEquals(60, overriddenByExplicit.globalWindowSec)
+        assertEquals(60, overriddenByExplicit.rows.getValue("400GE1/0/1:1").windowSec)
+        assertEquals(60, overriddenByExplicit.rows.getValue("400GE1/0/3:1").windowSec)
+        val overriddenByDefault = parsedWithBriefAndConfig(
+            """
+            <SW> display current-configuration | include flow-stat
+            <SW>
+            """.trimIndent(),
+        )
+        assertEquals(300, overriddenByDefault.globalWindowSec)
+        assertEquals(300, overriddenByDefault.rows.getValue("400GE1/0/1:1").windowSec)
+        assertEquals(300, overriddenByDefault.rows.getValue("400GE1/0/3:1").windowSec)
+
+        val commandError = parsedWith(
+            """
+            <SW> display current-configuration | include flow-stat
+            Error: Unrecognized command found at '^' position.
+            <SW>
+            """.trimIndent(),
+        )
+        assertNull(commandError.globalWindowSec)
+        assertTrue(commandError.rows.values.all { it.windowSec == null })
+
+        // 看到 flow-stat 配置行但数值非法/≤0 属于配置异常，不得误判为"无配置行"而默认 300。
+        for (badLine in listOf(
+            "set flow-stat interval 0",
+            "set flow-stat interval bad",
+            "set flow-stat interval -1",
+            "set flow-stat interval",
+        )) {
+            val bad = parsedWith(
+                """
+                <SW> display current-configuration | include flow-stat
+                $badLine
+                <SW>
+                """.trimIndent(),
+            )
+            assertNull(bad.globalWindowSec, "非法配置行应保持窗口未知：$badLine")
+            assertTrue(bad.rows.values.all { it.windowSec == null }, "非法配置行不得给端口窗口：$badLine")
+        }
+
+        val emptyResponse = parsedWith("")
+        assertNull(emptyResponse.globalWindowSec)
+        assertTrue(emptyResponse.rows.values.all { it.windowSec == null })
+
+        val truncatedResponse = parsedWith(
+            "<SW> display current-configuration | include flow-stat\r\n",
+        )
+        assertNull(truncatedResponse.globalWindowSec)
+        assertTrue(truncatedResponse.rows.values.all { it.windowSec == null })
+
+        // 任意非提示符/不可识别输出（没有 Error/Unrecognized 字样）也不得被当作
+        // "命令成功但无配置行"而默认 300。
+        for (arbitrary in listOf(
+            "Failure: something went wrong",
+            "unrelated output without prompt",
+            "<SW> display current-configuration | include flow-stat\r\nFailure: partial output",
+        )) {
+            val unknown = parsedWith(arbitrary)
+            assertNull(unknown.globalWindowSec, "任意非完整输出应保持窗口未知：$arbitrary")
+            assertTrue(unknown.rows.values.all { it.windowSec == null }, "任意非完整输出不得给端口窗口：$arbitrary")
+        }
+    }
+
+    @Test
+    @DisplayName("旧 detail 输出兼容：没有配置查询命令时仍从 Last N seconds 解析窗口")
+    fun legacyDetailOutputStillParses() {
+        val parsed = SwitchPortCliParser.parse(legacyDetailOutputs())
+        assertEquals(300, parsed.rows.getValue("400GE1/0/1:1").windowSec)
+        assertEquals(30, parsed.rows.getValue("400GE1/0/3:1").windowSec)
     }
 
     @Test
@@ -559,13 +702,15 @@ class SwitchPortLoadTest {
             assertTrue(json.contains("\"inUti\":0.84,\"outUti\":0.84"), json)
             // 拓扑中存在的端口但设备输出里缺失 / '-' 都必须是 null，而不是 0。
             assertTrue(json.contains("\"port\":\"400GE1/0/9:1\""), "缺失于设备输出的拓扑端口仍列出")
-            assertTrue(json.contains("\"windowStandard\":false"), "混合窗口/并列按最小选出的非标准窗口")
+            assertTrue(json.contains("\"windowStandard\":true"), "配置统一 300 时各机均为标准窗口")
             assertTrue(json.contains("\"port\":\"400GE1/0/9:1\",\"phy\":null,\"protocol\":null,\"inUti\":null,\"outUti\":null"), json)
             val openedHosts = f.factory.configs.map { it.host }.toSet()
             assertEquals(setOf("192.0.2.21", "192.0.2.22", "192.0.2.31", "192.0.2.32"), openedHosts)
             assertTrue(f.factory.commands.all { SwitchCliCommands.isAllowed(it) }, "${f.factory.commands}")
             assertTrue(f.factory.commands.any { it == SwitchCliCommands.DISPLAY_INTERFACE_BRIEF })
-            assertTrue(f.factory.commands.any { it == SwitchCliCommands.DISPLAY_INTERFACE })
+            assertTrue(f.factory.commands.any { it == SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG })
+            assertFalse(f.factory.commands.any { it == SwitchCliCommands.DISPLAY_INTERFACE })
+            assertFalse(f.factory.commands.any { it == SwitchCliCommands.SCREEN_LENGTH_TEMPORARY })
             // 连接配置 22 端口、toString 遮蔽口令；API 响应不出现口令或令牌。
             assertTrue(f.factory.configs.all { it.port == 22 })
             assertTrue(f.factory.configs.none { it.toString().contains(SECRET_PASSWORD) })
@@ -576,6 +721,56 @@ class SwitchPortLoadTest {
             assertTrue(json.contains("\"pollIntervalSec\":10"), json)
             load.close()
         } finally {
+            f.close()
+        }
+    }
+
+    @Test
+    @DisplayName("服务：各机配置窗口 10/10/60/报错，动态众数取 10；未知窗口不投票且 windowStandard=null")
+    fun serviceDynamicWindowFromFlowStatConfigAndUnknown(@TempDir dir: Path) {
+        val f = Fixture(dir)
+        val load = f.newSwitchService()
+        try {
+            for (host in listOf("192.0.2.21", "192.0.2.22", "192.0.2.31", "192.0.2.32")) {
+                f.addDevice("sw-${host.takeLast(2)}", host)
+            }
+            f.factory.handler = { config, _ ->
+                val flowLine = when (config.host) {
+                    "192.0.2.21", "192.0.2.22" -> "set flow-stat interval 10"
+                    "192.0.2.31" -> "set flow-stat interval 60"
+                    "192.0.2.32" -> "Error: Unrecognized command found at '^' position."
+                    else -> error("unexpected host ${config.host}")
+                }
+                outputsFor(
+                    config = """
+                        <SW> display current-configuration | include flow-stat
+                        $flowLine
+                        <SW>
+                    """.trimIndent(),
+                )
+            }
+            f.topology.onTopologyInstalled = { load.onTopologyChanged(it) }
+            f.topology.importJson(liveFormatBody())
+            f.waitFor {
+                Regex("\"status\":\"FRESH\"").findAll(load.viewJson()).count() == 4
+            }
+            val json = load.viewJson()
+            assertTrue(json.contains("\"standardWindowSec\":10,\"windowSec\":10"), json)
+            assertTrue(json.contains("\"windowStandard\":true"), json)
+            assertTrue(switchJsonFor(json, "192.0.2.21").contains("\"windowSec\":10,\"windowStandard\":true"), json)
+            assertTrue(switchJsonFor(json, "192.0.2.22").contains("\"windowSec\":10,\"windowStandard\":true"), json)
+            assertTrue(switchJsonFor(json, "192.0.2.31").contains("\"windowSec\":60,\"windowStandard\":false"), json)
+            assertTrue(switchJsonFor(json, "192.0.2.32").contains("\"windowSec\":null,\"windowStandard\":null"), json)
+            assertEquals(8, f.factory.commands.size, "${f.factory.commands}")
+            assertTrue(
+                f.factory.commands.all {
+                    it == SwitchCliCommands.DISPLAY_INTERFACE_BRIEF ||
+                        it == SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG
+                },
+                "${f.factory.commands}",
+            )
+        } finally {
+            load.close()
             f.close()
         }
     }

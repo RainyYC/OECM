@@ -72,16 +72,34 @@ internal object SwitchPortCliParser {
             "\\s+(?:current\\s+state\\s*:|is\\s+(?:up|down)\\b|line\\s+protocol)",
         RegexOption.IGNORE_CASE,
     )
+    private val FLOW_STAT_HINT = Regex(
+        """set\s+flow-stat\s+interval\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val FLOW_STAT_DIRECTIVE = Regex(
+        """^set\s+flow-stat\s+interval\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val FLOW_STAT_INTERVAL_LINE = Regex(
+        """^set\s+flow-stat\s+interval\s+(\d+)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val CLI_ERROR = Regex("""(?:^|\s)(?:Error|Unrecognized)\b""", RegexOption.IGNORE_CASE)
+    private const val DEFAULT_FLOW_STAT_WINDOW_SEC = 300
 
-    /** 解析设备输出（可包含 brief 与 detail 两条命令的原始回显）。 */
+    /** 解析设备输出（brief + flow-stat 配置；兼容旧的 detail 输出）。 */
     fun parse(outputs: List<CliCommandOutput>): ParsedSwitchCli {
         val briefTexts = ArrayList<String>()
         val detailTexts = ArrayList<String>()
+        val configTexts = ArrayList<String>()
         for (o in outputs) {
-            if (o.command == SwitchCliCommands.DISPLAY_INTERFACE_BRIEF || looksLikeBrief(o.output)) {
-                briefTexts += o.output
-            } else {
-                detailTexts += o.output
+            when {
+                o.command == SwitchCliCommands.DISPLAY_INTERFACE_BRIEF || looksLikeBrief(o.output) ->
+                    briefTexts += o.output
+                o.command == SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG ||
+                    FLOW_STAT_HINT.containsMatchIn(o.output) ->
+                    configTexts += o.output
+                else -> detailTexts += o.output
             }
         }
         val rows = LinkedHashMap<String, CliPortRow>()
@@ -94,14 +112,62 @@ internal object SwitchPortCliParser {
             briefGlobalWindows += parsed.windowSecs
         }
         val detail = parseDetailWindows(detailTexts.joinToString("\n"))
-        val globalWindow = modeWindow(briefGlobalWindows + detail.globalWindows)
+        val configuredWindows = ArrayList<Int>()
+        var configMalformed = false
+        for (text in configTexts) {
+            for (rawLine in text.lines()) {
+                val line = rawLine.trim()
+                if (!FLOW_STAT_DIRECTIVE.containsMatchIn(line)) continue
+                val value = FLOW_STAT_INTERVAL_LINE.matchEntire(line)
+                    ?.groupValues?.get(1)?.toIntOrNull()
+                    ?.takeIf { it > 0 }
+                if (value == null) configMalformed = true else configuredWindows += value
+            }
+        }
+        val configPresent = configTexts.isNotEmpty()
+        val configFailed = configTexts.any { CLI_ERROR.containsMatchIn(it) }
+        val configComplete = configTexts.any { text ->
+            text.isNotBlank() && !CLI_ERROR.containsMatchIn(text) && isCompleteCliResponse(text)
+        }
+        // 配置查询是当前采集器的窗口来源。命令报错或响应不完整时保持未知，
+        // 绝不回退到 300；非法/非正的 flow-stat 行同样属于配置异常，不能当成"缺行"默认 300。
+        val rejectConfig = configPresent && (configFailed || !configComplete || configMalformed)
+        val configuredWindow = modeWindow(configuredWindows)
+        val globalWindow = when {
+            rejectConfig -> null
+            configPresent && configComplete -> configuredWindow ?: DEFAULT_FLOW_STAT_WINDOW_SEC
+            else -> modeWindow(briefGlobalWindows + detail.globalWindows)
+        }
         val merged = LinkedHashMap<String, CliPortRow>()
         for ((port, row) in rows) {
-            val window = row.windowSec ?: detail.byPort[port] ?: globalWindow
+            // 配置查询完整时，其显式 flow-stat 配置（或确认缺行后的默认 300）优先于
+            // 旧 brief 行/detail 窗口；仅在没有配置查询输出的旧路径才回退到行窗口。
+            val window = when {
+                rejectConfig -> null
+                configPresent && configComplete -> globalWindow
+                else -> row.windowSec ?: detail.byPort[port] ?: globalWindow
+            }
             merged[port] = row.copy(windowSec = window)
         }
         if (briefRows == 0) throw SwitchCliParseException("未在设备输出中找到接口 brief 表")
-        return ParsedSwitchCli(merged, globalWindow, briefRows)
+        return ParsedSwitchCli(merged, if (rejectConfig) null else globalWindow, briefRows)
+    }
+
+    private fun isCompleteCliResponse(text: String): Boolean {
+        val trimmed = text.trimEnd()
+        if (trimmed.isBlank()) return false
+        // 配置查询成功必须是一段可识别的完整 shell 记录：含命令回显或以提示符开头，
+        // 且以提示符收尾。纯任意文本/截断输出一律不算成功（不能据此默认 300）。
+        val last = trimmed.last()
+        if (last != '>' && last != ']' && last != '#' && last != '$') return false
+        val lineStart = trimmed.lastIndexOfAny(charArrayOf('\n', '\r')) + 1
+        val lastLine = trimmed.substring(lineStart).trim()
+        if (lastLine.isEmpty() || lastLine.length > 120) return false
+        if (trimmed.contains("display current-configuration", ignoreCase = true)) return true
+        val firstLine = trimmed.lineSequence().first().trim()
+        val firstToken = firstLine.takeWhile { !it.isWhitespace() }
+        return firstToken.length <= 120 &&
+            firstToken.lastOrNull() in setOf('>', ']', '#', '$')
     }
 
     private data class BriefResult(

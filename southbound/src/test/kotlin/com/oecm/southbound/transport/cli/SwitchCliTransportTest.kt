@@ -15,10 +15,15 @@ import org.junit.jupiter.api.Test
 class SwitchCliTransportTest {
 
     @Test
-    @DisplayName("命令白名单只允许两条只读 display；任何配置/写入/拼接命令都拒绝")
+    @DisplayName("命令白名单只允许固定只读查询；screen-length 仅会话初始化、不对外；写入/拼接命令都拒绝")
     fun onlyReadOnlyDisplayCommandsAllowed() {
         assertTrue(SwitchCliCommands.isAllowed("display interface brief"))
         assertTrue(SwitchCliCommands.isAllowed("display interface"))
+        assertTrue(SwitchCliCommands.isAllowed("display current-configuration | include flow-stat"))
+        assertFalse(SwitchCliCommands.isAllowed(SwitchCliCommands.SCREEN_LENGTH_TEMPORARY))
+        assertThrows(IllegalArgumentException::class.java) {
+            SwitchCliCommands.requireAllowed(SwitchCliCommands.SCREEN_LENGTH_TEMPORARY)
+        }
         val rejected = listOf(
             "system-view",
             "undo shutdown",
@@ -31,6 +36,12 @@ class SwitchCliTransportTest {
             "display interface brief ; reboot",
             "display interface brief\nsystem-view",
             "display interface brief | include up",
+            "display current-configuration",
+            "display current-configuration | include flow-stat ; reboot",
+            "display current-configuration | include flow-stat\nsystem-view",
+            "display current-configuration | include flow-stat | include up",
+            "screen-length 0 temporary",
+            "screen-length 0",
             "",
             " display interface brief",
         )
@@ -39,7 +50,11 @@ class SwitchCliTransportTest {
             assertThrows(IllegalArgumentException::class.java) { SwitchCliCommands.requireAllowed(cmd) }
         }
         assertEquals(
-            setOf("display interface brief", "display interface"),
+            setOf(
+                "display interface brief",
+                "display interface",
+                "display current-configuration | include flow-stat",
+            ),
             SwitchCliCommands.ALLOWED,
         )
     }

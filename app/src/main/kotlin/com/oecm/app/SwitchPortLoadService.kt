@@ -8,7 +8,8 @@
  *   · 设备绑定沿用既有 DeviceRegistry 闸门（管理 IP 精确唯一匹配、host-key 信任锚、
  *     凭据引用）；任何绑定/认证/信任失败都不建立连接，只记录稳定错误码；
  *   · 凭据仅在建立 CLI 会话时从后端凭据库取出，用完即擦；不写日志、不进响应、不进文件名；
- *   · 只读命令固定为两条 display（见 southbound SwitchCliCommands 白名单），不可传入任意命令；
+ *   · 只读业务命令固定为 brief 表与 flow-stat 配置查询（见 southbound SwitchCliCommands 白名单），
+ *     不可传入任意命令；关闭分页由 CLI 会话初始化内部完成，不暴露为业务命令；
  *   · 设备之间最多 maxConcurrentReads 台并发；同一设备任何时刻最多一个在途会话；
  *   · 失败保留上次成功快照并标 STALE；超过保留期标 UNAVAILABLE，不把旧值/失败伪装成 0。
  *
@@ -278,7 +279,7 @@ internal class SwitchPortLoadService(
                             val outputs: List<CliCommandOutput> = session.runCommands(
                                 listOf(
                                     SwitchCliCommands.DISPLAY_INTERFACE_BRIEF,
-                                    SwitchCliCommands.DISPLAY_INTERFACE,
+                                    SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG,
                                 ),
                             )
                             SwitchPortCliParser.parse(outputs)

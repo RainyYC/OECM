@@ -66,6 +66,8 @@ class SwitchPortLoadRoutesTest {
             object : SwitchCliSession {
                 override fun runCommands(commands: List<String>): List<CliCommandOutput> {
                     assertTrue(commands.all { SwitchCliCommands.isAllowed(it) })
+                    assertTrue(commands.contains(SwitchCliCommands.DISPLAY_INTERFACE_BRIEF))
+                    assertTrue(commands.contains(SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG))
                     return listOf(
                         CliCommandOutput(
                             SwitchCliCommands.DISPLAY_INTERFACE_BRIEF,
@@ -76,12 +78,11 @@ class SwitchPortLoadRoutesTest {
                             """.trimIndent(),
                         ),
                         CliCommandOutput(
-                            SwitchCliCommands.DISPLAY_INTERFACE,
+                            SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG,
                             """
-                            400GE1/0/1:1 current state : UP
-                            Last 300 seconds input rate 100 bits/sec, 1 packets/sec
-                            400GE1/0/2:1 current state : UP
-                            Last 30 seconds input rate 100 bits/sec, 1 packets/sec
+                            <SW> display current-configuration | include flow-stat
+                            set flow-stat interval 300
+                            <SW>
                             """.trimIndent(),
                         ),
                     )
