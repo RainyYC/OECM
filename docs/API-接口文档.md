@@ -111,12 +111,14 @@ Authorization: Bearer <token>
 | `device.manage` | 加设备 / 删设备 / 确认或撤销信任锚 / 手动触发哨兵 |
 | `device.credential.write` | 写/覆盖设备口令（**比 device.manage 更强**） |
 | `device.request` | 发起**设备变更申请**（加/删/改凭据/确认锚） |
+| `network.topology.import` | 导入 OXC 组网拓扑（写网管数据库；默认不授 Agent） |
+| `network.topology.refresh` | 手动触发组网交叉只读刷新（还需 `device.read`；默认不授 Agent） |
 
 **来源上限（不可配置）：**
 
 | 来源 | 上限 |
 |---|---|
-| `human` | 全部 8 个 |
+| `human` | 全部 10 个 |
 | `agent` | `inspection.read`、`inspection.request`、`device.read`、`device.request`（**不能直接触发、不能批准**） |
 
 ### 1.4 401 与 403 的分界（测试最容易搞混的一条）
@@ -179,6 +181,14 @@ Authorization: Bearer <token>
 | 502 | `sentry_start_failed` | 哨兵启动 | 写失败（附 `error_tag`/`error_app_tag`/`device_message`） |
 | 502 | `sentry_session_changed` | 哨兵启动 | 写序列中途会话变了（附 `expected_session`/`actual_session`） |
 | 502 | `sentry_timeout` | 哨兵启动 | 轮询超时（终态未落定） |
+| 400 | `bad_request` | 组网拓扑 | 非法 JSON / 缺必填结构 / 刷新体非 `{}` |
+| 409 | `topology_not_imported` | 组网拓扑刷新 | 尚未导入拓扑 |
+| 409 | `revision_mismatch` | 组网拓扑导入 | `If-Match` 指定的 revision 已过时（附当前 `revision`） |
+| 413 | `payload_too_large` | 组网拓扑导入 | 请求体超过 16 MiB |
+| 415 | `unsupported_media_type` | 组网拓扑导入 | `Content-Type` 不是 `application/json` |
+| 422 | `unsupported_version` / `unsupported_message_type` | 组网拓扑导入 | 版本或消息类型不在首版白名单 |
+| 422 | `invalid_reference` / `invalid_port` / `port_mapping_conflict` / `no_mapped_ports` | 组网拓扑导入 | 语义校验失败（附字段 `path`） |
+| 500 | `persist_failed` | 组网拓扑导入 | 落库失败，未切换旧快照 |
 
 ⚠️ **409 与 429 含义不同**：409 = 这台设备**正在跑**（等它跑完再触发，别当失败重试）；
 429 = **间隔太短**（按 `Retry-After` 等）。
@@ -187,7 +197,7 @@ Authorization: Bearer <token>
 
 ## 3. 路由总表
 
-> 共 **33 个「方法 + 路径」组合 / 24 个路径**。下表"能力"= 首检能力（缺 ⇒ 403）。
+> 共 **36 个「方法 + 路径」组合 / 27 个路径**。下表"能力"= 首检能力（缺 ⇒ 403）。
 > ⚠️ 这个数是**手数**出来的，改路由时**必须同步改它**（历史遗留：分步巡检 6 条曾只写在 §4.13，
 > 总表漏计数，生成覆盖清单时会漏掉它们）。
 
@@ -224,6 +234,9 @@ Authorization: Bearer <token>
 | 29 | POST | `/api/inspection/steps?device=&step=` | 取数/sentry：`inspection.trigger` | **跑一步取数**（同步；同设备单飞） | ✅ |
 | 30 | DELETE | `/api/inspection/steps?device=` | `inspection.request` | 清掉这台设备的当前数据（历史保留） | ✅ |
 | 31 | GET | `/api/inspection/conclusion?device=` | `inspection.read` | **实时结论**（当前数据的纯函数；有部分数据也出） | ✅ |
+| 32 | POST | `/api/network/topology/import` | `network.topology.import` | **写网管拓扑快照**（不写设备） | ✅ 自动化 |
+| 33 | GET | `/api/network/topology/view` | `device.read` | 只读缓存（不触发 NETCONF） | ✅ 自动化 |
+| 34 | POST | `/api/network/topology/refresh` | `network.topology.refresh` + `device.read` | 只读刷新（后端调度读设备） | ✅ 自动化 |
 
 （第 13 行是"任务清单里以为有、代码里只有 DELETE"的那条，见 §9。）
 
@@ -626,6 +639,98 @@ USERNAME=u PASSWORD=p tools/api-inspection-smoke.sh
 | 6 | 结论 200，`missing` 为空、`reports` 非空 |
 | 7 | `step=conclude` / `step=nope` / 缺 `device` ⇒ 400；未知设备 ⇒ 404 |
 | 8 | 只采组件 ⇒ 200 + `missing` 非空 + 至少一项 `DATA_NOT_COLLECTED` |
+
+---
+
+## 4.14 OXC 组网交叉视图（新增；后端主路径）
+
+**信源边界**：外部 JSON 只提供 `oxc_nodes` / `leaf_nodes` / `spine_nodes` / `edges` 的端口→Group 映射；
+`topology.full_oxc_crosses` 在解析阶段流式丢弃，不进领域对象、数据库、摘要、审计、日志或响应。
+交叉只来自 `NetconfSnapshotLoader.loadCrossLinks`（现有只读 `oxc-cross` 取数链路）；不调用巡检/哨兵写路径。
+
+| 方法 | 路径 | 能力 | 说明 |
+|---|---|---|---|
+| POST | `/api/network/topology/import` | `network.topology.import` | `Content-Type: application/json`，体 ≤16 MiB；全量替换；支持可选 `If-Match: "<revision>"` |
+| GET | `/api/network/topology/view` | `device.read` | `Cache-Control: no-store`；只读缓存 |
+| POST | `/api/network/topology/refresh` | `network.topology.refresh` + `device.read` | 请求体 `{}`；仅触发只读刷新 |
+
+### 4.14.1 导入报文与响应
+
+首版接受 `version` = `v3.0.260530` / `v4.0.261230`，`message_type` = `IMPORT_FULL_TOPO`，必填
+`request_id` / `topology.oxc_nodes`（非空）/ `topology.edges`（数组）。`leaf_nodes` / `spine_nodes` 可缺省或空；
+交换机节点须有唯一 `node_id` 与非空字符串 `group_id`。`server_nodes` 接受但不参与推导。
+OXC `node_id` 为合法管理 IP（按设备表 `host` 精确匹配）；`port_num` 正整数。
+OXC 端端口接受十进制正整数字符串或 JSON 整数；线路口 1..256 且不得大于声明的 `port_num`；
+257..272 与 `B1..B16` 忽略并计入 `ignoredEdgeCount`；其余格式 422 `invalid_port`。
+完全重复 / A-B 对调的目标边只保留一次（`duplicateEdgeCount`）；同一 OXC 端口或同一交换机物理端点指向不同对端
+⇒ 422 `port_mapping_conflict`；无任何有效映射 ⇒ 422 `no_mapped_ports`；提前编译冲突均不替换旧版本。
+
+成功 `200`：
+
+```json
+{"requestId":"Send_Alg_Topo","revision":7,"changed":true,
+ "summary":{"oxcCount":1,"groupCount":2,"mappedPortCount":2,"ignoredEdgeCount":0,"duplicateEdgeCount":0},
+ "warnings":[{"oxcIp":"192.0.2.10","code":"not_managed"}]}
+```
+
+语义未变（只改 `request_id`、`super_pod_id`、`full_oxc_crosses`、无关边或字段顺序）⇒ `changed:false`，revision 不变，
+不清缓存、不触发设备读取。相同 `request_id` 携带不同有效拓扑仍会递增 revision 并整体替换。
+`warnings[].code` 可为 `not_managed` / `trust_not_confirmed` / `credential_unavailable` / `binding_not_unique`；
+这些只是运行条件，不销毁拓扑。**导入响应不包含原始报文/裁剪摘要/交叉记录。**
+
+错误体：`{"error":"<code>","code":"<code>","message":"…","path":"topology.edges[7]",
+"requestId":"…","revision":<当前>}`（后三项按场景出现）。
+
+### 4.14.2 视图响应（`GET /api/network/topology/view`）
+
+未导入：`200 {"state":"NOT_IMPORTED","revision":0}`。
+
+已导入：
+
+```json
+{"state":"READY","instanceId":"boot-…","revision":7,"snapshotSeq":18,
+ "generatedAt":"2026-12-17T11:00:01Z","refreshIntervalSec":10,
+ "coverage":{"eligible":1,"fresh":1,"stale":0,"unavailable":0,"pending":0},
+ "groups":[{"id":"1"},{"id":"2"}],
+ "edges":[{"groupA":"1","groupB":"2","count":1,"staleCount":0}],
+ "devices":[{"oxcIp":"192.0.2.10","status":"FRESH","refreshing":false,
+   "takenAt":"2026-12-17T11:00:00Z","errorCode":null,
+   "ports":[{"no":1,"groupId":"1","switchId":"192.0.2.21","switchKind":"LEAF","switchPort":"400GE1/0/17"}],
+   "arcs":[{"src":1,"dst":5,"crossMode":"TWO_WAY","srcDstState":"LINK_UP","dstSrcState":"LINK_UP"}],
+   "intraGroupCount":0,"qualityWarnings":[]}]}
+```
+
+- `state`：`LOADING`（有映射设备全在等待）、`READY`（全部 FRESH 且无质量冲突）、
+  `PARTIAL`（有旧值/等待/失败/记录冲突）、`UNAVAILABLE`（已失败且无可用读数）。
+- 设备 `status`：`PENDING`（首读未完成）、`FRESH`（成功且 ≤20s）、`STALE`（失败但有 60s 内上次成功，
+  或成功读数 >20s）、`UNAVAILABLE`（从未成功且失败 / 距成功 >60s / 绑定或授权失效）、`NOT_APPLICABLE`（无有效映射）。
+  阈值目前为后端常量（20s / 60s / 10s 调度 / 30s 单读超时），不是配置项。
+- `coverage` 四项之和 = `eligible`（有有效映射的 OXC；`NOT_APPLICABLE` 不计入分母）。
+- `edges` 是组间聚合；`staleCount` 是其中来自 STALE 设备的条数。`arcs` 保持设备方向与返回顺序；
+  模式/状态缺失输出 `null`。`ports` 只列有效映射端口，按口号升序。
+- `qualityWarnings[]` 稳定取值：`duplicate_cross_record` / `missing_cross_endpoint` /
+  `conflicting_source` / `unmapped_cross_endpoint`（仅出现在可用读数上；有提示时 `state` 至少 `PARTIAL`）。
+- 若存在最近一次手动轮次，附 `"manualRefresh":{"id":"r-42","status":"RUNNING|DONE|PARTIAL|FAILED","finishedAt":null|"…"}`。
+- 响应不含原始 XML、凭据、堆栈或无关端口。
+
+### 4.14.3 手动刷新
+
+`POST /api/network/topology/refresh`，体 `{}`（其他非空体 400）。`202`：
+
+```json
+{"revision":7,"refreshId":"r-42","accepted":true,"coalesced":false}
+```
+
+同版本同轮次仍在执行 ⇒ 返回相同 `refreshId` 且 `coalesced:true`。无拓扑 ⇒ `409 topology_not_imported`。
+`202` 只表示已受理；状态看 `GET view` 的 `manualRefresh`。
+
+**后端实现未覆盖/说明**：
+- 与巡检、写操作、现有单设备 `GET /api/devices/cross-links` 的全仓每设备共享互斥尚未实现；
+  当前只保证本服务内同设备单飞与最多 4 台并发读取。
+- 端口 1..256 之外只识别 257..272 与 `B1..B16` 为忽略；其他未识别格式报 422。
+- 视图 `qualityWarnings` 为稳定 code 列表（未带端口明细，避免回显无关端口）。
+- 调度周期/新鲜/保留/超时为代码常量，未新增配置键；重启后设备快照不恢复（只恢复拓扑，首读前 PENDING）。
+- 无前端面板改动（由前端代理负责）。
 
 ---
 

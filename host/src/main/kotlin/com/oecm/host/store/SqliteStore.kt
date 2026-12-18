@@ -51,6 +51,9 @@ class SqliteStore private constructor(val db: Database, val path: Path) {
     /** 结论快照（轻量历史）。 */
     val outcomes: OutcomeDao by lazy { OutcomeDao(db) }
 
+    /** 组网拓扑的规范化快照（OXC 组网交叉视图；三张表整体替换）。 */
+    val networkTopology: NetworkTopologyDao by lazy { NetworkTopologyDao(db) }
+
     /** 在一个事务里做多件事（Exposed 的 `transaction` 内部嵌套自动复用同一连接）。 */
     fun <T> tx(block: () -> T): T = transaction(db) { block() }
 
@@ -60,7 +63,7 @@ class SqliteStore private constructor(val db: Database, val path: Path) {
     }
 
     companion object {
-        const val SCHEMA_VERSION: Int = 1
+        const val SCHEMA_VERSION: Int = 2
 
         fun open(path: Path?): SqliteStore {
             val url = if (path == null) {
@@ -94,6 +97,14 @@ class SqliteStore private constructor(val db: Database, val path: Path) {
                     SchemaUtils.create(DataChanges, InspectionOutcomes, AuditEvents)
                     SchemaVersion.insert {
                         it[version] = 1
+                        it[appliedAt] = System.currentTimeMillis()
+                    }
+                }
+                if (current < 2) {
+                    // 组网拓扑规范化快照（OXC 组网交叉视图）。三张表一起建；无旧数据需要迁入。
+                    SchemaUtils.create(NetworkTopologyMeta, NetworkOxc, NetworkAttachment)
+                    SchemaVersion.insert {
+                        it[version] = 2
                         it[appliedAt] = System.currentTimeMillis()
                     }
                 }

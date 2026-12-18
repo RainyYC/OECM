@@ -88,6 +88,27 @@ class HttpApiServer(
         routes.entries.map { (k, v) -> RegisteredRoute(k.method, k.path, v.policy.label()) }
 
     override fun register(method: String, path: String, policy: AccessPolicy, handler: WebHandler) {
+        register(method, path, policy, MAX_BODY_BYTES, handler, explicitLimit = false)
+    }
+
+    override fun register(
+        method: String,
+        path: String,
+        policy: AccessPolicy,
+        maxBodyBytes: Int,
+        handler: WebHandler,
+    ) {
+        register(method, path, policy, maxBodyBytes, handler, explicitLimit = true)
+    }
+
+    private fun register(
+        method: String,
+        path: String,
+        policy: AccessPolicy,
+        maxBodyBytes: Int,
+        handler: WebHandler,
+        explicitLimit: Boolean,
+    ) {
         check(!started.get()) {
             "路由只能在 start() 之前注册：运行期改路由集合会让审计与鉴权判定的输入变得不可复现"
         }
@@ -98,8 +119,9 @@ class HttpApiServer(
         }
         require(path.startsWith("/")) { "路由路径必须以 / 开头：'$path'" }
         require(!path.contains('?')) { "路由路径不得含查询串：'$path'（查询参数在 handler 里取）" }
+        require(maxBodyBytes > 0) { "请求体上限必须为正数：$maxBodyBytes" }
         val key = RouteKey(normalizedMethod, path)
-        check(routes.put(key, RouteEntry(policy, handler)) == null) { "路由重复注册：$normalizedMethod $path" }
+        check(routes.put(key, RouteEntry(policy, handler, maxBodyBytes, explicitLimit)) == null) { "路由重复注册：$normalizedMethod $path" }
     }
 
     override fun start(): Int {
@@ -245,7 +267,16 @@ class HttpApiServer(
             // ---- 4) 执行 handler ----
             // ⚠️ 这里**只算响应**、不回：回响应必须排在审计**之后**（见下方"次序"注释）。
             val response = try {
-                entry.handler.handle(requestOf(exchange, authenticated))
+                entry.handler.handle(requestOf(exchange, authenticated, entry))
+            } catch (e: RequestBodyTooLargeException) {
+                if (entry.explicitLimit) {
+                    log.warn("HTTP 413：请求体超过该路由上限（limit=${entry.maxBodyBytes}，path=$path）")
+                    WebResponse.error(413, "payload_too_large", "请求体超过上限 ${entry.maxBodyBytes} 字节")
+                } else {
+                    // 默认路由保持历史语义：超限落在 handler 异常分支（500 + 审计留痕）。
+                    log.error("HTTP handler 抛异常：$method $path（subject=${authenticated.subjectId}）", e)
+                    WebResponse.error(500, "internal_error", "服务端处理失败（细节见服务端日志与审计）")
+                }
             } catch (e: Throwable) {
                 if (e is InterruptedException) Thread.currentThread().interrupt()
                 // ⚠️ 堆栈只进**服务端日志**（它会脱敏），响应体只给稳定 code。
@@ -283,14 +314,27 @@ class HttpApiServer(
         caller = caller,
     )
 
-    private data class RouteEntry(val policy: AccessPolicy, val handler: WebHandler)
+    private data class RouteEntry(
+        val policy: AccessPolicy,
+        val handler: WebHandler,
+        val maxBodyBytes: Int,
+        /** true = 显式指定了上限（超限回 413）；false = 默认上限（沿用历史 500 语义）。 */
+        val explicitLimit: Boolean,
+    )
 
-    private fun requestOf(exchange: HttpExchange, caller: AuthenticatedCaller): WebRequest = WebRequest(
+    private class RequestBodyTooLargeException(val limit: Int) :
+        RuntimeException("request body exceeds $limit bytes")
+
+    private fun requestOf(
+        exchange: HttpExchange,
+        caller: AuthenticatedCaller,
+        entry: RouteEntry,
+    ): WebRequest = WebRequest(
         method = exchange.requestMethod.uppercase(),
         path = exchange.requestURI.path ?: "/",
         query = parseQuery(exchange.requestURI.rawQuery),
         headers = exchange.requestHeaders.entries.associate { (k, v) -> k.lowercase() to (v.firstOrNull() ?: "") },
-        body = readBody(exchange, caller),
+        body = readBody(exchange, caller, entry.maxBodyBytes),
         caller = caller,
     )
 
@@ -301,12 +345,12 @@ class HttpApiServer(
      *    一个 `Content-Length` 很大的请求就能把内存吃掉。上限是**有界性**的体现，
      *    不是"以后再说"的优化。
      */
-    private fun readBody(exchange: HttpExchange, caller: AuthenticatedCaller): String {
+    private fun readBody(exchange: HttpExchange, caller: AuthenticatedCaller, maxBodyBytes: Int): String {
         if (exchange.requestMethod.equals("GET", true) || exchange.requestMethod.equals("HEAD", true)) return ""
-        val bytes = exchange.requestBody.readNBytes(MAX_BODY_BYTES + 1)
-        if (bytes.size > MAX_BODY_BYTES) {
-            log.warn("HTTP 请求体超限（> $MAX_BODY_BYTES 字节）：subject=${caller.subjectId} path=${exchange.requestURI.path}")
-            throw IllegalArgumentException("请求体超过上限 $MAX_BODY_BYTES 字节")
+        val bytes = exchange.requestBody.readNBytes(maxBodyBytes + 1)
+        if (bytes.size > maxBodyBytes) {
+            log.warn("HTTP 请求体超限（> $maxBodyBytes 字节）：subject=${caller.subjectId} path=${exchange.requestURI.path}")
+            throw RequestBodyTooLargeException(maxBodyBytes)
         }
         return String(bytes, StandardCharsets.UTF_8)
     }

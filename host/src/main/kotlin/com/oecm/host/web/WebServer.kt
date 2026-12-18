@@ -171,6 +171,22 @@ interface WebServer : AutoCloseable {
     fun register(method: String, path: String, policy: AccessPolicy, handler: WebHandler)
 
     /**
+     * 注册一条路由并显式指定请求体上限（字节）。
+     *
+     * 默认实现转发到四参数版本（忽略上限）——只有 HTTP 实现需要真正执行它；
+     * 需要更大请求体的路由（如组网拓扑导入）用它显式声明自己的上限。
+     */
+    fun register(
+        method: String,
+        path: String,
+        policy: AccessPolicy,
+        maxBodyBytes: Int,
+        handler: WebHandler,
+    ) {
+        register(method, path, policy, handler)
+    }
+
+    /**
      * **只读**地列出已注册的路由（方法 + 路径，注册顺序）。
      *
      * ⚠️ 存在的唯一理由是让"路由集合"这类**负命题**可被断言：

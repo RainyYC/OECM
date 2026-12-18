@@ -54,6 +54,21 @@ enum class ApiCapability(val wire: String) {
 
     /** Agent 发起一次设备变更的申请（不落任何变更）：`device.request`。 */
     DEVICE_REQUEST("device.request"),
+
+    /**
+     * 导入 OXC 组网拓扑（全量替换参数面快照）：`POST /api/network/topology/import`。
+     *
+     * ⚠️ 这是写网管数据（不是写设备）：默认不授予 Agent 面板令牌；上游导入方单独持有。
+     */
+    NETWORK_TOPOLOGY_IMPORT("network.topology.import"),
+
+    /**
+     * 手动触发一次组网交叉只读刷新：`POST /api/network/topology/refresh`。
+     *
+     * ⚠️ 与导入拆开：能看组网视图（`device.read`）不等于能触发刷新；可只读刷新
+     *    （只发既有只读交叉取数，不写设备），但默认不授予 Agent 面板令牌。
+     */
+    NETWORK_TOPOLOGY_REFRESH("network.topology.refresh"),
     ;
 
     companion object {

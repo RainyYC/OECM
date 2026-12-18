@@ -32,9 +32,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: here, encoding: "utf8" }).trim();
 const CLIENT = readFileSync(join(here, "..", "src", "client.js"), "utf8");
 
-// ── 后端源：git ls-files + 剥注释 ────────────────────────────────────────────
+// ── 后端源：已跟踪 + 尚未暂存的新源码，剥注释 ────────────────────────────────
 function kotlinFiles() {
-  return execFileSync("git", ["ls-files", "app/src/main"], { cwd: root, encoding: "utf8" })
+  return execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "app/src/main"], { cwd: root, encoding: "utf8" })
     .split("\n").filter((f) => f.endsWith(".kt"));
 }
 function stripKotlinComments(src) {
@@ -122,17 +122,14 @@ function declaredBackendPaths() {
 /**
  * ⚠️ **尚未合并的后端依赖**（逐条登记；它会**自己失效**）。
  *
- * 面板与宿主半边的这条代理先落地，而交付它的后端任务（t8）**还没合并** ⇒ `UPSTREAM` 里这条
- * 在 `app/src/main` 里暂时找不到声明。**不静默放过**（否则这张网就变成了摆设）：
+ * 面板与宿主半边的路径必须由 Kotlin 后端实际声明。**不静默放过**（否则这张网就变成了摆设）：
  *   · 条目数钉死（新增/删除都要显式改）；
  *   · 每条要写清理由（≥20 字，能被核对）；
  *   · 键必须真的是 `UPSTREAM` 的键；
- *   · ★ 一旦后端**声明了**它 ⇒ **红**（提醒把这条登记删掉）。
+ *   · ★ 后端尚未声明的路径必须列在这里；后端声明后须删除对应登记。
  * 形状与 `test/error-code-exists.test.mjs` 的 `ALLOWED_NON_CODES` 同一条纪律。
  */
-// ⚠️ 现在**为空**：`POST /api/devices/sentry/start`（t8）已经合并进后端源（`SentryStartRoutes.kt`），
-//    按本条的纪律把登记删掉了 —— 路径层网现在直接对着后端声明校验它。
-//    机制留着：将来若又有"面板先落地、后端并行在做"的上游路径，在这里逐条登记（并改钉死的条目数）。
+// 后端路径均已声明；此豁免表保持为空。
 const PENDING_BACKEND = {};
 
 test("★★ 路径层：面板打的每个上游路径，都必须是后端**声明过**的（后端改名 ⇒ 红）", () => {

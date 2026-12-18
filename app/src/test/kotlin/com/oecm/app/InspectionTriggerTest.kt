@@ -817,6 +817,9 @@ class InspectionTriggerTest {
                 "POST /api/device-requests/approve",
                 "POST /api/device-requests/reject",
                 "POST /api/device-requests/execute",
+                // OXC 组网交叉视图：拓扑导入（只写网管数据库）与手动只读刷新（不写设备）。
+                "POST /api/network/topology/import",
+                "POST /api/network/topology/refresh",
             )
             val expectedToday = frozenWriteRoutes
 

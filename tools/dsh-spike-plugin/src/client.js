@@ -94,6 +94,13 @@ const ROUTES = {
    *    面板只在打开页签 / 点「重新读取」时打它，**不轮询**。
    */
   CROSS_LINKS: "oecm/devices/cross-links",
+  /**
+   * ★ OXC 组网交叉视图（只读缓存；`GET`，无查询参数）。
+   * 后端按版本周期读设备并发布同一快照；面板只读缓存，不直连设备。
+   */
+  TOPOLOGY_VIEW: "oecm/network/topology/view",
+  /** ★ 手动触发一次只读刷新（`POST`，请求体固定 `{}`）。 */
+  TOPOLOGY_REFRESH: "oecm/network/topology/refresh",
 };
 
 /** 能力 wire 名（后端 `ApiCapability`）—— 面板只看这四个字符串，**不猜"我是人还是 Agent"**。 */
@@ -227,6 +234,14 @@ const OECM_TOKEN_CSS = `
   --o-neutral:var(--dsw-alias-state-idle-primary);
   --o-neutral-ink:var(--dsw-alias-label-secondary);
   --o-neutral-bg:color-mix(in srgb,var(--dsw-alias-label-tertiary) 12%,var(--o-surface));
+  /* Group 颜色是拓扑对象编码，不复用可能相同的 brand/info 状态 token。
+     light-dark() 保留主题适配；图形色在浅/深底上都保持足够明度与色相区分。 */
+  --o-group-1:light-dark(#2563eb,#60a5fa);
+  --o-group-2:light-dark(#c2410c,#fdba74);
+  --o-group-3:light-dark(#15803d,#4ade80);
+  --o-group-4:light-dark(#7e22ce,#c084fc);
+  --o-group-5:light-dark(#b91c1c,#f87171);
+  --o-group-6:light-dark(#0f766e,#2dd4bf);
   --o-r-card:10px; --o-r-ctl:7px; --o-r-pill:999px;
   --o-sh-1:0 1px 2px rgba(15,19,25,.05),0 1px 3px rgba(15,19,25,.04);
   --o-ok-line:color-mix(in srgb,var(--dsw-alias-state-success-primary) 35%,var(--o-surface));
@@ -467,6 +482,33 @@ const OECM_LAYOUT_CSS = `
   .oecm-page-title{font-size:19px}
   .oecm-page-body{padding:12px 12px 24px}
   .oecm-sheet{width:100%;border-left:0}
+}
+.topo-summary{display:grid;gap:var(--o-s3)}
+.topo-summary-head{display:flex;align-items:center;gap:var(--o-s2);flex-wrap:wrap}
+.topo-summary-meta{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;font-size:12px;color:var(--o-ink-3)}
+.topo-headline{font-size:15px;font-weight:620;line-height:1.5;color:var(--o-ink)}
+.topo-notes{display:flex;flex-wrap:wrap;gap:6px}
+.topo-main{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--o-s4);align-items:start;min-width:0}
+.topo-left,.topo-right{min-width:0;display:flex;flex-direction:column;gap:var(--o-s3)}
+.topo-groups-svg{display:block;width:100%;height:auto;max-width:560px;margin:0 auto;user-select:none}
+.topo-edge:focus-visible,.topo-port:focus-visible,.topo-arc:focus-visible,.topo-focusable:focus-visible{outline:2px solid var(--o-brand);outline-offset:2px}
+.topo-filter-bar{display:flex;align-items:center;gap:var(--o-s2);flex-wrap:wrap;font-size:12.5px;color:var(--o-ink-2);padding:8px 10px;border:1px solid var(--o-line);border-radius:var(--o-r-ctl);background:var(--o-surface-2)}
+.topo-legend{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.topo-legend-item{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--o-ink-2)}
+.topo-legend-swatch{width:9px;height:9px;border-radius:50%;flex:none}
+.topo-device-head{display:flex;align-items:center;gap:var(--o-s2);flex-wrap:wrap}
+.topo-device-ip{font-family:var(--o-mono);font-size:13px;font-weight:620}
+.topo-device-meta{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;font-size:12px;color:var(--o-ink-3);line-height:1.55}
+.topo-lane-scroll{overflow-x:auto;overflow-y:hidden;border:1px solid var(--o-line);border-radius:var(--o-r-ctl);background:var(--o-surface);padding:4px 0;max-width:100%}
+.topo-lane-scroll:focus-visible{outline:2px solid var(--o-brand);outline-offset:2px}
+.topo-lane-svg{display:block}
+.topo-info{min-height:18px;font-size:12px;color:var(--o-ink-2);line-height:1.55;overflow-wrap:anywhere}
+.topo-table{width:100%;border-collapse:collapse;font-size:12px}
+.topo-table th,.topo-table td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--o-line);vertical-align:top;overflow-wrap:anywhere}
+.topo-table th{color:var(--o-ink-3);font-weight:560;font-size:11.5px}
+.topo-table td{font-variant-numeric:tabular-nums}
+@media (max-width:900px){
+  .topo-main{grid-template-columns:minmax(0,1fr)}
 }
 `;
 
@@ -7329,6 +7371,1920 @@ function CrossLinksView(props) {
 }
 
 // ============================================================================
+// ★★ OXC 组网交叉视图（独立入口；数据只来自后端同一份只读快照）
+//
+// 契约：docs/handoff/OXC组网交叉视图-设计与交接.md §6 / §7。
+//   · 浏览器不直连设备；GET 只读后端缓存，POST 只触发只读刷新并合并轮次。
+//   · 左图计数只来自后端 `edges`；右图端口/弧线只来自同一快照的 `devices`。
+//   · 选中组对时只按端口归属做断言式过滤（不重算第二套权威聚合），
+//     显示条数仍取后端该组对 `count`；明细列表与弧线使用同一筛选结果。
+//   · 不把原始拓扑 JSON / 弧线全量写进 DOM 或控制台。
+// ============================================================================
+/** @oecm-topology-view:begin */
+const TOPOLOGY_DEVICE_STATUS = {
+  FRESH: { label: "最新", tone: "ok" },
+  STALE: { label: "旧值", tone: "warn" },
+  UNAVAILABLE: { label: "不可用", tone: "danger" },
+  PENDING: { label: "等待首次读取", tone: "neutral" },
+  NOT_APPLICABLE: { label: "不涉及本视图", tone: "neutral" },
+};
+
+const TOPOLOGY_ERROR_LABEL = {
+  not_managed: "设备未纳管",
+  trust_not_confirmed: "信任未确认",
+  credential_unavailable: "凭据不可用",
+  busy: "设备忙，稍后重试",
+  timeout: "读取超时",
+  cross_links_unavailable: "交叉数据不可用",
+};
+
+const TOPOLOGY_PALETTE = [
+  "var(--o-group-1)",
+  "var(--o-group-2)",
+  "var(--o-group-3)",
+  "var(--o-group-4)",
+  "var(--o-group-5)",
+  "var(--o-group-6)",
+];
+
+const TOPOLOGY_REFRESH_LABEL = {
+  RUNNING: { label: "手动刷新进行中", tone: "info" },
+  DONE: { label: "手动刷新已完成", tone: "ok" },
+  PARTIAL: { label: "手动刷新部分完成", tone: "warn" },
+  FAILED: { label: "手动刷新失败", tone: "danger" },
+};
+
+/** 标量 → 文本（非标量只回空串，避免把对象拼成静默写错记号）。 */
+function topoText(value) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
+  if (typeof value === "boolean") return String(value);
+  return "";
+}
+
+/** 数字容错（只用于显示/布局；不改写后端字段）。 */
+function topoNum(value) {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value.trim());
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+/** 给人看的本地时间（纯函数块内可独立运行）。 */
+function topoLocalTime(iso) {
+  const raw = topoText(iso);
+  if (raw === "") return "";
+  if (typeof formatLocal === "function") return formatLocal(raw);
+  return raw;
+}
+
+/** 按 UTF-8 字节序比较字符串（Group ID 与组对显示顺序的稳定依据）。 */
+function topologyUtf8Compare(a, b) {
+  const sa = topoText(a);
+  const sb = topoText(b);
+  if (sa === sb) return 0;
+  if (typeof TextEncoder !== "undefined") {
+    const enc = new TextEncoder();
+    const ba = enc.encode(sa);
+    const bb = enc.encode(sb);
+    const n = Math.min(ba.length, bb.length);
+    for (let i = 0; i < n; i += 1) {
+      if (ba[i] !== bb[i]) return ba[i] < bb[i] ? -1 : 1;
+    }
+    return ba.length < bb.length ? -1 : 1;
+  }
+  return sa < sb ? -1 : 1;
+}
+
+/** 管理 IP 的稳定排序（IPv4 数值优先，其余按字符序）。 */
+function topologyIpCompare(a, b) {
+  const sa = topoText(a);
+  const sb = topoText(b);
+  const pa = sa.split(".");
+  const pb = sb.split(".");
+  if (pa.length === 4 && pb.length === 4) {
+    const na = pa.map(function (x) { return /^\d+$/.test(x) ? Number(x) : null; });
+    const nb = pb.map(function (x) { return /^\d+$/.test(x) ? Number(x) : null; });
+    if (na.every(function (x) { return x !== null; }) && nb.every(function (x) { return x !== null; })) {
+      for (let i = 0; i < 4; i += 1) {
+        if (na[i] !== nb[i]) return na[i] < nb[i] ? -1 : 1;
+      }
+      return 0;
+    }
+  }
+  return topologyUtf8Compare(sa, sb);
+}
+
+/** 无序组对匹配（不交换设备方向，只判两组是否相同）。 */
+function topologyPairMatch(a, b, c, d) {
+  return (a === c && b === d) || (a === d && b === c);
+}
+
+/** 点击/键盘选择组对：点同一条边再次触发则取消筛选。 */
+function topologyNextSelection(current, edge) {
+  if (edge === null || edge === undefined) return null;
+  if (current !== null && current !== undefined &&
+    topologyPairMatch(current.a, current.b, edge.groupA, edge.groupB)) {
+    return null;
+  }
+  return { a: edge.groupA, b: edge.groupB };
+}
+
+/** 后端视图响应归一化成渲染所需的只读模型（字段缺失不补业务默认值）。 */
+function topologyNormalizeView(raw) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const state = topoText(raw.state) || "UNKNOWN";
+  const revision = raw.revision === null || raw.revision === undefined ? "" : topoText(raw.revision);
+  const covRaw = raw.coverage !== null && typeof raw.coverage === "object" && !Array.isArray(raw.coverage)
+    ? raw.coverage
+    : null;
+  const coverage = covRaw === null ? null : {
+    eligible: topoNum(covRaw.eligible),
+    fresh: topoNum(covRaw.fresh),
+    stale: topoNum(covRaw.stale),
+    unavailable: topoNum(covRaw.unavailable),
+    pending: topoNum(covRaw.pending),
+  };
+
+  const seenGroups = new Set();
+  const groups = [];
+  if (Array.isArray(raw.groups)) {
+    for (const g of raw.groups) {
+      if (g === null || typeof g !== "object" || Array.isArray(g)) continue;
+      const id = topoText(g.id);
+      if (id === "" || seenGroups.has(id)) continue;
+      seenGroups.add(id);
+      groups.push({ id: id });
+    }
+  }
+  groups.sort(function (a, b) { return topologyUtf8Compare(a.id, b.id); });
+  const groupColor = new Map();
+  groups.forEach(function (g, i) {
+    groupColor.set(g.id, TOPOLOGY_PALETTE[i % TOPOLOGY_PALETTE.length]);
+  });
+
+  const edges = [];
+  if (Array.isArray(raw.edges)) {
+    for (const e of raw.edges) {
+      if (e === null || typeof e !== "object" || Array.isArray(e)) continue;
+      const groupA = topoText(e.groupA);
+      const groupB = topoText(e.groupB);
+      if (groupA === "" || groupB === "") continue;
+      edges.push({
+        groupA: groupA,
+        groupB: groupB,
+        count: topoNum(e.count),
+        staleCount: topoNum(e.staleCount),
+      });
+    }
+  }
+
+  const devices = [];
+  if (Array.isArray(raw.devices)) {
+    for (const d of raw.devices) {
+      if (d === null || typeof d !== "object" || Array.isArray(d)) continue;
+      const ports = [];
+      if (Array.isArray(d.ports)) {
+        for (const p of d.ports) {
+          if (p === null || typeof p !== "object" || Array.isArray(p)) continue;
+          const no = topoNum(p.no);
+          const groupId = topoText(p.groupId);
+          if (no === null || !Number.isInteger(no) || groupId === "") continue;
+          ports.push({
+            no: no,
+            groupId: groupId,
+            switchId: topoText(p.switchId),
+            switchKind: topoText(p.switchKind),
+            switchPort: topoText(p.switchPort),
+          });
+        }
+      }
+      ports.sort(function (a, b) { return a.no - b.no; });
+      const arcs = [];
+      if (Array.isArray(d.arcs)) {
+        for (const a of d.arcs) {
+          if (a === null || typeof a !== "object" || Array.isArray(a)) continue;
+          const src = topoNum(a.src);
+          const dst = topoNum(a.dst);
+          if (src === null || dst === null) continue;
+          arcs.push({
+            src: src,
+            dst: dst,
+            crossMode: a.crossMode === null || a.crossMode === undefined ? null : topoText(a.crossMode),
+            srcDstState: a.srcDstState === null || a.srcDstState === undefined ? null : topoText(a.srcDstState),
+            dstSrcState: a.dstSrcState === null || a.dstSrcState === undefined ? null : topoText(a.dstSrcState),
+          });
+        }
+      }
+      const warnings = [];
+      if (Array.isArray(d.qualityWarnings)) {
+        for (const w of d.qualityWarnings) {
+          const t = topoText(w);
+          if (t !== "") warnings.push(t);
+        }
+      }
+      devices.push({
+        oxcIp: topoText(d.oxcIp),
+        status: topoText(d.status),
+        refreshing: d.refreshing === true,
+        takenAt: d.takenAt === null || d.takenAt === undefined ? "" : topoText(d.takenAt),
+        errorCode: d.errorCode === null || d.errorCode === undefined ? "" : topoText(d.errorCode),
+        ports: ports,
+        arcs: arcs,
+        intraGroupCount: topoNum(d.intraGroupCount),
+        qualityWarnings: warnings,
+      });
+    }
+  }
+  devices.sort(function (a, b) { return topologyIpCompare(a.oxcIp, b.oxcIp); });
+
+  const manualRaw = raw.manualRefresh !== null && typeof raw.manualRefresh === "object" && !Array.isArray(raw.manualRefresh)
+    ? raw.manualRefresh
+    : null;
+  const manualRefresh = manualRaw === null ? null : {
+    id: topoText(manualRaw.id),
+    status: topoText(manualRaw.status),
+    finishedAt: manualRaw.finishedAt === null || manualRaw.finishedAt === undefined ? "" : topoText(manualRaw.finishedAt),
+  };
+
+  return {
+    state: state,
+    revision: revision,
+    refreshIntervalSec: topoNum(raw.refreshIntervalSec),
+    coverage: coverage,
+    groups: groups,
+    groupColor: groupColor,
+    edges: edges,
+    devices: devices,
+    manualRefresh: manualRefresh,
+  };
+}
+
+/** 某个 Group 的固定颜色（同一快照全页一致；不在映射里时退第一档）。 */
+function topologyGroupColor(view, groupId) {
+  if (view && view.groupColor instanceof Map) {
+    const hit = view.groupColor.get(topoText(groupId));
+    if (hit !== undefined) return hit;
+  }
+  return TOPOLOGY_PALETTE[0];
+}
+
+/** 左图稳定布局：4 组上/左/右/下，其余按排序后的稳定环形。 */
+function topologyGroupLayout(view) {
+  const groups = view && Array.isArray(view.groups) ? view.groups : [];
+  const n = groups.length;
+  const cx = 260;
+  const cy = 182;
+  const out = [];
+  if (n === 4) {
+    const fixed = [[cx, 56], [82, 182], [438, 182], [cx, 308]];
+    groups.forEach(function (g, i) {
+      out.push({ id: g.id, x: fixed[i][0], y: fixed[i][1], color: topologyGroupColor(view, g.id) });
+    });
+    return out;
+  }
+  groups.forEach(function (g, i) {
+    if (n === 1) {
+      out.push({ id: g.id, x: cx, y: cy, color: topologyGroupColor(view, g.id) });
+      return;
+    }
+    const angle = -Math.PI / 2 + (i * Math.PI * 2) / n;
+    const rx = n === 2 ? 0 : 178;
+    const ry = 126;
+    out.push({
+      id: g.id,
+      x: Math.round(cx + rx * Math.cos(angle)),
+      y: Math.round(cy + ry * Math.sin(angle)),
+      color: topologyGroupColor(view, g.id),
+    });
+  });
+  return out;
+}
+
+/** 选中组对 → 后端 edges 里的那一条（显示条数以它为准）。 */
+function topologyEdgeFor(edges, selection) {
+  if (selection === null || selection === undefined) return null;
+  if (!Array.isArray(edges)) return null;
+  for (const edge of edges) {
+    if (topologyPairMatch(edge.groupA, edge.groupB, selection.a, selection.b)) return edge;
+  }
+  return null;
+}
+
+/** 选中组对的断言式过滤：只按端口归属匹配组对，不重算组间聚合计数。 */
+function topologyFilterArcs(device, selection) {
+  const arcs = device && Array.isArray(device.arcs) ? device.arcs : [];
+  if (selection === null || selection === undefined) return arcs.slice();
+  const byNo = new Map();
+  const ports = device && Array.isArray(device.ports) ? device.ports : [];
+  for (const p of ports) byNo.set(String(p.no), p);
+  const out = [];
+  for (const arc of arcs) {
+    const sp = byNo.get(String(arc.src));
+    const dp = byNo.get(String(arc.dst));
+    if (sp === undefined || dp === undefined) continue;
+    if (topologyPairMatch(sp.groupId, dp.groupId, selection.a, selection.b)) out.push(arc);
+  }
+  return out;
+}
+
+/** 全量口径：只使用同一份快照里的 coverage / edges / devices。 */
+function topologySummary(view) {
+  const cov = view && view.coverage ? view.coverage : null;
+  const covKnown = cov !== null &&
+    cov.eligible !== null && cov.fresh !== null && cov.stale !== null &&
+    cov.unavailable !== null && cov.pending !== null;
+  const devices = view && Array.isArray(view.devices) ? view.devices : [];
+  let devFresh = 0;
+  let devStale = 0;
+  let devUnavailable = 0;
+  let devPending = 0;
+  let dataDevices = 0;
+  let nonDataDevices = 0;
+  let intraSum = 0;
+  let intraKnown = true;
+  for (const d of devices) {
+    if (d.status === "FRESH") { devFresh += 1; dataDevices += 1; }
+    else if (d.status === "STALE") { devStale += 1; dataDevices += 1; }
+    else if (d.status === "UNAVAILABLE") { devUnavailable += 1; nonDataDevices += 1; }
+    else if (d.status === "PENDING") { devPending += 1; nonDataDevices += 1; }
+    else if (d.status !== "NOT_APPLICABLE") { nonDataDevices += 1; }
+    if (d.status === "FRESH" || d.status === "STALE") {
+      if (d.intraGroupCount === null) intraKnown = false;
+      else intraSum += d.intraGroupCount;
+    }
+  }
+  const eligible = covKnown ? cov.eligible : (devFresh + devStale + devUnavailable + devPending);
+  const fresh = covKnown ? cov.fresh : devFresh;
+  const stale = covKnown ? cov.stale : devStale;
+  const unavailable = covKnown ? cov.unavailable : devUnavailable;
+  const pending = covKnown ? cov.pending : devPending;
+  const covered = fresh + stale;
+  const missing = unavailable + pending;
+  const hasAvailable = covered > 0;
+
+  let total = 0;
+  let countKnown = true;
+  let staleContribution = 0;
+  const edges = view && Array.isArray(view.edges) ? view.edges : [];
+  for (const e of edges) {
+    if (e.count === null) countKnown = false;
+    else total += e.count;
+    if (e.staleCount !== null) staleContribution += e.staleCount;
+  }
+
+  const completeFresh = view !== null && view !== undefined && view.state === "READY" &&
+    covKnown && cov.eligible === cov.fresh &&
+    cov.stale === 0 && cov.unavailable === 0 && cov.pending === 0;
+
+  const state = view && view.state ? view.state : "UNKNOWN";
+  let kind = "unknown";
+  let headline = "组网状态未知";
+  if (state === "NOT_IMPORTED") {
+    kind = "notImported";
+    headline = "尚未导入组网拓扑";
+  } else if (state === "LOADING" || (!hasAvailable && pending > 0 && covered === 0)) {
+    kind = "loading";
+    headline = "首次读取中，暂未有可用读数";
+  } else if (!hasAvailable) {
+    kind = "unavailable";
+    headline = "暂无可用读数";
+  } else if (completeFresh) {
+    kind = "ready";
+    headline = "本组网范围内当前组间交叉共 " + (countKnown ? String(total) : "未知") + " 条";
+  } else {
+    kind = "partial";
+    if (countKnown && total === 0 && missing > 0) {
+      headline = "已获取部分未见组间交叉，其余未知";
+    } else {
+      headline = "本组网范围内组间交叉共 " + (countKnown ? String(total) : "未知") + " 条";
+    }
+  }
+
+  const notes = [];
+  if (hasAvailable) {
+    if (stale > 0 || staleContribution > 0) {
+      let note = "含旧值";
+      if (staleContribution > 0) note += "（旧读数贡献 " + String(staleContribution) + " 条）";
+      else if (stale > 0) note += "（" + String(stale) + " 台设备保留上次读数）";
+      notes.push(note);
+    }
+    if (missing > 0) notes.push("仅已获取设备，覆盖 " + String(covered) + "/" + String(eligible));
+    else if (!covKnown) notes.push("覆盖率未知");
+  }
+
+  let coverageText = "覆盖率未知";
+  let coverageDetail = "";
+  if (covKnown) {
+    coverageText = "覆盖 " + String(covered) + "/" + String(eligible) + " 台";
+    const parts = [];
+    if (fresh > 0) parts.push("最新 " + String(fresh));
+    if (stale > 0) parts.push("旧值 " + String(stale));
+    if (pending > 0) parts.push("待读取 " + String(pending));
+    if (unavailable > 0) parts.push("不可用 " + String(unavailable));
+    coverageDetail = parts.join(" · ");
+  }
+
+  let minMs = null;
+  let maxMs = null;
+  let minRaw = "";
+  let maxRaw = "";
+  for (const d of devices) {
+    if (d.takenAt === "") continue;
+    const ms = new Date(d.takenAt).getTime();
+    if (!Number.isFinite(ms)) continue;
+    if (minMs === null || ms < minMs) { minMs = ms; minRaw = d.takenAt; }
+    if (maxMs === null || ms > maxMs) { maxMs = ms; maxRaw = d.takenAt; }
+  }
+  let timeRangeText = "暂无读数时间";
+  let timeRangeRaw = "";
+  if (minMs !== null && maxMs !== null) {
+    if (minMs === maxMs) {
+      timeRangeText = topoLocalTime(minRaw);
+      timeRangeRaw = minRaw;
+    } else {
+      timeRangeText = topoLocalTime(minRaw) + " – " + topoLocalTime(maxRaw);
+      timeRangeRaw = minRaw + " ~ " + maxRaw;
+    }
+  }
+
+  const intraCount = !intraKnown || nonDataDevices > 0
+    ? null
+    : (dataDevices > 0 || eligible === 0 ? intraSum : null);
+
+  const stateLabel = kind === "ready" ? "已就绪"
+    : kind === "partial" ? "部分可用"
+      : kind === "unavailable" ? "不可用"
+        : kind === "loading" ? "读取中"
+          : kind === "notImported" ? "未导入"
+            : "状态未知";
+  const stateTone = kind === "ready" ? "ok"
+    : kind === "partial" ? "warn"
+      : kind === "unavailable" ? "danger"
+        : kind === "loading" ? "info"
+          : "neutral";
+
+  return {
+    kind: kind,
+    stateLabel: stateLabel,
+    stateTone: stateTone,
+    headline: headline,
+    notes: notes,
+    total: countKnown ? total : null,
+    staleContribution: staleContribution,
+    coverageKnown: covKnown,
+    coverageText: coverageText,
+    coverageDetail: coverageDetail,
+    completeFresh: completeFresh,
+    intraCount: intraCount,
+    timeRangeText: timeRangeText,
+    timeRangeRaw: timeRangeRaw,
+  };
+}
+
+/**
+ * 数据刷新后如何保持/重置筛选（纯函数，便于测试）。
+ *   · revision 变了 ⇒ 重置筛选并提示已切换组网；
+ *   · 同版本且所选组对消失：数据完整才清除并提示“该组对已无交叉”，
+ *     覆盖不足时保留筛选并提示覆盖不足（不得宣告消失）。
+ */
+function topologySelectionUpdate(prevRevision, prevSelection, nextView) {
+  const nextRev = nextView ? nextView.revision : "";
+  const revisionChanged = prevRevision !== null && prevRevision !== undefined &&
+    topoText(prevRevision) !== topoText(nextRev);
+  if (revisionChanged) {
+    return {
+      selection: null,
+      notice: { tone: "warn", text: "组网已切换版本，筛选已重置" },
+      changedRevision: true,
+    };
+  }
+  if (prevSelection === null || prevSelection === undefined) {
+    return { selection: null, notice: null, changedRevision: false };
+  }
+  const edge = topologyEdgeFor(nextView ? nextView.edges : [], prevSelection);
+  if (edge !== null) {
+    return { selection: prevSelection, notice: null, changedRevision: false };
+  }
+  if (topologySummary(nextView).completeFresh) {
+    return {
+      selection: null,
+      notice: { tone: "warn", text: "该组对已无交叉，已清除筛选" },
+      changedRevision: false,
+    };
+  }
+  return {
+    selection: prevSelection,
+    notice: { tone: "warn", text: "覆盖不足，暂不能确认该组对已无交叉" },
+    changedRevision: false,
+  };
+}
+
+/** 端口完整口名：线路口 n 与 PORT-1-1-n 一一对应。 */
+function topologyPortName(port) {
+  return "PORT-1-1-" + topoText(port ? port.no : "");
+}
+
+/** 端口悬停/聚焦的可读信息（含 OXC IP、完整口名、对端交换机与 Group）。 */
+function topologyPortText(device, port) {
+  if (!device || !port) return "";
+  const kind = port.switchKind === "" ? "类型未知" : port.switchKind;
+  const sw = port.switchId === "" ? "交换机未知" : port.switchId;
+  const swPort = port.switchPort === "" ? "端口未知" : port.switchPort;
+  return "OXC " + device.oxcIp + " · 端口 " + topoText(port.no) + "（" + topologyPortName(port) +
+    "） · 组 " + port.groupId + " · " + kind + " " + sw + " 端口 " + swPort;
+}
+
+/** 模式/状态缺失时显示“未知”，不推断双向。 */
+function topologyArcModeText(value) {
+  const t = topoText(value);
+  return t === "" ? "未知" : t;
+}
+
+function topologyArcStateText(value) {
+  const t = topoText(value);
+  return t === "" ? "未知" : t;
+}
+
+/** 弧线悬停/聚焦的可读信息（源/宿、模式、两方向状态、读数时刻）。 */
+function topologyArcText(device, srcPort, dstPort, arc) {
+  if (!device || !srcPort || !dstPort || !arc) return "";
+  const time = device.takenAt === "" ? "暂无读数时间" : topoLocalTime(device.takenAt);
+  return "端口 " + topoText(srcPort.no) + " → 端口 " + topoText(dstPort.no) +
+    " · 模式 " + topologyArcModeText(arc.crossMode) +
+    " · 源→宿 " + topologyArcStateText(arc.srcDstState) +
+    " · 宿→源 " + topologyArcStateText(arc.dstSrcState) +
+    " · 读数 " + time;
+}
+
+/** 设备状态对应的人话/色调/原因（未知状态不猜好坏）。 */
+function topologyDeviceInfo(device) {
+  const st = device && device.status ? device.status : "";
+  const known = Object.prototype.hasOwnProperty.call(TOPOLOGY_DEVICE_STATUS, st)
+    ? TOPOLOGY_DEVICE_STATUS[st]
+    : { label: st === "" ? "状态未知" : st, tone: "neutral" };
+  const code = device && device.errorCode ? device.errorCode : "";
+  let reason = "";
+  if (code !== "") {
+    reason = Object.prototype.hasOwnProperty.call(TOPOLOGY_ERROR_LABEL, code)
+      ? TOPOLOGY_ERROR_LABEL[code]
+      : "读取失败";
+  }
+  return { label: known.label, tone: known.tone, reason: reason, code: code };
+}
+
+/** 设备卡头部的交叉概要文案（未读出时是“未知”，不是 0）。 */
+function topologyDeviceSummaryText(device, selected, filteredCount) {
+  const st = device ? device.status : "";
+  if (st === "NOT_APPLICABLE") return "不涉及本视图";
+  if (st === "PENDING") return selected ? "本组对未知（等待首次读取）" : "交叉数未知（等待首次读取）";
+  if (st === "UNAVAILABLE") return selected ? "本组对未知（不可用）" : "交叉数未知（不可用）";
+  if (st === "FRESH" || st === "STALE") {
+    const staleNote = st === "STALE" ? "（含上次读数）" : "";
+    if (selected) return "本组对 " + String(filteredCount) + " 条" + staleNote;
+    const arcs = device && Array.isArray(device.arcs) ? device.arcs : [];
+    return "范围内交叉 " + String(arcs.length) + " 条" + staleNote;
+  }
+  return selected ? "本组对未知" : "交叉数未知";
+}
+
+/**
+ * 端口与弧线布局：端口按数值升序平铺；跨端口弧线按跨度分配弧高，
+ * 冲突区间错层，按输入顺序稳定分配，不重排端口。
+ */
+function topologyArcLayout(ports, arcs, zoom) {
+  const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const list = Array.isArray(ports) ? ports : [];
+  const inputArcs = Array.isArray(arcs) ? arcs : [];
+  const spacing = 26 * z;
+  const margin = 30;
+  const portByNo = new Map();
+  const portPos = new Map();
+  list.forEach(function (p, i) {
+    const key = String(p.no);
+    if (portByNo.has(key)) return;
+    portByNo.set(key, p);
+    portPos.set(key, { x: margin + i * spacing, index: i, port: p });
+  });
+  const portCount = list.length;
+  const width = Math.max(180, margin * 2 + Math.max(0, portCount - 1) * spacing);
+
+  const lanes = [];
+  const placed = [];
+  inputArcs.forEach(function (arc, index) {
+    if (!arc) return;
+    const sp = portByNo.get(String(arc.src));
+    const dp = portByNo.get(String(arc.dst));
+    if (sp === undefined || dp === undefined) return;
+    const posS = portPos.get(String(arc.src));
+    const posD = portPos.get(String(arc.dst));
+    const lo = Math.min(posS.index, posD.index);
+    const hi = Math.max(posS.index, posD.index);
+    let lane = 0;
+    while (true) {
+      const used = lanes[lane];
+      if (used === undefined) { lanes[lane] = [[lo, hi]]; break; }
+      let conflict = false;
+      for (const iv of used) {
+        if (!(hi < iv[0] || lo > iv[1])) { conflict = true; break; }
+      }
+      if (!conflict) { used.push([lo, hi]); break; }
+      lane += 1;
+    }
+    const span = hi - lo;
+    const samePort = posS.index === posD.index;
+    const height = samePort ? 30 + lane * 13 : 24 + Math.min(span, 12) * 6 + lane * 13;
+    placed.push({
+      arc: arc,
+      index: index,
+      srcPort: sp,
+      dstPort: dp,
+      x1: posS.x,
+      x2: posD.x,
+      lane: lane,
+      height: height,
+      samePort: samePort,
+    });
+  });
+  let maxHeight = 24;
+  for (const p of placed) if (p.height > maxHeight) maxHeight = p.height;
+  const baselineY = 28 + maxHeight;
+  const y0 = baselineY - 7;
+  const svgHeight = baselineY + 46;
+  const outArcs = placed.map(function (p) {
+    let path;
+    if (p.samePort) {
+      const x = p.x1;
+      path = "M " + (x - 2) + " " + y0 +
+        " C " + (x - 26) + " " + (y0 - p.height - 16) + " " +
+        (x + 26) + " " + (y0 - p.height - 16) + " " + (x + 2) + " " + y0;
+    } else {
+      const peakY = y0 - p.height;
+      const controlY = 2 * peakY - y0;
+      const midX = (p.x1 + p.x2) / 2;
+      path = "M " + p.x1 + " " + y0 + " Q " + midX + " " + controlY + " " + p.x2 + " " + y0;
+    }
+    return {
+      arc: p.arc,
+      index: p.index,
+      srcPort: p.srcPort,
+      dstPort: p.dstPort,
+      x1: p.x1,
+      x2: p.x2,
+      lane: p.lane,
+      height: p.height,
+      path: path,
+      y0: y0,
+    };
+  });
+  return {
+    width: width,
+    height: svgHeight,
+    baselineY: baselineY,
+    portPos: portPos,
+    arcs: outArcs,
+  };
+}
+
+/** 解析 `callJson` 返回的视图响应（兼容宿主信封与直接后端 JSON）。 */
+function topologyViewEnvelope(result) {
+  if (result !== null && result !== undefined && result.ok === true) {
+    const body = result.body;
+    let raw = null;
+    if (body !== null && typeof body === "object") {
+      if (body.response !== null && typeof body.response === "object" && !Array.isArray(body.response)) {
+        raw = body.response;
+      } else if (typeof body.state === "string") {
+        raw = body;
+      }
+    }
+    const view = topologyNormalizeView(raw);
+    if (view !== null) return { kind: "ok", view: view };
+    return { kind: "error", status: typeof result.status === "number" ? result.status : 0, code: "UPSTREAM_ERROR", message: "组网视图响应形状不符合契约" };
+  }
+  const body = result !== null && result !== undefined && result.body !== null && typeof result.body === "object" ? result.body : null;
+  let err = null;
+  if (body !== null) {
+    if (body.error !== null && typeof body.error === "object" && !Array.isArray(body.error)) err = body.error;
+    else if (body.response !== null && typeof body.response === "object" && !Array.isArray(body.response)) err = body.response;
+    else if (typeof body.error === "string") err = body;
+  }
+  const code = err === null ? "" : (topoText(err.code) || topoText(err.error));
+  const message = err === null ? "" : topoText(err.message);
+  return {
+    kind: "error",
+    status: result !== null && result !== undefined && typeof result.status === "number" ? result.status : 0,
+    code: code === "" ? "UPSTREAM_ERROR" : code,
+    message: message === "" ? "取不到组网视图" : message,
+  };
+}
+
+/** 解析手动刷新 POST 响应（`{revision, refreshId, accepted, coalesced}`）。 */
+function topologyRefreshEnvelope(result) {
+  if (result !== null && result !== undefined && result.ok === true) {
+    const body = result.body;
+    const up = body !== null && typeof body === "object" &&
+      body.response !== null && typeof body.response === "object" && !Array.isArray(body.response)
+      ? body.response
+      : (body !== null && typeof body === "object" && body.accepted !== undefined ? body : null);
+    if (up !== null) {
+      return {
+        kind: "ok",
+        revision: topoText(up.revision),
+        refreshId: topoText(up.refreshId),
+        accepted: up.accepted === true,
+        coalesced: up.coalesced === true,
+      };
+    }
+  }
+  const body = result !== null && result !== undefined && result.body !== null && typeof result.body === "object" ? result.body : null;
+  let err = null;
+  if (body !== null) {
+    if (body.error !== null && typeof body.error === "object" && !Array.isArray(body.error)) err = body.error;
+    else if (body.response !== null && typeof body.response === "object" && !Array.isArray(body.response)) err = body.response;
+    else if (typeof body.error === "string") err = body;
+  }
+  const code = err === null ? "" : (topoText(err.code) || topoText(err.error));
+  const message = err === null ? "" : topoText(err.message);
+  return {
+    kind: "error",
+    status: result !== null && result !== undefined && typeof result.status === "number" ? result.status : 0,
+    code: code === "" ? "UPSTREAM_ERROR" : code,
+    message: message === "" ? "手动刷新未成功" : message,
+  };
+}
+/** @oecm-topology-view:end */
+
+/** 左侧组对图：组节点 + 非零组对计数线（可点击/键盘选择；空白处清除筛选）。 */
+function TopologyGroupGraph(props) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const view = props.view;
+  const selection = props.selection !== null && props.selection !== undefined ? props.selection : null;
+  const layout = topologyGroupLayout(view);
+  const pos = new Map();
+  layout.forEach(function (p) { pos.set(p.id, p); });
+  if (layout.length === 0) {
+    return jsx("div", {
+      "data-oecm-spike": "topology-groups-empty",
+      className: "oecm-muted",
+      children: "当前拓扑没有分组。",
+    });
+  }
+  const edges = Array.isArray(view.edges) ? view.edges : [];
+  const drawn = edges.filter(function (e) {
+    return e.count !== null && e.count > 0 && pos.has(e.groupA) && pos.has(e.groupB);
+  });
+  const edgeNodes = drawn.map(function (edge, i) {
+    const pa = pos.get(edge.groupA);
+    const pb = pos.get(edge.groupB);
+    const selected = selection !== null && topologyPairMatch(selection.a, selection.b, edge.groupA, edge.groupB);
+    const stale = edge.staleCount !== null && edge.staleCount > 0;
+    const same = edge.groupA === edge.groupB || (pa.x === pb.x && pa.y === pb.y);
+    const aria = "组 " + edge.groupA + (edge.groupA === edge.groupB ? " 组内" : "–组 " + edge.groupB) +
+      "，交叉 " + topoText(edge.count) + " 条" +
+      (stale ? "，含旧值 " + topoText(edge.staleCount) + " 条" : "");
+    const stroke = selected ? T.brand : T.ink3;
+    const sw = selected ? 3.5 : 1.8;
+    const dash = stale ? "6 4" : undefined;
+    let mx = Math.round((pa.x + pb.x) / 2);
+    let my = Math.round((pa.y + pb.y) / 2);
+    let shape;
+    if (same) {
+      shape = jsx("path", {
+        d: "M " + (pa.x + 18) + " " + (pa.y - 14) +
+          " Q " + (pa.x + 92) + " " + (pa.y - 86) + " " + (pa.x - 18) + " " + (pa.y - 14),
+        fill: "none",
+        stroke: stroke,
+        strokeWidth: sw,
+        strokeDasharray: dash,
+        strokeLinecap: "round",
+      });
+      mx = pa.x + 38;
+      my = pa.y - 58;
+    } else {
+      shape = jsx("line", {
+        x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y,
+        stroke: stroke, strokeWidth: sw, strokeDasharray: dash, strokeLinecap: "round",
+      });
+    }
+    const countText = topoText(edge.count) + (stale ? " · 含旧 " + topoText(edge.staleCount) : "");
+    const boxW = Math.max(26, countText.length * 7.2 + 16);
+    const boxH = 20;
+    return jsxs("g", {
+      key: "edge-" + String(i),
+      "data-oecm-spike": "topology-group-edge",
+      "data-group-a": edge.groupA,
+      "data-group-b": edge.groupB,
+      "data-selected": selected ? "true" : "false",
+      className: "topo-edge",
+      role: "button",
+      tabIndex: 0,
+      "aria-pressed": selected ? "true" : "false",
+      "aria-label": aria,
+      style: { cursor: "pointer" },
+      onClick: function (e) { e.stopPropagation(); props.onSelect(edge); },
+      onKeyDown: function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          props.onSelect(edge);
+        }
+      },
+      children: [
+        jsx("title", { key: "t", children: aria }),
+        shape,
+        same ? null : jsx("line", {
+          key: "hit",
+          x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y,
+          stroke: "transparent", strokeWidth: 16, pointerEvents: "stroke",
+        }),
+        jsx("rect", {
+          key: "lb",
+          x: mx - boxW / 2, y: my - boxH / 2, width: boxW, height: boxH, rx: 10,
+          fill: T.surface,
+          stroke: selected ? T.brand : T.line,
+          strokeWidth: selected ? 2 : 1,
+        }),
+        jsx("text", {
+          key: "lt",
+          x: mx, y: my + 0.5, textAnchor: "middle", dominantBaseline: "middle",
+          fontSize: 11, fontWeight: selected ? 700 : 560,
+          fill: selected ? T.ink : T.ink2,
+          children: countText,
+        }),
+      ],
+    });
+  });
+  const nodeNodes = layout.map(function (g) {
+    const label = "组 " + g.id;
+    const w = Math.max(58, label.length * 8 + 28);
+    const h = 34;
+    return jsxs("g", {
+      key: "node-" + g.id,
+      "data-oecm-spike": "topology-group-node",
+      "data-group-id": g.id,
+      children: [
+        jsx("rect", {
+          key: "r",
+          x: g.x - w / 2, y: g.y - h / 2, width: w, height: h, rx: 9,
+          fill: T.surface, stroke: g.color, strokeWidth: 2,
+        }),
+        jsx("circle", { key: "c", cx: g.x - w / 2 + 15, cy: g.y, r: 5, fill: g.color }),
+        jsx("text", {
+          key: "t",
+          x: g.x - w / 2 + 26, y: g.y + 4,
+          fontSize: 12, fontWeight: 620, fill: T.ink,
+          children: label,
+        }),
+      ],
+    });
+  });
+  return jsxs("svg", {
+    "data-oecm-spike": "topology-groups-svg",
+    className: "topo-groups-svg",
+    viewBox: "0 0 520 360",
+    role: "group",
+    "aria-label": "组间交叉计数图：点击组对线或数字，或聚焦后按回车选择筛选",
+    onClick: function () { if (selection !== null) props.onClear(); },
+    children: [
+      jsx("rect", { key: "bg", x: 0, y: 0, width: 520, height: 360, fill: "transparent" }),
+      jsx("g", { key: "edges", children: edgeNodes }),
+      jsx("g", { key: "nodes", children: nodeNodes }),
+    ],
+  });
+}
+
+/** 右侧单台 OXC 卡片：状态/时间、端口、交叉弧线与可访问明细。 */
+function TopologyDeviceCard(props) {
+  const React = require("react");
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const d = props.device;
+  const view = props.view;
+  const activeSelection = props.selection !== null && props.selection !== undefined ? props.selection : null;
+  const zoom = typeof props.zoom === "number" ? props.zoom : 1;
+  const [hoverPortNo, setHoverPortNo] = React.useState("");
+  const [hoverArcIdx, setHoverArcIdx] = React.useState(-1);
+  React.useEffect(function () {
+    setHoverArcIdx(-1);
+    setHoverPortNo("");
+  }, [activeSelection !== null ? activeSelection.a : "", activeSelection !== null ? activeSelection.b : ""]);
+
+  const info = topologyDeviceInfo(d);
+  const selected = activeSelection !== null;
+  const filtered = selected ? topologyFilterArcs(d, activeSelection) : d.arcs.slice();
+  const drawsArcs = d.status === "FRESH" || d.status === "STALE";
+  const visibleArcs = drawsArcs ? filtered : [];
+  const layout = topologyArcLayout(d.ports, visibleArcs, zoom);
+  const portByNo = new Map();
+  d.ports.forEach(function (p) { portByNo.set(String(p.no), p); });
+  const filteredResolved = [];
+  for (const arc of visibleArcs) {
+    const sp = portByNo.get(String(arc.src));
+    const dp = portByNo.get(String(arc.dst));
+    if (sp !== undefined && dp !== undefined) filteredResolved.push({ arc: arc, sp: sp, dp: dp });
+  }
+  const hitPorts = new Set();
+  if (selected && drawsArcs) {
+    for (const item of layout.arcs) {
+      hitPorts.add(String(item.arc.src));
+      hitPorts.add(String(item.arc.dst));
+    }
+  }
+  const activePort = hoverPortNo === "" ? null : portByNo.get(hoverPortNo) || null;
+  const activeArc = hoverArcIdx >= 0 && hoverArcIdx < layout.arcs.length ? layout.arcs[hoverArcIdx] : null;
+  const infoText = activePort !== null
+    ? topologyPortText(d, activePort)
+    : activeArc !== null
+      ? topologyArcText(d, activeArc.srcPort, activeArc.dstPort, activeArc.arc)
+      : "";
+  const countText = topologyDeviceSummaryText(d, selected, filtered.length);
+
+  let whenText = "";
+  if (d.status === "FRESH") {
+    whenText = d.takenAt === "" ? "读数时间未知" : "读数 " + topoLocalTime(d.takenAt);
+  } else if (d.status === "STALE") {
+    whenText = d.takenAt === "" ? "含上次读数" : "读数 " + topoLocalTime(d.takenAt) + "（含上次读数）";
+  } else if (d.status === "UNAVAILABLE") {
+    whenText = d.takenAt === "" ? "暂无成功读数" : "最后成功 " + topoLocalTime(d.takenAt);
+  } else if (d.status === "PENDING") {
+    whenText = "等待首次读取";
+  }
+  const reasonText = d.errorCode === "" ? "" : (info.reason === "" ? "读取失败" : info.reason);
+  let intraText = "";
+  if (d.status === "FRESH" || d.status === "STALE") {
+    intraText = d.intraGroupCount === null ? "组内交叉未知" : "组内交叉 " + topoText(d.intraGroupCount) + " 条";
+  } else if (d.status === "UNAVAILABLE" || d.status === "PENDING") {
+    intraText = "组内交叉未知";
+  }
+
+  const header = jsxs("div", {
+    className: "topo-device-head",
+    "data-oecm-spike": "topology-device-head",
+    children: [
+      jsx("span", {
+        key: "ip",
+        className: "topo-device-ip",
+        "data-oecm-spike": "topology-device-ip",
+        children: d.oxcIp === "" ? "OXC 地址未知" : d.oxcIp,
+      }),
+      jsx(Pill, {
+        key: "st",
+        slot: "topology-device-status",
+        tone: info.tone,
+        title: d.status,
+        children: info.label,
+      }),
+      d.refreshing
+        ? jsx(Pill, { key: "rf", slot: "topology-device-refreshing", tone: "info", children: "刷新中" })
+        : null,
+      jsx("span", {
+        key: "cnt",
+        "data-oecm-spike": "topology-device-count",
+        style: { marginLeft: "auto", fontSize: "12.5px", fontWeight: 600, color: T.ink2 },
+        children: countText,
+      }),
+    ],
+  });
+
+  const meta = jsxs("div", {
+    className: "topo-device-meta",
+    "data-oecm-spike": "topology-device-meta",
+    children: [
+      whenText === "" ? null : jsx("span", {
+        key: "t",
+        title: d.takenAt === "" ? "" : d.takenAt,
+        children: whenText,
+      }),
+      reasonText === "" ? null : jsx("span", {
+        key: "r",
+        "data-oecm-spike": "topology-device-reason",
+        title: d.errorCode,
+        style: { color: T.dangerInk },
+        children: reasonText,
+      }),
+      intraText === "" ? null : jsx("span", { key: "i", children: intraText }),
+    ],
+  });
+
+  const nodes = [];
+  if (d.status !== "NOT_APPLICABLE" && d.ports.length > 0) {
+    const markerId = "topo-arrow-" + d.oxcIp.replace(/[^A-Za-z0-9_-]/g, "_");
+    const hasOneWay = layout.arcs.some(function (a) { return a.arc.crossMode === "ONE_WAY"; });
+    const arcNodes = layout.arcs.map(function (item, idx) {
+      const arc = item.arc;
+      const active = hoverArcIdx === idx;
+      const stale = d.status === "STALE";
+      const oneWay = arc.crossMode === "ONE_WAY";
+      const stroke = active || selected ? T.brand : T.ink2;
+      const sw = active ? 3 : (selected ? 2.2 : 1.6);
+      const aria = topologyArcText(d, item.srcPort, item.dstPort, arc);
+      return jsxs("g", {
+        key: "arc-" + String(idx),
+        "data-oecm-spike": "topology-arc",
+        "data-cross-mode": topologyArcModeText(arc.crossMode),
+        "data-src": topoText(arc.src),
+        "data-dst": topoText(arc.dst),
+        "data-active": active ? "true" : "false",
+        className: "topo-arc",
+        role: "img",
+        tabIndex: 0,
+        "aria-label": aria,
+        style: { cursor: "pointer" },
+        onMouseEnter: function () { setHoverArcIdx(idx); },
+        onMouseLeave: function () { setHoverArcIdx(function (cur) { return cur === idx ? -1 : cur; }); },
+        onFocus: function () { setHoverArcIdx(idx); },
+        onBlur: function () { setHoverArcIdx(function (cur) { return cur === idx ? -1 : cur; }); },
+        children: [
+          jsx("title", { key: "t", children: aria }),
+          jsx("path", {
+            key: "hit", d: item.path, fill: "none", stroke: "transparent",
+            strokeWidth: 14, pointerEvents: "stroke",
+          }),
+          jsx("path", {
+            key: "v",
+            d: item.path,
+            fill: "none",
+            stroke: stroke,
+            strokeWidth: sw,
+            strokeDasharray: stale ? "5 4" : undefined,
+            markerEnd: oneWay ? "url(#" + markerId + ")" : undefined,
+            pointerEvents: "none",
+          }),
+        ],
+      });
+    });
+    const portNodes = d.ports.map(function (port) {
+      const pos = layout.portPos.get(String(port.no));
+      if (pos === undefined) return null;
+      const x = pos.x;
+      const y = layout.baselineY;
+      const color = topologyGroupColor(view, port.groupId);
+      const key = String(port.no);
+      const active = hoverPortNo === key;
+      const hit = selected && drawsArcs ? hitPorts.has(key) : false;
+      const dim = selected && drawsArcs && !hit;
+      const aria = topologyPortText(d, port);
+      return jsxs("g", {
+        key: "port-" + key,
+        "data-oecm-spike": "topology-port",
+        "data-port-no": key,
+        "data-group-id": port.groupId,
+        "data-active": active ? "true" : "false",
+        className: "topo-port",
+        role: "img",
+        tabIndex: 0,
+        "aria-label": aria,
+        style: { cursor: "pointer", opacity: dim ? 0.4 : 1 },
+        onMouseEnter: function () { setHoverPortNo(key); },
+        onMouseLeave: function () { setHoverPortNo(function (cur) { return cur === key ? "" : cur; }); },
+        onFocus: function () { setHoverPortNo(key); },
+        onBlur: function () { setHoverPortNo(function (cur) { return cur === key ? "" : cur; }); },
+        children: [
+          jsx("title", { key: "t", children: aria }),
+          jsx("circle", { key: "hit", cx: x, cy: y, r: 11, fill: "transparent" }),
+          jsx("line", {
+            key: "stem", x1: x, y1: y - 9, x2: x, y2: y + 9,
+            stroke: color, strokeWidth: active || hit ? 3 : 1.6, strokeLinecap: "round",
+          }),
+          jsx("circle", { key: "dot", cx: x, cy: y, r: active || hit ? 5 : 4, fill: color }),
+          hit ? jsx("circle", { key: "ring", cx: x, cy: y, r: 9, fill: "none", stroke: color, strokeWidth: 1.2 }) : null,
+          jsx("text", {
+            key: "no", x: x, y: y + 22, textAnchor: "middle", fontSize: 10, fill: T.ink2,
+            style: { fontFamily: T.mono, fontVariantNumeric: "tabular-nums" },
+            children: topoText(port.no),
+          }),
+          jsx("text", {
+            key: "g", x: x, y: y + 34, textAnchor: "middle", fontSize: 8.5, fill: T.ink3,
+            children: "组 " + port.groupId,
+          }),
+        ],
+      });
+    });
+    nodes.push(jsx("div", {
+      key: "legend",
+      className: "topo-legend",
+      "data-oecm-spike": "topology-legend",
+      children: view.groups.map(function (g) {
+        return jsxs("span", {
+          key: "legend-" + g.id,
+          className: "topo-legend-item",
+          children: [
+            jsx("span", {
+              key: "sw",
+              className: "topo-legend-swatch",
+              "aria-hidden": "true",
+              style: { background: topologyGroupColor(view, g.id) },
+            }),
+            jsx("span", { key: "t", children: "组 " + g.id }),
+          ],
+        });
+      }),
+    }));
+    nodes.push(jsx("div", {
+      key: "info",
+      className: "topo-info",
+      "data-oecm-spike": "topology-active-info",
+      "aria-live": "polite",
+      children: infoText === "" ? "悬停或聚焦端口与弧线查看端口及交叉详情" : infoText,
+    }));
+    nodes.push(jsx("div", {
+      key: "lane",
+      className: "topo-lane-scroll",
+      "data-oecm-spike": "topology-lane-scroll",
+      role: "region",
+      tabIndex: 0,
+      "aria-label": "OXC " + d.oxcIp + " 端口与交叉弧线，可横向滚动",
+      children: jsxs("svg", {
+        className: "topo-lane-svg",
+        "data-oecm-spike": "topology-device-svg",
+        width: layout.width,
+        height: layout.height,
+        viewBox: "0 0 " + topoText(layout.width) + " " + topoText(layout.height),
+        role: "group",
+        "aria-label": "OXC " + d.oxcIp + " 端口与交叉弧线图",
+        children: [
+          jsx("defs", {
+            key: "defs",
+            children: hasOneWay
+              ? jsx("marker", {
+                id: markerId,
+                viewBox: "0 0 8 8",
+                refX: 7,
+                refY: 4,
+                markerWidth: 6,
+                markerHeight: 6,
+                orient: "auto-start-reverse",
+                children: jsx("path", { d: "M0,0 L8,4 L0,8 z", fill: T.ink2 }),
+              })
+              : null,
+          }),
+          jsx("g", { key: "arcs", children: arcNodes }),
+          jsx("g", { key: "ports", children: portNodes }),
+        ],
+      }),
+    }));
+  }
+
+  let detailsNode = null;
+  if (d.status === "NOT_APPLICABLE") {
+    detailsNode = jsx("div", {
+      "data-oecm-spike": "topology-device-na",
+      className: "oecm-muted",
+      children: "该 OXC 没有有效映射，不涉及本视图。",
+    });
+  } else if (d.status === "PENDING") {
+    detailsNode = jsx("div", {
+      "data-oecm-spike": "topology-details-unavailable",
+      className: "oecm-muted",
+      children: "等待首次读取，暂无弧线明细。",
+    });
+  } else if (d.status === "UNAVAILABLE") {
+    detailsNode = jsx("div", {
+      "data-oecm-spike": "topology-details-unavailable",
+      className: "oecm-muted",
+      children: "暂无可用读数，无弧线明细。",
+    });
+  } else if (d.status === "FRESH" || d.status === "STALE") {
+    const summaryText = "交叉明细（" + String(filteredResolved.length) + " 条" +
+      (selected ? "，当前筛选" : "") + (d.status === "STALE" ? "，含上次读数" : "") + "）";
+    const table = filteredResolved.length === 0
+      ? jsx("div", {
+        "data-oecm-spike": "topology-details-empty",
+        style: { padding: "8px 14px 12px", fontSize: "12px", color: T.ink3 },
+        children: selected ? "本组对 0 条" + (d.status === "STALE" ? "（含上次读数）" : "") : "当前读数没有范围内交叉",
+      })
+      : jsxs("table", {
+        className: "topo-table",
+        "data-oecm-spike": "topology-arc-table",
+        children: [
+          jsx("thead", {
+            key: "h",
+            children: jsx("tr", {
+              children: ["源端口", "目的端口", "模式", "源→宿", "宿→源", "读数时刻"].map(function (label) {
+                return jsx("th", { key: label, children: label });
+              }),
+            }),
+          }),
+          jsx("tbody", {
+            key: "b",
+            children: filteredResolved.map(function (row, i) {
+              const time = d.takenAt === "" ? "暂无" : topoLocalTime(d.takenAt);
+              return jsxs("tr", {
+                key: "row-" + String(i),
+                "data-oecm-spike": "topology-arc-row",
+                children: [
+                  jsx("td", { key: "s", children: "端口 " + topoText(row.sp.no) + "（组 " + row.sp.groupId + "）" }),
+                  jsx("td", { key: "d", children: "端口 " + topoText(row.dp.no) + "（组 " + row.dp.groupId + "）" }),
+                  jsx("td", { key: "m", children: topologyArcModeText(row.arc.crossMode) }),
+                  jsx("td", { key: "a", children: topologyArcStateText(row.arc.srcDstState) }),
+                  jsx("td", { key: "b", children: topologyArcStateText(row.arc.dstSrcState) }),
+                  jsx("td", { key: "t", title: d.takenAt, children: time }),
+                ],
+              });
+            }),
+          }),
+        ],
+      });
+    detailsNode = jsxs("details", {
+      "data-oecm-spike": "topology-arc-details",
+      className: "oecm-details",
+      children: [
+        jsx("summary", { key: "s", className: "oecm-details-summary", children: summaryText }),
+        table,
+      ],
+    });
+  }
+
+  return jsxs("section", {
+    "data-oecm-spike": "topology-device",
+    "data-oxc-ip": d.oxcIp,
+    "data-status": d.status,
+    "data-refreshing": d.refreshing ? "true" : "false",
+    className: "oecm-card",
+    style: { display: "flex", flexDirection: "column", gap: T.s2, minWidth: 0 },
+    children: [
+      header,
+      meta,
+      d.qualityWarnings.length > 0
+        ? jsx("div", {
+          "data-oecm-spike": "topology-quality-warning",
+          className: "oecm-note-warn",
+          style: { marginBottom: 0 },
+          children: "数据质量提示：" + d.qualityWarnings.join("；"),
+        })
+        : null,
+      ...nodes,
+      detailsNode,
+    ],
+  });
+}
+
+const TOPOLOGY_ZOOM_MIN = 0.7;
+const TOPOLOGY_ZOOM_MAX = 2;
+const TOPOLOGY_ZOOM_STEP = 0.15;
+
+/** 组网视图主体（纯展示；取数/轮询在 TopologyPage）。 */
+function TopologyBoard(props) {
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const Button = require(PRIMITIVES).Button;
+  const view = props.view;
+  const summary = props.summary;
+  const selection = props.selection !== null && props.selection !== undefined ? props.selection : null;
+  const zoom = typeof props.zoom === "number" ? props.zoom : 1;
+  const notice = props.notice !== null && props.notice !== undefined ? props.notice : null;
+  const manualNote = props.manualNote !== null && props.manualNote !== undefined ? props.manualNote : null;
+
+  if (view.state === "NOT_IMPORTED") {
+    return jsxs("section", {
+      "data-oecm-spike": "topology-not-imported",
+      className: "oecm-card",
+      style: { display: "flex", flexDirection: "column", gap: T.s2 },
+      children: [
+        jsxs("div", { key: "h", className: "oecm-section-head", style: { marginBottom: 0 }, children: [
+          jsx("h2", { key: "t", className: "oecm-section-title", children: "组网视图" }),
+          jsx(Pill, { key: "s", slot: "topology-state", tone: "neutral", children: "未导入" }),
+        ] }),
+        jsx("div", { key: "hl", className: "topo-headline", "data-oecm-spike": "topology-headline", children: summary.headline }),
+        jsx("div", {
+          key: "p",
+          className: "oecm-muted",
+          children: "等待上游推送完整组网参数面数据后，本页会显示组间交叉计数与 OXC 端口弧线。",
+        }),
+      ],
+    });
+  }
+
+  let refreshPill = null;
+  if (props.waiting) {
+    refreshPill = jsx(Pill, { slot: "topology-refresh-state", tone: "info", children: "刷新中" });
+  } else if (view.manualRefresh !== null) {
+    const mr = view.manualRefresh;
+    const known = Object.prototype.hasOwnProperty.call(TOPOLOGY_REFRESH_LABEL, mr.status)
+      ? TOPOLOGY_REFRESH_LABEL[mr.status]
+      : { label: mr.status === "" ? "手动刷新状态未知" : mr.status, tone: "neutral" };
+    const label = known.label + (mr.finishedAt !== "" ? " · " + topoLocalTime(mr.finishedAt) : "");
+    refreshPill = jsx(Pill, { slot: "topology-refresh-state", tone: known.tone, title: mr.id, children: label });
+  }
+
+  const manualToneColor = manualNote === null ? T.ink2
+    : manualNote.tone === "danger" ? T.dangerInk
+      : manualNote.tone === "warn" ? T.warnInk
+        : T.infoInk;
+
+  const summaryCard = jsxs("section", {
+    className: "oecm-card topo-summary",
+    "data-oecm-spike": "topology-summary",
+    "data-state": view.state,
+    children: [
+      jsxs("div", { key: "h", className: "topo-summary-head", children: [
+        jsx("h2", { key: "t", className: "oecm-section-title", children: "组网概览" }),
+        jsx(Pill, { key: "st", slot: "topology-state", tone: summary.stateTone, title: view.state, children: summary.stateLabel }),
+        jsx("span", {
+          key: "rev",
+          "data-oecm-spike": "topology-revision",
+          style: { fontSize: "12px", color: T.ink2 },
+          children: "组网版本 " + (view.revision === "" ? "未知" : view.revision),
+        }),
+        jsx("span", {
+          key: "cov",
+          "data-oecm-spike": "topology-coverage",
+          style: { fontSize: "12px", color: T.ink2 },
+          children: summary.coverageText + (summary.coverageDetail === "" ? "" : "（" + summary.coverageDetail + "）"),
+        }),
+        jsx("span", {
+          key: "time",
+          "data-oecm-spike": "topology-time-range",
+          title: summary.timeRangeRaw,
+          style: { fontSize: "12px", color: T.ink3 },
+          children: "最近读数时间范围 " + summary.timeRangeText,
+        }),
+        jsx("div", { key: "sp", style: { flex: 1 } }),
+        refreshPill,
+        jsx(Button, {
+          key: "rf",
+          "data-oecm-spike": "topology-refresh",
+          variant: "outline",
+          size: "sm",
+          disabled: props.manualBusy || props.waiting,
+          title: "只触发一次只读刷新，不重新导入拓扑",
+          onClick: props.onRefresh,
+          children: props.manualBusy ? "提交中…" : props.waiting ? "刷新中…" : "手动更新",
+        }),
+      ] }),
+      jsx("div", {
+        key: "hl",
+        "data-oecm-spike": "topology-headline",
+        className: "topo-headline",
+        children: summary.headline,
+      }),
+      summary.notes.length > 0
+        ? jsx("div", {
+          key: "notes",
+          className: "topo-notes",
+          "data-oecm-spike": "topology-notes",
+          children: summary.notes.map(function (note, i) {
+            return jsx(Pill, { key: "note-" + String(i), slot: "topology-note", tone: "warn", children: note });
+          }),
+        })
+        : null,
+      manualNote === null
+        ? null
+        : jsx("div", {
+          key: "mn",
+          "data-oecm-spike": "topology-manual-note",
+          "data-tone": manualNote.tone,
+          style: { fontSize: "12px", lineHeight: 1.55, color: manualToneColor },
+          children: manualNote.text,
+        }),
+    ],
+  });
+
+  const edge = selection === null ? null : topologyEdgeFor(view.edges, selection);
+  let filterBar;
+  if (selection !== null) {
+    const label = "组 " + selection.a + "–组 " + selection.b;
+    let countText;
+    if (edge === null) countText = "计数未知（覆盖不足）";
+    else if (edge.count === null) countText = "计数未知";
+    else {
+      countText = topoText(edge.count) + " 条" +
+        (edge.staleCount !== null && edge.staleCount > 0 ? "（含旧值 " + topoText(edge.staleCount) + " 条）" : "");
+    }
+    filterBar = jsxs("div", {
+      className: "topo-filter-bar",
+      "data-oecm-spike": "topology-filter",
+      "data-selected": "true",
+      children: [
+        jsx("span", { key: "t", "data-oecm-spike": "topology-filter-text", children: label + " · " + countText }),
+        jsx(Button, {
+          key: "c",
+          "data-oecm-spike": "topology-clear-filter",
+          variant: "outline",
+          size: "sm",
+          onClick: props.onClear,
+          children: "清除筛选",
+        }),
+        jsx("span", { key: "h", className: "oecm-muted", children: "按 Esc 或点空白也可清除" }),
+      ],
+    });
+  } else {
+    const intraText = summary.intraCount === null
+      ? "组内交叉未知"
+      : "组内交叉 " + String(summary.intraCount) + " 条（仅右图全览）";
+    filterBar = jsxs("div", {
+      className: "topo-filter-bar",
+      "data-oecm-spike": "topology-filter",
+      "data-selected": "false",
+      children: [
+        jsx("span", { key: "t", "data-oecm-spike": "topology-filter-text", children: "全部交叉 · " + intraText }),
+        jsx("span", { key: "h", className: "oecm-muted", children: "点击左侧组对筛选右侧弧线" }),
+      ],
+    });
+  }
+
+  const legend = jsxs("div", {
+    key: "legend",
+    className: "topo-legend",
+    "data-oecm-spike": "topology-group-legend",
+    children: view.groups.map(function (g) {
+      return jsxs("span", {
+        key: "gl-" + g.id,
+        className: "topo-legend-item",
+        children: [
+          jsx("span", {
+            key: "sw",
+            className: "topo-legend-swatch",
+            "aria-hidden": "true",
+            style: { background: topologyGroupColor(view, g.id) },
+          }),
+          jsx("span", { key: "t", children: "组 " + g.id }),
+        ],
+      });
+    }),
+  });
+
+  const leftCard = jsxs("section", {
+    className: "oecm-card",
+    "data-oecm-spike": "topology-left-card",
+    style: { display: "flex", flexDirection: "column", gap: T.s2, minWidth: 0 },
+    children: [
+      jsxs("div", { key: "h", className: "oecm-section-head", style: { marginBottom: 0 }, children: [
+        jsx("h2", { key: "t", className: "oecm-section-title", children: "组间交叉" }),
+        jsx("span", { key: "s", className: "oecm-page-sub", children: "本组网范围内 · 组对计数" }),
+      ] }),
+      jsx(TopologyGroupGraph, {
+        key: "graph",
+        view: view,
+        selection: selection,
+        onSelect: props.onSelect,
+        onClear: props.onClear,
+      }),
+      legend,
+      filterBar,
+    ],
+  });
+
+  const rightToolbar = jsxs("div", {
+    key: "tb",
+    className: "oecm-card",
+    "data-oecm-spike": "topology-right-toolbar",
+    style: { display: "flex", alignItems: "center", gap: T.s2, flexWrap: "wrap", padding: "8px 12px" },
+    children: [
+      jsx("span", { key: "t", style: { fontSize: "13px", fontWeight: 600 }, children: "OXC 设备" }),
+      jsx("span", { key: "s", className: "oecm-page-sub", children: "按管理 IP 排列 · 端口按数值升序" }),
+      jsx("div", { key: "sp", style: { flex: 1 } }),
+      jsx(Button, {
+        key: "zo",
+        "data-oecm-spike": "topology-zoom-out",
+        variant: "outline",
+        size: "sm",
+        disabled: zoom <= TOPOLOGY_ZOOM_MIN,
+        title: "缩小端口间距与弧高",
+        onClick: props.onZoomOut,
+        children: "缩小",
+      }),
+      jsx("span", {
+        key: "zl",
+        "data-oecm-spike": "topology-zoom-label",
+        style: { fontSize: "12px", color: T.ink3, minWidth: "42px", textAlign: "center", fontVariantNumeric: "tabular-nums" },
+        children: String(Math.round(zoom * 100)) + "%",
+      }),
+      jsx(Button, {
+        key: "zi",
+        "data-oecm-spike": "topology-zoom-in",
+        variant: "outline",
+        size: "sm",
+        disabled: zoom >= TOPOLOGY_ZOOM_MAX,
+        title: "放大端口间距与弧高",
+        onClick: props.onZoomIn,
+        children: "放大",
+      }),
+    ],
+  });
+
+  const deviceCards = view.devices.length === 0
+    ? jsx("div", {
+      "data-oecm-spike": "topology-devices-empty",
+      className: "oecm-card",
+      children: "当前拓扑没有 OXC 设备行。",
+    })
+    : view.devices.map(function (d, i) {
+      return jsx(TopologyDeviceCard, {
+        key: (d.oxcIp === "" ? "oxc" : d.oxcIp) + "#" + String(i),
+        device: d,
+        view: view,
+        selection: selection,
+        zoom: zoom,
+      });
+    });
+
+  const rightCol = jsxs("div", {
+    className: "topo-right",
+    "data-oecm-spike": "topology-right",
+    "aria-label": "OXC 设备端口与交叉弧线",
+    children: [rightToolbar, ...deviceCards],
+  });
+
+  return jsxs("div", {
+    "data-oecm-spike": "topology-board",
+    className: "oecm-stack",
+    children: [
+      summaryCard,
+      notice === null ? null : jsx("div", {
+        key: "notice",
+        "data-oecm-spike": "topology-notice",
+        className: "oecm-note-warn",
+        style: { marginBottom: 0 },
+        children: notice.text,
+      }),
+      jsxs("div", { key: "main", className: "topo-main", children: [leftCard, rightCol] }),
+    ],
+  });
+}
+
+/**
+ * 「组网视图」独立页：GET 缓存每 10 秒读一次；页面重新可见立即读；
+ * 手动刷新 POST 后等待期间每 1 秒读缓存（完成/切版本/35 秒后恢复常规周期）。
+ */
+function TopologyPage(props) {
+  const React = require("react");
+  const jsxs = require("react/jsx-runtime").jsxs;
+  const jsx = require("react/jsx-runtime").jsx;
+  const Button = require(PRIMITIVES).Button;
+  const [state, setState] = React.useState({ phase: "loading", view: null, error: "" });
+  const [selection, setSelectionState] = React.useState(null);
+  const [notice, setNotice] = React.useState(null);
+  const [fetchError, setFetchError] = React.useState("");
+  const [zoom, setZoom] = React.useState(1);
+  const [waiting, setWaiting] = React.useState(false);
+  const [manualBusy, setManualBusy] = React.useState(false);
+  const [manualNote, setManualNote] = React.useState(null);
+  const aliveRef = React.useRef(true);
+  const timerRef = React.useRef(null);
+  const inFlightRef = React.useRef(false);
+  const dataRef = React.useRef(null);
+  const selRef = React.useRef(null);
+  const prevRevRef = React.useRef(null);
+  const waitRef = React.useRef(null);
+  const fetchRef = React.useRef(null);
+  const manualGuard = React.useRef(false);
+
+  const clearSelection = function () {
+    if (selRef.current === null) return;
+    selRef.current = null;
+    setSelectionState(null);
+    setNotice(null);
+  };
+  const selectEdge = function (edge) {
+    if (!edge) { clearSelection(); return; }
+    const next = topologyNextSelection(selRef.current, edge);
+    if (next === null) {
+      clearSelection();
+      return;
+    }
+    selRef.current = next;
+    setSelectionState(next);
+    setNotice(null);
+  };
+
+  React.useEffect(function () {
+    aliveRef.current = true;
+
+    function applyData(nextView) {
+      const prevRev = prevRevRef.current;
+      const prevSel = selRef.current;
+      const upd = topologySelectionUpdate(prevRev, prevSel, nextView);
+      if (upd.selection !== prevSel) {
+        selRef.current = upd.selection;
+        setSelectionState(upd.selection);
+      }
+      setNotice(upd.notice);
+      prevRevRef.current = nextView.revision;
+      dataRef.current = nextView;
+      setState({ phase: "ok", view: nextView, error: "" });
+      setFetchError("");
+
+      const mr = nextView.manualRefresh;
+      const wait = waitRef.current;
+      if (wait !== null) {
+        if (mr !== null && (wait.refreshId === "" || mr.id === "" || mr.id === wait.refreshId)) {
+          wait.seen = true;
+        }
+        const revChanged = wait.revision !== null && wait.revision !== undefined &&
+          topoText(wait.revision) !== topoText(nextView.revision);
+        const finished = mr !== null && (mr.status !== "RUNNING" || mr.finishedAt !== "");
+        const gone = mr === null && wait.seen === true;
+        if (revChanged) {
+          waitRef.current = null;
+          setWaiting(false);
+          setManualNote({ tone: "info", text: "组网已切换版本，已恢复常规刷新" });
+        } else if (finished) {
+          waitRef.current = null;
+          setWaiting(false);
+          const info = Object.prototype.hasOwnProperty.call(TOPOLOGY_REFRESH_LABEL, mr.status)
+            ? TOPOLOGY_REFRESH_LABEL[mr.status]
+            : { label: mr.status === "" ? "手动刷新已结束" : mr.status, tone: "neutral" };
+          setManualNote({
+            tone: info.tone === "danger" ? "danger" : info.tone === "warn" ? "warn" : "info",
+            text: info.label + (mr.finishedAt !== "" ? "（" + topoLocalTime(mr.finishedAt) + "）" : ""),
+          });
+        } else if (gone) {
+          waitRef.current = null;
+          setWaiting(false);
+          setManualNote({ tone: "info", text: "手动刷新已结束，已恢复常规刷新" });
+        } else if (Date.now() - wait.startedAt >= 35000) {
+          waitRef.current = null;
+          setWaiting(false);
+          setManualNote({ tone: "warn", text: "仍在刷新，已恢复常规轮询；旧读数不会标为新值" });
+        }
+      } else if (mr !== null && mr.status === "RUNNING") {
+        waitRef.current = { startedAt: Date.now(), refreshId: mr.id, revision: nextView.revision, seen: true };
+        setWaiting(true);
+        setManualNote({ tone: "info", text: "手动刷新进行中…" });
+      }
+    }
+
+    function nextDelay() {
+      if (waitRef.current !== null) return 1000;
+      const v = dataRef.current;
+      const sec = v && v.refreshIntervalSec !== null && v.refreshIntervalSec > 0
+        ? v.refreshIntervalSec
+        : 10;
+      return Math.max(1000, sec * 1000);
+    }
+
+    function schedule(ms) {
+      if (!aliveRef.current) return;
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(function () {
+        timerRef.current = null;
+        fetchOnce();
+      }, ms);
+    }
+
+    async function fetchOnce() {
+      if (!aliveRef.current) return;
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (inFlightRef.current) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      inFlightRef.current = true;
+      let result = null;
+      try {
+        result = await callJson(ROUTES.TOPOLOGY_VIEW, { cache: "no-store" });
+      } catch (e) {
+        result = null;
+      }
+      inFlightRef.current = false;
+      if (!aliveRef.current) return;
+      if (result === null) {
+        const msg = "读取组网视图失败";
+        if (dataRef.current === null) setState({ phase: "error", view: null, error: msg });
+        else setFetchError(msg);
+        expireWaitIfNeeded();
+        schedule(nextDelay());
+        return;
+      }
+      const env = topologyViewEnvelope(result);
+      if (env.kind === "ok") {
+        applyData(env.view);
+        schedule(nextDelay());
+        return;
+      }
+      const msg = env.message + (env.code !== "" ? "（" + env.code + "）" : "");
+      if (dataRef.current === null) setState({ phase: "error", view: null, error: msg });
+      else setFetchError(msg);
+      expireWaitIfNeeded();
+      schedule(nextDelay());
+    }
+
+    function wake() {
+      if (!aliveRef.current) return;
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      fetchOnce();
+    }
+
+    function expireWaitIfNeeded() {
+      const wait = waitRef.current;
+      if (wait !== null && Date.now() - wait.startedAt >= 35000) {
+        waitRef.current = null;
+        setWaiting(false);
+        setManualNote({ tone: "warn", text: "仍在刷新，已恢复常规轮询；旧读数不会标为新值" });
+      }
+    }
+
+    fetchRef.current = wake;
+    function onVisible() {
+      if (typeof document === "undefined") return;
+      if (!document.hidden) wake();
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisible);
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("focus", onVisible);
+      }
+    }
+    fetchOnce();
+    return function () {
+      aliveRef.current = false;
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", onVisible);
+        if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+          window.removeEventListener("focus", onVisible);
+        }
+      }
+    };
+  }, []);
+
+  React.useEffect(function () {
+    if (typeof document === "undefined" || typeof document.addEventListener !== "function") return undefined;
+    const onKey = function (e) {
+      if (e && e.key === "Escape" && selRef.current !== null) {
+        selRef.current = null;
+        setSelectionState(null);
+        setNotice(null);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return function () { document.removeEventListener("keydown", onKey); };
+  }, []);
+
+  const doManualRefresh = function () {
+    if (manualGuard.current || waitRef.current !== null) return;
+    const cur = dataRef.current;
+    if (cur === null || cur.state === "NOT_IMPORTED") return;
+    manualGuard.current = true;
+    setManualBusy(true);
+    setManualNote({ tone: "info", text: "正在提交手动刷新…" });
+    callJson(ROUTES.TOPOLOGY_REFRESH, { method: "POST", body: {} }).then(function (result) {
+      manualGuard.current = false;
+      if (!aliveRef.current) return;
+      setManualBusy(false);
+      const env = topologyRefreshEnvelope(result);
+      if (env.kind !== "ok") {
+        setManualNote({
+          tone: "danger",
+          text: env.message + (env.code !== "" ? "（" + env.code + "）" : ""),
+        });
+        return;
+      }
+      if (!env.accepted && !env.coalesced) {
+        setManualNote({ tone: "warn", text: "后端未受理这次刷新" });
+        return;
+      }
+      const rev = env.revision !== ""
+        ? env.revision
+        : (dataRef.current !== null ? dataRef.current.revision : "");
+      waitRef.current = { startedAt: Date.now(), refreshId: env.refreshId, revision: rev, seen: false };
+      setWaiting(true);
+      setManualNote({
+        tone: "info",
+        text: env.coalesced ? "已合并到进行中的刷新，等待新读数…" : "已受理手动更新，正在等待设备读数…",
+      });
+      if (typeof fetchRef.current === "function") fetchRef.current();
+    });
+  };
+
+  const zoomStep = function (delta) {
+    setZoom(function (z) {
+      const next = Math.round((z + delta) * 100) / 100;
+      return Math.min(TOPOLOGY_ZOOM_MAX, Math.max(TOPOLOGY_ZOOM_MIN, next));
+    });
+  };
+
+  let body;
+  if (state.phase === "loading") {
+    body = jsx("section", {
+      className: "oecm-card",
+      "data-oecm-spike": "topology-loading",
+      style: { padding: "20px 16px", color: T.ink3, fontSize: "12.5px" },
+      children: "正在读取组网视图缓存…",
+    });
+  } else if (state.phase === "error") {
+    body = jsxs("section", {
+      className: "oecm-card",
+      "data-oecm-spike": "topology-error",
+      style: { display: "flex", flexDirection: "column", gap: T.s2, alignItems: "flex-start" },
+      children: [
+        jsx("div", {
+          key: "m",
+          style: { color: T.dangerInk, fontSize: "13px", lineHeight: 1.6 },
+          children: "取不到组网视图：" + state.error,
+        }),
+        jsx(Button, {
+          key: "r",
+          "data-oecm-spike": "topology-retry",
+          variant: "outline",
+          size: "sm",
+          onClick: function () {
+            setState({ phase: "loading", view: null, error: "" });
+            if (typeof fetchRef.current === "function") fetchRef.current();
+          },
+          children: "重试",
+        }),
+      ],
+    });
+  } else {
+    const view = state.view;
+    const summary = topologySummary(view);
+    body = jsxs("div", {
+      key: "content",
+      className: "oecm-stack",
+      "data-oecm-spike": "topology-content",
+      children: [
+        fetchError === ""
+          ? null
+          : jsx("div", {
+            key: "fe",
+            className: "oecm-note-warn",
+            "data-oecm-spike": "topology-fetch-warning",
+            style: { marginBottom: 0 },
+            children: "读取组网视图缓存失败：" + fetchError + "（仍显示上次取得的读数）",
+          }),
+        jsx(TopologyBoard, {
+          key: "board",
+          view: view,
+          summary: summary,
+          selection: selection,
+          zoom: zoom,
+          notice: notice,
+          waiting: waiting,
+          manualBusy: manualBusy,
+          manualNote: manualNote,
+          onSelect: selectEdge,
+          onClear: clearSelection,
+          onRefresh: doManualRefresh,
+          onZoomIn: function () { zoomStep(TOPOLOGY_ZOOM_STEP); },
+          onZoomOut: function () { zoomStep(-TOPOLOGY_ZOOM_STEP); },
+        }),
+      ],
+    });
+  }
+
+  return jsxs("div", {
+    "data-oecm-spike": "panel-root",
+    className: "oecm-page oecm-panel",
+    "data-oecm-raw": OECM_SHOW_RAW,
+    "data-view": "topology",
+    onKeyDown: function (e) {
+      if (e && e.key === "Escape" && selRef.current !== null) clearSelection();
+    },
+    children: [
+      jsxs("header", {
+        key: "head",
+        "data-oecm-spike": "header",
+        className: "oecm-page-head",
+        children: [
+          jsx(Button, {
+            key: "b",
+            "data-oecm-spike": "topology-back-list",
+            variant: "outline",
+            size: "md",
+            onClick: props.onBack,
+            children: "← 设备清单",
+          }),
+          jsxs("div", { key: "m", className: "oecm-head-main", children: [
+            jsx("h1", {
+              key: "t",
+              "data-oecm-spike": "title",
+              className: "oecm-page-title",
+              children: "组网视图",
+            }),
+            jsx("span", {
+              key: "s",
+              className: "oecm-page-sub",
+              children: "OXC 组网交叉视图 · 左右两侧来自同一份后端快照",
+            }),
+          ] }),
+        ],
+      }),
+      jsx("div", {
+        key: "body",
+        className: "oecm-page-body",
+        "data-oecm-spike": "scroll",
+        children: body,
+      }),
+    ],
+  });
+}
+
+// ============================================================================
 /** 后端给的计数**只读一次**成数字：只为了"要不要换色 / 要不要显示"这一个判断，不改写、不重算。 */
 function countOf(value) {
   if (value === null || value === undefined || value === "") return null;
@@ -7399,6 +9355,7 @@ function DeviceListScreen(props) {
   const Button = require(PRIMITIVES).Button;
   const caps = props.caps;
   const canManage = caps.capabilities.indexOf(CAP.DEVICE_MANAGE) >= 0;
+  const canReadDevice = caps.capabilities.indexOf(CAP.DEVICE_READ) >= 0;
 
   const [list, setList] = React.useState({ phase: "loading" });
   const [nonce, setNonce] = React.useState(0);
@@ -7608,6 +9565,17 @@ function DeviceListScreen(props) {
           jsx("span", { key: "s", "data-oecm-spike": "page-list-subline", className: "oecm-page-sub", children: subline }),
         ] }),
         jsxs("div", { key: "a", className: "oecm-page-actions oecm-actions", children: [
+          canReadDevice
+            ? jsx(Button, {
+              key: "t",
+              "data-oecm-spike": "open-topology",
+              variant: "outline",
+              size: "md",
+              title: "查看 OXC 组网交叉视图（左侧组对计数与右侧设备端口弧线）",
+              onClick: props.onOpenTopology,
+              children: "组网视图",
+            })
+            : null,
           jsx(Button, {
             key: "r",
             "data-oecm-spike": "refresh-all",
@@ -7819,6 +9787,8 @@ function OecmPanel() {
   let screen;
   if (view.name === "add") {
     screen = jsx(AddDevicePage, { key: "screen", onBack: back });
+  } else if (view.name === "topology") {
+    screen = jsx(TopologyPage, { key: "screen", caps: caps, onBack: back });
   } else if (view.name === "device" || view.name === "report") {
     // ⚠️ device 与 report 用**同一个组件类型**、同一个 key ⇒ React 复用实例：
     //    报告数据 / 展开集合 / 筛选项在两者之间不重建（见 DeviceScreen 的说明）。
@@ -7838,6 +9808,7 @@ function OecmPanel() {
       caps: caps,
       onOpen: function (id) { go({ name: "device", deviceId: id, tab: "device" }); },
       onAdd: function () { go({ name: "add" }); },
+      onOpenTopology: function () { go({ name: "topology" }); },
     });
   }
 

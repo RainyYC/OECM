@@ -124,6 +124,18 @@ export const ROUTES = {
    *    （一次 NETCONF 会话 + 一个 `links` RPC）⇒ 慢，且可能取不到（见 [CROSS_LINKS_TIMEOUT_MS]）。
    */
   CROSS_LINKS: "/oecm/devices/cross-links",
+  /**
+   * ★ OXC 组网交叉视图（只读缓存；`GET`，不带任何查询参数）。
+   * 上游 `GET /api/network/topology/view` 只读缓存，不触发设备取数；
+   * 设备读数由后端按版本周期调度。浏览器只打本插件的同源路由。
+   */
+  TOPOLOGY_VIEW: "/oecm/network/topology/view",
+  /**
+   * ★ 手动刷新组网视图（`POST`，请求体固定为 `{}`）。
+   * 上游 `POST /api/network/topology/refresh` 只触发只读刷新并返回 202；
+   * 不接受地址、设备或命令参数。
+   */
+  TOPOLOGY_REFRESH: "/oecm/network/topology/refresh",
 };
 
 /**
@@ -603,6 +615,10 @@ export const UPSTREAM = {
   DEVICE_CROSS_LINKS: "/api/devices/cross-links",
   /** ★ 分步巡检（无会话）：设备 id + step 走查询串。 */
   INSPECTION_STEPS: "/api/inspection/steps",
+  /** ★ OXC 组网交叉视图只读缓存（无查询参数）。 */
+  TOPOLOGY_VIEW: "/api/network/topology/view",
+  /** ★ 手动触发组网视图刷新（只读刷新；请求体固定 `{}`）。 */
+  TOPOLOGY_REFRESH: "/api/network/topology/refresh",
 };
 
 /**
@@ -918,6 +934,26 @@ export function apply(ctx, config) {
       query: queryOf(req, "id"),
       timeoutMs: CROSS_LINKS_TIMEOUT_MS,
     }));
+
+  // ⑰b OXC 组网交叉视图（**只读缓存**，无查询参数）：固定上游路径，不转发任何查询串。
+  //     ⚠️ 浏览器不直接连设备，也不持令牌；这条 GET 只读后端缓存，不触发 NETCONF。
+  registerJson(ROUTES.TOPOLOGY_VIEW, "oecm-dsh-spike: network topology view proxy", ["GET", "HEAD"], () =>
+    callUpstream(cfg, { method: "GET", path: UPSTREAM.TOPOLOGY_VIEW }));
+
+  // ⑰c 手动刷新组网视图：固定上游路径与空对象请求体 `{}`；拒绝任何额外字段，
+  //     不允许借这条代理传入任意地址、查询串或设备命令。
+  registerJson(ROUTES.TOPOLOGY_REFRESH, "oecm-dsh-spike: network topology refresh proxy", ["POST"], async (req) => {
+    const b = await bodyOrError(req);
+    if (b.error) return b.error;
+    const v = b.value;
+    if (v === null || typeof v !== "object" || Array.isArray(v) || Object.keys(v).length > 0) {
+      return {
+        status: 400,
+        body: { ok: false, error: { code: "BAD_REQUEST", message: "组网刷新请求体只接受空对象 {}" } },
+      };
+    }
+    return callUpstream(cfg, { method: "POST", path: UPSTREAM.TOPOLOGY_REFRESH, body: {} });
+  });
 
   // ⑲ 分步巡检（无会话）：`?device=` + `?step=`
   //     GET 看当前数据（立刻返回）/ POST 跑一步（要等设备）/ DELETE 清当前数据。
