@@ -31,6 +31,7 @@ object NetworkTopologyRoutes {
     const val PATH_IMPORT: String = "/api/network/topology/import"
     const val PATH_VIEW: String = "/api/network/topology/view"
     const val PATH_REFRESH: String = "/api/network/topology/refresh"
+    const val PATH_PORT_LOAD: String = "/api/network/topology/port-load"
 
     const val ACTION_IMPORT: String = "network.topology.import"
     const val ACTION_REFRESH: String = "network.topology.refresh"
@@ -42,6 +43,7 @@ object NetworkTopologyRoutes {
         "POST" to PATH_IMPORT,
         "GET" to PATH_VIEW,
         "POST" to PATH_REFRESH,
+        "GET" to PATH_PORT_LOAD,
     )
 
     private val log: Log = Logs.logger("app.network-topology-routes")
@@ -51,6 +53,7 @@ object NetworkTopologyRoutes {
         service: OxcTopologyService,
         audit: AuditLog,
         clock: Clock,
+        switchLoad: SwitchPortLoadService? = null,
     ): WebServer {
         server.register(
             method = "GET",
@@ -69,7 +72,13 @@ object NetworkTopologyRoutes {
             method = "POST",
             path = PATH_REFRESH,
             policy = AccessPolicy.fixed(ApiCapability.NETWORK_TOPOLOGY_REFRESH),
-            handler = WebHandler { request -> handleRefresh(request, service, audit, clock) },
+            handler = WebHandler { request -> handleRefresh(request, service, audit, clock, switchLoad) },
+        )
+        server.register(
+            method = "GET",
+            path = PATH_PORT_LOAD,
+            policy = AccessPolicy.fixed(ApiCapability.DEVICE_READ),
+            handler = WebHandler { request -> handlePortLoad(request, service, switchLoad) },
         )
         return server
     }
@@ -85,6 +94,26 @@ object NetworkTopologyRoutes {
         return WebResponse(
             status = 200,
             body = service.viewJson(),
+            headers = mapOf("Cache-Control" to "no-store"),
+        )
+    }
+
+    // ========================================================================
+    // GET /api/network/topology/port-load
+    // ========================================================================
+
+    internal fun handlePortLoad(
+        request: WebRequest,
+        service: OxcTopologyService,
+        switchLoad: SwitchPortLoadService? = null,
+    ): WebResponse {
+        if (ApiCapability.DEVICE_READ !in request.caller.capabilities) {
+            return missingCapability(request.caller, ApiCapability.DEVICE_READ)
+        }
+        val body = switchLoad?.viewJson() ?: service.switchLoadJson()
+        return WebResponse(
+            status = 200,
+            body = body,
             headers = mapOf("Cache-Control" to "no-store"),
         )
     }
@@ -180,6 +209,7 @@ object NetworkTopologyRoutes {
         service: OxcTopologyService,
         audit: AuditLog,
         clock: Clock,
+        switchLoad: SwitchPortLoadService? = null,
     ): WebResponse {
         val caller = request.caller
         if (ApiCapability.DEVICE_READ !in caller.capabilities) {
@@ -198,6 +228,8 @@ object NetworkTopologyRoutes {
             }
             is RefreshOutcome.Accepted -> {
                 val v = outcome.value
+                runCatching { switchLoad?.triggerRefresh() }
+                    .onFailure { log.warn("触发交换机端口负载刷新失败：${it::class.simpleName}") }
                 auditRefresh(
                     audit, clock, caller, "ok",
                     "refreshId" to v.refreshId,

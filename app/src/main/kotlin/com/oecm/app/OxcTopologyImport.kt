@@ -25,6 +25,9 @@ internal data class ImportSummary(
     val mappedPortCount: Int,
     val ignoredEdgeCount: Int,
     val duplicateEdgeCount: Int,
+    val switchCount: Int = 0,
+    val switchPortCount: Int = 0,
+    val linkCount: Int = 0,
 )
 
 /** 解析成功后的规范化投影（尚未落库）。 */
@@ -33,6 +36,9 @@ internal data class ParsedTopologyImport(
     val requestId: String,
     val oxcs: List<OxcNode>,
     val attachments: List<OxcAttachment>,
+    val nodes: List<TopologyNode>,
+    val links: List<TopologyLink>,
+    val switches: List<TopologySwitch>,
     val summary: ImportSummary,
 )
 
@@ -57,12 +63,18 @@ internal object OxcTopologyImport {
 
     private const val MAX_DEPTH: Int = 64
     private const val MAX_STRING_CHARS: Int = 2 * 1024 * 1024
-    private const val SKIP_FIELD: String = "full_oxc_crosses"
+    private val SKIP_FIELDS: Set<String> = setOf("full_oxc_crosses", "full_ocs_crosses")
 
     private val IPV4_PART = Regex("^(0|[1-9][0-9]{0,2})$")
     private val BACKUP_PORT = Regex("^B([1-9]|1[0-6])$")
     private val DIGITS = Regex("^[0-9]+$")
     private val JSON_INTEGER = Regex("^-?(0|[1-9][0-9]*)$")
+    private val OCS_PORT = Regex(
+        "^([A-Za-z0-9][A-Za-z0-9_.\\-]*" + ")" +
+            "\\(\\s*(?:R(\\d+)\\s*/\\s*T(\\d+)" +
+            "|T(\\d+)\\s*/\\s*R(\\d+))\\s*\\)$",
+        RegexOption.IGNORE_CASE,
+    )
 
     private class JsonSyntaxError(message: String, val offset: Int) : RuntimeException(message)
 
@@ -137,7 +149,7 @@ internal object OxcTopologyImport {
                 if (pos >= text.length || text[pos] != ':') throw JsonSyntaxError("对象缺少冒号", pos)
                 pos++
                 skipWs()
-                val value = if (key == SKIP_FIELD) {
+                val value = if (key in SKIP_FIELDS) {
                     // 只验证语法/深度/重复键，不保留任何内容。
                     skipValue(depth + 1)
                     J.Null
@@ -301,7 +313,6 @@ internal object OxcTopologyImport {
         val path: String? = null,
     ) : RuntimeException(message)
 
-    private data class SwitchNode(val id: String, val kind: SwitchKind, val groupId: String)
     private data class EdgeFields(
         val index: Int,
         val aNode: String,
@@ -313,6 +324,8 @@ internal object OxcTopologyImport {
     private sealed interface OxcPort {
         data class Line(val no: Int) : OxcPort
         data object NonLine : OxcPort
+        /** 现场 OCS 端口名（Shelf... (Rxx/Tyy)）；保留完整拓扑连线，但不参与旧数字线路口映射。 */
+        data class Opaque(val canonical: String) : OxcPort
         data class Invalid(val reason: String) : OxcPort
     }
 
@@ -324,8 +337,8 @@ internal object OxcTopologyImport {
             return ImportParseResult.Failed(400, "bad_request", "非法 JSON：${e.message}（偏移 ${e.offset}）")
         }
 
-        // 尽早拿到 request_id 以便失败审计/响应关联；它只是字符串，不含业务语义。
-        val requestIdForErrors = (root.values["request_id"] as? J.Str)?.value?.takeIf { it.isNotBlank() }
+        // 尽早拿到 request_id 以便失败审计/响应关联；它只是标识，不含业务语义。
+        val requestIdForErrors = root.values["request_id"]?.let { requestIdText(it) }
         fun failed(e: ValidationError): ImportParseResult.Failed = ImportParseResult.Failed(
             status = e.status,
             code = e.code,
@@ -351,7 +364,10 @@ internal object OxcTopologyImport {
                 "version",
             )
         }
-        val requestId = requireNonEmptyString(root, "request_id", "request_id")
+        val requestIdRaw = root.values["request_id"]
+            ?: throw ValidationError(400, "bad_request", "缺少 request_id", "request_id")
+        val requestId = requestIdText(requestIdRaw)
+            ?: throw ValidationError(400, "bad_request", "request_id 必须是非空字符串或数字", "request_id")
         val messageType = requireNonEmptyString(root, "message_type", "message_type")
         if (messageType != REQUIRED_MESSAGE_TYPE) {
             throw ValidationError(422, "unsupported_message_type", "message_type 必须为 $REQUIRED_MESSAGE_TYPE", "message_type")
@@ -360,15 +376,21 @@ internal object OxcTopologyImport {
             ?: throw ValidationError(400, "bad_request", "缺少 topology 对象", "topology")
 
         // OXC 节点：非空数组，node_id 必须是合法管理 IP，port_num 正整数。
-        val oxcArray = topology.values["oxc_nodes"] as? J.Arr
-            ?: throw ValidationError(400, "bad_request", "缺少 topology.oxc_nodes 数组", "topology.oxc_nodes")
+        // 实际现场报文用 `ocs_nodes` 别名；两种写法都接受（标准格式优先），其余校验一致。
+        val oxcField = when {
+            topology.values.containsKey("oxc_nodes") -> "oxc_nodes"
+            topology.values.containsKey("ocs_nodes") -> "ocs_nodes"
+            else -> throw ValidationError(400, "bad_request", "缺少 topology.oxc_nodes 数组", "topology.oxc_nodes")
+        }
+        val oxcArray = topology.values[oxcField] as? J.Arr
+            ?: throw ValidationError(400, "bad_request", "topology.$oxcField 必须是数组", "topology.$oxcField")
         if (oxcArray.values.isEmpty()) {
-            throw ValidationError(400, "bad_request", "topology.oxc_nodes 不得为空", "topology.oxc_nodes")
+            throw ValidationError(400, "bad_request", "topology.$oxcField 不得为空", "topology.$oxcField")
         }
         val oxcs = ArrayList<OxcNode>(oxcArray.values.size)
         val oxcSeen = HashSet<String>()
         oxcArray.values.forEachIndexed { i, raw ->
-            val path = "topology.oxc_nodes[$i]"
+            val path = "topology.$oxcField[$i]"
             val obj = raw as? J.Obj ?: throw ValidationError(400, "bad_request", "OXC 节点必须是对象", path)
             val nodeId = requireNonEmptyString(obj, "node_id", "$path.node_id")
             if (!isValidManagementIp(nodeId)) {
@@ -382,8 +404,12 @@ internal object OxcTopologyImport {
         }
         val oxcMap = oxcs.associateBy { it.oxcIp }
 
+        // 完整拓扑节点索引（含 OXC / Leaf / Spine / Server / 未知对端）。
+        val nodeDecls = LinkedHashMap<String, TopologyNode>()
+        for (oxc in oxcs) nodeDecls[oxc.oxcIp] = TopologyNode(oxc.oxcIp, NodeRole.OXC)
+
         // Leaf / Spine：可缺省或空数组；用于映射的节点必须有唯一 node_id 和非空 group_id。
-        val switches = LinkedHashMap<String, SwitchNode>()
+        val switches = LinkedHashMap<String, TopologySwitch>()
         fun readSwitches(field: String, kind: SwitchKind) {
             val raw = topology.values[field] ?: return
             val arr = raw as? J.Arr
@@ -403,7 +429,8 @@ internal object OxcTopologyImport {
                 if (switches.containsKey(nodeId)) {
                     throw ValidationError(422, "invalid_reference", "交换机 node_id 重复", "$path.node_id")
                 }
-                switches[nodeId] = SwitchNode(nodeId, kind, groupId)
+                switches[nodeId] = TopologySwitch(nodeId, kind, groupId)
+                nodeDecls[nodeId] = TopologyNode(nodeId, if (kind == SwitchKind.LEAF) NodeRole.LEAF else NodeRole.SPINE, groupId)
             }
         }
         readSwitches("leaf_nodes", SwitchKind.LEAF)
@@ -413,7 +440,12 @@ internal object OxcTopologyImport {
         val serverIds = HashSet<String>()
         (topology.values["server_nodes"] as? J.Arr)?.values?.forEach { raw ->
             val obj = raw as? J.Obj ?: return@forEach
-            (obj.values["node_id"] as? J.Str)?.value?.let { if (it.isNotBlank()) serverIds += it }
+            (obj.values["node_id"] as? J.Str)?.value?.let {
+                if (it.isNotBlank()) {
+                    serverIds += it
+                    nodeDecls.putIfAbsent(it, TopologyNode(it, NodeRole.SERVER))
+                }
+            }
         }
 
         val edgesArr = topology.values["edges"] as? J.Arr
@@ -438,16 +470,58 @@ internal object OxcTopologyImport {
         val attachmentByPort = HashMap<Pair<String, Int>, OxcAttachment>()
         val attachmentBySwitch = HashMap<Pair<String, String>, OxcAttachment>()
         val seenEdgeKeys = HashSet<String>()
+        val links = ArrayList<TopologyLink>()
+        val seenLinks = HashSet<String>()
+        fun recordLink(aNode: String, aPort: String, bNode: String, bPort: String) {
+            val link = canonicalLink(TopologyLink(aNode, aPort, bNode, bPort))
+            val key = link.aNodeId + "\u0000" + link.aPortId + "\u0000" + link.bNodeId + "\u0000" + link.bPortId
+            if (seenLinks.add(key)) links += link
+            nodeDecls.putIfAbsent(link.aNodeId, TopologyNode(link.aNodeId, NodeRole.UNKNOWN))
+            nodeDecls.putIfAbsent(link.bNodeId, TopologyNode(link.bNodeId, NodeRole.UNKNOWN))
+        }
+        fun switchPortText(raw: J, path: String): String {
+            val text = (raw as? J.Str)?.value
+            if (text.isNullOrEmpty()) {
+                throw ValidationError(422, "invalid_port", "交换机端端口必须是非空字符串", path)
+            }
+            return text
+        }
+        fun loosePortText(raw: J): String = when (raw) {
+            is J.Str -> raw.value
+            is J.Num -> raw.raw
+            else -> ""
+        }
         var ignored = 0
         var duplicates = 0
+        var sawOpaqueOcsPort = false
+        var sawSwitchTopologyEdge = false
 
         for (edge in edges) {
             val path = "topology.edges[${edge.index}]"
             val aOxc = oxcMap.containsKey(edge.aNode)
             val bOxc = oxcMap.containsKey(edge.bNode)
             if (aOxc == bOxc) {
-                // OXC–OXC、非 OXC–非 OXC：均不参与映射。
+                // OXC–OXC、非 OXC–非 OXC：不参与 OXC 映射，但完整拓扑边仍要保留。
                 ignored++
+                val aSw = switches[edge.aNode]
+                val bSw = switches[edge.bNode]
+                if (aSw != null || bSw != null) {
+                    sawSwitchTopologyEdge = true
+                    val aPort = if (aSw != null) {
+                        switchPortText(edge.aPort, "$path.a_node_port_id")
+                    } else {
+                        loosePortText(edge.aPort)
+                    }
+                    val bPort = if (bSw != null) {
+                        switchPortText(edge.bPort, "$path.b_node_port_id")
+                    } else {
+                        loosePortText(edge.bPort)
+                    }
+                    recordLink(edge.aNode, aPort, edge.bNode, bPort)
+                } else if (nodeDecls.containsKey(edge.aNode) && nodeDecls.containsKey(edge.bNode)) {
+                    // 非交换机的已声明节点边（例如 OXC–OXC / Server–Server）：保持完整拓扑。
+                    recordLink(edge.aNode, loosePortText(edge.aPort), edge.bNode, loosePortText(edge.bPort))
+                }
                 continue
             }
             val oxcNode = if (aOxc) oxcMap.getValue(edge.aNode) else oxcMap.getValue(edge.bNode)
@@ -471,30 +545,41 @@ internal object OxcTopologyImport {
                         "边的对端节点未声明，不能建立映射（未替换当前组网）", otherNodePath,
                     )
                     is OxcPort.NonLine -> { ignored++; continue }
+                    is OxcPort.Opaque -> { ignored++; continue }
                     is OxcPort.Invalid -> throw ValidationError(422, "invalid_port", p.reason, oxcPortPath)
                 }
             }
             // 对端是已声明 Leaf/Spine：交换机端口必须是非空字符串。
-            val switchPort = (otherPortRaw as? J.Str)?.value
-            if (switchPort.isNullOrEmpty()) {
-                throw ValidationError(422, "invalid_port", "交换机端端口必须是非空字符串", otherPortPath)
-            }
+            val switchPort = switchPortText(otherPortRaw, otherPortPath)
+            val rawLinkOxcNode = oxcNode.oxcIp
+            val rawLinkOxcPort = loosePortText(oxcPortRaw)
             val oxcPort = when (val p = parseOxcPort(oxcPortRaw, oxcNode.portNum)) {
                 is OxcPort.Line -> p.no
-                is OxcPort.NonLine -> { ignored++; continue }
+                is OxcPort.NonLine -> {
+                    ignored++
+                    recordLink(rawLinkOxcNode, rawLinkOxcPort, sw.nodeId, switchPort)
+                    continue
+                }
+                is OxcPort.Opaque -> {
+                    sawOpaqueOcsPort = true
+                    ignored++
+                    recordLink(rawLinkOxcNode, p.canonical, sw.nodeId, switchPort)
+                    continue
+                }
                 is OxcPort.Invalid -> throw ValidationError(422, "invalid_port", p.reason, oxcPortPath)
             }
+            recordLink(rawLinkOxcNode, oxcPort.toString(), sw.nodeId, switchPort)
             val candidate = OxcAttachment(
                 oxcIp = oxcNode.oxcIp,
                 portNo = oxcPort,
-                switchId = sw.id,
+                switchId = sw.nodeId,
                 switchPortId = switchPort,
                 switchKind = sw.kind,
                 groupId = sw.groupId,
             )
             // 同一条物理边的完全重复 / A-B 对调只保留一次。
             val oxcEnd = "O|${oxcNode.oxcIp}|$oxcPort"
-            val swEnd = "S|${sw.id}|$switchPort"
+            val swEnd = "S|${sw.nodeId}|$switchPort"
             val edgeKey = if (oxcEnd <= swEnd) "$oxcEnd|$swEnd" else "$swEnd|$oxcEnd"
             if (!seenEdgeKeys.add(edgeKey)) {
                 duplicates++
@@ -506,7 +591,7 @@ internal object OxcTopologyImport {
                     "该 OXC 端口已有不同对端，未替换当前组网", path,
                 )
             }
-            if (attachmentBySwitch.containsKey(sw.id to switchPort)) {
+            if (attachmentBySwitch.containsKey(sw.nodeId to switchPort)) {
                 throw ValidationError(
                     422, "port_mapping_conflict",
                     "该交换机物理端口已绑定到另一个 OXC 端点，未替换当前组网", path,
@@ -514,27 +599,67 @@ internal object OxcTopologyImport {
             }
             attachments += candidate
             attachmentByPort[oxcNode.oxcIp to oxcPort] = candidate
-            attachmentBySwitch[sw.id to switchPort] = candidate
+            attachmentBySwitch[sw.nodeId to switchPort] = candidate
         }
 
-        if (attachments.isEmpty()) {
+        if (attachments.isEmpty() && !sawOpaqueOcsPort && !sawSwitchTopologyEdge) {
             throw ValidationError(422, "no_mapped_ports", "没有任何有效端口映射，拒绝用空映射替换当前组网", "topology.edges")
         }
         val sortedAttachments = attachments.sortedWith(compareBy<OxcAttachment> { it.oxcIp }.thenBy { it.portNo })
         val groupCount = sortedAttachments.map { it.groupId }.distinct().size
+        val sortedNodes = nodeDecls.values.sortedWith(compareBy<TopologyNode> { it.nodeId })
+        val sortedSwitches = switches.values.sortedWith(compareBy<TopologySwitch> { it.nodeId })
+        val sortedLinks = links
+            .distinct()
+            .sortedWith(compareBy<TopologyLink> { it.aNodeId }
+                .thenBy(UTF8_ORDER) { it.aPortId }
+                .thenBy(UTF8_ORDER) { it.bNodeId }
+                .thenBy(UTF8_ORDER) { it.bPortId })
+        val switchPortKeys = HashSet<String>()
+        for (l in sortedLinks) {
+            if (switches.containsKey(l.aNodeId)) switchPortKeys += l.aNodeId + "\u0000" + l.aPortId
+            if (switches.containsKey(l.bNodeId)) switchPortKeys += l.bNodeId + "\u0000" + l.bPortId
+        }
         return ParsedTopologyImport(
             version = version,
             requestId = requestId,
             oxcs = oxcs.sortedBy { it.oxcIp },
             attachments = sortedAttachments,
+            nodes = sortedNodes,
+            links = sortedLinks,
+            switches = sortedSwitches,
             summary = ImportSummary(
                 oxcCount = oxcs.size,
                 groupCount = groupCount,
                 mappedPortCount = sortedAttachments.size,
                 ignoredEdgeCount = ignored,
                 duplicateEdgeCount = duplicates,
+                switchCount = sortedSwitches.size,
+                switchPortCount = switchPortKeys.size,
+                linkCount = sortedLinks.size,
             ),
         )
+    }
+
+    /** request_id 接受字符串或数字（现场报文里是数字）；统一归一化为文本。 */
+    private fun requestIdText(value: J): String? = when (value) {
+        is J.Str -> value.value.takeIf { it.isNotBlank() }
+        is J.Num -> value.raw.takeIf { it.isNotBlank() }
+        else -> null
+    }
+
+    /**
+     * 现场 OCS 端口名规范化：`Shelf0-1-P1OM256-1(R01/T01)` 按 R/T 配对规范化成
+     * 与书写顺序无关的 `前缀(Rxx/Tyy)` 形态（T/R 倒序也归一为 R 在前）。
+     * 不是该形态时返回 null。
+     */
+    internal fun normalizeOcsPortId(raw: String): String? {
+        val m = OCS_PORT.matchEntire(raw.trim()) ?: return null
+        val prefix = m.groupValues[1]
+        val r = m.groupValues[2].ifEmpty { m.groupValues[5] }
+        val t = m.groupValues[3].ifEmpty { m.groupValues[4] }
+        if (r.isEmpty() || t.isEmpty()) return null
+        return "$prefix(R$r/T$t)"
     }
 
     private fun requireNonEmptyString(obj: J.Obj, field: String, path: String): String {
@@ -565,7 +690,10 @@ internal object OxcTopologyImport {
                 when {
                     DIGITS.matches(s) -> s.toLongOrNull() ?: return OxcPort.Invalid("OXC 端口值超出范围")
                     BACKUP_PORT.matches(s) -> return OxcPort.NonLine
-                    else -> return OxcPort.Invalid("OXC 端口值格式无效（只接受十进制正整数或已识别备用口）")
+                    else -> {
+                        normalizeOcsPortId(s)?.let { return OxcPort.Opaque(it) }
+                        return OxcPort.Invalid("OXC 端口值格式无效（只接受十进制正整数、已识别备用口或 OCS 端口名）")
+                    }
                 }
             }
             else -> return OxcPort.Invalid("OXC 端口值必须是十进制正整数或整数")

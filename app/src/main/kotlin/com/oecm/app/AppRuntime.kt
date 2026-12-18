@@ -126,6 +126,8 @@ class AppRuntime internal constructor(
     val snapshotCache: SnapshotCache,
     /** OXC 组网交叉视图后端（拓扑快照 / 10 秒只读调度 / 缓存视图）。 */
     internal val topology: OxcTopologyService,
+    /** 交换机端口负载后端（只读 SSH CLI 采集 / 缓存视图）。 */
+    internal val switchLoad: SwitchPortLoadService,
     /**
      * 只读 HTTP 面（`oecm.web.enabled=false` 时为 null）。
      *
@@ -170,6 +172,7 @@ class AppRuntime internal constructor(
         runCatching { webApi?.close() }.onFailure { log.warn("关闭 HTTP 面失败", it) }
 
         // 停止组网拓扑调度并取消在途只读取数（传输在各自 finally 中关闭）。
+        runCatching { switchLoad.close() }.onFailure { log.warn("关闭交换机端口负载服务失败", it) }
         runCatching { topology.close() }.onFailure { log.warn("关闭组网拓扑服务失败", it) }
 
         log.info("开始关闭：停止插件目录监听")
@@ -332,6 +335,21 @@ class AppRuntime internal constructor(
                 clock = clock,
                 parentScope = scope,
             )
+            val switchLoadConfig = SwitchPortLoadService.configFromEnv(overrides.env)
+            val switchLoadService = SwitchPortLoadService(
+                topologyProvider = { topologyService.currentTopologyOrNull() },
+                catalog = { deviceCatalog ?: error("交换机端口负载服务在设备目录初始化前被调用") },
+                env = overrides.env,
+                clock = clock,
+                parentScope = scope,
+                pollIntervalMs = switchLoadConfig.pollIntervalMs,
+                freshnessMs = switchLoadConfig.freshnessMs,
+                staleRetentionMs = switchLoadConfig.staleRetentionMs,
+                readTimeoutMs = switchLoadConfig.readTimeoutMs,
+                maxConcurrentReads = switchLoadConfig.maxConcurrentReads,
+            )
+            topologyService.switchLoadJsonProvider = { switchLoadService.viewJson() }
+            topologyService.onTopologyInstalled = { switchLoadService.onTopologyChanged(it) }
             val webApi: com.oecm.host.web.WebServer? = try {
                 // ★ 设备表/凭据库/信任流**各一个实例**：目录与路由必须共用同一份，
                 //   否则会出现「加了设备但目录看不见」（本笔的信任流用例正是这么撞上的）。
@@ -350,11 +368,13 @@ class AppRuntime internal constructor(
                     deviceTrust = deviceTrust,
                     credentialValidator = overrides.credentialValidator ?: RealCredentialValidator,
                     topology = topologyService,
+                    switchLoad = switchLoadService,
                 ) { runtimeRef.get() ?: error("Web 触发路由被调用时 AppRuntime 仍未装配完成") }
             } catch (e: Throwable) {
                 // ⚠️ 装配后半段失败 ⇒ 把已经起来的**重资源**收回去，然后把失败抛出去。
                 //    不降级（例如"换个端口"）：那会让运维按配置去连一个没人监听的端口。
                 log.error("只读 HTTP 面启动失败，装配中止", e)
+                runCatching { switchLoadService.close() }
                 runCatching { topologyService.close() }
                 runCatching { loader.shutdown() }
                 runCatching { kotlinx.coroutines.runBlocking { scheduler.shutdown() } }
@@ -402,6 +422,7 @@ class AppRuntime internal constructor(
                 reportHub = reportHub,
                 snapshotCache = snapshotCache,
                 topology = topologyService,
+                switchLoad = switchLoadService,
                 webApi = webApi,
                 scope = scope,
                 clock = clock,
@@ -410,6 +431,7 @@ class AppRuntime internal constructor(
             // 首读与 10 秒调度在装配完成后启动（设备目录此时已就绪）。
             // HTTP 面关闭时没有组网视图消费方，不启动后台设备读。
             if (webApi != null) topologyService.start()
+            if (webApi != null) switchLoadService.start()
             return runtime
         }
 
@@ -439,6 +461,7 @@ class AppRuntime internal constructor(
             /** 凭据验证器：由装配处决定"真连设备"还是替身（见 [AssemblyOverrides]）。 */
             credentialValidator: CredentialValidator,
             topology: OxcTopologyService,
+            switchLoad: SwitchPortLoadService,
             runtimeProvider: () -> AppRuntime,
         ): com.oecm.host.web.WebServer? {
             // ⚠️ companion 里没有实例的 log，故这里取同一名字的 logger（装配期的日志归 app.assemble）。
@@ -527,6 +550,7 @@ class AppRuntime internal constructor(
                 service = topology,
                 audit = audit,
                 clock = clock,
+                switchLoad = switchLoad,
             )
             // ★ 启动哨兵光检测（§2-8）：**写路径**。candidate + confirmed-commit + 显式确认，
             //   全程同一会话（edit 与 commit 跨会话时设备回 ok 但静默不生效——真机 R2 实测）。

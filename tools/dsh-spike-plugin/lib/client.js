@@ -516,6 +516,17 @@ window.__ModuleLoader__.load({
 		.topo-table th,.topo-table td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--o-line);vertical-align:top;overflow-wrap:anywhere}
 		.topo-table th{color:var(--o-ink-3);font-weight:560;font-size:11.5px}
 		.topo-table td{font-variant-numeric:tabular-nums}
+		.topo-load-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:var(--o-s3);min-width:0}
+		.topo-load-graph{overflow:auto;border:1px solid var(--o-line);border-radius:var(--o-r-ctl);background:var(--o-surface);padding:8px;min-width:0}
+		.topo-load-row{cursor:pointer}
+		.topo-load-row:hover,.topo-load-row[data-active="true"]{background:var(--o-brand-bg)}
+		.topo-load-row:focus-visible{outline:2px solid var(--o-brand);outline-offset:-2px}
+		.topo-load-port-button{appearance:none;border:0;background:transparent;color:var(--o-ink);font:inherit;font-family:var(--o-mono);text-align:left;padding:2px 4px;border-radius:var(--o-r-ctl);cursor:pointer}
+		.topo-load-port-button:hover,.topo-load-port-button[aria-pressed="true"]{background:var(--o-brand-bg);color:var(--o-ink)}
+		.topo-load-port-button:focus-visible{outline:2px solid var(--o-brand);outline-offset:2px}
+		.topo-load-path{fill:none;stroke:var(--o-ink-3);stroke-width:1.5}
+		.topo-load-path[data-active="true"]{stroke:var(--o-brand);stroke-width:3}
+		.topo-load-link:focus-visible{outline:2px solid var(--o-brand);outline-offset:2px}
 		@media (max-width:900px){
 		  .topo-main{grid-template-columns:minmax(0,1fr)}
 		}
@@ -7620,6 +7631,14 @@ window.__ModuleLoader__.load({
 		    finishedAt: manualRaw.finishedAt === null || manualRaw.finishedAt === undefined ? "" : topoText(manualRaw.finishedAt),
 		  };
 
+		  // 负载仅消费与当前组网 revision 同源的内嵌快照；旧版/跨版本负载一律未知。
+		  const loadRaw = raw.switchLoad !== null && typeof raw.switchLoad === "object" && !Array.isArray(raw.switchLoad)
+		    ? raw.switchLoad
+		    : null;
+		  const switchLoad = loadRaw !== null && topoText(loadRaw.revision) === revision
+		    ? topologyNormalizeSwitchLoad(loadRaw, revision)
+		    : null;
+
 		  return {
 		    state: state,
 		    revision: revision,
@@ -7630,7 +7649,90 @@ window.__ModuleLoader__.load({
 		    edges: edges,
 		    devices: devices,
 		    manualRefresh: manualRefresh,
+		    switchLoad: switchLoad,
 		  };
+		}
+
+		/** 交换机端口负载快照归一化；不信任服务端标准窗口标志，标准从未筛选交换机众数推导。 */
+		function topologyNormalizeSwitchLoad(raw, topologyRevision) {
+		  if (!raw || topoText(raw.revision) !== topoText(topologyRevision)) return null;
+		  const switches = [];
+		  if (Array.isArray(raw.switches)) {
+		    for (const s of raw.switches) {
+		      if (!s || typeof s !== "object" || Array.isArray(s)) continue;
+		      const ports = (Array.isArray(s.ports) ? s.ports : []).filter(function (p) {
+		        return p && typeof p === "object" && !Array.isArray(p) && topoText(p.port) !== "";
+		      }).map(function (p) {
+		        return {
+		          port: topoText(p.port), inUti: topoNum(p.inUti), outUti: topoNum(p.outUti),
+		          windowSec: topologyValidWindow(p.windowSec),
+		        };
+		      });
+		      switches.push({
+		        switchId: topoText(s.switchId), kind: topoText(s.kind), groupId: topoText(s.groupId),
+		        status: topoText(s.status) || "UNKNOWN", refreshing: s.refreshing === true,
+		        takenAt: s.takenAt == null ? "" : topoText(s.takenAt),
+		        windowSec: topologyValidWindow(s.windowSec), ports: ports,
+		      });
+		    }
+		  }
+		  const links = [];
+		  if (Array.isArray(raw.links)) {
+		    for (const l of raw.links) {
+		      const validEnd = function (e) {
+		        return e && typeof e === "object" && !Array.isArray(e) && topoText(e.nodeId) !== "" && topoText(e.port) !== "";
+		      };
+		      if (!l || !validEnd(l.a) || !validEnd(l.b)) continue;
+		      links.push({
+		        a: { nodeId: topoText(l.a.nodeId), role: topoText(l.a.role), port: topoText(l.a.port) },
+		        b: { nodeId: topoText(l.b.nodeId), role: topoText(l.b.role), port: topoText(l.b.port) },
+		      });
+		    }
+		  }
+		  return {
+		    state: topoText(raw.state) || "UNKNOWN", revision: topoText(raw.revision),
+		    snapshotSeq: topoNum(raw.snapshotSeq), generatedAt: raw.generatedAt == null ? "" : topoText(raw.generatedAt),
+		    pollIntervalSec: topologyValidWindow(raw.pollIntervalSec), switches: switches, links: links,
+		  };
+		}
+
+		function topologyValidWindow(value) {
+		  const n = topoNum(value);
+		  return n !== null && Number.isInteger(n) && n > 0 ? n : null;
+		}
+
+		/** 一机一票众数；过滤前调用，平票取最小；无有效窗口时返回 null。 */
+		function topologyWindowMode(switches) {
+		  const counts = new Map();
+		  for (const sw of (Array.isArray(switches) ? switches : [])) {
+		    const n = topologyValidWindow(sw && sw.windowSec);
+		    if (n !== null) counts.set(n, (counts.get(n) || 0) + 1);
+		  }
+		  let best = null;
+		  let bestCount = 0;
+		  for (const [window, count] of counts) {
+		    if (count > bestCount || (count === bestCount && (best === null || window < best))) {
+		      best = window;
+		      bestCount = count;
+		    }
+		  }
+		  return best;
+		}
+
+		function topologyEndpointLabel(endpoint, switchById) {
+		  const sw = switchById.get(endpoint.nodeId);
+		  const kind = endpoint.role || (sw ? sw.kind : "设备");
+		  return kind + " " + endpoint.nodeId + " · " + endpoint.port;
+		}
+
+		/** 以节点与端口身份匹配拓扑边，输出每台交换机对应的邻接连线，不按端口名猜关系。 */
+		function topologySwitchLinks(switchLoad, switchId) {
+		  const out = [];
+		  for (const link of (switchLoad && switchLoad.links) || []) {
+		    if (link.a.nodeId === switchId) out.push({ local: link.a, remote: link.b });
+		    else if (link.b.nodeId === switchId) out.push({ local: link.b, remote: link.a });
+		  }
+		  return out;
 		}
 
 		/** 某个 Group 的固定颜色（同一快照全页一致；不在映射里时退第一档）。 */
@@ -8705,6 +8807,133 @@ window.__ModuleLoader__.load({
 		  });
 		}
 
+		/** 双列组网主视图下方的全宽交换机负载区。曲线与对应端口行共用身份键。 */
+		function TopologySwitchLoadBoard(props) {
+		  const React = require("react");
+		  const jsxs = require("react/jsx-runtime").jsxs;
+		  const jsx = require("react/jsx-runtime").jsx;
+		  const data = props.switchLoad;
+		  const selection = props.selection || null;
+		  const switches = Array.isArray(data && data.switches) ? data.switches : [];
+		  const [activeKey, setActiveKey] = React.useState("");
+		  const [pinnedKey, setPinnedKey] = React.useState("");
+		  const portKey = function (switchId, port) { return switchId + "\u0000" + port; };
+		  const standard = topologyWindowMode(switches);
+		  const switchById = new Map(switches.map(function (s) { return [s.switchId, s]; }));
+		  const visibleSwitches = selection === null ? switches : switches.filter(function (s) {
+		    return s.groupId === selection.a || s.groupId === selection.b;
+		  });
+		  const statusInfo = function (status) {
+		    const map = {
+		      FRESH: { text: "最新", tone: T.okInk }, STALE: { text: "旧值", tone: T.warnInk },
+		      UNAVAILABLE: { text: "不可用", tone: T.dangerInk }, PENDING: { text: "等待首次采集", tone: T.ink2 },
+		    };
+		    return map[status] || { text: status || "状态未知", tone: T.ink2 };
+		  };
+		  const windowLabel = function (n) { return n === null ? "未知" : String(n) + " 秒"; };
+		  const windowAlert = standard === null
+		    ? "尚无可用于比较的统计窗口"
+		    : "窗口标准 " + String(standard) + " 秒";
+		  const cards = visibleSwitches.map(function (sw) {
+		    const info = statusInfo(sw.status);
+		    const links = topologySwitchLinks(data, sw.switchId);
+		    const active = pinnedKey || activeKey;
+		    const selectedKey = function (port) { return portKey(sw.switchId, port); };
+		    const rows = selection === null ? sw.ports : sw.ports.filter(function (p) {
+		      return sw.groupId === selection.a || sw.groupId === selection.b;
+		    });
+		    const linkItems = links.map(function (item, i) {
+		      const id = item.local.port;
+		      const rowActive = active === selectedKey(id);
+		      const y = 22 + i * 30;
+		      const label = topologyEndpointLabel(item.remote, switchById);
+		      const aria = "交换机 " + sw.switchId + " 端口 " + id + " 连至 " + label;
+		      return jsxs("g", {
+		        key: "link-" + String(i), "data-oecm-spike": "topology-load-link",
+		        "data-switch-id": sw.switchId, "data-port": id, "data-active": rowActive ? "true" : "false",
+		        className: "topo-load-link", role: "button", tabIndex: 0, "aria-pressed": pinnedKey === selectedKey(id),
+		        "aria-label": aria, style: { cursor: "pointer" },
+		        onMouseEnter: function () { setActiveKey(selectedKey(id)); }, onMouseLeave: function () { setActiveKey(""); },
+		        onFocus: function () { setActiveKey(selectedKey(id)); }, onBlur: function () { setActiveKey(""); },
+		        onClick: function () { setPinnedKey(function (v) { return v === selectedKey(id) ? "" : selectedKey(id); }); },
+		        onKeyDown: function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPinnedKey(function (v) { return v === selectedKey(id) ? "" : selectedKey(id); }); } },
+		        children: [
+		          jsx("title", { key: "title", children: aria }),
+		          jsx("path", { key: "curve", d: "M 112 " + y + " C 165 " + y + " 176 " + y + " 224 " + y, className: "topo-load-path", "data-active": rowActive ? "true" : "false" }),
+		          jsx("circle", { key: "dot", cx: 112, cy: y, r: 3.5, fill: rowActive ? T.brand : T.ink3 }),
+		          jsx("text", { key: "port", x: 4, y: y + 4, fontSize: 11, fill: T.ink, children: id }),
+		          jsx("text", { key: "remote", x: 232, y: y + 4, fontSize: 10.5, fill: T.ink2, children: label }),
+		        ],
+		      });
+		    });
+		    const graph = links.length === 0
+		      ? jsx("div", { className: "oecm-muted", children: "拓扑中没有该交换机的对端连线。" })
+		      : jsxs("div", { className: "topo-load-graph", role: "region", tabIndex: 0,
+		        "aria-label": sw.switchId + " 交换机端口拓扑连线，可键盘聚焦每条曲线",
+		        children: [
+		          jsx("div", { style: { fontSize: "11px", color: T.ink3, paddingBottom: "4px" }, children: "端口 → 拓扑对端（曲线可聚焦选择）" }),
+		          jsxs("svg", { width: 560, height: 22 + links.length * 30, viewBox: "0 0 560 " + String(22 + links.length * 30), role: "group", "aria-label": sw.switchId + " 端口连接曲线图", children: linkItems }),
+		        ],
+		      });
+		    const table = rows.length === 0
+		      ? jsx("div", { className: "oecm-muted", style: { padding: "8px 0" }, children: selection ? "该组对筛选下没有端口行。" : "拓扑中没有交换机端口。" })
+		      : jsxs("div", { style: { overflowX: "auto" }, children: [
+		        jsxs("table", { className: "topo-table", "data-oecm-spike": "topology-load-table", children: [
+		          jsx("thead", { children: jsx("tr", { children: ["端口", "In", "Out", "统计窗口"].map(function (label) { return jsx("th", { key: label, scope: "col", children: label }); }) }) }),
+		          jsx("tbody", { children: rows.map(function (p) {
+		            const connected = links.some(function (l) { return l.local.port === p.port; });
+		            const rowKey = p.port;
+		            const isActive = active === selectedKey(rowKey);
+		            const number = function (v) { return v === null ? "未知" : String(v) + "%"; };
+		      return jsxs("tr", {
+		              key: rowKey, className: "topo-load-row", "data-oecm-spike": "topology-load-row",
+		              "data-switch-id": sw.switchId, "data-port": p.port, "data-connected": connected ? "true" : "false",
+		              "data-active": isActive ? "true" : "false",
+		              children: [
+		                jsx("th", { key: "port", scope: "row", children: jsx("button", {
+		                  type: "button", className: "topo-load-port-button", "data-oecm-spike": "topology-load-port-button",
+		                  "data-switch-id": sw.switchId, "data-port": rowKey,
+		                  "aria-label": "选择 " + sw.kind + " " + sw.switchId + " 端口 " + rowKey,
+		                  "aria-pressed": pinnedKey === selectedKey(rowKey),
+		                  onMouseEnter: function () { setActiveKey(selectedKey(rowKey)); }, onMouseLeave: function () { setActiveKey(""); },
+		                  onFocus: function () { setActiveKey(selectedKey(rowKey)); }, onBlur: function () { setActiveKey(""); },
+		                  onClick: function () { setPinnedKey(function (v) { return v === selectedKey(rowKey) ? "" : selectedKey(rowKey); }); },
+		                  children: p.port,
+		                }) }),
+		                jsx("td", { key: "in", children: number(p.inUti) }),
+		                jsx("td", { key: "out", children: number(p.outUti) }),
+		                jsx("td", { key: "win", children: windowLabel(p.windowSec) }),
+		              ],
+		            });
+		          }) }),
+		        ] }),
+		      ] });
+		    return jsxs("section", { key: sw.switchId, className: "oecm-card", "data-oecm-spike": "topology-load-switch", "data-switch-id": sw.switchId, style: { minWidth: 0, display: "flex", flexDirection: "column", gap: T.s2 }, children: [
+		      jsxs("div", { className: "topo-device-head", children: [
+		        jsx("strong", { children: sw.switchId || "交换机名称未知" }),
+		        jsx("span", { style: { color: info.tone, fontSize: "12px", fontWeight: 600 }, children: info.text }),
+		        jsx("span", { className: "oecm-muted", children: sw.kind + (sw.groupId ? " · 组 " + sw.groupId : "") }),
+		        jsx("span", { style: { marginLeft: "auto", fontSize: "12px", color: T.ink3 }, title: sw.takenAt, children: sw.takenAt ? ((sw.status === "UNAVAILABLE" ? "最后成功 " : "采集 ") + topoLocalTime(sw.takenAt)) : "暂无采集时间" }),
+		      ] }),
+		      jsx("div", { className: "oecm-muted", children: "交换机窗口：" + windowLabel(sw.windowSec) + "；" + (sw.refreshing ? "采集中" : "轮询周期 " + (data.pollIntervalSec === null ? "未知" : String(data.pollIntervalSec) + " 秒")) }),
+		      graph,
+		      table,
+		    ] });
+		  });
+		  const alert = standard === null ? true : switches.some(function (s) { return s.windowSec !== null && s.windowSec !== standard; });
+		  return jsxs("section", { className: "oecm-card", "data-oecm-spike": "topology-switch-load", "data-window-standard": standard === null ? "unknown" : String(standard), style: { display: "flex", flexDirection: "column", gap: T.s3, minWidth: 0 }, children: [
+		    jsxs("div", { className: "topo-summary-head", children: [
+		      jsx("h2", { className: "oecm-section-title", children: "交换机端口负载" }),
+		      jsx("span", { className: "oecm-muted", children: "拓扑版本 " + data.revision + " · 全部 Leaf / Spine" }),
+		      jsx("span", { style: { marginLeft: "auto", fontSize: "12px", color: alert ? T.dangerInk : T.ink2, fontWeight: alert ? 700 : 500 }, role: alert ? "alert" : undefined, "data-oecm-spike": "topology-load-window-standard", children: windowAlert + (alert && standard !== null ? "；存在窗口偏差" : "") }),
+		    ] }),
+		    jsx("div", { className: "oecm-muted", children: "统计窗口来自设备采样窗口；轮询周期仅表示页面刷新间隔，不等于统计窗口。未知值不参与众数计算。" }),
+		    visibleSwitches.length === 0
+		      ? jsx("div", { className: "oecm-muted", "data-oecm-spike": "topology-load-empty", children: switches.length === 0 ? "拓扑尚无 Leaf / Spine 交换机负载数据。" : "当前组对筛选下没有交换机。" })
+		      : jsx("div", { className: "topo-load-grid", children: cards }),
+		  ] });
+		}
+
 		const TOPOLOGY_ZOOM_MIN = 0.7;
 		const TOPOLOGY_ZOOM_MAX = 2;
 		const TOPOLOGY_ZOOM_STEP = 0.15;
@@ -8985,6 +9214,9 @@ window.__ModuleLoader__.load({
 		        children: notice.text,
 		      }),
 		      jsxs("div", { key: "main", className: "topo-main", children: [leftCard, rightCol] }),
+		      view.switchLoad === null
+		        ? jsx("section", { key: "load-unavailable", className: "oecm-card", "data-oecm-spike": "topology-switch-load-empty", children: "交换机端口负载快照未知或与当前组网版本不一致。" })
+		        : jsx(TopologySwitchLoadBoard, { key: "load", switchLoad: view.switchLoad, selection: selection }),
 		    ],
 		  });
 		}

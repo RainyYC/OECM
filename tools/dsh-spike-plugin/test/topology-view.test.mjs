@@ -76,7 +76,7 @@ test("★★ 宿主代理：GET 视图固定上游路径/无查询串、只 GET/
 
   const seen = [];
   const orig = globalThis.fetch;
-  const payload = { state: "READY", revision: 7, cover: { eligible: 0 } };
+  const payload = { state: "READY", revision: 7, cover: { eligible: 0 }, switchLoad: { revision: 7, switches: [{ switchId: "leaf-1", windowSec: 10 }] } };
   globalThis.fetch = fakeFetch(seen, { status: 200, body: payload });
   let out;
   try {
@@ -93,6 +93,7 @@ test("★★ 宿主代理：GET 视图固定上游路径/无查询串、只 GET/
   const parsed = JSON.parse(out.body);
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.response, payload);
+  assert.deepEqual(parsed.response.switchLoad, payload.switchLoad, "安全代理原样回传同版本负载，无需任意新路由");
 
   // HEAD 允许；POST 必须 405 且不打上游
   const seen2 = [];
@@ -180,15 +181,23 @@ function loadPure() {
       "\nreturn { topoText, topoNum, topologyNormalizeView, topologySummary, topologySelectionUpdate," +
       " topologyNextSelection, topologyFilterArcs, topologyEdgeFor, topologyGroupLayout, topologyGroupColor," +
       " topologyArcLayout, topologyArcText, topologyPortText, topologyDeviceSummaryText, topologyDeviceInfo," +
-      " topologyViewEnvelope, topologyRefreshEnvelope, TOPOLOGY_DEVICE_STATUS };",
+      " topologyViewEnvelope, topologyRefreshEnvelope, topologyNormalizeSwitchLoad, topologyWindowMode, topologySwitchLinks, TOPOLOGY_DEVICE_STATUS };",
   )((iso) => String(iso).slice(11, 19));
 }
 
 function loadClient() {
   const noop = function () {};
+  const hookStates = [];
+  let hookCursor = 0;
   const React = {
     memo: function (c) { return c; },
-    useState: function (init) { return [typeof init === "function" ? init() : init, noop]; },
+    useState: function (init) {
+      const index = hookCursor++;
+      if (!(index in hookStates)) hookStates[index] = typeof init === "function" ? init() : init;
+      return [hookStates[index], function (value) {
+        hookStates[index] = typeof value === "function" ? value(hookStates[index]) : value;
+      }];
+    },
     useCallback: function (f) { return f; },
     useEffect: function () {},
     useRef: function (init) { return { current: init }; },
@@ -210,10 +219,12 @@ function loadClient() {
     "exports",
     "module",
     source +
-      "\nreturn { TopologyBoard, TopologyDeviceCard, TopologyGroupGraph, TopologyPage, ROUTES," +
+      "\nreturn { TopologyBoard, TopologyDeviceCard, TopologyGroupGraph, TopologySwitchLoadBoard, TopologyPage, ROUTES," +
       " CAP, deviceTabOf, CrossLinksTab };",
   );
-  return factory(requireStub, exportsObj, { exports: exportsObj });
+  const client = factory(requireStub, exportsObj, { exports: exportsObj });
+  client.__resetHooks = function () { hookCursor = 0; };
+  return client;
 }
 
 /** 展开函数组件（只用于纯展示组件；hooks 替身返回初值/空操作）。 */
@@ -332,6 +343,26 @@ function baseRaw() {
         qualityWarnings: [],
       },
     ],
+    switchLoad: {
+      state: "PARTIAL", revision: 7, snapshotSeq: 20, generatedAt: "2026-12-17T11:00:08Z", pollIntervalSec: 15,
+      // Deliberately contradict the legacy server marker: front-end standard is 10s by one-switch-one-vote.
+      standardWindowSec: 300, windowStandard: false, windowSec: 10,
+      switches: [
+        { switchId: "leaf-1", kind: "LEAF", groupId: "1", status: "FRESH", refreshing: false, takenAt: "2026-12-17T11:00:05Z", windowSec: 10,
+          ports: [{ port: "400GE1/0/1", inUti: 12.5, outUti: 8, windowSec: 10 }, { port: "400GE1/0/2", inUti: null, outUti: null, windowSec: null }] },
+        { switchId: "leaf-2", kind: "LEAF", groupId: "2", status: "STALE", refreshing: false, takenAt: "2026-12-17T10:59:05Z", windowSec: 10,
+          ports: [{ port: "400GE1/0/3", inUti: 0, outUti: 1, windowSec: 10 }] },
+        { switchId: "spine-1", kind: "SPINE", groupId: "1", status: "UNAVAILABLE", refreshing: false, takenAt: null, windowSec: 60,
+          ports: [{ port: "400GE1/0/4", inUti: null, outUti: null, windowSec: null }] },
+        { switchId: "spine-2", kind: "SPINE", groupId: "2", status: "PENDING", refreshing: true, takenAt: null, windowSec: 300,
+          ports: [{ port: "400GE1/0/5", inUti: null, outUti: null, windowSec: 300 }] },
+      ],
+      links: [
+        { a: { nodeId: "leaf-1", role: "LEAF", port: "400GE1/0/1" }, b: { nodeId: "server-a", role: "SERVER", port: "eth0" } },
+        { a: { nodeId: "leaf-1", role: "LEAF", port: "400GE1/0/2" }, b: { nodeId: "spine-1", role: "SPINE", port: "400GE1/0/48" } },
+        { a: { nodeId: "leaf-2", role: "LEAF", port: "400GE1/0/3" }, b: { nodeId: "oxc-a", role: "OXC", port: "PORT-1-1-1" } },
+      ],
+    },
   };
 }
 
@@ -356,6 +387,96 @@ test("★★ 归一化：设备按管理 IP 排序、端口按数值升序、组
   raw.devices = [];
   const v2 = P.topologyNormalizeView(raw);
   assert.deepEqual(v2.groups.map((g) => g.id), ["01", "1"]);
+});
+
+test("★★★ 负载快照：同 revision，未筛选交换机一机一票众数；忽略固定 300 标志，平票取最小", () => {
+  const P = loadPure();
+  const raw = baseRaw();
+  const view = P.topologyNormalizeView(raw);
+  assert.equal(view.switchLoad.revision, "7");
+  assert.equal(P.topologyWindowMode(view.switchLoad.switches), 10, "10 秒的两台多数胜过 60/300 秒");
+  assert.equal(view.switchLoad.pollIntervalSec, 15, "轮询周期应独立保留");
+  assert.equal(view.switchLoad.switches[0].ports[1].inUti, null, "未知利用率保持 null");
+  assert.equal(view.switchLoad.switches[0].ports[1].windowSec, null, "未知窗口不变成 0");
+  assert.equal(P.topologyWindowMode([{ windowSec: 60 }, { windowSec: 10 }]), 10, "并列时稳定选最小窗口");
+  assert.equal(P.topologyWindowMode([{ windowSec: null }, { windowSec: 0 }, { windowSec: -1 }]), null);
+  const stale = { ...raw, switchLoad: { ...raw.switchLoad, revision: 8 } };
+  assert.equal(P.topologyNormalizeView(stale).switchLoad, null, "不同 revision 的负载必须视为未知");
+});
+
+test("★★★ 负载区：全宽双列之后展示所有交换机、状态未知、拓扑全连线曲线与表格行可键盘联动", () => {
+  const { tree, view } = renderBoard(baseRaw());
+  const board = findAll(tree, "topology-switch-load")[0];
+  assert.ok(board, "应在主视图后显示负载区");
+  const main = findAll(tree, "topology-board")[0];
+  const children = main.props.children;
+  assert.ok(children.findIndex((n) => n && n.props && n.props.className === "topo-main") < children.findIndex((n) => n && n.props && n.props["data-oecm-spike"] === "topology-switch-load"));
+  assert.equal(findAll(tree, "topology-load-switch").length, 4, "Leaf/Spine 全部有各自表格");
+  assert.equal(board.props["data-window-standard"], "10", "标准窗口采用一机一票众数，不照搬 300 秒字段");
+  assert.ok(textOfNode(board).includes("窗口标准 10 秒；存在窗口偏差"));
+  assert.ok(textOfNode(board).includes("轮询周期 15 秒"));
+  const rows = findAll(board, "topology-load-row");
+  assert.equal(rows.length, 5);
+  const portButtons = findAll(board, "topology-load-port-button");
+  assert.equal(portButtons.find((b) => b.props["data-port"] === "400GE1/0/2").props["aria-label"].includes("入 未知"), false, "可访问名称聚焦端口身份，读数仍由表格单元格提供");
+  const row2 = rows.find((r) => r.props["data-port"] === "400GE1/0/3");
+  assert.equal(row2.props.children[1].props.children, "0%", "确知零保留为 0，不与未知混淆");
+  assert.ok(rows.every((r) => r.props.tabIndex === undefined && r.props.onKeyDown === undefined), "tr 不冒充交互控件");
+  const links = findAll(board, "topology-load-link");
+  assert.equal(links.length, 4, "Server、交换机、OXC 与 Leaf-Spine 两端交换机本地端口均映射成曲线");
+  assert.ok(links.some((l) => l.props["aria-label"].includes("SERVER server-a · eth0")));
+  assert.ok(links.some((l) => l.props["aria-label"].includes("SPINE spine-1 · 400GE1/0/48")));
+  assert.ok(links.some((l) => l.props["aria-label"].includes("OXC oxc-a · PORT-1-1-1")));
+  assert.ok(links.every((l) => l.props.tabIndex === 0 && typeof l.props.onKeyDown === "function"));
+  assert.equal(view.switchLoad.switches.length, 4);
+});
+
+test("★★★ 负载表格：原生端口按钮承担选择与 aria-pressed，按钮/曲线选择可访问状态同步", () => {
+  const C = loadClient();
+  const P = loadPure();
+  const props = { switchLoad: P.topologyNormalizeView(baseRaw()).switchLoad, selection: null };
+  const render = () => {
+    C.__resetHooks();
+    return expand(jsx(C.TopologySwitchLoadBoard, props));
+  };
+  let tree = render();
+  const rows = findAll(tree, "topology-load-row");
+  assert.ok(rows.length > 0);
+  assert.equal(rows[0].type, "tr");
+  assert.equal(rows[0].props.tabIndex, undefined, "表格行不伪装成按钮");
+  assert.equal(rows[0].props.onClick, undefined);
+  const button = findAll(tree, "topology-load-port-button").find((n) => n.props["data-port"] === "400GE1/0/1");
+  assert.ok(button);
+  assert.equal(button.type, "button", "端口单元格使用原生 button");
+  assert.equal(button.props.type, "button");
+  assert.match(button.props["aria-label"], /LEAF leaf-1 端口 400GE1\/0\/1/);
+  assert.equal(button.props["aria-pressed"], false);
+  assert.equal(button.props.tabIndex, undefined, "原生 button 默认可聚焦，无需额外模拟 tabindex");
+  assert.equal(button.props.onKeyDown, undefined, "Enter/Space 遵循原生 button 激活语义");
+  assert.match(source, /\.topo-load-port-button:focus-visible\{outline:2px solid var\(--o-brand\)/, "端口按钮需有可见键盘焦点");
+  button.props.onFocus();
+  tree = render();
+  assert.equal(findAll(tree, "topology-load-link").find((n) => n.props["data-port"] === "400GE1/0/1").props["data-active"], "true", "键盘焦点同步高亮对应曲线");
+  const focused = findAll(tree, "topology-load-port-button").find((n) => n.props["data-port"] === "400GE1/0/1");
+  focused.props.onBlur();
+  const activateAsNativeButton = function (key) {
+    assert.ok(key === "Enter" || key === " ");
+    // Browser native button maps both keyboard activations to the same click activation.
+    findAll(render(), "topology-load-port-button").find((n) => n.props["data-port"] === "400GE1/0/1").props.onClick();
+  };
+  activateAsNativeButton("Enter");
+  tree = render();
+  let selected = findAll(tree, "topology-load-port-button").find((n) => n.props["data-port"] === "400GE1/0/1");
+  assert.equal(selected.props["aria-pressed"], true);
+  assert.equal(findAll(tree, "topology-load-row").find((r) => r.props["data-port"] === "400GE1/0/1").props["data-active"], "true");
+  assert.equal(findAll(tree, "topology-load-link").find((l) => l.props["data-port"] === "400GE1/0/1").props["aria-pressed"], true);
+  activateAsNativeButton(" ");
+  tree = render();
+  assert.equal(findAll(tree, "topology-load-port-button").find((n) => n.props["data-port"] === "400GE1/0/1").props["aria-pressed"], false, "原生 button activation 取消选择");
+  const curve = findAll(tree, "topology-load-link").find((n) => n.props["data-port"] === "400GE1/0/1");
+  curve.props.onClick();
+  tree = render();
+  assert.equal(findAll(tree, "topology-load-port-button").find((n) => n.props["data-port"] === "400GE1/0/1").props["aria-pressed"], true, "曲线选择后按钮 aria-pressed 同步更新");
 });
 
 test("★★★ Group 颜色：前四组稳定区分、节点/端口/图例共用同一映射且适配主题", () => {

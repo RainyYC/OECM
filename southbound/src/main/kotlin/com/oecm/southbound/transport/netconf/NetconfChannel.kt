@@ -74,16 +74,9 @@ internal class SshNetconfChannelFactory(
                 userPlaceholder = config.username,
             )
             // ↓↓↓ 到这里为止，对端身份已经校验过；下面才是"把凭据交出去"。
-            session.addPasswordIdentity(config.password)
-            try {
-                session.auth().verify(config.connectTimeoutMillis)
-            } catch (t: Throwable) {
-                // ★★ 认证是**独立的一步**，它的失败要就地分类（见 NetconfAuthException 的 KDoc）。
-                //    ⚠️ 必须**在这一层**判：再往外一层，MINA 的 SshException(14) 已经被
-                //    translateOrRethrow 裹成"连不上"，那时上层就只能靠解析字符串猜了 ——
-                //    而"口令被拒"与"网络不通"的界面动作完全不同（改口令 vs 查网络）。
-                throw SshHandshake.asAuthFailure(t, config.host, config.port) ?: t
-            }
+            SshHandshake.authenticatePassword(
+                session, config.password, config.host, config.port, config.connectTimeoutMillis,
+            )
 
             val channel: ChannelSubsystem = session.createSubsystemChannel("netconf")
             channel.open().verify(config.connectTimeoutMillis)
@@ -198,6 +191,28 @@ internal object SshHandshake {
         } catch (t: Throwable) {
             // 建连失败：客户端由调用方收尾；这里只负责把"被拒"翻译出来。
             translateOrRethrow(t, verifier, host, port)
+        }
+    }
+
+    /**
+     * 口令认证（唯一实现点：建连成功、主机密钥已核对之后才调用）。
+     *
+     * ⚠️ 认证失败必须在这里就分类成 [NetconfAuthException]（再往外一层就会被
+     *    [translateOrRethrow] 裹成"连不上"，界面动作完全不同）。
+     *    NETCONF 与只读 CLI shell 共用这一条认证路径，避免第二份实现分叉。
+     */
+    fun authenticatePassword(
+        session: ClientSession,
+        password: String,
+        host: String,
+        port: Int,
+        timeoutMillis: Long,
+    ) {
+        session.addPasswordIdentity(password)
+        try {
+            session.auth().verify(timeoutMillis)
+        } catch (t: Throwable) {
+            throw asAuthFailure(t, host, port) ?: t
         }
     }
 

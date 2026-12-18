@@ -63,7 +63,7 @@ class SqliteStore private constructor(val db: Database, val path: Path) {
     }
 
     companion object {
-        const val SCHEMA_VERSION: Int = 2
+        const val SCHEMA_VERSION: Int = 3
 
         fun open(path: Path?): SqliteStore {
             val url = if (path == null) {
@@ -105,6 +105,14 @@ class SqliteStore private constructor(val db: Database, val path: Path) {
                     SchemaUtils.create(NetworkTopologyMeta, NetworkOxc, NetworkAttachment)
                     SchemaVersion.insert {
                         it[version] = 2
+                        it[appliedAt] = System.currentTimeMillis()
+                    }
+                }
+                if (current < 3) {
+                    // 完整拓扑节点/物理边（交换机端口负载视图与连线曲线）。仅新增表，旧表不动。
+                    SchemaUtils.create(NetworkTopologyNode, NetworkTopologyLink)
+                    SchemaVersion.insert {
+                        it[version] = 3
                         it[appliedAt] = System.currentTimeMillis()
                     }
                 }

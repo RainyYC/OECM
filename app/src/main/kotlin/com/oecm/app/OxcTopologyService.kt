@@ -36,6 +36,8 @@ import com.oecm.host.security.DeviceCredential
 import com.oecm.host.security.Log
 import com.oecm.host.security.Logs
 import com.oecm.host.store.NetworkAttachmentRow
+import com.oecm.host.store.NetworkTopologyLinkRow
+import com.oecm.host.store.NetworkTopologyNodeRow
 import com.oecm.host.store.NetworkOxcRow
 import com.oecm.host.store.NetworkTopologyMetaRow
 import com.oecm.host.store.SqliteStore
@@ -164,6 +166,18 @@ internal class OxcTopologyService(
     @Volatile
     private var current: ServiceState? = loadStateFromStore()
 
+    /**
+     * 拓扑发布后的通知（供交换机端口负载服务在新版本后立即发起采集）。
+     * 不在持锁期间调用，避免与负载服务的锁形成反向嵌套。
+     */
+    internal var onTopologyInstalled: ((NormalizedTopology) -> Unit)? = null
+
+    /** 当前拓扑只读快照（供端口负载服务按同一个版本取交换机与端口）。 */
+    internal fun currentTopologyOrNull(): NormalizedTopology? = current?.topology
+
+    /** 视图响应里附加的端口负载 JSON（由 SwitchPortLoadService 提供；未装配时为 null）。 */
+    internal var switchLoadJsonProvider: (() -> String)? = null
+
     /** 最近一次设备成功/失败读数的尝试序号（测试/诊断用）。 */
     private val attemptCounter = java.util.concurrent.atomic.AtomicLong(0)
 
@@ -229,7 +243,9 @@ internal class OxcTopologyService(
                     revision = existingRevision,
                 )
             }
-            val digest = semanticDigest(parsed.version, parsed.oxcs, parsed.attachments)
+            val digest = topologySemanticDigest(
+                parsed.version, parsed.oxcs, parsed.attachments, parsed.nodes, parsed.links,
+            )
             val unchanged = existing != null && existing.digest == digest && existing.version == parsed.version
             if (unchanged) {
                 runCatching { store.networkTopology.touchRequestId(parsed.requestId) }
@@ -263,8 +279,14 @@ internal class OxcTopologyService(
                     groupId = it.groupId,
                 )
             }
+            val nodeRows = parsed.nodes.map {
+                NetworkTopologyNodeRow(it.nodeId, it.role.name, it.groupId)
+            }
+            val linkRows = parsed.links.map {
+                NetworkTopologyLinkRow(it.aNodeId, it.aPortId, it.bNodeId, it.bPortId)
+            }
             try {
-                store.networkTopology.replace(meta, oxcRows, attRows)
+                store.networkTopology.replace(meta, oxcRows, attRows, nodeRows, linkRows)
             } catch (e: Throwable) {
                 log.error("组网拓扑持久化失败（revision 未切换，旧快照保持不变）", e)
                 return TopologyImportOutcome.Failure(
@@ -279,10 +301,15 @@ internal class OxcTopologyService(
                 importedAt = Instant.ofEpochMilli(nowMs),
                 oxcs = parsed.oxcs,
                 attachments = parsed.attachments,
+                nodes = parsed.nodes,
+                links = parsed.links,
+                switches = parsed.switches,
             )
             synchronized(stateLock) {
                 installTopologyLocked(topology, bumpSeq = true)
             }
+            runCatching { onTopologyInstalled?.invoke(topology) }
+                .onFailure { log.warn("通知端口负载服务拓扑变化失败：${it::class.simpleName}") }
             log.info(
                 "组网拓扑已替换：revision=$newRevision oxc=${parsed.oxcs.size} " +
                     "ports=${parsed.attachments.size} groups=${parsed.summary.groupCount}",
@@ -330,7 +357,7 @@ internal class OxcTopologyService(
 
     /** GET /api/network/topology/view 的完整 JSON（只读缓存；不触发 NETCONF）。 */
     fun viewJson(): String {
-        synchronized(stateLock) {
+        val rendered = synchronized(stateLock) {
             val st = current ?: return """{"state":"NOT_IMPORTED","revision":0}"""
             val now = clock.instant()
             var statusChanged = false
@@ -362,9 +389,19 @@ internal class OxcTopologyService(
                 staleRetentionMs = staleRetentionMs,
                 manualRefresh = manual,
             )
-            return OxcTopologyViewBuilder.render(view)
+            OxcTopologyViewBuilder.render(view)
+        }
+        val loadJson = switchLoadJsonProvider?.invoke() ?: return rendered
+        return if (rendered.endsWith("}")) {
+            rendered.dropLast(1) + ",\"switchLoad\":" + loadJson + "}"
+        } else {
+            rendered
         }
     }
+
+    /** 单独读取交换机端口负载缓存（独立批量 API 用；不触发设备采集）。 */
+    internal fun switchLoadJson(): String =
+        switchLoadJsonProvider?.invoke() ?: """{"state":"NOT_IMPORTED","revision":0}"""
 
     // ========================================================================
     // 持久化载入/发布
@@ -390,6 +427,25 @@ internal class OxcTopologyService(
             importedAt = Instant.ofEpochMilli(meta.importedAt),
             oxcs = oxcs,
             attachments = attachments,
+            nodes = store.networkTopology.nodes().map { row ->
+                val role = runCatching { NodeRole.valueOf(row.role) }.getOrDefault(NodeRole.UNKNOWN)
+                TopologyNode(row.nodeId, role, row.groupId)
+            }.sortedWith(compareBy<TopologyNode> { it.nodeId }),
+            links = store.networkTopology.links().map {
+                TopologyLink(it.aNodeId, it.aPortId, it.bNodeId, it.bPortId)
+            }.map { canonicalLink(it) }
+                .distinct()
+                .sortedWith(compareBy<TopologyLink> { it.aNodeId }
+                    .thenBy(UTF8_ORDER) { it.aPortId }
+                    .thenBy(UTF8_ORDER) { it.bNodeId }
+                    .thenBy(UTF8_ORDER) { it.bPortId }),
+            switches = store.networkTopology.nodes().mapNotNull { row ->
+                when (row.role) {
+                    NodeRole.LEAF.name -> TopologySwitch(row.nodeId, SwitchKind.LEAF, row.groupId ?: "")
+                    NodeRole.SPINE.name -> TopologySwitch(row.nodeId, SwitchKind.SPINE, row.groupId ?: "")
+                    else -> null
+                }
+            }.sortedWith(compareBy<TopologySwitch> { it.nodeId }),
         )
         return buildState(topology, snapshotSeq = 0)
     }
