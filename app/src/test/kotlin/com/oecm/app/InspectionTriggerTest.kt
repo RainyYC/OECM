@@ -518,6 +518,15 @@ class InspectionTriggerTest {
                 "交叉连接只读路由：建传输前先过 InspectionPreflight.check（档案→信任锚→凭据，" +
                     "即 DeviceRegistry.decide），工厂入参只来自 PreflightResult.Ok 带出的 ConnectDecision.Allowed；" +
                     "生产装配不传 transportFactory（默认走 CheckRunCommand.buildTransport），注入点仅测试用",
+            // ★ OXC 组网视图的周期/手动只读取数：不是巡检路径，但同样必须在建传输前校验设备准入。
+            //   复核 OxcTopologyService.resolveBinding / performAttempt：只对导入拓扑中映射的 OXC 按管理 IP
+            //   唯一匹配设备档案，再经 DeviceRegistry.decide 检查纳管、信任锚与凭据；只有 Allowed 才调用工厂。
+            //   传输只交给 NetconfSnapshotLoader.loadCrossLinks，绝不调用写 RPC。此项将结果仅用于
+            //   OECM 组网缓存，不是巡检报告，也不扩展为任意设备/参数访问。
+            ("app/src/main/kotlin/com/oecm/app/OxcTopologyService.kt") to
+                "OXC 组网视图的周期/手动 NETCONF 只读取数：仅限拓扑映射且唯一纳管的 OXC；建链前经 " +
+                    "DeviceRegistry.decide，拒绝无信任锚/凭据；只有 ConnectDecision.Allowed 才建传输；" +
+                    "仅调用 loadCrossLinks，不执行写 RPC",
             ("app/src/main/kotlin/com/oecm/app/SentryStart.kt") to
                 "哨兵启动的核心流程（被 §2-8 按钮路由与巡检前置共用，抽出来就是为了不分叉）。"
                 + "⚠️ 它自己不做准入：准入门在调用方——SentryStartRoutes 在建链前调 "
