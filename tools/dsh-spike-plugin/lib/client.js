@@ -497,7 +497,10 @@ window.__ModuleLoader__.load({
 		.topo-main{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--o-s4);align-items:start;min-width:0}
 		.topo-left,.topo-right{min-width:0;display:flex;flex-direction:column;gap:var(--o-s3)}
 		.topo-groups-svg{display:block;width:100%;height:auto;max-width:560px;margin:0 auto;user-select:none}
-		.topo-edge:focus-visible,.topo-port:focus-visible,.topo-arc:focus-visible,.topo-focusable:focus-visible{outline:2px solid var(--o-brand);outline-offset:2px}
+		/* 焦点框只圈住计数，不描出整条斜线的外接矩形。 */
+		.topo-groups-svg .topo-edge:focus{outline:none}
+		.topo-edge:focus-visible > .topo-edge-focus{stroke:var(--o-brand);stroke-width:2.5}
+		.topo-port:focus-visible,.topo-arc:focus-visible,.topo-focusable:focus-visible{outline:2px solid var(--o-brand);outline-offset:2px}
 		.topo-filter-bar{display:flex;align-items:center;gap:var(--o-s2);flex-wrap:wrap;font-size:12.5px;color:var(--o-ink-2);padding:8px 10px;border:1px solid var(--o-line);border-radius:var(--o-r-ctl);background:var(--o-surface-2)}
 		.topo-legend{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
 		.topo-legend-item{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--o-ink-2)}
@@ -7671,6 +7674,42 @@ window.__ModuleLoader__.load({
 		  return out;
 		}
 
+		/** Count pill placement: keep clear of nodes and previously placed pills. */
+		function topologyEdgeLabelPosition(pa, pb, boxW, boxH, occupied, nodes) {
+		  const dx = pb.x - pa.x;
+		  const dy = pb.y - pa.y;
+		  // 四组十字交点留空：竖边向上、横边向左；横向位移随胶囊宽度增加。
+		  const vertical = nodes.length === 4 && dx === 0;
+		  const horizontal = nodes.length === 4 && dy === 0;
+		  const preferred = vertical ? 0.5 - Math.sign(dy) / 8 : horizontal ? 0.5 - Math.max(44, boxW / 2 + 12) / dx : 0.5;
+		  const candidates = [preferred, 1 - preferred, 0.36, 0.64, 0.25, 0.75, 0.18, 0.82, 0.5];
+		  const pad = 5;
+		  const overlaps = function (a, b) {
+		    return Math.abs(a.x - b.x) * 2 < a.w + b.w + pad * 2 &&
+		      Math.abs(a.y - b.y) * 2 < a.h + b.h + pad * 2;
+		  };
+		  for (const t of candidates) {
+		    const box = { x: pa.x + dx * t, y: pa.y + dy * t, w: boxW, h: boxH };
+		    const onNode = nodes.some(function (node) {
+		      return overlaps(box, { x: node.x, y: node.y, w: node.w + 8, h: node.h + 8 });
+		    });
+		    const onLabel = occupied.some(function (other) { return overlaps(box, other); });
+		    if (!onNode && !onLabel) return box;
+		  }
+		  // For unusually short edges, prefer the candidate farthest from all collisions.
+		  return candidates.map(function (t) {
+		    const box = { x: pa.x + dx * t, y: pa.y + dy * t, w: boxW, h: boxH };
+		    const score = occupied.concat(nodes.map(function (n) {
+		      return { x: n.x, y: n.y, w: n.w + 8, h: n.h + 8 };
+		    })).reduce(function (best, other) {
+		      const gapX = Math.max(0, Math.abs(box.x - other.x) - (box.w + other.w) / 2);
+		      const gapY = Math.max(0, Math.abs(box.y - other.y) - (box.h + other.h) / 2);
+		      return Math.min(best, Math.hypot(gapX, gapY));
+		    }, Infinity);
+		    return { box: box, score: score };
+		  }).sort(function (a, b) { return b.score - a.score; })[0].box;
+		}
+
 		/** 选中组对 → 后端 edges 里的那一条（显示条数以它为准）。 */
 		function topologyEdgeFor(edges, selection) {
 		  if (selection === null || selection === undefined) return null;
@@ -7959,8 +7998,8 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 端口与弧线布局：端口按数值升序平铺；跨端口弧线按跨度分配弧高，
-		 * 冲突区间错层，按输入顺序稳定分配，不重排端口。
+		 * 端口保持数值升序；弧线按端点/跨度确定性排序，重叠区间分层，
+		 * 弧高同时区分跨度和层级，不依赖后端输入顺序。
 		 */
 		function topologyArcLayout(ports, arcs, zoom) {
 		  const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
@@ -7979,8 +8018,7 @@ window.__ModuleLoader__.load({
 		  const portCount = list.length;
 		  const width = Math.max(180, margin * 2 + Math.max(0, portCount - 1) * spacing);
 
-		  const lanes = [];
-		  const placed = [];
+		  const candidates = [];
 		  inputArcs.forEach(function (arc, index) {
 		    if (!arc) return;
 		    const sp = portByNo.get(String(arc.src));
@@ -7990,20 +8028,25 @@ window.__ModuleLoader__.load({
 		    const posD = portPos.get(String(arc.dst));
 		    const lo = Math.min(posS.index, posD.index);
 		    const hi = Math.max(posS.index, posD.index);
-		    let lane = 0;
-		    while (true) {
-		      const used = lanes[lane];
-		      if (used === undefined) { lanes[lane] = [[lo, hi]]; break; }
-		      let conflict = false;
-		      for (const iv of used) {
-		        if (!(hi < iv[0] || lo > iv[1])) { conflict = true; break; }
-		      }
-		      if (!conflict) { used.push([lo, hi]); break; }
-		      lane += 1;
+		    candidates.push({ arc: arc, index: index, sp: sp, dp: dp, posS: posS, posD: posD, lo: lo, hi: hi, span: hi - lo });
+		  });
+		  // 从内到外放；同跨度按端点位置，方向只用于打破平局。
+		  candidates.sort(function (a, b) {
+		    return a.span - b.span || a.lo - b.lo || a.posS.index - b.posS.index;
+		  });
+		  const placed = [];
+		  candidates.forEach(function (candidate) {
+		    const { arc, index, sp, dp, posS, posD, lo, hi, span } = candidate;
+		    // 外弧必须高于所有内弧；部分重叠只占用对应层，不让一串交叠区间无限爬高。
+		    let lane = Math.floor(Math.log2(Math.max(1, span)));
+		    const busy = new Set();
+		    for (const prev of placed) {
+		      if (hi < prev.lo || lo > prev.hi) continue;
+		      busy.add(prev.lane);
+		      if (lo <= prev.lo && hi >= prev.hi) lane = Math.max(lane, prev.lane + 1);
 		    }
-		    const span = hi - lo;
+		    while (busy.has(lane)) lane += 1;
 		    const samePort = posS.index === posD.index;
-		    const height = samePort ? 30 + lane * 13 : 24 + Math.min(span, 12) * 6 + lane * 13;
 		    placed.push({
 		      arc: arc,
 		      index: index,
@@ -8012,12 +8055,20 @@ window.__ModuleLoader__.load({
 		      x1: posS.x,
 		      x2: posD.x,
 		      lane: lane,
-		      height: height,
+		      lo: lo, hi: hi,
+		      height: 30 + lane * 22 + 6 * span / (span + 3),
 		      samePort: samePort,
 		    });
 		  });
 		  let maxHeight = 24;
 		  for (const p of placed) if (p.height > maxHeight) maxHeight = p.height;
+		  // 极密集时统一压缩层距，不把超过上限的所有弧钉在同一个高度。
+		  if (maxHeight > 252) {
+		    const scale = (252 - 30) / (maxHeight - 30);
+		    for (const p of placed) p.height = Math.min(252, 30 + (p.height - 30) * scale);
+		    maxHeight = 252;
+		  }
+		  placed.sort(function (a, b) { return a.index - b.index; });
 		  const baselineY = 28 + maxHeight;
 		  const y0 = baselineY - 7;
 		  const svgHeight = baselineY + 46;
@@ -8144,6 +8195,13 @@ window.__ModuleLoader__.load({
 		  const edges = Array.isArray(view.edges) ? view.edges : [];
 		  const drawn = edges.filter(function (e) {
 		    return e.count !== null && e.count > 0 && pos.has(e.groupA) && pos.has(e.groupB);
+		  }).slice().sort(function (a, b) {
+		    return String(a.groupA).localeCompare(String(b.groupA), "en") || String(a.groupB).localeCompare(String(b.groupB), "en");
+		  });
+		  const occupiedLabels = [];
+		  const nodeBounds = layout.map(function (g) {
+		    const label = "组 " + g.id;
+		    return { x: g.x, y: g.y, w: Math.max(58, label.length * 8 + 28), h: 34 };
 		  });
 		  const edgeNodes = drawn.map(function (edge, i) {
 		    const pa = pos.get(edge.groupA);
@@ -8181,6 +8239,12 @@ window.__ModuleLoader__.load({
 		    const countText = topoText(edge.count) + (stale ? " · 含旧 " + topoText(edge.staleCount) : "");
 		    const boxW = Math.max(26, countText.length * 7.2 + 16);
 		    const boxH = 20;
+		    if (!same) {
+		      const label = topologyEdgeLabelPosition(pa, pb, boxW, boxH, occupiedLabels, nodeBounds);
+		      mx = label.x;
+		      my = label.y;
+		    }
+		    occupiedLabels.push({ x: mx, y: my, w: boxW, h: boxH });
 		    return jsxs("g", {
 		      key: "edge-" + String(i),
 		      "data-oecm-spike": "topology-group-edge",
@@ -8215,6 +8279,11 @@ window.__ModuleLoader__.load({
 		          fill: T.surface,
 		          stroke: selected ? T.brand : T.line,
 		          strokeWidth: selected ? 2 : 1,
+		        }),
+		        jsx("rect", {
+		          key: "focus", className: "topo-edge-focus", "aria-hidden": true, pointerEvents: "none",
+		          x: mx - boxW / 2 - 4, y: my - boxH / 2 - 4, width: boxW + 8, height: boxH + 8, rx: 14,
+		          fill: "none", stroke: "none",
 		        }),
 		        jsx("text", {
 		          key: "lt",
@@ -8286,7 +8355,12 @@ window.__ModuleLoader__.load({
 		  const filtered = selected ? topologyFilterArcs(d, activeSelection) : d.arcs.slice();
 		  const drawsArcs = d.status === "FRESH" || d.status === "STALE";
 		  const visibleArcs = drawsArcs ? filtered : [];
-		  const layout = topologyArcLayout(d.ports, visibleArcs, zoom);
+		  // 先排完整读数再筛选，保留端口基线和命中弧线的高度、路径。
+		  const layout = topologyArcLayout(d.ports, drawsArcs ? d.arcs : [], zoom);
+		  if (selected) {
+		    const visible = new Set(visibleArcs);
+		    layout.arcs = layout.arcs.filter(function (item) { return visible.has(item.arc); });
+		  }
 		  const portByNo = new Map();
 		  d.ports.forEach(function (p) { portByNo.set(String(p.no), p); });
 		  const filteredResolved = [];

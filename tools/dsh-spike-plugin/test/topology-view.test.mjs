@@ -638,6 +638,98 @@ test("★★ 布局：4 组上/左/右/下；端口不重排；重叠弧错层�
   assert.ok(longArc.arcs[0].height > shortArc.arcs[0].height, "跨度更大的弧线弧高更高");
 });
 
+test("★★ 中心十字计数标签错开且不压节点", () => {
+  const raw = baseRaw();
+  raw.groups = [{ id: "1" }, { id: "2" }, { id: "3" }, { id: "4" }];
+  raw.edges = [
+    { groupA: "1", groupB: "4", count: 200, staleCount: 20 },
+    { groupA: "2", groupB: "3", count: 705, staleCount: 17 },
+    { groupA: "1", groupB: "2", count: 3, staleCount: 0 },
+    { groupA: "1", groupB: "3", count: 5, staleCount: 0 },
+    { groupA: "2", groupB: "4", count: 4, staleCount: 0 },
+    { groupA: "3", groupB: "4", count: 6, staleCount: 0 },
+  ];
+  const { tree } = renderBoard(raw);
+  const edgeNodes = findAll(tree, "topology-group-edge");
+  const allBoxes = edgeNodes.map((edge) => {
+    const rect = findByType(edge, "rect")[0].props;
+    return { x: rect.x, y: rect.y, w: rect.width, h: rect.height };
+  });
+  const center = edgeNodes.filter((edge) =>
+    (edge.props["data-group-a"] === "1" && edge.props["data-group-b"] === "4") ||
+    (edge.props["data-group-a"] === "2" && edge.props["data-group-b"] === "3"));
+  assert.equal(center.length, 2);
+  const boxes = center.map((edge) => {
+    const rect = findByType(edge, "rect")[0].props;
+    return { x: rect.x, y: rect.y, w: rect.width, h: rect.height };
+  });
+  const [vertical, horizontal] = boxes;
+  assert.equal(vertical.x + vertical.w / 2, 260);
+  assert.equal(horizontal.y + horizontal.h / 2, 182);
+  assert.ok(vertical.y + vertical.h < 182 && horizontal.x + horizontal.w < 260, "十字交点须留空");
+  assert.ok(vertical.x + vertical.w < horizontal.x || horizontal.x + horizontal.w < vertical.x ||
+    vertical.y + vertical.h < horizontal.y || horizontal.y + horizontal.h < vertical.y,
+  "中心相交的竖/横边计数 pill 不得重叠");
+  const nodeBoxes = findAll(tree, "topology-group-node").map((node) => findByType(node, "rect")[0].props);
+  for (const box of allBoxes) for (const node of nodeBoxes) {
+    const intersects = box.x < node.x + node.width && box.x + box.w > node.x &&
+      box.y < node.y + node.height && box.y + box.h > node.y;
+    assert.equal(intersects, false, "组对标签不得压住 Group 节点");
+  }
+  for (let i = 0; i < allBoxes.length; i++) for (let j = i + 1; j < allBoxes.length; j++) {
+    const a = allBoxes[i];
+    const b = allBoxes[j];
+    const intersects = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    assert.equal(intersects, false, "任意两条组对标签不得互撞");
+  }
+  assert.deepEqual(PureGroupCoords(), [[260, 56], [82, 182], [438, 182], [260, 308]], "避让不改变稳定节点坐标");
+
+  function PureGroupCoords() {
+    return loadPure().topologyGroupLayout(loadPure().topologyNormalizeView(raw)).map((p) => [p.x, p.y]);
+  }
+});
+
+test("★★ 组对边鼠标聚焦无黑框，键盘聚焦保留品牌色焦点提示", () => {
+  const { tree } = renderBoard(baseRaw(), { selection: { a: "1", b: "2" } });
+  const edge = findAll(tree, "topology-group-edge")[0];
+  assert.equal(edge.props["aria-pressed"], "true");
+  assert.equal(edge.props.role, "button");
+  assert.equal(edge.props.tabIndex, 0, "边继续可键盘聚焦");
+  assert.match(source, /\.topo-edge:focus\s*\{\s*outline:none\s*\}/,
+    "鼠标聚焦时明确覆盖浏览器默认黑色 outline");
+  const ring = findByAttr(edge, "className", "topo-edge-focus")[0];
+  assert.equal(ring.props.stroke, "none");
+  assert.equal(ring.props.pointerEvents, "none");
+  assert.match(source, /\.topo-edge:focus-visible\s*>\s*\.topo-edge-focus\s*\{stroke:var\(--o-brand\)/,
+    "键盘 focus-visible 使用品牌色胶囊外圈");
+});
+
+test("★★ 高密度弧线分层确定、嵌套与部分重叠可辨且画布高度有上限", () => {
+  const P = loadPure();
+  const ports = Array.from({ length: 20 }, (_, i) => port(i + 1, i < 10 ? "1" : "2", "sw", "LEAF", "p"));
+  const arcs = [
+    { src: 1, dst: 20 }, { src: 2, dst: 19 }, { src: 3, dst: 18 }, { src: 4, dst: 17 },
+    { src: 5, dst: 16 }, { src: 1, dst: 8 }, { src: 2, dst: 9 }, { src: 3, dst: 10 },
+    { src: 8, dst: 15 }, { src: 7, dst: 14 }, { src: 6, dst: 13 }, { src: 4, dst: 12 },
+  ];
+  const forward = P.topologyArcLayout(ports, arcs, 1);
+  const backward = P.topologyArcLayout(ports, arcs.slice().reverse(), 1);
+  const byEdge = (layout) => new Map(layout.arcs.map((a) => [String(a.arc.src) + ":" + String(a.arc.dst), [a.lane, a.height]]));
+  assert.deepEqual(byEdge(forward), byEdge(backward), "层级不应随后端弧线数组顺序改变");
+  const heights = arcs.slice(0, 5).map((arc) => byEdge(forward).get(String(arc.src) + ":" + String(arc.dst))[1]);
+  assert.ok(heights.slice(1).every((h, i) => heights[i] - h >= 12), "嵌套外弧应高出内弧至少 12px");
+  const overlapHeights = arcs.slice(5, 8).map((arc) => byEdge(forward).get(String(arc.src) + ":" + String(arc.dst))[1]);
+  assert.equal(new Set(overlapHeights).size, 3, "长短接近的部分重叠弧线也应错层");
+  const dense = P.topologyArcLayout(Array.from({ length: 80 }, (_, i) => ({ no: i + 1 })),
+    Array.from({ length: 40 }, (_, i) => ({ src: i + 1, dst: 80 - i })), 1);
+  assert.equal(new Set(dense.arcs.map((a) => a.height)).size, 40, "不可把超出上限的弧全叠在上限");
+  assert.ok(dense.height <= 326);
+  assert.ok(forward.arcs.every((arc) => arc.height <= 252), "弧高受约束");
+  assert.ok(forward.height <= 326, "密集弧线不得无限拉高面板");
+  assert.equal(forward.baselineY, 28 + Math.max(...forward.arcs.map((arc) => arc.height)), "端口基线由最大弧高统一确定");
+  assert.deepEqual([...forward.portPos.keys()], ports.map((p) => String(p.no)), "布局不重排端口位置");
+});
+
 test("★ 信封解析：成功/后端错误/宿主错误/坏形状都能区分", () => {
   const P = loadPure();
   const ok = P.topologyViewEnvelope({ ok: true, status: 200, body: { ok: true, response: baseRaw() } });
@@ -839,6 +931,10 @@ test("★★★ 选中组对：左右同意图、只画命中弧线、命中端�
   assert.deepEqual(aPorts.map((p) => p.props["data-port-no"]), ["1", "2", "5", "6"], "筛选不重排端口");
   for (const p of aPorts) assert.equal(p.props.style.opacity, 1, "选中组对两条弧线的端点都应突出");
   const bPorts = findAll(bCard, "topology-port");
+  const before = findAll(renderBoard(raw).tree, "topology-device").find((d) => d.props["data-oxc-ip"] === "192.0.2.11");
+  assert.equal(findAll(bCard, "topology-device-svg")[0].props.height, findAll(before, "topology-device-svg")[0].props.height);
+  const firstPath = (card) => findByType(findAll(card, "topology-arc")[0], "path")[0].props.d;
+  assert.equal(firstPath(bCard), firstPath(before), "筛选不改变保留弧线的路径与端口基线");
   const bPort1 = bPorts.find((p) => p.props["data-port-no"] === "1");
   const bPort9 = bPorts.find((p) => p.props["data-port-no"] === "9");
   assert.equal(bPort1.props.style.opacity, 1, "命中端点突出");
