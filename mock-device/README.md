@@ -1,4 +1,8 @@
-# mock-device — 模拟 NETCONF 设备
+# mock-device — 模拟 NETCONF 设备 / 交换机 SSH shell
+
+> 两种互不干扰的模式：缺省仍是本文前五节的 **NETCONF 假设备（端口 830，netconf subsystem）**；
+> 第六节是新增的 **`--mode switch-cli` 交换机 SSH shell 仿真**（全拓扑 8 台 Leaf/Spine，
+> 为 OECM 的交换机端口负载功能提供真实 SSH 对端）。
 
 **它在交互形式上等价于真机**：真 SSH 端口 + `netconf` subsystem + RFC6242 framing + 真机同形的
 `<get>` 报文与 `rpc-error`，**主机密钥可持久化**、**凭据真的校验**。
@@ -59,6 +63,11 @@ OECM 面板，而不是把假设备暴露出去。
 ⚠️ 主机密钥文件是**本机开发资产**（不是凭据）。默认路径在用户目录下，天然在仓库之外。
 
 ### 2. OECM 侧：**完全按真机配**（终端 B）
+
+> ⚠️ **当前 OECM 版本的设备配置已改为设备表（`oecm.devices.dir` 目录，一台一个 0600 文件）；
+> 旧的 `devices.<id>.*` 配置键在启动时会被明确拒绝（t80）。** 下面这一段保留为
+> NETCONF 假设备的上手说明，其中 `devices.*` 片段是旧写法；**当前可照抄的 8 台交换机
+> isolated demo profile 配置见第六节 6.5**（含设备表文件、凭据库与拓扑导入）。
 
 ```properties
 # app.properties —— 注意：没有任何 mock 相关开关
@@ -179,8 +188,8 @@ dev.use { … }   // 用完必须 close（关监听 socket 与定时器）
 ## 四、测试与证据
 
 ```bash
-./gradlew --offline :mock-device:test        # 117 例
-./gradlew --offline :app:test                # 121 例（含 serve --check 的独立设备验收）
+./gradlew --offline :mock-device:test        # 144 例（NETCONF + 交换机 SSH 仿真）
+./gradlew --offline :app:test                # 422 例（含 serve --check 与 mock SSH flow-stat 集成）
 ```
 
 本模块的证据重点是这几条（都在 `src/test` 里，可逐条读）：
@@ -219,3 +228,354 @@ dev.use { … }   // 用完必须 close（关监听 socket 与定时器）
 | `OXC_EXIST` 的影响面 | 只有交叉两端（255/256） | 仅被操作的口，还是全设备端口？—— D2，**未验** |
 | 哨兵的**写**路径（开始/停止检测） | 不支持（本笔不实现） | §2-8 明确"本次不实现"；真机需要 `candidate` + `confirmed-commit` 与物理 MPO 光纤 |
 | 哨兵/光源/网管口有没有 `sentry-config` | 没有（按 §1.3 的角色事实） | §1.3 只说明业务口有；其余口的形态**未单独核对** |
+
+
+---
+
+## 六、交换机端口负载仿真（`--mode switch-cli`）
+
+> 目的：给 **OECM 的交换机端口负载**（真实 SSH 交互 shell →
+> `display interface brief` + `display current-configuration | include flow-stat` →
+> `SwitchPortCliParser` → 端口负载 API；旧 detail 路径仍兼容）提供可复现的完整组网对端。
+> 缺省模式与 `MockDeviceConfig` / `startMockDevice` **完全不变**（NETCONF 兼容）；本模式是
+> 独立的库 API 与 CLI 分支，只扩展 `mock-device`。
+
+### 6.1 它做什么 / 不做什么
+
+- **只提供真实 SSH 交互 shell**：`ssh mockuser@127.0.0.21 -p 22`，首屏是 Huawei VRP 风格
+  提示符（`<mock-leaf-1>` / `<mock-spine-1>`）。没有 `netconf` subsystem，也没有 exec
+  (`commandFactory` 为空，exec 请求被拒；转发被关闭)。
+- **命令白名单是精确的固定集合**（逐字匹配，大小写/多空格/分号/管道/带参数/换行注入/近似命令全部拒绝；
+  不开放任意 `display ...` 或配置写入）：
+
+  | 命令 | 回应 |
+  |---|---|
+  | `screen-length 0 temporary` | 回显命令行 + 提示符（无正文，等价于关闭分页；会话初始化） |
+  | `display interface brief` | 回显 + 全端口 brief 表 + 提示符 |
+  | `display current-configuration | include flow-stat` | 回显 + `set flow-stat interval N`（N = 该机 `effectiveWindowSec()`）+ 提示符；**现行采集器的全局窗口来源** |
+  | `display interface` | 回显 + 逐端口 detail 块（`Last N seconds`，旧采集器/legacy 兼容；现行采集器不再发送，mock 也不用它推导全局配置窗口）+ 提示符 |
+  | 其它任何命令 | 回显 + `Error: Unrecognized command found at '^' position.` + 提示符；**不执行** |
+
+  ⇒ 现行生产链路发 `display interface brief` + `display current-configuration | include flow-stat`；
+  每台 mock 的配置响应输出与自身有效窗口一致的 `set flow-stat interval N`（见 6.4），
+  `SwitchPortCliParser` 以该配置为全局窗口（不再从端口 detail 的 `Last N seconds` 推导）。
+
+- **只绑 127/8 回环字面 IPv4**：`MockSwitchConfig.host` 在构造期严格校验 `127.a.b.c`
+  （`0.0.0.0`、`10.*`、`192.168.*`、`localhost`、`::1`、`127.0.0.01` 等一律拒绝）。
+- **口令真的校验、主机密钥可持久**：口令错误/用户名错误被拒；公钥认证一律拒绝并计数
+  （只认口令）；`--host-key-dir` 下每台交换机一把独立密钥（默认
+  `~/.oecm/mock-device/switches/<deviceId>.ser`），跨重启指纹不变，客户端可用
+  `hostKey.fingerprints` 或 `known_hosts` 做真实校验，写错指纹连不上。
+- **回显与正文一次写出**：每条命令的「回显行 + 正文 + 换行 + 提示符」是**单次 write**；
+  初始提示符不带换行（首屏 `<mock-leaf-1>` 被现行 `SwitchCliShell` 的初始提示符读取收掉）。
+  业务命令的回复一定以完整提示符结尾，长输出（最大单机 24 口 detail）也不会被分页/静默兜底截断；
+  **本任务未改 southbound 生产代码**。自动化里用真实 `SshSwitchCliSessionFactory` 对 8 台/160 端口做了验证。
+
+### 6.2 启动
+
+```bash
+./gradlew --offline :mock-device:installDist
+
+# 1) 全拓扑 8 台（Leaf x4 + Spine x4），每台绑定各自 127/8 地址的 22 端口
+mock-device/build/install/mock-device/bin/mock-device \
+    --mode switch-cli \
+    --topology-out /tmp/oecm-mock-topology.json
+
+# 2) 只起一台（适合单台调试 / 换端口）
+mock-device/build/install/mock-device/bin/mock-device \
+    --mode switch-cli --device-id leaf-1 --bind-host 127.0.0.21 \
+    --port 0 --host-key /tmp/leaf-1.ser
+
+# 3) 看设备/地址/端口/分支说明（纯文本）
+mock-device/build/install/mock-device/bin/mock-device --mode switch-cli --list-scenarios
+```
+
+- `--mode`：缺省 `netconf`（原行为）；只有显式 `switch-cli` 才走本模式。
+- `--profile`：目前只有 `full-topology`（缺省）。
+- `--device-id`：`leaf-1..leaf-4` / `spine-1..spine-4`（也接受 `127.0.0.21` 这类 nodeId）；
+  不给就是 8 台并行。`--bind-host` 只在单台时可用（必须 127/8）。
+- 端口：switch-cli 缺省 **22**；`--port 0` 由系统分配（自动化测试用，OECM 侧固定连 22，
+  所以联调必须让 mock 听 22）。
+- ⚠️ **22 是特权端口**：普通用户在隔离开发机上若要让 OECM 联调，需要让进程有权绑定 22
+  （例如在**隔离 demo 机**上临时 `sudo sysctl -w net.ipv4.ip_unprivileged_port_start=22`，
+  或给专用 java 二进制 `cap_net_bind_service`）；也可以只在测试里用 `--port 0`。
+  不要在生产主机上放这个 mock。
+- 主机密钥：
+
+  | 场景 | 参数 | 落盘位置 |
+  |---|---|---|
+  | 8 台（默认持久） | `--host-key-dir <dir>` | `<dir>/<deviceId>.ser`；缺省 `~/.oecm/mock-device/switches/` |
+  | 单台持久 | `--host-key <path>`（或 `--host-key-dir`） | 指定文件 / `<dir>/<deviceId>.ser` |
+  | 临时密钥 | `--no-persistent-host-key` | 每次启动指纹都变（只适合一次性测试，OECM 无法配信任锚） |
+  | 未给 | 无 | 默认目录，重启不变 |
+
+  启动横幅会逐台打印 `host:port`、提示符、端口数、`flow-stat` 配置行、主导窗口、指纹与可直接追加的
+  `known_hosts` 行（22 端口时是 `host ssh-…`，非 22 时按 OpenSSH 约定是 `[host]:port ssh-…`）。
+- 凭据：`--username` / `--password`（缺省 `mockuser` / `mockpass` 是**合成测试值**）。
+  横幅不打印口令；拓扑 JSON 不含口令/凭据。不要把这些默认值用于任何真实设备/生产配置。
+
+### 6.3 库 API（app/test 进程内用）
+
+```kotlin
+import com.oecm.mockdevice.*
+
+// 单台（端口 0 = 系统分配；host 必须是 127/8）
+val sw = MockSwitchScenario.switchOf("leaf-1")             // 也接受 "127.0.0.21"
+startMockSwitch(
+    MockSwitchConfig(simulated = sw, host = sw.nodeId, port = 0, hostKeyPath = keyPath),
+).use { dev ->
+    println(dev.hostKeyFingerprint)       // 写设备表 fingerprint
+    // 真实 SSH：dev.host:dev.port，用户名/口令 dev.username/dev.password
+}
+
+// 全拓扑 8 台并行（同一进程、各自 127/8 地址；任一启动失败会先关闭已启动的）
+val topology = MockSwitchScenario.topology()                 // 4 Leaf / 4 Spine / 8 Server / 2 OXC
+val configs = MockSwitchScenario.configs(port = 0, hostKeyDir = keysDir)
+startMockSwitchFleet(configs, topology).use { fleet ->
+    fleet.switches.forEach { h -> /* h.host / h.port / h.prompt / h.hostKeyFingerprint */ }
+}
+
+// 直接拿完整导入 JSON（不用起进程）
+val importJson = MockSwitchScenario.importJson()
+```
+
+- 句柄：`MockSwitchHandle` 暴露 `host/port/username/password/prompt/simulated`、
+  `hostKeyFingerprint/hostKeyPath/hostKeyCreated/hostKeyKnownHostsLine`、
+  `receivedCommands`、`passwordAuthAttempts/publickeyAuthAttempts`、`clearReceived()`、
+  `briefOutput()/detailOutput()/flowStatConfigOutput()`；`MockSwitchFleetHandle` 暴露
+  `switches/byDeviceId/handleFor(id)`。`SimulatedSwitch.flowStatConfigText()` 与
+  `effectiveWindowSec()` 同源，无有效窗口时抛出错误（不伪造默认 300）。
+- 关闭：`handle.close()` / `fleet.close()` 幂等；关闭后再连会被拒绝（TCP 拒绝）。
+- 原有 `MockDeviceConfig` / `startMockDevice` 签名与行为未动；`MockScenarios` 六个 NETCONF 场景也未动。
+
+### 6.4 合成拓扑与确定性数据（测试/文档固定口径）
+
+**节点与地址（全部 127/8 合成地址，不含 msg.txt 现场地址/凭据）**
+
+| 设备 id | 角色 | nodeId = 设备表 host | 提示符 | 端口数 | 主导窗口 | 未知/缺行 |
+|---|---|---|---|---|---|---|
+| `leaf-1` | LEAF | `127.0.0.21` | `<mock-leaf-1>` | 24 | 10s | ordinal 24 未知（brief 全 `-`） |
+| `leaf-2` | LEAF | `127.0.0.22` | `<mock-leaf-2>` | 24 | 60s | ordinal 23 在 brief 缺行 |
+| `leaf-3` | LEAF | `127.0.0.23` | `<mock-leaf-3>` | 24 | 10s | — |
+| `leaf-4` | LEAF | `127.0.0.24` | `<mock-leaf-4>` | 24 | 300s | — |
+| `spine-1` | SPINE | `127.0.0.31` | `<mock-spine-1>` | 16 | 60s | — |
+| `spine-2` | SPINE | `127.0.0.32` | `<mock-spine-2>` | 16 | 10s | — |
+| `spine-3` | SPINE | `127.0.0.33` | `<mock-spine-3>` | 16 | 60s | — |
+| `spine-4` | SPINE | `127.0.0.34` | `<mock-spine-4>` | 16 | 300s | — |
+
+- Server：`127.0.0.101..108`（8 台）；OXC：`127.0.0.111/.112`（2 台，`port_num=272`）。
+  这两类是拓扑端点，**不启动 SSH listener**（端口负载只采 Leaf/Spine）。
+- 边：**128** 条 = **64** Leaf-Server + **32** Leaf-Spine + **32** Spine-OXC。
+  交换机侧端口共 **160**（Leaf 4×24=96，Spine 4×16=64）。
+  - Leaf-Server 用 Leaf 的 ordinal 1..16；Leaf-Spine 用 Leaf 的 17..24、Spine 的 1..8；
+    Spine-OXC 用 Spine 的 9..16，OXC 端端口名与现场样例同形
+    `Shelf0-1-P1OM256-1(R01/T01)`（偶数 pair 交替写成 `T../R..`）。
+- 端口名：按每台设备的端口 ordinal（1 起）生成
+  `400GE1/0/<ordinal>:<1|2>`，奇数 ordinal 用 `:1`、偶数用 `:2`。
+  **冒号后缀原样保留**：明确样例 Leaf `400GE1/0/17:1`、`400GE1/0/18:2`，
+  对应 Spine 侧也带 `:1` / `:2`（如 `400GE1/0/1:1`、`400GE1/0/2:2`）。
+  主 fixture 的 brief 名**不带** `(200GE)` 速度后缀；`SwitchPortCliParser` 的
+  `normalizeSwitchPortKey` 仍会把（若出现）`400GE1/0/17:1(200GE)` 归一到 `400GE1/0/17:1`。
+- 窗口（**现行配置查询**）：每台设备的主导窗口固定为
+  `leaf-1=10, leaf-2=60, leaf-3=10, leaf-4=300, spine-1=60, spine-2=10, spine-3=60, spine-4=300`，
+  且 `display current-configuration | include flow-stat` 对该机返回
+  `set flow-stat interval <effectiveWindowSec()>`（= 主导窗口，例如 leaf-1 返回 `set flow-stat interval 10`）。
+  现行 `SwitchPortCliParser` 以该配置为全局窗口：该机 brief 里每个端口的 `windowSec` 都等于 N
+  （**不再从 detail 逐口窗口推导**）。全局「一机一票」众数 = **10**
+  （10/60 各 3 台、300 两台，平票取数值最小），所以 `leaf-1/3`、`spine-2` 的
+  `windowStandard=true`，其余 5 台为 `false`（当全部 8 台都 FRESH 时）。
+- 窗口（**旧 detail 兼容**）：`display interface` 仍按端口 ordinal 排序后
+  `index % 4 == 0` 取「另一个窗口 A」、`index % 4 == 2` 取「另一个窗口 B」、其余取主导窗口
+  （A/B 是两个剩余窗口升序）⇒ Leaf：主导 12、A 6、B 6；Spine：主导 8、A 4、B 4；每台都同时含 10/60/300。
+  这只是旧路径的 detail 文本；现行采集器只发 brief + flow-stat 配置查询，**不会**从端口 detail
+  推导全局配置窗口。旧 parser 收到 detail（无配置查询）时也仍可得到每台众数=主导窗口、全局众数=10。
+- 未知/缺失分支（**null 不补 0**）：
+  - `leaf-1` 的 `400GE1/0/24:2`：brief 行 `PHY/Protocol/InUti/OutUti` 全为 `-`；
+    解析后 `inUti/outUti/phy/protocol` 为 null，状态为 DOWN；detail 仍给块与窗口。
+  - `leaf-2` 的 `400GE1/0/23:1`：拓扑仍保留该端口、detail 仍有块，但 brief 表里**没有这一行**；
+    API 里该端口行存在而利用率/状态（及该行 brief 数据）为 null，窗口取该机 flow-stat 配置窗口 60。
+  - 其它 158 个端口为正常样本（up/up、两位小数百分比）。
+- 数值：`FNV-1a64("deviceId|portId|in" / "|out") mod 9851 / 100.0` → `0.00..98.50`；
+  速率按 200GE 拆分口换算：`0.01% = 20,000,000 bits/sec`。只依赖设备+端口，不看时钟、
+  环境变量或随机数；同一个端口在任何进程里都是同一份输出。
+- brief / detail 形态（节选）：
+
+  ```
+  display interface brief
+  PHY: *down: administratively down; Stby: standby
+  Interface                    PHY   Protocol   InUti  OutUti   inErrors  outErrors
+  400GE1/0/1:1                 up    up        49.77%  22.94%          0          0
+  ...
+  400GE1/0/24:2                -     -             -       -          0          0
+  ```
+
+  ```
+  display current-configuration | include flow-stat
+  set flow-stat interval 10
+  <mock-leaf-1>
+  ```
+
+  ```
+  display interface
+  400GE1/0/1:1 current state : UP
+  Line protocol current state : UP
+  Description: OECM mock synthetic port
+  Switch Port, PVID : 1, TPID : 8100(Hex), The Maximum Frame Length is 9216
+  Last 10 seconds input rate 99540000000 bits/sec, 194414062 packets/sec
+  Last 10 seconds output rate 45880000000 bits/sec, 89609375 packets/sec
+  ```
+
+### 6.5 OECM isolated demo profile：配置 8 台交换机
+
+> 以下全部在**仓库外的临时目录**（示例 `/tmp/oecm-switch-demo/`）完成；不要改仓库里的
+> 生产配置，也不要把任何口令写进 git。下面的 `mockuser` / `mockpass` 是 mock 的
+> **合成测试值**；真实环境请用自己的口令并通过环境变量/受控凭据库提供。
+> ⚠️ 当前 OECM 版本**拒绝** `app.properties` 里的 `devices.<id>.*` 与 `admission.*` 键：
+> 设备只有一个来源 —— `oecm.devices.dir` 指向的**设备表目录**（一台一个 0600 文件）。
+
+**1) 先起 8 台 mock（终端 A）**：
+
+```bash
+./gradlew --offline :mock-device:installDist
+mock-device/build/install/mock-device/bin/mock-device \
+    --mode switch-cli \
+    --username mockuser --password mockpass \
+    --topology-out /tmp/oecm-switch-demo/mock-topology.json
+```
+
+从启动横幅抄下每台的 `host` 与 `指纹`（8 台各一把主机密钥；默认落盘在
+`~/.oecm/mock-device/switches/leaf-1.ser` 等，重启指纹不变）。
+
+**2) 准备 isolated demo profile 目录**：
+
+```
+/tmp/oecm-switch-demo/
+├── app.properties
+├── api-auth.tsv                 # 0600；HTTP Bearer 令牌（human 来源）
+├── oecm-credentials.tsv         # 0600；设备凭据库（key = 设备 id）
+├── oecm-devices/                # 0700；设备表，一台一个 0600 .properties
+│   ├── leaf-1.properties        #   … leaf-1..4、spine-1..4 共 8 个
+│   ├── ...
+│   └── spine-4.properties
+└── mock-topology.json           # mock --topology-out 生成的导入报文
+```
+
+`app.properties`（所有路径用绝对路径最稳；相对路径以配置文件所在目录为锚）：
+
+```properties
+oecm.audit.path=memory
+oecm.plugins.dir=/tmp/oecm-switch-demo/plugins
+oecm.store.db=/tmp/oecm-switch-demo/oecm.db
+oecm.devices.dir=/tmp/oecm-switch-demo/oecm-devices
+oecm.credentials.file=/tmp/oecm-switch-demo/oecm-credentials.tsv
+oecm.web.enabled=true
+oecm.web.port=3921
+oecm.web.authFile=/tmp/oecm-switch-demo/api-auth.tsv
+```
+
+**3) 设备表 8 个文件**（格式是固定白名单键，权限必须 0600、目录 0700）：
+每个文件按各自 mock 横幅填写：
+
+```properties
+# OECM 动态设备表项（非秘密事实；凭据不在这里 —— 见 0600 的凭据库）
+id=leaf-1
+host=127.0.0.21
+port=22
+fingerprint=SHA256:<leaf-1 启动横幅打印的指纹>
+createdAt=2026-12-18T00:00:00Z
+createdBy=demo
+```
+
+| 设备 id | host | port | 说明 |
+|---|---|---|---|
+| `leaf-1` | `127.0.0.21` | 22 | fingerprint 抄 leaf-1 的横幅 |
+| `leaf-2` | `127.0.0.22` | 22 | 同上（leaf-2） |
+| `leaf-3` | `127.0.0.23` | 22 | 同上 |
+| `leaf-4` | `127.0.0.24` | 22 | 同上 |
+| `spine-1` | `127.0.0.31` | 22 | 同上 |
+| `spine-2` | `127.0.0.32` | 22 | 同上 |
+| `spine-3` | `127.0.0.33` | 22 | 同上 |
+| `spine-4` | `127.0.0.34` | 22 | 同上 |
+
+> ⚠️ `host` 必须**逐字等于拓扑里的 `node_id`**（也用 `127.0.0.21` 等），`port` 写 22
+> （交换机端口负载采集的 SSH 端口固定为 22）。指纹写错/漏写 ⇒ 该台 `trust_not_confirmed`
+> / 无法建连（不会退回不校验）；设备表文件权限不是 0600 ⇒ OECM 拒绝加载。
+
+**4) 凭据库**（`oecm-credentials.tsv`，0600，每行 `<设备id>\t<用户名>\t<口令>`）：
+
+```bash
+for d in leaf-1 leaf-2 leaf-3 leaf-4 spine-1 spine-2 spine-3 spine-4; do
+  printf '%s\tmockuser\tmockpass\n' "$d"
+done > /tmp/oecm-switch-demo/oecm-credentials.tsv
+chmod 700 /tmp/oecm-switch-demo/oecm-devices
+chmod 600 /tmp/oecm-switch-demo/oecm-devices/*.properties \
+          /tmp/oecm-switch-demo/oecm-credentials.tsv
+```
+
+（这里的用户名/口令必须与 mock 启动参数一致；例如用 `--password` 换成测试专用口令。
+不要用生产口令，也不要把该文件提交进版本库/备份。）
+
+**5) HTTP 令牌**（`api-auth.tsv`，0600）：导入拓扑需要 `network.topology.import`，
+只有 `source=human` 的令牌默认拥有；随便生成一个测试令牌写入文件（不要用固定值）：
+
+```bash
+TOKEN=$(openssl rand -hex 24)
+printf '%s operator human\n' "$TOKEN" > /tmp/oecm-switch-demo/api-auth.tsv
+chmod 600 /tmp/oecm-switch-demo/api-auth.tsv
+```
+
+**6) 起 OECM（终端 B）并导入拓扑 / 看端口负载**：
+
+```bash
+app/build/install/app/bin/app serve --config=/tmp/oecm-switch-demo/app.properties
+
+# 导入 mock 生成的全拓扑（全量替换；需要 human 令牌）
+curl -sS -X POST "http://127.0.0.1:3921/api/network/topology/import" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  --data-binary @/tmp/oecm-switch-demo/mock-topology.json
+# 预期摘要：switchCount=8、switchPortCount=160、linkCount=128、mappedPortCount=0
+# （OXC 端是 Shelf…R/T 名称，按现有样例被视作 opaque OCS 端点并保留全部 32 条 Spine-OXC 边；
+#   端口负载取的是全部 160 个交换机端端口与 128 条边。）
+
+# 等一轮采集后读端口负载视图（device.read）
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  "http://127.0.0.1:3921/api/network/topology/port-load"
+```
+
+预期（全部 8 台 FRESH、一机一票标准窗口 10）：
+
+- `coverage.eligible=8`、`fresh=8`；`standardWindowSec=10`；
+- `leaf-1/3`、`spine-2` 的 `windowSec=10, windowStandard=true`；
+  `leaf-2/spine-1/spine-3=60`、`leaf-4/spine-4=300` 且 `windowStandard=false`；
+- 现行采集器读 flow-stat 配置：每台全部端口窗口统一为该机间隔
+  （10/60/10/300/60/10/60/300），不是按端口 detail 混出的逐口值；
+- `leaf-1` 的 `400GE1/0/24:2` 在端口列表里 `inUti/outUti/phy/protocol` 为 `null`，窗口 10；
+- `leaf-2` 的 `400GE1/0/23:1` 没有 brief 行（对应字段为 null，不补 0），窗口 60；
+- 其余端口带两位小数利用率、`up/up` 与各自配置窗口。
+
+失败语义（与既有端口负载实现一致，可用 mock 复现）：
+- 错主机指纹/撤销锚 ⇒ `trust_not_confirmed`；错凭据 ⇒ `credential_unavailable`；
+- 某台 mock 停机/不可达：先保留上次成功值标 **STALE**，超过旧值保留期后标 **UNAVAILABLE**
+  （不再把旧值当当前值）；未知值始终 `null`，不会被当成 `0%`。
+- 单台调试可只起一个 `--device-id`、换 `--bind-host`/`--port`；但要让 OECM 采到它，设备表
+  `host` 必须与拓扑 nodeId 相同且 mock 必须听 22。
+
+### 6.6 自动化验证（真实 SSH，不是接口 mock）
+
+`mock-device` 新增测试都走真实 loopback SSH（MINA 客户端 + 服务端）：
+
+| 用例 | 钉住的事实 |
+|---|---|
+| `SwitchSimulationTest` | 4+4+8+2、128 边 64/32/32、160 端口；breakout `:1/:2`；flow-stat 配置文本与 `effectiveWindowSec` 一致（10/60/10/300/60/10/60/300）、全局众数 10、无有效窗口拒绝伪造 300；精确白名单含 flow-stat 且拒绝近似/大小写/拼接；未知/缺失固定分支；确定性；导入 JSON 全 127/8 且不含凭据 |
+| `SwitchCliServerTest` | 错口令/错用户名/错主机指纹被拒；公钥认证 0 次；每机独立持久主机密钥；仅 shell（无 exec/netconf subsystem）；初始化命令回显；brief/detail/flow-stat 完整到提示符（250ms 静默读法）；每台 flow-stat 响应逐字为 `set flow-stat interval N` 且无接口明细；白名单拒绝注入/分号/近似/带参数；8 台并行 160 端口完整；close 幂等与失败回滚 |
+| `SwitchCliOptionsTest` | `--mode switch-cli` 缺省端口 22/默认 profile、单台与 8 台计划、每机 hostkey 路径、`--topology-out`、错误组合明确拒绝、`--help`/横幅纯文本且不打印口令（含 flow-stat 白名单/配置行） |
+| southbound `MockSwitchFlowStatCliTest` | 真实 mock fleet → 生产 `SshSwitchCliSessionFactory`：发送 `screen-length 0 temporary` + brief + flow-stat，逐台回显并完整到提示符，`set flow-stat interval N` 与设备有效窗口一致（含 10/60/300 差异）、无 400GE 明细、全局众数 10；生产白名单拒绝近似/拼接命令 |
+| app `MockSwitchFlowStatIntegrationTest` | 真实 mock fleet → 生产 `SshSwitchCliSessionFactory` → `SwitchPortCliParser` → `SwitchPortLoadViewBuilder`：每台配置窗口读取正确、每端口窗口=该机 N、全局众数 10、`windowStandard`（leaf-1/3、spine-2 为 true，其余 5 台 false）、unknown/缺行保持 null、128 条边/160 端口与 `READY` 视图 |
+
+```bash
+./gradlew --offline :mock-device:test :southbound:test :app:test
+```
+
+集成断言在真实 loopback SSH 上运行：8 台 mock 各自 127/8 地址（随机端口避免冲突）、
+独立持久主机密钥；160 个端口中 158 个正常值、1 个未知（`leaf-1` `400GE1/0/24:2` 四列 null）、
+1 个 brief 缺行（`leaf-2` `400GE1/0/23:1` 四列 null），全部提示符完整到达。
