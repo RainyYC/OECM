@@ -84,7 +84,9 @@ import java.util.Base64
  *
  * ⚠️ 取值是**服务端从令牌推出来的**，不是客户端给的（见文件头）。
  */
-enum class CallerSource(val wire: String) {
+enum class CallerSource(
+    val wire: String,
+) {
     /** 人类操作者（经 UI/命令行后的 API 调用）。 */
     HUMAN("human"),
 
@@ -121,7 +123,10 @@ data class AuthenticatedCaller(
 }
 
 /** 令牌文件不可用（格式错、权限错……）——**启动期失败**，不降级。 */
-class ApiTokenFileException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+class ApiTokenFileException(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
 
 /** 一条令牌：明文只用于比对与登记脱敏，不对外暴露。 */
 class ApiTokenEntry(
@@ -156,12 +161,13 @@ class ApiTokenFile private constructor(
 
     companion object {
         /** 文件头（同时是格式说明：运维打开文件就知道怎么改）。 */
-        val HEADER: String = listOf(
-            "# OECM API 令牌（§9.8）—— 本文件权限必须是 0600，不得进 git / 备份 / 镜像",
-            "# 每行：<令牌> <用户 id> <来源 human|agent>",
-            "# ⚠️ 来源由令牌决定（服务端判定），客户端无法伪称；人、Agent 请各用一条。",
-            "# ⚠️ 本进程不在日志/审计里回显令牌；改完本文件需重启进程生效。",
-        ).joinToString("\n")
+        val HEADER: String =
+            listOf(
+                "# OECM API 令牌（§9.8）—— 本文件权限必须是 0600，不得进 git / 备份 / 镜像",
+                "# 每行：<令牌> <用户 id> <来源 human|agent>",
+                "# ⚠️ 来源由令牌决定（服务端判定），客户端无法伪称；人、Agent 请各用一条。",
+                "# ⚠️ 本进程不在日志/审计里回显令牌；改完本文件需重启进程生效。",
+            ).joinToString("\n")
 
         /** 默认两条令牌的身份：人与 Agent **各一条**（来源可判定，见文件头）。 */
         const val DEFAULT_HUMAN_USER: String = "operator"
@@ -186,22 +192,24 @@ class ApiTokenFile private constructor(
             registerForRedaction: Boolean = true,
         ): ApiTokenFile {
             if (Files.exists(path)) {
-                val text = try {
-                    Files.readString(path, StandardCharsets.UTF_8)
-                } catch (e: Exception) {
-                    throw ApiTokenFileException("读取令牌文件失败：$path —— ${e.message}", e)
-                }
+                val text =
+                    try {
+                        Files.readString(path, StandardCharsets.UTF_8)
+                    } catch (e: Exception) {
+                        throw ApiTokenFileException("读取令牌文件失败：$path —— ${e.message}", e)
+                    }
                 val entries = parse(path, text).also { register(it, registerForRedaction) }
                 checkPermissions(path, log)
                 return ApiTokenFile(path, entries)
             }
 
-            val generated = listOf(
-                // ⚠️ 首启生成**仍写 3 列**（declared = null ⇒ 取上限）：默认路径不得
-                //    产生"旧二进制读不懂"的文件（契约 §2.4 的升级顺序要求）。
-                entryOf(newToken(random), DEFAULT_HUMAN_USER, CallerSource.HUMAN, null),
-                entryOf(newToken(random), DEFAULT_AGENT_USER, CallerSource.AGENT, null),
-            )
+            val generated =
+                listOf(
+                    // ⚠️ 首启生成**仍写 3 列**（declared = null ⇒ 取上限）：默认路径不得
+                    //    产生"旧二进制读不懂"的文件（契约 §2.4 的升级顺序要求）。
+                    entryOf(newToken(random), DEFAULT_HUMAN_USER, CallerSource.HUMAN, null),
+                    entryOf(newToken(random), DEFAULT_AGENT_USER, CallerSource.AGENT, null),
+                )
             writeNew(path, generated)
             register(generated, registerForRedaction)
             log.info(
@@ -221,7 +229,10 @@ class ApiTokenFile private constructor(
          *   · 令牌过短（[MIN_TOKEN_LENGTH] 以下：短令牌可暴力枚举，
          *     而它的后果不是"读不到数据"，是**别人能冒充人**）。
          */
-        fun parse(path: Path, text: String): List<ApiTokenEntry> {
+        fun parse(
+            path: Path,
+            text: String,
+        ): List<ApiTokenEntry> {
             val entries = ArrayList<ApiTokenEntry>()
             text.lineSequence().forEachIndexed { i, raw ->
                 val line = raw.trim()
@@ -241,28 +252,31 @@ class ApiTokenFile private constructor(
                             "短令牌可被爆破，后果是别人能冒充人（来源与主体都会失真）。",
                     )
                 }
-                val source = CallerSource.fromWire(sourceWire)
-                    ?: throw ApiTokenFileException(
-                        "令牌文件 $path 第 ${i + 1} 行的来源无法识别：只支持 " +
-                            CallerSource.entries.joinToString("/") { it.wire } + "（来源不可猜、不兜底）。",
-                    )
+                val source =
+                    CallerSource.fromWire(sourceWire)
+                        ?: throw ApiTokenFileException(
+                            "令牌文件 $path 第 ${i + 1} 行的来源无法识别：只支持 " +
+                                CallerSource.entries.joinToString("/") { it.wire } + "（来源不可猜、不兜底）。",
+                        )
                 // 第 4 列（可选）：声明的能力。⚠️ 缺省 = 来源上限（旧文件行为不变）；
                 // 未知名字一律**启动失败**（fail-closed：拼错的能力名会静默不生效）。
                 val declaredWire = parts.getOrNull(3)?.trim().orEmpty()
-                val declared = if (declaredWire.isEmpty()) {
-                    null
-                } else {
-                    declaredWire.split(',', ' ')
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .map { name ->
-                            ApiCapability.fromWire(name) ?: throw ApiTokenFileException(
-                                "令牌文件 $path 第 ${i + 1} 行的能力名无法识别：" +
-                                    "支持 ${ApiCapability.entries.joinToString("/") { it.wire }}。" +
-                                    "⚠️ 未知能力名会让「收窄」静默不生效，故一律启动失败。",
-                            )
-                        }.toSet()
-                }
+                val declared =
+                    if (declaredWire.isEmpty()) {
+                        null
+                    } else {
+                        declaredWire
+                            .split(',', ' ')
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .map { name ->
+                                ApiCapability.fromWire(name) ?: throw ApiTokenFileException(
+                                    "令牌文件 $path 第 ${i + 1} 行的能力名无法识别：" +
+                                        "支持 ${ApiCapability.entries.joinToString("/") { it.wire }}。" +
+                                        "⚠️ 未知能力名会让「收窄」静默不生效，故一律启动失败。",
+                                )
+                            }.toSet()
+                    }
                 val warn = Logs.logger("host.web.tokens")
                 if (hashed != null) {
                     warn.debug("令牌文件里存的是摘要（推荐形态）：$path 第 ${i + 1} 行")
@@ -277,8 +291,13 @@ class ApiTokenFile private constructor(
             if (entries.isEmpty()) {
                 throw ApiTokenFileException("令牌文件 $path 里没有任何有效令牌（只有注释/空行）——API 会全部 401。")
             }
-            val duplicated = entries.map { String(it.token.revealForSessionUse()) }
-                .groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+            val duplicated =
+                entries
+                    .map { String(it.token.revealForSessionUse()) }
+                    .groupingBy { it }
+                    .eachCount()
+                    .filterValues { it > 1 }
+                    .keys
             if (duplicated.isNotEmpty()) {
                 throw ApiTokenFileException(
                     "令牌文件 $path 里有重复令牌（${duplicated.size} 条）：重复会让'来源'重新不可判定" +
@@ -325,24 +344,33 @@ class ApiTokenFile private constructor(
             return ApiTokenEntry(Secret.of(token), trimmedUser, source, effective, givenDigest)
         }
 
-        private fun writeNew(path: Path, entries: List<ApiTokenEntry>) {
+        private fun writeNew(
+            path: Path,
+            entries: List<ApiTokenEntry>,
+        ) {
             try {
                 path.toAbsolutePath().parent?.let { Files.createDirectories(it) }
-                val body = buildString {
-                    append(HEADER).append('\n')
-                    // ⚠️ 先以 0600 **创建**，再写入内容：若先按默认权限创建再 chmod，
-                    //    中间那一瞬令牌是可被同机其他用户读到的（TOCTOU）。
-                    entries.forEach { e ->
-                        append(String(e.token.revealForSessionUse()))
-                            .append(' ').append(e.userId)
-                            .append(' ').append(e.source.wire)
-                            .append('\n')
+                val body =
+                    buildString {
+                        append(HEADER).append('\n')
+                        // ⚠️ 先以 0600 **创建**，再写入内容：若先按默认权限创建再 chmod，
+                        //    中间那一瞬令牌是可被同机其他用户读到的（TOCTOU）。
+                        entries.forEach { e ->
+                            append(String(e.token.revealForSessionUse()))
+                                .append(' ')
+                                .append(e.userId)
+                                .append(' ')
+                                .append(e.source.wire)
+                                .append('\n')
+                        }
                     }
-                }
                 // ⚠️ 用 createFile(attrs) 而不是 writeString(..., attrs)：
                 //    `Files.writeString` **没有**带 FileAttribute 的重载，而
                 //    "先按默认权限创建、再 chmod"中间那一瞬令牌是可读的。
-                Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                Files.createFile(
+                    path,
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+                )
                 Files.writeString(path, body, StandardCharsets.UTF_8, StandardOpenOption.WRITE)
             } catch (e: java.nio.file.FileAlreadyExistsException) {
                 throw ApiTokenFileException(
@@ -373,12 +401,18 @@ class ApiTokenFile private constructor(
          * 判据：只有 owner 的读/写是允许的；group/other 的任何一位 ⇒ 拒绝启动。
          * 非 POSIX（读不到权限位）⇒ 放行 + 告警（"查不到" ≠ "过宽"，见文件头）。
          */
-        private fun checkPermissions(path: Path, log: Log) {
+        private fun checkPermissions(
+            path: Path,
+            log: Log,
+        ) {
             TokenFilePermissions.requireOwnerOnly(path, TokenFilePermissions.readOrNull(path, log), log)
         }
 
         /** 登记令牌进脱敏器（第二道防线；第一道是根本不记）。 */
-        private fun register(entries: List<ApiTokenEntry>, enabled: Boolean) {
+        private fun register(
+            entries: List<ApiTokenEntry>,
+            enabled: Boolean,
+        ) {
             if (!enabled) return
             entries.forEach { Redactor.registerSecret(it.token) }
         }
@@ -393,12 +427,12 @@ class ApiTokenFile private constructor(
  *    否则那段"优雅降级"的代码会**永远没有断言**，而"没有断言的分支"与"没写"没有区别。
  */
 object TokenFilePermissions {
-
     /** owner 唯一允许的两个权限位（读令牌 + 重写令牌）。 */
-    private val ALLOWED: Set<java.nio.file.attribute.PosixFilePermission> = setOf(
-        java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-        java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
-    )
+    private val ALLOWED: Set<java.nio.file.attribute.PosixFilePermission> =
+        setOf(
+            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+        )
 
     /**
      * 读取 POSIX 权限位；**读不到返回 null**（非 POSIX 文件系统 / 平台不支持）。
@@ -474,13 +508,15 @@ object TokenFilePermissions {
  *    靠本注释与代码审查保证；对应的变异验证会说明"这条不适用"，
  *    而不是编一个能通过的红断言。诚实的做法是写清楚，而不是假装测过。
  */
-class ApiTokenVerifier(entries: List<ApiTokenEntry>) {
-
-    private val stored: List<Pair<ByteArray, AuthenticatedCaller>> = entries.map {
-        // ⚠️ 必须把**求交后**的能力带过去：漏了这一步，令牌第 4 列的"收窄"就静默失效
-        //    （默认值 = 上限，而默认值恰好是最宽的那个）。
-        (it.givenDigest ?: digest(it.token)) to AuthenticatedCaller(it.userId, it.source, it.capabilities)
-    }
+class ApiTokenVerifier(
+    entries: List<ApiTokenEntry>,
+) {
+    private val stored: List<Pair<ByteArray, AuthenticatedCaller>> =
+        entries.map {
+            // ⚠️ 必须把**求交后**的能力带过去：漏了这一步，令牌第 4 列的"收窄"就静默失效
+            //    （默认值 = 上限，而默认值恰好是最宽的那个）。
+            (it.givenDigest ?: digest(it.token)) to AuthenticatedCaller(it.userId, it.source, it.capabilities)
+        }
 
     /** 校验通过返回调用方；否则 null（**不区分**"没这条令牌"与"令牌错"）。 */
     fun verify(presented: String?): AuthenticatedCaller? {
@@ -516,7 +552,9 @@ sealed interface PresentedToken {
     data object Malformed : PresentedToken
 
     /** 出示了令牌（**尚未校验**）。 */
-    data class Present(val value: String) : PresentedToken
+    data class Present(
+        val value: String,
+    ) : PresentedToken
 
     companion object {
         /**

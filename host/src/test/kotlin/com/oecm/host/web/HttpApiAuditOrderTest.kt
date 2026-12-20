@@ -30,8 +30,6 @@
  */
 package com.oecm.host.web
 
-import com.oecm.host.web.AccessDecision
-import com.oecm.host.web.AccessPolicy
 import com.oecm.host.audit.AuditLog
 import com.oecm.host.audit.AuditRecord
 import com.oecm.host.audit.AuditResult
@@ -40,9 +38,10 @@ import com.oecm.host.security.CapturingLogBackend
 import com.oecm.host.security.Logs
 import com.oecm.host.security.Redactor
 import com.oecm.host.security.Secret
+import com.oecm.host.web.AccessDecision
+import com.oecm.host.web.AccessPolicy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -63,15 +62,15 @@ import java.util.concurrent.TimeUnit
 
 @Timeout(60)
 class HttpApiAuditOrderTest {
-
     private val humanToken = "human-token-0123456789abcdef"
 
     private val clock = Clock.fixed(Instant.parse("2024-06-01T00:00:00Z"), ZoneOffset.UTC)
     private lateinit var capture: CapturingLogBackend
 
-    private fun verifier() = ApiTokenVerifier(
-        listOf(ApiTokenEntry(Secret.of(humanToken), "operator", CallerSource.HUMAN)),
-    )
+    private fun verifier() =
+        ApiTokenVerifier(
+            listOf(ApiTokenEntry(Secret.of(humanToken), "operator", CallerSource.HUMAN)),
+        )
 
     @BeforeEach
     fun setUp() {
@@ -118,33 +117,44 @@ class HttpApiAuditOrderTest {
         }
 
         override fun snapshot(): List<AuditRecord> = delegate.snapshot()
+
         override val size: Int get() = delegate.size
+
         override fun verifyIntegrity() = delegate.verifyIntegrity()
     }
 
     /** 一条都不落的审计替身（**反向对照**用：证明断言不是空转）。 */
     private class DroppingAuditLog : AuditLog {
         override fun append(record: AuditRecord): AuditRecord = record
+
         override fun snapshot(): List<AuditRecord> = emptyList()
+
         override val size: Int get() = 0
+
         override fun verifyIntegrity() = com.oecm.host.audit.TamperReport.OK
     }
 
     /** 写不进去的审计替身（**反向对照**用：fail-closed 的证据）。 */
     private class ThrowingAuditLog : AuditLog {
-        override fun append(record: AuditRecord): AuditRecord =
-            throw IllegalStateException("审计落地失败（注入）")
+        override fun append(record: AuditRecord): AuditRecord = throw IllegalStateException("审计落地失败（注入）")
+
         override fun snapshot(): List<AuditRecord> = emptyList()
+
         override val size: Int get() = 0
+
         override fun verifyIntegrity() = com.oecm.host.audit.TamperReport.OK
     }
 
-    private fun serverWith(audit: AuditLog, configure: (HttpApiServer) -> Unit): HttpApiServer {
-        val server = HttpApiServer(
-            requestedPort = 0,
-            verifier = verifier(),
-            audit = ApiAccessAudit(audit, clock),
-        )
+    private fun serverWith(
+        audit: AuditLog,
+        configure: (HttpApiServer) -> Unit,
+    ): HttpApiServer {
+        val server =
+            HttpApiServer(
+                requestedPort = 0,
+                verifier = verifier(),
+                audit = ApiAccessAudit(audit, clock),
+            )
         configure(server)
         server.start()
         return server
@@ -156,18 +166,26 @@ class HttpApiAuditOrderTest {
      * 返回值就是"这次尝试在审计里的那一条"；没有 ⇒ `NoSuchElementException`（正是 t66 撞到的那条）。
      * ⚠️ 反向对照用的也是这个函数（见末尾两条用例）—— 同一个判据，两种结果。
      */
-    private fun auditAlreadyThereWhenCallerHasTheAnswer(audit: AuditLog): AuditRecord =
-        audit.snapshot().single()
+    private fun auditAlreadyThereWhenCallerHasTheAnswer(audit: AuditLog): AuditRecord = audit.snapshot().single()
 
-    private fun request(port: Int, path: String, method: String = "GET", authorization: String? = null): HttpResponse<String> {
+    private fun request(
+        port: Int,
+        path: String,
+        method: String = "GET",
+        authorization: String? = null,
+    ): HttpResponse<String> {
         val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
         authorization?.let { builder.header("Authorization", it) }
-        val http = when (method) {
-            "GET" -> builder.GET().build()
-            "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString("{}")).build()
-            else -> error("夹具只支持 GET/POST")
-        }
-        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
+        val http =
+            when (method) {
+                "GET" -> builder.GET().build()
+                "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString("{}")).build()
+                else -> error("夹具只支持 GET/POST")
+            }
+        return HttpClient
+            .newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build()
             .send(http, HttpResponse.BodyHandlers.ofString())
     }
 
@@ -185,17 +203,18 @@ class HttpApiAuditOrderTest {
         val server = serverWith(gate, configure)
         try {
             val res = request(server.port) // ← 调用方拿到响应（修复前：审计那条 append 还被门着）
-            val record = try {
-                auditAlreadyThereWhenCallerHasTheAnswer(gate)
-            } catch (e: NoSuchElementException) {
-                throw AssertionError(
-                    "★ 调用方已经拿到响应（status=${res.statusCode()}），但审计里**还没有**这次尝试 —— " +
-                        "这正是 §9.1「每一次尝试都留痕」被破坏的形态（t66 的偶发就是它）。" +
-                        "门闩是否走满超时（说明 append 进来时还没有响应发出）=${gate.heldUntilTimeout}；" +
-                        "已记条数=${gate.snapshot().size}",
-                    e,
-                )
-            }
+            val record =
+                try {
+                    auditAlreadyThereWhenCallerHasTheAnswer(gate)
+                } catch (e: NoSuchElementException) {
+                    throw AssertionError(
+                        "★ 调用方已经拿到响应（status=${res.statusCode()}），但审计里**还没有**这次尝试 —— " +
+                            "这正是 §9.1「每一次尝试都留痕」被破坏的形态（t66 的偶发就是它）。" +
+                            "门闩是否走满超时（说明 append 进来时还没有响应发出）=${gate.heldUntilTimeout}；" +
+                            "已记条数=${gate.snapshot().size}",
+                        e,
+                    )
+                }
             check(record)
         } finally {
             gate.releaseNow()
@@ -213,7 +232,11 @@ class HttpApiAuditOrderTest {
         val gate = GatedAuditLog()
         assertAuditExistsWhenCallerHasTheAnswer(
             gate,
-            configure = { it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("""{"pong":true}""") } },
+            configure = {
+                it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                    WebResponse.json("""{"pong":true}""")
+                }
+            },
             request = { port -> request(port, "/api/ping") },
             check = { rec ->
                 assertEquals(AuditResult.REJECTED, rec.result, rec.toString())
@@ -229,7 +252,11 @@ class HttpApiAuditOrderTest {
         val gate = GatedAuditLog()
         assertAuditExistsWhenCallerHasTheAnswer(
             gate,
-            configure = { it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("""{"pong":true}""") } },
+            configure = {
+                it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                    WebResponse.json("""{"pong":true}""")
+                }
+            },
             request = { port -> request(port, "/api/ping", authorization = "Bearer wrong-token") },
             check = { rec ->
                 assertEquals(AuditResult.REJECTED, rec.result, rec.toString())
@@ -244,7 +271,11 @@ class HttpApiAuditOrderTest {
         val gate = GatedAuditLog()
         assertAuditExistsWhenCallerHasTheAnswer(
             gate,
-            configure = { it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("""{"pong":true}""") } },
+            configure = {
+                it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                    WebResponse.json("""{"pong":true}""")
+                }
+            },
             request = { port -> request(port, "/api/nope", authorization = "Bearer $humanToken") },
             check = { rec ->
                 assertEquals("404", rec.detail["status"], rec.toString())
@@ -259,7 +290,11 @@ class HttpApiAuditOrderTest {
         val gate = GatedAuditLog()
         assertAuditExistsWhenCallerHasTheAnswer(
             gate,
-            configure = { it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("""{"pong":true}""") } },
+            configure = {
+                it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                    WebResponse.json("""{"pong":true}""")
+                }
+            },
             request = { port -> request(port, "/api/ping", method = "POST", authorization = "Bearer $humanToken") },
             check = { rec ->
                 assertEquals("405", rec.detail["status"], rec.toString())
@@ -273,7 +308,11 @@ class HttpApiAuditOrderTest {
         val gate = GatedAuditLog()
         assertAuditExistsWhenCallerHasTheAnswer(
             gate,
-            configure = { it.register("GET", "/api/boom", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { throw IllegalStateException("连接池已关闭") } },
+            configure = {
+                it.register("GET", "/api/boom", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                    throw IllegalStateException("连接池已关闭")
+                }
+            },
             request = { port -> request(port, "/api/boom", authorization = "Bearer $humanToken") },
             check = { rec ->
                 assertEquals(AuditResult.FAILED, rec.result, rec.toString())
@@ -288,7 +327,11 @@ class HttpApiAuditOrderTest {
         val gate = GatedAuditLog()
         assertAuditExistsWhenCallerHasTheAnswer(
             gate,
-            configure = { it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("""{"pong":true}""") } },
+            configure = {
+                it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                    WebResponse.json("""{"pong":true}""")
+                }
+            },
             request = { port -> request(port, "/api/ping", authorization = "Bearer $humanToken") },
             check = { rec ->
                 assertEquals(AuditResult.OK, rec.result, rec.toString())
@@ -304,17 +347,26 @@ class HttpApiAuditOrderTest {
         //   请求体超限是在 `requestOf` 里抛的，今天落在 **handler 那一支** try 里
         //   （⇒ 已经会审计，只是"先 respond 后审计"）；本用例把"必须留痕"这半条**钉死**。
         val gate = GatedAuditLog()
-        val server = serverWith(gate) {
-            it.register("POST", "/api/upload", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("""{"ok":true}""") }
-        }
+        val server =
+            serverWith(gate) {
+                it.register("POST", "/api/upload", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                    WebResponse.json("""{"ok":true}""")
+                }
+            }
         try {
             val body = "x".repeat(HttpApiServer.MAX_BODY_BYTES + 1)
-            val http = HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port}/api/upload"))
-                .header("Authorization", "Bearer $humanToken")
-                .POST(HttpRequest.BodyPublishers.ofString(body))
-                .build()
-            val res = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
-                .send(http, HttpResponse.BodyHandlers.ofString())
+            val http =
+                HttpRequest
+                    .newBuilder(URI("http://127.0.0.1:${server.port}/api/upload"))
+                    .header("Authorization", "Bearer $humanToken")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build()
+            val res =
+                HttpClient
+                    .newBuilder()
+                    .connectTimeout(Duration.ofSeconds(5))
+                    .build()
+                    .send(http, HttpResponse.BodyHandlers.ofString())
             assertEquals(500, res.statusCode(), res.body())
             val rec = auditAlreadyThereWhenCallerHasTheAnswer(gate)
             assertEquals(AuditResult.FAILED, rec.result, rec.toString())
@@ -334,9 +386,12 @@ class HttpApiAuditOrderTest {
     @DisplayName("★★ 反向对照①：审计真的**不落库** ⇒ 同一个判据必须红（原来的偶发就是这么来的）")
     fun reverseControlDroppingAuditMakesTheCriterionRed() {
         val audit = DroppingAuditLog()
-        val server = serverWith(audit) {
-            it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("""{"pong":true}""") }
-        }
+        val server =
+            serverWith(audit) {
+                it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                    WebResponse.json("""{"pong":true}""")
+                }
+            }
         server.use {
             val res = request(server.port, "/api/ping", authorization = "Bearer $humanToken")
             assertEquals(200, res.statusCode(), res.body())
@@ -349,13 +404,17 @@ class HttpApiAuditOrderTest {
     @DisplayName("★★ 反向对照②：审计**写不进去** ⇒ 不回一个自己记不下来的成功状态（fail-closed，且不静默）")
     fun reverseControlThrowingAuditIsFailClosedAndLoud() {
         val audit = ThrowingAuditLog()
-        val server = serverWith(audit) {
-            it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("""{"pong":true}""") }
-        }
+        val server =
+            serverWith(audit) {
+                it.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                    WebResponse.json("""{"pong":true}""")
+                }
+            }
         server.use {
             val res = request(server.port, "/api/ping", authorization = "Bearer $humanToken")
             assertEquals(
-                500, res.statusCode(),
+                500,
+                res.statusCode(),
                 "审计写不进去时**不得**回 200：那等于回了一个自己记不下来的成功状态（§9.1）",
             )
             assertTrue(

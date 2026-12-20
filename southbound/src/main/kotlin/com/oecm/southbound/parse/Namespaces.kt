@@ -57,16 +57,17 @@ internal const val PREFIX_OC_PLATFORM_TYPES = "oc-platform-types"
 // ============================================================================
 internal object NamespaceSelfCheck {
     /** 供单测引用的 (模块名 → namespace) 快照，防止常量被误改。 */
-    val ALL: Map<String, String> = linkedMapOf(
-        "ietf-netconf" to NS_NETCONF_BASE,
-        "openconfig-platform" to NS_OC_PLATFORM,
-        "openconfig-platform-types" to NS_OC_PLATFORM_TYPES,
-        "openconfig-transport-line-common" to NS_OC_LINE_COMMON,
-        "openconfig-platform-transceiver" to NS_OC_TRANSCEIVER,
-        "openconfig-system" to NS_OC_SYSTEM,
-        "huawei-dc-oxc-interface" to NS_HW_DC_OXC_INTERFACE,
-        "huawei-dc-oxc-cross" to NS_HW_DC_OXC_CROSS,
-        "huawei-dc-oxc-topology" to NS_HW_DC_OXC_TOPOLOGY,
-        "huawei-dc-oxc-types" to NS_HW_DC_OXC_TYPES,
-    )
+    val ALL: Map<String, String> =
+        linkedMapOf(
+            "ietf-netconf" to NS_NETCONF_BASE,
+            "openconfig-platform" to NS_OC_PLATFORM,
+            "openconfig-platform-types" to NS_OC_PLATFORM_TYPES,
+            "openconfig-transport-line-common" to NS_OC_LINE_COMMON,
+            "openconfig-platform-transceiver" to NS_OC_TRANSCEIVER,
+            "openconfig-system" to NS_OC_SYSTEM,
+            "huawei-dc-oxc-interface" to NS_HW_DC_OXC_INTERFACE,
+            "huawei-dc-oxc-cross" to NS_HW_DC_OXC_CROSS,
+            "huawei-dc-oxc-topology" to NS_HW_DC_OXC_TOPOLOGY,
+            "huawei-dc-oxc-types" to NS_HW_DC_OXC_TYPES,
+        )
 }

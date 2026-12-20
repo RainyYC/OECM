@@ -1,10 +1,10 @@
 package com.oecm.southbound.parse
 
 import com.charleskorn.kaml.Yaml
+import com.charleskorn.kaml.YamlList
 import com.charleskorn.kaml.YamlMap
 import com.charleskorn.kaml.YamlNode
 import com.charleskorn.kaml.YamlScalar
-import com.charleskorn.kaml.YamlList
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -42,25 +42,42 @@ import java.nio.file.Paths
  * - §14.4-4 的"零命中"半句需要端口角色全集，本阶段以「角色名 ∈ §15 闭集」近似。
  */
 class ConfigComplianceTest {
-
     // ========================================================================
     // 基准：闭集定义（逐字取自文档，不是我自己列的）
     // ========================================================================
 
     /** §14.1 `rule.kind` 词汇表 */
-    private val validKinds = setOf(
-        "equals", "not_equals", "equals_when_idle",
-        "blacklist_absent", "all_false", "present_in_any_link", "greater_than_zero",
-    )
+    private val validKinds =
+        setOf(
+            "equals",
+            "not_equals",
+            "equals_when_idle",
+            "blacklist_absent",
+            "all_false",
+            "present_in_any_link",
+            "greater_than_zero",
+        )
 
     /** §15 端口角色闭集（V2.2 已删除 MGMT） */
-    private val validRoles = setOf(
-        "BUSINESS", "SR1", "SR2", "MONT", "MONR", "ST1", "ST2", "ST3", "ST4",
-    )
+    private val validRoles =
+        setOf(
+            "BUSINESS",
+            "SR1",
+            "SR2",
+            "MONT",
+            "MONR",
+            "ST1",
+            "ST2",
+            "ST3",
+            "ST4",
+        )
 
-    /** §14.2 `subject` 取值 */
-    // ⚠️ `device` 是 t21 新增的一格：检查项 8（哨兵下发结果）是设备级判据。
-    //    与 host 的 `ChecksConfigValidator.validSubjects` 必须保持一致（两处各写一份是既有的分叉点）。
+    /**
+     * §14.2 `subject` 取值
+     *
+     * ⚠️ `device` 是 t21 新增的一格：检查项 8（哨兵下发结果）是设备级判据。
+     *    与 host 的 `ChecksConfigValidator.validSubjects` 必须保持一致（两处各写一份是既有的分叉点）。
+     */
     private val validSubjects = setOf("board", "port", "alarm", "link", "device")
 
     /** 需要 `value_dbm`（dBm 量纲）的 kind */
@@ -104,13 +121,17 @@ class ConfigComplianceTest {
         val startMarker = lines.indexOfFirst { it.trim() == "### 14.3 完整配置" }
         assumeTrue(startMarker >= 0, "文档中找不到 §14.3 完整配置 锚点")
 
-        val fence = lines.withIndex()
-            .firstOrNull { (i, l) -> i > startMarker && l.trim() == "```yaml" }
-            ?: error("§14.3 之后找不到 ```yaml 代码块")
+        val fence =
+            lines
+                .withIndex()
+                .firstOrNull { (i, l) -> i > startMarker && l.trim() == "```yaml" }
+                ?: error("§14.3 之后找不到 ```yaml 代码块")
 
-        val end = lines.withIndex()
-            .firstOrNull { (i, l) -> i > fence.index && l.trim() == "```" }
-            ?: error("§14.3 的 yaml 代码块没有闭合的 ```")
+        val end =
+            lines
+                .withIndex()
+                .firstOrNull { (i, l) -> i > fence.index && l.trim() == "```" }
+                ?: error("§14.3 的 yaml 代码块没有闭合的 ```")
 
         return lines.subList(fence.index + 1, end.index).joinToString("\n")
     }
@@ -124,21 +145,29 @@ class ConfigComplianceTest {
     // ---- YAML 树的小工具（kaml 的键是 YamlScalar，需要按 content 匹配）----
 
     private fun YamlNode.mapAt(key: String): YamlMap? =
-        (this as? YamlMap)?.entries?.entries?.firstOrNull { it.key.content == key }?.value as? YamlMap
+        (this as? YamlMap)
+            ?.entries
+            ?.entries
+            ?.firstOrNull { it.key.content == key }
+            ?.value as? YamlMap
 
     private fun YamlNode.nodeAt(key: String): YamlNode? =
-        (this as? YamlMap)?.entries?.entries?.firstOrNull { it.key.content == key }?.value
+        (this as? YamlMap)
+            ?.entries
+            ?.entries
+            ?.firstOrNull { it.key.content == key }
+            ?.value
 
-    private fun YamlNode.scalarAt(key: String): String? =
-        (nodeAt(key) as? YamlScalar)?.content
+    private fun YamlNode.scalarAt(key: String): String? = (nodeAt(key) as? YamlScalar)?.content
 
     private fun YamlNode.stringListAt(key: String): List<String>? =
         (nodeAt(key) as? YamlList)?.items?.mapNotNull { (it as? YamlScalar)?.content }
 
     /** 取 checks 列表。 */
     private fun checks(config: YamlMap): List<YamlMap> {
-        val list = config.nodeAt("checks") as? YamlList
-            ?: error("§14.3 配置缺少 checks 列表")
+        val list =
+            config.nodeAt("checks") as? YamlList
+                ?: error("§14.3 配置缺少 checks 列表")
         return list.items.map {
             it as? YamlMap ?: error("checks 的每一项应为映射，实际=${it::class.simpleName}")
         }
@@ -173,16 +202,17 @@ class ConfigComplianceTest {
         val out = mutableListOf<BoardRow>()
         for (i in (start + 1) until lines.size) {
             val l = lines[i].trim()
-            if (l.startsWith("### ")) break          // 下一节即停
+            if (l.startsWith("### ")) break // 下一节即停
             if (!l.startsWith("|")) continue
             val cells = l.trim('|').split('|').map { it.trim() }
             if (cells.size < 6) continue
-            if (cells[0] == "MML 型号" || cells[0].all { it == '-' }) continue  // 表头/分隔行
-            out += BoardRow(
-                mmlModel = cells[0],
-                slots = cells[1].split(',').map { it.trim() }.filter { it.isNotEmpty() },
-                yangType = cells[4].substringAfterLast(':'),
-            )
+            if (cells[0] == "MML 型号" || cells[0].all { it == '-' }) continue // 表头/分隔行
+            out +=
+                BoardRow(
+                    mmlModel = cells[0],
+                    slots = cells[1].split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                    yangType = cells[4].substringAfterLast(':'),
+                )
         }
         return out
     }
@@ -197,7 +227,7 @@ class ConfigComplianceTest {
         val bad = mutableListOf<String>()
         for (c in checks(parseConfig())) {
             val enabled = c.scalarAt("enabled")?.toBoolean() ?: true
-            if (!enabled) continue   // disabled 项允许暂无 rule（如哨兵 8/9）
+            if (!enabled) continue // disabled 项允许暂无 rule（如哨兵 8/9）
             val kind = c.mapAt("rule")?.scalarAt("kind")
             if (kind == null) {
                 bad += "检查项 ${checkId(c)}：enabled 但缺少 rule.kind"
@@ -332,7 +362,12 @@ class ConfigComplianceTest {
         assertTrue(cs.isNotEmpty(), "checks 不得为空")
 
         val ids = cs.map { checkId(it) }
-        val dup = ids.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        val dup =
+            ids
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
         assertTrue(dup.isEmpty(), "check id 重复：$dup")
 
         for (c in cs) {
@@ -350,17 +385,22 @@ class ConfigComplianceTest {
     @Test
     @DisplayName("★ defaults 的阈值必须为 dBm 量级（拒绝把 0.1dBm 原值直接写进配置）")
     fun `defaults thresholds are in dBm magnitude`() {
-        val d = parseConfig().mapAt("defaults")
-            ?: error("§14.3 配置缺少 defaults")
-        val noLight = d.scalarAt("power_no_light_dbm")
-            ?: error("defaults 缺少 power_no_light_dbm")
-        val v = noLight.toDoubleOrNull()
-            ?: error("power_no_light_dbm 不是数字：$noLight")
+        val d =
+            parseConfig().mapAt("defaults")
+                ?: error("§14.3 配置缺少 defaults")
+        val noLight =
+            d.scalarAt("power_no_light_dbm")
+                ?: error("defaults 缺少 power_no_light_dbm")
+        val v =
+            noLight.toDoubleOrNull()
+                ?: error("power_no_light_dbm 不是数字：$noLight")
 
         // 语义断言：-60.0 dBm 是"无光"基准。若有人把它写成 0.1dBm 原值（-600.0），
         // 或者把 dBm 当成 0.1dBm 再除一次（-6.0），这里都会红。
         assertEquals(
-            -60.0, v, 1e-9,
+            -60.0,
+            v,
+            1e-9,
             "power_no_light_dbm 应为 -60.0 dBm（§1.4-6：功率是 dBm 直读，不是 0.1dBm）。" +
                 "若得到 -600.0，是把配置写成了 0.1dBm 原值；若得到 -6.0，是把 dBm 又除了一次",
         )
@@ -383,9 +423,15 @@ class ConfigComplianceTest {
             assertTrue(
                 bad !in validRoles,
                 "$bad 不得出现在 §15 闭集里。" +
-                    (if (bad == "MON") " §1.3 只有 MONT/MONR，写 MON 会导致零命中、整组端口不被检查而报告无 FAIL。"
-                     else if (bad == "SR") " 闭集里是 SR1/SR2。"
-                     else " 网管口不进光口角色闭集；加一个现实中零命中的合法值会制造它要堵的静默失效。"),
+                    (
+                        if (bad == "MON") {
+                            " §1.3 只有 MONT/MONR，写 MON 会导致零命中、整组端口不被检查而报告无 FAIL。"
+                        } else if (bad == "SR") {
+                            " 闭集里是 SR1/SR2。"
+                        } else {
+                            " 网管口不进光口角色闭集；加一个现实中零命中的合法值会制造它要堵的静默失效。"
+                        }
+                    ),
             )
         }
         // 且这些值确实不在文档的 where/role_overrides 里
@@ -416,8 +462,9 @@ class ConfigComplianceTest {
         // §14.3 检查项 1/2 的 where 选定的组件类型
         val rows1and2 = checks(parseConfig()).filter { checkId(it) == "1" || checkId(it) == "2" }
         assertEquals(2, rows1and2.size, "应能取到检查项 1 与 2")
-        val selectedTypes = rows1and2.first().mapAt("where")?.stringListAt("component_type")
-            ?: error("检查项 1 的 where 缺少 component_type")
+        val selectedTypes =
+            rows1and2.first().mapAt("where")?.stringListAt("component_type")
+                ?: error("检查项 1 的 where 缺少 component_type")
 
         // 按 where 选出的类型过滤 §1.2 的行 —— 这就是"按实例计数"的正确做法
         val selected = rows.filter { it.yangType in selectedTypes }
@@ -434,12 +481,14 @@ class ConfigComplianceTest {
         //    §14.4-6 明确要求"校验应比对选出的组件实例数，不要按表行数校验"。
         //    若有人按行数（6）校验，或漏查 CTU/FAN/PAH 的第二块，这里都会红。
         assertEquals(
-            10, instanceCount,
+            10,
+            instanceCount,
             "按 §1.2 推导的组件实例数应为 10（1+1+2+2+2+2）。" +
                 "若得到 6，是把表行数（板型数）当成了实例数——§14.4-6 明确禁止",
         )
         assertEquals(
-            6, rowCount,
+            6,
+            rowCount,
             "§1.2 应为 6 个板型行（6 板型 / 10 实例是这道校验的关键区别）",
         )
     }
@@ -447,9 +496,10 @@ class ConfigComplianceTest {
     @Test
     @DisplayName("★ D3：10 这个数字必须能从文档推导，不得作为常量散落在实现里")
     fun `ten is reproducible from the document`() {
-        val rows = boardRows().filter {
-            it.yangType in setOf("OCS", "CONTROLLER_CARD", "FAN", "POWER_SUPPLY")
-        }
+        val rows =
+            boardRows().filter {
+                it.yangType in setOf("OCS", "CONTROLLER_CARD", "FAN", "POWER_SUPPLY")
+            }
         // 逐行展示推导过程，失败时可直接看出哪一行被漏算
         val detail = rows.joinToString(" + ") { "${it.mmlModel}x${it.instanceCount}" }
         val total = rows.sumOf { it.instanceCount }

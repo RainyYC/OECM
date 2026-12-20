@@ -41,7 +41,6 @@ import com.oecm.southbound.model.CheckResult
 
 /** 展示文本（报告 detail 等）的契约与检查器。见文件头的契约说明。 */
 object DisplayText {
-
     /**
      * 记号模式（保守，见文件头）。
      *
@@ -51,14 +50,15 @@ object DisplayText {
      * ④ `[文字](链接)`；
      * ⑤ 行首 `#`+空白（标题）。
      */
-    val MARKER_PATTERN: Regex = Regex(
-        """\*\*""" +                                   // ① 粗体
-            """|(?<![A-Za-z0-9_*])\*(?![ \t*])[^*\n]{1,80}?(?<![ \t])\*(?!\*)""" + // ② 成对强调
-            """|`""" +                                 // ③ 行内代码
-            """|\[[^\]\n]{1,80}\]\([^)\n]{1,200}\)""" + // ④ 链接
-            """|^[ \t]{0,3}#{1,6}[ \t]""",               // ⑤ 标题（配合 MULTILINE）
-        RegexOption.MULTILINE,
-    )
+    val MARKER_PATTERN: Regex =
+        Regex(
+            """\*\*""" + // ① 粗体
+                """|(?<![A-Za-z0-9_*])\*(?![ \t*])[^*\n]{1,80}?(?<![ \t])\*(?!\*)""" + // ② 成对强调
+                """|`""" + // ③ 行内代码
+                """|\[[^\]\n]{1,80}\]\([^)\n]{1,200}\)""" + // ④ 链接
+                """|^[ \t]{0,3}#{1,6}[ \t]""", // ⑤ 标题（配合 MULTILINE）
+            RegexOption.MULTILINE,
+        )
 
     /**
      * 脱敏掩码：连续 3 个以上星号（[Redactor] 的 `***`）。
@@ -73,7 +73,8 @@ object DisplayText {
     /** [text] 里出现的记号（空列表 = 干净）。**脱敏掩码不算**。 */
     fun violations(text: String): List<String> {
         val masks = MASK_PATTERN.findAll(text).map { it.range }.toList()
-        return MARKER_PATTERN.findAll(text)
+        return MARKER_PATTERN
+            .findAll(text)
             .filterNot { m -> masks.any { m.range.first >= it.first && m.range.last <= it.last } }
             .map { it.value }
             .toList()
@@ -90,13 +91,14 @@ object DisplayText {
      *
      * @return `"<字段> <主体>: <记号>"` 形式的清单；空 = 干净。
      */
-    fun violationsOf(results: Iterable<CheckResult>): List<String> = results.flatMap { r ->
-        listOfNotNull(
-            r.detail?.let { "detail" to it },
-            r.expected?.let { "expected" to it },
-            r.actual?.let { "actual" to it },
-        ).flatMap { (field, text) ->
-            violations(text).map { "$field ${r.subject}: $it" }
+    fun violationsOf(results: Iterable<CheckResult>): List<String> =
+        results.flatMap { r ->
+            listOfNotNull(
+                r.detail?.let { "detail" to it },
+                r.expected?.let { "expected" to it },
+                r.actual?.let { "actual" to it },
+            ).flatMap { (field, text) ->
+                violations(text).map { "$field ${r.subject}: $it" }
+            }
         }
-    }
 }

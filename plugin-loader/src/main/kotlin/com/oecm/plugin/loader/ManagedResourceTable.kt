@@ -88,7 +88,6 @@ internal class ResourceEntry(
  *    或运维线程（unload）。两者会并发，故用 ConcurrentHashMap + 每条目幂等。
  */
 internal class ManagedResourceTable {
-
     /** 插件 id → 该插件名下全部资源。用并发集合，因为登记/回收跨线程。 */
     private val byPlugin = ConcurrentHashMap<String, MutableList<ResourceEntry>>()
 
@@ -103,8 +102,14 @@ internal class ManagedResourceTable {
      */
     private val sessionLeases = ConcurrentHashMap<String, Int>()
 
-    fun register(pluginId: String, kind: String, resource: ManagedResource, leaf: Boolean) {
-        byPlugin.computeIfAbsent(pluginId) { java.util.Collections.synchronizedList(ArrayList()) }
+    fun register(
+        pluginId: String,
+        kind: String,
+        resource: ManagedResource,
+        leaf: Boolean,
+    ) {
+        byPlugin
+            .computeIfAbsent(pluginId) { java.util.Collections.synchronizedList(ArrayList()) }
             .add(ResourceEntry(pluginId, kind, resource, leaf))
     }
 
@@ -167,8 +172,7 @@ internal class ManagedResourceTable {
         return ids.map { releaseAll(it) }
     }
 
-    fun registeredKinds(pluginId: String): List<String> =
-        byPlugin[pluginId]?.map { it.kind } ?: emptyList()
+    fun registeredKinds(pluginId: String): List<String> = byPlugin[pluginId]?.map { it.kind } ?: emptyList()
 
     fun totalRegistered(): Int = byPlugin.values.sumOf { it.size }
 }
@@ -206,7 +210,6 @@ internal class ManagedExecutorImpl(
     private val table: ManagedResourceTable,
     threadNamePrefix: String,
 ) : ManagedExecutor {
-
     private val closedFlag = AtomicBoolean(false)
 
     /**
@@ -216,12 +219,13 @@ internal class ManagedExecutorImpl(
      *   2. **daemon = true**：即使某个插件真的漏了线程，也不阻止 JVM 退出。
      *      这是兜底——正常的回收路径由 [closeManaged] 保证。
      */
-    private val executor: ScheduledExecutorService = Executors.newScheduledThreadPool(
-        1,
-        ThreadFactory { r ->
-            Thread(r, "$threadNamePrefix-${name}").apply { isDaemon = true }
-        },
-    )
+    private val executor: ScheduledExecutorService =
+        Executors.newScheduledThreadPool(
+            1,
+            ThreadFactory { r ->
+                Thread(r, "$threadNamePrefix-$name").apply { isDaemon = true }
+            },
+        )
 
     override val resourceKind: String get() = ManagedExecutor.KIND
 
@@ -231,7 +235,11 @@ internal class ManagedExecutorImpl(
             .also { it.startNow() }
     }
 
-    override fun scheduleAtFixedRate(initialDelay: Duration, period: Duration, task: Runnable): ManagedTask {
+    override fun scheduleAtFixedRate(
+        initialDelay: Duration,
+        period: Duration,
+        task: Runnable,
+    ): ManagedTask {
         checkNotClosed()
         return ManagedTaskImpl(runnable = task, executor = executor, table = table, pluginId = pluginId)
             .also { it.startPeriodic(initialDelay, period) }
@@ -270,7 +278,6 @@ internal class ManagedTaskImpl(
     private val table: ManagedResourceTable,
     private val pluginId: String,
 ) : ManagedTask {
-
     private val cancelled = AtomicBoolean(false)
 
     @Volatile
@@ -283,13 +290,17 @@ internal class ManagedTaskImpl(
         table.register(pluginId, ManagedTask.KIND, this, leaf = true)
     }
 
-    fun startPeriodic(initialDelay: Duration, period: Duration) {
-        future = executor.scheduleAtFixedRate(
-            runnable,
-            initialDelay.toMillis(),
-            period.toMillis(),
-            TimeUnit.MILLISECONDS,
-        )
+    fun startPeriodic(
+        initialDelay: Duration,
+        period: Duration,
+    ) {
+        future =
+            executor.scheduleAtFixedRate(
+                runnable,
+                initialDelay.toMillis(),
+                period.toMillis(),
+                TimeUnit.MILLISECONDS,
+            )
         table.register(pluginId, ManagedTask.KIND, this, leaf = true)
     }
 
@@ -324,17 +335,22 @@ internal class ManagedWatchServiceImpl(
     private val name: String,
     private val resources: ManagedResourceTable,
 ) : ManagedWatchService {
-
     private val closedFlag = AtomicBoolean(false)
 
-    private val delegate: WatchService = java.nio.file.FileSystems.getDefault().newWatchService()
+    private val delegate: WatchService =
+        java.nio.file.FileSystems
+            .getDefault()
+            .newWatchService()
 
     /** 本监听器注册出去的全部 watch，回收时要一并取消。 */
     private val watches = java.util.Collections.synchronizedList(ArrayList<ManagedWatchImpl>())
 
     override val resourceKind: String get() = ManagedWatchService.KIND
 
-    override fun register(dir: Path, vararg kinds: WatchEvent.Kind<*>): ManagedWatch {
+    override fun register(
+        dir: Path,
+        vararg kinds: WatchEvent.Kind<*>,
+    ): ManagedWatch {
         check(!closedFlag.get()) {
             "受管 WatchService $name（插件 $pluginId）已被核心回收，不得再注册目录。"
         }
@@ -367,7 +383,6 @@ internal class ManagedWatchImpl(
     private val table: ManagedResourceTable,
     private val pluginId: String,
 ) : ManagedWatch {
-
     private val cancelled = AtomicBoolean(false)
 
     override val resourceKind: String get() = ManagedWatch.KIND

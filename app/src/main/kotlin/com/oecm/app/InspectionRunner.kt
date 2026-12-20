@@ -21,8 +21,7 @@
  *     ⇒ HTTP 侧若要"自己连一次"，就得自己复制一遍档案+白名单+凭据解析——
  *       那正是本笔要防的分叉。本笔把"跑一次巡检"做成只有这一条路。
  * ============================================================================
- */
-/*
+ *
  * OECM — app
  * 巡检流水线：components（读）→ 哨兵（**写**）→ links/topologies/alarms（读）→ 判定
  *
@@ -49,36 +48,28 @@
 package com.oecm.app
 
 import com.oecm.engine.CheckEngine
-import com.oecm.plugin.SentryObservation
 import com.oecm.engine.CheckEngineImpl
-import com.oecm.engine.InspectionReport
 import com.oecm.engine.NetconfSnapshotLoader
-import com.oecm.engine.StagedSnapshotLoader
 import com.oecm.engine.SnapshotStep
 import com.oecm.engine.SnapshotUnavailableException
+import com.oecm.engine.StagedSnapshotLoader
+import com.oecm.host.config.ChecksConfigYaml
 import com.oecm.host.device.ConnectDecision
 import com.oecm.host.device.DeviceProfile
 import com.oecm.host.device.DeviceRegistry
-import com.oecm.host.config.ChecksConfigYaml
-import com.oecm.host.security.CredentialStore
 import com.oecm.host.security.DeviceCredential
 import com.oecm.mockdevice.MockDeviceConfig
 import com.oecm.mockdevice.MockDeviceHandle
 import com.oecm.mockdevice.startMockDevice
 import com.oecm.plugin.CheckItem
-import com.oecm.southbound.model.CheckStatus
 import com.oecm.southbound.model.DeviceRef
 import com.oecm.southbound.transport.NetconfTransport
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
-import com.oecm.southbound.transport.netconf.NetconfConnectConfig
-import com.oecm.southbound.transport.netconf.NetconfSshTransport
 import kotlinx.coroutines.runBlocking
-import java.nio.file.Path
 import java.time.Clock
 
 /** 巡检闸口：档案 → 白名单 → 凭据 → 准入 → 取快照 → 跑检查项 → 报告。 */
 internal object InspectionRunner {
-
     fun inspect(
         config: AppConfig,
         runtime: AppRuntime,
@@ -128,7 +119,6 @@ internal object InspectionRunner {
          *    （`InspectionTrigger` 落进进度库；CLI 只打印一行）。
          */
         onSentry: ((InspectionSentry.Result) -> Unit)? = null,
-
         /**
          * 检测**进行中**的进度回调（估算）：每次轮询一次。
          *
@@ -187,9 +177,11 @@ internal object InspectionRunner {
         //
         // ⚠️ 插件**未启动/未提供**时的行为必须与接线前**完全一致**：那时声明集为空，
         //     配置层退回兜底集，报出的警告与退出码都不变（见 [ChecksConfigYaml.FALLBACK_CHECK_KEYS]）。
-        val available: Map<String, CheckItem> = runtime.loader.registry.snapshot()
-            .mapNotNull { it.provider as? CheckItem }
-            .associateBy { it.id }
+        val available: Map<String, CheckItem> =
+            runtime.loader.registry
+                .snapshot()
+                .mapNotNull { it.provider as? CheckItem }
+                .associateBy { it.id }
         // ⚠️ 声明有**两份**（配置键 / 判据 kind），但走**同一条通路**、同一批在册检查项：
         //    分开取会分叉，而分叉的症状是"某一份声明没生效，配置被误拒/误放"。
         val declaredKeys = ChecksConfigYaml.declaredKeysOf(available.values)
@@ -207,11 +199,12 @@ internal object InspectionRunner {
             )
             return InspectionOutcome.Unavailable(AppMain.EXIT_CONFIG_ERROR)
         }
-        val parsed = ChecksConfigYaml.parseFile(
-            checksPath,
-            declaredPluginKeys = declaredKeys,
-            declaredPluginKinds = declaredKinds,
-        )
+        val parsed =
+            ChecksConfigYaml.parseFile(
+                checksPath,
+                declaredPluginKeys = declaredKeys,
+                declaredPluginKinds = declaredKinds,
+            )
         if (!parsed.ok) {
             err("判据配置不合法：$checksPath")
             parsed.errors.forEach { err("  - $it") }
@@ -233,10 +226,11 @@ internal object InspectionRunner {
         val document = parsed.document!!
 
         // ---- ⑤ 建计划（§2 计划内的项；#12 已被产品移出）----
-        val plan = CheckPlan.build(
-            available = available,
-            configFor = { document.viewFor(it) },
-        )
+        val plan =
+            CheckPlan.build(
+                available = available,
+                configFor = { document.viewFor(it) },
+            )
         if (!plan.ok) {
             err(
                 "判据配置缺少将被执行的检查项的配置节：${plan.missingConfigFor.joinToString("、")}。",
@@ -253,24 +247,32 @@ internal object InspectionRunner {
         //    为什么没起来"。没有这一行就只能去翻日志——而这正是最容易被忽略的一步。
         val started = runtime.loader.statuses().filter { it.state == com.oecm.plugin.PluginState.STARTED }
         val notStarted = runtime.loader.statuses().filter { it.state != com.oecm.plugin.PluginState.STARTED }
-        out("插件状态：已启动=${started.map { it.id }}；未启动=${notStarted.map { "${it.id}(${it.state}${it.reason?.let { r -> ": " + r } ?: ""})" }}")
+        out(
+            "插件状态：已启动=${started.map { it.id }}；未启动=${notStarted.map {
+                "${it.id}(${it.state}${it.reason?.let { r ->
+                    ": " + r
+                } ?: ""})"
+            }}",
+        )
 
         // ---- ⑥ 演示路径：起进程内 mock 设备 ----
         var mock: MockDeviceHandle? = null
         if (useMockDevice) {
-            mock = startMockDevice(
-                MockDeviceConfig(
-                    port = 0,
-                    responses = DemoCommand.sampleScript(SampleSet.fromClasspath()),
-                ),
-            )
+            mock =
+                startMockDevice(
+                    MockDeviceConfig(
+                        port = 0,
+                        responses = DemoCommand.sampleScript(SampleSet.fromClasspath()),
+                    ),
+                )
             out(CheckRunCommand.renderMockBanner(mock))
             // 把档案指到 mock：地址换成回环 + 实端口；信任锚换成显式逃生口
-            //（mock 每次启动都生成新主机密钥，没有可预期的指纹）。
-            allowed = allowed.copy(
-                profile = allowed.profile.copy(host = mock.host, port = mock.port),
-                hostKey = HostKeyPolicy.InsecureAcceptAnyHostKey,
-            )
+            // （mock 每次启动都生成新主机密钥，没有可预期的指纹）。
+            allowed =
+                allowed.copy(
+                    profile = allowed.profile.copy(host = mock.host, port = mock.port),
+                    hostKey = HostKeyPolicy.InsecureAcceptAnyHostKey,
+                )
         }
 
         // ---- ⑦ 取数 + 巡检里的**写动作**（t19 重排）----
@@ -285,89 +287,104 @@ internal object InspectionRunner {
         //    ⇒ 重启后的第一轮也会真的触发一次哨兵（多等 ~1.5s，这钱是应当付的：
         //      哨兵本来就是巡检的一部分，不是可选的预热）。
         val deviceRef = DeviceRef(allowed.profile.id)
-        val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
-            .let { raw ->
-                if (onStep == null) {
-                    raw
-                } else {
-                    // ★ 取数四步各是一条 RPC、**没有中间进度** ⇒ 用单条 RPC 的墙钟当心跳，
-                    //   阈值 90s（比单条 RPC 超时 60s 宽：先让超时给出具体原因，这条只兜底）。
-                    ProgressReportingTransport(raw, onStep, config.stallTimeoutRpcMs)
+        val transport =
+            transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
+                .let { raw ->
+                    if (onStep == null) {
+                        raw
+                    } else {
+                        // ★ 取数四步各是一条 RPC、**没有中间进度** ⇒ 用单条 RPC 的墙钟当心跳，
+                        //   阈值 90s（比单条 RPC 超时 60s 宽：先让超时给出具体原因，这条只兜底）。
+                        ProgressReportingTransport(raw, onStep, config.stallTimeoutRpcMs)
+                    }
                 }
-            }
         var sentryResult: InspectionSentry.Result? = null
         // 落库用"最终那份快照"：与报告基于同一份数据
-        val finalSnapshot = java.util.concurrent.atomic.AtomicReference<com.oecm.southbound.model.DeviceSnapshot?>(null)
+        val finalSnapshot =
+            java.util.concurrent.atomic
+                .AtomicReference<com.oecm.southbound.model.DeviceSnapshot?>(null)
         try {
             // ★ 整轮巡检也把取到的原文写进"设备当前数据"：结论只有一份来源（见 CurrentDataWriter）
             val capturedXml = java.util.concurrent.ConcurrentHashMap<String, String>()
-            val loader = NetconfSnapshotLoader(
-                transportFor = { transport },
-                onStepReply = { step, xml -> capturedXml[step.wire] = xml },
-                clock = clock,
-            )
+            val loader =
+                NetconfSnapshotLoader(
+                    transportFor = { transport },
+                    onStepReply = { step, xml -> capturedXml[step.wire] = xml },
+                    clock = clock,
+                )
             // ⚠️ 快照仍留一份在内存：**手动触发**那条路由（`POST /api/devices/sentry/start`
             //    不带 ports）要靠"这台设备最近一份快照"推导端口。巡检自己**不再**用它定口清单。
             // ⚠️ 必须**原样**转发 StagedSnapshotLoader（而不是包成 SAM lambda）：引擎要靠它
             //    在 ① components 之后插一次写动作；包成 lambda 就丢了这个能力（启动即报错）。
-            val cachedLoader = object : StagedSnapshotLoader {
-                override suspend fun load(device: com.oecm.southbound.model.DeviceRef): com.oecm.southbound.model.DeviceSnapshot =
-                    loader.load(device).also { runtime.snapshotCache.put(it); finalSnapshot.set(it) }
-
-                override suspend fun load(
-                    device: com.oecm.southbound.model.DeviceRef,
-                    afterComponents: (suspend (com.oecm.southbound.model.DeviceSnapshot) -> Unit)?,
-                ): com.oecm.southbound.model.DeviceSnapshot =
-                    loader.load(device, afterComponents).also { runtime.snapshotCache.put(it); finalSnapshot.set(it) }
-            }
-            val engine: CheckEngine = CheckEngineImpl(cachedLoader, clock)
-            val report = try {
-                runBlocking {
-                    engine.inspect(deviceRef, plan.runs, afterComponents = { partial ->
-                        // ★ ① 已经取到（偏快照里只有 components）：口清单只从它来。
-                        val ports = SentryPorts.capablePorts(partial)
-                        onSentryStart?.invoke()
-                        val result = InspectionSentry.run(
-                            config = config,
-                            runtime = runtime,
-                            deviceId = allowed.profile.id,
-                            caller = caller,
-                            allowed = allowed,
-                            capablePorts = ports,
-                            clock = clock,
-                            transportFactory = transportFactory,
-                            onLine = out,
-                            onProgress = onSentryProgress,
-                        )
-                        sentryResult = result
-                        onSentry?.invoke(result)
-                        // ★ 卡死 = **放弃等待**，不是"检测完成"：整轮巡检到此为止（状态 FAILED），
-                        //   否则后续取数会把"还没落定的口"当成正常值一路写进报告。
-                        if (result is InspectionSentry.Result.Started && result.stalled) {
-                            throw InspectionStalledException(stallMessage(result))
+            val cachedLoader =
+                object : StagedSnapshotLoader {
+                    override suspend fun load(
+                        device: com.oecm.southbound.model.DeviceRef,
+                    ): com.oecm.southbound.model.DeviceSnapshot =
+                        loader.load(device).also {
+                            runtime.snapshotCache.put(it)
+                            finalSnapshot.set(it)
                         }
-                        // 把本轮哨兵的**结局**交给判定层：
-                        //   · #9 据此区分"本轮触发后轮询"与"快照原值"（statesByPort 为空即没下发）；
-                        //   · #8 据此报告"这一次下发成功/失败"（state/reason）。
-                        //   ⚠️ **三种结局都要交**（不只是成功）：否则 #8 在"没下发"/"失败"时
-                        //      只能看到 null，分不清"设备没能力口"与"本轮根本没跑"。
-                        InspectionSentry.observationOf(result)
-                    })
+
+                    override suspend fun load(
+                        device: com.oecm.southbound.model.DeviceRef,
+                        afterComponents: (suspend (com.oecm.southbound.model.DeviceSnapshot) -> Unit)?,
+                    ): com.oecm.southbound.model.DeviceSnapshot =
+                        loader.load(device, afterComponents).also {
+                            runtime.snapshotCache.put(it)
+                            finalSnapshot.set(it)
+                        }
                 }
-            } catch (e: InspectionStalledException) {
-                // ★ 卡死：**没有**产出报告（也就没有任何未落定的口被当成结论）。
-                onStep?.invoke(SnapshotStep.COMPONENTS, StepPhase.FAILED)
-                err("本次巡检判为卡死，已放弃等待：${e.message}")
-                return InspectionOutcome.Stalled(e.message ?: "哨兵检测卡死")
-            } catch (e: SnapshotUnavailableException) {
-                // ★ 进度上报"失败在第几步"：异常的 `step` 是权威（RPC 失败与**解析失败**都算）。
-                //   ⚠️ 光靠传输包装层不够：那次 RPC 可能**成功返回**而解析失败 ——
-                //   若只按"RPC 返回"计数，进度会显示"这一步完成了"，与事实相反。
-                onStep?.invoke(e.step, StepPhase.FAILED)
-                err("本次无法产出结论：${e.message}")
-                err("处置：${CheckRunCommand.snapshotFixHint(e.step)}")
-                return InspectionOutcome.Unavailable(CheckRunCommand.EXIT_SNAPSHOT_UNAVAILABLE)
-            }
+            val engine: CheckEngine = CheckEngineImpl(cachedLoader, clock)
+            val report =
+                try {
+                    runBlocking {
+                        engine.inspect(deviceRef, plan.runs, afterComponents = { partial ->
+                            // ★ ① 已经取到（偏快照里只有 components）：口清单只从它来。
+                            val ports = SentryPorts.capablePorts(partial)
+                            onSentryStart?.invoke()
+                            val result =
+                                InspectionSentry.run(
+                                    config = config,
+                                    runtime = runtime,
+                                    deviceId = allowed.profile.id,
+                                    caller = caller,
+                                    allowed = allowed,
+                                    capablePorts = ports,
+                                    clock = clock,
+                                    transportFactory = transportFactory,
+                                    onLine = out,
+                                    onProgress = onSentryProgress,
+                                )
+                            sentryResult = result
+                            onSentry?.invoke(result)
+                            // ★ 卡死 = **放弃等待**，不是"检测完成"：整轮巡检到此为止（状态 FAILED），
+                            //   否则后续取数会把"还没落定的口"当成正常值一路写进报告。
+                            if (result is InspectionSentry.Result.Started && result.stalled) {
+                                throw InspectionStalledException(stallMessage(result))
+                            }
+                            // 把本轮哨兵的**结局**交给判定层：
+                            //   · #9 据此区分"本轮触发后轮询"与"快照原值"（statesByPort 为空即没下发）；
+                            //   · #8 据此报告"这一次下发成功/失败"（state/reason）。
+                            //   ⚠️ **三种结局都要交**（不只是成功）：否则 #8 在"没下发"/"失败"时
+                            //      只能看到 null，分不清"设备没能力口"与"本轮根本没跑"。
+                            InspectionSentry.observationOf(result)
+                        })
+                    }
+                } catch (e: InspectionStalledException) {
+                    // ★ 卡死：**没有**产出报告（也就没有任何未落定的口被当成结论）。
+                    onStep?.invoke(SnapshotStep.COMPONENTS, StepPhase.FAILED)
+                    err("本次巡检判为卡死，已放弃等待：${e.message}")
+                    return InspectionOutcome.Stalled(e.message ?: "哨兵检测卡死")
+                } catch (e: SnapshotUnavailableException) {
+                    // ★ 进度上报"失败在第几步"：异常的 `step` 是权威（RPC 失败与**解析失败**都算）。
+                    //   ⚠️ 光靠传输包装层不够：那次 RPC 可能**成功返回**而解析失败 ——
+                    //   若只按"RPC 返回"计数，进度会显示"这一步完成了"，与事实相反。
+                    onStep?.invoke(e.step, StepPhase.FAILED)
+                    err("本次无法产出结论：${e.message}")
+                    err("处置：${CheckRunCommand.snapshotFixHint(e.step)}")
+                    return InspectionOutcome.Unavailable(CheckRunCommand.EXIT_SNAPSHOT_UNAVAILABLE)
+                }
             // 报告入内存，供只读 HTTP 面取用。
             // ⚠️ 这里**只存不触发**：谁在什么时候巡检仍由显式的 `check run` / `serve --check` 决定
             //    （见 ReportHub 的文件头：HTTP 面能触发巡检 = 任何持令牌者都能让设备被巡检）。

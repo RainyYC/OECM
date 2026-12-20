@@ -30,7 +30,11 @@ import java.nio.charset.StandardCharsets
  *    它只问"有没有下一条完整报文"。把差异收在接口后面，会话协议就只写一份。
  */
 interface MessageFramingDecoder {
-    fun feed(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size)
+    fun feed(
+        bytes: ByteArray,
+        offset: Int = 0,
+        length: Int = bytes.size,
+    )
 
     fun pollMessageBytes(): ByteArray?
 
@@ -60,7 +64,9 @@ interface MessageFramingDecoder {
 }
 
 /** wire 上实际使用的 framing。 */
-enum class NetconfFraming(val wireName: String) {
+enum class NetconfFraming(
+    val wireName: String,
+) {
     /** RFC6242 §4.2：`\n#<len>\n<chunk>`，以 `\n##\n` 结束。NETCONF 1.1。 */
     CHUNKED("RFC6242 分块 framing"),
 
@@ -68,10 +74,11 @@ enum class NetconfFraming(val wireName: String) {
     EOM("]]>]]> 分隔（NETCONF 1.0）"),
     ;
 
-    fun newDecoder(): MessageFramingDecoder = when (this) {
-        CHUNKED -> ChunkedFramingDecoder()
-        EOM -> EomFramingDecoder()
-    }
+    fun newDecoder(): MessageFramingDecoder =
+        when (this) {
+            CHUNKED -> ChunkedFramingDecoder()
+            EOM -> EomFramingDecoder()
+        }
 
     companion object {
         /** NETCONF 1.1 能力 URN。客户端**必须**通告它，否则对端不会切分块。 */
@@ -94,7 +101,10 @@ enum class NetconfFraming(val wireName: String) {
          * @param clientAdvertises11 本端 hello 是否通告了 `base:1.1`
          *        （本层默认通告；参数化只是为了能对"只支持 1.0"的部署做单测）
          */
-        fun negotiate(clientAdvertises11: Boolean, deviceCapabilities: List<String>): NetconfFraming {
+        fun negotiate(
+            clientAdvertises11: Boolean,
+            deviceCapabilities: List<String>,
+        ): NetconfFraming {
             val deviceSet = deviceCapabilities.map { it.trim() }.toSet()
             val device11 = CAP_BASE_11 in deviceSet
             val device10Chunked = CAP_BASE_10_CHUNKED in deviceSet
@@ -111,7 +121,6 @@ enum class NetconfFraming(val wireName: String) {
  * RFC6242 §4.3 的 `]]>]]>` framing（NETCONF 1.0，以及 hello 阶段的规定形态）。
  */
 object EomFraming {
-
     const val DELIMITER: String = "]]>]]>"
 
     private val DELIMITER_BYTES: ByteArray = DELIMITER.toByteArray(StandardCharsets.US_ASCII)
@@ -140,11 +149,14 @@ object EomFraming {
 class EomFramingDecoder(
     private val maxMessageBytes: Int = 64 * 1024 * 1024,
 ) : MessageFramingDecoder {
-
     private val buffer = ByteArrayOutputStream()
     private var scanFrom = 0
 
-    override fun feed(bytes: ByteArray, offset: Int, length: Int) {
+    override fun feed(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ) {
         require(offset >= 0 && length >= 0 && offset + length <= bytes.size) {
             "feed 参数越界：offset=$offset length=$length size=${bytes.size}"
         }
@@ -186,7 +198,10 @@ class EomFramingDecoder(
         return rest
     }
 
-    private fun indexOfDelimiter(data: ByteArray, from: Int): Int {
+    private fun indexOfDelimiter(
+        data: ByteArray,
+        from: Int,
+    ): Int {
         val d = EomFraming.DELIMITER.toByteArray(StandardCharsets.US_ASCII)
         var i = maxOf(0, from)
         outer@ while (i + d.size <= data.size) {

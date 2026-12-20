@@ -36,7 +36,6 @@ fun interface SnapshotLoader {
  *    本来就只有真实实现一个。
  */
 interface StagedSnapshotLoader : SnapshotLoader {
-
     /**
      * @param afterComponents ① 之后、③④⑤ 之前调用；参数是**只含 components 的偏快照**
      *   （`DeviceSnapshot` 的其余字段为空）。null = 不挂（行为与 [load] 完全一致）。
@@ -78,7 +77,11 @@ data class InspectionReport(
     val reports: List<Report>,
     val notRun: List<NotRun>,
 ) {
-    data class NotRun(val checkId: String, val reason: NotRunReason, val detail: String? = null)
+    data class NotRun(
+        val checkId: String,
+        val reason: NotRunReason,
+        val detail: String? = null,
+    )
 
     /**
      * 未执行的原因分类。
@@ -101,7 +104,6 @@ data class InspectionReport(
          *    `DisplayTextTest` / `DisplayTextContractTest`。
          */
         val meaning: String,
-
         /**
          * **该谁处理**（`运维` / `插件作者` / `核心`…）。
          *
@@ -195,8 +197,9 @@ interface CheckEngine {
         snapshot: DeviceSnapshot,
         checks: List<CheckRun>,
         sentry: com.oecm.plugin.SentryObservation? = null,
-    ): InspectionReport = throw UnsupportedOperationException(
-        "该引擎实现（${this::class.simpleName}）不支持「给定快照跑判定」（conclude）。" +
-            "生产实现是 CheckEngineImpl；测试替身请显式实现它，而不是指望缺省行为。",
-    )
+    ): InspectionReport =
+        throw UnsupportedOperationException(
+            "该引擎实现（${this::class.simpleName}）不支持「给定快照跑判定」（conclude）。" +
+                "生产实现是 CheckEngineImpl；测试替身请显式实现它，而不是指望缺省行为。",
+        )
 }

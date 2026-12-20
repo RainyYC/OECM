@@ -31,7 +31,6 @@
 package com.oecm.engine
 
 import com.oecm.plugin.Reply
-import com.oecm.plugin.Rpc
 import com.oecm.southbound.model.CrossLink
 import com.oecm.southbound.model.DeviceRef
 import com.oecm.southbound.model.DeviceSnapshot
@@ -86,20 +85,21 @@ data class CrossLinksReading(
     val missingPaths: MissingPaths,
 )
 
+/** 能单独触发的**取数步**（`sentry` 是写、`conclude` 是判定，都不在这里）。 */
+val DATA_STEPS: List<SnapshotStep> =
+    listOf(
+        SnapshotStep.COMPONENTS,
+        SnapshotStep.CROSS_LINKS,
+        SnapshotStep.TOPOLOGIES,
+        SnapshotStep.ALARMS,
+    )
+
 /**
  * **一步取数的结果**（已解析，还没并进快照）。
  *
  * ⚠️ 每个变体都带**这一步自己的** `missingPaths`：分步累积时按步替换（重跑某步后
  *    这一步的旧缺失必须消失），而不是把四次的缺失一直做并集。
  */
-/** 能单独触发的**取数步**（`sentry` 是写、`conclude` 是判定，都不在这里）。 */
-val DATA_STEPS: List<SnapshotStep> = listOf(
-    SnapshotStep.COMPONENTS,
-    SnapshotStep.CROSS_LINKS,
-    SnapshotStep.TOPOLOGIES,
-    SnapshotStep.ALARMS,
-)
-
 sealed interface LoadedStep {
     val missingPaths: com.oecm.southbound.model.MissingPaths
 
@@ -151,7 +151,6 @@ class NetconfSnapshotLoader(
     private val onStepReply: ((SnapshotStep, String) -> Unit)? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) : StagedSnapshotLoader {
-
     /** 便捷构造：单设备场景（一个 loader 只服务一条已建立的传输）。 */
     constructor(
         transport: NetconfTransport,
@@ -217,8 +216,9 @@ class NetconfSnapshotLoader(
             crossLinks = links.links,
             topologies = topologies.entries,
             alarms = alarms.alarms,
-            missingPaths = components.missingPaths + links.missingPaths +
-                topologies.missingPaths + alarms.missingPaths,
+            missingPaths =
+                components.missingPaths + links.missingPaths +
+                    topologies.missingPaths + alarms.missingPaths,
         )
     }
 
@@ -234,7 +234,10 @@ class NetconfSnapshotLoader(
      * ⚠️ 传输由 [transportFor] 提供：分步巡检每步单独建链（见 app 侧 `InspectionRunSteps` 的说明），
      *    这里不管连接生命周期。
      */
-    suspend fun loadStep(device: DeviceRef, step: SnapshotStep): LoadedStep {
+    suspend fun loadStep(
+        device: DeviceRef,
+        step: SnapshotStep,
+    ): LoadedStep {
         require(step in DATA_STEPS) {
             "loadStep 只接受取数步（${DATA_STEPS.joinToString("/") { it.wire }}），" +
                 "收到 '${step.wire}'。sentry 是写动作、conclude 是判定，都不在这里做。"
@@ -245,30 +248,38 @@ class NetconfSnapshotLoader(
     }
 
     /** 用**调用方给的**传输走完一步（`load()` 用它把一条会话跑成四步）。 */
-    private suspend fun fetchStep(device: DeviceRef, step: SnapshotStep, transport: NetconfTransport): LoadedStep =
+    private suspend fun fetchStep(
+        device: DeviceRef,
+        step: SnapshotStep,
+        transport: NetconfTransport,
+    ): LoadedStep =
         when (step) {
             SnapshotStep.COMPONENTS -> {
-                val parsed = step(device, SnapshotStep.COMPONENTS, transport) { reply ->
-                    parser.parseComponents(reply.xml)
-                }
+                val parsed =
+                    step(device, SnapshotStep.COMPONENTS, transport) { reply ->
+                        parser.parseComponents(reply.xml)
+                    }
                 LoadedStep.Components(parsed.components, parsed.opticalPorts, parsed.missingPaths)
             }
             SnapshotStep.CROSS_LINKS -> {
-                val parsed = step(device, SnapshotStep.CROSS_LINKS, transport) { reply ->
-                    parser.parseCrossLinks(reply.xml)
-                }
+                val parsed =
+                    step(device, SnapshotStep.CROSS_LINKS, transport) { reply ->
+                        parser.parseCrossLinks(reply.xml)
+                    }
                 LoadedStep.CrossLinks(parsed.value, parsed.missingPaths)
             }
             SnapshotStep.TOPOLOGIES -> {
-                val parsed = step(device, SnapshotStep.TOPOLOGIES, transport) { reply ->
-                    parser.parseTopologies(reply.xml)
-                }
+                val parsed =
+                    step(device, SnapshotStep.TOPOLOGIES, transport) { reply ->
+                        parser.parseTopologies(reply.xml)
+                    }
                 LoadedStep.Topologies(parsed.value, parsed.missingPaths)
             }
             SnapshotStep.ALARMS -> {
-                val parsed = step(device, SnapshotStep.ALARMS, transport) { reply ->
-                    parser.parseAlarms(reply.xml)
-                }
+                val parsed =
+                    step(device, SnapshotStep.ALARMS, transport) { reply ->
+                        parser.parseAlarms(reply.xml)
+                    }
                 LoadedStep.Alarms(parsed.value, parsed.missingPaths)
             }
         }
@@ -292,9 +303,10 @@ class NetconfSnapshotLoader(
      *         **绝不**降级成空表 —— 空表是"无交叉"这个会被当作判据依据的断言。
      */
     suspend fun loadCrossLinks(device: DeviceRef): CrossLinksReading {
-        val parsed = step(device, SnapshotStep.CROSS_LINKS, transportFor(device)) { reply ->
-            parser.parseCrossLinks(reply.xml)
-        }
+        val parsed =
+            step(device, SnapshotStep.CROSS_LINKS, transportFor(device)) { reply ->
+                parser.parseCrossLinks(reply.xml)
+            }
         return CrossLinksReading(
             takenAt = Instant.now(clock),
             links = parsed.value,
@@ -318,15 +330,16 @@ class NetconfSnapshotLoader(
         step: SnapshotStep,
         transport: NetconfTransport,
         body: (Reply) -> T,
-    ): T = try {
-        val reply = transport.rpc(InspectionFilters.of(step))
-        runCatching { onStepReply?.invoke(step, reply.xml) }
-        body(reply)
-    } catch (c: CancellationException) {
-        throw c
-    } catch (e: Throwable) {
-        throw unavailable(device, step, e)
-    }
+    ): T =
+        try {
+            val reply = transport.rpc(InspectionFilters.of(step))
+            runCatching { onStepReply?.invoke(step, reply.xml) }
+            body(reply)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Throwable) {
+            throw unavailable(device, step, e)
+        }
 
     /**
      * 构造取数失败的异常。
@@ -334,14 +347,19 @@ class NetconfSnapshotLoader(
      * ⚠️ 错误信息里必须写清**后果与处置**，而不只是"失败了"：
      *    这条异常会决定上层是否产出巡检结论，运维也需要据此判断能不能重试。
      */
-    private fun unavailable(device: DeviceRef, step: SnapshotStep, cause: Throwable): SnapshotUnavailableException {
-        val what = when (step) {
-            SnapshotStep.COMPONENTS -> "组件数据（openconfig platform 的 <components/>）"
-            SnapshotStep.CROSS_LINKS -> "交叉数据（huawei-dc-oxc-cross 的 <links/>）"
-            SnapshotStep.TOPOLOGIES ->
-                "拓扑数据（huawei-dc-oxc-topology 的 <topologies/>，OXC 端口↔远端 NE 映射）"
-            SnapshotStep.ALARMS -> "告警数据（openconfig system 的 <alarms/>）"
-        }
+    private fun unavailable(
+        device: DeviceRef,
+        step: SnapshotStep,
+        cause: Throwable,
+    ): SnapshotUnavailableException {
+        val what =
+            when (step) {
+                SnapshotStep.COMPONENTS -> "组件数据（openconfig platform 的 <components/>）"
+                SnapshotStep.CROSS_LINKS -> "交叉数据（huawei-dc-oxc-cross 的 <links/>）"
+                SnapshotStep.TOPOLOGIES ->
+                    "拓扑数据（huawei-dc-oxc-topology 的 <topologies/>，OXC 端口↔远端 NE 映射）"
+                SnapshotStep.ALARMS -> "告警数据（openconfig system 的 <alarms/>）"
+            }
         val origin = "${cause::class.simpleName}: ${cause.message ?: "（无消息）"}"
 
         return if (step == SnapshotStep.CROSS_LINKS) {

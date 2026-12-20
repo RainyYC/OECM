@@ -27,7 +27,6 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 
 class SentryProgressStoreTest {
-
     private val t0: Instant = Instant.parse("2026-10-26T12:00:00Z")
 
     private fun store(deviceId: String = "DEV-1"): InspectionProgressStore =
@@ -42,11 +41,12 @@ class SentryProgressStoreTest {
     fun progressIsVisibleAndMonotonic() {
         val s = store()
         // scripted 推进：第 1 次读回 2 个口还在 TESTING，第 2 次 1 个，第 3 次全落定
-        val script = listOf(
-            mapOf("P1" to "NORMAL", "P2" to "TESTING", "P3" to "TESTING", "P4" to "OXC_EXIST"),
-            mapOf("P1" to "NORMAL", "P2" to "NORMAL", "P3" to "TESTING", "P4" to "OXC_EXIST"),
-            mapOf("P1" to "NORMAL", "P2" to "NORMAL", "P3" to "NORMAL", "P4" to "OXC_EXIST"),
-        )
+        val script =
+            listOf(
+                mapOf("P1" to "NORMAL", "P2" to "TESTING", "P3" to "TESTING", "P4" to "OXC_EXIST"),
+                mapOf("P1" to "NORMAL", "P2" to "NORMAL", "P3" to "TESTING", "P4" to "OXC_EXIST"),
+                mapOf("P1" to "NORMAL", "P2" to "NORMAL", "P3" to "NORMAL", "P4" to "OXC_EXIST"),
+            )
         var prev: SentryRunProgress? = null
         val seen = mutableListOf<SentryRunProgress>()
         var elapsed = 0L
@@ -87,11 +87,13 @@ class SentryProgressStoreTest {
     fun finishedProgressIsDropped() {
         val s = store()
         s.sentryProgress(
-            "DEV-1", t0.plusMillis(1_200),
+            "DEV-1",
+            t0.plusMillis(1_200),
             SentryRunProgress(settled = 1, total = 2, notTestable = 0, etaMs = 1_200),
         )
         s.sentryFinished(
-            "DEV-1", t0.plusMillis(2_400),
+            "DEV-1",
+            t0.plusMillis(2_400),
             SentryProgress(
                 state = SentryProgress.State.RAN,
                 ports = 2,
@@ -113,21 +115,24 @@ class SentryProgressStoreTest {
         val s = store()
         s.begin("DEV-1", t0)
         s.sentryProgress(
-            "DEV-1", t0,
+            "DEV-1",
+            t0,
             SentryRunProgress(settled = 1, total = 4, notTestable = 0, etaMs = 3_600),
         )
         val before = s.get("DEV-1")!!
         s.finish("DEV-1", JobState.FAILED, t0.plusSeconds(5))
 
         s.sentryProgress(
-            "DEV-1", t0.plusSeconds(6),
+            "DEV-1",
+            t0.plusSeconds(6),
             SentryRunProgress(settled = 3, total = 4, notTestable = 0, etaMs = 1_200),
         )
         val after = s.get("DEV-1")!!
         assertEquals(JobState.FAILED, after.state, "终态不许被改写：$after")
         assertTrue(before.sentry != null, "前置条件：终态之前已经有进度")
         assertEquals(
-            after.sentry, s.get("DEV-1")!!.sentry,
+            after.sentry,
+            s.get("DEV-1")!!.sentry,
             "终态之后迟到的进度必须被丢弃：$after",
         )
     }
@@ -140,12 +145,13 @@ class SentryProgressStoreTest {
     @DisplayName("★ 检测中的那句话：含「检测中」「已完成 N/M」「约」，且不含实现细节")
     fun runningSentence() {
         val p = SentryRunProgress(settled = 120, total = 272, notTestable = 4, etaMs = 180_000)
-        val sentry = SentryProgress(
-            state = SentryProgress.State.RAN,
-            ports = 276,
-            elapsedMs = 150_000,
-            progress = p,
-        )
+        val sentry =
+            SentryProgress(
+                state = SentryProgress.State.RAN,
+                ports = 276,
+                elapsedMs = 150_000,
+                progress = p,
+            )
         val text = sentry.sentence()
         assertTrue(text.contains("检测中"), text)
         assertTrue(text.contains("已完成 120/272"), text)
@@ -158,12 +164,13 @@ class SentryProgressStoreTest {
     @Test
     @DisplayName("★★ 卡死那句话：说清「放弃等待」，并点明**设备侧可能仍在进行**（不是含糊的'超时'）")
     fun stalledSentence() {
-        val sentry = SentryProgress(
-            state = SentryProgress.State.RAN,
-            ports = 272,
-            stalled = true,
-            progress = SentryRunProgress(settled = 120, total = 272, notTestable = 0, etaMs = 0),
-        )
+        val sentry =
+            SentryProgress(
+                state = SentryProgress.State.RAN,
+                ports = 272,
+                stalled = true,
+                progress = SentryRunProgress(settled = 120, total = 272, notTestable = 0, etaMs = 0),
+            )
         val text = sentry.sentence()
         assertTrue(text.contains("放弃等待"), text)
         assertTrue(text.contains("设备侧可能仍在进行"), "必须点明设备侧可能还在检测：$text")
@@ -174,19 +181,20 @@ class SentryProgressStoreTest {
     @Test
     @DisplayName("★ 卡死诊断消息：卡在哪一步 / 已落定 N/M / 最后一条 RPC / 距上次心跳多久 / 不是终态")
     fun stallDiagnosticMessage() {
-        val r = InspectionSentry.Result.Started(
-            ports = 272,
-            statesByPort = mapOf("P1" to "TESTING"),
-            terminalState = "UNKNOWN",
-            seenTesting = true,
-            stalled = true,
-            lastRpcLabel = "哨兵轮询 get（第 7 次，返回 4096 字节）",
-            sinceHeartbeatMs = 61_500,
-            polls = 7,
-            elapsedMs = 600_000,
-            confirmed = true,
-            progress = SentryRunProgress(settled = 120, total = 272, notTestable = 4, etaMs = 0),
-        )
+        val r =
+            InspectionSentry.Result.Started(
+                ports = 272,
+                statesByPort = mapOf("P1" to "TESTING"),
+                terminalState = "UNKNOWN",
+                seenTesting = true,
+                stalled = true,
+                lastRpcLabel = "哨兵轮询 get（第 7 次，返回 4096 字节）",
+                sinceHeartbeatMs = 61_500,
+                polls = 7,
+                elapsedMs = 600_000,
+                confirmed = true,
+                progress = SentryRunProgress(settled = 120, total = 272, notTestable = 4, etaMs = 0),
+            )
         val message = stallMessage(r)
         listOf("卡在哨兵检测落定", "120/272", "最后一条 RPC", "距上次心跳 61s", "可能仍在进行", "不是终态")
             .forEach { assertTrue(message.contains(it), "卡死消息必须含「$it」：$message") }

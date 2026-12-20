@@ -13,7 +13,6 @@ import com.oecm.southbound.model.DeviceSnapshot
 
 /** 检查项 2 的配置构造（判据形态可变：`equals` 单值 / `in_whitelist` 白名单）。 */
 internal object CfgStatus {
-
     /** 板卡类检查项共用的 where（§14.3 给检查项 1/2 的都是这四类）。 */
     fun boardWhere(types: List<String>? = BoardFx.SCOPE_TYPES): Map<String, Any?>? =
         types?.let { mapOf(CheckConfigKeys.WHERE to mapOf(BoardStatusKeys.COMPONENT_TYPE to it)) }
@@ -44,5 +43,7 @@ internal object CfgStatus {
     }
 }
 
-internal fun runBoardStatus(snapshot: DeviceSnapshot, config: Map<String, Any?>): List<CheckResult> =
-    runItem(BoardStatusCheckItem(), snapshot, config)
+internal fun runBoardStatus(
+    snapshot: DeviceSnapshot,
+    config: Map<String, Any?>,
+): List<CheckResult> = runItem(BoardStatusCheckItem(), snapshot, config)

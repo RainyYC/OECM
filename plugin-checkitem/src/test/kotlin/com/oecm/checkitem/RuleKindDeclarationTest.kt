@@ -1,19 +1,10 @@
 package com.oecm.checkitem
 
-import com.oecm.plugin.CheckConfigView
-import com.oecm.plugin.CheckContext
 import com.oecm.plugin.CheckItem
-import com.oecm.plugin.CoreContext
-import com.oecm.plugin.PluginDescriptor
-import com.oecm.plugin.Report
-import com.oecm.southbound.model.DeviceRef
-import com.oecm.southbound.model.DeviceSnapshot
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import java.time.Duration
-import java.time.Instant
 
 /**
  * `CheckItem.ruleKinds` 契约：**声明了就必须真的用，用了就必须声明**。
@@ -36,18 +27,18 @@ import java.time.Instant
  * ============================================================================
  */
 class RuleKindDeclarationTest {
-
-    private fun implementedItems(): List<CheckItem> = listOf(
-        BoardConfigCheckItem(),
-        BoardStatusCheckItem(),
-        InputPowerCheckItem(),
-        OutputPowerCheckItem(),
-        LaserBiasCheckItem(),
-        SourceOutputPowerCheckItem(),
-        PortFaultLedCheckItem(),
-        PortUsageCheckItem(),
-        SentryStateCheckItem(),
-    )
+    private fun implementedItems(): List<CheckItem> =
+        listOf(
+            BoardConfigCheckItem(),
+            BoardStatusCheckItem(),
+            InputPowerCheckItem(),
+            OutputPowerCheckItem(),
+            LaserBiasCheckItem(),
+            SourceOutputPowerCheckItem(),
+            PortFaultLedCheckItem(),
+            PortUsageCheckItem(),
+            SentryStateCheckItem(),
+        )
 
     @Test
     @DisplayName("★ 9 个检查项各自**声明了非空**的 rule.kind（新增检查项忘了声明会在这里红）")
@@ -71,17 +62,23 @@ class RuleKindDeclarationTest {
     fun `声明与实现一致`() {
         // 有 profile 的三项：profile 的 allowedKinds 就是授权（配置校验按它拒）
         assertEquals(
-            OutputPowerSpec.PROFILE.allowedKinds.map { it.wire }.toSet(),
+            OutputPowerSpec.PROFILE.allowedKinds
+                .map { it.wire }
+                .toSet(),
             OutputPowerCheckItem().ruleKinds,
             "检查项 4 的声明与它的 profile 不一致",
         )
         assertEquals(
-            SourceOutputPowerSpec.PROFILE.allowedKinds.map { it.wire }.toSet(),
+            SourceOutputPowerSpec.PROFILE.allowedKinds
+                .map { it.wire }
+                .toSet(),
             SourceOutputPowerCheckItem().ruleKinds,
             "检查项 6 的声明与它的 profile 不一致",
         )
         assertEquals(
-            CheckItemSpec.PROFILE.allowedKinds.map { it.wire }.toSet(),
+            CheckItemSpec.PROFILE.allowedKinds
+                .map { it.wire }
+                .toSet(),
             InputPowerCheckItem().ruleKinds,
             "检查项 3 的声明与它的 profile 不一致",
         )
@@ -108,7 +105,8 @@ class RuleKindDeclarationTest {
             "本插件现在应当有扩展 kind（#3 的分集合判据 / #11 的布纤登记 / #2 的白名单）",
         )
         assertEquals(
-            Section14_1Kinds.EXTENSIONS.toSet(), extensions,
+            Section14_1Kinds.EXTENSIONS.toSet(),
+            extensions,
             "插件声明了未登记的扩展 kind（或 EXTENSIONS 里多了一条没人用）——" +
                 "扩展必须写进 Section14_1Kinds.EXTENSIONS 并被 DOC-EXCHANGE 记录",
         )

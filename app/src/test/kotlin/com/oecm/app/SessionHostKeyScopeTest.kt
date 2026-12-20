@@ -15,9 +15,9 @@
  */
 package com.oecm.app
 
-import com.oecm.host.device.RefusalReason
-import com.oecm.host.device.DeviceRegistry
 import com.oecm.host.device.ConnectDecision
+import com.oecm.host.device.DeviceRegistry
+import com.oecm.host.device.RefusalReason
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -28,8 +28,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class SessionHostKeyScopeTest {
-
-    private fun cfgWith(dir: Path, lines: List<String>): Path {
+    private fun cfgWith(
+        dir: Path,
+        lines: List<String>,
+    ): Path {
         val cfg = dir.resolve("app.properties")
         Files.writeString(cfg, lines.joinToString("\n") + "\n")
         return cfg
@@ -41,11 +43,14 @@ class SessionHostKeyScopeTest {
 
     @Test
     @DisplayName("★ 旧配置键 `oecm.device.hostKey.*` ⇒ **启动失败**，且说清它到底管什么")
-    fun `old config key fails loud`(@TempDir dir: Path) {
-        val cfg = cfgWith(
-            dir,
-            listOf("oecm.device.hostKey.fingerprints=SHA256:AAAA"),
-        )
+    fun `old config key fails loud`(
+        @TempDir dir: Path,
+    ) {
+        val cfg =
+            cfgWith(
+                dir,
+                listOf("oecm.device.hostKey.fingerprints=SHA256:AAAA"),
+            )
         val e = assertThrows<ConfigException> { AppConfigLoader.load(configPath = cfg, env = emptyMap()) }
         assertTrue(e.message!!.contains("已改名"), "要说清这是**改名**：${e.message}")
         assertTrue(e.message!!.contains("不是设备的信任锚"), "要把误解正面说破：${e.message}")
@@ -55,18 +60,23 @@ class SessionHostKeyScopeTest {
 
     @Test
     @DisplayName("★ 旧环境变量 `OECM_HOSTKEY_*` ⇒ 同样**启动失败**（env 这条路不能静默生效/静默失效）")
-    fun `old env name fails loud`(@TempDir dir: Path) {
+    fun `old env name fails loud`(
+        @TempDir dir: Path,
+    ) {
         val cfg = cfgWith(dir, listOf("oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}"))
-        val e = assertThrows<ConfigException> {
-            AppConfigLoader.load(configPath = cfg, env = mapOf("OECM_HOSTKEY_KNOWN_HOSTS" to "/etc/known_hosts"))
-        }
+        val e =
+            assertThrows<ConfigException> {
+                AppConfigLoader.load(configPath = cfg, env = mapOf("OECM_HOSTKEY_KNOWN_HOSTS" to "/etc/known_hosts"))
+            }
         assertTrue(e.message!!.contains("OECM_HOSTKEY_KNOWN_HOSTS"), e.message!!)
         assertTrue(e.message!!.contains("OECM_SESSION_HOSTKEY_KNOWN_HOSTS"), "要给出新名字：${e.message}")
     }
 
     @Test
     @DisplayName("★ 反向对照：新名字照常解析（改名不是把能力删了）")
-    fun `new name still works`(@TempDir dir: Path) {
+    fun `new name still works`(
+        @TempDir dir: Path,
+    ) {
         val cfg = cfgWith(dir, listOf("oecm.session.hostKey.fingerprints=SHA256:AAAA"))
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
         assertTrue(config.hostKey.isConfigured, "新名字必须照常生效")
@@ -78,20 +88,28 @@ class SessionHostKeyScopeTest {
 
     @Test
     @DisplayName("★★★ 配了会话锚，**没锚的设备**照样被拒（证明这族键对设备无作用）")
-    fun `session anchor cannot admit a device`(@TempDir dir: Path) {
+    fun `session anchor cannot admit a device`(
+        @TempDir dir: Path,
+    ) {
         // 设备表里放一台**没有指纹**的设备（= 还没确认信任锚）
         DeviceFixtures.seed(dir, "PORT1", host = "10.1.2.3")
-        val cfg = cfgWith(
-            dir,
-            listOf(
-                "oecm.devices.dir=${DeviceFixtures.devicesDir(dir).asPropsValue()}",
-                "oecm.credentials.file=${dir.resolve("oecm-credentials.tsv").asPropsValue()}",
-                // ★ 会话锚配得很"实"（甚至给了一个像样的指纹）
-                "oecm.session.hostKey.fingerprints=SHA256:port1-anchor",
-            ),
-        )
+        val cfg =
+            cfgWith(
+                dir,
+                listOf(
+                    "oecm.devices.dir=${DeviceFixtures.devicesDir(dir).asPropsValue()}",
+                    "oecm.credentials.file=${dir.resolve("oecm-credentials.tsv").asPropsValue()}",
+                    // ★ 会话锚配得很"实"（甚至给了一个像样的指纹）
+                    "oecm.session.hostKey.fingerprints=SHA256:port1-anchor",
+                ),
+            )
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
-        val store = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db")))
+        val store =
+            com.oecm.host.device
+                .SqliteDeviceTable(
+                    com.oecm.host.store.SqliteStore
+                        .open(dir.resolve("oecm.db")),
+                )
         val catalog = DeviceCatalog(store = store)
 
         // 设备那条路的判据：只看设备表里的指纹
@@ -111,20 +129,30 @@ class SessionHostKeyScopeTest {
 
     @Test
     @DisplayName("★ 反向对照：同样的会话锚 + 设备表里**有**指纹 ⇒ 判据放行（差别只在设备表）")
-    fun `device anchor decides, not the session anchor`(@TempDir dir: Path) {
+    fun `device anchor decides, not the session anchor`(
+        @TempDir dir: Path,
+    ) {
         // ⚠️ 锚之后还有"凭据取不到"那一关 ⇒ 反向对照必须把凭据也给上
         DeviceFixtures.seedWithCredential(dir, "PORT1", host = "10.1.2.3", fingerprint = "SHA256:port1-anchor")
-        val cfg = cfgWith(
-            dir,
-            listOf(
-                "oecm.devices.dir=${DeviceFixtures.devicesDir(dir).asPropsValue()}",
-                "oecm.credentials.file=${dir.resolve("oecm-credentials.tsv").asPropsValue()}",
-                // 会话锚给一个**完全不同**的指纹 —— 它不该影响设备判据
-                "oecm.session.hostKey.fingerprints=SHA256:something-else",
-            ),
-        )
+        val cfg =
+            cfgWith(
+                dir,
+                listOf(
+                    "oecm.devices.dir=${DeviceFixtures.devicesDir(dir).asPropsValue()}",
+                    "oecm.credentials.file=${dir.resolve("oecm-credentials.tsv").asPropsValue()}",
+                    // 会话锚给一个**完全不同**的指纹 —— 它不该影响设备判据
+                    "oecm.session.hostKey.fingerprints=SHA256:something-else",
+                ),
+            )
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
-        val catalog = DeviceCatalog(store = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))))
+        val catalog =
+            DeviceCatalog(
+                store =
+                    com.oecm.host.device.SqliteDeviceTable(
+                        com.oecm.host.store.SqliteStore
+                            .open(dir.resolve("oecm.db")),
+                    ),
+            )
         val decision = DeviceRegistry.of(catalog.profiles()).decide("PORT1") { "x" }
         assertTrue(
             decision is ConnectDecision.Allowed,

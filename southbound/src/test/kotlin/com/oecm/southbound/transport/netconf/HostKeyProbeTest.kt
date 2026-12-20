@@ -30,17 +30,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import java.io.InputStream
-import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Collections
 
 class HostKeyProbeTest {
-
     private val tempDirs = ArrayList<Path>()
 
     private fun tempDir(): Path = Files.createTempDirectory("oecm-kexprobe-test-").also { tempDirs.add(it) }
@@ -58,10 +53,19 @@ class HostKeyProbeTest {
     }
 
     /** 一条 RPC（内容无关紧要：假设备用它默认回复）。 */
-    private fun getRpc(): Rpc = Rpc("""<rpc message-id="1" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><get/></rpc>""")
+    private fun getRpc(): Rpc =
+        Rpc("""<rpc message-id="1" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><get/></rpc>""")
 
-    private fun probeRequest(port: Int, policy: HostKeyPolicy, timeoutMillis: Long = 10_000) =
-        HostKeyProbeRequest(host = "127.0.0.1", port = port, connectTimeoutMillis = timeoutMillis, hostKeyPolicy = policy)
+    private fun probeRequest(
+        port: Int,
+        policy: HostKeyPolicy,
+        timeoutMillis: Long = 10_000,
+    ) = HostKeyProbeRequest(
+        host = "127.0.0.1",
+        port = port,
+        connectTimeoutMillis = timeoutMillis,
+        hostKeyPolicy = policy,
+    )
 
     // ========================================================================
     // 一、★ 零次认证尝试（线缆层）
@@ -72,9 +76,10 @@ class HostKeyProbeTest {
     @DisplayName("★★ 取指纹**不发任何凭据**：服务端的认证回调一次都没被调用")
     fun `probe never authenticates`() {
         FakeSshServer().use { server ->
-            val presented = HostKeyProbe.probe(
-                probeRequest(server.port, HostKeyPolicy.Fingerprints(setOf(server.hostKeyFingerprint))),
-            )
+            val presented =
+                HostKeyProbe.probe(
+                    probeRequest(server.port, HostKeyPolicy.Fingerprints(setOf(server.hostKeyFingerprint))),
+                )
             // ★ 本笔最要紧的断言：**对端从未收到过认证请求**
             assertEquals(0, server.authAttempts.get(), "取指纹不得触发任何认证尝试：$server")
             // 反向对照①：它确实连上了、也确实拿到了指纹（否则"零次"可能只是"什么都没做"）
@@ -88,20 +93,22 @@ class HostKeyProbeTest {
     @DisplayName("★ 反向对照：同一个计数点看得见认证 —— 认证一次就变成 1（否则上面的 0 没有说服力）")
     fun `server counter does see an authentication attempt`() {
         FakeSshServer().use { server ->
-            val (client, verifier) = SshHandshake.startClient(
-                host = "127.0.0.1",
-                port = server.port,
-                policy = HostKeyPolicy.Fingerprints(setOf(server.hostKeyFingerprint)),
-            )
-            try {
-                val session = SshHandshake.handshake(
-                    client = client,
-                    verifier = verifier,
+            val (client, verifier) =
+                SshHandshake.startClient(
                     host = "127.0.0.1",
                     port = server.port,
-                    timeoutMillis = 30_000,
-                    userPlaceholder = "someuser",
+                    policy = HostKeyPolicy.Fingerprints(setOf(server.hostKeyFingerprint)),
                 )
+            try {
+                val session =
+                    SshHandshake.handshake(
+                        client = client,
+                        verifier = verifier,
+                        host = "127.0.0.1",
+                        port = server.port,
+                        timeoutMillis = 30_000,
+                        userPlaceholder = "someuser",
+                    )
                 // ⚠️ 这一步就是取指纹入口**刻意不做**的那一步。
                 session.addPasswordIdentity("any-password")
                 session.auth().verify(30_000)
@@ -121,9 +128,10 @@ class HostKeyProbeTest {
     @DisplayName("★ 拿到指纹 = 假设备打印的那一个（逐字一致）；被信任时 trusted=true 且没有要粘贴的行")
     fun `probe returns the device fingerprint verbatim`() {
         startMockDevice(MockDeviceConfig(port = 0, hostKeyPath = null)).use { dev ->
-            val presented = HostKeyProbe.probe(
-                probeRequest(dev.port, HostKeyPolicy.Fingerprints(setOf(dev.hostKeyFingerprint))),
-            )
+            val presented =
+                HostKeyProbe.probe(
+                    probeRequest(dev.port, HostKeyPolicy.Fingerprints(setOf(dev.hostKeyFingerprint))),
+                )
             assertEquals(dev.hostKeyFingerprint, presented.fingerprint, "指纹必须逐字一致（运维要拿它核对）")
             assertTrue(presented.fingerprint.startsWith("SHA256:"), "OpenSSH 风格：${presented.fingerprint}")
             assertEquals("127.0.0.1", presented.host)
@@ -139,22 +147,24 @@ class HostKeyProbeTest {
     @Timeout(120)
     @DisplayName("★★ 对端密钥**换了** ⇒ 拿到的是**新指纹**且**不是异常**（不符是给人看的判断）")
     fun `changed key yields the new fingerprint without throwing`() {
-        val (firstFingerprint, secondFingerprint, presented) = run {
-            val a = startMockDevice(MockDeviceConfig(port = 0, hostKeyPath = null))
-            val firstFp = a.hostKeyFingerprint
-            a.close() // 关掉 ⇒ 再起一个（hostKeyPath=null ⇒ **每次都换密钥**）
-            startMockDevice(MockDeviceConfig(port = 0, hostKeyPath = null)).use { b ->
-                assertFalse(
-                    firstFp == b.hostKeyFingerprint,
-                    "夹具前提：两次启动的密钥必须不同（hostKeyPath=null）",
-                )
-                // 拿**第一把**密钥的指纹当白名单 ⇒ 第二把必然不符
-                val result = HostKeyProbe.probe(
-                    probeRequest(b.port, HostKeyPolicy.Fingerprints(setOf(firstFp))),
-                )
-                Triple(firstFp, b.hostKeyFingerprint, result)
+        val (firstFingerprint, secondFingerprint, presented) =
+            run {
+                val a = startMockDevice(MockDeviceConfig(port = 0, hostKeyPath = null))
+                val firstFp = a.hostKeyFingerprint
+                a.close() // 关掉 ⇒ 再起一个（hostKeyPath=null ⇒ **每次都换密钥**）
+                startMockDevice(MockDeviceConfig(port = 0, hostKeyPath = null)).use { b ->
+                    assertFalse(
+                        firstFp == b.hostKeyFingerprint,
+                        "夹具前提：两次启动的密钥必须不同（hostKeyPath=null）",
+                    )
+                    // 拿**第一把**密钥的指纹当白名单 ⇒ 第二把必然不符
+                    val result =
+                        HostKeyProbe.probe(
+                            probeRequest(b.port, HostKeyPolicy.Fingerprints(setOf(firstFp))),
+                        )
+                    Triple(firstFp, b.hostKeyFingerprint, result)
+                }
             }
-        }
         assertEquals(secondFingerprint, presented.fingerprint, "拿到的必须是**新**指纹")
         assertFalse(presented.trusted, "与白名单不符 ⇒ trusted=false")
         assertNotNull(presented.reason, "要给人一个原因")
@@ -180,21 +190,23 @@ class HostKeyProbeTest {
         val firstFp = a.hostKeyFingerprint
         a.close()
         startMockDevice(MockDeviceConfig(port = 0, hostKeyPath = null)).use { b ->
-            val transport = NetconfSshTransport(
-                NetconfConnectConfig(
-                    host = "127.0.0.1",
-                    port = b.port,
-                    username = b.username,
-                    password = b.password,
-                    connectTimeoutMillis = 30_000,
-                    idleTimeoutMillis = 30_000,
-                    hostKeyPolicy = HostKeyPolicy.Fingerprints(setOf(firstFp)),
-                ),
-            )
+            val transport =
+                NetconfSshTransport(
+                    NetconfConnectConfig(
+                        host = "127.0.0.1",
+                        port = b.port,
+                        username = b.username,
+                        password = b.password,
+                        connectTimeoutMillis = 30_000,
+                        idleTimeoutMillis = 30_000,
+                        hostKeyPolicy = HostKeyPolicy.Fingerprints(setOf(firstFp)),
+                    ),
+                )
             try {
-                val e = assertThrows(NetconfHostKeyException::class.java) {
-                    runBlocking { transport.rpc(getRpc()) }
-                }
+                val e =
+                    assertThrows(NetconfHostKeyException::class.java) {
+                        runBlocking { transport.rpc(getRpc()) }
+                    }
                 assertEquals(b.hostKeyFingerprint, e.fingerprint, "异常里要带对端实际指纹")
             } finally {
                 transport.close()
@@ -208,19 +220,21 @@ class HostKeyProbeTest {
     fun `unreachable device fails loudly`() {
         // ① 确定性的"连不上"：先占一个端口再立刻关掉（该端口上没有监听者）
         val deadPort = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
-        val e = assertThrows(NetconfConnectException::class.java) {
-            HostKeyProbe.probe(
-                probeRequest(deadPort, HostKeyPolicy.Fingerprints(setOf("SHA256:whatever")), timeoutMillis = 3_000),
-            )
-        }
+        val e =
+            assertThrows(NetconfConnectException::class.java) {
+                HostKeyProbe.probe(
+                    probeRequest(deadPort, HostKeyPolicy.Fingerprints(setOf("SHA256:whatever")), timeoutMillis = 3_000),
+                )
+            }
         assertTrue((e.message ?: "").isNotBlank(), "失败必须带一句可读的话")
         assertFalse(e is NetconfHostKeyException, "连不上不是「身份可疑」：两者处置不同，不得混报")
 
         // 反向对照：同一个入口打到活着的设备 ⇒ 不抛
         startMockDevice(MockDeviceConfig(port = 0, hostKeyPath = null)).use { dev ->
-            val presented = HostKeyProbe.probe(
-                probeRequest(dev.port, HostKeyPolicy.Fingerprints(setOf(dev.hostKeyFingerprint))),
-            )
+            val presented =
+                HostKeyProbe.probe(
+                    probeRequest(dev.port, HostKeyPolicy.Fingerprints(setOf(dev.hostKeyFingerprint))),
+                )
             assertEquals(dev.hostKeyFingerprint, presented.fingerprint)
         }
     }
@@ -230,9 +244,10 @@ class HostKeyProbeTest {
     @DisplayName("★ 信任库不符时也**不抛**（取指纹不是校验失败）；且 reason 指出为什么")
     fun `untrusted policy still returns a presentation`() {
         startMockDevice(MockDeviceConfig(port = 0, hostKeyPath = null)).use { dev ->
-            val presented = HostKeyProbe.probe(
-                probeRequest(dev.port, HostKeyPolicy.Fingerprints(setOf("SHA256:definitely-not-this-one"))),
-            )
+            val presented =
+                HostKeyProbe.probe(
+                    probeRequest(dev.port, HostKeyPolicy.Fingerprints(setOf("SHA256:definitely-not-this-one"))),
+                )
             assertEquals(dev.hostKeyFingerprint, presented.fingerprint)
             assertFalse(presented.trusted)
             assertTrue((presented.reason ?: "").isNotBlank(), "要说明为什么不被接受")
@@ -246,29 +261,33 @@ class HostKeyProbeTest {
     @Test
     @DisplayName("★★ 建连与校验**只有一处**实现：SshClient 起点 / 校验器安装 / 认证调用各恰好一次")
     fun `there is exactly one connect and verify implementation`() {
-        val root = Path.of("").toAbsolutePath().let { p ->
-            var cur: Path? = p
-            while (cur != null && !Files.exists(cur.resolve(".git"))) cur = cur.parent
-            requireNotNull(cur) { "找不到仓库根" }
-            cur
-        }
-        val mainSources = Files.walk(root.resolve("southbound/src/main")).use { s ->
-            s.filter { it.toString().endsWith(".kt") }.toList()
-        }
+        val root =
+            Path.of("").toAbsolutePath().let { p ->
+                var cur: Path? = p
+                while (cur != null && !Files.exists(cur.resolve(".git"))) cur = cur.parent
+                requireNotNull(cur) { "找不到仓库根" }
+                cur
+            }
+        val mainSources =
+            Files.walk(root.resolve("southbound/src/main")).use { s ->
+                s.filter { it.toString().endsWith(".kt") }.toList()
+            }
         assertTrue(mainSources.size >= 8, "扫到的源太少（${mainSources.size}）—— 扫描本身可能失效")
 
         // ⚠️ 跳过注释行：KDoc 里**提到**某个名字（"这里用的是 HostKeyVerifiers.create(...)"）
         //    不是"第二处实现"。按行判、且只算代码行。
-        fun hits(needle: String): List<String> = mainSources
-            .filter { path ->
-                Files.readAllLines(path).any { line ->
-                    val code = line.trim()
-                    !code.startsWith("*") && !code.startsWith("//") && !code.startsWith("/*") &&
-                        code.contains(needle)
-                }
-            }
-            .map { root.relativize(it).toString().replace('\\', '/') }
-            .sorted()
+        fun hits(needle: String): List<String> =
+            mainSources
+                .filter { path ->
+                    Files.readAllLines(path).any { line ->
+                        val code = line.trim()
+                        !code.startsWith("*") &&
+                            !code.startsWith("//") &&
+                            !code.startsWith("/*") &&
+                            code.contains(needle)
+                    }
+                }.map { root.relativize(it).toString().replace('\\', '/') }
+                .sorted()
 
         // ★ 建客户端只允许一处（那处就是 SshHandshake）
         assertEquals(
@@ -314,31 +333,43 @@ class HostKeyProbeTest {
     // ========================================================================
 
     private class FakeSshServer : AutoCloseable {
-
-        private val server = org.apache.sshd.server.SshServer.setUpDefaultServer()
-        private val keyPair: java.security.KeyPair = java.security.KeyPairGenerator.getInstance("RSA").apply {
-            initialize(2048)
-        }.generateKeyPair()
+        private val server =
+            org.apache.sshd.server.SshServer
+                .setUpDefaultServer()
+        private val keyPair: java.security.KeyPair =
+            java.security.KeyPairGenerator
+                .getInstance("RSA")
+                .apply {
+                    initialize(2048)
+                }.generateKeyPair()
 
         /** 服务端的认证回调被调用了几次（口令与公钥都算）。 */
-        val authAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val authAttempts =
+            java.util.concurrent.atomic
+                .AtomicInteger(0)
 
         /** 服务端主机密钥的 OpenSSH 风格指纹（与客户端同一算法）。 */
-        val hostKeyFingerprint: String = org.apache.sshd.common.config.keys.KeyUtils.getFingerPrint(keyPair.public)
+        val hostKeyFingerprint: String =
+            org.apache.sshd.common.config.keys.KeyUtils
+                .getFingerPrint(keyPair.public)
 
         init {
             server.host = "127.0.0.1"
             server.port = 0
             // ⚠️ 用固定的内存密钥对（不起生成器、不落盘）：指纹因此可复现、可断言。
-            server.keyPairProvider = org.apache.sshd.common.keyprovider.KeyPairProvider { listOf(keyPair) }
-            server.passwordAuthenticator = org.apache.sshd.server.auth.password.PasswordAuthenticator { _, _, _ ->
-                authAttempts.incrementAndGet()
-                true
-            }
-            server.publickeyAuthenticator = org.apache.sshd.server.auth.pubkey.PublickeyAuthenticator { _, _, _ ->
-                authAttempts.incrementAndGet()
-                true
-            }
+            server.keyPairProvider =
+                org.apache.sshd.common.keyprovider
+                    .KeyPairProvider { listOf(keyPair) }
+            server.passwordAuthenticator =
+                org.apache.sshd.server.auth.password.PasswordAuthenticator { _, _, _ ->
+                    authAttempts.incrementAndGet()
+                    true
+                }
+            server.publickeyAuthenticator =
+                org.apache.sshd.server.auth.pubkey.PublickeyAuthenticator { _, _, _ ->
+                    authAttempts.incrementAndGet()
+                    true
+                }
             server.start()
         }
 

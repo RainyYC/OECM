@@ -40,7 +40,6 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
 class AuditSubjectTest : LoaderTestBase() {
-
     // ========================================================================
     // 一、插件身份不可伪造（既有不变式，必须继续成立）
     // ========================================================================
@@ -48,17 +47,19 @@ class AuditSubjectTest : LoaderTestBase() {
     @Test
     @DisplayName("★ 不可伪造：插件自填的 subject.* 与近似键一律剔除，身份由核心写死")
     fun pluginCannotForgeItsIdentity() {
-        val forged = AuditEvent(
-            action = "cross.add",
-            result = "ok",
-            detail = mapOf(
-                "subject.plugin" to "冒充的插件",
-                "subject.pluginId" to "另一个冒充",
-                "subject.jobId" to "冒充的作业",
-                "who" to "人",
-                "device" to "OXC-1",
-            ),
-        )
+        val forged =
+            AuditEvent(
+                action = "cross.add",
+                result = "ok",
+                detail =
+                    mapOf(
+                        "subject.plugin" to "冒充的插件",
+                        "subject.pluginId" to "另一个冒充",
+                        "subject.jobId" to "冒充的作业",
+                        "who" to "人",
+                        "device" to "OXC-1",
+                    ),
+            )
 
         val result = subjectivizeAudit(forged, "real-plugin")
 
@@ -80,11 +81,12 @@ class AuditSubjectTest : LoaderTestBase() {
     @Test
     @DisplayName("★ 作业事件：插件申报的作业名被提升为核心拥有的 subject.jobId")
     fun declaredJobLabelIsPromoted() {
-        val event = AuditEvent(
-            action = "fake.start",
-            result = "ok",
-            detail = mapOf(AUDIT_CLAIM_JOB to "round-42", "device" to "OXC-1"),
-        )
+        val event =
+            AuditEvent(
+                action = "fake.start",
+                result = "ok",
+                detail = mapOf(AUDIT_CLAIM_JOB to "round-42", "device" to "OXC-1"),
+            )
 
         val result = subjectivizeAudit(event, "discovery")
 
@@ -100,11 +102,12 @@ class AuditSubjectTest : LoaderTestBase() {
     @Test
     @DisplayName("★ 生命周期事件：没有作业就完全不写 subject.jobId（不得填 unknown/占位符）")
     fun lifecycleEventCarriesNoJobKey() {
-        val event = AuditEvent(
-            action = "fake.start",
-            result = "ok",
-            detail = mapOf("origin" to "onStart"),
-        )
+        val event =
+            AuditEvent(
+                action = "fake.start",
+                result = "ok",
+                detail = mapOf("origin" to "onStart"),
+            )
 
         val result = subjectivizeAudit(event, "checkitem", origin = "onStart")
 
@@ -122,10 +125,11 @@ class AuditSubjectTest : LoaderTestBase() {
     @DisplayName("空白申报视为'没有作业'（用空串表达'没有'是占位符习惯）")
     fun blankClaimIsTreatedAsAbsent() {
         for (blank in listOf("", "   ", "\t")) {
-            val result = subjectivizeAudit(
-                AuditEvent("fake.start", "ok", mapOf(AUDIT_CLAIM_JOB to blank)),
-                "p",
-            )
+            val result =
+                subjectivizeAudit(
+                    AuditEvent("fake.start", "ok", mapOf(AUDIT_CLAIM_JOB to blank)),
+                    "p",
+                )
             assertNull(result.detail[AUDIT_KEY_JOB], "空白申报不得变成作业名：'$blank'")
             assertNull(result.detail[AUDIT_KEY_JOB_REJECTED], "空白 = 没申报，不该报错：'$blank'")
             assertNull(result.detail[AUDIT_CLAIM_JOB])
@@ -135,16 +139,18 @@ class AuditSubjectTest : LoaderTestBase() {
     @Test
     @DisplayName("★ 非法申报不提升，但必须留下原因（不静默丢弃插件侧的 bug）")
     fun invalidClaimIsRejectedWithReason() {
-        val cases = mapOf(
-            "a#b" to "'#'",
-            "x".repeat(129) to "过长",
-            "job id" to "空白",
-        )
-        for ((claim, expectedHint) in cases) {
-            val result = subjectivizeAudit(
-                AuditEvent("fake.start", "ok", mapOf(AUDIT_CLAIM_JOB to claim)),
-                "p",
+        val cases =
+            mapOf(
+                "a#b" to "'#'",
+                "x".repeat(129) to "过长",
+                "job id" to "空白",
             )
+        for ((claim, expectedHint) in cases) {
+            val result =
+                subjectivizeAudit(
+                    AuditEvent("fake.start", "ok", mapOf(AUDIT_CLAIM_JOB to claim)),
+                    "p",
+                )
             assertNull(
                 result.detail[AUDIT_KEY_JOB],
                 "非法的作业名不得进 subject.jobId（实际=${result.detail[AUDIT_KEY_JOB]}）",
@@ -256,7 +262,10 @@ class AuditSubjectTest : LoaderTestBase() {
     // 工具
     // ========================================================================
 
-    private fun sinkEvent(h: Harness, action: String): AuditEvent {
+    private fun sinkEvent(
+        h: Harness,
+        action: String,
+    ): AuditEvent {
         val sink = h.services.audit as InMemoryAuditSink
         val event = sink.snapshot().singleOrNull { it.action == action }
         assertNotNull(
@@ -280,14 +289,15 @@ class AuditSubjectTest : LoaderTestBase() {
      * 搜索顺序：显式系统属性（CI / 其它布局）> 本 worktree 的常规产物路径
      * > 本次开发的多 worktree 布局（plugin-checkitem 在兄弟 worktree 里）。
      */
-    private fun checkitemJarOrNull(): Path? = listOf(
-        System.getProperty("oecm.checkitem.jar"),
-        "plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar",
-        "../plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar",
-        "../../checkitem/plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar",
-    ).filterNotNull()
-        .map { Path.of(it) }
-        .firstOrNull { Files.isRegularFile(it) && declaresPluginService(it) }
+    private fun checkitemJarOrNull(): Path? =
+        listOf(
+            System.getProperty("oecm.checkitem.jar"),
+            "plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar",
+            "../plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar",
+            "../../checkitem/plugin-checkitem/build/libs/oecm-plugin-checkitem-0.1.0-P1.jar",
+        ).filterNotNull()
+            .map { Path.of(it) }
+            .firstOrNull { Files.isRegularFile(it) && declaresPluginService(it) }
 
     /** 该 jar 是否声明了插件实现（空 jar 会在这一步被挡掉，见 [checkitemJarOrNull]）。 */
     private fun declaresPluginService(jar: Path): Boolean =

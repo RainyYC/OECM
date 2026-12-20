@@ -68,8 +68,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  *    优化（可能把 char[] 提升成临时 String）、异常堆栈都可能留下副本。
  *    它的真实价值是**缩短暴露窗口**，属于"不递刀"的一部分。
  */
-class Secret private constructor(private val chars: CharArray) {
-
+class Secret private constructor(
+    private val chars: CharArray,
+) {
     /** 内容长度（不含任何占位符）。 */
     val length: Int get() = chars.size
 
@@ -140,7 +141,6 @@ class Secret private constructor(private val chars: CharArray) {
  *    这也意味着**测试之间需要隔离**（见测试里的 `Redactor.resetForTest()`）。
  */
 object Redactor {
-
     /** 抹除后的替换文本。用固定字符串而不是长度相关的内容——后者会泄漏长度。 */
     const val MASK = "***"
 
@@ -150,11 +150,20 @@ object Redactor {
      * ⚠️ 用子串匹配而非等值匹配：实际键名有 `db.password` / `DEVICE_PASSWORD` /
      *    `passwordChars` / `credentialRef` 等众多变体，等值匹配必然漏。
      */
-    private val SUSPICIOUS_KEYS = listOf(
-        "password", "passwd", "passphrase", "secret", "token",
-        "credential", "apikey", "api_key", "privatekey", "private_key",
-        "community",  // SNMP community string 是等价于密码的凭据
-    )
+    private val SUSPICIOUS_KEYS =
+        listOf(
+            "password",
+            "passwd",
+            "passphrase",
+            "secret",
+            "token",
+            "credential",
+            "apikey",
+            "api_key",
+            "privatekey",
+            "private_key",
+            "community", // SNMP community string 是等价于密码的凭据
+        )
 
     /**
      * 值形态兜底 —— 抹除 RFC 7617 Basic 认证头的 base64 载荷。
@@ -223,8 +232,10 @@ object Redactor {
      * ⚠️ 键名本身**保留**：审计与日志需要知道"这里有一个 password 字段"，
      *    但不需要知道它的值。把键也抹掉会让日志失去结构。
      */
-    fun redactEntry(key: String, value: String?): Pair<String, String?> =
-        key to if (isSuspiciousKey(key)) MASK else redact(value)
+    fun redactEntry(
+        key: String,
+        value: String?,
+    ): Pair<String, String?> = key to if (isSuspiciousKey(key)) MASK else redact(value)
 
     /** 整个 map 脱敏（审计 detail 落盘前调用）。 */
     fun redactMap(map: Map<String, String>): Map<String, String> =

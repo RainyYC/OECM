@@ -76,7 +76,6 @@ enum class PortPowerLeaf(
 
 /** 端口光功率的共用判定（检查项 3 / 4 / 6）。 */
 object PortPowerJudge {
-
     /**
      * 端口组件名的前缀。
      *
@@ -117,7 +116,6 @@ object PortPowerJudge {
         leaf: PortPowerLeaf,
         checkId: String,
     ): CheckResult {
-
         // ---- 1. 配置声明"本项不适用"的口 ----
         // 这是**设备事实**，由配置给出（代码不猜）；落 SKIPPED_ROLE 而非 DATA_MISSING：
         // 前者是"本项按设计不适用"，后者是"应该有的数据没读到"，处置完全不同。
@@ -126,21 +124,24 @@ object PortPowerJudge {
                 checkId = checkId,
                 subject = port,
                 status = CheckStatus.SKIPPED_ROLE,
-                detail = "配置声明本检查项对该口不适用（${CheckConfigKeys.NOT_APPLICABLE_PORTS}）：" +
-                    "该口按设备设计不存在 ${leaf.displayName} 叶（§2 检查项 $checkId），故不套用该判据",
+                detail =
+                    "配置声明本检查项对该口不适用（${CheckConfigKeys.NOT_APPLICABLE_PORTS}）：" +
+                        "该口按设备设计不存在 ${leaf.displayName} 叶（§2 检查项 $checkId），故不套用该判据",
             )
         }
 
         // ---- 2. 角色判定不了 ----
-        val role = config.roleOf(port)
-            ?: return CheckResult(
-                checkId = checkId,
-                subject = port,
-                status = CheckStatus.SKIPPED_ROLE,
-                detail = "没有任何 ${CheckConfigKeys.ROLE_RULES} 能判定该口的角色。" +
-                    "按 §15 红线 5，代码不得按名字前缀猜角色，故本项对它不作判定；" +
-                    "请补配置（这通常意味着该口从未被任何规则覆盖）",
-            )
+        val role =
+            config.roleOf(port)
+                ?: return CheckResult(
+                    checkId = checkId,
+                    subject = port,
+                    status = CheckStatus.SKIPPED_ROLE,
+                    detail =
+                        "没有任何 ${CheckConfigKeys.ROLE_RULES} 能判定该口的角色。" +
+                            "按 §15 红线 5，代码不得按名字前缀猜角色，故本项对它不作判定；" +
+                            "请补配置（这通常意味着该口从未被任何规则覆盖）",
+                )
 
         // ---- 3. 角色不在本检查项的覆盖范围 ----
         if (role !in config.scopeRoles && config.scopeRoles.isNotEmpty()) {
@@ -148,10 +149,11 @@ object PortPowerJudge {
                 checkId = checkId,
                 subject = port,
                 status = CheckStatus.SKIPPED_ROLE,
-                detail = "角色 ${role.wireName} 不在本检查项的 where.port_role=[${config.scopeText}] 内" +
-                    "（如 ST1-4 无 ${leaf.displayName} 判据、网管口不参与光功率判据，§1.3 / §14.3）。" +
-                    "⚠️ 跳过是结论，必须如实进报告（§15 红线 3）——尤其检查项 4 的 272 业务口范围" +
-                    "与检查项 6 的 ST1-4 范围是互补且互斥的",
+                detail =
+                    "角色 ${role.wireName} 不在本检查项的 where.port_role=[${config.scopeText}] 内" +
+                        "（如 ST1-4 无 ${leaf.displayName} 判据、网管口不参与光功率判据，§1.3 / §14.3）。" +
+                        "⚠️ 跳过是结论，必须如实进报告（§15 红线 3）——尤其检查项 4 的 272 业务口范围" +
+                        "与检查项 6 的 ST1-4 范围是互补且互斥的",
             )
         }
 
@@ -174,8 +176,9 @@ object PortPowerJudge {
                     checkId = checkId,
                     subject = port,
                     status = CheckStatus.SKIPPED_IDLE_CROSS,
-                    detail = "交叉活跃（应激活方向均 LINK_UP）→ 跳过无光判据（§2 交叉感知）。" +
-                        "⚠️ 本项的跳过原因必须记录：跳过与通过是不同结论（§15 红线 3）",
+                    detail =
+                        "交叉活跃（应激活方向均 LINK_UP）→ 跳过无光判据（§2 交叉感知）。" +
+                            "⚠️ 本项的跳过原因必须记录：跳过与通过是不同结论（§15 红线 3）",
                 )
 
                 is CrossVerdict.CrossDown -> return CheckResult(
@@ -184,17 +187,19 @@ object PortPowerJudge {
                     status = CheckStatus.FAIL,
                     expected = "应激活方向 LINK_UP",
                     actual = "LINK_DOWN: ${verdict.reasons.joinToString(", ")}",
-                    detail = "交叉方向 DOWN → 单独立项上报（不套用无光判据，§2 / §13.3-4）。" +
-                        "判据只读 cross 的 state 叶：该口自身 link-state 与光功率不参与判定" +
-                        "（两者相互独立，§4.5 实测）",
+                    detail =
+                        "交叉方向 DOWN → 单独立项上报（不套用无光判据，§2 / §13.3-4）。" +
+                            "判据只读 cross 的 state 叶：该口自身 link-state 与光功率不参与判定" +
+                            "（两者相互独立，§4.5 实测）",
                 )
 
                 is CrossVerdict.Unknown -> return CheckResult(
                     checkId = checkId,
                     subject = port,
                     status = CheckStatus.DATA_MISSING,
-                    detail = "交叉 state 叶本次未返回：${verdict.reasons.joinToString(", ")}。" +
-                        "absent ≠ LINK_DOWN（§4.5 / §13.3），故不得判 PASS，也不得判 FAIL",
+                    detail =
+                        "交叉 state 叶本次未返回：${verdict.reasons.joinToString(", ")}。" +
+                            "absent ≠ LINK_DOWN（§4.5 / §13.3），故不得判 PASS，也不得判 FAIL",
                 )
             }
         }
@@ -203,17 +208,18 @@ object PortPowerJudge {
         val opticalPort = snapshot.opticalPort(port)
         val power = leaf.of(opticalPort)
         if (power == null) {
-            val reason = when {
-                opticalPort == null ->
-                    "快照中不存在该口的 optical-port 容器"
+            val reason =
+                when {
+                    opticalPort == null ->
+                        "快照中不存在该口的 optical-port 容器"
 
-                snapshot.isMissing(port, leaf.leafPath) ->
-                    "叶 ${leaf.leafPath} 本次未返回（已记入 missingPaths）"
+                    snapshot.isMissing(port, leaf.leafPath) ->
+                        "叶 ${leaf.leafPath} 本次未返回（已记入 missingPaths）"
 
-                else ->
-                    "叶 ${leaf.leafPath} 的值为 null，但未记入 missingPaths" +
-                        "（解析器与模型的缺失语义不一致，属需要上游修的观察）"
-            }
+                    else ->
+                        "叶 ${leaf.leafPath} 的值为 null，但未记入 missingPaths" +
+                            "（解析器与模型的缺失语义不一致，属需要上游修的观察）"
+                }
             return missingResult(port, config, checkId, reason)
         }
 
@@ -231,39 +237,40 @@ object PortPowerJudge {
             status = if (pass) CheckStatus.PASS else CheckStatus.FAIL,
             expected = rule.expectedText(),
             actual = dbmText(actual),
-            detail = buildString {
-                append("角色 ${role.wireName}；叶=${leaf.displayName}；判据 kind=${rule.kind.wire}")
-                if (config.crossAware && rule.kind == RuleKind.EQUALS_WHEN_IDLE) append("；交叉态=空闲")
-                if (rule.kind == RuleKind.POWER_BY_FIBER_PRESENCE) {
-                    append("；布纤登记=${if (registered) "在登记中" else "不在登记中"}")
-                    append("（集合来源：第 4 个数据源 topologies 的 oxc-port，共 ${snapshot.topologies.size} 条）")
-                }
-                append("（阈值来自配置，§15 红线 4）")
-                // ⚠️ 判 FAIL 时把"是哪一侧的期望被违反"讲清楚：同一份报告里
-                //    "该有光却没有"（LOS/断纤）与"不该有光却有光"（意外/误插）**处置完全不同**。
-                if (!pass && rule.kind == RuleKind.POWER_BY_FIBER_PRESENCE) {
-                    append("。⚠️ 违反的是「")
-                    append(if (expectsLit) "期望有光" else "期望无光")
-                    append("」这侧：")
-                    append(if (expectsLit) "LOS/断纤" else "意外/误插")
-                    append("——前者查光路，后者查配置")
-                }
-                // ⚠️⚠️ 【最容易把 126 条误报原样重现的形态】布纤登记为空表时，
-                //    "不在登记中 ⇒ 期望无光" 会对**每一个带光口**判"意外/误插"。
-                //    而"取不到"（不确定态）与"设备真的没有登记"（正常态）在数据上长得一样：
-                //    引擎侧对**取数失败**已拒绝产出快照（不会静默空表），但"RPC 成功、
-                //    响应里没有容器"按设计算"设备没有该数据"（见 engine 的边界说明）。
-                //    本判据无法区分这两者，故**必须在结论里把话说明白**，
-                //    而不是让运维自己从"126 条意外/误插"里猜。
-                if (rule.kind == RuleKind.POWER_BY_FIBER_PRESENCE && snapshot.topologies.isEmpty()) {
-                    append(
-                        "。⚠️⚠️ 本次布纤登记为空表：若设备本应有登记（现场常态是 126 条），" +
-                            "先核实第 4 次取数（topologies）是否取全、响应里是否存在 topologies 容器 —— " +
-                            "本判据无法区分「设备真的没有布纤登记」与「取回来的数据里没有容器」，" +
-                            "这两种情况下同一份数据会得出完全相反的结论。",
-                    )
-                }
-            },
+            detail =
+                buildString {
+                    append("角色 ${role.wireName}；叶=${leaf.displayName}；判据 kind=${rule.kind.wire}")
+                    if (config.crossAware && rule.kind == RuleKind.EQUALS_WHEN_IDLE) append("；交叉态=空闲")
+                    if (rule.kind == RuleKind.POWER_BY_FIBER_PRESENCE) {
+                        append("；布纤登记=${if (registered) "在登记中" else "不在登记中"}")
+                        append("（集合来源：第 4 个数据源 topologies 的 oxc-port，共 ${snapshot.topologies.size} 条）")
+                    }
+                    append("（阈值来自配置，§15 红线 4）")
+                    // ⚠️ 判 FAIL 时把"是哪一侧的期望被违反"讲清楚：同一份报告里
+                    //    "该有光却没有"（LOS/断纤）与"不该有光却有光"（意外/误插）**处置完全不同**。
+                    if (!pass && rule.kind == RuleKind.POWER_BY_FIBER_PRESENCE) {
+                        append("。⚠️ 违反的是「")
+                        append(if (expectsLit) "期望有光" else "期望无光")
+                        append("」这侧：")
+                        append(if (expectsLit) "LOS/断纤" else "意外/误插")
+                        append("——前者查光路，后者查配置")
+                    }
+                    // ⚠️⚠️ 【最容易把 126 条误报原样重现的形态】布纤登记为空表时，
+                    //    "不在登记中 ⇒ 期望无光" 会对**每一个带光口**判"意外/误插"。
+                    //    而"取不到"（不确定态）与"设备真的没有登记"（正常态）在数据上长得一样：
+                    //    引擎侧对**取数失败**已拒绝产出快照（不会静默空表），但"RPC 成功、
+                    //    响应里没有容器"按设计算"设备没有该数据"（见 engine 的边界说明）。
+                    //    本判据无法区分这两者，故**必须在结论里把话说明白**，
+                    //    而不是让运维自己从"126 条意外/误插"里猜。
+                    if (rule.kind == RuleKind.POWER_BY_FIBER_PRESENCE && snapshot.topologies.isEmpty()) {
+                        append(
+                            "。⚠️⚠️ 本次布纤登记为空表：若设备本应有登记（现场常态是 126 条），" +
+                                "先核实第 4 次取数（topologies）是否取全、响应里是否存在 topologies 容器 —— " +
+                                "本判据无法区分「设备真的没有布纤登记」与「取回来的数据里没有容器」，" +
+                                "这两种情况下同一份数据会得出完全相反的结论。",
+                        )
+                    }
+                },
         )
     }
 
@@ -274,10 +281,11 @@ object PortPowerJudge {
         checkId: String,
         reason: String,
     ): CheckResult {
-        val detail = "数据缺失：$reason。" +
-            "⚠️ 缺失【不得】用哨兵值代替（§13.1-2）：节点不存在与「值为 -60.0」是两回事——" +
-            "前者是没读到，后者是真实的「无光」测量值。当前处置=" +
-            "missing_data_policy=${config.missingDataPolicy.wire}"
+        val detail =
+            "数据缺失：$reason。" +
+                "⚠️ 缺失【不得】用哨兵值代替（§13.1-2）：节点不存在与「值为 -60.0」是两回事——" +
+                "前者是没读到，后者是真实的「无光」测量值。当前处置=" +
+                "missing_data_policy=${config.missingDataPolicy.wire}"
         return ConfigCommon.applyMissingPolicy(config.missingDataPolicy, checkId, port, detail)
     }
 }

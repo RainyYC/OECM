@@ -26,15 +26,14 @@ package com.oecm.app
 import com.oecm.engine.InspectionReport
 import com.oecm.host.audit.InMemoryAuditLog
 import com.oecm.host.device.FileDeviceTable
-import com.oecm.host.security.DeviceCredential
 import com.oecm.host.security.FileCredentialVault
 import com.oecm.host.web.ApiAccessAudit
 import com.oecm.host.web.ApiTokenFile
 import com.oecm.host.web.HttpApiServer
+import com.oecm.plugin.Report
 import com.oecm.southbound.model.CheckResult
 import com.oecm.southbound.model.CheckStatus
 import com.oecm.southbound.model.DeviceRef
-import com.oecm.plugin.Report
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -54,9 +53,10 @@ import java.time.Instant
 
 @Timeout(120)
 class DeviceOverviewTest {
-
     // ── 一个**受控的**服务器：只挂总览这一条路由，依赖全由用例自己摆 ──────────────
-    private class Fixture(dir: Path) : AutoCloseable {
+    private class Fixture(
+        dir: Path,
+    ) : AutoCloseable {
         val store: FileDeviceTable = FileDeviceTable.open(dir.resolve("devices"))
         val vault: FileCredentialVault = FileCredentialVault.open(dir.resolve("credentials.tsv"))
         val hub = ReportHub(Clock.systemUTC())
@@ -82,11 +82,12 @@ class DeviceOverviewTest {
                     "tok-devonly-0123456789 readonly human device.read",
                 ).joinToString("\n") + "\n",
             )
-            server = HttpApiServer(
-                requestedPort = 0,
-                verifier = ApiTokenFile.loadOrCreate(authFile).verifier(),
-                audit = ApiAccessAudit(InMemoryAuditLog(), Clock.systemUTC()),
-            )
+            server =
+                HttpApiServer(
+                    requestedPort = 0,
+                    verifier = ApiTokenFile.loadOrCreate(authFile).verifier(),
+                    audit = ApiAccessAudit(InMemoryAuditLog(), Clock.systemUTC()),
+                )
             DeviceOverviewRoutes.register(
                 server = server,
                 store = store,
@@ -97,44 +98,63 @@ class DeviceOverviewTest {
             port = server.start()
         }
 
-        fun addDevice(id: String, fingerprint: String?) {
+        fun addDevice(
+            id: String,
+            fingerprint: String?,
+        ) {
             store.create(id, "10.0.0.1", 830, fingerprint, "operator")
         }
 
         fun addCredential(id: String) {
-            vault.put(id, "u", com.oecm.host.security.Secret.of("p".toCharArray()))
+            vault.put(
+                id,
+                "u",
+                com.oecm.host.security.Secret
+                    .of("p".toCharArray()),
+            )
         }
 
         /** 摆一份报告：把 `statuses` 逐条变成结果。 */
-        fun addReport(deviceId: String, statuses: List<CheckStatus>) {
+        fun addReport(
+            deviceId: String,
+            statuses: List<CheckStatus>,
+        ) {
             hub.put(
                 InspectionReport(
                     device = DeviceRef(opaqueId = deviceId),
                     startedAt = Instant.parse("2026-10-16T09:26:41Z"),
-                    reports = statuses.mapIndexed { i, s ->
-                        Report(
-                            checkId = "check-$i",
-                            results = listOf(
-                                CheckResult(
-                                    checkId = "check-$i",
-                                    subject = "PORT-1-1-$i",
-                                    status = s,
-                                    expected = "e",
-                                    actual = "a",
-                                    detail = "d",
-                                ),
-                            ),
-                        )
-                    },
+                    reports =
+                        statuses.mapIndexed { i, s ->
+                            Report(
+                                checkId = "check-$i",
+                                results =
+                                    listOf(
+                                        CheckResult(
+                                            checkId = "check-$i",
+                                            subject = "PORT-1-1-$i",
+                                            status = s,
+                                            expected = "e",
+                                            actual = "a",
+                                            detail = "d",
+                                        ),
+                                    ),
+                            )
+                        },
                     notRun = emptyList(),
                 ),
             )
         }
 
-        fun get(path: String, token: String): HttpResponse<String> =
+        fun get(
+            path: String,
+            token: String,
+        ): HttpResponse<String> =
             HttpClient.newHttpClient().send(
-                HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
-                    .header("Authorization", "Bearer $token").GET().build(),
+                HttpRequest
+                    .newBuilder(URI("http://127.0.0.1:$port$path"))
+                    .header("Authorization", "Bearer $token")
+                    .GET()
+                    .build(),
                 HttpResponse.BodyHandlers.ofString(),
             )
 
@@ -144,7 +164,9 @@ class DeviceOverviewTest {
     // ══ ① 数字必须与后端事实逐一对上 ═══════════════════════════════════════
     @Test
     @DisplayName("★ 设备计数：在册 / 已确认信任 / 待确认 / 有凭据 / 无凭据 —— 五项都要对得上")
-    fun deviceCounts(@TempDir dir: Path) {
+    fun deviceCounts(
+        @TempDir dir: Path,
+    ) {
         Fixture(dir).use { f ->
             f.addDevice("OXC-155", "SHA256:aaa")
             f.addDevice("OXC-157", "SHA256:bbb")
@@ -163,7 +185,9 @@ class DeviceOverviewTest {
 
     @Test
     @DisplayName("★ 一份报告都没有：byDevice 是空数组、latestReceivedAt 是 null（不是 0 时刻）")
-    fun noReportsAtAll(@TempDir dir: Path) {
+    fun noReportsAtAll(
+        @TempDir dir: Path,
+    ) {
         Fixture(dir).use { f ->
             f.addDevice("OXC-155", "SHA256:aaa")
             val body = f.get(DeviceOverviewRoutes.PATH_DEVICE_OVERVIEW, "tok-human-0123456789").body()
@@ -176,7 +200,9 @@ class DeviceOverviewTest {
 
     @Test
     @DisplayName("★★ devicesWithFail 只数**最近一份报告里有 FAIL** 的设备（三种形态各一台）")
-    fun devicesWithFailCountsOnlyFailures(@TempDir dir: Path) {
+    fun devicesWithFailCountsOnlyFailures(
+        @TempDir dir: Path,
+    ) {
         Fixture(dir).use { f ->
             f.addDevice("has-fail", "SHA256:a")
             f.addDevice("all-pass", "SHA256:b")
@@ -200,7 +226,9 @@ class DeviceOverviewTest {
 
     @Test
     @DisplayName("★ 观测值/跳过照样计数，但它们**不**让设备进 devicesWithFail（不是结论）")
-    fun observedAndSkippedAreNotFailures(@TempDir dir: Path) {
+    fun observedAndSkippedAreNotFailures(
+        @TempDir dir: Path,
+    ) {
         Fixture(dir).use { f ->
             f.addDevice("quiet", "SHA256:a")
             f.addReport(
@@ -225,7 +253,9 @@ class DeviceOverviewTest {
 
     @Test
     @DisplayName("★ 设备删了但报告还在内存里：reportsHeld 与 byDevice 允许对不上（如实给出，不掩盖）")
-    fun staleReportsAreVisibleNotHidden(@TempDir dir: Path) {
+    fun staleReportsAreVisibleNotHidden(
+        @TempDir dir: Path,
+    ) {
         Fixture(dir).use { f ->
             f.addDevice("kept", "SHA256:a")
             f.addDevice("gone", "SHA256:b")
@@ -242,7 +272,9 @@ class DeviceOverviewTest {
 
     @Test
     @DisplayName("★★★ 每个 CheckStatus 取值都在响应里有自己的键、且一条不丢（entries 驱动）")
-    fun everyStatusIsCountedAndNamed(@TempDir dir: Path) {
+    fun everyStatusIsCountedAndNamed(
+        @TempDir dir: Path,
+    ) {
         // ⚠️ 这条是**枚举驱动**的（不写死清单）：将来加一个状态值，
         //    若它没有自己的键、或计数把它漏掉，这里就红 —— 那正是"面板少报一类"的根因。
         //    本文件因此被登记为 ⌾ 枚举/聚合消费者（StatusConsumerNetTest 的清单）。
@@ -278,7 +310,9 @@ class DeviceOverviewTest {
     // ══ ② 拿不到子能力 ⇒ available=false，且**不出现任何计数**（不假装知道）════
     @Test
     @DisplayName("★★ 没有 inspection.read ⇒ inspection.available=false，且响应里**没有**任何一个巡检计数")
-    fun inspectionBlockIsAbsentNotZero(@TempDir dir: Path) {
+    fun inspectionBlockIsAbsentNotZero(
+        @TempDir dir: Path,
+    ) {
         Fixture(dir).use { f ->
             f.addDevice("OXC-155", "SHA256:a")
             f.addReport("OXC-155", listOf(CheckStatus.PASS, CheckStatus.FAIL))
@@ -299,7 +333,9 @@ class DeviceOverviewTest {
 
     @Test
     @DisplayName("★ Agent 的上限不含 approval.decide ⇒ approvals.available=false（人不缺）")
-    fun approvalsRequireDecideCapability(@TempDir dir: Path) {
+    fun approvalsRequireDecideCapability(
+        @TempDir dir: Path,
+    ) {
         Fixture(dir).use { f ->
             f.pending = 3
             val agent = f.get(DeviceOverviewRoutes.PATH_DEVICE_OVERVIEW, "tok-agent-0123456789").body()
@@ -314,7 +350,9 @@ class DeviceOverviewTest {
 
     @Test
     @DisplayName("★ 总览要 device.read：连它都没有 ⇒ 403 missing_capability")
-    fun requiresDeviceRead(@TempDir dir: Path) {
+    fun requiresDeviceRead(
+        @TempDir dir: Path,
+    ) {
         Fixture(dir).use { f ->
             // 一个**只有** inspection.read 的令牌：连设备表都不该看见
             val authFile = f.authFile
@@ -322,20 +360,25 @@ class DeviceOverviewTest {
                 authFile,
                 Files.readString(authFile) + "tok-noread-0123456789 readonly human inspection.read\n",
             )
-            val other = HttpApiServer(
-                requestedPort = 0,
-                verifier = ApiTokenFile.loadOrCreate(authFile).verifier(),
-                audit = ApiAccessAudit(InMemoryAuditLog(), Clock.systemUTC()),
-            )
+            val other =
+                HttpApiServer(
+                    requestedPort = 0,
+                    verifier = ApiTokenFile.loadOrCreate(authFile).verifier(),
+                    audit = ApiAccessAudit(InMemoryAuditLog(), Clock.systemUTC()),
+                )
             DeviceOverviewRoutes.register(other, f.store, f.vault, f.hub) { 0 }
             val port = other.start()
             try {
-                val res = HttpClient.newHttpClient().send(
-                    HttpRequest.newBuilder(
-                        URI("http://127.0.0.1:$port${DeviceOverviewRoutes.PATH_DEVICE_OVERVIEW}"),
-                    ).header("Authorization", "Bearer tok-noread-0123456789").GET().build(),
-                    HttpResponse.BodyHandlers.ofString(),
-                )
+                val res =
+                    HttpClient.newHttpClient().send(
+                        HttpRequest
+                            .newBuilder(
+                                URI("http://127.0.0.1:$port${DeviceOverviewRoutes.PATH_DEVICE_OVERVIEW}"),
+                            ).header("Authorization", "Bearer tok-noread-0123456789")
+                            .GET()
+                            .build(),
+                        HttpResponse.BodyHandlers.ofString(),
+                    )
                 assertEquals(403, res.statusCode(), res.body())
                 assertTrue(res.body().contains("missing_capability"), res.body())
                 assertTrue(res.body().contains("device.read"), res.body())
@@ -348,17 +391,23 @@ class DeviceOverviewTest {
     // ══ ③ 真 runtime + 真 HTTP：防"注册漏了 ⇒ 单测全绿、部署 404" ═════════════
     @Test
     @DisplayName("★★ 走真 runtime：路由确实挂在运行的服务器上（不是只有 handler 能用）")
-    fun routeIsWiredIntoTheRealRuntime(@TempDir dir: Path) {
+    fun routeIsWiredIntoTheRealRuntime(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         try {
             val token = tokenOf(runtime.config.web.authFile, "human")
-            val res = HttpClient.newHttpClient().send(
-                HttpRequest.newBuilder(
-                    URI("http://127.0.0.1:$port${DeviceOverviewRoutes.PATH_DEVICE_OVERVIEW}"),
-                ).header("Authorization", "Bearer $token").GET().build(),
-                HttpResponse.BodyHandlers.ofString(),
-            )
+            val res =
+                HttpClient.newHttpClient().send(
+                    HttpRequest
+                        .newBuilder(
+                            URI("http://127.0.0.1:$port${DeviceOverviewRoutes.PATH_DEVICE_OVERVIEW}"),
+                        ).header("Authorization", "Bearer $token")
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
             assertEquals(200, res.statusCode(), "路由没挂上？${res.statusCode()} ${res.body()}")
             assertTrue(res.body().contains("\"devices\""), res.body())
             assertTrue(res.body().contains("\"inspection\""), res.body())
@@ -372,10 +421,15 @@ class DeviceOverviewTest {
     }
 
     /** 从令牌文件里取某个来源的第一条令牌（与 InspectionProgressTest 同法）。 */
-    private fun tokenOf(authFile: Path, source: String): String =
-        Files.readAllLines(authFile)
+    private fun tokenOf(
+        authFile: Path,
+        source: String,
+    ): String =
+        Files
+            .readAllLines(authFile)
             .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith(source) }
-            .trim().split(Regex("\\s+"))[0]
+            .trim()
+            .split(Regex("\\s+"))[0]
 
     private fun assemble(dir: Path): AppRuntime {
         val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }

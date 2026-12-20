@@ -54,7 +54,6 @@ import javax.tools.ToolProvider
 enum class BrokenKind(
     /** 失败发生在加载器的哪个阶段——决定加载器该在哪一层加 try。 */
     val failureStage: FailureStage,
-
     /** 失败是否为 Error 家族（决定 `catch (Exception)` 会不会漏掉它）。 */
     val isErrorFamily: Boolean,
 ) {
@@ -96,10 +95,8 @@ enum class FailureStage {
 data class BuiltPlugin(
     /** 插件目录名，如 `fake-provider`。 */
     val name: String,
-
     /** 产出的 jar。 */
     val jar: Path,
-
     /**
      * 刻意的坏法；好插件为 null。
      *
@@ -108,16 +105,12 @@ data class BuiltPlugin(
      *    "一个坏 jar"，而不是"一个缺失的文件"。这两者对加载器的要求完全不同。
      */
     val brokenKind: BrokenKind?,
-
     /** 实现类全名；由源码文本推导（不依赖编译成功）。 */
     val implClass: String,
-
     /** jar 内 META-INF/services 声明的实现类全名。 */
     val serviceClasses: List<String>,
-
     /** 本 jar 的构建标记（`@FAKE_BUILD_TAG@` 的替换值）。 */
     val buildTag: String,
-
     /** javac 的诊断文本。好插件为空；fake-broken-class 必有内容（那是"坏是真的"的证据）。 */
     val diagnostics: List<String>,
 ) {
@@ -159,14 +152,16 @@ class FakePluginCatalog internal constructor(
     /** 刻意坏的插件。 */
     val broken: List<BuiltPlugin> get() = all.filter { it.isBroken }
 
-    operator fun get(name: String): BuiltPlugin =
-        built[name] ?: error("未知的假插件：$name。已知：${names.joinToString()}")
+    operator fun get(name: String): BuiltPlugin = built[name] ?: error("未知的假插件：$name。已知：${names.joinToString()}")
 
     /** 全部 jar 的路径，可直接铺进一个 plugins 目录。 */
     fun allJarPaths(): List<Path> = all.map { it.jar }
 
     /** 把若干插件铺进一个目录（不启动任何监听）。 */
-    fun copyTo(target: Path, names: List<String> = this.names): List<Path> =
+    fun copyTo(
+        target: Path,
+        names: List<String> = this.names,
+    ): List<Path> =
         names.map { n ->
             val src = this[n].jar
             val dst = target.resolve(src.fileName.toString())
@@ -179,7 +174,6 @@ class FakePluginCatalog internal constructor(
 }
 
 object JavaPluginPackager {
-
     /** javac 目标版本。不依赖任何 JDK 21 专有语法，便于将来换 JDK。 */
     private const val JAVA_RELEASE = "17"
 
@@ -199,7 +193,10 @@ object JavaPluginPackager {
      *
      * @param buildTag 写进 `@FAKE_BUILD_TAG@` 的值；reload 场景用它区分新旧 jar。
      */
-    fun buildAll(buildTag: String = DEFAULT_BUILD_TAG, outDir: Path = outputDir()): FakePluginCatalog {
+    fun buildAll(
+        buildTag: String = DEFAULT_BUILD_TAG,
+        outDir: Path = outputDir(),
+    ): FakePluginCatalog {
         val base = locateSourceRoot()
         val out = outDir
         Files.createDirectories(out)
@@ -208,13 +205,15 @@ object JavaPluginPackager {
         //    这正是 fake-broken-linkage 能"编译成功、运行失败"的全部机制。
         val stubClasses = compileStubs(base, out)
 
-        val names = Files.list(base).use { s ->
-            s.filter { Files.isDirectory(it) }
-                .map { it.fileName.toString() }
-                .filter { !it.startsWith("_") }
-                .sorted()
-                .toList()
-        }
+        val names =
+            Files.list(base).use { s ->
+                s
+                    .filter { Files.isDirectory(it) }
+                    .map { it.fileName.toString() }
+                    .filter { !it.startsWith("_") }
+                    .sorted()
+                    .toList()
+            }
         require(names.isNotEmpty()) { "没有找到任何假插件目录：$base" }
 
         val built = LinkedHashMap<String, BuiltPlugin>()
@@ -230,7 +229,11 @@ object JavaPluginPackager {
      *    而后者在观测上与前者【完全一样】——除非代码内容本身可辨识。
      *    构建标记让内容可辨识，于是"reload 后 buildTag 变了"成为可断言的事实。
      */
-    fun variantOf(name: String, buildTag: String, outDir: Path = outputDir()): Path {
+    fun variantOf(
+        name: String,
+        buildTag: String,
+        outDir: Path = outputDir(),
+    ): Path {
         val base = locateSourceRoot()
         val out = outDir
         val stubClasses = compileStubs(base, out)
@@ -255,7 +258,10 @@ object JavaPluginPackager {
      *    "坏插件确实坏了"这句话就无从验证——只能说"它失败了"，
      *    而无法区分"因为它坏"与"因为断言写错了"。
      */
-    fun misDeclaredVariant(name: String, outDir: Path = outputDir()): Path {
+    fun misDeclaredVariant(
+        name: String,
+        outDir: Path = outputDir(),
+    ): Path {
         // ⚠️ 这里曾经调用 `buildAll()` —— 本意只是"拿一个本来好的 jar 改坏声明"，
         //    代价却是**把全部假插件的固定路径产物原地重写一遍**。
         //    在 Windows 上那是致命的：先前用例用 URLClassLoader 打开过那些 jar
@@ -276,13 +282,14 @@ object JavaPluginPackager {
     }
 
     /** 从目录名推断坏法。集中一处，避免字符串判断散落各处。 */
-    fun brokenKindOf(name: String): BrokenKind? = when (name) {
-        "fake-broken-descriptor" -> BrokenKind.DESCRIPTOR
-        "fake-broken-class" -> BrokenKind.CLASS
-        "fake-broken-linkage" -> BrokenKind.LINKAGE
-        "fake-broken-init" -> BrokenKind.STATIC_INIT
-        else -> null
-    }
+    fun brokenKindOf(name: String): BrokenKind? =
+        when (name) {
+            "fake-broken-descriptor" -> BrokenKind.DESCRIPTOR
+            "fake-broken-class" -> BrokenKind.CLASS
+            "fake-broken-linkage" -> BrokenKind.LINKAGE
+            "fake-broken-init" -> BrokenKind.STATIC_INIT
+            else -> null
+        }
 
     // ── 内部 ─────────────────────────────────────────────────────────────────
 
@@ -295,7 +302,10 @@ object JavaPluginPackager {
      *   - buildTag 可能由调用方任意给（含路径分隔符等），故先转义成安全字符，
      *     避免一个手滑的 tag 把产物写到 `out/` 之外。
      */
-    private fun variantWorkDir(buildTag: String, name: String): String {
+    private fun variantWorkDir(
+        buildTag: String,
+        name: String,
+    ): String {
         val safeTag = buildTag.replace(Regex("[^A-Za-z0-9._-]"), "_")
         return "_variants/$safeTag/$name"
     }
@@ -319,9 +329,10 @@ object JavaPluginPackager {
         val classesDir = work.resolve("classes")
         Files.createDirectories(classesDir)
 
-        val pluginSources = Files.walk(srcDir).use { s ->
-            s.filter { it.toString().endsWith(".java") }.sorted().toList()
-        }
+        val pluginSources =
+            Files.walk(srcDir).use { s ->
+                s.filter { it.toString().endsWith(".java") }.sorted().toList()
+            }
         require(pluginSources.isNotEmpty()) { "$name 目录下没有 .java 源文件：$srcDir" }
 
         val baseClassSource = base.resolve("_shared/java/$BASE_CLASS_REL")
@@ -352,9 +363,10 @@ object JavaPluginPackager {
             "共享基类 FakePluginBase.java 编译失败（它应当总是能编译）：\n" +
                 baseDiag.joinToString("\n")
         }
-        val baseClassBytes = Files.readAllBytes(
-            baseClassesDir.resolve("com/oecm/plugin/fake/FakePluginBase.class"),
-        )
+        val baseClassBytes =
+            Files.readAllBytes(
+                baseClassesDir.resolve("com/oecm/plugin/fake/FakePluginBase.class"),
+            )
 
         val sourcesToCompile = listOf(basePatched) + pluginSources
         val diagnostics = mutableListOf<String>()
@@ -392,12 +404,13 @@ object JavaPluginPackager {
         //    否则 JarFile.getManifest() 返回 null。这里先放清单，
         //    再放 services 声明，最后才放类文件。
         val entries = LinkedHashMap<String, ByteArray>()
-        entries["META-INF/MANIFEST.MF"] = buildString {
-            append("Manifest-Version: 1.0\n")
-            append("Implementation-Title: $name\n")
-            append("Implementation-Version: $buildTag\n")
-            append("\n")
-        }.toByteArray()
+        entries["META-INF/MANIFEST.MF"] =
+            buildString {
+                append("Manifest-Version: 1.0\n")
+                append("Implementation-Title: $name\n")
+                append("Implementation-Version: $buildTag\n")
+                append("\n")
+            }.toByteArray()
 
         if (compiled) {
             // 全部编译产物进 jar（含 FakePluginBase）。
@@ -446,16 +459,26 @@ object JavaPluginPackager {
     }
 
     /** 从源码文本提取 package + public class 拼成全限定名。 */
-    private fun classNameOf(text: String, hint: String): String {
-        val pkg = Regex("""(?m)^\s*package\s+([\w.]+)\s*;""").find(text)?.groupValues?.get(1)
-            ?: error("$hint 里找不到 package 声明")
-        val cls = Regex("""(?m)^public\s+(?:final\s+)?class\s+(\w+)""")
-            .find(text)?.groupValues?.get(1)
-            ?: error("$hint 里找不到 public class 声明")
+    private fun classNameOf(
+        text: String,
+        hint: String,
+    ): String {
+        val pkg =
+            Regex("""(?m)^\s*package\s+([\w.]+)\s*;""").find(text)?.groupValues?.get(1)
+                ?: error("$hint 里找不到 package 声明")
+        val cls =
+            Regex("""(?m)^public\s+(?:final\s+)?class\s+(\w+)""")
+                .find(text)
+                ?.groupValues
+                ?.get(1)
+                ?: error("$hint 里找不到 public class 声明")
         return "$pkg.$cls"
     }
 
-    private fun patchBuildTag(text: String, tag: String): String {
+    private fun patchBuildTag(
+        text: String,
+        tag: String,
+    ): String {
         require(text.contains(BUILD_TAG_MARKER)) {
             "FakePluginBase.java 里找不到构建标记 $BUILD_TAG_MARKER"
         }
@@ -464,14 +487,18 @@ object JavaPluginPackager {
     }
 
     /** 编译桩类：只用于编译期，其 .class 不进任何 jar。 */
-    private fun compileStubs(base: Path, out: Path): Path {
+    private fun compileStubs(
+        base: Path,
+        out: Path,
+    ): Path {
         val stubSrcRoot = base.resolve("_shared/java-stub")
         val stubOut = out.resolve("_stubs")
         if (!Files.isDirectory(stubSrcRoot)) return stubOut
         Files.createDirectories(stubOut)
-        val stubs = Files.walk(stubSrcRoot).use { s ->
-            s.filter { it.toString().endsWith(".java") }.sorted().toList()
-        }
+        val stubs =
+            Files.walk(stubSrcRoot).use { s ->
+                s.filter { it.toString().endsWith(".java") }.sorted().toList()
+            }
         if (stubs.isNotEmpty()) {
             val (ok, diag) = compile(stubs, stubOut, null)
             check(ok) { "编译期桩编译失败：\n${diag.joinToString("\n")}" }
@@ -492,36 +519,44 @@ object JavaPluginPackager {
         classesDir: Path,
         stubClasses: Path?,
     ): Pair<Boolean, List<String>> {
-        val compiler = ToolProvider.getSystemJavaCompiler()
-            ?: error(
-                "拿不到 javax.tools.JavaCompiler——测试跑在 JRE 上而不是 JDK 上。" +
-                    "本载体依赖 JDK 自带的编译器：见 gradle.properties 的 org.gradle.java.home。",
-            )
+        val compiler =
+            ToolProvider.getSystemJavaCompiler()
+                ?: error(
+                    "拿不到 javax.tools.JavaCompiler——测试跑在 JRE 上而不是 JDK 上。" +
+                        "本载体依赖 JDK 自带的编译器：见 gradle.properties 的 org.gradle.java.home。",
+                )
         val diagnostics = DiagnosticCollector<JavaFileObject>()
         compiler.getStandardFileManager(diagnostics, null, Charsets.UTF_8).use { fm ->
             val units = fm.getJavaFileObjectsFromPaths(sources)
-            val options = mutableListOf(
-                "-d", classesDir.toString(),
-                "--release", JAVA_RELEASE,
-                "-encoding", "UTF-8",
-                // ⚠️ -proc:none：禁止注解处理器。
-                //    本机缓存里可能已有某些处理器，javac 会自动发现并执行它们，
-                //    让"编译一个假插件"带上不确定的副作用（甚至尝试联网）。
-                //    坏插件的"编译必然失败"结论也会因此变得不可靠。
-                "-proc:none",
-                "-nowarn",
-                "-classpath", compileClasspath(stubClasses).joinToString(File.pathSeparator),
-            )
+            val options =
+                mutableListOf(
+                    "-d",
+                    classesDir.toString(),
+                    "--release",
+                    JAVA_RELEASE,
+                    "-encoding",
+                    "UTF-8",
+                    // ⚠️ -proc:none：禁止注解处理器。
+                    //    本机缓存里可能已有某些处理器，javac 会自动发现并执行它们，
+                    //    让"编译一个假插件"带上不确定的副作用（甚至尝试联网）。
+                    //    坏插件的"编译必然失败"结论也会因此变得不可靠。
+                    "-proc:none",
+                    "-nowarn",
+                    "-classpath",
+                    compileClasspath(stubClasses).joinToString(File.pathSeparator),
+                )
             compiler.getTask(null, fm, diagnostics, options, null, units).call()
             val errors = diagnostics.diagnostics.filter { it.kind == Diagnostic.Kind.ERROR }
-            return errors.isEmpty() to diagnostics.diagnostics.map { d ->
-                val kind = when (d.kind) {
-                    Diagnostic.Kind.ERROR -> "error"
-                    Diagnostic.Kind.WARNING, Diagnostic.Kind.MANDATORY_WARNING -> "warning"
-                    else -> d.kind.name.lowercase()
+            return errors.isEmpty() to
+                diagnostics.diagnostics.map { d ->
+                    val kind =
+                        when (d.kind) {
+                            Diagnostic.Kind.ERROR -> "error"
+                            Diagnostic.Kind.WARNING, Diagnostic.Kind.MANDATORY_WARNING -> "warning"
+                            else -> d.kind.name.lowercase()
+                        }
+                    "$kind: ${d.getMessage(null)}"
                 }
-                "$kind: ${d.getMessage(null)}"
-            }
         }
     }
 
@@ -539,8 +574,12 @@ object JavaPluginPackager {
 
         fun add(cls: Class<*>) {
             runCatching {
-                val p = cls.protectionDomain?.codeSource?.location?.let { Paths.get(it.toURI()) }
-                    ?: return
+                val p =
+                    cls.protectionDomain
+                        ?.codeSource
+                        ?.location
+                        ?.let { Paths.get(it.toURI()) }
+                        ?: return
                 if (Files.exists(p)) entries += p.toString()
             }
         }
@@ -561,7 +600,8 @@ object JavaPluginPackager {
 
         if (stubClasses != null && Files.isDirectory(stubClasses)) entries += stubClasses.toString()
 
-        System.getProperty("java.class.path")
+        System
+            .getProperty("java.class.path")
             ?.split(File.pathSeparator)
             ?.filter { it.isNotBlank() && Files.exists(Paths.get(it)) }
             ?.forEach { entries += it }
@@ -589,7 +629,10 @@ object JavaPluginPackager {
         return out
     }
 
-    private fun writeJar(target: Path, entries: Map<String, ByteArray>) {
+    private fun writeJar(
+        target: Path,
+        entries: Map<String, ByteArray>,
+    ) {
         Files.createDirectories(target.parent)
         Files.deleteIfExists(target)
         JarOutputStream(Files.newOutputStream(target)).use { jos ->
@@ -613,12 +656,13 @@ object JavaPluginPackager {
      *    （这条教训来自 P1 的 ConfigComplianceTest，见 DOC-EXCHANGE R6 二）。
      */
     fun locateSourceRoot(): Path {
-        val res = JavaPluginPackager::class.java.getResource("/fake-plugins")
-            ?: error(
-                "测试类路径上找不到 /fake-plugins 资源。" +
-                    "检查 plugin-loader/build.gradle.kts 是否把 src/test/fake-plugins " +
-                    "并入了 test resources。",
-            )
+        val res =
+            JavaPluginPackager::class.java.getResource("/fake-plugins")
+                ?: error(
+                    "测试类路径上找不到 /fake-plugins 资源。" +
+                        "检查 plugin-loader/build.gradle.kts 是否把 src/test/fake-plugins " +
+                        "并入了 test resources。",
+                )
         check(res.protocol == "file") {
             "假插件源码必须来自文件系统（当前协议 ${res.protocol}）：" +
                 "打包器要读 .java 源文本并交给 javac，打包进 jar 的资源做不到这一点。"
@@ -626,19 +670,6 @@ object JavaPluginPackager {
         return Paths.get(res.toURI())
     }
 
-    /**
-     * 产物目录：`plugin-loader/build/fake-plugins/`。
-     *
-     * 推导方式：源码根 = `<模块>/build/resources/test/fake-plugins`，
-     * 上溯【三级】才是模块的 build 目录（fake-plugins → test → resources → build）。
-     *
-     * ⚠️ 上溯级数写错会得到一个"看起来能用"的错误目录（例如 `build/resources/fake-plugins`），
-     *    然后在写第一个产物时才炸，报 NoSuchFileException——排查方向会指向 javac。
-     *    故这里显式断言推导结果确实落在名为 build 的目录下。
-     *
-     * ⚠️ 产物刻意放在 build 下、【不】放回 resources：放回去会被 Gradle 的 resource
-     *    处理当成输入，下一次跑测试时把上一次的 jar 也扫进源目录。
-     */
     /**
      * 造一个"可写可删"的独立产物目录（系统临时目录下，**本进程不负责删除**）。
      *
@@ -657,14 +688,27 @@ object JavaPluginPackager {
      *    故这里的目录**只创建、不删除**：交给 OS 的临时目录回收机制。
      *    代价是临时目录里会留几个小 jar，换来的是"与文件句柄的释放时机彻底解耦"。
      */
-    fun tempOutputDir(): Path =
-        Files.createTempDirectory("oecm-fake-plugins-").also { Files.createDirectories(it) }
+    fun tempOutputDir(): Path = Files.createTempDirectory("oecm-fake-plugins-").also { Files.createDirectories(it) }
 
+    /**
+     * 产物目录：`plugin-loader/build/fake-plugins/`。
+     *
+     * 推导方式：源码根 = `<模块>/build/resources/test/fake-plugins`，
+     * 上溯【三级】才是模块的 build 目录（fake-plugins → test → resources → build）。
+     *
+     * ⚠️ 上溯级数写错会得到一个"看起来能用"的错误目录（例如 `build/resources/fake-plugins`），
+     *    然后在写第一个产物时才炸，报 NoSuchFileException——排查方向会指向 javac。
+     *    故这里显式断言推导结果确实落在名为 build 的目录下。
+     *
+     * ⚠️ 产物刻意放在 build 下、【不】放回 resources：放回去会被 Gradle 的 resource
+     *    处理当成输入，下一次跑测试时把上一次的 jar 也扫进源目录。
+     */
     fun outputDir(): Path {
         val root = locateSourceRoot()
         // root = <module>/build/resources/test/fake-plugins
-        val buildDir = root.parent?.parent?.parent
-            ?: error("无法从源码根上溯到 build 目录：$root")
+        val buildDir =
+            root.parent?.parent?.parent
+                ?: error("无法从源码根上溯到 build 目录：$root")
         check(buildDir.fileName?.toString() == "build") {
             "从源码根 $root 上溯得到的目录不是 build 而是 $buildDir。" +
                 "这说明假插件资源的布局变了（例如被放进了自定义 resources.srcDir），" +

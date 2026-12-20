@@ -18,9 +18,9 @@
 package com.oecm.southbound.transport.netconf
 
 import org.apache.sshd.client.SshClient
-import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.client.channel.ChannelSubsystem
 import org.apache.sshd.client.channel.ClientChannel
+import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.common.SshException
 import org.apache.sshd.common.keyprovider.KeyIdentityProvider
 import java.io.InputStream
@@ -60,22 +60,26 @@ internal class SshNetconfChannelFactory(
     /** 告警出口：逃生口（[HostKeyPolicy.InsecureAcceptAnyHostKey]）启用时必须告警。测试可注入断言。 */
     private val warn: (String) -> Unit = HostKeyVerifiers.defaultWarn,
 ) : NetconfChannelFactory {
-
     override fun open(): NetconfChannel {
         val (client, hostKeyVerifier) = SshHandshake.startClient(config.host, config.port, config.hostKeyPolicy, warn)
         try {
             // ★ 这一步**只**完成密钥交换与对端身份校验（KEX 在认证之前 —— 协议本来就是这个顺序）。
-            val session = SshHandshake.handshake(
-                client = client,
-                verifier = hostKeyVerifier,
-                host = config.host,
-                port = config.port,
-                timeoutMillis = config.connectTimeoutMillis,
-                userPlaceholder = config.username,
-            )
+            val session =
+                SshHandshake.handshake(
+                    client = client,
+                    verifier = hostKeyVerifier,
+                    host = config.host,
+                    port = config.port,
+                    timeoutMillis = config.connectTimeoutMillis,
+                    userPlaceholder = config.username,
+                )
             // ↓↓↓ 到这里为止，对端身份已经校验过；下面才是"把凭据交出去"。
             SshHandshake.authenticatePassword(
-                session, config.password, config.host, config.port, config.connectTimeoutMillis,
+                session,
+                config.password,
+                config.host,
+                config.port,
+                config.connectTimeoutMillis,
             )
 
             val channel: ChannelSubsystem = session.createSubsystemChannel("netconf")
@@ -105,7 +109,6 @@ internal class SshNetconfChannelFactory(
  *      `open()` 与 [HostKeyProbe] 都调它，区别只在"校验之后要不要交出凭据"。
  */
 internal object SshHandshake {
-
     /**
      * 起一个 SSH 客户端并装上**同一个** [HostKeyVerifier]。
      *
@@ -162,12 +165,14 @@ internal object SshHandshake {
         userPlaceholder: String,
     ): ClientSession {
         try {
-            val session = client.connect(userPlaceholder, host, port)
-                .verify(timeoutMillis)
-                .session
-                ?: throw NetconfConnectException(
-                    "SSH 建连未返回会话（$host:$port，${timeoutMillis}ms 内）",
-                )
+            val session =
+                client
+                    .connect(userPlaceholder, host, port)
+                    .verify(timeoutMillis)
+                    .session
+                    ?: throw NetconfConnectException(
+                        "SSH 建连未返回会话（$host:$port，${timeoutMillis}ms 内）",
+                    )
             // ⚠️ 必须显式等"密钥交换这一步有了结论"：MINA 的 `connect(...).verify()` 只保证
             //    **会话对象**建立，主机密钥校验回调可能在其**之后**才被调用 —— 踩过一次：
             //    取指纹入口在这一步就返回，于是"KEX 已完成"却拿不到指纹。
@@ -272,7 +277,11 @@ internal object SshHandshake {
      *
      * ⚠️ 走 `cause` 链：MINA 的 future 有时把原异常再包一层。
      */
-    fun asAuthFailure(t: Throwable, host: String, port: Int): NetconfAuthException? {
+    fun asAuthFailure(
+        t: Throwable,
+        host: String,
+        port: Int,
+    ): NetconfAuthException? {
         var cur: Throwable? = t
         var depth = 0
         while (cur != null && depth < MAX_CAUSE_DEPTH) {
@@ -298,7 +307,6 @@ internal class SshNetconfChannel(
     private val session: org.apache.sshd.client.session.ClientSession,
     private val channel: ClientChannel,
 ) : NetconfChannel {
-
     private val closed = AtomicBoolean(false)
 
     /**

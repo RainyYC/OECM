@@ -24,7 +24,6 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 class MainOptionsTest {
-
     @Test
     @DisplayName("缺省值 = 文档里写的那些（端口 830、healthy、mockuser/mockpass、密钥落盘）")
     fun `defaults`() {
@@ -68,11 +67,13 @@ class MainOptionsTest {
     fun `bad values name the option`() {
         assertTrue(
             assertThrows(UsageException::class.java) { MainOptions.parse(arrayOf("--port")) }
-                .message!!.contains("--port"),
+                .message!!
+                .contains("--port"),
         )
         assertTrue(
             assertThrows(UsageException::class.java) { MainOptions.parse(arrayOf("--port", "8x00")) }
-                .message!!.contains("--port"),
+                .message!!
+                .contains("--port"),
         )
     }
 

@@ -33,7 +33,6 @@
 package com.oecm.southbound.transport.netconf
 
 internal object TestBudget {
-
     /**
      * 环境容忍度：用例的判据不是延迟时用这个。
      *

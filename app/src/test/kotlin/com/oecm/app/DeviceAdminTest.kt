@@ -12,13 +12,10 @@ package com.oecm.app
 
 import com.oecm.host.audit.AuditRecord
 import com.oecm.host.security.CredentialStore
-import com.oecm.host.security.DeviceCredential
-import com.oecm.host.security.Secret
-import com.oecm.host.device.FileDeviceTable
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -32,7 +29,6 @@ import java.nio.file.Path
 import java.util.Base64
 
 class DeviceAdminTest {
-
     @AfterEach
     fun tearDown() {
         runCatching { CredentialStore.clear() }
@@ -73,12 +69,23 @@ class DeviceAdminTest {
         )
     }
 
-    private fun tokenOf(authFile: Path, source: String): String =
-        Files.readAllLines(authFile)
+    private fun tokenOf(
+        authFile: Path,
+        source: String,
+    ): String =
+        Files
+            .readAllLines(authFile)
             .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith(source) }
-            .trim().split(Regex("\\s+"))[0]
+            .trim()
+            .split(Regex("\\s+"))[0]
 
-    private fun call(port: Int, method: String, path: String, token: String?, body: String? = null): HttpResponse<String> {
+    private fun call(
+        port: Int,
+        method: String,
+        path: String,
+        token: String?,
+        body: String? = null,
+    ): HttpResponse<String> {
         val b = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Content-Type", "application/json")
         token?.let { b.header("Authorization", "Bearer $it") }
         when (method) {
@@ -89,13 +96,18 @@ class DeviceAdminTest {
         return HttpClient.newHttpClient().send(b.build(), HttpResponse.BodyHandlers.ofString())
     }
 
-    private fun audits(runtime: AppRuntime, action: String): List<AuditRecord> =
-        runtime.audit.snapshot().filter { it.action == action }
+    private fun audits(
+        runtime: AppRuntime,
+        action: String,
+    ): List<AuditRecord> = runtime.audit.snapshot().filter { it.action == action }
 
     /** 一份**形状合法**的 SHA-256 指纹（32 字节 → base64；它是测试构造值，不是任何真实密钥）。 */
     private fun validFingerprint(seed: Int = 0): String =
-        "SHA256:" + Base64.getEncoder().withoutPadding()
-            .encodeToString(ByteArray(32) { i -> (i + seed).toByte() })
+        "SHA256:" +
+            Base64
+                .getEncoder()
+                .withoutPadding()
+                .encodeToString(ByteArray(32) { i -> (i + seed).toByte() })
 
     /** test-host 的一档失败：期望状态码与既有 code（见 `ValidationResult.Kind`）。 */
     private data class FailureCase(
@@ -111,7 +123,9 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★ 列设备：设备在表里、信任锚已确认；agent 也读得到（device.read 在它的上限里）")
-    fun `list devices`(@TempDir dir: Path) {
+    fun `list devices`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         try {
@@ -140,7 +154,9 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★★ Agent 打 device.manage / device.credential.write ⇒ 403（「每次要审批」是能力上不可达）")
-    fun `agent cannot manage`(@TempDir dir: Path) {
+    fun `agent cannot manage`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         try {
@@ -148,18 +164,26 @@ class DeviceAdminTest {
             val add = call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, agent, """{"id":"DYN1","host":"10.1.2.9"}""")
             assertEquals(403, add.statusCode(), add.body())
             assertTrue(add.body().contains("device.manage"), add.body())
-            val cred = call(
-                port, "POST", DeviceAdminRoutes.PATH_CREDENTIALS, agent,
-                """{"id":"DYN1","username":"u","password":"pw"}""",
-            )
+            val cred =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_CREDENTIALS,
+                    agent,
+                    """{"id":"DYN1","username":"u","password":"pw"}""",
+                )
             assertEquals(403, cred.statusCode(), cred.body())
             assertTrue(cred.body().contains("device.credential.write"), cred.body())
             // ★ 带 hostKey 的"组合动作"同样不可达（能力闸在解析 hostKey **之前**：
             //   否则 agent 就能借一次 add 顺手立锚 —— 那等于绕开 device.manage 的授权）。
-            val addWithAnchor = call(
-                port, "POST", DeviceAdminRoutes.PATH_DEVICES, agent,
-                """{"id":"DYN2","host":"10.1.2.10","hostKey":"${validFingerprint()}"}""",
-            )
+            val addWithAnchor =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_DEVICES,
+                    agent,
+                    """{"id":"DYN2","host":"10.1.2.10","hostKey":"${validFingerprint()}"}""",
+                )
             assertEquals(403, addWithAnchor.statusCode(), addWithAnchor.body())
             assertTrue(addWithAnchor.body().contains("device.manage"), addWithAnchor.body())
             // ★ 被拒的请求不得留下任何设备/凭据
@@ -171,12 +195,21 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★ 人加设备 ⇒ 200 PENDING_TRUST（无锚）；同 id 再建 ⇒ 409 device_exists（带创建者）")
-    fun `add device and duplicate`(@TempDir dir: Path) {
+    fun `add device and duplicate`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
-            val first = call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, human, """{"id":"DYN1","host":"10.1.2.9","port":"830"}""")
+            val first =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_DEVICES,
+                    human,
+                    """{"id":"DYN1","host":"10.1.2.9","port":"830"}""",
+                )
             assertEquals(200, first.statusCode(), first.body())
             assertTrue(first.body().contains("\"state\":\"PENDING_TRUST\""), "没给锚 ⇒ 待确认：${first.body()}")
 
@@ -194,15 +227,21 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★★ 口令不许走错门：`POST /api/devices` 里出现口令形状的字段 ⇒ 400（且留痕）")
-    fun `password must not ride along`(@TempDir dir: Path) {
+    fun `password must not ride along`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
-            val res = call(
-                port, "POST", DeviceAdminRoutes.PATH_DEVICES, human,
-                """{"id":"DYN2","host":"10.1.2.9","password":"SuperSecret123"}""",
-            )
+            val res =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_DEVICES,
+                    human,
+                    """{"id":"DYN2","host":"10.1.2.9","password":"SuperSecret123"}""",
+                )
             assertEquals(400, res.statusCode(), res.body())
             assertTrue(res.body().contains("bad_request"), res.body())
             assertFalse(res.body().contains("SuperSecret123"), "★ 响应不得回显口令")
@@ -222,22 +261,33 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★★ `POST /api/devices` 带 hostKey ⇒ 落库即 CONFIRMED（组合动作）；不带 ⇒ 仍是 PENDING_TRUST")
-    fun `add device with hostKey confirms trust atomically`(@TempDir dir: Path) {
+    fun `add device with hostKey confirms trust atomically`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
             val fp = validFingerprint()
 
-            val added = call(
-                port, "POST", DeviceAdminRoutes.PATH_DEVICES, human,
-                """{"id":"DYN1","host":"10.1.2.9","port":"830","hostKey":"$fp"}""",
-            )
+            val added =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_DEVICES,
+                    human,
+                    """{"id":"DYN1","host":"10.1.2.9","port":"830","hostKey":"$fp"}""",
+                )
             assertEquals(200, added.statusCode(), added.body())
             assertTrue(added.body().contains("\"state\":\"CONFIRMED\""), "带 hostKey ⇒ 一次写入就确认：${added.body()}")
 
             // 设备表里落的就是那个锚（设备表 = 唯一来源）
-            val stored = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).get("DYN1")!!
+            val stored =
+                com.oecm.host.device
+                    .SqliteDeviceTable(
+                        com.oecm.host.store.SqliteStore
+                            .open(dir.resolve("oecm.db")),
+                    ).get("DYN1")!!
             assertEquals(fp, stored.fingerprint, "入库的锚必须就是调用方核对过的那一个")
             assertTrue(stored.trustConfirmed)
 
@@ -257,10 +307,14 @@ class DeviceAdminTest {
             )
 
             // 反向对照：不带 hostKey ⇒ 行为与以前完全一致（PENDING_TRUST）
-            val plain = call(
-                port, "POST", DeviceAdminRoutes.PATH_DEVICES, human,
-                """{"id":"DYN2","host":"10.1.2.10"}""",
-            )
+            val plain =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_DEVICES,
+                    human,
+                    """{"id":"DYN2","host":"10.1.2.10"}""",
+                )
             assertEquals(200, plain.statusCode(), plain.body())
             assertTrue(plain.body().contains("\"state\":\"PENDING_TRUST\""), "不给锚不得变 CONFIRMED：${plain.body()}")
             assertEquals(
@@ -269,10 +323,14 @@ class DeviceAdminTest {
             )
 
             // 旧字段名 fingerprint 仍然可用（已发布的调用方不该被迫改）
-            val legacy = call(
-                port, "POST", DeviceAdminRoutes.PATH_DEVICES, human,
-                """{"id":"DYN3","host":"10.1.2.11","fingerprint":"$fp"}""",
-            )
+            val legacy =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_DEVICES,
+                    human,
+                    """{"id":"DYN3","host":"10.1.2.11","fingerprint":"$fp"}""",
+                )
             assertEquals(200, legacy.statusCode(), legacy.body())
             assertTrue(legacy.body().contains("\"state\":\"CONFIRMED\""), legacy.body())
         } finally {
@@ -282,17 +340,23 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★★ hostKey 形状不合法 ⇒ 400 且**不落库**（绝不静默降级成 PENDING_TRUST）")
-    fun `invalid hostKey is rejected`(@TempDir dir: Path) {
+    fun `invalid hostKey is rejected`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
             val bads = listOf("not-a-fingerprint", "SHA256:", "SHA256:AAAA")
             bads.forEachIndexed { i, bad ->
-                val res = call(
-                    port, "POST", DeviceAdminRoutes.PATH_DEVICES, human,
-                    """{"id":"BAD$i","host":"10.1.2.9","port":"830","hostKey":"$bad"}""",
-                )
+                val res =
+                    call(
+                        port,
+                        "POST",
+                        DeviceAdminRoutes.PATH_DEVICES,
+                        human,
+                        """{"id":"BAD$i","host":"10.1.2.9","port":"830","hostKey":"$bad"}""",
+                    )
                 assertEquals(400, res.statusCode(), "hostKey=$bad 必须 400：${res.body()}")
                 assertTrue(res.body().contains("bad_request"), res.body())
                 assertTrue(res.body().contains("hostKey"), "要**点名**哪个字段不合法：${res.body()}")
@@ -316,40 +380,61 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★★★ test-host 成功：复用同一 validator；响应只有长度；**不读不写设备表**")
-    fun `test host credential success`(@TempDir dir: Path) {
+    fun `test host credential success`(
+        @TempDir dir: Path,
+    ) {
         val fp = validFingerprint()
         var calls = 0
         var seenHost: String? = null
         var seenPort: Int? = null
         var seenFp: String? = null
-        val validator = CredentialValidator { device, user, pass ->
-            calls++
-            seenHost = device.host
-            seenPort = device.port
-            seenFp = device.fingerprint
-            assertEquals("ops-ro", user)
-            assertEquals("SuperSecret123", pass)
-            ValidationResult.Success
-        }
+        val validator =
+            CredentialValidator { device, user, pass ->
+                calls++
+                seenHost = device.host
+                seenPort = device.port
+                seenFp = device.fingerprint
+                assertEquals("ops-ro", user)
+                assertEquals("SuperSecret123", pass)
+                ValidationResult.Success
+            }
         val runtime = assemble(dir, validator)
         val port = runtime.webApi!!.port
         val username = "ops-ro"
         val password = "SuperSecret123"
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
-            val before = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id }
+            val before =
+                com.oecm.host.device
+                    .SqliteDeviceTable(
+                        com.oecm.host.store.SqliteStore
+                            .open(dir.resolve("oecm.db")),
+                    ).list()
+                    .map {
+                        it.id
+                    }
 
-            val res = call(
-                port, "POST", DeviceAdminRoutes.PATH_CREDENTIAL_TEST_HOST, human,
-                """{"host":"10.1.2.9","port":"830","username":"$username","password":"$password","hostKey":"$fp"}""",
-            )
+            val res =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_CREDENTIAL_TEST_HOST,
+                    human,
+                    """{"host":"10.1.2.9","port":"830","username":"$username","password":"$password","hostKey":"$fp"}""",
+                )
             assertEquals(200, res.statusCode(), res.body())
             assertTrue(res.body().contains("\"host\":\"10.1.2.9\""), res.body())
             assertTrue(res.body().contains("\"port\":\"830\""), res.body())
             assertTrue(res.body().contains("\"tested\":\"true\""), res.body())
             assertTrue(res.body().contains("\"stored\":\"false\""), "★ 只验证、不落库：${res.body()}")
-            assertEquals(username.length.toString(), Regex("\"username_len\":\"(\\d+)\"").find(res.body())!!.groupValues[1])
-            assertEquals(password.length.toString(), Regex("\"password_len\":\"(\\d+)\"").find(res.body())!!.groupValues[1])
+            assertEquals(
+                username.length.toString(),
+                Regex("\"username_len\":\"(\\d+)\"").find(res.body())!!.groupValues[1],
+            )
+            assertEquals(
+                password.length.toString(),
+                Regex("\"password_len\":\"(\\d+)\"").find(res.body())!!.groupValues[1],
+            )
             assertFalse(res.body().contains(username), "★ 连 username 也不回显：${res.body()}")
             assertFalse(res.body().contains(password), "★ 口令绝不回显：${res.body()}")
 
@@ -359,7 +444,17 @@ class DeviceAdminTest {
             assertEquals(fp, seenFp, "hostKey 必须交给 validator 当锚（不是丢掉）")
 
             // ★ 设备表**一点没动**：没多、没少、没改
-            assertEquals(before, com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id })
+            assertEquals(
+                before,
+                com.oecm.host.device
+                    .SqliteDeviceTable(
+                        com.oecm.host.store.SqliteStore
+                            .open(dir.resolve("oecm.db")),
+                    ).list()
+                    .map {
+                        it.id
+                    },
+            )
             assertFalse(runtime.deviceCatalog.profiles().any { it.id == "test-host" }, "临时记录不得落盘")
 
             // ★ 审计：一条 test_host，target = host:port，只有长度、没有 username/口令原文
@@ -381,25 +476,37 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★★ test-host 字段非法 / hostKey 形状非法 ⇒ 400；**validator 一次都不调**、设备表不变")
-    fun `test host rejects malformed requests`(@TempDir dir: Path) {
+    fun `test host rejects malformed requests`(
+        @TempDir dir: Path,
+    ) {
         var calls = 0
-        val validator = CredentialValidator { _, _, _ ->
-            calls++
-            ValidationResult.Success
-        }
+        val validator =
+            CredentialValidator { _, _, _ ->
+                calls++
+                ValidationResult.Success
+            }
         val runtime = assemble(dir, validator)
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
-            val before = com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id }
-            val cases = listOf(
-                """{"port":"830","username":"u","password":"p"}""" to "缺少 host",
-                """{"host":"10.1.2.9","username":"u","password":"p"}""" to "缺少 port",
-                """{"host":"10.1.2.9","port":"0","username":"u","password":"p"}""" to "port 必须是数字且在 1..65535",
-                """{"host":"10.1.2.9","port":"830","password":"p"}""" to "缺少 username",
-                """{"host":"10.1.2.9","port":"830","username":"u"}""" to "缺少 password",
-                """{"host":"10.1.2.9","port":"830","username":"u","password":"p","hostKey":"nope"}""" to "hostKey",
-            )
+            val before =
+                com.oecm.host.device
+                    .SqliteDeviceTable(
+                        com.oecm.host.store.SqliteStore
+                            .open(dir.resolve("oecm.db")),
+                    ).list()
+                    .map {
+                        it.id
+                    }
+            val cases =
+                listOf(
+                    """{"port":"830","username":"u","password":"p"}""" to "缺少 host",
+                    """{"host":"10.1.2.9","username":"u","password":"p"}""" to "缺少 port",
+                    """{"host":"10.1.2.9","port":"0","username":"u","password":"p"}""" to "port 必须是数字且在 1..65535",
+                    """{"host":"10.1.2.9","port":"830","password":"p"}""" to "缺少 username",
+                    """{"host":"10.1.2.9","port":"830","username":"u"}""" to "缺少 password",
+                    """{"host":"10.1.2.9","port":"830","username":"u","password":"p","hostKey":"nope"}""" to "hostKey",
+                )
             cases.forEach { (body, expected) ->
                 val res = call(port, "POST", DeviceAdminRoutes.PATH_CREDENTIAL_TEST_HOST, human, body)
                 assertEquals(400, res.statusCode(), "$expected ⇒ ${res.body()}")
@@ -407,7 +514,17 @@ class DeviceAdminTest {
                 assertTrue(res.body().contains(expected), "错误信息必须点出问题（$expected）：${res.body()}")
             }
             assertEquals(0, calls, "报文非法时不得去连设备")
-            assertEquals(before, com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id })
+            assertEquals(
+                before,
+                com.oecm.host.device
+                    .SqliteDeviceTable(
+                        com.oecm.host.store.SqliteStore
+                            .open(dir.resolve("oecm.db")),
+                    ).list()
+                    .map {
+                        it.id
+                    },
+            )
             assertEquals(
                 cases.size,
                 audits(runtime, "device.credential.test_host").count { it.result == "failed:bad_request" },
@@ -420,20 +537,27 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★ test-host 要 device.credential.write：Agent ⇒ 403；validator 一次都不调")
-    fun `test host requires capability`(@TempDir dir: Path) {
+    fun `test host requires capability`(
+        @TempDir dir: Path,
+    ) {
         var calls = 0
-        val validator = CredentialValidator { _, _, _ ->
-            calls++
-            ValidationResult.Success
-        }
+        val validator =
+            CredentialValidator { _, _, _ ->
+                calls++
+                ValidationResult.Success
+            }
         val runtime = assemble(dir, validator)
         val port = runtime.webApi!!.port
         try {
             val agent = tokenOf(runtime.config.web.authFile, "agent")
-            val res = call(
-                port, "POST", DeviceAdminRoutes.PATH_CREDENTIAL_TEST_HOST, agent,
-                """{"host":"10.1.2.9","port":"830","username":"u","password":"p","hostKey":"${validFingerprint()}"}""",
-            )
+            val res =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_CREDENTIAL_TEST_HOST,
+                    agent,
+                    """{"host":"10.1.2.9","port":"830","username":"u","password":"p","hostKey":"${validFingerprint()}"}""",
+                )
             assertEquals(403, res.statusCode(), res.body())
             assertTrue(res.body().contains("missing_capability"), res.body())
             assertTrue(res.body().contains("device.credential.write"), "要点明缺哪个能力：${res.body()}")
@@ -445,42 +569,58 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★★ test-host 失败分类：不可达/握手失败 ⇒ 502；口令错/锚不符/无锚 ⇒ 既有 422 code")
-    fun `test host failure mapping`(@TempDir dir: Path) {
+    fun `test host failure mapping`(
+        @TempDir dir: Path,
+    ) {
         val fp = validFingerprint()
-        val cases = listOf(
-            FailureCase(ValidationResult.Kind.CONNECTIVITY, fp, 502, "credential_unreachable"),
-            FailureCase(ValidationResult.Kind.AUTHENTICATION, fp, 422, "credential_auth_failed"),
-            FailureCase(ValidationResult.Kind.HOST_KEY, fp, 422, "credential_host_key_failed"),
-            FailureCase(ValidationResult.Kind.NO_ANCHOR, null, 422, "credential_no_trust_anchor"),
-        )
+        val cases =
+            listOf(
+                FailureCase(ValidationResult.Kind.CONNECTIVITY, fp, 502, "credential_unreachable"),
+                FailureCase(ValidationResult.Kind.AUTHENTICATION, fp, 422, "credential_auth_failed"),
+                FailureCase(ValidationResult.Kind.HOST_KEY, fp, 422, "credential_host_key_failed"),
+                FailureCase(ValidationResult.Kind.NO_ANCHOR, null, 422, "credential_no_trust_anchor"),
+            )
         // ⚠️ 固定在**装配之后**取：夹具在 assemble 里才种下 CFG1（装配前设备表目录可能还不存在）。
-        val before = run {
-            val runtime = assemble(dir)
-            try {
-                com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id }
-            } finally {
-                runtime.close()
-            }
-        }
-        cases.forEach { case ->
-            var seenFp: String? = "sentinel"
-            val validator = CredentialValidator { device, _, _ ->
-                seenFp = device.fingerprint
-                // 与 RealCredentialValidator 的第一步同形：**没有锚 ⇒ 一个字节都不发**。
-                if (device.fingerprint == null) {
-                    ValidationResult.Failed(ValidationResult.Kind.NO_ANCHOR)
-                } else {
-                    ValidationResult.Failed(case.kind)
+        val before =
+            run {
+                val runtime = assemble(dir)
+                try {
+                    com.oecm.host.device
+                        .SqliteDeviceTable(
+                            com.oecm.host.store.SqliteStore
+                                .open(dir.resolve("oecm.db")),
+                        ).list()
+                        .map {
+                            it.id
+                        }
+                } finally {
+                    runtime.close()
                 }
             }
+        cases.forEach { case ->
+            var seenFp: String? = "sentinel"
+            val validator =
+                CredentialValidator { device, _, _ ->
+                    seenFp = device.fingerprint
+                    // 与 RealCredentialValidator 的第一步同形：**没有锚 ⇒ 一个字节都不发**。
+                    if (device.fingerprint == null) {
+                        ValidationResult.Failed(ValidationResult.Kind.NO_ANCHOR)
+                    } else {
+                        ValidationResult.Failed(case.kind)
+                    }
+                }
             val runtime = assemble(dir, validator)
             try {
                 val human = tokenOf(runtime.config.web.authFile, "human")
                 val hk = case.hostKey?.let { ",\"hostKey\":\"$it\"" } ?: ""
-                val res = call(
-                    runtime.webApi!!.port, "POST", DeviceAdminRoutes.PATH_CREDENTIAL_TEST_HOST, human,
-                    """{"host":"10.1.2.9","port":"830","username":"u","password":"p"$hk}""",
-                )
+                val res =
+                    call(
+                        runtime.webApi!!.port,
+                        "POST",
+                        DeviceAdminRoutes.PATH_CREDENTIAL_TEST_HOST,
+                        human,
+                        """{"host":"10.1.2.9","port":"830","username":"u","password":"p"$hk}""",
+                    )
                 assertEquals(case.status, res.statusCode(), "${case.kind} ⇒ ${res.body()}")
                 assertTrue(res.body().contains("\"error\":\"${case.code}\""), res.body())
                 // ★ 响应只给人话：不把异常类名/堆栈抛给客户端。
@@ -503,7 +643,17 @@ class DeviceAdminTest {
             }
         }
         // 四种失败都不许改设备表
-        assertEquals(before, com.oecm.host.device.SqliteDeviceTable(com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))).list().map { it.id })
+        assertEquals(
+            before,
+            com.oecm.host.device
+                .SqliteDeviceTable(
+                    com.oecm.host.store.SqliteStore
+                        .open(dir.resolve("oecm.db")),
+                ).list()
+                .map {
+                    it.id
+                },
+        )
     }
 
     // ========================================================================
@@ -515,7 +665,9 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★★★ 写凭据 ⇒ 200 且**响应里没有口令、也没有 username**；审计只有长度（字段集恰好已知）")
-    fun `credential is never echoed and audit only has lengths`(@TempDir dir: Path) {
+    fun `credential is never echoed and audit only has lengths`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         val password = "SuperSecret123"
@@ -523,21 +675,36 @@ class DeviceAdminTest {
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
             call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, human, """{"id":"DYN1","host":"10.1.2.9"}""")
-            val res = call(
-                port, "POST", DeviceAdminRoutes.PATH_CREDENTIALS, human,
-                """{"id":"DYN1","username":"$username","password":"$password"}""",
-            )
+            val res =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_CREDENTIALS,
+                    human,
+                    """{"id":"DYN1","username":"$username","password":"$password"}""",
+                )
             assertEquals(200, res.statusCode(), res.body())
             // ★ 响应不回显：口令、username 都不许出现
             assertFalse(res.body().contains(password), "★ 口令绝不回显：${res.body()}")
             assertFalse(res.body().contains(username), "★ 连 username 也不回显（它也是自由文本）：${res.body()}")
-            assertEquals(password.length.toString(), Regex("\"password_len\":\"(\\d+)\"").find(res.body())!!.groupValues[1])
+            assertEquals(
+                password.length.toString(),
+                Regex("\"password_len\":\"(\\d+)\"").find(res.body())!!.groupValues[1],
+            )
 
             // 真写进去了：能取到（本进程内）
-            assertEquals(password, CredentialStore.get("DYN1")!!.password.revealForSessionUse().concatToString())
+            assertEquals(
+                password,
+                CredentialStore
+                    .get("DYN1")!!
+                    .password
+                    .revealForSessionUse()
+                    .concatToString(),
+            )
             // 文件 0600
             assertEquals(
-                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+                java.nio.file.attribute.PosixFilePermissions
+                    .fromString("rw-------"),
                 Files.getPosixFilePermissions(dir.resolve("oecm-credentials.tsv")),
             )
 
@@ -550,7 +717,18 @@ class DeviceAdminTest {
             assertEquals(password.length.toString(), rec.detail["password_len"])
             assertEquals("false", rec.detail["overwrite"], "第一次写 ⇒ overwrite=false")
             assertEquals(
-                setOf("source", "subject", "via", "tool", "api", "device", "key", "username_len", "password_len", "overwrite"),
+                setOf(
+                    "source",
+                    "subject",
+                    "via",
+                    "tool",
+                    "api",
+                    "device",
+                    "key",
+                    "username_len",
+                    "password_len",
+                    "overwrite",
+                ),
                 rec.detail.keys,
                 "★ 字段集必须**恰好**是这些：多一个 password_hash 之类的字段就等于把口令（或它的指纹）留档了",
             )
@@ -562,24 +740,60 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★ 覆盖已有凭据 ⇒ overwrite=true；不存在的设备 ⇒ 404（不泄露存在性）")
-    fun `overwrite and config device`(@TempDir dir: Path) {
+    fun `overwrite and config device`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
             call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, human, """{"id":"DYN1","host":"10.1.2.9"}""")
-            call(port, "POST", DeviceAdminRoutes.PATH_CREDENTIALS, human, """{"id":"DYN1","username":"u1","password":"pw1"}""")
-            val second = call(port, "POST", DeviceAdminRoutes.PATH_CREDENTIALS, human, """{"id":"DYN1","username":"u2","password":"pw2"}""")
+            call(
+                port,
+                "POST",
+                DeviceAdminRoutes.PATH_CREDENTIALS,
+                human,
+                """{"id":"DYN1","username":"u1","password":"pw1"}""",
+            )
+            val second =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_CREDENTIALS,
+                    human,
+                    """{"id":"DYN1","username":"u2","password":"pw2"}""",
+                )
             assertEquals(200, second.statusCode(), second.body())
             assertEquals("true", audits(runtime, "device.credential.write").last().detail["overwrite"])
-            assertEquals("pw2", CredentialStore.get("DYN1")!!.password.revealForSessionUse().concatToString())
+            assertEquals(
+                "pw2",
+                CredentialStore
+                    .get("DYN1")!!
+                    .password
+                    .revealForSessionUse()
+                    .concatToString(),
+            )
 
             // ★ 行为变了：切到一台**档案完整**的设备（夹具种下的 CFG1）也能写凭据了 ——
             //   它不再是"配置设备"，凭据就落在同一个 0600 凭据库里。
-            val seeded = call(port, "POST", DeviceAdminRoutes.PATH_CREDENTIALS, human, """{"id":"CFG1","username":"u","password":"pw"}""")
+            val seeded =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_CREDENTIALS,
+                    human,
+                    """{"id":"CFG1","username":"u","password":"pw"}""",
+                )
             assertEquals(200, seeded.statusCode(), seeded.body())
 
-            val unknown = call(port, "POST", DeviceAdminRoutes.PATH_CREDENTIALS, human, """{"id":"NOPE","username":"u","password":"pw"}""")
+            val unknown =
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_CREDENTIALS,
+                    human,
+                    """{"id":"NOPE","username":"u","password":"pw"}""",
+                )
             assertEquals(404, unknown.statusCode(), unknown.body())
             assertTrue(unknown.body().contains("no_device"), unknown.body())
         } finally {
@@ -593,13 +807,21 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★★★ 删设备 ⇒ 凭据也删（内存+文件），但**审计历史仍在**；不存在的设备 ⇒ 404")
-    fun `delete removes credential but not history`(@TempDir dir: Path) {
+    fun `delete removes credential but not history`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         try {
             val human = tokenOf(runtime.config.web.authFile, "human")
             call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, human, """{"id":"DYN1","host":"10.1.2.9"}""")
-            call(port, "POST", DeviceAdminRoutes.PATH_CREDENTIALS, human, """{"id":"DYN1","username":"u","password":"pw"}""")
+            call(
+                port,
+                "POST",
+                DeviceAdminRoutes.PATH_CREDENTIALS,
+                human,
+                """{"id":"DYN1","username":"u","password":"pw"}""",
+            )
             assertTrue(CredentialStore.get("DYN1") != null)
 
             val del = call(port, "DELETE", DeviceAdminRoutes.PATH_DEVICES + "?id=DYN1", human)
@@ -608,7 +830,9 @@ class DeviceAdminTest {
 
             // ★ 凭据没了（内存 + 库）
             assertTrue(CredentialStore.get("DYN1") == null, "★ 删设备必须把内存里的凭据也删掉")
-            val db = com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))
+            val db =
+                com.oecm.host.store.SqliteStore
+                    .open(dir.resolve("oecm.db"))
             assertNull(db.credentials.find("DYN1"), "库里也不得残留")
             assertNull(db.devices.find("DYN1"), "设备表里也没了")
 
@@ -633,7 +857,9 @@ class DeviceAdminTest {
 
     @Test
     @DisplayName("★ 400：只收扁平 JSON（嵌套拒）；加设备缺 id/host 也 400（不透露内部结构）")
-    fun `bad bodies are 400`(@TempDir dir: Path) {
+    fun `bad bodies are 400`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         try {
@@ -642,7 +868,8 @@ class DeviceAdminTest {
             assertEquals(400, nested.statusCode(), nested.body())
             val missing = call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, human, """{"id":"X"}""")
             assertEquals(400, missing.statusCode(), missing.body())
-            val badId = call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, human, """{"id":"../escape","host":"10.0.0.1"}""")
+            val badId =
+                call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, human, """{"id":"../escape","host":"10.0.0.1"}""")
             assertEquals(400, badId.statusCode(), badId.body())
         } finally {
             runtime.close()

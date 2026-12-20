@@ -79,7 +79,6 @@ data class CheckItemPluginSpec(
  * ⚠️ 本类**不持有任何受管资源**，也不发任何 IO（§15 红线 1、§6.3 的泄漏防线）。
  */
 abstract class BaseCheckItemPlugin : CheckItem {
-
     /** 生命周期状态（供加载器/运维观测；也让"半启动"这件事可断言）。 */
     enum class Lifecycle { NEW, LOADED, STARTED, STOPPED, UNLOADED }
 
@@ -133,19 +132,21 @@ abstract class BaseCheckItemPlugin : CheckItem {
     }
 
     override fun onStart() {
-        val ctx = context ?: throw IllegalStateException(
-            "onStart 早于 onLoad（插件=${descriptor.id}）：生命周期回调顺序由加载器保证，此处显式失败而非静默降级",
-        )
+        val ctx =
+            context ?: throw IllegalStateException(
+                "onStart 早于 onLoad（插件=${descriptor.id}）：生命周期回调顺序由加载器保证，此处显式失败而非静默降级",
+            )
         lifecycle = Lifecycle.STARTED
         ctx.audit.append(
             AuditEvent(
                 action = AUDIT_ACTION_START,
                 result = "ok",
-                detail = mapOf(
-                    "checkId" to id,
-                    "intervalSeconds" to interval.seconds.toString(),
-                    "intervalFromConfig" to (intervalOverride != null).toString(),
-                ),
+                detail =
+                    mapOf(
+                        "checkId" to id,
+                        "intervalSeconds" to interval.seconds.toString(),
+                        "intervalFromConfig" to (intervalOverride != null).toString(),
+                    ),
             ),
         )
     }

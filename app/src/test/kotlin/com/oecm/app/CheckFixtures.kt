@@ -25,7 +25,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 internal object CheckFixtures {
-
     /** 临时目录（调用方负责删；[deleteTree] 是配套）。 */
     fun tempDir(prefix: String = "oecm-check-"): Path = Files.createTempDirectory(prefix)
 
@@ -45,11 +44,15 @@ internal object CheckFixtures {
      *    手工验收（`gradlew :app:run --args="check run PORT1 --mock"`）用的就是那份，
      *    两处各写一份迟早会分叉——而"手工能跑、测试不能跑"是最浪费时间的形态。
      */
-    fun writeChecksYaml(dir: Path, transform: (String) -> String = { it }): Path {
+    fun writeChecksYaml(
+        dir: Path,
+        transform: (String) -> String = { it },
+    ): Path {
         val f = dir.resolve("checks.yaml")
-        val fromClasspath = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
-            "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
-        }
+        val fromClasspath =
+            requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
+                "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
+            }
         Files.write(f, transform(Files.readString(Path.of(fromClasspath.toURI()))).toByteArray())
         return f
     }
@@ -63,14 +66,19 @@ internal object CheckFixtures {
      * @param extra 追加行（如只读 HTTP 面的 `oecm.web.*`）。⚠️ 值里的路径必须走
      *        `.asPropsValue()`：`Properties.load` 会把 `\` 当转义吃掉（有专门扫描测试盯这条）。
      */
-    fun writeConfig(dir: Path, checksYaml: Path, extra: List<String> = emptyList()): Path {
+    fun writeConfig(
+        dir: Path,
+        checksYaml: Path,
+        extra: List<String> = emptyList(),
+    ): Path {
         val cfg = dir.resolve("app.properties")
         // ⚠️ 用行列表拼装而不是一个多行字面量：`extra` 是可变的追加行，
         //    而多行字面量 + 追加最容易在图省事时把某个键漏进/漏出。
-        val lines = listOf(
-            "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
-            "oecm.checks.config=" + checksYaml.asPropsValue(),
-        ) + extra
+        val lines =
+            listOf(
+                "oecm.plugins.dir=" + dir.resolve("plugins").asPropsValue(),
+                "oecm.checks.config=" + checksYaml.asPropsValue(),
+            ) + extra
         DeviceFixtures.seed(dir, "PORT1", host = "127.0.0.1", port = 830, fingerprint = "SHA256:port1-anchor")
         Files.write(cfg, (lines.filter { it.isNotBlank() }.joinToString("\n") + "\n").toByteArray())
         return cfg
@@ -97,13 +105,15 @@ internal object CheckFixtures {
         val dirRaw = System.getProperty("oecm.checkitem.pluginJarsDir")
         assertNotNull(dirRaw, "缺少 -Doecm.checkitem.pluginJarsDir（应由 app/build.gradle.kts 下发）")
         val dir = Path.of(dirRaw!!)
-        val extra = if (Files.isDirectory(dir)) {
-            Files.list(dir).use { s -> s.filter { it.fileName.toString().endsWith(".jar") }.sorted().toList() }
-        } else {
-            emptyList()
-        }
+        val extra =
+            if (Files.isDirectory(dir)) {
+                Files.list(dir).use { s -> s.filter { it.fileName.toString().endsWith(".jar") }.sorted().toList() }
+            } else {
+                emptyList()
+            }
         assertEquals(
-            10, extra.size,
+            10,
+            extra.size,
             // ⚠️ t22：+1 —— #7（当前告警）现在也有实现（plugin-checkitem-alarm）。
             "额外插件 jar 应为 10 个（#1/#2/#4/#5/#6/#7/#8/#9/#10/#11）：$extra" +
                 "（请先跑 :plugin-checkitem:pluginJars；数目对不上说明「每项一个 jar」被打包改动破坏）",

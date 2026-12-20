@@ -22,7 +22,6 @@ import java.time.Duration
  *      3. 配置里出现凭据 → 启动失败（不是警告：警告会被忽略，而泄漏是不可逆的）
  */
 class AppConfigTest {
-
     @TempDir
     lateinit var tmp: Path
 
@@ -30,8 +29,10 @@ class AppConfigTest {
      * 内联配置（`propertiesText`）**必须给锚点**（t76）：不给 ⇒ 相对路径会响亮失败，
      * 而这正是我们要的语义（不许退回 cwd —— 那会让"读的是哪个库"取决于站在哪）。
      */
-    private fun load(text: String, env: Map<String, String> = emptyMap()): AppConfig =
-        AppConfigLoader.load(env = env, propertiesText = text, baseDir = tmp)
+    private fun load(
+        text: String,
+        env: Map<String, String> = emptyMap(),
+    ): AppConfig = AppConfigLoader.load(env = env, propertiesText = text, baseDir = tmp)
 
     @Test
     @DisplayName("默认值都在安全一侧：设备表为空（fail-closed）、容量 1（§6.4）、审计进内存（不会偷偷落盘）")
@@ -46,7 +47,9 @@ class AppConfigTest {
         assertTrue(c.devices.isEmpty(), "默认没有任何在册设备")
         assertInstanceOf(
             com.oecm.host.device.ConnectDecision.Refused::class.java,
-            com.oecm.host.device.DeviceRegistry.of(c.devices).decide("anything", { null }),
+            com.oecm.host.device.DeviceRegistry
+                .of(c.devices)
+                .decide("anything", { null }),
             "空设备表必须拒绝一切目标（与删除前「空白名单拒绝一切」同一条语义）",
         )
         assertEquals(Duration.ofMinutes(10), c.sessionConfig().idleTimeout, "会话默认值来自 session 模块")
@@ -56,16 +59,17 @@ class AppConfigTest {
     @Test
     @DisplayName("文件读取：目录/审计/并发/容量/白名单/会话/插件配置段")
     fun `从配置文本读取`() {
-        val c = load(
-            """
-            oecm.plugins.dir=/opt/oecm/plugins
-            oecm.audit.path=/var/log/oecm/audit.jsonl
-            oecm.scheduler.maxConcurrent=8
-            oecm.scheduler.deviceCapacity=1
-            session.idleTimeout=30m
-            plugin.demo.checkitem.threshold=13.4
-            """.trimIndent(),
-        )
+        val c =
+            load(
+                """
+                oecm.plugins.dir=/opt/oecm/plugins
+                oecm.audit.path=/var/log/oecm/audit.jsonl
+                oecm.scheduler.maxConcurrent=8
+                oecm.scheduler.deviceCapacity=1
+                session.idleTimeout=30m
+                plugin.demo.checkitem.threshold=13.4
+                """.trimIndent(),
+            )
         assertEquals(Path.of("/opt/oecm/plugins"), c.pluginsDir)
         assertEquals(Path.of("/var/log/oecm/audit.jsonl"), c.auditPath)
         assertEquals(8, c.maxConcurrent)
@@ -77,14 +81,15 @@ class AppConfigTest {
     @Test
     @DisplayName("★★ 遗留 `admission.*` 键 ⇒ **启动失败**，且报错说清「该机制已删除」（不是静默忽略）")
     fun `admission 遗留键拒绝启动`() {
-        val e = assertThrows(ConfigException::class.java) {
-            load(
-                """
-                admission.segments=10.1.0.0/16
-                admission.vendors.HUAWEI.models=TKP1OM256
-                """.trimIndent(),
-            )
-        }
+        val e =
+            assertThrows(ConfigException::class.java) {
+                load(
+                    """
+                    admission.segments=10.1.0.0/16
+                    admission.vendors.HUAWEI.models=TKP1OM256
+                    """.trimIndent(),
+                )
+            }
         val msg = e.message.orEmpty()
         assertTrue(msg.contains("已删除"), "要说清机制被删了：$msg")
         assertTrue(msg.contains("§9.7"), "要点名是哪一节：$msg")
@@ -105,20 +110,23 @@ class AppConfigTest {
     @Test
     @DisplayName("环境变量覆盖文件（容器部署的前提），且两者都能被 config show 说清来源")
     fun `环境变量优先级`() {
-        val c = AppConfigLoader.load(
-            // ⚠️ t76：内联配置也要给锚点（默认值现在锚在配置目录上，不再落 cwd）。
-            baseDir = tmp,
-            env = mapOf(
-                "OECM_PLUGINS_DIR" to "/env/plugins",
-                "OECM_MAX_CONCURRENT" to "2",
-                "OECM_AUDIT_PATH" to "memory",
-            ),
-            propertiesText = """
-            oecm.plugins.dir=/file/plugins
-            oecm.scheduler.maxConcurrent=9
-            oecm.audit.path=/file/audit.jsonl
-            """.trimIndent(),
-        )
+        val c =
+            AppConfigLoader.load(
+                // ⚠️ t76：内联配置也要给锚点（默认值现在锚在配置目录上，不再落 cwd）。
+                baseDir = tmp,
+                env =
+                    mapOf(
+                        "OECM_PLUGINS_DIR" to "/env/plugins",
+                        "OECM_MAX_CONCURRENT" to "2",
+                        "OECM_AUDIT_PATH" to "memory",
+                    ),
+                propertiesText =
+                    """
+                    oecm.plugins.dir=/file/plugins
+                    oecm.scheduler.maxConcurrent=9
+                    oecm.audit.path=/file/audit.jsonl
+                    """.trimIndent(),
+            )
         assertEquals(Path.of("/env/plugins"), c.pluginsDir)
         assertEquals(2, c.maxConcurrent)
         assertNull(c.auditPath, "audit.path=memory 是显式的『不落盘』")
@@ -128,13 +136,14 @@ class AppConfigTest {
     @Test
     @DisplayName("★ §9.2：配置文件里出现凭据类键 → 启动失败（不是警告）")
     fun `凭据不得进配置文件`() {
-        val offenders = listOf(
-            "oecm.device.password=hunter2",
-            "device.secret=abc",
-            "oecm.apiKey=xyz",
-            "some.credential=1",
-            "private-key=/etc/key",
-        )
+        val offenders =
+            listOf(
+                "oecm.device.password=hunter2",
+                "device.secret=abc",
+                "oecm.apiKey=xyz",
+                "some.credential=1",
+                "private-key=/etc/key",
+            )
         for (line in offenders) {
             val e = runCatching { load(line) }.exceptionOrNull()
             assertInstanceOf(ConfigException::class.java, e, "「$line」应当被拒：$e")
@@ -147,15 +156,32 @@ class AppConfigTest {
     @Test
     @DisplayName("非法数值在启动期被拒（不进入『带着错配置跑起来』的状态）")
     fun `非法数值被拒`() {
-        assertInstanceOf(ConfigException::class.java, runCatching { load("oecm.scheduler.maxConcurrent=abc") }.exceptionOrNull())
-        assertInstanceOf(ConfigException::class.java, runCatching { load("oecm.scheduler.maxConcurrent=0") }.exceptionOrNull())
-        assertInstanceOf(ConfigException::class.java, runCatching { load("oecm.scheduler.deviceCapacity=0") }.exceptionOrNull())
-        assertInstanceOf(ConfigException::class.java, runCatching { load("oecm.demo.port=not-a-number") }.exceptionOrNull())
+        assertInstanceOf(
+            ConfigException::class.java,
+            runCatching {
+                load("oecm.scheduler.maxConcurrent=abc")
+            }.exceptionOrNull(),
+        )
+        assertInstanceOf(
+            ConfigException::class.java,
+            runCatching { load("oecm.scheduler.maxConcurrent=0") }.exceptionOrNull(),
+        )
+        assertInstanceOf(
+            ConfigException::class.java,
+            runCatching { load("oecm.scheduler.deviceCapacity=0") }.exceptionOrNull(),
+        )
+        assertInstanceOf(
+            ConfigException::class.java,
+            runCatching { load("oecm.demo.port=not-a-number") }.exceptionOrNull(),
+        )
         // 指定了不存在的配置文件 → 也是启动期失败（打错路径不该被当成"用默认值跑"）
         assertInstanceOf(
             ConfigException::class.java,
-            runCatching { AppConfigLoader.load(configPath = Path.of("/definitely/not/here-${System.nanoTime()}.properties")) }
-                .exceptionOrNull(),
+            runCatching {
+                AppConfigLoader.load(
+                    configPath = Path.of("/definitely/not/here-${System.nanoTime()}.properties"),
+                )
+            }.exceptionOrNull(),
         )
     }
 
@@ -176,7 +202,8 @@ class AppConfigTest {
         listOf("yes", "1", "on", "enabled", "是").forEach { bad ->
             val ex = runCatching { load("oecm.sentry.startOnInspection=$bad") }.exceptionOrNull()
             assertInstanceOf(
-                ConfigException::class.java, ex,
+                ConfigException::class.java,
+                ex,
                 "'$bad' 必须被拒（不能静默按默认跑）：$ex",
             )
             assertTrue(
@@ -218,9 +245,10 @@ class AppConfigTest {
         //    本次是「用例变红」发现的（不幸中的万幸）；换名字时若碰巧落到别的已知转义上，
         //    它就会**静默通过** —— 那才是真正坏的形态。
         //    ⇒ 教训：测试夹具里的路径不要借项目名的「巧合」，要显式挑转义。
-        val e = assertThrows(ConfigException::class.java) {
-            load("oecm.plugins.dir=C:\\net\\oecm\\plugins")
-        }
+        val e =
+            assertThrows(ConfigException::class.java) {
+                load("oecm.plugins.dir=C:\\net\\oecm\\plugins")
+            }
         assertTrue(e.message!!.contains("控制字符"), "原因要说清是控制字符：${e.message}")
         assertTrue(e.message!!.contains("正斜杠"), "要给可执行的出路（正斜杠）：${e.message}")
     }

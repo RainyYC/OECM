@@ -31,7 +31,6 @@ import com.oecm.plugin.Version
  * 插件描述符里的 `spiVersion` 与之**主版本相同**即视为兼容。
  */
 object SpiVersion {
-
     /** 核心 SPI 版本。当前为 1.0.0。 */
     const val CURRENT: String = "1.0.0"
 
@@ -50,8 +49,7 @@ object SpiVersion {
      *    拼错误消息，而拼出来的消息十有八九是"不兼容"三个字——运维拿它无从下手。
      *    这里直接把"插件针对 X 编译、核心是 Y、只有主版本相同才兼容"写全。
      */
-    fun incompatibilityReason(declared: String): String? =
-        incompatibilityReasonFor(declared, CURRENT)
+    fun incompatibilityReason(declared: String): String? = incompatibilityReasonFor(declared, CURRENT)
 
     /**
      * 同 [incompatibilityReason]，但显式给出核心侧版本。
@@ -64,7 +62,10 @@ object SpiVersion {
      *    两个入口共用同一段判定逻辑（本方法），避免"测试路径与生产路径判定不一致"
      *    ——那会让测试的绿灯失去意义。
      */
-    fun incompatibilityReasonFor(declared: String, coreVersion: String): String? {
+    fun incompatibilityReasonFor(
+        declared: String,
+        coreVersion: String,
+    ): String? {
         val declaredMajor = Version.parse(declared).major
         val coreMajor = Version.parse(coreVersion).major
         if (declaredMajor == coreMajor) return null

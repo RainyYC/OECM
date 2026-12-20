@@ -25,12 +25,10 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.KeyPairGenerator
 import java.security.PublicKey
 
 class HostKeyVerificationTest {
-
     private val tempDirs = ArrayList<Path>()
 
     @AfterEach
@@ -53,8 +51,13 @@ class HostKeyVerificationTest {
 
     /** 一台真实主机的公钥（公钥不是秘密；指纹由 `ssh-keygen -lf` 实测得到）。 */
     private val realPublicKeyLine: String =
-        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCkd7VKysB1e/LwbdovoN2gE+qHdbHqGFXnNRlQNI0t5N8L4zaIXLDFgmdDoGxxBNYbks8DRSTbChi1/A5Kf2a/COJTra5WTsLicammlaKcclfbCz4NtzZ9JcqqiiB7QETDDEx/US1tULSKBnbvevx2nd4eRzTPUqFv" +
-            "M1gKDMYwzZaO5f7CrhEMc1AQkD7BZeNE6uKyvhXZi+8PJ1CjlmaumUlbfi75cVP8LsySnwj+WffNrjDreW/+Mm3FFkHzqg+eo//bsLzos2U4ww1RbVsAI0ymn48dhUtydSkvXFeCUMogh3FU8ouPdzNgrcvxnMdNxgSrh90RZlIyuQ1cKiSQJM/RmdnMi/A5oHRmNgNop2qL8x+AD7OzUSO00xJNPhOOCdBfczolkF/oYrBxVoi7BqkAgfzK6oaFSpAJQhkquBdM4ZTOMLLC+bNUJmDLGPCd7QJHiTF5XuZBl6FwVHmAZMtFaxd2oL/nPo0UqsTCyriLybt6Hc3RZPkiTPRGWdM=" +
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCkd7VKysB1e/LwbdovoN2gE+qHdbHqGFXnNRlQNI0t5N8L" +
+            "4zaIXLDFgmdDoGxxBNYbks8DRSTbChi1/A5Kf2a/COJTra5WTsLicammlaKcclfbCz4NtzZ9JcqqiiB7QETD" +
+            "DEx/US1tULSKBnbvevx2nd4eRzTPUqFvM1gKDMYwzZaO5f7CrhEMc1AQkD7BZeNE6uKyvhXZi+8PJ1Cjlmau" +
+            "mUlbfi75cVP8LsySnwj+WffNrjDreW/+Mm3FFkHzqg+eo//bsLzos2U4ww1RbVsAI0ymn48dhUtydSkvXFeC" +
+            "UMogh3FU8ouPdzNgrcvxnMdNxgSrh90RZlIyuQ1cKiSQJM/RmdnMi/A5oHRmNgNop2qL8x+AD7OzUSO00xJN" +
+            "PhOOCdBfczolkF/oYrBxVoi7BqkAgfzK6oaFSpAJQhkquBdM4ZTOMLLC+bNUJmDLGPCd7QJHiTF5XuZBl6Fw" +
+            "VHmAZMtFaxd2oL/nPo0UqsTCyriLybt6Hc3RZPkiTPRGWdM=" +
             " root@rainy-aosc"
 
     /** `ssh-keygen -l -f <上面那把公钥>` 的实测输出（本机实跑得到）。 */
@@ -68,10 +71,17 @@ class HostKeyVerificationTest {
 
     /** 造一把**不同**的密钥（用于"密钥变更"用例）。 */
     private fun anotherPublicKey(): PublicKey =
-        KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public
+        KeyPairGenerator
+            .getInstance("RSA")
+            .apply { initialize(2048) }
+            .generateKeyPair()
+            .public
 
-    private fun verifierFor(policy: HostKeyPolicy, host: String = "127.0.0.1", port: Int = 830):
-        Pair<HostKeyVerifier, MutableList<String>> {
+    private fun verifierFor(
+        policy: HostKeyPolicy,
+        host: String = "127.0.0.1",
+        port: Int = 830,
+    ): Pair<HostKeyVerifier, MutableList<String>> {
         val warnings = ArrayList<String>()
         val v = HostKeyVerifiers.create(policy, host, port) { msg -> warnings.add(msg) }
         return v to warnings
@@ -85,7 +95,8 @@ class HostKeyVerificationTest {
     fun `指纹与 OpenSSH 的 ssh-keygen 输出完全一致`() {
         val actual = HostKeyFingerprint.of(realPublicKey)
         assertEquals(
-            realPublicKeySshKeygenFingerprint, actual,
+            realPublicKeySshKeygenFingerprint,
+            actual,
             "指纹格式必须与 `ssh-keygen -lf` 一致：运维要拿它对照设备控制台/交付单，" +
                 "格式不同会把『指纹不对』误报成安全问题",
         )
@@ -135,9 +146,10 @@ class HostKeyVerificationTest {
 
     @Test
     fun `空指纹白名单被拒绝构造——fail-closed 而不是"接受一切"`() {
-        val e = assertThrows(IllegalArgumentException::class.java) {
-            HostKeyPolicy.Fingerprints(emptySet())
-        }
+        val e =
+            assertThrows(IllegalArgumentException::class.java) {
+                HostKeyPolicy.Fingerprints(emptySet())
+            }
         assertTrue(e.message!!.contains("InsecureAcceptAnyHostKey"), "要指出正确的替代做法：${e.message}")
     }
 
@@ -233,8 +245,11 @@ class HostKeyVerificationTest {
         //    `if (Files.isReadable) return` 提前返回 → 一条**永远不跑任何断言**的测试。
         //    变异验证（把"读失败"改成"当成没有记录"）因此存活——这条空洞是那样被发现的。
         //    现在：权限设不上就明确失败；设上了但读得到（以 root 运行）就明确**跳过**。
-        val posixSupported = java.nio.file.FileSystems.getDefault()
-            .supportedFileAttributeViews().contains("posix")
+        val posixSupported =
+            java.nio.file.FileSystems
+                .getDefault()
+                .supportedFileAttributeViews()
+                .contains("posix")
         org.junit.jupiter.api.Assumptions.assumeTrue(
             posixSupported,
             "文件系统不支持 POSIX 权限位，构造不出「不可读的信任库」——本用例无法验证",
@@ -273,8 +288,10 @@ class HostKeyVerificationTest {
         assertTrue(Files.exists(file), "★ 必须落盘：不落盘的 TOFU 等于不校验（本任务要防的假安全）")
 
         val content = Files.readString(file)
-        assertTrue(content.contains(HostKeyFingerprint.knownHostsLine("127.0.0.1", 830, realPublicKey)),
-            "落盘内容应是可直接复用的 known_hosts 行：$content")
+        assertTrue(
+            content.contains(HostKeyFingerprint.knownHostsLine("127.0.0.1", 830, realPublicKey)),
+            "落盘内容应是可直接复用的 known_hosts 行：$content",
+        )
 
         // 再连一次：应走"命中已有条目"的路径（仍放行）
         val (v2, _) = verifierFor(HostKeyPolicy.TrustOnFirstUse(file))
@@ -328,12 +345,13 @@ class HostKeyVerificationTest {
 
     @Test
     fun `配置的 toString 遮蔽口令，且主机密钥策略只打印文件名不泄漏目录`() {
-        val cfg = NetconfConnectConfig(
-            host = "10.0.0.9",
-            username = "u",
-            password = "超级机密口令",
-            hostKeyPolicy = HostKeyPolicy.KnownHosts(Path.of("/home/someone/.ssh/known_hosts")),
-        )
+        val cfg =
+            NetconfConnectConfig(
+                host = "10.0.0.9",
+                username = "u",
+                password = "超级机密口令",
+                hostKeyPolicy = HostKeyPolicy.KnownHosts(Path.of("/home/someone/.ssh/known_hosts")),
+            )
         val s = cfg.toString()
         assertFalse(s.contains("超级机密口令"), "口令必须被遮蔽：$s")
         assertTrue(s.contains("password=***"))
@@ -360,8 +378,11 @@ class HostKeyVerificationTest {
             System.setProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY, override.toString())
             assertEquals(override, HostKeyPolicy.defaultKnownHostsPath())
         } finally {
-            if (old == null) System.clearProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY)
-            else System.setProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY, old)
+            if (old == null) {
+                System.clearProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY)
+            } else {
+                System.setProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY, old)
+            }
         }
     }
 }
@@ -373,7 +394,6 @@ class HostKeyVerificationTest {
  * 此后"匹配任意一条即放行" ⇒ TOFU 退化成多密钥白名单。
  */
 class TofuFirstUseRaceTest {
-
     private fun keyOf(vararg seeds: Int): java.security.PublicKey {
         val gen = java.security.KeyPairGenerator.getInstance("RSA")
         gen.initialize(2048, java.security.SecureRandom().apply { setSeed(seeds.fold(0L) { a, b -> a * 31 + b }) })
@@ -382,21 +402,30 @@ class TofuFirstUseRaceTest {
 
     @Test
     @DisplayName("★★ 两个并发首连：只能写入**一条**，另一个必须被拒")
-    fun `并发首次信任只允许一个指纹`(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
+    fun `并发首次信任只允许一个指纹`(
+        @org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path,
+    ) {
         val store = dir.resolve("known_hosts")
         val k1 = keyOf(1)
         val k2 = keyOf(2)
         val threads = 2
         val start = java.util.concurrent.CountDownLatch(1)
         val done = java.util.concurrent.CountDownLatch(threads)
-        val accepted = java.util.concurrent.atomic.AtomicInteger(0)
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(threads)
+        val accepted =
+            java.util.concurrent.atomic
+                .AtomicInteger(0)
+        val pool =
+            java.util.concurrent.Executors
+                .newFixedThreadPool(threads)
 
         listOf(k1, k2).forEach { key ->
             pool.submit {
-                val verifier = HostKeyVerifiers.create(
-                    HostKeyPolicy.TrustOnFirstUse(store), "127.0.0.1", 830,
-                ) { }
+                val verifier =
+                    HostKeyVerifiers.create(
+                        HostKeyPolicy.TrustOnFirstUse(store),
+                        "127.0.0.1",
+                        830,
+                    ) { }
                 start.await()
                 if (verifier.verifyServerKey(null, null, key)) {
                     accepted.incrementAndGet()
@@ -409,11 +438,15 @@ class TofuFirstUseRaceTest {
         pool.shutdownNow()
 
         assertEquals(
-            1, accepted.get(),
+            1,
+            accepted.get(),
             "两个不同主机密钥并发首连只能有一个被信任；" +
                 "都放行意味着 TOFU 变成了多密钥白名单（accepted=" + accepted.get() + "）",
         )
-        val lines = java.nio.file.Files.readAllLines(store).filter { it.isNotBlank() }
+        val lines =
+            java.nio.file.Files
+                .readAllLines(store)
+                .filter { it.isNotBlank() }
         assertEquals(1, lines.size, "信任库里只能有一条记录，实际：" + lines)
     }
 }

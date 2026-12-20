@@ -82,22 +82,16 @@ data class TopologyEntry(
 data class RemoteSwitchPort(
     /** `sn-id`：远端设备序列号。空白 ⇒ null。 */
     val snId: String? = null,
-
     /** `ne-ip`：远端 NE 地址。全零地址（任意地址）⇒ null。 */
     val neIp: String? = null,
-
     /** `pod-id`：YANG mandatory（uint16）。0 ⇒ null（无信息）。 */
     val podId: Int? = null,
-
     /** `frame-id`：uint16。0 ⇒ null。 */
     val frameId: Int? = null,
-
     /** `slot-id`：uint16，YANG 默认 "0"（默认值本身就是"未指定"）。0 ⇒ null。 */
     val slotId: Int? = null,
-
     /** `subcard-id`：uint16。0 ⇒ null。 */
     val subcardId: Int? = null,
-
     /** `port-id`：YANG mandatory（uint16）。0 ⇒ null（**仅当整条都没有其它信息时才导致 remote=null**）。 */
     val portId: Int? = null,
 ) {
@@ -108,8 +102,14 @@ data class RemoteSwitchPort(
      * 本属性用于断言与检查层的可读性判断（等价于 `remote != null`）。
      */
     val hasAnyIdentity: Boolean
-        get() = snId != null || neIp != null || podId != null || frameId != null ||
-            slotId != null || subcardId != null || portId != null
+        get() =
+            snId != null ||
+                neIp != null ||
+                podId != null ||
+                frameId != null ||
+                slotId != null ||
+                subcardId != null ||
+                portId != null
 
     companion object {
         /**
@@ -130,15 +130,16 @@ data class RemoteSwitchPort(
             subcardId: Int?,
             portId: Int?,
         ): RemoteSwitchPort? {
-            val remote = RemoteSwitchPort(
-                snId = snId.textOrNull(),
-                neIp = neIp.ipOrNull(),
-                podId = podId.zeroOrNull(),
-                frameId = frameId.zeroOrNull(),
-                slotId = slotId.zeroOrNull(),
-                subcardId = subcardId.zeroOrNull(),
-                portId = portId.zeroOrNull(),
-            )
+            val remote =
+                RemoteSwitchPort(
+                    snId = snId.textOrNull(),
+                    neIp = neIp.ipOrNull(),
+                    podId = podId.zeroOrNull(),
+                    frameId = frameId.zeroOrNull(),
+                    slotId = slotId.zeroOrNull(),
+                    subcardId = subcardId.zeroOrNull(),
+                    portId = portId.zeroOrNull(),
+                )
             return remote.takeIf { it.hasAnyIdentity }
         }
 

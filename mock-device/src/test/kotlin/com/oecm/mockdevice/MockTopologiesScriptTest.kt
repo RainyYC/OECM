@@ -27,12 +27,12 @@ import org.junit.jupiter.api.Test
 import org.w3c.dom.Element
 
 class MockTopologiesScriptTest {
-
     private val base = "urn:ietf:params:xml:ns:netconf:base:1.0"
     private val topoNs = "urn:huawei:params:xml:ns:yang:oxc-topology"
 
     /** 现场形态（缩小规模）：远端字段**存在但全为零值/空串**。 */
-    private val topologyData = """
+    private val topologyData =
+        """
         <components xmlns="http://openconfig.net/yang/platform">
           <component><name>PORT-1-1-1</name></component>
         </components>
@@ -52,14 +52,21 @@ class MockTopologiesScriptTest {
           </topology>
         </topologies>
         <system xmlns="http://openconfig.net/yang/system"><alarms/></system>
-    """.trimIndent()
+        """.trimIndent()
 
     private fun protocol(
         responses: Map<String, String> = emptyMap(),
         dataXml: String? = topologyData,
-    ) = MockDeviceProtocol(MockDeviceConfig(responses = responses, dataXml = dataXml), 7, object : RollbackScheduler {
-        override fun schedule(timeoutSeconds: Long, action: () -> Unit): () -> Unit = { }
-    })
+    ) = MockDeviceProtocol(
+        MockDeviceConfig(responses = responses, dataXml = dataXml),
+        7,
+        object : RollbackScheduler {
+            override fun schedule(
+                timeoutSeconds: Long,
+                action: () -> Unit,
+            ): () -> Unit = { }
+        },
+    )
 
     private fun get(filter: String): String =
         """<rpc xmlns="$base" message-id="102"><get><filter type="subtree">$filter</filter></get></rpc>"""
@@ -95,8 +102,10 @@ class MockTopologiesScriptTest {
     @Test
     @DisplayName("★ 空响应形态：数据存储里没有 topologies 时返回 <data/>（不是错误，取数层负责判'取不到'）")
     fun `absent topologies yields empty data`() {
-        val reply = protocol(dataXml = """<components xmlns="http://openconfig.net/yang/platform"/>""")
-            .handleRpc(get("""<topologies xmlns="$topoNs"/>""")).reply
+        val reply =
+            protocol(dataXml = """<components xmlns="http://openconfig.net/yang/platform"/>""")
+                .handleRpc(get("""<topologies xmlns="$topoNs"/>"""))
+                .reply
 
         val data = dataOf(reply)
         assertTrue(NetconfXml.childrenNamed(data, "topologies").isEmpty())
@@ -116,8 +125,10 @@ class MockTopologiesScriptTest {
     <oxc-port>PORT-1-1-9</oxc-port>
   </topology>
 </topologies>"""
-        val reply = protocol(responses = mapOf("filter:<topologies/>" to scripted))
-            .handleRpc(get("""<topologies xmlns="$topoNs"/>""")).reply
+        val reply =
+            protocol(responses = mapOf("filter:<topologies/>" to scripted))
+                .handleRpc(get("""<topologies xmlns="$topoNs"/>"""))
+                .reply
 
         assertTrue(reply.contains("PORT-1-1-9"), "脚本内容必须被发出：$reply")
         assertTrue(
@@ -131,14 +142,22 @@ class MockTopologiesScriptTest {
     @Test
     @DisplayName("脚本规则按 filter 子串匹配：oxc-topology 命名空间的 filter 能被单独命中")
     fun `filter rule matches the topology namespace only`() {
-        val responses = mapOf(
-            "filter:<components/>" to """<components xmlns="http://openconfig.net/yang/platform"/>""",
-            "filter:<topologies/>" to """<topologies xmlns="$topoNs"><topology><oxc-port>PORT-1-1-7</oxc-port></topology></topologies>""",
-        )
+        val responses =
+            mapOf(
+                "filter:<components/>" to """<components xmlns="http://openconfig.net/yang/platform"/>""",
+                "filter:<topologies/>" to
+                    """<topologies xmlns="$topoNs"><topology><oxc-port>PORT-1-1-7</oxc-port></topology></topologies>""",
+            )
         val p = protocol(responses = responses, dataXml = null)
 
         // dataXml = null 时能拿到内容，说明命中的是脚本规则而不是数据存储
-        assertTrue(p.handleRpc(get("""<components xmlns="http://openconfig.net/yang/platform"/>""")).reply.contains("<components"))
+        assertTrue(
+            p
+                .handleRpc(
+                    get("""<components xmlns="http://openconfig.net/yang/platform"/>"""),
+                ).reply
+                .contains("<components"),
+        )
         assertTrue(p.handleRpc(get("""<topologies xmlns="$topoNs"/>""")).reply.contains("PORT-1-1-7"))
     }
 }

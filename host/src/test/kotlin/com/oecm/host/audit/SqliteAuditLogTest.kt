@@ -5,7 +5,6 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.update
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -14,8 +13,10 @@ import java.time.Instant
 
 /** 库内审计：序号连续、链自洽、被改能被发现、重开进程仍在（比文件实现多出的那条）。 */
 class SqliteAuditLogTest {
-
-    private fun rec(action: String, detail: Map<String, String> = emptyMap()): AuditRecord =
+    private fun rec(
+        action: String,
+        detail: Map<String, String> = emptyMap(),
+    ): AuditRecord =
         AuditRecord(
             at = Instant.ofEpochMilli(1000),
             actor = Actor(Subject.System("operator")),
@@ -26,7 +27,9 @@ class SqliteAuditLogTest {
 
     @Test
     @DisplayName("★ 追加两条：序号连续、快照可读回")
-    fun appendAndSnapshot(@TempDir dir: Path) {
+    fun appendAndSnapshot(
+        @TempDir dir: Path,
+    ) {
         val log = SqliteAuditLog(SqliteStore.open(dir.resolve("oecm.db")))
         log.append(rec("device.create", mapOf("device" to "oxc-a")))
         log.append(rec("device.delete"))
@@ -39,7 +42,9 @@ class SqliteAuditLogTest {
 
     @Test
     @DisplayName("★★ 重开进程：审计仍在（文件实现能做到，但库实现必须同样做到）")
-    fun survivesReopen(@TempDir dir: Path) {
+    fun survivesReopen(
+        @TempDir dir: Path,
+    ) {
         val path = dir.resolve("oecm.db")
         SqliteAuditLog(SqliteStore.open(path)).append(rec("device.create"))
         val again = SqliteAuditLog(SqliteStore.open(path))
@@ -50,7 +55,9 @@ class SqliteAuditLogTest {
 
     @Test
     @DisplayName("★★ 改内容 ⇒ 校验必须发现（链的存在意义）")
-    fun tamperIsDetected(@TempDir dir: Path) {
+    fun tamperIsDetected(
+        @TempDir dir: Path,
+    ) {
         val store = SqliteStore.open(dir.resolve("oecm.db"))
         val log = SqliteAuditLog(store)
         log.append(rec("device.create"))

@@ -33,7 +33,10 @@ import javax.xml.XMLConstants
  * 用数据类而非字符串路径，是为了让调用点写成 `Q(NS_OC_PLATFORM, "component")`，
  * 无法退化成按 local name 匹配——本地名单独出现时无法通过类型检查拿到 URI。
  */
-internal data class Q(val ns: String, val local: String) {
+internal data class Q(
+    val ns: String,
+    val local: String,
+) {
     override fun toString(): String = "{$ns}$local"
 }
 

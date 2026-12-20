@@ -15,13 +15,12 @@ package com.oecm.mockdevice
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
+import org.xml.sax.InputSource
 import java.io.StringReader
 import java.io.StringWriter
 import javax.xml.parsers.DocumentBuilderFactory
-import org.xml.sax.InputSource
 
 internal object NetconfXml {
-
     /** NETCONF base 1.0 命名空间（§3 报文都用它）。 */
     const val BASE_NS: String = "urn:ietf:params:xml:ns:netconf:base:1.0"
 
@@ -61,8 +60,7 @@ internal object NetconfXml {
      * 声明、注释、处理指令、前导空白、命名空间前缀，任意一种合法写法都会让猜测落空，
      * 而落空的后果不是"报错"，是**静默走错分支**（详见 ResponseRules.isFullReply 的注释）。
      */
-    fun rootElementName(xml: String): String? =
-        parseOrNull(xml)?.documentElement?.let { name(it) }
+    fun rootElementName(xml: String): String? = parseOrNull(xml)?.documentElement?.let { name(it) }
 
     /**
      * 解析一段**片段**（可能没有唯一根元素、可能带 XML 声明）。
@@ -80,8 +78,10 @@ internal object NetconfXml {
     }
 
     /** 创建带 base 命名空间的元素。 */
-    fun baseElement(doc: Document, localName: String): Element =
-        doc.createElementNS(BASE_NS, localName)
+    fun baseElement(
+        doc: Document,
+        localName: String,
+    ): Element = doc.createElementNS(BASE_NS, localName)
 
     fun childElements(parent: Element?): List<Element> {
         parent ?: return emptyList()
@@ -96,11 +96,15 @@ internal object NetconfXml {
 
     fun childElements(parent: Document): List<Element> = childElements(parent.documentElement)
 
-    fun firstChild(parent: Element?, localName: String): Element? =
-        childElements(parent).firstOrNull { it.localName == localName }
+    fun firstChild(
+        parent: Element?,
+        localName: String,
+    ): Element? = childElements(parent).firstOrNull { it.localName == localName }
 
-    fun childrenNamed(parent: Element, localName: String): List<Element> =
-        childElements(parent).filter { it.localName == localName }
+    fun childrenNamed(
+        parent: Element,
+        localName: String,
+    ): List<Element> = childElements(parent).filter { it.localName == localName }
 
     /** 元素名字：命名空间感知解析器给出 localName，非感知时退回 tagName 去前缀。 */
     fun name(e: Element): String = e.localName ?: e.tagName.substringAfterLast(':')
@@ -108,7 +112,10 @@ internal object NetconfXml {
     /**
      * 名字匹配（mock 的宽松度）：localName 必须相同；命名空间按 [namespacesCompatible] 判。
      */
-    fun namesMatch(filter: Element, data: Element): Boolean {
+    fun namesMatch(
+        filter: Element,
+        data: Element,
+    ): Boolean {
         if (name(filter) != name(data)) return false
         return namespacesCompatible(filter.namespaceURI, data.namespaceURI)
     }
@@ -124,28 +131,46 @@ internal object NetconfXml {
      * ⚠️ 代价说清：mock 因此**无法**用来验证"客户端把 filter 的命名空间写错了"——
      *    那是真机的职责（真机会返回空 data）。mock 只验证协议/行为，不验证模型命名空间。
      */
-    fun namespacesCompatible(a: String?, b: String?): Boolean {
+    fun namespacesCompatible(
+        a: String?,
+        b: String?,
+    ): Boolean {
         val wildcardA = a == null || a == BASE_NS
         val wildcardB = b == null || b == BASE_NS
         return wildcardA || wildcardB || a == b
     }
 
     /** `nc:operation` 属性（base 命名空间）。 */
-    fun operationOf(e: Element): String? =
-        e.getAttributeNS(BASE_NS, "operation").takeIf { it.isNotBlank() }
+    fun operationOf(e: Element): String? = e.getAttributeNS(BASE_NS, "operation").takeIf { it.isNotBlank() }
 
-    fun setOperation(e: Element, op: String) {
+    fun setOperation(
+        e: Element,
+        op: String,
+    ) {
         e.setAttributeNS(BASE_NS, "$NC_PREFIX:operation", op)
     }
 
-    fun serialize(node: Node, withDeclaration: Boolean = false): String {
-        val factory = javax.xml.transform.TransformerFactory.newInstance()
+    fun serialize(
+        node: Node,
+        withDeclaration: Boolean = false,
+    ): String {
+        val factory =
+            javax.xml.transform.TransformerFactory
+                .newInstance()
         val transformer = factory.newTransformer()
-        transformer.setOutputProperty(javax.xml.transform.OutputKeys.OMIT_XML_DECLARATION, if (withDeclaration) "no" else "yes")
+        transformer.setOutputProperty(
+            javax.xml.transform.OutputKeys.OMIT_XML_DECLARATION,
+            if (withDeclaration) "no" else "yes",
+        )
         transformer.setOutputProperty(javax.xml.transform.OutputKeys.ENCODING, "UTF-8")
         transformer.setOutputProperty(javax.xml.transform.OutputKeys.INDENT, "no")
         val out = StringWriter()
-        transformer.transform(javax.xml.transform.dom.DOMSource(node), javax.xml.transform.stream.StreamResult(out))
+        transformer.transform(
+            javax.xml.transform.dom
+                .DOMSource(node),
+            javax.xml.transform.stream
+                .StreamResult(out),
+        )
         return out.toString()
     }
 
@@ -153,7 +178,10 @@ internal object NetconfXml {
     fun innerXml(e: Element): String = childElements(e).joinToString("") { serialize(it) }
 
     /** 深拷贝元素（跨文档拷贝必须先 import）。 */
-    fun copyOf(doc: Document, e: Element): Element = doc.importNode(e, true) as Element
+    fun copyOf(
+        doc: Document,
+        e: Element,
+    ): Element = doc.importNode(e, true) as Element
 
     /**
      * 把 `message-id` 改成设备端看到的那个。
@@ -161,7 +189,10 @@ internal object NetconfXml {
      * ⚠️ 真实设备**回显**客户端的 message-id；mock 必须同样回显，否则
      *    "客户端在校验 message-id"这件事永远测不出来（客户端收什么就是什么）。
      */
-    fun withMessageId(replyXml: String, messageId: String?): String {
+    fun withMessageId(
+        replyXml: String,
+        messageId: String?,
+    ): String {
         if (messageId == null) return replyXml
         return try {
             val doc = parse(replyXml)
@@ -177,12 +208,13 @@ internal object NetconfXml {
         }
     }
 
-    private fun newBuilder(): DocumentBuilderFactory = DocumentBuilderFactory.newInstance().apply {
-        isNamespaceAware = true
-        isExpandEntityReferences = false
-        // 关掉 DTD/外部实体：mock 不需要，且这是"默认安全"的做法。
-        runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-        runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-        runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-    }
+    private fun newBuilder(): DocumentBuilderFactory =
+        DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            isExpandEntityReferences = false
+            // 关掉 DTD/外部实体：mock 不需要，且这是"默认安全"的做法。
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        }
 }

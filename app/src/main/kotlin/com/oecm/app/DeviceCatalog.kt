@@ -24,7 +24,6 @@ internal class DeviceCatalog(
     /** ★ **唯一的真相来源**（t80）：设备表。没有"配置设备"这回事了。 */
     private val store: DeviceTable,
 ) {
-
     /** 当前在册设备 = 设备表里的全部设备。 */
     fun profiles(): List<DeviceProfile> =
         store.list().map { d ->

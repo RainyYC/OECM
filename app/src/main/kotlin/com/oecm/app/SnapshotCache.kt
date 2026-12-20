@@ -35,7 +35,6 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** 每设备最近一份成功取到的快照。见文件头。 */
 class SnapshotCache {
-
     private val byDevice = ConcurrentHashMap<String, DeviceSnapshot>()
 
     /** 存一份（**成功**取到的才存：取数失败时引擎不会给出快照）。 */
@@ -83,14 +82,15 @@ class SnapshotCache {
  * ============================================================================
  */
 internal object SentryPorts {
-
     /**
      * 从"该设备最近一份快照"推导哨兵能力口。
      *
      * @return null = 没有历史快照（**不知道**，不是"没有口"）；否则为排好序的口名（可能为空）
      */
-    fun fromSnapshot(cache: SnapshotCache, deviceId: String): List<String>? =
-        cache.get(deviceId)?.let { capablePorts(it) }
+    fun fromSnapshot(
+        cache: SnapshotCache,
+        deviceId: String,
+    ): List<String>? = cache.get(deviceId)?.let { capablePorts(it) }
 
     /**
      * 快照里**能收哨兵写**的口名（`sentryConfig` 非空），按名字排序。

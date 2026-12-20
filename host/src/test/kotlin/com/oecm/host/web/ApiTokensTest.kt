@@ -28,15 +28,20 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 
 class ApiTokensTest {
-
     @AfterEach
     fun tearDown() {
         Redactor.resetForTest()
     }
 
-    private fun entries(vararg pairs: Pair<String, CallerSource>) = pairs.mapIndexed { i, (token, source) ->
-        ApiTokenEntry(com.oecm.host.security.Secret.of(token), "user$i", source)
-    }
+    private fun entries(vararg pairs: Pair<String, CallerSource>) =
+        pairs.mapIndexed { i, (token, source) ->
+            ApiTokenEntry(
+                com.oecm.host.security.Secret
+                    .of(token),
+                "user$i",
+                source,
+            )
+        }
 
     // ========================================================================
     // 一、首次生成
@@ -44,7 +49,9 @@ class ApiTokensTest {
 
     @Test
     @DisplayName("★ 首次启动生成令牌文件：权限 0600、两条（人 / Agent）、可被重新读回")
-    fun createsFileWithStrictPermissions(@TempDir dir: Path) {
+    fun createsFileWithStrictPermissions(
+        @TempDir dir: Path,
+    ) {
         val path = dir.resolve("api-auth.tsv")
         val file = ApiTokenFile.loadOrCreate(path, registerForRedaction = false)
 
@@ -86,12 +93,13 @@ class ApiTokensTest {
     @Test
     @DisplayName("★ 解析：注释与空行被忽略，正常行解析出令牌/用户/来源")
     fun parsesNormalLines() {
-        val text = """
+        val text =
+            """
             ${ApiTokenFile.HEADER}
             
             token-aaaaaaaaaaaaaaaa  alice   human
             token-bbbbbbbbbbbbbbbb  dsh-agent   agent
-        """.trimIndent()
+            """.trimIndent()
 
         val entries = ApiTokenFile.parse(Path.of("/x/tokens"), text)
 
@@ -110,19 +118,22 @@ class ApiTokensTest {
             ApiTokenFile.parse(path, "token-aaaaaaaaaaaaaaaa alice")
         }
         // 来源无法识别（不兜底、不猜）
-        val unknownSource = assertThrows(ApiTokenFileException::class.java) {
-            ApiTokenFile.parse(path, "token-aaaaaaaaaaaaaaaa alice robot")
-        }
+        val unknownSource =
+            assertThrows(ApiTokenFileException::class.java) {
+                ApiTokenFile.parse(path, "token-aaaaaaaaaaaaaaaa alice robot")
+            }
         assertTrue(unknownSource.message!!.contains("来源无法识别"), unknownSource.message!!)
         // 令牌过短（可被爆破 ⇒ 别人能冒充人）
-        val shortToken = assertThrows(ApiTokenFileException::class.java) {
-            ApiTokenFile.parse(path, "short alice human")
-        }
+        val shortToken =
+            assertThrows(ApiTokenFileException::class.java) {
+                ApiTokenFile.parse(path, "short alice human")
+            }
         assertTrue(shortToken.message!!.contains("过短"), shortToken.message!!)
         // 重复令牌（同一令牌映射两个身份 ⇒ 来源重新不可判定）
-        val duplicated = assertThrows(ApiTokenFileException::class.java) {
-            ApiTokenFile.parse(path, "token-aaaaaaaaaaaaaaaa alice human\ntoken-aaaaaaaaaaaaaaaa bob agent")
-        }
+        val duplicated =
+            assertThrows(ApiTokenFileException::class.java) {
+                ApiTokenFile.parse(path, "token-aaaaaaaaaaaaaaaa alice human\ntoken-aaaaaaaaaaaaaaaa bob agent")
+            }
         assertTrue(duplicated.message!!.contains("重复令牌"), duplicated.message!!)
         // 只有注释/空行 ⇒ 全部 401，属于配置错误，必须启动期就报出来
         assertThrows(ApiTokenFileException::class.java) {
@@ -134,10 +145,11 @@ class ApiTokensTest {
     @DisplayName("★ 错误信息里不得回显令牌（连被拒行的内容都不给）")
     fun errorMessagesDoNotEchoTokens() {
         val secret = "token-supersecret-aaaaaaaa"
-        val thrown = assertThrows(ApiTokenFileException::class.java) {
-            // 令牌过短 → 报错里会提到"第 N 行"，但不得带上那一行的内容
-            ApiTokenFile.parse(Path.of("/x/tokens"), "short $secret human")
-        }
+        val thrown =
+            assertThrows(ApiTokenFileException::class.java) {
+                // 令牌过短 → 报错里会提到"第 N 行"，但不得带上那一行的内容
+                ApiTokenFile.parse(Path.of("/x/tokens"), "short $secret human")
+            }
         assertFalse(thrown.message!!.contains("supersecret"), "报错不得回显令牌内容：${thrown.message}")
     }
 
@@ -147,15 +159,18 @@ class ApiTokensTest {
 
     @Test
     @DisplayName("★★ 已存在的令牌文件权限过宽 ⇒ **拒绝启动**，并指出怎么修（createFile 只保护新建）")
-    fun rejectsExistingFileWithLoosePermissions(@TempDir dir: Path) {
+    fun rejectsExistingFileWithLoosePermissions(
+        @TempDir dir: Path,
+    ) {
         val path = dir.resolve("api-auth.tsv")
         // 模拟"旧版本建的 / 运维拷进来的 / 从备份还原的"：内容合法，但权限宽松
         Files.writeString(path, "token-aaaaaaaaaaaaaaaa alice human\n")
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-r--r--"))
 
-        val thrown = assertThrows(ApiTokenFileException::class.java) {
-            ApiTokenFile.loadOrCreate(path, registerForRedaction = false)
-        }
+        val thrown =
+            assertThrows(ApiTokenFileException::class.java) {
+                ApiTokenFile.loadOrCreate(path, registerForRedaction = false)
+            }
         assertTrue(thrown.message!!.contains("拒绝启动"), thrown.message!!)
         assertTrue(thrown.message!!.contains("rw-r--r--"), "报错要给出实际权限：${thrown.message}")
         assertTrue(thrown.message!!.contains("chmod 600"), "报错要说清怎么修：${thrown.message}")
@@ -169,7 +184,9 @@ class ApiTokensTest {
 
     @Test
     @DisplayName("★ 0600 的既有文件正常加载（严格检查不能误伤正常部署）")
-    fun acceptsExistingFileWithOwnerOnlyPermissions(@TempDir dir: Path) {
+    fun acceptsExistingFileWithOwnerOnlyPermissions(
+        @TempDir dir: Path,
+    ) {
         val path = dir.resolve("api-auth.tsv")
         Files.writeString(path, "token-aaaaaaaaaaaaaaaa alice human\n")
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
@@ -199,11 +216,12 @@ class ApiTokensTest {
             assertThrows(ApiTokenFileException::class.java) {
                 TokenFilePermissions.requireOwnerOnly(
                     path,
-                    perms = setOf(
-                        java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-                        java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
-                        java.nio.file.attribute.PosixFilePermission.GROUP_READ,
-                    ),
+                    perms =
+                        setOf(
+                            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+                            java.nio.file.attribute.PosixFilePermission.GROUP_READ,
+                        ),
                     log = Logs.logger("test"),
                 )
             }
@@ -237,12 +255,23 @@ class ApiTokensTest {
     @Test
     @DisplayName("★ 校验：正确令牌通过并给出（身份 + 来源）；错令牌/空令牌一律 null")
     fun verifierMatchesOnlyExactTokens() {
-        val verifier = ApiTokenVerifier(
-            listOf(
-                ApiTokenEntry(com.oecm.host.security.Secret.of("human-token-0123456789ab"), "operator", CallerSource.HUMAN),
-                ApiTokenEntry(com.oecm.host.security.Secret.of("agent-token-0123456789ab"), "dsh-agent", CallerSource.AGENT),
-            ),
-        )
+        val verifier =
+            ApiTokenVerifier(
+                listOf(
+                    ApiTokenEntry(
+                        com.oecm.host.security.Secret
+                            .of("human-token-0123456789ab"),
+                        "operator",
+                        CallerSource.HUMAN,
+                    ),
+                    ApiTokenEntry(
+                        com.oecm.host.security.Secret
+                            .of("agent-token-0123456789ab"),
+                        "dsh-agent",
+                        CallerSource.AGENT,
+                    ),
+                ),
+            )
 
         assertEquals(
             AuthenticatedCaller("operator", CallerSource.HUMAN),
@@ -261,9 +290,17 @@ class ApiTokensTest {
 
     @Test
     @DisplayName("★ 令牌登记进脱敏器：即便被误拼进日志也会被抹成 ***")
-    fun tokenIsRegisteredForRedaction(@TempDir dir: Path) {
+    fun tokenIsRegisteredForRedaction(
+        @TempDir dir: Path,
+    ) {
         val file = ApiTokenFile.loadOrCreate(dir.resolve("api-auth.tsv"))
-        val plain = String(file.entries.first().token.revealForSessionUse())
+        val plain =
+            String(
+                file.entries
+                    .first()
+                    .token
+                    .revealForSessionUse(),
+            )
 
         // ⚠️ 断言"值被抹掉"，而不是"整串等于 ***"：方案名（Bearer）不是秘密，
         //    保留它反而让日志可读（"这里本该有令牌"这件事本身有信息量）。
@@ -313,13 +350,22 @@ class ApiTokensTest {
 
     @Test
     @DisplayName("★★ 令牌文件可以只存 sha256（文件泄漏 ≠ 令牌泄漏）；明文形态仍然兼容")
-    fun hashedTokensAreAccepted(@TempDir dir: Path) {
-        val token = "0123456789abcdef0123456789abcdef"     // 32 字符，明文形态也合法
-        val hex = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
+    fun hashedTokensAreAccepted(
+        @TempDir dir: Path,
+    ) {
+        val token = "0123456789abcdef0123456789abcdef" // 32 字符，明文形态也合法
+        val hex =
+            java.security.MessageDigest
+                .getInstance("SHA-256")
+                .digest(token.toByteArray())
+                .joinToString("") { "%02x".format(it) }
         val file = dir.resolve("api-auth.tsv")
         Files.writeString(file, "sha256:$hex operator human\n")
-        Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+        Files.setPosixFilePermissions(
+            file,
+            java.nio.file.attribute.PosixFilePermissions
+                .fromString("rw-------"),
+        )
 
         val loaded = ApiTokenFile.loadOrCreate(file)
         val verifier = loaded.verifier()

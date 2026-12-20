@@ -24,8 +24,8 @@ import org.junit.jupiter.api.Test
  *    因为它**不报错**：插件要么拒绝运行（响），要么按缺省值跑（静默）。
  */
 class PluginReadsHostViewTest {
-
-    private val yaml = """
+    private val yaml =
+        """
         version: 1
         defaults:
           power_no_light_dbm: -60.0
@@ -45,14 +45,14 @@ class PluginReadsHostViewTest {
               - { role: SR1, ports: [PORT-1-1-SR1] }
               - { role: MONT, ports: [PORT-1-1-MONT] }
             not_applicable_ports: [PORT-1-11-MONT, PORT-1-11-MONR]
-    """.trimIndent()
+        """.trimIndent()
 
     @Test
     @DisplayName("★ 真插件的 CheckConfigReader 能读本层的视图：阈值/角色/规则/缺省策略全部落位")
     fun `真插件能读本层的视图`() {
         val parsed = ChecksConfigYaml.parse(yaml, source = "contract.yaml")
         assertTrue(parsed.ok, parsed.describe())
-        val view = parsed.document!!.viewFor("3")!!  // JUnit 的 assertNotNull 返回 void，不能当值用
+        val view = parsed.document!!.viewFor("3")!! // JUnit 的 assertNotNull 返回 void，不能当值用
 
         // ★ 唯一有意义的断言：把视图交给插件，让它自己解析
         val cfg = CheckConfigReader.read(view)
@@ -71,16 +71,17 @@ class PluginReadsHostViewTest {
     @Test
     @DisplayName("★ 反向：本层视图**没有** role_rules 时，真插件必须拒绝运行（证明它真的读了配置、不是走过场）")
     fun `缺键时真插件拒绝运行`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                where: { port_role: [BUSINESS] }
-                metric: m
-                rule: { kind: equals_when_idle, value_dbm: -60.0 }
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    where: { port_role: [BUSINESS] }
+                    metric: m
+                    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+                """.trimIndent(),
+            )
         assertTrue(parsed.ok, parsed.describe())
         val view = parsed.document!!.viewFor("3")!!
 

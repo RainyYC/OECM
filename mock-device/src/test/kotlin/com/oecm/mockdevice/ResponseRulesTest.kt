@@ -23,9 +23,9 @@ import org.junit.jupiter.api.Test
  */
 @DisplayName("响应脚本：完整回复判定（按 XML 结构，不按字符串前缀）")
 class ResponseRulesTest {
-
     /** 与 app 的样本同形：`<rpc-reply>` 里是 `<data>`，data 里是 openconfig 的 components。 */
-    private val reply = """
+    private val reply =
+        """
         <rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1">
           <data>
             <components xmlns="http://openconfig.net/yang/platform">
@@ -33,22 +33,22 @@ class ResponseRulesTest {
             </components>
           </data>
         </rpc-reply>
-    """.trimIndent()
+        """.trimIndent()
 
     private val decl = """<?xml version="1.0" encoding="UTF-8"?>"""
 
-    private val docComment = """
+    private val docComment =
+        """
         <!--
           demo 样本：全量 <get> 的回复（形状与 §4.1 真机样本一致，规模缩小到 3 个组件）
 
           注释里故意出现 <?xml 与 <rpc-reply> 字样：用字符串判定的实现会被它们带偏。
         -->
-    """.trimIndent()
+        """.trimIndent()
 
     @Nested
     @DisplayName("必须判为 true：所有合法的前言写法")
     inner class FullReplyForms {
-
         @Test
         @DisplayName("① 无声明无注释")
         fun `no declaration no comment`() {
@@ -109,11 +109,14 @@ class ResponseRulesTest {
     @Nested
     @DisplayName("必须判为 false：不是完整回复的形态（且不得抛异常）")
     inner class NotFullReply {
-
         @Test
         @DisplayName("data 片段 / 裸 <data> / 其它根元素")
         fun `fragments and other roots`() {
-            assertFalse(ResponseRules.isFullReply("<components xmlns=\"http://openconfig.net/yang/platform\"><component/></components>"))
+            assertFalse(
+                ResponseRules.isFullReply(
+                    "<components xmlns=\"http://openconfig.net/yang/platform\"><component/></components>",
+                ),
+            )
             assertFalse(ResponseRules.isFullReply("<data><components/></data>"))
             assertFalse(ResponseRules.isFullReply("<ok/>"))
         }
@@ -138,13 +141,20 @@ class ResponseRulesTest {
         @Test
         @DisplayName("非法 XML / 非 XML 文本：判 false，且判定函数不得抛异常")
         fun `malformed input returns false without throwing`() {
-            val hostile = listOf(
-                "<rpc-reply><data>",              // 未闭合
-                "<rpc-reply/>trailing",           // 根元素后有垃圾
-                "<", "<!--", "<![CDATA[", "<?xml", "</>",
-                "hello", "{}", "\uFEFF",
-                "<rpc-reply><a></b></rpc-reply>", // 标签不配对
-            )
+            val hostile =
+                listOf(
+                    "<rpc-reply><data>", // 未闭合
+                    "<rpc-reply/>trailing", // 根元素后有垃圾
+                    "<",
+                    "<!--",
+                    "<![CDATA[",
+                    "<?xml",
+                    "</>",
+                    "hello",
+                    "{}",
+                    "\uFEFF",
+                    "<rpc-reply><a></b></rpc-reply>", // 标签不配对
+                )
             for (input in hostile) {
                 assertDoesNotThrow(
                     { ResponseRules.isFullReply(input) },
@@ -158,7 +168,6 @@ class ResponseRulesTest {
     @Nested
     @DisplayName("规则匹配仍是有意的文本匹配（那是匹配语言，不是形态判定）")
     inner class RuleMatching {
-
         // 顺序即优先级：先放裸子串规则，才能验证"按 Map 顺序取首条命中"。
         private val rules = ResponseRules(mapOf("<components" to "<b/>", "tag:get" to "<a/>"))
 
@@ -172,11 +181,12 @@ class ResponseRulesTest {
             )
             assertEquals(
                 "<components",
-                rules.match(
-                    "<rpc message-id=\"1\"><get><filter><components/></filter></get></rpc>",
-                    "get",
-                    "<components/>",
-                )?.rule,
+                rules
+                    .match(
+                        "<rpc message-id=\"1\"><get><filter><components/></filter></get></rpc>",
+                        "get",
+                        "<components/>",
+                    )?.rule,
                 "裸子串规则在列表中更靠前，应先命中",
             )
         }

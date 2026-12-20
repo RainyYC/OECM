@@ -21,14 +21,14 @@
  */
 package com.oecm.host.web
 
-import com.oecm.host.web.AccessDecision
-import com.oecm.host.web.AccessPolicy
 import com.oecm.host.audit.AuditResult
 import com.oecm.host.audit.InMemoryAuditLog
 import com.oecm.host.security.CapturingLogBackend
 import com.oecm.host.security.Logs
 import com.oecm.host.security.Redactor
 import com.oecm.host.security.Secret
+import com.oecm.host.web.AccessDecision
+import com.oecm.host.web.AccessPolicy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -55,7 +55,6 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @Timeout(30)
 class HttpApiServerTest {
-
     private val humanToken = "human-token-0123456789abcdef"
     private val agentToken = "agent-token-0123456789abcdef"
 
@@ -63,12 +62,13 @@ class HttpApiServerTest {
     private val auditLog = InMemoryAuditLog()
     private lateinit var capture: CapturingLogBackend
 
-    private fun verifier() = ApiTokenVerifier(
-        listOf(
-            ApiTokenEntry(Secret.of(humanToken), "operator", CallerSource.HUMAN),
-            ApiTokenEntry(Secret.of(agentToken), "dsh-agent", CallerSource.AGENT),
-        ),
-    )
+    private fun verifier() =
+        ApiTokenVerifier(
+            listOf(
+                ApiTokenEntry(Secret.of(humanToken), "operator", CallerSource.HUMAN),
+                ApiTokenEntry(Secret.of(agentToken), "dsh-agent", CallerSource.AGENT),
+            ),
+        )
 
     @BeforeEach
     fun setUp() {
@@ -88,12 +88,13 @@ class HttpApiServerTest {
 
     /** 起一个只带计数替身路由的服务（`port = 0`：不写死端口）。 */
     private fun serverWithCountingRoute(calls: AtomicInteger = AtomicInteger(0)): Pair<HttpApiServer, AtomicInteger> {
-        val s = HttpApiServer(
-            requestedPort = 0,
-            verifier = verifier(),
-            audit = ApiAccessAudit(auditLog, clock),
-        )
-        s.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) {
+        val s =
+            HttpApiServer(
+                requestedPort = 0,
+                verifier = verifier(),
+                audit = ApiAccessAudit(auditLog, clock),
+            )
+        s.register("GET", "/api/ping", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
             calls.incrementAndGet()
             WebResponse.json("""{"pong":true}""")
         }
@@ -101,11 +102,19 @@ class HttpApiServerTest {
         return s to calls
     }
 
-    private fun get(port: Int, path: String, authorization: String? = null, extra: Map<String, String> = emptyMap()): HttpResponse<String> {
+    private fun get(
+        port: Int,
+        path: String,
+        authorization: String? = null,
+        extra: Map<String, String> = emptyMap(),
+    ): HttpResponse<String> {
         val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).GET()
         authorization?.let { builder.header("Authorization", it) }
         extra.forEach { (k, v) -> builder.header(k, v) }
-        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
+        return HttpClient
+            .newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build()
             .send(builder.build(), HttpResponse.BodyHandlers.ofString())
     }
 
@@ -131,19 +140,22 @@ class HttpApiServerTest {
     @DisplayName("★ 反向证据：本机的非回环地址上**没有**监听（有非回环地址时才跑）")
     fun notListeningOnNonLoopbackAddress() {
         serverWithCountingRoute().first.use { server ->
-            val candidates = InetAddress.getAllByName(InetAddress.getLocalHost().hostName)
-                .filter { !it.isLoopbackAddress && it.address.size == 4 }
+            val candidates =
+                InetAddress
+                    .getAllByName(InetAddress.getLocalHost().hostName)
+                    .filter { !it.isLoopbackAddress && it.address.size == 4 }
             if (candidates.isEmpty()) {
                 // 环境没有非回环地址：这条断言无法构造，如实跳过（而不是假装通过）。
                 return@use
             }
             val other = candidates.first()
             // 连自己的非回环地址：应当"连接被拒"（若监听了 0.0.0.0，这里会连上）。
-            val refused = runCatching {
-                java.net.Socket().use { socket ->
-                    socket.connect(InetSocketAddress(other, server.port), 1000)
-                }
-            }.isFailure
+            val refused =
+                runCatching {
+                    java.net.Socket().use { socket ->
+                        socket.connect(InetSocketAddress(other, server.port), 1000)
+                    }
+                }.isFailure
             assertTrue(refused, "非回环地址 ${other.hostAddress}:${server.port} 不该可连（只允许回环监听）")
         }
     }
@@ -227,11 +239,13 @@ class HttpApiServerTest {
         val (server, calls) = serverWithCountingRoute()
         server.use {
             // 客户端**声称**自己是人（还顺手声称了别人的身份）——两者都必须被忽略
-            val res = get(
-                server.port, "/api/ping",
-                authorization = "Bearer $agentToken",
-                extra = mapOf("X-OECM-Source" to "human", "X-OECM-User" to "operator"),
-            )
+            val res =
+                get(
+                    server.port,
+                    "/api/ping",
+                    authorization = "Bearer $agentToken",
+                    extra = mapOf("X-OECM-Source" to "human", "X-OECM-User" to "operator"),
+                )
 
             assertEquals(200, res.statusCode())
             assertEquals(1, calls.get())
@@ -301,13 +315,15 @@ class HttpApiServerTest {
     fun wrongMethodIs405() {
         val (server, _) = serverWithCountingRoute()
         server.use {
-            val res = HttpClient.newHttpClient().send(
-                HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port}/api/ping"))
-                    .header("Authorization", "Bearer $humanToken")
-                    .POST(HttpRequest.BodyPublishers.ofString("{}"))
-                    .build(),
-                HttpResponse.BodyHandlers.ofString(),
-            )
+            val res =
+                HttpClient.newHttpClient().send(
+                    HttpRequest
+                        .newBuilder(URI("http://127.0.0.1:${server.port}/api/ping"))
+                        .header("Authorization", "Bearer $humanToken")
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
 
             assertEquals(405, res.statusCode())
             assertTrue(res.body().contains("method_not_allowed"), res.body())
@@ -318,12 +334,13 @@ class HttpApiServerTest {
     @DisplayName("★ handler 抛异常 → 500，响应体**不含堆栈**（细节只进服务端日志与审计）")
     fun handlerExceptionYields500WithoutStackTrace() {
         val secretDetail = "internal-table-name-xyz"
-        val server = HttpApiServer(
-            requestedPort = 0,
-            verifier = verifier(),
-            audit = ApiAccessAudit(auditLog, clock),
-        )
-        server.register("GET", "/api/boom", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) {
+        val server =
+            HttpApiServer(
+                requestedPort = 0,
+                verifier = verifier(),
+                audit = ApiAccessAudit(auditLog, clock),
+            )
+        server.register("GET", "/api/boom", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
             throw IllegalStateException("$secretDetail: 连接池已关闭")
         }
         server.start()
@@ -353,11 +370,12 @@ class HttpApiServerTest {
     fun portInUseFailsLoudly() {
         // 显式绑回环：与实现绑同一地址，冲突才是确定的（绑 0.0.0.0 在部分内核上不挡回环绑定）
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { occupied ->
-            val server = HttpApiServer(
-                requestedPort = occupied.localPort,
-                verifier = verifier(),
-                audit = ApiAccessAudit(auditLog, clock),
-            )
+            val server =
+                HttpApiServer(
+                    requestedPort = occupied.localPort,
+                    verifier = verifier(),
+                    audit = ApiAccessAudit(auditLog, clock),
+                )
             val thrown = assertThrows(WebServerStartupException::class.java) { server.start() }
             assertTrue(
                 thrown.message!!.contains("无法绑定"),
@@ -371,14 +389,36 @@ class HttpApiServerTest {
     @DisplayName("注册期契约：方法白名单 / 路径形状 / 重复路由 / start 之后不得注册")
     fun registrationContract() {
         val server = HttpApiServer(requestedPort = 0, verifier = verifier(), audit = ApiAccessAudit(auditLog, clock))
-        assertThrows(IllegalArgumentException::class.java) { server.register("GETT", "/api/x", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") } }
-        assertThrows(IllegalArgumentException::class.java) { server.register("GET", "api/x", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") } }
-        assertThrows(IllegalArgumentException::class.java) { server.register("GET", "/api/x?y=1", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") } }
-        server.register("GET", "/api/x", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") }
-        assertThrows(IllegalStateException::class.java) { server.register("GET", "/api/x", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") } }
+        assertThrows(IllegalArgumentException::class.java) {
+            server.register("GETT", "/api/x", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                WebResponse.json("{}")
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            server.register("GET", "api/x", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                WebResponse.json("{}")
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            server.register("GET", "/api/x?y=1", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                WebResponse.json("{}")
+            }
+        }
+        server.register("GET", "/api/x", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+            WebResponse.json("{}")
+        }
+        assertThrows(IllegalStateException::class.java) {
+            server.register("GET", "/api/x", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                WebResponse.json("{}")
+            }
+        }
         server.start()
         server.use {
-            assertThrows(IllegalStateException::class.java) { server.register("GET", "/api/y", AccessPolicy.custom("test-allow") { _,_ -> AccessDecision.Allow }) { WebResponse.json("{}") } }
+            assertThrows(IllegalStateException::class.java) {
+                server.register("GET", "/api/y", AccessPolicy.custom("test-allow") { _, _ -> AccessDecision.Allow }) {
+                    WebResponse.json("{}")
+                }
+            }
             assertThrows(IllegalStateException::class.java) { server.start() }
         }
     }

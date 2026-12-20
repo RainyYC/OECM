@@ -28,17 +28,17 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 class TopologyRemoteTest {
-
     /** 现场形态：远端字段全为零值/空。 */
-    private fun liveShape() = RemoteSwitchPort.of(
-        snId = "",
-        neIp = "0:0:0:0:0:0:0:0",
-        podId = 0,
-        frameId = 0,
-        slotId = 0,
-        subcardId = 0,
-        portId = 0,
-    )
+    private fun liveShape() =
+        RemoteSwitchPort.of(
+            snId = "",
+            neIp = "0:0:0:0:0:0:0:0",
+            podId = 0,
+            frameId = 0,
+            slotId = 0,
+            subcardId = 0,
+            portId = 0,
+        )
 
     @Test
     @DisplayName("★ 现场形态（全零/空）⇒ null，而不是补零对象")
@@ -55,15 +55,16 @@ class TopologyRemoteTest {
     @Test
     @DisplayName("★★ 合取判据：port-id=0 但 ne-ip 真实 ⇒ 仍算已知（挡住'见到 0 就判未填'）")
     fun anyIdentityMeansKnown() {
-        val remote = RemoteSwitchPort.of(
-            snId = null,
-            neIp = "10.1.2.3",
-            podId = 0,
-            frameId = 0,
-            slotId = 0,
-            subcardId = 0,
-            portId = 0,
-        )
+        val remote =
+            RemoteSwitchPort.of(
+                snId = null,
+                neIp = "10.1.2.3",
+                podId = 0,
+                frameId = 0,
+                slotId = 0,
+                subcardId = 0,
+                portId = 0,
+            )
 
         assertNotNull(remote, "ne-ip 真实说明远端确实存在，不能因为 port-id=0 就整条判为未填")
         assertEquals("10.1.2.3", remote!!.neIp)
@@ -84,7 +85,15 @@ class TopologyRemoteTest {
     @Test
     @DisplayName("★ 全零地址的各种书写形式都算无信息（新固件换写法不会被漏判）")
     fun allZeroAddressFormsAreBlank() {
-        val forms = listOf("0:0:0:0:0:0:0:0", "::", "::0", "0000:0000:0000:0000:0000:0000:0000:0000", "0.0.0.0", " 0:0:0:0:0:0:0:0 ")
+        val forms =
+            listOf(
+                "0:0:0:0:0:0:0:0",
+                "::",
+                "::0",
+                "0000:0000:0000:0000:0000:0000:0000:0000",
+                "0.0.0.0",
+                " 0:0:0:0:0:0:0:0 ",
+            )
         for (form in forms) {
             assertNull(
                 RemoteSwitchPort.of(null, form, 0, 0, 0, 0, 0)?.neIp,
@@ -98,7 +107,8 @@ class TopologyRemoteTest {
     fun realAddressesAreKept() {
         for (addr in listOf("::1", "127.0.0.1", "10.1.2.3", "fe80::1")) {
             assertEquals(
-                addr, RemoteSwitchPort.of(null, addr, 0, 0, 0, 0, 0)?.neIp,
+                addr,
+                RemoteSwitchPort.of(null, addr, 0, 0, 0, 0, 0)?.neIp,
                 "'$addr' 是真实地址，不得被当成'未填'",
             )
         }

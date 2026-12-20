@@ -34,8 +34,9 @@ import com.oecm.plugin.CheckItem
  * ⚠️ 只包裹**映射**（不深入列表）：`role_overrides[i].rule.kind` 这类不记账。
  *    方向是**保守**的（少记 ⇒ 不会冤枉插件），代价是列表里的插件键靠人工对照。
  */
-internal class RecordingCheckConfigView(private val node: Map<String, Any?>) : CheckConfigView {
-
+internal class RecordingCheckConfigView(
+    private val node: Map<String, Any?>,
+) : CheckConfigView {
     /** 被读过的**键路径**（插入序，去重），如 `role_rules` / `rule.when_unused`。 */
     val accessed: LinkedHashSet<String> = LinkedHashSet()
 
@@ -87,18 +88,38 @@ internal class RecordingCheckConfigView(private val node: Map<String, Any?>) : C
  *    它偏保守——若宿主的已知键集缩小，这条断言会先变红，正好提醒同步。
  *    插件声明宿主已知的键是冗余的（宿主先按"已知键"归类），故这里把它们排除在要求之外。
  */
-internal val HOST_KNOWN_CHECK_KEYS: Set<String> = setOf(
-    // 顶层（host 的 CHECK_KEYS）
-    "id", "name", "enabled", "subject", "where", "metric", "rule",
-    "role_overrides", "cross_aware", "tolerate_sentry_states",
-    "defaults", // 顶层键，宿主会并入每个 check 的 raw()
-    // 内层：宿主分别按 WHERE_KEYS / RULE_KEYS / DEFAULT_KEYS 解释的键
-    "where.port_role", "where.component_type", "where.board_model",
-    "rule.kind", "rule.value", "rule.value_dbm", "rule.blacklist", "rule.mode",
-    "defaults.power_no_light_dbm", "defaults.missing_data_policy", "defaults.convergence_delay_sec",
-)
+internal val HOST_KNOWN_CHECK_KEYS: Set<String> =
+    setOf(
+        // 顶层（host 的 CHECK_KEYS）
+        "id",
+        "name",
+        "enabled",
+        "subject",
+        "where",
+        "metric",
+        "rule",
+        "role_overrides",
+        "cross_aware",
+        "tolerate_sentry_states",
+        "defaults", // 顶层键，宿主会并入每个 check 的 raw()
+        // 内层：宿主分别按 WHERE_KEYS / RULE_KEYS / DEFAULT_KEYS 解释的键
+        "where.port_role",
+        "where.component_type",
+        "where.board_model",
+        "rule.kind",
+        "rule.value",
+        "rule.value_dbm",
+        "rule.blacklist",
+        "rule.mode",
+        "defaults.power_no_light_dbm",
+        "defaults.missing_data_policy",
+        "defaults.convergence_delay_sec",
+    )
 
-internal fun assertDeclaresEveryAccessedKey(item: CheckItem, view: RecordingCheckConfigView) {
+internal fun assertDeclaresEveryAccessedKey(
+    item: CheckItem,
+    view: RecordingCheckConfigView,
+) {
     val undeclared = view.accessed - item.configKeys - HOST_KNOWN_CHECK_KEYS
     check(undeclared.isEmpty()) {
         "检查项 ${item.id} 读了未声明的配置键：${undeclared.sorted()}。\n" +

@@ -30,20 +30,17 @@ import com.oecm.plugin.Reply
 import com.oecm.plugin.Rpc
 import com.oecm.southbound.model.CheckStatus
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import java.io.File
-import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.util.Properties
 import java.util.ServiceLoader
 
 class CheckItemPluginWiringTest {
-
     /** 三个新插件 jar 的打包身份（slug → 资源目录；与 build.gradle.kts 里的清单一致）。 */
     private data class ExtraPlugin(
         val slug: String,
@@ -52,24 +49,30 @@ class CheckItemPluginWiringTest {
         val checkId: String,
     )
 
-    private val extras = listOf(
-        // ---- 组件级（§2 检查项 1 / 2 / 10）----
-        ExtraPlugin("board-config", BoardConfigSpec.PLUGIN, BoardConfigCheckItem::class.java, "1"),
-        ExtraPlugin("board-status", BoardStatusSpec.PLUGIN, BoardStatusCheckItem::class.java, "2"),
-        ExtraPlugin("port-fault-led", PortFaultLedSpec.PLUGIN, PortFaultLedCheckItem::class.java, "10"),
-        // ---- 光口级（§2 检查项 4 / 5 / 6 / 11）----
-        ExtraPlugin("output-power", OutputPowerSpec.PLUGIN, OutputPowerCheckItem::class.java, "4"),
-        ExtraPlugin("source-output-power", SourceOutputPowerSpec.PLUGIN, SourceOutputPowerCheckItem::class.java, "6"),
-        ExtraPlugin("laser-bias-current", LaserBiasSpec.PLUGIN, LaserBiasCheckItem::class.java, "5"),
-        ExtraPlugin("port-usage", PortUsageSpec.PLUGIN, PortUsageCheckItem::class.java, "11"),
-        // ---- 设备级（检查项 7 当前告警）----
-        ExtraPlugin("alarm", AlarmSpec.PLUGIN, AlarmCheckItem::class.java, "7"),
-        // ---- 哨兵两件套（检查项 8 下发结果 / 9 逐口状态）----
-        // ⚠️ t21：#8 不再是"没有实现的写路径"——它读巡检前置那次下发的结果
-        //    （`CheckContext.sentry`），本身不发命令。
-        ExtraPlugin("sentry-start", SentryStartSpec.PLUGIN, SentryStartCheckItem::class.java, "8"),
-        ExtraPlugin("sentry-state", SentryStateSpec.PLUGIN, SentryStateCheckItem::class.java, "9"),
-    )
+    private val extras =
+        listOf(
+            // ---- 组件级（§2 检查项 1 / 2 / 10）----
+            ExtraPlugin("board-config", BoardConfigSpec.PLUGIN, BoardConfigCheckItem::class.java, "1"),
+            ExtraPlugin("board-status", BoardStatusSpec.PLUGIN, BoardStatusCheckItem::class.java, "2"),
+            ExtraPlugin("port-fault-led", PortFaultLedSpec.PLUGIN, PortFaultLedCheckItem::class.java, "10"),
+            // ---- 光口级（§2 检查项 4 / 5 / 6 / 11）----
+            ExtraPlugin("output-power", OutputPowerSpec.PLUGIN, OutputPowerCheckItem::class.java, "4"),
+            ExtraPlugin(
+                "source-output-power",
+                SourceOutputPowerSpec.PLUGIN,
+                SourceOutputPowerCheckItem::class.java,
+                "6",
+            ),
+            ExtraPlugin("laser-bias-current", LaserBiasSpec.PLUGIN, LaserBiasCheckItem::class.java, "5"),
+            ExtraPlugin("port-usage", PortUsageSpec.PLUGIN, PortUsageCheckItem::class.java, "11"),
+            // ---- 设备级（检查项 7 当前告警）----
+            ExtraPlugin("alarm", AlarmSpec.PLUGIN, AlarmCheckItem::class.java, "7"),
+            // ---- 哨兵两件套（检查项 8 下发结果 / 9 逐口状态）----
+            // ⚠️ t21：#8 不再是"没有实现的写路径"——它读巡检前置那次下发的结果
+            //    （`CheckContext.sentry`），本身不发命令。
+            ExtraPlugin("sentry-start", SentryStartSpec.PLUGIN, SentryStartCheckItem::class.java, "8"),
+            ExtraPlugin("sentry-state", SentryStateSpec.PLUGIN, SentryStateCheckItem::class.java, "9"),
+        )
 
     // ========================================================================
     // 插件身份与资源（写错 = 装了但没反应）
@@ -78,18 +81,19 @@ class CheckItemPluginWiringTest {
     @Nested
     @DisplayName("插件身份：id / 能力名 / §2 编号")
     inner class Identity {
-
         @Test
         @DisplayName("★ 三个插件的 pluginId、能力名、检查项编号两两不重复（且不与检查项 3 冲突）")
         fun `identities are distinct`() {
-            val all = listOf(CheckItemSpec.DESCRIPTOR.id to CheckItemSpec.CAPABILITY_NAME) +
-                extras.map { it.spec.pluginId to it.spec.capabilityName }
+            val all =
+                listOf(CheckItemSpec.DESCRIPTOR.id to CheckItemSpec.CAPABILITY_NAME) +
+                    extras.map { it.spec.pluginId to it.spec.capabilityName }
             assertEquals(all.size, all.distinct().size, "插件 id 或能力名重复：$all")
 
             val ids = listOf(CheckItemSpec.CHECK_ID) + extras.map { it.checkId }
             assertEquals(ids.size, ids.distinct().size, "§2 检查项编号重复：$ids")
             assertEquals(
-                setOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"), ids.toSet(),
+                setOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"),
+                ids.toSet(),
                 "编号必须逐字等于 §2 表的序号（t22 补齐 #7 后，计划内 11 项全部有实现；#12 是产品裁决不做）",
             )
         }
@@ -121,7 +125,6 @@ class CheckItemPluginWiringTest {
     @Nested
     @DisplayName("打包资源：清单与 SPI 声明必须与代码描述符逐字一致")
     inner class Packaging {
-
         @Test
         @DisplayName("★ 每个插件 jar 的清单与代码描述符一致（加载器按清单规划、运行期按实例校验）")
         fun `manifest agrees with the code descriptor`() {
@@ -132,14 +135,24 @@ class CheckItemPluginWiringTest {
                 assertEquals(d.id, props.getProperty("id"), "[${e.slug}] 清单 id 与代码不一致")
                 assertEquals(d.spiVersion, props.getProperty("spiVersion"), "[${e.slug}] spiVersion 不一致")
 
-                val provides = props.getProperty("provides").orEmpty()
-                    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                    .map { Capability.parseOrNull(it) ?: error("[${e.slug}] provides 项无法解析：'$it'") }
+                val provides =
+                    props
+                        .getProperty("provides")
+                        .orEmpty()
+                        .split(',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .map { Capability.parseOrNull(it) ?: error("[${e.slug}] provides 项无法解析：'$it'") }
                 assertEquals(d.provides, provides, "[${e.slug}] 清单 provides 与代码不一致")
 
-                val requires = props.getProperty("requires").orEmpty()
-                    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                    .map { CapabilityRequirement.parseOrNull(it) ?: error("[${e.slug}] requires 项无法解析：'$it'") }
+                val requires =
+                    props
+                        .getProperty("requires")
+                        .orEmpty()
+                        .split(',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .map { CapabilityRequirement.parseOrNull(it) ?: error("[${e.slug}] requires 项无法解析：'$it'") }
                 assertEquals(emptyList<CapabilityRequirement>(), requires, "[${e.slug}] 本插件不得依赖任何能力")
             }
         }
@@ -151,7 +164,8 @@ class CheckItemPluginWiringTest {
                 val text = File("src/plugin-jars/${e.slug}/META-INF/services/com.oecm.plugin.Plugin").readText()
                 val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
                 assertEquals(
-                    listOf(e.implClass.name), lines,
+                    listOf(e.implClass.name),
+                    lines,
                     "[${e.slug}] SPI 声明必须是实现类的全限定名（每行一个）：$lines",
                 )
             }
@@ -163,7 +177,8 @@ class CheckItemPluginWiringTest {
             val text = classpathText("META-INF/services/com.oecm.plugin.Plugin")
             val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
             assertEquals(
-                listOf(InputPowerCheckItem::class.java.name), lines,
+                listOf(InputPowerCheckItem::class.java.name),
+                lines,
                 "把新检查项塞进主 jar 的 SPI 声明会让加载器面对多个 Plugin 实现（裁决不了 → DISABLED）；" +
                     "新检查项必须各自打 jar（见 build.gradle.kts）",
             )
@@ -195,7 +210,6 @@ class CheckItemPluginWiringTest {
     @Nested
     @DisplayName("生命周期：各检查项与检查项 3 同规")
     inner class Lifecycle {
-
         @Test
         @DisplayName("★ onStop 在半启动状态可用，且幂等（否则失败的启动留下无法回收的残留）")
         fun `onStop works in half started states`() {
@@ -225,9 +239,10 @@ class CheckItemPluginWiringTest {
                 val ctx = FakeCheckContext(snapshot, healthyConfigFor(e.checkId))
 
                 val neverLoaded = e.implClass.getDeclaredConstructor().newInstance()
-                val e1 = assertThrows(IllegalStateException::class.java) {
-                    kotlinx.coroutines.runBlocking { neverLoaded.run(ctx) }
-                }
+                val e1 =
+                    assertThrows(IllegalStateException::class.java) {
+                        kotlinx.coroutines.runBlocking { neverLoaded.run(ctx) }
+                    }
                 assertTrue(e1.message!!.contains("STARTED"), e1.message!!)
 
                 val stopped = e.implClass.getDeclaredConstructor().newInstance()
@@ -251,11 +266,12 @@ class CheckItemPluginWiringTest {
                 item.onUnload()
                 assertEquals(BaseCheckItemPlugin.Lifecycle.UNLOADED, item.currentLifecycle)
 
-                val leftover = item::class.java.declaredFields.mapNotNull { f ->
-                    f.isAccessible = true
-                    val v = f.get(item)
-                    if (v is CoreContext) "${f.name}=${v::class.java.name}" else null
-                }
+                val leftover =
+                    item::class.java.declaredFields.mapNotNull { f ->
+                        f.isAccessible = true
+                        val v = f.get(item)
+                        if (v is CoreContext) "${f.name}=${v::class.java.name}" else null
+                    }
                 assertTrue(leftover.isEmpty(), "[${e.slug}] onUnload 后仍持有 CoreContext：$leftover")
             }
         }
@@ -270,7 +286,9 @@ class CheckItemPluginWiringTest {
                 item.onStart()
                 // 用各检查项**自己**的配置跑一次（否则 #2 会因缺 value 而在配置校验阶段失败）
                 kotlinx.coroutines.runBlocking {
-                    item.run(FakeCheckContext(BoardFx.snapshot(BoardFx.healthyComponents()), healthyConfigFor(e.checkId)))
+                    item.run(
+                        FakeCheckContext(BoardFx.snapshot(BoardFx.healthyComponents()), healthyConfigFor(e.checkId)),
+                    )
                 }
                 item.onStop()
                 item.onUnload()
@@ -293,10 +311,11 @@ class CheckItemPluginWiringTest {
                 val item = e.implClass.getDeclaredConstructor().newInstance()
                 assertEquals(e.spec.interval, item.interval, "未配置时用 spec 的缺省间隔")
 
-                val ctx = FakeCoreContext(
-                    descriptor = e.spec.descriptor,
-                    pluginConfig = mapOf(BaseCheckItemPlugin.PRIVATE_KEY_INTERVAL_SECONDS to "600"),
-                )
+                val ctx =
+                    FakeCoreContext(
+                        descriptor = e.spec.descriptor,
+                        pluginConfig = mapOf(BaseCheckItemPlugin.PRIVATE_KEY_INTERVAL_SECONDS to "600"),
+                    )
                 val configured = e.implClass.getDeclaredConstructor().newInstance()
                 configured.onLoad(ctx)
                 configured.onStart()
@@ -305,12 +324,16 @@ class CheckItemPluginWiringTest {
                 assertEquals(e.checkId, start.detail["checkId"], "审计要能定位到是哪一项")
                 assertEquals("600", start.detail["intervalSeconds"])
 
-                val bad = FakeCoreContext(
-                    descriptor = e.spec.descriptor,
-                    pluginConfig = mapOf(BaseCheckItemPlugin.PRIVATE_KEY_INTERVAL_SECONDS to "abc"),
-                )
+                val bad =
+                    FakeCoreContext(
+                        descriptor = e.spec.descriptor,
+                        pluginConfig = mapOf(BaseCheckItemPlugin.PRIVATE_KEY_INTERVAL_SECONDS to "abc"),
+                    )
                 assertThrows(CheckConfigException::class.java) {
-                    e.implClass.getDeclaredConstructor().newInstance().onLoad(bad)
+                    e.implClass
+                        .getDeclaredConstructor()
+                        .newInstance()
+                        .onLoad(bad)
                 }
             }
         }
@@ -318,29 +341,32 @@ class CheckItemPluginWiringTest {
         @Test
         @DisplayName("§15 红线 1 在结构上成立：新插件的成员里没有任何'能发 RPC'的类型")
         fun `no device access surface`() {
-            val deviceAccessTypes = setOf(
-                Rpc::class.java.name,
-                Reply::class.java.name,
-                ManagedSession::class.java.name,
-                "com.oecm.plugin.DeviceDriver",
-            )
-            extras.forEach { e ->
-                val classes = listOf(
-                    e.implClass,
-                    BoardConfigJudge::class.java,
-                    BoardStatusJudge::class.java,
-                    PortFaultLedJudge::class.java,
-                    PortPowerJudge::class.java,
-                    LaserBiasJudge::class.java,
-                    PortUsageJudge::class.java,
-                    SentryStateJudge::class.java,
+            val deviceAccessTypes =
+                setOf(
+                    Rpc::class.java.name,
+                    Reply::class.java.name,
+                    ManagedSession::class.java.name,
+                    "com.oecm.plugin.DeviceDriver",
                 )
+            extras.forEach { e ->
+                val classes =
+                    listOf(
+                        e.implClass,
+                        BoardConfigJudge::class.java,
+                        BoardStatusJudge::class.java,
+                        PortFaultLedJudge::class.java,
+                        PortPowerJudge::class.java,
+                        LaserBiasJudge::class.java,
+                        PortUsageJudge::class.java,
+                        SentryStateJudge::class.java,
+                    )
                 classes.forEach { cls ->
                     val offenders = mutableListOf<String>()
                     for (f in cls.declaredFields) if (f.type.name in deviceAccessTypes) offenders += "字段 ${f.name}"
                     for (m in cls.declaredMethods) {
                         if (m.returnType.name in deviceAccessTypes) offenders += "方法 ${m.name} 返回 ${m.returnType.name}"
-                        m.parameterTypes.filter { it.name in deviceAccessTypes }
+                        m.parameterTypes
+                            .filter { it.name in deviceAccessTypes }
                             .forEach { offenders += "方法 ${m.name} 参数 ${it.name}" }
                     }
                     assertTrue(offenders.isEmpty(), "${cls.name} 出现设备访问面（§15 红线 1）：$offenders")
@@ -362,7 +388,6 @@ class CheckItemPluginWiringTest {
     @Nested
     @DisplayName("结果契约")
     inner class ResultContract {
-
         @Test
         @DisplayName("Report.checkId 等于 §2 编号；结果状态只用 §13.4 的枚举")
         fun `reports carry the right check id`() {
@@ -371,9 +396,10 @@ class CheckItemPluginWiringTest {
                 item.onLoad(FakeCoreContext(descriptor = e.spec.descriptor))
                 item.onStart()
                 val cfg = healthyConfigFor(e.checkId)
-                val report = kotlinx.coroutines.runBlocking {
-                    item.run(FakeCheckContext(BoardFx.snapshot(BoardFx.healthyComponents()), cfg))
-                }
+                val report =
+                    kotlinx.coroutines.runBlocking {
+                        item.run(FakeCheckContext(BoardFx.snapshot(BoardFx.healthyComponents()), cfg))
+                    }
                 assertEquals(e.checkId, report.checkId)
                 assertTrue(
                     CheckStatus.entries.containsAll(report.results.map { it.status }.toSet()),
@@ -390,12 +416,20 @@ class CheckItemPluginWiringTest {
         @DisplayName("检查项 1/2 的 subject 是板卡组件名，检查项 10 的是端口名（§14.2 的 subject 粒度）")
         fun `subjects follow section 14_2`() {
             val boards = runBoardConfig(BoardFx.snapshot(BoardFx.healthyComponents()), CfgBoards.check1())
-            assertTrue(boards.all { it.subject.startsWith("OCS-") || it.subject.startsWith("MCU-") || it.subject.startsWith("FAN-") || it.subject.startsWith("PSU-") })
-
-            val ports = runFaultLed(
-                PortLedFx.snapshot(listOf(PortLedFx.dark("PORT-1-1-1"))),
-                CfgLed.check10(roleRules = CfgLed.BUSINESS_ROLE_ONLY),
+            assertTrue(
+                boards.all {
+                    it.subject.startsWith("OCS-") ||
+                        it.subject.startsWith("MCU-") ||
+                        it.subject.startsWith("FAN-") ||
+                        it.subject.startsWith("PSU-")
+                },
             )
+
+            val ports =
+                runFaultLed(
+                    PortLedFx.snapshot(listOf(PortLedFx.dark("PORT-1-1-1"))),
+                    CfgLed.check10(roleRules = CfgLed.BUSINESS_ROLE_ONLY),
+                )
             assertEquals(listOf("PORT-1-1-1"), ports.map { it.subject })
         }
 
@@ -412,26 +446,28 @@ class CheckItemPluginWiringTest {
     // ========================================================================
 
     /** 各检查项在"设备一切正常"形态下的一份可用配置（用于生命周期类断言）。 */
-    private fun healthyConfigFor(checkId: String): Map<String, Any?> = when (checkId) {
-        "1" -> CfgBoards.check1()
-        "2" -> CfgStatus.check2()
-        "10" -> CfgLed.check10(roleRules = CfgLed.BUSINESS_ROLE_ONLY)
-        "4" -> CfgOutPower.check4()
-        "5" -> CfgLaser.check5()
-        "6" -> CfgOutPower.check6()
-        "11" -> CfgUsage.check11()
-        "9" -> CfgSentry.check9()
-        // ⚠️ #8 没有配置键（判据表由产品给定）；它的判据输入是本轮哨兵结局，
-        //    接线测试只验"能跑出结果"，故空配置即可。
-        "8" -> emptyMap()
-        // ⚠️ #7 的判据只有 rule（黑名单缺省用规格 31 项），故只给最小配置。
-        "7" -> mapOf("rule" to mapOf("kind" to "blacklist_absent"))
-        else -> error("接线测试未覆盖检查项 $checkId：新增检查项时请同时补 Cfg 构造")
-    }
+    private fun healthyConfigFor(checkId: String): Map<String, Any?> =
+        when (checkId) {
+            "1" -> CfgBoards.check1()
+            "2" -> CfgStatus.check2()
+            "10" -> CfgLed.check10(roleRules = CfgLed.BUSINESS_ROLE_ONLY)
+            "4" -> CfgOutPower.check4()
+            "5" -> CfgLaser.check5()
+            "6" -> CfgOutPower.check6()
+            "11" -> CfgUsage.check11()
+            "9" -> CfgSentry.check9()
+            // ⚠️ #8 没有配置键（判据表由产品给定）；它的判据输入是本轮哨兵结局，
+            //    接线测试只验"能跑出结果"，故空配置即可。
+            "8" -> emptyMap()
+            // ⚠️ #7 的判据只有 rule（黑名单缺省用规格 31 项），故只给最小配置。
+            "7" -> mapOf("rule" to mapOf("kind" to "blacklist_absent"))
+            else -> error("接线测试未覆盖检查项 $checkId：新增检查项时请同时补 Cfg 构造")
+        }
 
     private fun classpathText(resource: String): String {
-        val stream = javaClass.classLoader.getResourceAsStream(resource)
-            ?: error("类路径上找不到资源 $resource")
+        val stream =
+            javaClass.classLoader.getResourceAsStream(resource)
+                ?: error("类路径上找不到资源 $resource")
         return stream.use { it.readBytes().toString(StandardCharsets.UTF_8) }
     }
 

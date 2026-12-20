@@ -36,24 +36,24 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 object TrackedSources {
-
     /**
      * **本仓库 git 跟踪的**文件（相对仓库根的 POSIX 路径，已排序）。
      *
      * ⚠️ 用 `git ls-files` 而不是 `Files.walk`：见文件头（t56）。
      */
     fun trackedFiles(root: Path): List<String> {
-        val proc = try {
-            ProcessBuilder("git", "-C", root.toString(), "ls-files", "-z")
-                .redirectErrorStream(false)
-                .start()
-        } catch (e: IOException) {
-            throw AssertionError(
-                "本测试要用 git（`git ls-files` 列出**本仓库跟踪的**源）——在 $root 起不来 git：" +
-                    "${e.message}。⚠️ 不要改回 Files.walk：那会把 .worktrees/<别的分支> 一起扫进来（t56）",
-                e,
-            )
-        }
+        val proc =
+            try {
+                ProcessBuilder("git", "-C", root.toString(), "ls-files", "-z")
+                    .redirectErrorStream(false)
+                    .start()
+            } catch (e: IOException) {
+                throw AssertionError(
+                    "本测试要用 git（`git ls-files` 列出**本仓库跟踪的**源）——在 $root 起不来 git：" +
+                        "${e.message}。⚠️ 不要改回 Files.walk：那会把 .worktrees/<别的分支> 一起扫进来（t56）",
+                    e,
+                )
+            }
         // ⚠️ 先把两条流都读完再 waitFor：输出一多就会把管道堵死（父子互等）
         val out = proc.inputStream.readBytes().toString(Charsets.UTF_8)
         val err = proc.errorStream.readBytes().toString(Charsets.UTF_8)
@@ -76,13 +76,17 @@ object TrackedSources {
      * ⚠️ 清单本身也要**够大**才算可信：`git` 出了怪毛病（空输出）时，
      *    "什么都没扫到 ⇒ 什么都没问题"会让每条网**假绿**。故这里先自证清单规模。
      */
-    fun trackedKtSources(root: Path, pathSegment: String): List<Path> {
+    fun trackedKtSources(
+        root: Path,
+        pathSegment: String,
+    ): List<Path> {
         val tracked = trackedFiles(root)
         assertTrue(
             tracked.size >= 100,
             "git ls-files 只列出 ${tracked.size} 个文件 —— 跟踪清单不可信（本扫描会因此假绿）",
         )
-        return tracked.asSequence()
+        return tracked
+            .asSequence()
             .filter { it.endsWith(".kt") && it.contains(pathSegment) }
             .map { root.resolve(it) }
             .filter { Files.isRegularFile(it) }
@@ -96,7 +100,11 @@ object TrackedSources {
      * 会让所有基于它的断言**静静变成恒真**。调用方（白名单 / 消费者登记表）
      * 拿这条断言兜住自己：**扫描源不可信 ⇒ 本网可能在假绿**。
      */
-    fun assertAllTracked(root: Path, claimed: Collection<String>, what: String) {
+    fun assertAllTracked(
+        root: Path,
+        claimed: Collection<String>,
+        what: String,
+    ) {
         val tracked = trackedFiles(root).toSet()
         val missing = claimed.filterNot { it in tracked }
         assertTrue(

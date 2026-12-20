@@ -42,7 +42,6 @@ import org.slf4j.helpers.NOPLoggerFactory
  *     否则 SLF4J 会打"does not implement ILoggerFactory"的告警（用 `javaClass.name` 天然满足）
  */
 class StaticLoggerBinder private constructor() {
-
     private val factory: ILoggerFactory = NOPLoggerFactory()
 
     fun getLoggerFactory(): ILoggerFactory = factory

@@ -44,22 +44,29 @@ import java.time.Instant
  * 但查不到"是哪个插件的哪个作业"。
  */
 sealed interface WriteSubject {
-
     /** 人触发的写（经 API）。 */
-    data class User(val id: String) : WriteSubject
+    data class User(
+        val id: String,
+    ) : WriteSubject
 
     /** 插件触发的写（无 API 请求上下文）。 */
-    data class Plugin(val pluginId: String, val jobId: String? = null) : WriteSubject
+    data class Plugin(
+        val pluginId: String,
+        val jobId: String? = null,
+    ) : WriteSubject
 
     /** 核心自身作业（发现算法 / 哨兵巡检 / 定时交叉作业）。 */
-    data class System(val jobId: String) : WriteSubject
+    data class System(
+        val jobId: String,
+    ) : WriteSubject
 
     /** 审计字段形式。**不得**含凭据（§9.2）。 */
-    fun describe(): String = when (this) {
-        is User -> "user:$id"
-        is Plugin -> if (jobId == null) "plugin:$pluginId" else "plugin:$pluginId#$jobId"
-        is System -> "system:$jobId"
-    }
+    fun describe(): String =
+        when (this) {
+            is User -> "user:$id"
+            is Plugin -> if (jobId == null) "plugin:$pluginId" else "plugin:$pluginId#$jobId"
+            is System -> "system:$jobId"
+        }
 }
 
 /**
@@ -120,7 +127,6 @@ fun interface WriteAuditSink {
  *    "审计只写不改"这条性质在单测里就悄悄失效。
  */
 class InMemoryWriteAuditSink : WriteAuditSink {
-
     private val records = java.util.concurrent.CopyOnWriteArrayList<WriteAuditRecord>()
 
     override fun record(record: WriteAuditRecord) {

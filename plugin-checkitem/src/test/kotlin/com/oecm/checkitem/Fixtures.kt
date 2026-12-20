@@ -29,9 +29,9 @@ import com.oecm.southbound.model.DeviceSnapshot
 import com.oecm.southbound.model.LinkState
 import com.oecm.southbound.model.MissingPathKey
 import com.oecm.southbound.model.OpticalPort
-import com.oecm.southbound.model.TopologyEntry
 import com.oecm.southbound.model.OpticalPower
 import com.oecm.southbound.model.PortLinkState
+import com.oecm.southbound.model.TopologyEntry
 import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
@@ -41,9 +41,13 @@ import java.util.concurrent.CopyOnWriteArrayList
 // ============================================================================
 
 /** 配置视图：`raw()` 直接给出 §14.3 形状的嵌套 Map。 */
-internal class MapCheckConfigView(private val node: Map<String, Any?>) : CheckConfigView {
+internal class MapCheckConfigView(
+    private val node: Map<String, Any?>,
+) : CheckConfigView {
     override fun get(key: String): String? = node[key]?.toString()
+
     override fun getList(key: String): List<String> = (node[key] as? List<*>)?.map { it.toString() } ?: emptyList()
+
     override fun raw(): Map<String, Any?> = node
 }
 
@@ -78,18 +82,24 @@ internal class FakeCoreContext(
     val auditEvents: MutableList<AuditEvent> = CopyOnWriteArrayList(),
     val forbiddenCalls: MutableList<String> = CopyOnWriteArrayList(),
 ) : CoreContext {
+    override val config: PluginConfig =
+        object : PluginConfig {
+            override fun get(key: String): String? = pluginConfig[key]
 
-    override val config: PluginConfig = object : PluginConfig {
-        override fun get(key: String): String? = pluginConfig[key]
-        override fun getOrDefault(key: String, default: String): String = pluginConfig[key] ?: default
-        override fun keys(): Set<String> = pluginConfig.keys
-    }
+            override fun getOrDefault(
+                key: String,
+                default: String,
+            ): String = pluginConfig[key] ?: default
 
-    override val audit: AuditSink = object : AuditSink {
-        override fun append(event: AuditEvent) {
-            auditEvents += event
+            override fun keys(): Set<String> = pluginConfig.keys
         }
-    }
+
+    override val audit: AuditSink =
+        object : AuditSink {
+            override fun append(event: AuditEvent) {
+                auditEvents += event
+            }
+        }
 
     private fun forbidden(what: String): Nothing {
         forbiddenCalls += what
@@ -100,10 +110,16 @@ internal class FakeCoreContext(
     }
 
     override fun newExecutor(name: String): ManagedExecutor = forbidden("newExecutor($name)")
+
     override fun newWatchService(name: String): ManagedWatchService = forbidden("newWatchService($name)")
-    override suspend fun acquireSession(dev: DeviceRef, purpose: String): ManagedSession =
-        forbidden("acquireSession($purpose)")
+
+    override suspend fun acquireSession(
+        dev: DeviceRef,
+        purpose: String,
+    ): ManagedSession = forbidden("acquireSession($purpose)")
+
     override fun <T : Any> capabilities(capability: Class<T>): T? = forbidden("capabilities")
+
     override fun requireCapability(name: String): Capability? = forbidden("requireCapability($name)")
 }
 
@@ -130,19 +146,25 @@ internal sealed interface PortFx {
     ) : PortFx
 
     /** 有 optical-port 容器，但 input-power 叶为 null（本次没读到）。 */
-    data class NoLeaf(override val name: String) : PortFx
+    data class NoLeaf(
+        override val name: String,
+    ) : PortFx
 
     /** 连 optical-port 容器都没有（ST1-4 这类"存在但无光数据"的口）。 */
-    data class NoContainer(override val name: String) : PortFx
+    data class NoContainer(
+        override val name: String,
+    ) : PortFx
 }
 
 internal object Fx {
-
     val DEVICE: DeviceRef = DeviceRef("OXC-1")
     val TAKEN_AT: Instant = Instant.parse("2026-01-01T00:00:00Z")
 
     /** 有光的口。 */
-    fun lit(name: String, dbm: Double): PortFx = PortFx.WithPower(name, dbm)
+    fun lit(
+        name: String,
+        dbm: Double,
+    ): PortFx = PortFx.WithPower(name, dbm)
 
     /** 空闲业务口的正常形态：真实测量值 -60.0 dBm。 */
     fun dark(name: String): PortFx = PortFx.WithPower(name, -60.0)
@@ -154,8 +176,7 @@ internal object Fx {
     fun noContainer(name: String): PortFx = PortFx.NoContainer(name)
 
     /** 该口的 input-power 叶记入 missingPaths（解析器的缺失语义）。 */
-    fun missingLeafOf(name: String): MissingPathKey =
-        MissingPathKey.of(name, InputPowerJudge.LEAF_PATH)
+    fun missingLeafOf(name: String): MissingPathKey = MissingPathKey.of(name, InputPowerJudge.LEAF_PATH)
 
     fun snapshot(
         ports: List<PortFx> = emptyList(),
@@ -170,30 +191,37 @@ internal object Fx {
         extraComponents: List<Component> = emptyList(),
         missing: Set<MissingPathKey> = emptySet(),
     ): DeviceSnapshot {
-        val components = ports.map {
-            Component(
-                name = it.name,
-                description = null,
-                type = ComponentType.PORT,
-                operStatus = null,
-            )
-        } + extraComponents
-        val optical = ports.mapNotNull { p ->
-            when (p) {
-                is PortFx.WithPower -> p.name to OpticalPort(
-                    ownerComponent = p.name,
-                    inputPower = OpticalPower(instant = p.dbm),
-                    linkState = p.linkState,
+        val components =
+            ports.map {
+                Component(
+                    name = it.name,
+                    description = null,
+                    type = ComponentType.PORT,
+                    operStatus = null,
                 )
+            } + extraComponents
+        val optical =
+            ports
+                .mapNotNull { p ->
+                    when (p) {
+                        is PortFx.WithPower ->
+                            p.name to
+                                OpticalPort(
+                                    ownerComponent = p.name,
+                                    inputPower = OpticalPower(instant = p.dbm),
+                                    linkState = p.linkState,
+                                )
 
-                is PortFx.NoLeaf -> p.name to OpticalPort(
-                    ownerComponent = p.name,
-                    inputPower = null,
-                )
+                        is PortFx.NoLeaf ->
+                            p.name to
+                                OpticalPort(
+                                    ownerComponent = p.name,
+                                    inputPower = null,
+                                )
 
-                is PortFx.NoContainer -> null
-            }
-        }.toMap()
+                        is PortFx.NoContainer -> null
+                    }
+                }.toMap()
         return DeviceSnapshot(
             deviceRef = DEVICE,
             takenAt = TAKEN_AT,
@@ -214,20 +242,28 @@ internal object Fx {
         dst: String,
         srcDst: LinkState? = LinkState.LINK_UP,
         dstSrc: LinkState? = LinkState.LINK_UP,
-    ): CrossLink = CrossLink(
-        srcPort = src, dstPort = dst,
-        crossMode = CrossMode.TWO_WAY, srcDstState = srcDst, dstSrcState = dstSrc,
-    )
+    ): CrossLink =
+        CrossLink(
+            srcPort = src,
+            dstPort = dst,
+            crossMode = CrossMode.TWO_WAY,
+            srcDstState = srcDst,
+            dstSrcState = dstSrc,
+        )
 
     fun oneWay(
         src: String,
         dst: String,
         srcDst: LinkState? = LinkState.LINK_UP,
         dstSrc: LinkState? = LinkState.LINK_DOWN,
-    ): CrossLink = CrossLink(
-        srcPort = src, dstPort = dst,
-        crossMode = CrossMode.ONE_WAY, srcDstState = srcDst, dstSrcState = dstSrc,
-    )
+    ): CrossLink =
+        CrossLink(
+            srcPort = src,
+            dstPort = dst,
+            crossMode = CrossMode.ONE_WAY,
+            srcDstState = srcDst,
+            dstSrcState = dstSrc,
+        )
 
     // ---- 跑插件 ----
 
@@ -240,12 +276,13 @@ internal object Fx {
         val item = InputPowerCheckItem()
         item.onLoad(ctx)
         item.onStart()
-        return kotlinx.coroutines.runBlocking {
-            item.run(FakeCheckContext(snapshot, config)).results
-        }.also { results ->
-            // 展示文本契约（纯文本，不含 markdown 记号）：见 PlainText 的文件头
-            PlainText.assertPlain(results, "检查项 3")
-        }
+        return kotlinx.coroutines
+            .runBlocking {
+                item.run(FakeCheckContext(snapshot, config)).results
+            }.also { results ->
+                // 展示文本契约（纯文本，不含 markdown 记号）：见 PlainText 的文件头
+                PlainText.assertPlain(results, "检查项 3")
+            }
     }
 
     fun bySubject(
@@ -258,24 +295,24 @@ internal object Fx {
 // ============================================================================
 
 internal object Cfg {
-
     /**
      * 设备角色事实表（§1.3）：**来自配置**，代码里没有任何一条前缀规则。
      *
      * ⚠️ 这份表是"配置长什么样"的示例，不是代码常量：它由 [check3] 注入到
      *    `role_rules` 里。测试要证明的正是"换掉这份表 → 判定结果随之改变"。
      */
-    val DEVICE_ROLE_TABLE: List<Map<String, Any?>> = listOf(
-        mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-(B?[0-9]{1,3})$"),
-        mapOf("role" to "SR1", "ports" to listOf("PORT-1-1-SR1")),
-        mapOf("role" to "SR2", "ports" to listOf("PORT-1-1-SR2")),
-        mapOf("role" to "MONT", "ports" to listOf("PORT-1-1-MONT", "PORT-1-11-MONT")),
-        mapOf("role" to "MONR", "ports" to listOf("PORT-1-1-MONR", "PORT-1-11-MONR")),
-        mapOf("role" to "ST1", "ports" to listOf("PORT-1-11-ST1")),
-        mapOf("role" to "ST2", "ports" to listOf("PORT-1-11-ST2")),
-        mapOf("role" to "ST3", "ports" to listOf("PORT-1-11-ST3")),
-        mapOf("role" to "ST4", "ports" to listOf("PORT-1-11-ST4")),
-    )
+    val DEVICE_ROLE_TABLE: List<Map<String, Any?>> =
+        listOf(
+            mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-(B?[0-9]{1,3})$"),
+            mapOf("role" to "SR1", "ports" to listOf("PORT-1-1-SR1")),
+            mapOf("role" to "SR2", "ports" to listOf("PORT-1-1-SR2")),
+            mapOf("role" to "MONT", "ports" to listOf("PORT-1-1-MONT", "PORT-1-11-MONT")),
+            mapOf("role" to "MONR", "ports" to listOf("PORT-1-1-MONR", "PORT-1-11-MONR")),
+            mapOf("role" to "ST1", "ports" to listOf("PORT-1-11-ST1")),
+            mapOf("role" to "ST2", "ports" to listOf("PORT-1-11-ST2")),
+            mapOf("role" to "ST3", "ports" to listOf("PORT-1-11-ST3")),
+            mapOf("role" to "ST4", "ports" to listOf("PORT-1-11-ST4")),
+        )
 
     /** §2 点名的"设计上无 input 叶"的口（检查项 3 对它们不适用）。 */
     val NOT_APPLICABLE: List<String> = listOf("PORT-1-11-MONT", "PORT-1-11-MONR")
@@ -315,9 +352,10 @@ internal object Cfg {
         if (withOverrides && overrideRoles != null) {
             val ovRule = linkedMapOf<String, Any?>("kind" to "not_equals")
             if (overrideValueDbm != null) ovRule["value_dbm"] = overrideValueDbm
-            out["role_overrides"] = listOf(
-                mapOf("port_role" to overrideRoles, "rule" to ovRule),
-            )
+            out["role_overrides"] =
+                listOf(
+                    mapOf("port_role" to overrideRoles, "rule" to ovRule),
+                )
         }
 
         if (crossAware != null) out["cross_aware"] = crossAware

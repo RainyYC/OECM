@@ -2,7 +2,6 @@ package com.oecm.southbound.parse
 
 import com.oecm.southbound.model.ComponentType
 import com.oecm.southbound.model.MissingPathKey
-import com.oecm.southbound.model.OperStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -11,7 +10,6 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.DisplayName
-import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 
 /**
@@ -23,7 +21,6 @@ import org.junit.jupiter.api.Test
  *    二者混用不会有异常，只会让结论悄悄变错。
  */
 class UnknownEnumPolicyTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -42,7 +39,8 @@ class UnknownEnumPolicyTest {
 
         // --- type：走 OTHER 兜底（模型能如实承载"未识别类型"这一事实）---
         assertEquals(
-            ComponentType.OTHER, comp!!.type,
+            ComponentType.OTHER,
+            comp!!.type,
             "未识别的 state/type 应归 ComponentType.OTHER 兜底（§13.2 有 OTHER 项）",
         )
         assertFalse(
@@ -85,7 +83,6 @@ class UnknownEnumPolicyTest {
  *    这一形态最容易被写成"静默返回空表"，且后果具误导性 —— 见各用例注释。
  */
 class ComponentsStructureTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -152,12 +149,14 @@ class ComponentsStructureTest {
     @Test
     @DisplayName("两种 nameless 策略必须分岔：全失才抛、部分容忍")
     fun `namelessPolicyDiverges`() {
-        val allThrows = runCatching {
-            parser().parseComponents(Fixtures.read(Fixtures.RPC_ALL_NAMELESS))
-        }.isFailure
-        val partialThrows = runCatching {
-            parser().parseComponents(Fixtures.read(Fixtures.RPC_PARTIAL_NAMELESS))
-        }.isFailure
+        val allThrows =
+            runCatching {
+                parser().parseComponents(Fixtures.read(Fixtures.RPC_ALL_NAMELESS))
+            }.isFailure
+        val partialThrows =
+            runCatching {
+                parser().parseComponents(Fixtures.read(Fixtures.RPC_PARTIAL_NAMELESS))
+            }.isFailure
 
         assertTrue(allThrows, "全部无名 -> 必须抛")
         assertFalse(partialThrows, "部分无名 -> 必须容忍")

@@ -32,17 +32,15 @@ package com.oecm.app
 import com.oecm.host.audit.Actor
 import com.oecm.host.audit.AuditLog
 import com.oecm.host.audit.CoreAuditSink
-import com.oecm.host.audit.FileAuditLog
-import com.oecm.host.audit.InMemoryAuditLog
 import com.oecm.host.audit.Subject
 import com.oecm.host.schedule.JobScheduler
 import com.oecm.host.security.Log
 import com.oecm.host.security.Logs
+import com.oecm.plugin.PluginState
+import com.oecm.plugin.PluginStatus
 import com.oecm.plugin.loader.CoreServices
 import com.oecm.plugin.loader.PluginConfigSource
 import com.oecm.plugin.loader.PluginLoader
-import com.oecm.plugin.PluginState
-import com.oecm.plugin.PluginStatus
 import com.oecm.plugin.loader.PluginsDirectoryWatcher
 import com.oecm.session.ManagedResourceRegistry
 import com.oecm.session.ManagedSessionFactory
@@ -97,13 +95,10 @@ class AppRuntime internal constructor(
     val config: AppConfig,
     /** ★ 当前在册设备（配置 + 动态表）——触发/执行/审批都从它取（见 DeviceCatalog 的文件头）。 */
     internal val deviceCatalog: DeviceCatalog,
-
     /** 分步巡检的会话存储（**内存态**：重启即空，见 `InspectionRuns` 文件头）。 */
     val audit: AuditLog,
-
     /** 每设备一份当前巡检数据（C 批次：没有会话，步骤 = 刷新某类数据）。 */
     val deviceData: DeviceDataStore,
-
     /** 结论快照（`inspection_outcomes`）：回答"某天这台判过 PASS 吗"，不存完整报告。 */
     val outcomes: com.oecm.host.store.OutcomeDao,
     val coreAudit: CoreAuditSink,
@@ -138,13 +133,16 @@ class AppRuntime internal constructor(
     private val scope: CoroutineScope,
     private val clock: Clock,
 ) : AutoCloseable {
-
     private val log: Log = Logs.logger("app.runtime")
     private val closed = AtomicBoolean(false)
 
     /** 本次装配成功启动的插件 id（诊断/报告用）。 */
     val startedPluginIds: List<String> =
-        loader.statuses().filter { it.state == PluginState.STARTED }.map { it.id }.sorted()
+        loader
+            .statuses()
+            .filter { it.state == PluginState.STARTED }
+            .map { it.id }
+            .sorted()
 
     /**
      * `plugins list` 的文本渲染（格式见 [PluginListRenderer]）。
@@ -155,13 +153,13 @@ class AppRuntime internal constructor(
      *    （"这个插件是从哪来的"才是运维要的答案，副本路径是实现细节）。
      *    见 [PluginListRenderer.render] 的注释与已上报的接缝缺口。
      */
-    fun renderPlugins(): String =
-        PluginListRenderer.render(loader.statuses(), config.pluginsDir, jarOf = loader::jarOf)
+    fun renderPlugins(): String = PluginListRenderer.render(loader.statuses(), config.pluginsDir, jarOf = loader::jarOf)
 
     /** 能力注册表快照的文本（`plugins list` 的第二段）。 */
-    fun renderCapabilities(): String = PluginListRenderer.renderCapabilities(
-        loader.registry.snapshot().sortedBy { it.capability.name },
-    )
+    fun renderCapabilities(): String =
+        PluginListRenderer.renderCapabilities(
+            loader.registry.snapshot().sortedBy { it.capability.name },
+        )
 
     override fun close() {
         // 幂等：Ctrl-C 与正常退出路径都会调用它（§6.3 的卸载路径必须能重复触碰）。
@@ -196,10 +194,11 @@ class AppRuntime internal constructor(
                 actor = Actor(Subject.System("app-stop")),
                 action = "app.stop",
                 result = "ok",
-                detail = mapOf(
-                    "startedPlugins" to startedPluginIds.joinToString(","),
-                    "managedResources" to loader.totalManagedResources().toString(),
-                ),
+                detail =
+                    mapOf(
+                        "startedPlugins" to startedPluginIds.joinToString(","),
+                        "managedResources" to loader.totalManagedResources().toString(),
+                    ),
             )
             val report = audit.verifyIntegrity()
             log.info("审计链校验：$report（已落盘记录数=${audit.size}）")
@@ -209,7 +208,6 @@ class AppRuntime internal constructor(
     }
 
     companion object {
-
         /** 装配一个完整进程。任何一步失败都直接抛——"半个核心"跑起来只会更难查。 */
         internal fun assemble(
             config: AppConfig,
@@ -220,15 +218,23 @@ class AppRuntime internal constructor(
             val scope = overrides.scope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
             // ── 0. 数据库 ────────────────────────────────────────────────
-            val store = com.oecm.host.store.SqliteStore.open(config.storeDb)
-            val keyring = config.storeDb?.let { db ->
-                com.oecm.host.security.CredentialKeyring.loadOrProvision(db.toAbsolutePath().parent.resolve("oecm-cred.key"))
-            } ?: com.oecm.host.security.CredentialKeyring(
-                mapOf("v1" to java.security.SecureRandom().let { b -> ByteArray(32).also(b::nextBytes) }), "v1",
-            )
+            val store =
+                com.oecm.host.store.SqliteStore
+                    .open(config.storeDb)
+            val keyring =
+                config.storeDb?.let { db ->
+                    com.oecm.host.security.CredentialKeyring.loadOrProvision(
+                        db.toAbsolutePath().parent.resolve("oecm-cred.key"),
+                    )
+                } ?: com.oecm.host.security.CredentialKeyring(
+                    mapOf("v1" to java.security.SecureRandom().let { b -> ByteArray(32).also(b::nextBytes) }),
+                    "v1",
+                )
 
             // ── 1. host：审计（进库；产品裁定不要文件日志）────────────────
-            val audit: AuditLog = com.oecm.host.audit.SqliteAuditLog(store)
+            val audit: AuditLog =
+                com.oecm.host.audit
+                    .SqliteAuditLog(store)
             val coreAudit = CoreAuditSink(audit, Actor(Subject.System("core")), clock)
             log.info("审计出口：数据库（audit_events）")
 
@@ -249,13 +255,14 @@ class AppRuntime internal constructor(
             }
 
             // ── 3. host：调度（§6.4 / §9.6）─────────────────────────────────
-            val scheduler = JobScheduler(
-                scope = scope,
-                maxConcurrent = config.maxConcurrent,
-                audit = audit,
-                clock = clock,
-                deviceCapacity = config.deviceCapacity,
-            )
+            val scheduler =
+                JobScheduler(
+                    scope = scope,
+                    maxConcurrent = config.maxConcurrent,
+                    audit = audit,
+                    clock = clock,
+                    deviceCapacity = config.deviceCapacity,
+                )
             if (config.deviceCapacity > 1) {
                 log.warn(
                     "每设备执行容量 = ${config.deviceCapacity}（>1）：已放宽 §6.4 的严格串行。" +
@@ -267,59 +274,70 @@ class AppRuntime internal constructor(
             // ── 4. session：会话仲裁（§6.2 核心第 4 项）─────────────────────
             val sessionConfig = config.sessionConfig()
             config.sessionPendingVerification().forEach { log.warn("会话配置含待设备侧确认项：$it") }
-            val sessionFactory = overrides.sessionFactory
-                ?: CredentialSessionFactory(
-                    env = overrides.env,
-                    clock = clock,
-                    // ⚠️ 这是**插件会话**（写通道）的锚，**不是设备的锚**（t84 改名，见 AppConfig）。
-                    //    未配置时传 null：工厂会**拒绝建连**并说明原因（不退回"不校验"）。
-                    //    真机巡检那条路用的是**设备表里的指纹**（InspectionRunner → DeviceRegistry），与此无关。
-                    hostKeyPolicy = config.hostKeyPolicyOrNull(),
-                )
+            val sessionFactory =
+                overrides.sessionFactory
+                    ?: CredentialSessionFactory(
+                        env = overrides.env,
+                        clock = clock,
+                        // ⚠️ 这是**插件会话**（写通道）的锚，**不是设备的锚**（t84 改名，见 AppConfig）。
+                        //    未配置时传 null：工厂会**拒绝建连**并说明原因（不退回"不校验"）。
+                        //    真机巡检那条路用的是**设备表里的指纹**（InspectionRunner → DeviceRegistry），与此无关。
+                        hostKeyPolicy = config.hostKeyPolicyOrNull(),
+                    )
             val arbiter = SessionArbiter(factory = sessionFactory, config = sessionConfig, clock = clock)
             val sessionResources = ManagedResourceRegistry()
-            val writeChannel = WriteChannel(
-                arbiter = arbiter,
-                audit = AuditWriteSink(coreAudit),
-                clock = clock,
-                config = sessionConfig,
-            )
+            val writeChannel =
+                WriteChannel(
+                    arbiter = arbiter,
+                    audit = AuditWriteSink(coreAudit),
+                    clock = clock,
+                    config = sessionConfig,
+                )
             val managedSessions = ManagedSessionFactory(arbiter, sessionResources, writeChannel)
 
             // ── 5. plugin-loader：能力注册表 + 目录监听 + 装载 ───────────────
-            val services = CoreServices(
-                // ⚠️ 主体还原（插件事件 → Subject.Plugin）由 **host 的 CoreAuditSink.append**
-                //    完成，那里是**唯一**实现点（t10）。装配层不再重复做一遍：
-                //    两处实现必然漂移，而"谁负责写主体"这件事一旦有两个答案，
-                //    审计里就会出现两种主体编码。
-                audit = coreAudit,
-                configSource = PluginConfigSource { config.pluginRaw },
-                sessionProvider = CoreSessionProvider(managedSessions),
-                clock = clock,
-            )
+            val services =
+                CoreServices(
+                    // ⚠️ 主体还原（插件事件 → Subject.Plugin）由 **host 的 CoreAuditSink.append**
+                    //    完成，那里是**唯一**实现点（t10）。装配层不再重复做一遍：
+                    //    两处实现必然漂移，而"谁负责写主体"这件事一旦有两个答案，
+                    //    审计里就会出现两种主体编码。
+                    audit = coreAudit,
+                    configSource = PluginConfigSource { config.pluginRaw },
+                    sessionProvider = CoreSessionProvider(managedSessions),
+                    clock = clock,
+                )
             val loader = PluginLoader(pluginsDir = config.pluginsDir, services = services)
-            val started: List<String> = if (overrides.discoverPlugins) {
-                val ids = loader.discoverAndStart()
-                log.info("插件目录 ${config.pluginsDir.toAbsolutePath()}：已启动 ${ids.size} 个插件 $ids")
-                ids
-            } else {
-                emptyList()
-            }
-            val watcher = if (overrides.startWatcher) {
-                PluginsDirectoryWatcher(loader).also { it.start() }
-            } else {
-                null
-            }
+            val started: List<String> =
+                if (overrides.discoverPlugins) {
+                    val ids = loader.discoverAndStart()
+                    log.info("插件目录 ${config.pluginsDir.toAbsolutePath()}：已启动 ${ids.size} 个插件 $ids")
+                    ids
+                } else {
+                    emptyList()
+                }
+            val watcher =
+                if (overrides.startWatcher) {
+                    PluginsDirectoryWatcher(loader).also { it.start() }
+                } else {
+                    null
+                }
 
             // ⚠️ 触发路由必须在 `server.start()` **之前**注册，而"跑一次巡检"需要完整的
             //    AppRuntime（它要用 loader/registry/审计…）。两者构成循环，故用一个
             //    **延迟取用**的持有者：装配期注册路由，运行期才真正取 runtime。
-            val runtimeRef = java.util.concurrent.atomic.AtomicReference<AppRuntime?>(null)
+            val runtimeRef =
+                java.util.concurrent.atomic
+                    .AtomicReference<AppRuntime?>(null)
             // ★ 设备目录：装配期在下面建好（与路由共用同一个 FileDeviceTable），运行期由 AppRuntime 持有。
             // ★ 设备表/凭据库不依赖 HTTP 面（web 关闭时 CLI 也要能读设备）
             val deviceData = DeviceDataStore(store, clock)
-            val deviceStore = com.oecm.host.device.SqliteDeviceTable(store, clock)
-            val credentialFile = com.oecm.host.security.SqliteCredentialVault.open(store, keyring)
+            val deviceStore =
+                com.oecm.host.device
+                    .SqliteDeviceTable(store, clock)
+            val credentialFile =
+                com.oecm.host.security.SqliteCredentialVault
+                    .open(store, keyring)
             var deviceCatalog: DeviceCatalog? = DeviceCatalog(store = deviceStore)
 
             // ---- 只读 HTTP 面（默认关闭）----
@@ -328,75 +346,91 @@ class AppRuntime internal constructor(
             val reportHub = ReportHub(clock)
             val snapshotCache = SnapshotCache()
             // ★ OXC 组网交叉视图后端：构造时从 SQLite 载入已有拓扑；start() 在 runtime 就绪后调用。
-            val topologyService = OxcTopologyService(
-                store = store,
-                catalog = { deviceCatalog ?: error("组网拓扑服务在设备目录初始化前被调用") },
-                env = overrides.env,
-                clock = clock,
-                parentScope = scope,
-            )
+            val topologyService =
+                OxcTopologyService(
+                    store = store,
+                    catalog = { deviceCatalog ?: error("组网拓扑服务在设备目录初始化前被调用") },
+                    env = overrides.env,
+                    clock = clock,
+                    parentScope = scope,
+                )
             val switchLoadConfig = SwitchPortLoadService.configFromEnv(overrides.env)
-            val switchLoadService = SwitchPortLoadService(
-                topologyProvider = { topologyService.currentTopologyOrNull() },
-                catalog = { deviceCatalog ?: error("交换机端口负载服务在设备目录初始化前被调用") },
-                env = overrides.env,
-                clock = clock,
-                parentScope = scope,
-                pollIntervalMs = switchLoadConfig.pollIntervalMs,
-                freshnessMs = switchLoadConfig.freshnessMs,
-                staleRetentionMs = switchLoadConfig.staleRetentionMs,
-                readTimeoutMs = switchLoadConfig.readTimeoutMs,
-                maxConcurrentReads = switchLoadConfig.maxConcurrentReads,
-            )
+            val switchLoadService =
+                SwitchPortLoadService(
+                    topologyProvider = { topologyService.currentTopologyOrNull() },
+                    catalog = { deviceCatalog ?: error("交换机端口负载服务在设备目录初始化前被调用") },
+                    env = overrides.env,
+                    clock = clock,
+                    parentScope = scope,
+                    pollIntervalMs = switchLoadConfig.pollIntervalMs,
+                    freshnessMs = switchLoadConfig.freshnessMs,
+                    staleRetentionMs = switchLoadConfig.staleRetentionMs,
+                    readTimeoutMs = switchLoadConfig.readTimeoutMs,
+                    maxConcurrentReads = switchLoadConfig.maxConcurrentReads,
+                )
             topologyService.switchLoadJsonProvider = { switchLoadService.viewJson() }
             topologyService.onTopologyInstalled = { switchLoadService.onTopologyChanged(it) }
-            val webApi: com.oecm.host.web.WebServer? = try {
-                // ★ 设备表/凭据库/信任流**各一个实例**：目录与路由必须共用同一份，
-                //   否则会出现「加了设备但目录看不见」（本笔的信任流用例正是这么撞上的）。
-                // ★ 设备表/凭据库已在上面建好
-                // ★ 装配点：设备表 / 凭据库 / 取指纹用的空信任库 —— 换 DB 时改的就是这几行
-                val deviceTrust = DeviceTrust(
-                    clock = clock,
-                    probeAnchor = com.oecm.host.device.ProbeTrustAnchor.open(config.devicesDir),
-                )
-                // ★ 设备只有一个来源：目录 = 设备表（t80）
-                deviceCatalog = DeviceCatalog(store = deviceStore)
-                startWebApi(
-                    config, audit, reportHub, snapshotCache, clock, overrides.env,
-                    deviceStore = deviceStore,
-                    credentialFile = credentialFile,
-                    deviceTrust = deviceTrust,
-                    credentialValidator = overrides.credentialValidator ?: RealCredentialValidator,
-                    topology = topologyService,
-                    switchLoad = switchLoadService,
-                ) { runtimeRef.get() ?: error("Web 触发路由被调用时 AppRuntime 仍未装配完成") }
-            } catch (e: Throwable) {
-                // ⚠️ 装配后半段失败 ⇒ 把已经起来的**重资源**收回去，然后把失败抛出去。
-                //    不降级（例如"换个端口"）：那会让运维按配置去连一个没人监听的端口。
-                log.error("只读 HTTP 面启动失败，装配中止", e)
-                runCatching { switchLoadService.close() }
-                runCatching { topologyService.close() }
-                runCatching { loader.shutdown() }
-                runCatching { kotlinx.coroutines.runBlocking { scheduler.shutdown() } }
-                runCatching { kotlinx.coroutines.runBlocking { arbiter.closeAll() } }
-                runCatching { watcher?.close() }
-                scope.cancel()
-                throw e
-            }
+            val webApi: com.oecm.host.web.WebServer? =
+                try {
+                    // ★ 设备表/凭据库/信任流**各一个实例**：目录与路由必须共用同一份，
+                    //   否则会出现「加了设备但目录看不见」（本笔的信任流用例正是这么撞上的）。
+                    // ★ 设备表/凭据库已在上面建好
+                    // ★ 装配点：设备表 / 凭据库 / 取指纹用的空信任库 —— 换 DB 时改的就是这几行
+                    val deviceTrust =
+                        DeviceTrust(
+                            clock = clock,
+                            probeAnchor =
+                                com.oecm.host.device.ProbeTrustAnchor
+                                    .open(config.devicesDir),
+                        )
+                    // ★ 设备只有一个来源：目录 = 设备表（t80）
+                    deviceCatalog = DeviceCatalog(store = deviceStore)
+                    startWebApi(
+                        config,
+                        audit,
+                        reportHub,
+                        snapshotCache,
+                        clock,
+                        overrides.env,
+                        deviceStore = deviceStore,
+                        credentialFile = credentialFile,
+                        deviceTrust = deviceTrust,
+                        credentialValidator = overrides.credentialValidator ?: RealCredentialValidator,
+                        topology = topologyService,
+                        switchLoad = switchLoadService,
+                    ) { runtimeRef.get() ?: error("Web 触发路由被调用时 AppRuntime 仍未装配完成") }
+                } catch (e: Throwable) {
+                    // ⚠️ 装配后半段失败 ⇒ 把已经起来的**重资源**收回去，然后把失败抛出去。
+                    //    不降级（例如"换个端口"）：那会让运维按配置去连一个没人监听的端口。
+                    log.error("只读 HTTP 面启动失败，装配中止", e)
+                    runCatching { switchLoadService.close() }
+                    runCatching { topologyService.close() }
+                    runCatching { loader.shutdown() }
+                    runCatching { kotlinx.coroutines.runBlocking { scheduler.shutdown() } }
+                    runCatching { kotlinx.coroutines.runBlocking { arbiter.closeAll() } }
+                    runCatching { watcher?.close() }
+                    scope.cancel()
+                    throw e
+                }
 
             coreAudit.appendWithActor(
                 actor = Actor(Subject.System("app-start")),
                 action = "app.start",
                 result = "ok",
-                detail = mapOf(
-                    "pluginsDir" to config.pluginsDir.toString(),
-                    "configSource" to config.source,
-                    "maxConcurrent" to config.maxConcurrent.toString(),
-                    "deviceCapacity" to config.deviceCapacity.toString(),
-                    "startedPlugins" to started.joinToString(","),
-                    // 只记"起了/没起 + 实际端口"：令牌与鉴权细节不进这条审计
-                    "webApi" to (webApi?.let { "http://127.0.0.1:${it.port}${WebApiRoutes.PATH_INSPECTION_REPORT}" } ?: "off"),
-                ),
+                detail =
+                    mapOf(
+                        "pluginsDir" to config.pluginsDir.toString(),
+                        "configSource" to config.source,
+                        "maxConcurrent" to config.maxConcurrent.toString(),
+                        "deviceCapacity" to config.deviceCapacity.toString(),
+                        "startedPlugins" to started.joinToString(","),
+                        // 只记"起了/没起 + 实际端口"：令牌与鉴权细节不进这条审计
+                        "webApi" to
+                            (
+                                webApi?.let { "http://127.0.0.1:${it.port}${WebApiRoutes.PATH_INSPECTION_REPORT}" }
+                                    ?: "off"
+                            ),
+                    ),
             )
 
             // ⚠️ 触发路由必须在 `server.start()` **之前**注册，而"跑一次巡检"需要完整的
@@ -404,29 +438,30 @@ class AppRuntime internal constructor(
             //    **延迟取用**的持有者：装配期注册路由，运行期才真正取 runtime。
             //    取不到 = 装配失败（不可能发生：注册与赋值之间没有可被外部调用的窗口）。
 
-            val runtime = AppRuntime(
-                config = config,
-                deviceCatalog = deviceCatalog ?: error("设备目录未初始化"),
-                deviceData = deviceData,
-                outcomes = store.outcomes,
-                audit = audit,
-                coreAudit = coreAudit,
-                scheduler = scheduler,
-                sessionConfig = sessionConfig,
-                arbiter = arbiter,
-                sessionResources = sessionResources,
-                writeChannel = writeChannel,
-                managedSessions = managedSessions,
-                loader = loader,
-                watcher = watcher,
-                reportHub = reportHub,
-                snapshotCache = snapshotCache,
-                topology = topologyService,
-                switchLoad = switchLoadService,
-                webApi = webApi,
-                scope = scope,
-                clock = clock,
-            )
+            val runtime =
+                AppRuntime(
+                    config = config,
+                    deviceCatalog = deviceCatalog ?: error("设备目录未初始化"),
+                    deviceData = deviceData,
+                    outcomes = store.outcomes,
+                    audit = audit,
+                    coreAudit = coreAudit,
+                    scheduler = scheduler,
+                    sessionConfig = sessionConfig,
+                    arbiter = arbiter,
+                    sessionResources = sessionResources,
+                    writeChannel = writeChannel,
+                    managedSessions = managedSessions,
+                    loader = loader,
+                    watcher = watcher,
+                    reportHub = reportHub,
+                    snapshotCache = snapshotCache,
+                    topology = topologyService,
+                    switchLoad = switchLoadService,
+                    webApi = webApi,
+                    scope = scope,
+                    clock = clock,
+                )
             runtimeRef.set(runtime)
             // 首读与 10 秒调度在装配完成后启动（设备目录此时已就绪）。
             // HTTP 面关闭时没有组网视图消费方，不启动后台设备读。
@@ -470,12 +505,17 @@ class AppRuntime internal constructor(
                 log.info("只读 HTTP 面未启用（${ConfigKeys.WEB_ENABLED}=false）")
                 return null
             }
-            val file = com.oecm.host.web.ApiTokenFile.loadOrCreate(config.web.authFile)
-            val server = com.oecm.host.web.HttpApiServer(
-                requestedPort = config.web.port,
-                verifier = file.verifier(),
-                audit = com.oecm.host.web.ApiAccessAudit(audit, clock),
-            )
+            val file =
+                com.oecm.host.web.ApiTokenFile
+                    .loadOrCreate(config.web.authFile)
+            val server =
+                com.oecm.host.web.HttpApiServer(
+                    requestedPort = config.web.port,
+                    verifier = file.verifier(),
+                    audit =
+                        com.oecm.host.web
+                            .ApiAccessAudit(audit, clock),
+                )
             WebApiRoutes.register(server, reportHub)
             // ⚠️ 触发面单独一个文件：`WebApiRoutes` 的"全 GET、不碰传输层"这条性质要保住。
             //    真正跑巡检仍走 InspectionRunner（与 CLI 同一份闸口）。
@@ -509,16 +549,17 @@ class AppRuntime internal constructor(
             )
             // 设备变更申请（t74 切片④）：Agent 只能申请，人批准后才动设备表/凭据/信任锚。
             // ⚠️ 与巡检**同一个** ApproverIdentity 类型、同一个 ApprovalStore 类（只是窗口不同，P6）。
-            val deviceRequests = DeviceChangeRequests(
-                runtimeProvider = runtimeProvider,
-                store = deviceStore,
-                credentials = credentialFile,
-                trust = deviceTrust,
-                credentialValidator = credentialValidator,
-                clock = clock,
-                pendingTtlMs = config.deviceApprovalPendingTtlMs,
-                ticketTtlMs = config.deviceApprovalTicketTtlMs,
-            )
+            val deviceRequests =
+                DeviceChangeRequests(
+                    runtimeProvider = runtimeProvider,
+                    store = deviceStore,
+                    credentials = credentialFile,
+                    trust = deviceTrust,
+                    credentialValidator = credentialValidator,
+                    clock = clock,
+                    pendingTtlMs = config.deviceApprovalPendingTtlMs,
+                    ticketTtlMs = config.deviceApprovalTicketTtlMs,
+                )
             DeviceChangeRequestRoutes.register(server, deviceRequests, config)
             // ★ 设备总览（只读汇总）：面板首屏要的几个计数走**一次请求**，而不是逐台取报告。
             //   数据源全是内存里已有的（设备表 / 凭据库 / ReportHub / 待批申请），不新增状态。
@@ -600,7 +641,6 @@ class AppRuntime internal constructor(
 
 /** `plugins list` 的文本渲染。 */
 object PluginListRenderer {
-
     /**
      * 渲染插件列表。
      *
@@ -626,22 +666,24 @@ object PluginListRenderer {
     ): String {
         val sorted = statuses.sortedBy { it.id }
         val counts = sorted.groupingBy { it.state }.eachCount()
-        val header = buildString {
-            append("PLUGINS dir=").append(pluginsDir.toAbsolutePath())
-            append(" total=").append(sorted.size)
-            append(" started=").append(counts[PluginState.STARTED] ?: 0)
-            append(" loaded=").append(counts[PluginState.LOADED] ?: 0)
-            append(" blocked=").append(counts[PluginState.BLOCKED] ?: 0)
-            append(" disabled=").append(counts[PluginState.DISABLED] ?: 0)
-        }
+        val header =
+            buildString {
+                append("PLUGINS dir=").append(pluginsDir.toAbsolutePath())
+                append(" total=").append(sorted.size)
+                append(" started=").append(counts[PluginState.STARTED] ?: 0)
+                append(" loaded=").append(counts[PluginState.LOADED] ?: 0)
+                append(" blocked=").append(counts[PluginState.BLOCKED] ?: 0)
+                append(" disabled=").append(counts[PluginState.DISABLED] ?: 0)
+            }
         if (sorted.isEmpty()) {
             return header + "\n（没有发现插件：把插件 jar 放进 " + pluginsDir.toAbsolutePath() +
                 " 后重新运行，或等目录监听自动装载）"
         }
-        val rows = sorted.map { s ->
-            // 来源 jar：取不到就显示 "-"（不是空串：空列会让列对齐看不出来）
-            listOf(s.state.name, s.id, s.reason ?: "-", jarOf(s.id)?.toString() ?: "-")
-        }
+        val rows =
+            sorted.map { s ->
+                // 来源 jar：取不到就显示 "-"（不是空串：空列会让列对齐看不出来）
+                listOf(s.state.name, s.id, s.reason ?: "-", jarOf(s.id)?.toString() ?: "-")
+            }
         val w0 = maxOf(5, rows.maxOf { it[0].length })
         val w1 = maxOf(2, rows.maxOf { it[1].length })
         val w2 = maxOf(6, rows.maxOf { it[2].length })
@@ -657,20 +699,28 @@ object PluginListRenderer {
     /** 渲染能力注册表（谁提供了什么）。插件没起来时这一段是定位依赖问题的关键。 */
     fun renderCapabilities(registrations: List<com.oecm.plugin.loader.CapabilityRegistration>): String {
         if (registrations.isEmpty()) return "CAPABILITIES （空：没有任何插件成功注册能力）"
-        val rows = registrations.map { r ->
-            listOf(r.capability.name, r.capability.version, r.pluginId)
-        }
+        val rows =
+            registrations.map { r ->
+                listOf(r.capability.name, r.capability.version, r.pluginId)
+            }
         val w0 = maxOf(10, rows.maxOf { it[0].length })
         val w1 = maxOf(7, rows.maxOf { it[1].length })
         return buildString {
             append("CAPABILITIES total=").append(rows.size).append('\n')
             append(pad("NAME", w0)).append("  ").append(pad("VERSION", w1)).append("  PROVIDER\n")
             rows.forEach { r ->
-                append(pad(r[0], w0)).append("  ").append(pad(r[1], w1)).append("  ").append(r[2]).append('\n')
+                append(pad(r[0], w0))
+                    .append("  ")
+                    .append(pad(r[1], w1))
+                    .append("  ")
+                    .append(r[2])
+                    .append('\n')
             }
         }.trimEnd()
     }
 
-    private fun pad(text: String, width: Int): String =
-        if (text.length >= width) text else text + " ".repeat(width - text.length)
+    private fun pad(
+        text: String,
+        width: Int,
+    ): String = if (text.length >= width) text else text + " ".repeat(width - text.length)
 }

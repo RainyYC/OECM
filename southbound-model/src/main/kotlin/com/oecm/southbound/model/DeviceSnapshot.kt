@@ -13,7 +13,9 @@ import java.time.Instant
  *    本类型刻意不暴露任何 IP / 账号 / 凭据访问器。
  */
 @JvmInline
-value class DeviceRef(val opaqueId: String)
+value class DeviceRef(
+    val opaqueId: String,
+)
 
 /**
  * 一次全量 get 的解析结果（§15）。
@@ -66,8 +68,10 @@ data class DeviceSnapshot(
     val missingPaths: MissingPaths = emptySet(),
 ) {
     /** 便捷查询：某组件的某叶是否本次未返回。 */
-    fun isMissing(componentName: String, leafPath: String): Boolean =
-        MissingPathKey.of(componentName, leafPath) in missingPaths
+    fun isMissing(
+        componentName: String,
+        leafPath: String,
+    ): Boolean = MissingPathKey.of(componentName, leafPath) in missingPaths
 
     fun component(name: String): Component? = components.firstOrNull { it.name == name }
 
@@ -89,6 +93,5 @@ data class DeviceSnapshot(
         topologies.map { it.oxcPort }.filter { component(it) == null }
 
     /** 按 §1.2 角色表取板卡：description == 板型码。 */
-    fun componentsByModel(modelCode: String): List<Component> =
-        components.filter { it.description == modelCode }
+    fun componentsByModel(modelCode: String): List<Component> = components.filter { it.description == modelCode }
 }

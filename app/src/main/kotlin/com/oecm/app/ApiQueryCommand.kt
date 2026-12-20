@@ -66,7 +66,6 @@ import java.time.Duration
 
 /** `oecm api` / `oecm devices list` 的实现（**只读**；见文件头）。 */
 internal object ApiQueryCommand {
-
     /** 成功（含"没有报告"这种**有效答案**）。 */
     const val EXIT_OK: Int = 0
 
@@ -95,7 +94,11 @@ internal object ApiQueryCommand {
      *
      * @param origin 人话来源（"配置文件 / 查询默认值"），只进 stderr 那一行
      */
-    internal data class QueryTarget(val port: Int, val authFile: Path, val origin: String)
+    internal data class QueryTarget(
+        val port: Int,
+        val authFile: Path,
+        val origin: String,
+    )
 
     /**
      * 解析查询目标（**唯一的默认值出口**）。
@@ -117,16 +120,21 @@ internal object ApiQueryCommand {
         }
         val inCwd = cwd.resolve(DEFAULT_AUTH_RELATIVE)
         val inHome = home.resolve(DEFAULT_AUTH_RELATIVE)
-        val authFile = when {
-            Files.isRegularFile(inCwd) -> inCwd
-            Files.isRegularFile(inHome) -> inHome
-            else -> inCwd
-        }
+        val authFile =
+            when {
+                Files.isRegularFile(inCwd) -> inCwd
+                Files.isRegularFile(inHome) -> inHome
+                else -> inCwd
+            }
         return QueryTarget(defaultPort, authFile, "查询默认值")
     }
 
     /** 一条令牌（只保留定位与来源，令牌本体不进日志/输出）。 */
-    internal data class TokenChoice(val token: String, val userId: String, val source: String)
+    internal data class TokenChoice(
+        val token: String,
+        val userId: String,
+        val source: String,
+    )
 
     // ========================================================================
     // 入口
@@ -157,12 +165,13 @@ internal object ApiQueryCommand {
         val target = resolveTarget(config, cwd, home, defaultPort)
         // ⚠️ 这一行只进 stderr：排查时第一眼要能看到"连的是谁、读的哪份令牌"，但 stdout 只放数据。
         err("查询目标：http://127.0.0.1:${target.port}（令牌文件 ${target.authFile}；来源：${target.origin}）")
-        val choice = try {
-            chooseToken(target.authFile)
-        } catch (e: IllegalStateException) {
-            err("参数错误：${e.message}")
-            return EXIT_USAGE
-        }
+        val choice =
+            try {
+                chooseToken(target.authFile)
+            } catch (e: IllegalStateException) {
+                err("参数错误：${e.message}")
+                return EXIT_USAGE
+            }
         if (choice.source != "agent") {
             err(
                 "⚠️ 令牌文件里没有 agent 行，本次用的是 human 令牌（${choice.userId}）：" +
@@ -171,29 +180,35 @@ internal object ApiQueryCommand {
         }
 
         val url = "http://127.0.0.1:${target.port}$path"
-        val request = HttpRequest.newBuilder(URI.create(url))
-            .timeout(REQUEST_TIMEOUT)
-            .header("Authorization", "Bearer ${choice.token}")
-            .header("Accept", "application/json")
-            .GET()
-            .build()
+        val request =
+            HttpRequest
+                .newBuilder(URI.create(url))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Authorization", "Bearer ${choice.token}")
+                .header("Accept", "application/json")
+                .GET()
+                .build()
 
-        val response = try {
-            HttpClient.newBuilder().connectTimeout(REQUEST_TIMEOUT).build()
-                .send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
-        } catch (e: ConnectException) {
-            err("连不上 OECM（127.0.0.1:${target.port}）：后端没在跑，或 ${ConfigKeys.WEB_ENABLED}=false。")
-            err("处置：① 先起服务（oecm serve …）；② 或用 --config=<文件>/OECM_CONFIG 指定要连哪份配置。")
-            return EXIT_UNREACHABLE
-        } catch (e: java.io.IOException) {
-            err("请求失败（127.0.0.1:${target.port}）：${e.javaClass.simpleName}: ${e.message}")
-            err("处置：确认后端在跑、端口对得上（${ConfigKeys.WEB_PORT}）。")
-            return EXIT_UNREACHABLE
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-            err("请求被中断")
-            return EXIT_UNREACHABLE
-        }
+        val response =
+            try {
+                HttpClient
+                    .newBuilder()
+                    .connectTimeout(REQUEST_TIMEOUT)
+                    .build()
+                    .send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+            } catch (e: ConnectException) {
+                err("连不上 OECM（127.0.0.1:${target.port}）：后端没在跑，或 ${ConfigKeys.WEB_ENABLED}=false。")
+                err("处置：① 先起服务（oecm serve …）；② 或用 --config=<文件>/OECM_CONFIG 指定要连哪份配置。")
+                return EXIT_UNREACHABLE
+            } catch (e: java.io.IOException) {
+                err("请求失败（127.0.0.1:${target.port}）：${e.javaClass.simpleName}: ${e.message}")
+                err("处置：确认后端在跑、端口对得上（${ConfigKeys.WEB_PORT}）。")
+                return EXIT_UNREACHABLE
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                err("请求被中断")
+                return EXIT_UNREACHABLE
+            }
 
         val body = response.body()
         return when (val status = response.statusCode()) {
@@ -242,13 +257,14 @@ internal object ApiQueryCommand {
      *   ① 完整 URL / 主机名 —— 否则令牌会被发到别的主机（`oecm api http://evil/api/x`）；
      *   ② 带空白/换行的路径 —— 请求行注入（后端虽是本机，但这条命令会被模型拼参数）。
      */
-    internal fun validatePath(path: String): String? = when {
-        path.isBlank() -> "缺少路径（例：/api/devices）"
-        !path.startsWith("/") -> "路径必须以 / 开头（这是本机路径，不是完整 URL）：原样收到 '$path'"
-        path.startsWith("//") -> "路径不得以 // 开头（会被读成另一台主机）：'$path'"
-        path.any { it.isWhitespace() || it.isISOControl() } -> "路径不得含空白或控制字符：'$path'"
-        else -> null
-    }
+    internal fun validatePath(path: String): String? =
+        when {
+            path.isBlank() -> "缺少路径（例：/api/devices）"
+            !path.startsWith("/") -> "路径必须以 / 开头（这是本机路径，不是完整 URL）：原样收到 '$path'"
+            path.startsWith("//") -> "路径不得以 // 开头（会被读成另一台主机）：'$path'"
+            path.any { it.isWhitespace() || it.isISOControl() } -> "路径不得含空白或控制字符：'$path'"
+            else -> null
+        }
 
     /**
      * 从令牌文件挑一条：**优先 agent**，没有才退 human。
@@ -263,19 +279,21 @@ internal object ApiQueryCommand {
                     "（后端首次启动会生成它；若后端还没起过，先起一次 oecm serve。）",
             )
         }
-        val lines = try {
-            Files.readAllLines(authFile, StandardCharsets.UTF_8)
-        } catch (e: Exception) {
-            throw IllegalStateException("令牌文件读不出来：${authFile.toAbsolutePath()}（${e.message}）")
-        }
-        val entries = lines.asSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
-            .mapNotNull { line ->
-                val parts = line.split(Regex("\\s+"))
-                if (parts.size < 3) null else TokenChoice(parts[0], parts[1], parts[2])
+        val lines =
+            try {
+                Files.readAllLines(authFile, StandardCharsets.UTF_8)
+            } catch (e: Exception) {
+                throw IllegalStateException("令牌文件读不出来：${authFile.toAbsolutePath()}（${e.message}）")
             }
-            .toList()
+        val entries =
+            lines
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .mapNotNull { line ->
+                    val parts = line.split(Regex("\\s+"))
+                    if (parts.size < 3) null else TokenChoice(parts[0], parts[1], parts[2])
+                }.toList()
         if (entries.isEmpty()) {
             throw IllegalStateException("令牌文件里没有任何有效令牌：${authFile.toAbsolutePath()}")
         }
@@ -294,7 +312,10 @@ internal object ApiQueryCommand {
      * ⚠️ 这里**不解析** JSON（本仓不引 JSON 库，且摘要只用到几个确定字段）：
      *    用最朴素的字符串扫描，读不出来就退化为原样打印——宁可少说，不要瞎说。
      */
-    internal fun humanSummary(path: String, body: String): String? {
+    internal fun humanSummary(
+        path: String,
+        body: String,
+    ): String? {
         val clean = path.substringBefore('?')
         return when {
             clean == "/api/devices" -> devicesSummary(body)
@@ -304,45 +325,87 @@ internal object ApiQueryCommand {
     }
 
     /** 设备清单摘要：id / host:port / 信任 / 凭据。 */
-    private fun devicesSummary(body: String): String = buildString {
-        val ids = Regex("\"id\":\"([^\"]+)\"").findAll(body).map { it.groupValues[1] }.toList()
-        appendLine("纳管设备 ${ids.size} 台（来源：/api/devices）")
-        ids.forEachIndexed { i, id ->
-            // 每台设备的对象里字段顺序固定（见 DeviceAdminRoutes 的渲染）：
-            //   id, host, port, trust, fingerprint, credential, createdBy, createdAt
-            val seg = body.substringAfter("\"id\":\"$id\"", "")
-            val host = Regex("\"host\":\"([^\"]*)\"").find(seg)?.groupValues?.get(1).orEmpty()
-            val port = Regex("\"port\":\"([^\"]*)\"").find(seg)?.groupValues?.get(1).orEmpty()
-            val trust = Regex("\"trust\":\"([^\"]*)\"").find(seg)?.groupValues?.get(1).orEmpty()
-            val cred = Regex("\"credential\":\"([^\"]*)\"").find(seg)?.groupValues?.get(1).orEmpty()
-            appendLine("  ${i + 1}. $id  $host:$port  信任=$trust  凭据=$cred")
+    private fun devicesSummary(body: String): String =
+        buildString {
+            val ids = Regex("\"id\":\"([^\"]+)\"").findAll(body).map { it.groupValues[1] }.toList()
+            appendLine("纳管设备 ${ids.size} 台（来源：/api/devices）")
+            ids.forEachIndexed { i, id ->
+                // 每台设备的对象里字段顺序固定（见 DeviceAdminRoutes 的渲染）：
+                //   id, host, port, trust, fingerprint, credential, createdBy, createdAt
+                val seg = body.substringAfter("\"id\":\"$id\"", "")
+                val host =
+                    Regex("\"host\":\"([^\"]*)\"")
+                        .find(seg)
+                        ?.groupValues
+                        ?.get(1)
+                        .orEmpty()
+                val port =
+                    Regex("\"port\":\"([^\"]*)\"")
+                        .find(seg)
+                        ?.groupValues
+                        ?.get(1)
+                        .orEmpty()
+                val trust =
+                    Regex("\"trust\":\"([^\"]*)\"")
+                        .find(seg)
+                        ?.groupValues
+                        ?.get(1)
+                        .orEmpty()
+                val cred =
+                    Regex("\"credential\":\"([^\"]*)\"")
+                        .find(seg)
+                        ?.groupValues
+                        ?.get(1)
+                        .orEmpty()
+                appendLine("  ${i + 1}. $id  $host:$port  信任=$trust  凭据=$cred")
+            }
+            append("提示：要报告就 oecm api \"/api/inspection-report?id=<设备id>\" --json")
         }
-        append("提示：要报告就 oecm api \"/api/inspection-report?id=<设备id>\" --json")
-    }
 
     /** 报告摘要：counts + 未跑项（不做结论，结论在 JSON 里）。 */
-    private fun reportSummary(body: String): String = buildString {
-        val device = Regex("\"device\":\"([^\"]*)\"").find(body)?.groupValues?.get(1).orEmpty()
-        appendLine("巡检报告：设备 $device")
-        val counts = Regex("\"counts\":\\{([^}]*)\\}").find(body)?.groupValues?.get(1).orEmpty()
-        if (counts.isNotBlank()) {
-            appendLine(
-                "  counts：" + counts.split(',').joinToString(" ") { it.trim().replace("\"", "") },
-            )
+    private fun reportSummary(body: String): String =
+        buildString {
+            val device =
+                Regex("\"device\":\"([^\"]*)\"")
+                    .find(body)
+                    ?.groupValues
+                    ?.get(1)
+                    .orEmpty()
+            appendLine("巡检报告：设备 $device")
+            val counts =
+                Regex("\"counts\":\\{([^}]*)\\}")
+                    .find(body)
+                    ?.groupValues
+                    ?.get(1)
+                    .orEmpty()
+            if (counts.isNotBlank()) {
+                appendLine(
+                    "  counts：" + counts.split(',').joinToString(" ") { it.trim().replace("\"", "") },
+                )
+            }
+            val sentry =
+                Regex("\"sentry\":\\{([^}]*)\\}")
+                    .find(body)
+                    ?.groupValues
+                    ?.get(1)
+                    .orEmpty()
+            if (sentry.isNotBlank()) {
+                appendLine("  sentry：" + sentry.split(',').joinToString(" ") { it.trim().replace("\"", "") })
+            } else if (body.contains("\"sentry\":null")) {
+                appendLine("  sentry：本轮没有下发记录")
+            }
+            val notRun =
+                Regex("\"notRun\":\\[([^\\]]*)\\]")
+                    .find(body)
+                    ?.groupValues
+                    ?.get(1)
+                    .orEmpty()
+            if (notRun.isBlank()) {
+                appendLine("  未跑项：无")
+            } else {
+                val ids = Regex("\"checkId\":\"([^\"]*)\"").findAll(notRun).map { it.groupValues[1] }.toList()
+                appendLine("  未跑项：${ids.joinToString(", ")}")
+            }
+            append("提示：完整结论在 --json 的 reports[].results[] 里（见 docs/API-接口文档.md）")
         }
-        val sentry = Regex("\"sentry\":\\{([^}]*)\\}").find(body)?.groupValues?.get(1).orEmpty()
-        if (sentry.isNotBlank()) {
-            appendLine("  sentry：" + sentry.split(',').joinToString(" ") { it.trim().replace("\"", "") })
-        } else if (body.contains("\"sentry\":null")) {
-            appendLine("  sentry：本轮没有下发记录")
-        }
-        val notRun = Regex("\"notRun\":\\[([^\\]]*)\\]").find(body)?.groupValues?.get(1).orEmpty()
-        if (notRun.isBlank()) {
-            appendLine("  未跑项：无")
-        } else {
-            val ids = Regex("\"checkId\":\"([^\"]*)\"").findAll(notRun).map { it.groupValues[1] }.toList()
-            appendLine("  未跑项：${ids.joinToString(", ")}")
-        }
-        append("提示：完整结论在 --json 的 reports[].results[] 里（见 docs/API-接口文档.md）")
-    }
 }

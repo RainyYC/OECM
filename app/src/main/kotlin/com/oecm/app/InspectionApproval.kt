@@ -28,9 +28,9 @@
 package com.oecm.app
 
 import com.oecm.host.approval.ApprovalStore
+import com.oecm.host.approval.ApproverIdentity
 import com.oecm.host.approval.ClaimOutcome
 import com.oecm.host.approval.DecideOutcome
-import com.oecm.host.approval.ApproverIdentity
 import com.oecm.host.approval.InspectionRequest
 import com.oecm.host.approval.RequestState
 import com.oecm.host.audit.Actor
@@ -44,7 +44,6 @@ import java.time.Instant
 
 /** `/execute` 的结局（HTTP 层据此选状态码）。 */
 internal sealed interface ExecuteOutcome {
-
     data class Accepted(
         val request: InspectionRequest,
         val jobId: String,
@@ -57,7 +56,10 @@ internal sealed interface ExecuteOutcome {
      * @param code ∈ `no_request` / `not_requester` / `not_approved` / `ticket_expired` /
      *             `already_consumed` / `already_decided` / `inspection_running` / `too_frequent`
      */
-    data class Failed(val code: String, val detail: Map<String, String> = emptyMap()) : ExecuteOutcome
+    data class Failed(
+        val code: String,
+        val detail: Map<String, String> = emptyMap(),
+    ) : ExecuteOutcome
 }
 
 /**
@@ -70,22 +72,28 @@ internal class InspectionApproval(
     private val runtimeProvider: () -> AppRuntime,
     private val trigger: InspectionTrigger,
     private val clock: Clock = Clock.systemUTC(),
-    private val store: ApprovalStore = ApprovalStore(
-        pendingTtl = Duration.ofMillis(config.approvalPendingTtlMs),
-        ticketTtl = Duration.ofMillis(config.approvalTicketTtlMs),
-        clock = clock,
-    ),
+    private val store: ApprovalStore =
+        ApprovalStore(
+            pendingTtl = Duration.ofMillis(config.approvalPendingTtlMs),
+            ticketTtl = Duration.ofMillis(config.approvalTicketTtlMs),
+            clock = clock,
+        ),
 ) {
-
     // ========================================================================
     // 申请
     // ========================================================================
 
     /** 发起一条申请（**不执行**：契约 §3.2 —— 申请只排队等人批）。 */
-    fun create(by: AuthenticatedCaller, deviceId: String, reason: String?): InspectionRequest {
+    fun create(
+        by: AuthenticatedCaller,
+        deviceId: String,
+        reason: String?,
+    ): InspectionRequest {
         val request = store.create(by, deviceId, reason)
         audit(
-            by, "inspection.request", "pending",
+            by,
+            "inspection.request",
+            "pending",
             "request_id" to request.id,
             "device" to deviceId,
             // ⚠️ 自由文本**只记长度**（契约 §6.4）：原文在记录里（面板显示），审计是长期追加式的。
@@ -95,9 +103,16 @@ internal class InspectionApproval(
     }
 
     /** 设备预检失败（404）时的留痕。取值受限于枚举名，**不是**自由文本（契约 §4.3）。 */
-    fun auditRefusal(by: AuthenticatedCaller, deviceId: String, reason: String, reasonLength: Int) {
+    fun auditRefusal(
+        by: AuthenticatedCaller,
+        deviceId: String,
+        reason: String,
+        reasonLength: Int,
+    ) {
         audit(
-            by, "inspection.request", "refused",
+            by,
+            "inspection.request",
+            "refused",
             "device" to deviceId,
             "reason" to reason,
             "reason_len" to reasonLength.toString(),
@@ -114,8 +129,10 @@ internal class InspectionApproval(
      * ⚠️ 不可见时返回 null（路由回 404 `no_request`），**不**回 403：
      *    403 会告诉 Agent"这条存在、只是不给你看"——那等于承认它存在。
      */
-    fun visibleTo(request: InspectionRequest, by: AuthenticatedCaller): Boolean =
-        request.requestedBy == by.userId || ApiCapability.APPROVAL_DECIDE in by.capabilities
+    fun visibleTo(
+        request: InspectionRequest,
+        by: AuthenticatedCaller,
+    ): Boolean = request.requestedBy == by.userId || ApiCapability.APPROVAL_DECIDE in by.capabilities
 
     /**
      * 待批准列表（调用方必须已具备 `approval.decide`，路由负责拦）。
@@ -144,29 +161,38 @@ internal class InspectionApproval(
         val action = if (approve) "inspection.approve" else "inspection.reject"
         val approver = approverCaller(by)
         when (outcome) {
-            is DecideOutcome.Approved -> audit(
-                approver, action, "approved",
-                "request_id" to id,
-                "device" to outcome.request.deviceId,
-                "requested_by" to outcome.request.requestedBy,
-                "requested_source" to outcome.request.requestedSource.wire,
-                "digest" to outcome.request.paramsDigest,
-                "approved_until" to (outcome.request.approvedUntil?.toString() ?: ""),
-            )
-            is DecideOutcome.Rejected -> audit(
-                approver, action, "rejected",
-                "request_id" to id,
-                "device" to outcome.request.deviceId,
-                "requested_by" to outcome.request.requestedBy,
-                "requested_source" to outcome.request.requestedSource.wire,
-                "note_len" to outcome.request.noteLength.toString(),
-            )
+            is DecideOutcome.Approved ->
+                audit(
+                    approver,
+                    action,
+                    "approved",
+                    "request_id" to id,
+                    "device" to outcome.request.deviceId,
+                    "requested_by" to outcome.request.requestedBy,
+                    "requested_source" to outcome.request.requestedSource.wire,
+                    "digest" to outcome.request.paramsDigest,
+                    "approved_until" to (outcome.request.approvedUntil?.toString() ?: ""),
+                )
+            is DecideOutcome.Rejected ->
+                audit(
+                    approver,
+                    action,
+                    "rejected",
+                    "request_id" to id,
+                    "device" to outcome.request.deviceId,
+                    "requested_by" to outcome.request.requestedBy,
+                    "requested_source" to outcome.request.requestedSource.wire,
+                    "note_len" to outcome.request.noteLength.toString(),
+                )
             // ★ 失败**也**留痕（t53 的纪律）：谁在哪一步没批成，事后要查得到。
-            is DecideOutcome.Failed -> audit(
-                approver, action, "failed:${outcome.code}",
-                "request_id" to id,
-                *outcome.detail.map { (k, v) -> k to v }.toTypedArray(),
-            )
+            is DecideOutcome.Failed ->
+                audit(
+                    approver,
+                    action,
+                    "failed:${outcome.code}",
+                    "request_id" to id,
+                    *outcome.detail.map { (k, v) -> k to v }.toTypedArray(),
+                )
         }
         return outcome
     }
@@ -184,9 +210,13 @@ internal class InspectionApproval(
     // 执行（申请人本人在票期内发起）
     // ========================================================================
 
-    fun execute(id: String, by: AuthenticatedCaller): ExecuteOutcome {
-        val request = store.get(id)
-            ?: return ExecuteOutcome.Failed("no_request")
+    fun execute(
+        id: String,
+        by: AuthenticatedCaller,
+    ): ExecuteOutcome {
+        val request =
+            store.get(id)
+                ?: return ExecuteOutcome.Failed("no_request")
         if (request.requestedBy != by.userId) {
             audit(by, "inspection.execute", "failed:not_requester", "request_id" to id)
             return ExecuteOutcome.Failed("not_requester")
@@ -195,7 +225,13 @@ internal class InspectionApproval(
         // ---- ⓪ 信任锚未确认 ⇒ 409（P7），且**在 claim 之前**判 ----
         // ⚠️ 与"设备忙"同一个道理：票不该烧在"这台压根还没确认信任"上（那是申请人可控的前置条件）。
         if (runtimeProvider().deviceCatalog.find(request.deviceId)?.hostKey == null) {
-            audit(by, "inspection.execute", "failed:trust_not_confirmed", "request_id" to id, "device" to request.deviceId)
+            audit(
+                by,
+                "inspection.execute",
+                "failed:trust_not_confirmed",
+                "request_id" to id,
+                "device" to request.deviceId,
+            )
             return ExecuteOutcome.Failed(
                 "trust_not_confirmed",
                 mapOf("device" to request.deviceId, "required" to "trust.confirm"),
@@ -211,17 +247,35 @@ internal class InspectionApproval(
         when (val st = store.peekState(id)) {
             RequestState.CONSUMED -> {
                 val d = mapOf("state" to RequestState.CONSUMED.wire)
-                audit(by, "inspection.execute", "failed:already_consumed", "request_id" to id, "device" to request.deviceId)
+                audit(
+                    by,
+                    "inspection.execute",
+                    "failed:already_consumed",
+                    "request_id" to id,
+                    "device" to request.deviceId,
+                )
                 return ExecuteOutcome.Failed("already_consumed", d)
             }
             RequestState.REJECTED -> {
                 val d = mapOf("state" to RequestState.REJECTED.wire)
-                audit(by, "inspection.execute", "failed:already_decided", "request_id" to id, "device" to request.deviceId)
+                audit(
+                    by,
+                    "inspection.execute",
+                    "failed:already_decided",
+                    "request_id" to id,
+                    "device" to request.deviceId,
+                )
                 return ExecuteOutcome.Failed("already_decided", d)
             }
             RequestState.EXPIRED -> {
                 val d = mapOf("state" to RequestState.EXPIRED.wire)
-                audit(by, "inspection.execute", "failed:ticket_expired", "request_id" to id, "device" to request.deviceId)
+                audit(
+                    by,
+                    "inspection.execute",
+                    "failed:ticket_expired",
+                    "request_id" to id,
+                    "device" to request.deviceId,
+                )
                 return ExecuteOutcome.Failed("ticket_expired", d)
             }
             // PENDING / APPROVED / null（不存在）⇒ 交给后面：① 判设备、② claim 再定（claim 会给出准确码）。
@@ -232,8 +286,12 @@ internal class InspectionApproval(
         when (val pre = trigger.precheck(request.deviceId)) {
             is TriggerResult.Busy -> {
                 audit(
-                    by, "inspection.execute", "failed:inspection_running",
-                    "request_id" to id, "device" to request.deviceId, "job_id" to pre.jobId,
+                    by,
+                    "inspection.execute",
+                    "failed:inspection_running",
+                    "request_id" to id,
+                    "device" to request.deviceId,
+                    "job_id" to pre.jobId,
                 )
                 return ExecuteOutcome.Failed(
                     "inspection_running",
@@ -242,11 +300,17 @@ internal class InspectionApproval(
             }
             is TriggerResult.TooSoon -> {
                 audit(
-                    by, "inspection.execute", "failed:too_frequent",
-                    "request_id" to id, "device" to request.deviceId,
+                    by,
+                    "inspection.execute",
+                    "failed:too_frequent",
+                    "request_id" to id,
+                    "device" to request.deviceId,
                     "retry_after_ms" to pre.retryAfterMillis.toString(),
                 )
-                return ExecuteOutcome.Failed("too_frequent", mapOf("retryAfterMillis" to pre.retryAfterMillis.toString()))
+                return ExecuteOutcome.Failed(
+                    "too_frequent",
+                    mapOf("retryAfterMillis" to pre.retryAfterMillis.toString()),
+                )
             }
             null -> Unit // 可以触发（precheck 只判定：null = 通过）
             // precheck 不会返回 Accepted（它只判定、不提交）；列出来只为 when 穷尽。
@@ -257,7 +321,9 @@ internal class InspectionApproval(
         when (val claimed = store.claim(id, by)) {
             is ClaimOutcome.Failed -> {
                 audit(
-                    by, "inspection.execute", "failed:${claimed.code}",
+                    by,
+                    "inspection.execute",
+                    "failed:${claimed.code}",
                     "request_id" to id,
                     "device" to request.deviceId,
                     *claimed.detail.map { (k, v) -> k to v }.toTypedArray(),
@@ -273,16 +339,24 @@ internal class InspectionApproval(
                 store.attachJob(id, result.jobId)
                 val consumed = store.get(id) ?: request
                 audit(
-                    by, "inspection.execute", "accepted",
-                    "request_id" to id, "device" to request.deviceId, "job_id" to result.jobId,
+                    by,
+                    "inspection.execute",
+                    "accepted",
+                    "request_id" to id,
+                    "device" to request.deviceId,
+                    "job_id" to result.jobId,
                 )
                 ExecuteOutcome.Accepted(consumed, result.jobId, result.startedAt)
             }
             is TriggerResult.Busy -> {
                 // 极窄的 TOCTOU 窗口（precheck 之后别人抢了位）：票已消费，**不归还**。
                 audit(
-                    by, "inspection.execute", "failed:inspection_running",
-                    "request_id" to id, "device" to request.deviceId, "job_id" to result.jobId,
+                    by,
+                    "inspection.execute",
+                    "failed:inspection_running",
+                    "request_id" to id,
+                    "device" to request.deviceId,
+                    "job_id" to result.jobId,
                 )
                 ExecuteOutcome.Failed(
                     "inspection_running",
@@ -291,8 +365,11 @@ internal class InspectionApproval(
             }
             is TriggerResult.TooSoon -> {
                 audit(
-                    by, "inspection.execute", "failed:too_frequent",
-                    "request_id" to id, "device" to request.deviceId,
+                    by,
+                    "inspection.execute",
+                    "failed:too_frequent",
+                    "request_id" to id,
+                    "device" to request.deviceId,
                     "retry_after_ms" to result.retryAfterMillis.toString(),
                 )
                 ExecuteOutcome.Failed("too_frequent", mapOf("retryAfterMillis" to result.retryAfterMillis.toString()))
@@ -307,7 +384,8 @@ internal class InspectionApproval(
     /** 过期落定（主体是**系统**：没有人做了这件事，是时间到了）。 */
     private fun auditExpired(request: InspectionRequest) {
         auditSystem(
-            "inspection.expire", "expired",
+            "inspection.expire",
+            "expired",
             "request_id" to request.id,
             "device" to request.deviceId,
             "requested_by" to request.requestedBy,
@@ -328,31 +406,37 @@ internal class InspectionApproval(
                 actor = Actor(Subject.User(caller.userId)),
                 action = action,
                 result = result,
-                detail = buildMap {
-                    put("source", caller.source.wire)
-                    put("subject", caller.subjectId)
-                    put("via", "http")
-                    put("tool", "oecm-http-api")
-                    put("api", "1")
-                    detail.forEach { (k, v) -> put(k, v) }
-                },
+                detail =
+                    buildMap {
+                        put("source", caller.source.wire)
+                        put("subject", caller.subjectId)
+                        put("via", "http")
+                        put("tool", "oecm-http-api")
+                        put("api", "1")
+                        detail.forEach { (k, v) -> put(k, v) }
+                    },
             ),
         )
     }
 
-    private fun auditSystem(action: String, result: String, vararg detail: Pair<String, String>) {
+    private fun auditSystem(
+        action: String,
+        result: String,
+        vararg detail: Pair<String, String>,
+    ) {
         runtimeProvider().audit.append(
             AuditRecord(
                 at = Instant.now(clock),
                 actor = Actor(Subject.System("approval-store")),
                 action = action,
                 result = result,
-                detail = buildMap {
-                    put("via", "http")
-                    put("tool", "oecm-http-api")
-                    put("api", "1")
-                    detail.forEach { (k, v) -> put(k, v) }
-                },
+                detail =
+                    buildMap {
+                        put("via", "http")
+                        put("tool", "oecm-http-api")
+                        put("api", "1")
+                        detail.forEach { (k, v) -> put(k, v) }
+                    },
             ),
         )
     }
@@ -370,7 +454,9 @@ internal class InspectionApproval(
 
     /** 供路由层做能力判定（**不**碰 `ApiCapability` 的既有语义：只读它）。 */
     companion object {
-        fun can(caller: AuthenticatedCaller, capability: ApiCapability): Boolean =
-            capability in caller.capabilities
+        fun can(
+            caller: AuthenticatedCaller,
+            capability: ApiCapability,
+        ): Boolean = capability in caller.capabilities
     }
 }

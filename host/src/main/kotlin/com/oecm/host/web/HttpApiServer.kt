@@ -65,8 +65,10 @@ class HttpApiServer(
     private val maxInFlight: Int = 4,
     private val log: Log = Logs.logger("host.web"),
 ) : WebServer {
-
-    private data class RouteKey(val method: String, val path: String)
+    private data class RouteKey(
+        val method: String,
+        val path: String,
+    )
 
     private val routes = LinkedHashMap<RouteKey, RouteEntry>()
     private val started = AtomicBoolean(false)
@@ -87,7 +89,12 @@ class HttpApiServer(
     override fun registered(): List<RegisteredRoute> =
         routes.entries.map { (k, v) -> RegisteredRoute(k.method, k.path, v.policy.label()) }
 
-    override fun register(method: String, path: String, policy: AccessPolicy, handler: WebHandler) {
+    override fun register(
+        method: String,
+        path: String,
+        policy: AccessPolicy,
+        handler: WebHandler,
+    ) {
         register(method, path, policy, MAX_BODY_BYTES, handler, explicitLimit = false)
     }
 
@@ -121,30 +128,34 @@ class HttpApiServer(
         require(!path.contains('?')) { "路由路径不得含查询串：'$path'（查询参数在 handler 里取）" }
         require(maxBodyBytes > 0) { "请求体上限必须为正数：$maxBodyBytes" }
         val key = RouteKey(normalizedMethod, path)
-        check(routes.put(key, RouteEntry(policy, handler, maxBodyBytes, explicitLimit)) == null) { "路由重复注册：$normalizedMethod $path" }
+        check(routes.put(key, RouteEntry(policy, handler, maxBodyBytes, explicitLimit)) == null) {
+            "路由重复注册：$normalizedMethod $path"
+        }
     }
 
     override fun start(): Int {
         check(!started.getAndSet(true)) { "已启动过（start 只允许调用一次）" }
-        val pool = Executors.newFixedThreadPool(maxInFlight) { r ->
-            // ⚠️ daemon：忘记 close 的调用方不会把 JVM 挂住（测试里尤其重要——
-            //    一个非 daemon 的池会让测试进程结束后仍然存活）。
-            Thread(r, "oecm-web-api").apply { isDaemon = true }
-        }
-        val bound = try {
-            // ⚠️ 回环地址是**常量**（见文件头）：没有"监听地址"配置项，也就没有配错的机会。
-            val address: InetSocketAddress = InetSocketAddress(InetAddress.getByName(LOOPBACK), requestedPort)
-            val created: HttpServer = HttpServer.create(address, BACKLOG)
-            created
-        } catch (e: IOException) {
-            pool.shutdownNow()
-            throw WebServerStartupException(
-                "HTTP 面无法绑定 $LOOPBACK:$requestedPort —— ${e.message}。" +
-                    "⚠️ 端口被占用不会自动换端口：静默换端口会让运维按配置去连一个没人监听的端口，" +
-                    "症状是'连接被拒'而真因无人得知。请释放端口或改 ${'$'}oecm.web.port。",
-                e,
-            )
-        }
+        val pool =
+            Executors.newFixedThreadPool(maxInFlight) { r ->
+                // ⚠️ daemon：忘记 close 的调用方不会把 JVM 挂住（测试里尤其重要——
+                //    一个非 daemon 的池会让测试进程结束后仍然存活）。
+                Thread(r, "oecm-web-api").apply { isDaemon = true }
+            }
+        val bound =
+            try {
+                // ⚠️ 回环地址是**常量**（见文件头）：没有"监听地址"配置项，也就没有配错的机会。
+                val address: InetSocketAddress = InetSocketAddress(InetAddress.getByName(LOOPBACK), requestedPort)
+                val created: HttpServer = HttpServer.create(address, BACKLOG)
+                created
+            } catch (e: IOException) {
+                pool.shutdownNow()
+                throw WebServerStartupException(
+                    "HTTP 面无法绑定 $LOOPBACK:$requestedPort —— ${e.message}。" +
+                        "⚠️ 端口被占用不会自动换端口：静默换端口会让运维按配置去连一个没人监听的端口，" +
+                        "症状是'连接被拒'而真因无人得知。请释放端口或改 ${'$'}oecm.web.port。",
+                    e,
+                )
+            }
         bound.createContext("/") { exchange -> handle(exchange) }
         bound.executor = pool
         bound.start()
@@ -199,8 +210,10 @@ class HttpApiServer(
             // ---- 2) 鉴权（fail-closed）——**先于**路由查找，见文件头 ----
             if (presented !is PresentedToken.Present) {
                 val reason = if (presented is PresentedToken.Missing) RejectReason.MISSING else RejectReason.MALFORMED
-                val response = WebResponse.error(401, "unauthorized", "缺少或格式错误的 Bearer 令牌")
-                    .copy(headers = mapOf(HEADER_WWW_AUTHENTICATE to "Bearer"))
+                val response =
+                    WebResponse
+                        .error(401, "unauthorized", "缺少或格式错误的 Bearer 令牌")
+                        .copy(headers = mapOf(HEADER_WWW_AUTHENTICATE to "Bearer"))
                 // ★★ 先审计、后 respond（见下方"次序"注释）——401 也是"一次尝试"，也必须留痕。
                 audit.recordRejected(method, path, reason, elapsedMs(startedAt))
                 audited = true
@@ -210,8 +223,10 @@ class HttpApiServer(
             }
             val authenticated = verifier.verify(presented.value)
             if (authenticated == null) {
-                val response = WebResponse.error(401, "unauthorized", "令牌无效")
-                    .copy(headers = mapOf(HEADER_WWW_AUTHENTICATE to "Bearer"))
+                val response =
+                    WebResponse
+                        .error(401, "unauthorized", "令牌无效")
+                        .copy(headers = mapOf(HEADER_WWW_AUTHENTICATE to "Bearer"))
                 audit.recordRejected(method, path, RejectReason.UNAUTHORIZED, elapsedMs(startedAt))
                 audited = true
                 respond(exchange, response)
@@ -224,11 +239,12 @@ class HttpApiServer(
             val entry = routes[RouteKey(method, path)]
             if (entry == null) {
                 val status = if (routes.keys.any { it.path == path }) 405 else 404
-                val response = WebResponse.error(
-                    status,
-                    if (status == 405) "method_not_allowed" else "not_found",
-                    if (status == 405) "该路径不支持 $method" else "没有这条路径",
-                )
+                val response =
+                    WebResponse.error(
+                        status,
+                        if (status == 405) "method_not_allowed" else "not_found",
+                        if (status == 405) "该路径不支持 $method" else "没有这条路径",
+                    )
                 audit.recordAuthorized(authenticated, method, path, status, elapsedMs(startedAt))
                 audited = true
                 respond(exchange, response)
@@ -246,17 +262,18 @@ class HttpApiServer(
                 //    "缺哪个能力、你是什么来源"是这条拒绝**唯一可据以自救**的信息。
                 //    只给一句 message 会让调用方只能猜（旧实现是每个 handler 自己拼的，
                 //    现在统一在这里拼 —— 形状只有这样才不可能某个路由漏字段）。
-                val response = if (decision.required != null) {
-                    WebResponse(
-                        decision.status,
-                        "{\"error\":" + WebResponse.quote(decision.code) +
-                            ",\"message\":" + WebResponse.quote(decision.message) +
-                            ",\"required\":" + WebResponse.quote(decision.required) +
-                            ",\"source\":" + WebResponse.quote(authenticated.source.wire) + "}",
-                    )
-                } else {
-                    WebResponse.error(decision.status, decision.code, decision.message)
-                }
+                val response =
+                    if (decision.required != null) {
+                        WebResponse(
+                            decision.status,
+                            "{\"error\":" + WebResponse.quote(decision.code) +
+                                ",\"message\":" + WebResponse.quote(decision.message) +
+                                ",\"required\":" + WebResponse.quote(decision.required) +
+                                ",\"source\":" + WebResponse.quote(authenticated.source.wire) + "}",
+                        )
+                    } else {
+                        WebResponse.error(decision.status, decision.code, decision.message)
+                    }
                 audit.recordAuthorized(authenticated, method, path, response.status, elapsedMs(startedAt))
                 audited = true
                 respond(exchange, response)
@@ -266,23 +283,24 @@ class HttpApiServer(
 
             // ---- 4) 执行 handler ----
             // ⚠️ 这里**只算响应**、不回：回响应必须排在审计**之后**（见下方"次序"注释）。
-            val response = try {
-                entry.handler.handle(requestOf(exchange, authenticated, entry))
-            } catch (e: RequestBodyTooLargeException) {
-                if (entry.explicitLimit) {
-                    log.warn("HTTP 413：请求体超过该路由上限（limit=${entry.maxBodyBytes}，path=$path）")
-                    WebResponse.error(413, "payload_too_large", "请求体超过上限 ${entry.maxBodyBytes} 字节")
-                } else {
-                    // 默认路由保持历史语义：超限落在 handler 异常分支（500 + 审计留痕）。
+            val response =
+                try {
+                    entry.handler.handle(requestOf(exchange, authenticated, entry))
+                } catch (e: RequestBodyTooLargeException) {
+                    if (entry.explicitLimit) {
+                        log.warn("HTTP 413：请求体超过该路由上限（limit=${entry.maxBodyBytes}，path=$path）")
+                        WebResponse.error(413, "payload_too_large", "请求体超过上限 ${entry.maxBodyBytes} 字节")
+                    } else {
+                        // 默认路由保持历史语义：超限落在 handler 异常分支（500 + 审计留痕）。
+                        log.error("HTTP handler 抛异常：$method $path（subject=${authenticated.subjectId}）", e)
+                        WebResponse.error(500, "internal_error", "服务端处理失败（细节见服务端日志与审计）")
+                    }
+                } catch (e: Throwable) {
+                    if (e is InterruptedException) Thread.currentThread().interrupt()
+                    // ⚠️ 堆栈只进**服务端日志**（它会脱敏），响应体只给稳定 code。
                     log.error("HTTP handler 抛异常：$method $path（subject=${authenticated.subjectId}）", e)
                     WebResponse.error(500, "internal_error", "服务端处理失败（细节见服务端日志与审计）")
                 }
-            } catch (e: Throwable) {
-                if (e is InterruptedException) Thread.currentThread().interrupt()
-                // ⚠️ 堆栈只进**服务端日志**（它会脱敏），响应体只给稳定 code。
-                log.error("HTTP handler 抛异常：$method $path（subject=${authenticated.subjectId}）", e)
-                WebResponse.error(500, "internal_error", "服务端处理失败（细节见服务端日志与审计）")
-            }
             audit.recordAuthorized(authenticated, method, path, response.status, elapsedMs(startedAt))
             audited = true
             respond(exchange, response)
@@ -305,14 +323,18 @@ class HttpApiServer(
     }
 
     /** 只含"判定需要"的部分（**不读 body**）：策略与 404 判定都用它。 */
-    private fun requestHead(exchange: HttpExchange, caller: AuthenticatedCaller): WebRequest = WebRequest(
-        method = exchange.requestMethod.uppercase(),
-        path = exchange.requestURI.path ?: "/",
-        query = parseQuery(exchange.requestURI.rawQuery),
-        headers = exchange.requestHeaders.entries.associate { (k, v) -> k.lowercase() to (v.firstOrNull() ?: "") },
-        body = "",
-        caller = caller,
-    )
+    private fun requestHead(
+        exchange: HttpExchange,
+        caller: AuthenticatedCaller,
+    ): WebRequest =
+        WebRequest(
+            method = exchange.requestMethod.uppercase(),
+            path = exchange.requestURI.path ?: "/",
+            query = parseQuery(exchange.requestURI.rawQuery),
+            headers = exchange.requestHeaders.entries.associate { (k, v) -> k.lowercase() to (v.firstOrNull() ?: "") },
+            body = "",
+            caller = caller,
+        )
 
     private data class RouteEntry(
         val policy: AccessPolicy,
@@ -322,21 +344,23 @@ class HttpApiServer(
         val explicitLimit: Boolean,
     )
 
-    private class RequestBodyTooLargeException(val limit: Int) :
-        RuntimeException("request body exceeds $limit bytes")
+    private class RequestBodyTooLargeException(
+        val limit: Int,
+    ) : RuntimeException("request body exceeds $limit bytes")
 
     private fun requestOf(
         exchange: HttpExchange,
         caller: AuthenticatedCaller,
         entry: RouteEntry,
-    ): WebRequest = WebRequest(
-        method = exchange.requestMethod.uppercase(),
-        path = exchange.requestURI.path ?: "/",
-        query = parseQuery(exchange.requestURI.rawQuery),
-        headers = exchange.requestHeaders.entries.associate { (k, v) -> k.lowercase() to (v.firstOrNull() ?: "") },
-        body = readBody(exchange, caller, entry.maxBodyBytes),
-        caller = caller,
-    )
+    ): WebRequest =
+        WebRequest(
+            method = exchange.requestMethod.uppercase(),
+            path = exchange.requestURI.path ?: "/",
+            query = parseQuery(exchange.requestURI.rawQuery),
+            headers = exchange.requestHeaders.entries.associate { (k, v) -> k.lowercase() to (v.firstOrNull() ?: "") },
+            body = readBody(exchange, caller, entry.maxBodyBytes),
+            caller = caller,
+        )
 
     /**
      * 读取请求体（带上限）。
@@ -345,7 +369,11 @@ class HttpApiServer(
      *    一个 `Content-Length` 很大的请求就能把内存吃掉。上限是**有界性**的体现，
      *    不是"以后再说"的优化。
      */
-    private fun readBody(exchange: HttpExchange, caller: AuthenticatedCaller, maxBodyBytes: Int): String {
+    private fun readBody(
+        exchange: HttpExchange,
+        caller: AuthenticatedCaller,
+        maxBodyBytes: Int,
+    ): String {
         if (exchange.requestMethod.equals("GET", true) || exchange.requestMethod.equals("HEAD", true)) return ""
         val bytes = exchange.requestBody.readNBytes(maxBodyBytes + 1)
         if (bytes.size > maxBodyBytes) {
@@ -355,7 +383,10 @@ class HttpApiServer(
         return String(bytes, StandardCharsets.UTF_8)
     }
 
-    private fun respond(exchange: HttpExchange, response: WebResponse) {
+    private fun respond(
+        exchange: HttpExchange,
+        response: WebResponse,
+    ) {
         val bytes = response.body.toByteArray(StandardCharsets.UTF_8)
         exchange.responseHeaders.set(HEADER_CONTENT_TYPE, response.contentType)
         response.headers.forEach { (k, v) -> exchange.responseHeaders.set(k, v) }

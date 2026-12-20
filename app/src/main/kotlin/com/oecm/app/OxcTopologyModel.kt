@@ -96,79 +96,99 @@ internal data class NormalizedTopology(
 )
 
 /** 组网视图的只读索引（每次替换拓扑时整体重建，发布后不再修改）。 */
-internal class TopologyIndex(topology: NormalizedTopology) {
+internal class TopologyIndex(
+    topology: NormalizedTopology,
+) {
     val oxcByIp: Map<String, OxcNode> = topology.oxcs.associateBy { it.oxcIp }
-    val attachmentsByOxc: Map<String, Map<Int, OxcAttachment>> = topology.attachments
-        .groupBy { it.oxcIp }
-        .mapValues { (_, list) -> list.associateBy { it.portNo } }
-    val attachmentsSortedByOxc: Map<String, List<OxcAttachment>> = topology.attachments
-        .groupBy { it.oxcIp }
-        .mapValues { (_, list) -> list.sortedBy { it.portNo } }
+    val attachmentsByOxc: Map<String, Map<Int, OxcAttachment>> =
+        topology.attachments
+            .groupBy { it.oxcIp }
+            .mapValues { (_, list) -> list.associateBy { it.portNo } }
+    val attachmentsSortedByOxc: Map<String, List<OxcAttachment>> =
+        topology.attachments
+            .groupBy { it.oxcIp }
+            .mapValues { (_, list) -> list.sortedBy { it.portNo } }
 
     /** 有效映射里出现的全部 Group（按 UTF-8 字节序稳定排序）。 */
-    val groups: List<String> = topology.attachments.map { it.groupId }.distinct().sortedWith(UTF8_ORDER)
+    val groups: List<String> =
+        topology.attachments
+            .map { it.groupId }
+            .distinct()
+            .sortedWith(UTF8_ORDER)
 
     /** 有至少一条有效映射的 OXC（这些设备才进入覆盖率分母）。 */
     val mappedOxcs: Set<String> = topology.attachments.map { it.oxcIp }.toSet()
 
     /** 节点角色索引（未知对端也按 UNKNOWN 保留）。 */
-    val nodeRoleById: Map<String, NodeRole> = buildMap {
-        topology.nodes.forEach { put(it.nodeId, it.role) }
-        topology.links.forEach { link ->
-            putIfAbsent(link.aNodeId, NodeRole.UNKNOWN)
-            putIfAbsent(link.bNodeId, NodeRole.UNKNOWN)
+    val nodeRoleById: Map<String, NodeRole> =
+        buildMap {
+            topology.nodes.forEach { put(it.nodeId, it.role) }
+            topology.links.forEach { link ->
+                putIfAbsent(link.aNodeId, NodeRole.UNKNOWN)
+                putIfAbsent(link.bNodeId, NodeRole.UNKNOWN)
+            }
         }
-    }
 
     /** 全部声明的 Leaf / Spine 交换机（按节点 ID 稳定排序）。 */
-    val switches: List<TopologySwitch> = topology.switches
-        .distinctBy { it.nodeId }
-        .sortedWith(compareBy(UTF8_ORDER) { it.nodeId })
+    val switches: List<TopologySwitch> =
+        topology.switches
+            .distinctBy { it.nodeId }
+            .sortedWith(compareBy(UTF8_ORDER) { it.nodeId })
 
     /** 全部拓扑边（按规范化端点稳定排序）。 */
-    val links: List<TopologyLink> = topology.links
-        .map { canonicalLink(it) }
-        .distinct()
-        .sortedWith(compareBy<TopologyLink> { it.aNodeId }
-            .thenBy(UTF8_ORDER) { it.aPortId }
-            .thenBy(UTF8_ORDER) { it.bNodeId }
-            .thenBy(UTF8_ORDER) { it.bPortId })
+    val links: List<TopologyLink> =
+        topology.links
+            .map { canonicalLink(it) }
+            .distinct()
+            .sortedWith(
+                compareBy<TopologyLink> { it.aNodeId }
+                    .thenBy(UTF8_ORDER) { it.aPortId }
+                    .thenBy(UTF8_ORDER) { it.bNodeId }
+                    .thenBy(UTF8_ORDER) { it.bPortId },
+            )
 
     /** 每台 Leaf/Spine 的拓扑端口（按自然序稳定排序；非交换机端口不进入此表）。 */
-    val switchPortsBySwitch: Map<String, List<TopologySwitchPort>> = buildMap {
-        for (sw in switches) put(sw.nodeId, emptyList())
-        val collected = HashMap<String, LinkedHashMap<String, LinkedHashSet<TopologyPortPeer>>>()
-        for (link in links) {
-            fun add(ownerNode: String, ownerPort: String, peerNode: String, peerPort: String) {
-                val sw = switches.firstOrNull { it.nodeId == ownerNode } ?: return
-                val byPort = collected.getOrPut(sw.nodeId) { LinkedHashMap() }
-                val peers = byPort.getOrPut(ownerPort) { LinkedHashSet() }
-                peers += TopologyPortPeer(peerNode, nodeRoleById[peerNode] ?: NodeRole.UNKNOWN, peerPort)
+    val switchPortsBySwitch: Map<String, List<TopologySwitchPort>> =
+        buildMap {
+            for (sw in switches) put(sw.nodeId, emptyList())
+            val collected = HashMap<String, LinkedHashMap<String, LinkedHashSet<TopologyPortPeer>>>()
+            for (link in links) {
+                fun add(
+                    ownerNode: String,
+                    ownerPort: String,
+                    peerNode: String,
+                    peerPort: String,
+                ) {
+                    val sw = switches.firstOrNull { it.nodeId == ownerNode } ?: return
+                    val byPort = collected.getOrPut(sw.nodeId) { LinkedHashMap() }
+                    val peers = byPort.getOrPut(ownerPort) { LinkedHashSet() }
+                    peers += TopologyPortPeer(peerNode, nodeRoleById[peerNode] ?: NodeRole.UNKNOWN, peerPort)
+                }
+                add(link.aNodeId, link.aPortId, link.bNodeId, link.bPortId)
+                add(link.bNodeId, link.bPortId, link.aNodeId, link.aPortId)
             }
-            add(link.aNodeId, link.aPortId, link.bNodeId, link.bPortId)
-            add(link.bNodeId, link.bPortId, link.aNodeId, link.aPortId)
+            for (sw in switches) {
+                val byPort = collected[sw.nodeId] ?: emptyMap()
+                put(
+                    sw.nodeId,
+                    byPort.entries
+                        .sortedWith(compareBy(naturalPortOrder) { it.key })
+                        .map { (portId, peers) ->
+                            TopologySwitchPort(
+                                switchId = sw.nodeId,
+                                kind = sw.kind,
+                                groupId = sw.groupId,
+                                portId = portId,
+                                peers =
+                                    peers.sortedWith(
+                                        compareBy<TopologyPortPeer> { it.nodeId }
+                                            .thenBy(UTF8_ORDER) { it.portId },
+                                    ),
+                            )
+                        },
+                )
+            }
         }
-        for (sw in switches) {
-            val byPort = collected[sw.nodeId] ?: emptyMap()
-            put(
-                sw.nodeId,
-                byPort.entries
-                    .sortedWith(compareBy(naturalPortOrder) { it.key })
-                    .map { (portId, peers) ->
-                        TopologySwitchPort(
-                            switchId = sw.nodeId,
-                            kind = sw.kind,
-                            groupId = sw.groupId,
-                            portId = portId,
-                            peers = peers.sortedWith(
-                                compareBy<TopologyPortPeer> { it.nodeId }
-                                    .thenBy(UTF8_ORDER) { it.portId },
-                            ),
-                        )
-                    },
-            )
-        }
-    }
 }
 
 /** 规范化一条边的端点方向（仅用于去重/持久化；不改变物理连接语义）。 */
@@ -179,46 +199,51 @@ internal fun canonicalLink(link: TopologyLink): TopologyLink {
 }
 
 /** 端口名自然排序：数字段按数值比较，避免 400GE1/0/10 排在 400GE1/0/2 之前。 */
-internal val naturalPortOrder: Comparator<String> = Comparator { a, b ->
-    val ra = Regex("[0-9]+|[^0-9]+").findAll(a).map { it.value }.toList()
-    val rb = Regex("[0-9]+|[^0-9]+").findAll(b).map { it.value }.toList()
-    val n = minOf(ra.size, rb.size)
-    for (i in 0 until n) {
-        val x = ra[i]
-        val y = rb[i]
-        val xd = x.all { it in '0'..'9' }
-        val yd = y.all { it in '0'..'9' }
-        val cmp = if (xd && yd) {
-            val bx = x.trimStart('0').ifEmpty { "0" }
-            val by = y.trimStart('0').ifEmpty { "0" }
-            if (bx.length != by.length) bx.length - by.length else bx.compareTo(by)
-        } else {
-            UTF8_ORDER.compare(x, y)
+internal val naturalPortOrder: Comparator<String> =
+    Comparator { a, b ->
+        val ra = Regex("[0-9]+|[^0-9]+").findAll(a).map { it.value }.toList()
+        val rb = Regex("[0-9]+|[^0-9]+").findAll(b).map { it.value }.toList()
+        val n = minOf(ra.size, rb.size)
+        for (i in 0 until n) {
+            val x = ra[i]
+            val y = rb[i]
+            val xd = x.all { it in '0'..'9' }
+            val yd = y.all { it in '0'..'9' }
+            val cmp =
+                if (xd && yd) {
+                    val bx = x.trimStart('0').ifEmpty { "0" }
+                    val by = y.trimStart('0').ifEmpty { "0" }
+                    if (bx.length != by.length) bx.length - by.length else bx.compareTo(by)
+                } else {
+                    UTF8_ORDER.compare(x, y)
+                }
+            if (cmp != 0) return@Comparator cmp
         }
-        if (cmp != 0) return@Comparator cmp
+        if (ra.size != rb.size) return@Comparator ra.size - rb.size
+        0
     }
-    if (ra.size != rb.size) return@Comparator ra.size - rb.size
-    0
-}
 
 /** 区分大小写、按 UTF-8 无符号字节序比较字符串。 */
-internal val UTF8_ORDER: Comparator<String> = Comparator { a, b ->
-    val ab = a.toByteArray(Charsets.UTF_8)
-    val bb = b.toByteArray(Charsets.UTF_8)
-    val n = minOf(ab.size, bb.size)
-    var i = 0
-    while (i < n) {
-        val x = ab[i].toInt() and 0xff
-        val y = bb[i].toInt() and 0xff
-        if (x != y) return@Comparator x - y
-        i++
+internal val UTF8_ORDER: Comparator<String> =
+    Comparator { a, b ->
+        val ab = a.toByteArray(Charsets.UTF_8)
+        val bb = b.toByteArray(Charsets.UTF_8)
+        val n = minOf(ab.size, bb.size)
+        var i = 0
+        while (i < n) {
+            val x = ab[i].toInt() and 0xff
+            val y = bb[i].toInt() and 0xff
+            if (x != y) return@Comparator x - y
+            i++
+        }
+        ab.size - bb.size
     }
-    ab.size - bb.size
-}
 
 /** 组对按无序归一化（只归一化组对，不交换设备方向/状态）。 */
-internal fun normalizedGroupPair(a: String, b: String): Pair<String, String> =
-    if (UTF8_ORDER.compare(a, b) <= 0) a to b else b to a
+internal fun normalizedGroupPair(
+    a: String,
+    b: String,
+): Pair<String, String> = if (UTF8_ORDER.compare(a, b) <= 0) a to b else b to a
 
 /**
  * 对 OXC 清单与有效映射计算语义摘要。
@@ -226,22 +251,41 @@ internal fun normalizedGroupPair(a: String, b: String): Pair<String, String> =
  * 只包含影响组网视图的业务内容：版本、OXC 清单、有效映射。请求 ID、字段顺序、
  * 无关边、导入的 full_oxc_crosses、super_pod_id 等都不参与摘要。
  */
-internal fun semanticDigest(version: String, oxcs: List<OxcNode>, attachments: List<OxcAttachment>): String {
+internal fun semanticDigest(
+    version: String,
+    oxcs: List<OxcNode>,
+    attachments: List<OxcAttachment>,
+): String {
     val sb = StringBuilder()
     sb.append("version=").append(version).append('\n')
-    oxcs.sortedWith(Comparator { a, b ->
-        val c = UTF8_ORDER.compare(a.oxcIp, b.oxcIp)
-        if (c != 0) c else a.portNum.compareTo(b.portNum)
-    }).forEach {
-        sb.append("oxc|").append(it.oxcIp).append('|').append(it.portNum).append('\n')
-    }
+    oxcs
+        .sortedWith(
+            Comparator { a, b ->
+                val c = UTF8_ORDER.compare(a.oxcIp, b.oxcIp)
+                if (c != 0) c else a.portNum.compareTo(b.portNum)
+            },
+        ).forEach {
+            sb
+                .append("oxc|")
+                .append(it.oxcIp)
+                .append('|')
+                .append(it.portNum)
+                .append('\n')
+        }
     attachments.sortedWith(compareBy<OxcAttachment> { it.oxcIp }.thenBy { it.portNo }).forEach {
-        sb.append("att|").append(it.oxcIp)
-            .append('|').append(it.portNo)
-            .append('|').append(it.switchId)
-            .append('|').append(it.switchPortId)
-            .append('|').append(it.switchKind.name)
-            .append('|').append(it.groupId)
+        sb
+            .append("att|")
+            .append(it.oxcIp)
+            .append('|')
+            .append(it.portNo)
+            .append('|')
+            .append(it.switchId)
+            .append('|')
+            .append(it.switchPortId)
+            .append('|')
+            .append(it.switchKind.name)
+            .append('|')
+            .append(it.groupId)
             .append('\n')
     }
     val md = MessageDigest.getInstance("SHA-256")
@@ -265,14 +309,28 @@ internal fun topologySemanticDigest(
 ): String {
     val sb = StringBuilder()
     sb.append(semanticDigest(version, oxcs, attachments))
-    nodes.sortedWith(compareBy<TopologyNode> { it.nodeId }.thenBy { it.role.name })
-        .forEach { sb.append("\nnode|").append(it.nodeId).append('|').append(it.role.name).append('|').append(it.groupId ?: "") }
-    links.map { canonicalLink(it) }
-        .distinct()
-        .sortedWith(compareBy<TopologyLink> { it.aNodeId }.thenBy { it.aPortId }.thenBy { it.bNodeId }.thenBy { it.bPortId })
+    nodes
+        .sortedWith(compareBy<TopologyNode> { it.nodeId }.thenBy { it.role.name })
         .forEach {
-            sb.append("\nlink|").append(it.aNodeId).append('|').append(it.aPortId)
-                .append('|').append(it.bNodeId).append('|').append(it.bPortId)
+            sb.append("\nnode|").append(it.nodeId).append('|').append(it.role.name).append('|').append(
+                it.groupId ?: "",
+            )
+        }
+    links
+        .map { canonicalLink(it) }
+        .distinct()
+        .sortedWith(
+            compareBy<TopologyLink> { it.aNodeId }.thenBy { it.aPortId }.thenBy { it.bNodeId }.thenBy { it.bPortId },
+        ).forEach {
+            sb
+                .append("\nlink|")
+                .append(it.aNodeId)
+                .append('|')
+                .append(it.aPortId)
+                .append('|')
+                .append(it.bNodeId)
+                .append('|')
+                .append(it.bPortId)
         }
     val md = MessageDigest.getInstance("SHA-256")
     val bytes = md.digest(sb.toString().toByteArray(Charsets.UTF_8))
@@ -309,7 +367,6 @@ internal data class DeviceSnapshotState(
 
 /** 由时钟与固定阈值推导设备状态（纯函数，便于固定时钟测试）。 */
 internal object OxcTopologyStatus {
-
     fun compute(
         state: DeviceSnapshotState,
         now: Instant,

@@ -26,7 +26,6 @@ import java.time.Instant
 // ============================================================================
 
 internal object BoardFx {
-
     /** §1.2 表的一行：组件名 / 期望板型码（state/description）/ 组件类型 / MML 型号。 */
     data class Row(
         val component: String,
@@ -43,18 +42,19 @@ internal object BoardFx {
      *    而不是被测代码里的常量。被测代码里没有任何板型码（BoardConfigCheckTest
      *    用"换掉这份表 → 结论随之改变"来证明这一点）。
      */
-    val TABLE: List<Row> = listOf(
-        Row("OCS-1-1", "P1OM256", ComponentType.OCS, "TKP1OM256"),
-        Row("OCS-1-11", "P1OMC", ComponentType.OCS, "TKP1OMC"),
-        Row("MCU-1-71", "P1CTU", ComponentType.CONTROLLER_CARD, "TKP1CTU"),
-        Row("MCU-1-72", "P1CTU", ComponentType.CONTROLLER_CARD, "TKP1CTU"),
-        Row("FAN-1-94", "P1FANR", ComponentType.FAN, "tkp1fanr"),
-        Row("FAN-1-95", "P1FANR", ComponentType.FAN, "tkp1fanr"),
-        Row("FAN-1-96", "P1FAN", ComponentType.FAN, "tkp1fan"),
-        Row("FAN-1-97", "P1FAN", ComponentType.FAN, "tkp1fan"),
-        Row("PSU-1-110", "P1PAH", ComponentType.POWER_SUPPLY, "tkp1pah"),
-        Row("PSU-1-113", "P1PAH", ComponentType.POWER_SUPPLY, "tkp1pah"),
-    )
+    val TABLE: List<Row> =
+        listOf(
+            Row("OCS-1-1", "P1OM256", ComponentType.OCS, "TKP1OM256"),
+            Row("OCS-1-11", "P1OMC", ComponentType.OCS, "TKP1OMC"),
+            Row("MCU-1-71", "P1CTU", ComponentType.CONTROLLER_CARD, "TKP1CTU"),
+            Row("MCU-1-72", "P1CTU", ComponentType.CONTROLLER_CARD, "TKP1CTU"),
+            Row("FAN-1-94", "P1FANR", ComponentType.FAN, "tkp1fanr"),
+            Row("FAN-1-95", "P1FANR", ComponentType.FAN, "tkp1fanr"),
+            Row("FAN-1-96", "P1FAN", ComponentType.FAN, "tkp1fan"),
+            Row("FAN-1-97", "P1FAN", ComponentType.FAN, "tkp1fan"),
+            Row("PSU-1-110", "P1PAH", ComponentType.POWER_SUPPLY, "tkp1pah"),
+            Row("PSU-1-113", "P1PAH", ComponentType.POWER_SUPPLY, "tkp1pah"),
+        )
 
     /** §14.3 给检查项 1/2 的 where.component_type。 */
     val SCOPE_TYPES: List<String> = listOf("OCS", "CONTROLLER_CARD", "FAN", "POWER_SUPPLY")
@@ -65,17 +65,19 @@ internal object BoardFx {
         type: ComponentType? = ComponentType.OCS,
         operStatus: OperStatus? = OperStatus.ACTIVE,
         properties: Map<String, String> = emptyMap(),
-    ): Component = Component(name = name, description = description, type = type, operStatus = operStatus, properties = properties)
+    ): Component =
+        Component(name = name, description = description, type = type, operStatus = operStatus, properties = properties)
 
     /** 设备上"一切正常"的形态：10 个实例的 description/oper-status 都对得上 §1.2。 */
-    fun healthyComponents(): List<Component> = TABLE.map {
-        Component(
-            name = it.component,
-            description = it.description,
-            type = it.type,
-            operStatus = it.operStatus,
-        )
-    }
+    fun healthyComponents(): List<Component> =
+        TABLE.map {
+            Component(
+                name = it.component,
+                description = it.description,
+                type = it.type,
+                operStatus = it.operStatus,
+            )
+        }
 
     /** 把 [healthyComponents] 里某一块板改成别的样子（用于制造 FAIL / 缺失）。 */
     fun componentsWith(
@@ -84,29 +86,34 @@ internal object BoardFx {
     ): List<Component> = healthyComponents().filterNot { it.name in replace.keys } + replace.values + extra
 
     /** 配置侧的期望表（`board_expectations`）：组件名 / 板型码 / MML 型号。 */
-    fun expectations(rows: List<Row> = TABLE): List<Map<String, Any?>> = rows.map {
-        linkedMapOf(
-            BoardConfigKeys.COMPONENT to it.component,
-            BoardConfigKeys.DESCRIPTION to it.description,
-            BoardConfigKeys.MODEL to it.model,
-        )
-    }
+    fun expectations(rows: List<Row> = TABLE): List<Map<String, Any?>> =
+        rows.map {
+            linkedMapOf(
+                BoardConfigKeys.COMPONENT to it.component,
+                BoardConfigKeys.DESCRIPTION to it.description,
+                BoardConfigKeys.MODEL to it.model,
+            )
+        }
 
     fun snapshot(
         components: List<Component>,
         missing: Set<MissingPathKey> = emptySet(),
         links: List<CrossLink> = emptyList(),
-    ): DeviceSnapshot = DeviceSnapshot(
-        deviceRef = DeviceRef("OXC-1"),
-        takenAt = Instant.parse("2026-01-01T00:00:00Z"),
-        components = components,
-        opticalPorts = emptyMap(),
-        crossLinks = links,
-        alarms = emptyList(),
-        missingPaths = missing,
-    )
+    ): DeviceSnapshot =
+        DeviceSnapshot(
+            deviceRef = DeviceRef("OXC-1"),
+            takenAt = Instant.parse("2026-01-01T00:00:00Z"),
+            components = components,
+            opticalPorts = emptyMap(),
+            crossLinks = links,
+            alarms = emptyList(),
+            missingPaths = missing,
+        )
 
-    fun missingLeaf(component: String, leafPath: String): MissingPathKey = MissingPathKey.of(component, leafPath)
+    fun missingLeaf(
+        component: String,
+        leafPath: String,
+    ): MissingPathKey = MissingPathKey.of(component, leafPath)
 
     val MISSING_DESCRIPTION_OF_OCS1: MissingPathKey =
         MissingPathKey.of("OCS-1-1", BoardConfigReader.LEAF_DESCRIPTION)
@@ -120,10 +127,10 @@ internal object BoardFx {
 // ============================================================================
 
 internal object CfgBoards {
-
     /** 板卡类检查项共用的 where（§14.3 给检查项 1/2 的都是这四类）。 */
     fun boardWhere(types: List<String>? = BoardFx.SCOPE_TYPES): Map<String, Any?>? =
         types?.let { mapOf(CheckConfigKeys.WHERE to mapOf(BoardConfigKeys.COMPONENT_TYPE to it)) }
+
     /** 检查项 1 的配置。 */
     fun check1(
         expectations: List<Map<String, Any?>>? = BoardFx.expectations(),
@@ -163,18 +170,21 @@ internal fun runItem(
     //    每个既有用例都因此成为 configKeys 契约的守卫：漏声明会在这里立刻变红，
     //    而不是等到宿主把合法配置报成"不认识"或放过一个笔误。
     val view = RecordingCheckConfigView(config)
-    return kotlinx.coroutines.runBlocking {
-        try {
-            item.run(FakeCheckContext(snapshot, view, sentry = sentry)).results
-        } finally {
-            assertDeclaresEveryAccessedKey(item, view)
+    return kotlinx.coroutines
+        .runBlocking {
+            try {
+                item.run(FakeCheckContext(snapshot, view, sentry = sentry)).results
+            } finally {
+                assertDeclaresEveryAccessedKey(item, view)
+            }
+        }.also { results ->
+            // ⚠️ 第二份契约守卫（与 configKeys 那条同址）：展示文本必须是**纯文本**。
+            //    挂在这里 ⇒ 每个既有用例都成为它的守卫，不需要为每个检查项另写配置。
+            PlainText.assertPlain(results, "检查项 ${item.id}（${'$'}{item.descriptor.id}）")
         }
-    }.also { results ->
-        // ⚠️ 第二份契约守卫（与 configKeys 那条同址）：展示文本必须是**纯文本**。
-        //    挂在这里 ⇒ 每个既有用例都成为它的守卫，不需要为每个检查项另写配置。
-        PlainText.assertPlain(results, "检查项 ${item.id}（${'$'}{item.descriptor.id}）")
-    }
 }
 
-internal fun runBoardConfig(snapshot: DeviceSnapshot, config: Map<String, Any?>): List<CheckResult> =
-    runItem(BoardConfigCheckItem(), snapshot, config)
+internal fun runBoardConfig(
+    snapshot: DeviceSnapshot,
+    config: Map<String, Any?>,
+): List<CheckResult> = runItem(BoardConfigCheckItem(), snapshot, config)

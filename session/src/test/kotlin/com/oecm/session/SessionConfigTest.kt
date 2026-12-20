@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Test
 import java.time.Duration
 
 class SessionConfigTest {
-
     // ========================================================================
     // [待验] 必须可机检
     // ========================================================================
@@ -63,11 +62,11 @@ class SessionConfigTest {
         val byKey = SessionConfig.DEFAULT.entries().associateBy { it.key }
         // 交接记录 §4.1/§4.2 逐条点名的假设值：
         listOf(
-            SessionConfigKeys.IDLE_TIMEOUT,          // §4.1：空闲重连阈值
-            SessionConfigKeys.CONFIRMED_TIMEOUT,     // §4.2：confirm-timeout 取值
-            SessionConfigKeys.MAX_CONCURRENT,        // §11 C2：并发上限
+            SessionConfigKeys.IDLE_TIMEOUT, // §4.1：空闲重连阈值
+            SessionConfigKeys.CONFIRMED_TIMEOUT, // §4.2：confirm-timeout 取值
+            SessionConfigKeys.MAX_CONCURRENT, // §11 C2：并发上限
             SessionConfigKeys.HEALTH_PROBE_INTERVAL, // §4.1 第二条缺口：主动巡检间隔
-            SessionConfigKeys.CONFIRM_STRATEGY,      // §4.2：空 <commit/> 确认形态
+            SessionConfigKeys.CONFIRM_STRATEGY, // §4.2：空 <commit/> 确认形态
         ).forEach { key ->
             assertEquals(
                 VerificationBasis.PENDING_ON_DEVICE,
@@ -89,15 +88,16 @@ class SessionConfigTest {
     fun everyPendingItemIsExternallyConfigurable() {
         // 一律给一个**明显不同于默认值**的合法取值：若某项没被真正接进加载器，
         // 它会静默留在默认值上，本断言即红。
-        val injected = mapOf(
-            SessionConfigKeys.IDLE_TIMEOUT to "7m",
-            SessionConfigKeys.MAX_CONCURRENT to "3",
-            SessionConfigKeys.CONNECT_TIMEOUT to "9s",
-            SessionConfigKeys.CONFIRMED_TIMEOUT to "45s",
-            SessionConfigKeys.REQUEST_TIMEOUT to "12s",
-            SessionConfigKeys.HEALTH_PROBE_INTERVAL to "2m",
-            SessionConfigKeys.CONFIRM_STRATEGY to "await-auto-rollback",
-        )
+        val injected =
+            mapOf(
+                SessionConfigKeys.IDLE_TIMEOUT to "7m",
+                SessionConfigKeys.MAX_CONCURRENT to "3",
+                SessionConfigKeys.CONNECT_TIMEOUT to "9s",
+                SessionConfigKeys.CONFIRMED_TIMEOUT to "45s",
+                SessionConfigKeys.REQUEST_TIMEOUT to "12s",
+                SessionConfigKeys.HEALTH_PROBE_INTERVAL to "2m",
+                SessionConfigKeys.CONFIRM_STRATEGY to "await-auto-rollback",
+            )
         val cfg = SessionConfigLoader.from(injected)
 
         assertEquals(Duration.ofMinutes(7), cfg.idleTimeout)
@@ -134,9 +134,10 @@ class SessionConfigTest {
     @DisplayName("§14.4 同一条原则：配置错误必须当场报错，不得静默回落默认值")
     fun badConfigFailsFastInsteadOfSilentlyDefaulting() {
         // 拼错的键：静默回落 = 运维"调了参数没反应"，且排查会指向设备而非配置
-        val typo = assertThrows(SessionConfigException::class.java) {
-            SessionConfigLoader.from(mapOf("session.idleTimeOut" to "10m"))
-        }
+        val typo =
+            assertThrows(SessionConfigException::class.java) {
+                SessionConfigLoader.from(mapOf("session.idleTimeOut" to "10m"))
+            }
         assertTrue(typo.message!!.contains("session.idleTimeOut"), "错误信息必须点出那个键")
 
         // 缺单位：`10` 是秒还是分钟无法确定，猜错就是个静默错误的超时窗口
@@ -156,41 +157,50 @@ class SessionConfigTest {
             SessionConfigLoader.from(mapOf(SessionConfigKeys.CONFIRM_STRATEGY to "maybe"))
         }
         // 单值合法但组合非法：巡检间隔 > 空闲阈值时巡检永远轮不到
-        val combo = assertThrows(SessionConfigException::class.java) {
-            SessionConfigLoader.from(
-                mapOf(
-                    SessionConfigKeys.IDLE_TIMEOUT to "1m",
-                    SessionConfigKeys.HEALTH_PROBE_INTERVAL to "10m",
+        val combo =
+            assertThrows(SessionConfigException::class.java) {
+                SessionConfigLoader.from(
+                    mapOf(
+                        SessionConfigKeys.IDLE_TIMEOUT to "1m",
+                        SessionConfigKeys.HEALTH_PROBE_INTERVAL to "10m",
+                    ),
                 )
-            )
-        }
+            }
         assertTrue(combo.message!!.contains("healthProbeInterval"), "组合非法必须点出是哪个键引起的")
     }
 
     @Test
     @DisplayName("非 session. 前缀的键由调用方持有，本模块不得对它们提要求")
     fun foreignKeysAreIgnoredNotRejected() {
-        val cfg = SessionConfigLoader.from(
-            mapOf(
-                "check.engine.threads" to "4",
-                SessionConfigKeys.MAX_CONCURRENT to "2",
+        val cfg =
+            SessionConfigLoader.from(
+                mapOf(
+                    "check.engine.threads" to "4",
+                    SessionConfigKeys.MAX_CONCURRENT to "2",
+                ),
             )
-        )
         assertEquals(2, cfg.maxConcurrent)
     }
 
     @Test
     @DisplayName("§6.3 插件命名空间：可从 PluginConfig 加载（缺省项用默认值）")
     fun loadsFromPluginConfigNamespace() {
-        val ns = mapOf(
-            SessionConfigKeys.IDLE_TIMEOUT to "3m",
-            "plugin.own.setting" to "x",
-        )
-        val pluginConfig = object : PluginConfig {
-            override fun get(key: String): String? = ns[key]
-            override fun getOrDefault(key: String, default: String): String = ns[key] ?: default
-            override fun keys(): Set<String> = ns.keys
-        }
+        val ns =
+            mapOf(
+                SessionConfigKeys.IDLE_TIMEOUT to "3m",
+                "plugin.own.setting" to "x",
+            )
+        val pluginConfig =
+            object : PluginConfig {
+                override fun get(key: String): String? = ns[key]
+
+                override fun getOrDefault(
+                    key: String,
+                    default: String,
+                ): String = ns[key] ?: default
+
+                override fun keys(): Set<String> = ns.keys
+            }
 
         val cfg = SessionConfigLoader.from(pluginConfig)
         assertEquals(Duration.ofMinutes(3), cfg.idleTimeout)
@@ -208,10 +218,11 @@ class SessionConfigTest {
         val derived = SessionConfig(idleTimeout = Duration.ofMinutes(20))
         assertEquals(Duration.ofMinutes(10), derived.effectiveHealthProbeInterval)
         // 显式配置则覆盖派生
-        val explicit = SessionConfig(
-            idleTimeout = Duration.ofMinutes(20),
-            healthProbeInterval = Duration.ofMinutes(1),
-        )
+        val explicit =
+            SessionConfig(
+                idleTimeout = Duration.ofMinutes(20),
+                healthProbeInterval = Duration.ofMinutes(1),
+            )
         assertEquals(Duration.ofMinutes(1), explicit.effectiveHealthProbeInterval)
 
         // 关系约束：巡检必须早于空闲重连（否则巡检永远轮不到）

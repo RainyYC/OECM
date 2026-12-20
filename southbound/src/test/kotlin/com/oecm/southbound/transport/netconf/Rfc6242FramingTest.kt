@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Test
 import java.nio.charset.StandardCharsets
 
 class Rfc6242FramingTest {
-
     private val utf8 = StandardCharsets.UTF_8
 
     private fun decodeAll(vararg feeds: ByteArray): List<String> {
@@ -45,8 +44,11 @@ class Rfc6242FramingTest {
     @Test
     fun `编码形态是 LF hash 长度 LF 块体，并以 LF hash hash LF 结束`() {
         val framed = Rfc6242Framing.encodeMessage("abc")
-        assertEquals("\n#3\nabc\n##\n", String(framed, StandardCharsets.US_ASCII),
-            "RFC6242 的块形态与结束标记：块 = LF '#' size LF data，结束 = LF '##' LF")
+        assertEquals(
+            "\n#3\nabc\n##\n",
+            String(framed, StandardCharsets.US_ASCII),
+            "RFC6242 的块形态与结束标记：块 = LF '#' size LF data，结束 = LF '##' LF",
+        )
     }
 
     @Test
@@ -163,10 +165,11 @@ class Rfc6242FramingTest {
 
     @Test
     fun `多个块拼成一条消息——不以块为消息边界`() {
-        val framed = Rfc6242Framing.encodeChunk("<a>".toByteArray(utf8)) +
-            Rfc6242Framing.encodeChunk("b".toByteArray(utf8)) +
-            Rfc6242Framing.encodeChunk("</a>".toByteArray(utf8)) +
-            Rfc6242Framing.END_MARKER
+        val framed =
+            Rfc6242Framing.encodeChunk("<a>".toByteArray(utf8)) +
+                Rfc6242Framing.encodeChunk("b".toByteArray(utf8)) +
+                Rfc6242Framing.encodeChunk("</a>".toByteArray(utf8)) +
+                Rfc6242Framing.END_MARKER
         assertEquals("<a>b</a>", decodeAll(framed).single())
     }
 
@@ -177,9 +180,10 @@ class Rfc6242FramingTest {
     @Test
     fun `块大小超过上限时报协议错误而不是继续分配内存`() {
         val decoder = ChunkedFramingDecoder(maxChunkBytes = 1024)
-        val e = assertThrows(NetconfProtocolException::class.java) {
-            decoder.feed("\n#999999999\n".toByteArray(StandardCharsets.US_ASCII))
-        }
+        val e =
+            assertThrows(NetconfProtocolException::class.java) {
+                decoder.feed("\n#999999999\n".toByteArray(StandardCharsets.US_ASCII))
+            }
         assertTrue(e.message!!.contains("上限"), "错误信息要指出上限：${e.message}")
     }
 
@@ -214,7 +218,6 @@ class Rfc6242FramingTest {
  * 独立成组：验的是"单块合法 ≠ 整条合法"，与编码形态无关。
  */
 class ChunkedFramingMessageCapTest {
-
     @Test
     @DisplayName("★★ 跨 chunk 累计超限 ⇒ 立刻失败（不能一路吃到结束标记）")
     fun `单条消息总量超限立刻失败`() {

@@ -30,7 +30,6 @@ fun main(args: Array<String>) {
 
 /** 可测的入口：参数 + 环境 → 退出码。 */
 object AppMain {
-
     const val EXIT_OK: Int = 0
     const val EXIT_CONFIG_ERROR: Int = 2
     const val EXIT_FAILED: Int = 1
@@ -40,19 +39,20 @@ object AppMain {
         env: Map<String, String>,
         out: (String) -> Unit = ::println,
         err: (String) -> Unit = { System.err.println(it) },
-    ): Int = when (val inv = Cli.parse(args.toList(), env)) {
-        is Invocation.Usage -> {
-            out(inv.text)
-            EXIT_OK
+    ): Int =
+        when (val inv = Cli.parse(args.toList(), env)) {
+            is Invocation.Usage -> {
+                out(inv.text)
+                EXIT_OK
+            }
+            is Invocation.Invalid -> {
+                err("参数错误：${inv.message}")
+                err("")
+                err(Cli.usage())
+                EXIT_CONFIG_ERROR
+            }
+            is Invocation.Run -> runCommand(inv, env, out, err)
         }
-        is Invocation.Invalid -> {
-            err("参数错误：${inv.message}")
-            err("")
-            err(Cli.usage())
-            EXIT_CONFIG_ERROR
-        }
-        is Invocation.Run -> runCommand(inv, env, out, err)
-    }
 
     private fun runCommand(
         inv: Invocation.Run,
@@ -69,31 +69,33 @@ object AppMain {
         //   ⚠️ 其余命令（serve / check run / plugins …）照旧走完整配置加载——
         //      没有配置文件时它们仍然"响亮失败"，不退回 cwd 去决定插件库/凭据库在哪。
         if (inv.command is Command.Api || inv.command is Command.DevicesList) {
-            val config = inv.configPath?.let { path ->
-                try {
-                    AppConfigLoader.load(configPath = path, env = env)
-                } catch (e: ConfigException) {
-                    err("配置错误：${e.message}")
-                    return EXIT_CONFIG_ERROR
-                } catch (e: Exception) {
-                    err("配置读取失败：${e.message}")
-                    return EXIT_CONFIG_ERROR
+            val config =
+                inv.configPath?.let { path ->
+                    try {
+                        AppConfigLoader.load(configPath = path, env = env)
+                    } catch (e: ConfigException) {
+                        err("配置错误：${e.message}")
+                        return EXIT_CONFIG_ERROR
+                    } catch (e: Exception) {
+                        err("配置读取失败：${e.message}")
+                        return EXIT_CONFIG_ERROR
+                    }
                 }
-            }
             val target = if (inv.command is Command.Api) inv.command.path else "/api/devices"
             val json = if (inv.command is Command.Api) inv.command.json else (inv.command as Command.DevicesList).json
             return ApiQueryCommand.run(target, config, json, out, err)
         }
 
-        val config = try {
-            AppConfigLoader.load(configPath = inv.configPath, env = env)
-        } catch (e: ConfigException) {
-            err("配置错误：${e.message}")
-            return EXIT_CONFIG_ERROR
-        } catch (e: Exception) {
-            err("配置读取失败：${e.message}")
-            return EXIT_CONFIG_ERROR
-        }
+        val config =
+            try {
+                AppConfigLoader.load(configPath = inv.configPath, env = env)
+            } catch (e: ConfigException) {
+                err("配置错误：${e.message}")
+                return EXIT_CONFIG_ERROR
+            } catch (e: Exception) {
+                err("配置读取失败：${e.message}")
+                return EXIT_CONFIG_ERROR
+            }
 
         // ★ 日志级别尽早生效：配置读成功之后就装（启动期的日志也应当按配置的级别走）。
         //   ⚠️ DEBUG 时这里同时挂上**原始报文**钩子（见 RpcLogging 文件头）；
@@ -109,7 +111,8 @@ object AppMain {
                 EXIT_OK
             }
             is Command.PluginsList, is Command.PluginsInstall, is Command.PluginsUnload,
-            is Command.PluginsReload, is Command.Demo, is Command.Serve, is Command.CheckRun ->
+            is Command.PluginsReload, is Command.Demo, is Command.Serve, is Command.CheckRun,
+            ->
                 withRuntime(config, env, err) { runtime ->
                     when (val cmd = inv.command) {
                         is Command.PluginsList -> {
@@ -125,15 +128,16 @@ object AppMain {
                         is Command.PluginsUnload -> report(PluginsOps.unload(runtime.loader, cmd.id), out, err)
                         is Command.PluginsReload ->
                             report(PluginsOps.reload(runtime.loader, cmd.id, cmd.jar), out, err)
-                        is Command.CheckRun -> CheckRunCommand.run(
-                            config = config,
-                            runtime = runtime,
-                            deviceId = cmd.deviceId,
-                            useMockDevice = cmd.mockDevice,
-                            env = env,
-                            out = out,
-                            err = err,
-                        )
+                        is Command.CheckRun ->
+                            CheckRunCommand.run(
+                                config = config,
+                                runtime = runtime,
+                                deviceId = cmd.deviceId,
+                                useMockDevice = cmd.mockDevice,
+                                env = env,
+                                out = out,
+                                err = err,
+                            )
                         is Command.Demo -> {
                             out(runtime.renderPlugins())
                             out("")
@@ -226,12 +230,13 @@ object AppMain {
         err: (String) -> Unit,
         block: (AppRuntime) -> Int,
     ): Int {
-        val runtime = try {
-            AppRuntime.assemble(config, AssemblyOverrides(env = env))
-        } catch (e: Exception) {
-            err("装配失败：${e::class.simpleName}: ${e.message}")
-            return EXIT_FAILED
-        }
+        val runtime =
+            try {
+                AppRuntime.assemble(config, AssemblyOverrides(env = env))
+            } catch (e: Exception) {
+                err("装配失败：${e::class.simpleName}: ${e.message}")
+                return EXIT_FAILED
+            }
 
         // Ctrl-C：JVM 触发 shutdown hook → 按 §6.3 时序关闭。
         // ⚠️ hook 里不能抛异常（JVM 会把它当成 hook 失败，且看不到我们的日志），故整体 runCatching。
@@ -250,37 +255,40 @@ object AppMain {
     }
 
     /** `serve`：装配后常驻（`waitMillis` 非空时有限等待，供演练/测试）。 */
-    private fun awaitShutdown(waitMillis: Long?): Unit = runBlocking {
-        if (waitMillis == null) {
-            // 永久等待：进程靠 Ctrl-C / SIGTERM 退出，由 shutdown hook 收尾。
-            CountDownLatch(1).await()
-        } else {
-            CountDownLatch(1).await(waitMillis, TimeUnit.MILLISECONDS)
+    private fun awaitShutdown(waitMillis: Long?): Unit =
+        runBlocking {
+            if (waitMillis == null) {
+                // 永久等待：进程靠 Ctrl-C / SIGTERM 退出，由 shutdown hook 收尾。
+                CountDownLatch(1).await()
+            } else {
+                CountDownLatch(1).await(waitMillis, TimeUnit.MILLISECONDS)
+            }
         }
-    }
 
     /** 从 loader 的能力注册表里取出全部检查项插件（插件执行步骤的输入）。 */
     fun checkItemsOf(runtime: AppRuntime): List<CheckItem> =
-        runtime.loader.registry.snapshot()
+        runtime.loader.registry
+            .snapshot()
             .mapNotNull { it.provider as? CheckItem }
             .sortedBy { it.descriptor.id }
 
     /** `config show` 的渲染：**永不打印凭据**（§9.2；本配置里本来也不允许有）。 */
-    fun renderConfig(config: AppConfig): String = buildString {
-        appendLine("=== 生效配置（来源：${config.source}）===")
-        appendLine("插件目录        : ${config.pluginsDir.toAbsolutePath()}")
-        appendLine("审计出口        : ${config.auditPath?.toString() ?: "内存（重启即失；仅 demo/测试）"}")
-        appendLine("跨设备并发上限  : ${config.maxConcurrent}（§9.6）")
-        appendLine("每设备容量      : ${config.deviceCapacity}（§6.4；1 = 严格串行）")
-        // ★ 文案债（t74）：这里原来印的是"纳管白名单：段=… 厂商=…"（§9.7，已删除）。
-        //   留着印一个已不生效的机制，比不印更坏 —— 运维会去找它。
-        appendLine("准入面          : 设备表（在册 ${config.devices.size} 台）—— §9.7 白名单已删除，登记即准入")
-        if (config.devices.isEmpty()) {
-            appendLine("                ⚠️ 设备表为空 = 没有在册设备：任何目标都会被拒（fail-closed）")
+    fun renderConfig(config: AppConfig): String =
+        buildString {
+            appendLine("=== 生效配置（来源：${config.source}）===")
+            appendLine("插件目录        : ${config.pluginsDir.toAbsolutePath()}")
+            appendLine("审计出口        : ${config.auditPath?.toString() ?: "内存（重启即失；仅 demo/测试）"}")
+            appendLine("跨设备并发上限  : ${config.maxConcurrent}（§9.6）")
+            appendLine("每设备容量      : ${config.deviceCapacity}（§6.4；1 = 严格串行）")
+            // ★ 文案债（t74）：这里原来印的是"纳管白名单：段=… 厂商=…"（§9.7，已删除）。
+            //   留着印一个已不生效的机制，比不印更坏 —— 运维会去找它。
+            appendLine("准入面          : 设备表（在册 ${config.devices.size} 台）—— §9.7 白名单已删除，登记即准入")
+            if (config.devices.isEmpty()) {
+                appendLine("                ⚠️ 设备表为空 = 没有在册设备：任何目标都会被拒（fail-closed）")
+            }
+            appendLine("插件配置键      : ${config.pluginRaw.keys.sorted()}")
+            appendLine("会话配置        : ${config.sessionRaw.toSortedMap()}")
+            config.sessionPendingVerification().forEach { appendLine("                ⚠️ 待设备侧确认：$it") }
+            append("凭据            : 不进配置文件、不打印（§9.2；只经环境变量/凭据库注入）")
         }
-        appendLine("插件配置键      : ${config.pluginRaw.keys.sorted()}")
-        appendLine("会话配置        : ${config.sessionRaw.toSortedMap()}")
-        config.sessionPendingVerification().forEach { appendLine("                ⚠️ 待设备侧确认：$it") }
-        append("凭据            : 不进配置文件、不打印（§9.2；只经环境变量/凭据库注入）")
-    }
 }

@@ -32,7 +32,6 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 class TopologyParseTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -176,7 +175,8 @@ class TopologyParseTest {
         val outcome = parse(Fixtures.TOPOLOGY_WRONG_NAMESPACE)
 
         assertEquals(
-            emptyList<String>(), outcome.value.map { it.oxcPort },
+            emptyList<String>(),
+            outcome.value.map { it.oxcPort },
             "topologies/topology/oxc-port 这些 local name 在其它模型下也可能出现，" +
                 "必须按 oxc-topology 命名空间定位 —— 误取其它根不会报错，" +
                 "但会让判据建立在别的东西上",
@@ -207,7 +207,8 @@ class TopologyParseTest {
 
         val partial = parse(Fixtures.TOPOLOGY_PARTIAL_KEYLESS)
         assertEquals(
-            listOf("PORT-1-1-1"), partial.value.map { it.oxcPort },
+            listOf("PORT-1-1-1"),
+            partial.value.map { it.oxcPort },
             "无 list key 的条目无法被任何检查项定位（也记不了缺失：键拒绝空白组件名），" +
                 "故跳过并保留可定位的那条 —— 一条畸形条目不该让整份响应作废",
         )
@@ -224,7 +225,8 @@ class TopologyParseTest {
         val p = parser()
 
         assertEquals(
-            emptyList<String>(), p.parseCrossLinks(xml).value.map { it.srcPort },
+            emptyList<String>(),
+            p.parseCrossLinks(xml).value.map { it.srcPort },
             "links 入口不得把 topology 条目当成交叉 link —— 两者正好是两个独立事实，" +
                 "混起来就是 126 条误报的机理",
         )

@@ -34,10 +34,10 @@
 package com.oecm.host.device
 
 import com.oecm.host.security.CredentialFieldLint
-import com.oecm.host.web.ApiTokenFileException
-import com.oecm.host.web.TokenFilePermissions
 import com.oecm.host.security.Log
 import com.oecm.host.security.Logs
+import com.oecm.host.web.ApiTokenFileException
+import com.oecm.host.web.TokenFilePermissions
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
@@ -64,7 +64,6 @@ class FileDeviceTable private constructor(
     private val clock: Clock = Clock.systemUTC(),
     private val log: Log = Logs.logger("device.store"),
 ) : DeviceTable {
-
     /**
      * 表项的"内存 + 磁盘"一致更新锁。
      *
@@ -78,7 +77,9 @@ class FileDeviceTable private constructor(
     private val tableLock = Any()
 
     /** 临时文件名带序号：两个并发写不能共用同一个 `.tmp`。 */
-    private val tmpSeq = java.util.concurrent.atomic.AtomicLong(0)
+    private val tmpSeq =
+        java.util.concurrent.atomic
+            .AtomicLong(0)
 
     companion object {
         const val FILE_SUFFIX: String = ".properties"
@@ -87,7 +88,11 @@ class FileDeviceTable private constructor(
         const val DIR_DEFAULT: String = "oecm-devices"
 
         /** 打开（必要时创建，目录 0700）并加载现有表项。 */
-        fun open(dir: Path, clock: Clock = Clock.systemUTC(), log: Log = Logs.logger("device.store")): FileDeviceTable {
+        fun open(
+            dir: Path,
+            clock: Clock = Clock.systemUTC(),
+            log: Log = Logs.logger("device.store"),
+        ): FileDeviceTable {
             if (!Files.exists(dir)) {
                 Files.createDirectories(dir)
                 runCatching {
@@ -100,7 +105,11 @@ class FileDeviceTable private constructor(
         }
 
         /** 只读打开（不创建目录；测试与"配置侧想看看有没有表"用）。 */
-        fun readOnly(dir: Path, clock: Clock = Clock.systemUTC(), log: Log = Logs.logger("device.store")): FileDeviceTable {
+        fun readOnly(
+            dir: Path,
+            clock: Clock = Clock.systemUTC(),
+            log: Log = Logs.logger("device.store"),
+        ): FileDeviceTable {
             val store = FileDeviceTable(dir, clock, log)
             if (Files.isDirectory(dir)) store.loadFromDisk()
             return store
@@ -143,14 +152,19 @@ class FileDeviceTable private constructor(
         }
     }
 
-    private fun createLocked(id: String, device: DeviceRecord, target: Path): DeviceCreateResult {
+    private fun createLocked(
+        id: String,
+        device: DeviceRecord,
+        target: Path,
+    ): DeviceCreateResult {
         // ★ 独占创建：文件系统替我们做 CAS。
-        val created = try {
-            persistNew(target, device)
-            true
-        } catch (e: FileAlreadyExistsException) {
-            false
-        }
+        val created =
+            try {
+                persistNew(target, device)
+                true
+            } catch (e: FileAlreadyExistsException) {
+                false
+            }
         if (!created) {
             // 表里没有但它还存在 ⇒ 是别人刚建的（本进程还没加载）；读回来给出准确信息。
             // 文件在（别人刚建/是上次运行留下的）⇒ 读回**那一条**：要回创建者与时间（信息不丢）。
@@ -163,14 +177,18 @@ class FileDeviceTable private constructor(
     }
 
     /** 更新一台设备的**信任锚**（确认/撤销走它；null = 撤销）。**不存在 ⇒ false**。 */
-    override fun setFingerprint(id: String, fingerprint: String?): Boolean = synchronized(tableLock) {
-        // ★ 读、写盘、改内存**同一临界区**：与 delete 互斥（见 tableLock 的说明）。
-        val current = synchronized(this) { devices[id] } ?: return false
-        val updated = current.copy(fingerprint = fingerprint)
-        persistReplace(fileOf(id), updated)
-        synchronized(this) { devices[id] = updated }
-        true
-    }
+    override fun setFingerprint(
+        id: String,
+        fingerprint: String?,
+    ): Boolean =
+        synchronized(tableLock) {
+            // ★ 读、写盘、改内存**同一临界区**：与 delete 互斥（见 tableLock 的说明）。
+            val current = synchronized(this) { devices[id] } ?: return false
+            val updated = current.copy(fingerprint = fingerprint)
+            persistReplace(fileOf(id), updated)
+            synchronized(this) { devices[id] = updated }
+            true
+        }
 
     /** 删一台设备。**不存在 ⇒ false**。 */
     override fun delete(id: String): Boolean {
@@ -205,7 +223,10 @@ class FileDeviceTable private constructor(
      *     **读取侧**对"文件在、内容还没到"做**有界重试**（[readWithRetry]）。
      *     ⇒ "恰好一个 Created"由内核保证；"其余 7 个拿到 Exists"由重试保证。
      */
-    private fun persistNew(target: Path, device: DeviceRecord) {
+    private fun persistNew(
+        target: Path,
+        device: DeviceRecord,
+    ) {
         // ⚠️ 先把内容渲染好（把"空文件窗口"压到一次 write 系统调用）
         val bytes = render(device).toByteArray(StandardCharsets.UTF_8)
         Files.createFile(target, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
@@ -226,7 +247,11 @@ class FileDeviceTable private constructor(
      * ⚠️ 这是**读取侧**的重试，不是"等对方写完"的同步协议：独占性由内核的 O_EXCL 保证，
      *    这里只是别把微秒级窗口变成"一个成功 + 一串报错"。有界（默认 ~200ms）——超时即**明确失败**。
      */
-    private fun readWithRetry(f: Path, attempts: Int = 100, sleepMillis: Long = 2): DeviceRecord {
+    private fun readWithRetry(
+        f: Path,
+        attempts: Int = 100,
+        sleepMillis: Long = 2,
+    ): DeviceRecord {
         var last: Throwable? = null
         repeat(attempts) { i ->
             try {
@@ -236,11 +261,14 @@ class FileDeviceTable private constructor(
                 if (i < attempts - 1) Thread.sleep(sleepMillis)
             }
         }
-        throw IllegalStateException("设备表文件存在但读不出来（已重试 ${attempts} 次）：${f.fileName}", last)
+        throw IllegalStateException("设备表文件存在但读不出来（已重试 $attempts 次）：${f.fileName}", last)
     }
 
     /** 替换一条已存在的表项（确认/撤销信任锚走它）。 */
-    private fun persistReplace(target: Path, device: DeviceRecord) {
+    private fun persistReplace(
+        target: Path,
+        device: DeviceRecord,
+    ) {
         // ⚠️ 替换路径**要**覆盖语义 ⇒ 这里 `ATOMIC_MOVE`（= POSIX rename）恰恰是对的
         //    （与 [persistNew] 相反：那条路径上"替换"正是必须避免的语义）。
         val tmp = tempOf(target)
@@ -254,12 +282,16 @@ class FileDeviceTable private constructor(
         }
     }
 
-    private fun tempOf(target: Path): Path = dir.resolve(
-        "." + target.fileName.toString() + "." + tmpSeq.incrementAndGet() + ".tmp",
-    )
+    private fun tempOf(target: Path): Path =
+        dir.resolve(
+            "." + target.fileName.toString() + "." + tmpSeq.incrementAndGet() + ".tmp",
+        )
 
     /** 写一份 0600 的临时文件（`CREATE_NEW` 由调用方保证；这里用 TRUNCATE 供替换路径复用）。 */
-    private fun writePrivate(tmp: Path, device: DeviceRecord) {
+    private fun writePrivate(
+        tmp: Path,
+        device: DeviceRecord,
+    ) {
         Files.write(
             tmp,
             render(device).toByteArray(StandardCharsets.UTF_8),
@@ -269,20 +301,22 @@ class FileDeviceTable private constructor(
         Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------"))
     }
 
-    private fun render(d: DeviceRecord): String = buildString {
-        appendLine("# OECM 动态设备表项（非秘密事实；凭据不在这里 —— 见 0600 的凭据库）")
-        appendLine("id=${d.id}")
-        appendLine("host=${d.host}")
-        appendLine("port=${d.port}")
-        d.fingerprint?.let { appendLine("fingerprint=$it") }
-        appendLine("createdAt=${d.createdAt}")
-        appendLine("createdBy=${d.createdBy}")
-    }
+    private fun render(d: DeviceRecord): String =
+        buildString {
+            appendLine("# OECM 动态设备表项（非秘密事实；凭据不在这里 —— 见 0600 的凭据库）")
+            appendLine("id=${d.id}")
+            appendLine("host=${d.host}")
+            appendLine("port=${d.port}")
+            d.fingerprint?.let { appendLine("fingerprint=$it") }
+            appendLine("createdAt=${d.createdAt}")
+            appendLine("createdBy=${d.createdBy}")
+        }
 
     private fun loadFromDisk() {
-        val files = Files.list(dir).use { s ->
-            s.filter { it.fileName.toString().endsWith(FILE_SUFFIX) }.toList()
-        }
+        val files =
+            Files.list(dir).use { s ->
+                s.filter { it.fileName.toString().endsWith(FILE_SUFFIX) }.toList()
+            }
         for (f in files.sorted()) {
             try {
                 TokenFilePermissions.requireOwnerOnly(

@@ -13,8 +13,8 @@ import com.oecm.plugin.AuditEvent
 import com.oecm.plugin.Capability
 import com.oecm.plugin.CapabilityRequirement
 import com.oecm.plugin.PluginState
-import com.oecm.plugin.loader.testkit.FakePluginSpec
 import com.oecm.plugin.loader.testkit.FakePluginSnapshot
+import com.oecm.plugin.loader.testkit.FakePluginSpec
 import com.oecm.plugin.loader.testkit.FakePlugins
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -27,7 +27,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class PluginLoaderTest : LoaderTestBase() {
-
     private val harnesses = ArrayList<Harness>()
 
     private fun harness(
@@ -105,19 +104,28 @@ class PluginLoaderTest : LoaderTestBase() {
         val outcome = h.loader.reload("fake-simple", jar)
 
         assertTrue(outcome.succeeded, "重载应成功：${outcome.status}")
-        assertEquals(listOf("onLoad", "onStart", "onStop", "onUnload"), oldSnap.listField("CALLS"),
-            "旧实例必须收到完整的卸载回调")
+        assertEquals(
+            listOf("onLoad", "onStart", "onStop", "onUnload"),
+            oldSnap.listField("CALLS"),
+            "旧实例必须收到完整的卸载回调",
+        )
 
         val newSnap = FakePlugins.snapshot(h.loader, "fake-simple")!!
-        assertEquals(listOf("onLoad", "onStart"), newSnap.listField("CALLS"),
-            "新实例应是全新的一份，其回调记录从零开始")
+        assertEquals(
+            listOf("onLoad", "onStart"),
+            newSnap.listField("CALLS"),
+            "新实例应是全新的一份，其回调记录从零开始",
+        )
 
         // ⚠️ 变异 → 红：让 reload 复用旧实例（"省一次实例化"）。本断言失败，
         //    因为旧实例的 CALLS 会继续增长。
         assertNotSameInstance(oldSnap, newSnap)
     }
 
-    private fun assertNotSameInstance(a: FakePluginSnapshot, b: FakePluginSnapshot) {
+    private fun assertNotSameInstance(
+        a: FakePluginSnapshot,
+        b: FakePluginSnapshot,
+    ) {
         assertFalse(a.plugin() === b.plugin(), "重载必须产生新的插件实例")
     }
 
@@ -152,8 +160,11 @@ class PluginLoaderTest : LoaderTestBase() {
 
         val started = h.loader.discoverAndStart()
 
-        assertEquals(listOf("zzz-provider", "aaa-consumer"), started,
-            "必须按拓扑序启动，而不是字典序")
+        assertEquals(
+            listOf("zzz-provider", "aaa-consumer"),
+            started,
+            "必须按拓扑序启动，而不是字典序",
+        )
         assertEquals(PluginState.STARTED, h.loader.status("aaa-consumer")?.state)
     }
 
@@ -175,27 +186,38 @@ class PluginLoaderTest : LoaderTestBase() {
     @Test
     fun `规划器自身给出的顺序是正拓扑序——与加载器的不动点循环无关`() {
         fun cap(raw: String): Capability = Capability.parseOrNull(raw)!!
+
         fun req(raw: String): CapabilityRequirement = CapabilityRequirement.parseOrNull(raw)!!
 
         // 故意按"反拓扑序"喂入（c 在前、a 在后），并要求输出与输入顺序无关。
-        val nodes = listOf(
-            PlanNode("chain-c", Path.of("c.jar"), emptyList(), listOf(req("cap-b@1.x"))),
-            PlanNode("chain-b", Path.of("b.jar"), listOf(cap("cap-b@1.0.0")), listOf(req("cap-a@1.x"))),
-            PlanNode("chain-a", Path.of("a.jar"), listOf(cap("cap-a@1.0.0")), emptyList()),
-        )
+        val nodes =
+            listOf(
+                PlanNode("chain-c", Path.of("c.jar"), emptyList(), listOf(req("cap-b@1.x"))),
+                PlanNode("chain-b", Path.of("b.jar"), listOf(cap("cap-b@1.0.0")), listOf(req("cap-a@1.x"))),
+                PlanNode("chain-a", Path.of("a.jar"), listOf(cap("cap-a@1.0.0")), emptyList()),
+            )
 
         val plan = DependencyPlanner.plan(nodes)
 
-        assertEquals(listOf("chain-a", "chain-b", "chain-c"), plan.idOrder,
+        assertEquals(
+            listOf("chain-a", "chain-b", "chain-c"),
+            plan.idOrder,
             "规划器必须自己排出拓扑序（提供方一定在消费方之前）——" +
-                "不能依赖加载器的不动点循环去纠正它")
-        assertEquals(emptyList<String>(), plan.blocked.map { it.id },
-            "两条依赖都有提供方时不得产生阻塞：${plan.blocked}")
+                "不能依赖加载器的不动点循环去纠正它",
+        )
+        assertEquals(
+            emptyList<String>(),
+            plan.blocked.map { it.id },
+            "两条依赖都有提供方时不得产生阻塞：${plan.blocked}",
+        )
 
         // 确定性：换个输入顺序，输出必须相同（否则生产上表现为"重启后顺序变了"）。
         val shuffled = listOf(nodes[1], nodes[2], nodes[0])
-        assertEquals(plan.idOrder, DependencyPlanner.plan(shuffled).idOrder,
-            "规划结果必须与输入顺序无关")
+        assertEquals(
+            plan.idOrder,
+            DependencyPlanner.plan(shuffled).idOrder,
+            "规划结果必须与输入顺序无关",
+        )
     }
 
     @Test
@@ -234,8 +256,11 @@ class PluginLoaderTest : LoaderTestBase() {
         // ⚠️ 变异 → 红：把 plan 的 order 换成"按 id 字典序"（或让 consumer 的 requires
         //    一律判缺）。那时 consumer 排在 provider 之前被尝试启动、当场 BLOCKED，
         //    started 只剩 provider —— 本断言失败。
-        assertEquals(listOf("fake-provider", "fake-consumer"), started,
-            "被阻塞的消费方应在依赖具备后自愈（提供方在前：同一轮内的拓扑序）")
+        assertEquals(
+            listOf("fake-provider", "fake-consumer"),
+            started,
+            "被阻塞的消费方应在依赖具备后自愈（提供方在前：同一轮内的拓扑序）",
+        )
         assertEquals(PluginState.STARTED, h.loader.status("fake-consumer")?.state)
         // 且原因被清掉（它已经不是 BLOCKED 了）
         assertNull(h.loader.status("fake-consumer")?.reason)
@@ -268,8 +293,11 @@ class PluginLoaderTest : LoaderTestBase() {
         //    这是"提供方先起、后投放的插件永远装不上"的真实故障，
         //    且原因文本还是误导性的"无插件提供能力"（见下一条用例对措辞的断言）。
         assertEquals(listOf("fake-consumer"), started, "已启动的提供方必须参与依赖规划")
-        assertEquals(PluginState.STARTED, h.loader.status("fake-consumer")?.state,
-            "提供方正在服务，消费方不得被判成 BLOCKED")
+        assertEquals(
+            PluginState.STARTED,
+            h.loader.status("fake-consumer")?.state,
+            "提供方正在服务，消费方不得被判成 BLOCKED",
+        )
         assertNull(h.loader.status("fake-consumer")?.reason)
     }
 
@@ -294,8 +322,10 @@ class PluginLoaderTest : LoaderTestBase() {
         // ⚠️ 变异 → 红：让 DependencyPlanner 在这一支只写"无插件提供能力 X"
         //    （即不区分"无人提供"与"版本不满足"）。那时原因里没有提供方 id，
         //    运维会被引导去找一个**根本不缺**的插件——本断言失败。
-        assertTrue(reason.contains("fake-provider"),
-            "有提供方时原因必须点名是它、并给出它的版本，而不是含糊地说“无人提供”：$reason")
+        assertTrue(
+            reason.contains("fake-provider"),
+            "有提供方时原因必须点名是它、并给出它的版本，而不是含糊地说“无人提供”：$reason",
+        )
     }
 
     @Test
@@ -344,8 +374,13 @@ class PluginLoaderTest : LoaderTestBase() {
         val disabled = listOf(a, b).singleOrNull { it.state == PluginState.DISABLED }
         assertNotNull(disabled, "重复提供者之一必须被 DISABLED")
         assertTrue(disabled!!.reason!!.contains("cross-management"), "原因必须点名冲突的能力")
-        assertEquals(1, h.loader.registry.snapshot().count { it.capability.name == "cross-management" },
-            "注册表里同名能力只能有一条登记")
+        assertEquals(
+            1,
+            h.loader.registry
+                .snapshot()
+                .count { it.capability.name == "cross-management" },
+            "注册表里同名能力只能有一条登记",
+        )
     }
 
     // ========================================================================
@@ -403,8 +438,10 @@ class PluginLoaderTest : LoaderTestBase() {
         //    （夹具侧的关键：坏 jar 必须是**编译得过、打包时缺类**的 jar，
         //      而不是引用一个编译期不存在的类——后者 javac 直接报 cannot find symbol，
         //      夹具在编译期就炸，这条契约永远没有证据。）
-        assertTrue(broken.reason!!.contains("类加载"),
-            "原因必须说明是类加载失败：${broken.reason}")
+        assertTrue(
+            broken.reason!!.contains("类加载"),
+            "原因必须说明是类加载失败：${broken.reason}",
+        )
     }
 
     @Test
@@ -413,8 +450,11 @@ class PluginLoaderTest : LoaderTestBase() {
         val badJar = h.buildOnly(FakePluginSpec(id = "bad-descriptor", spiVersion = "1.0.0"))
         // 手工改写清单，去掉 id 这一行 —— 制造"清单非法"。
         rewriteManifestProperty(badJar, h.root, removeKeys = setOf("id"))
-        Files.copy(badJar, h.pluginsDir.resolve(badJar.fileName),
-            java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        Files.copy(
+            badJar,
+            h.pluginsDir.resolve(badJar.fileName),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        )
 
         h.fakePlugin(simpleSpec(id = "good-one"))
         h.loader.discoverAndStart()
@@ -434,8 +474,10 @@ class PluginLoaderTest : LoaderTestBase() {
 
         val status = h.loader.status("no-service")!!
         assertEquals(PluginState.DISABLED, status.state)
-        assertTrue(status.reason!!.contains("services") || status.reason!!.contains("Plugin 实现"),
-            "原因应说明发现了 0 个实现：${status.reason}")
+        assertTrue(
+            status.reason!!.contains("services") || status.reason!!.contains("Plugin 实现"),
+            "原因应说明发现了 0 个实现：${status.reason}",
+        )
     }
 
     @Test
@@ -468,8 +510,11 @@ class PluginLoaderTest : LoaderTestBase() {
         //    （即 setDisabledLocked 不传 stopAndClean=true）。
         //    那样本断言失败：一个启动失败的插件会留下执行器与周期任务——
         //    而 §6.3 说真正泄漏的正是线程，且症状要几天后才显现。
-        assertEquals(0, h.loader.totalManagedResources(),
-            "onStart 失败后不得残留任何受管资源")
+        assertEquals(
+            0,
+            h.loader.totalManagedResources(),
+            "onStart 失败后不得残留任何受管资源",
+        )
 
         // ⚠️⚠️ 变异验证补强：单看 totalManagedResources() == 0 **证明不了资源被回收**，
         //    只能证明登记表被清空。把 ManagedResourceTable.releaseAll 改成
@@ -491,7 +536,9 @@ class PluginLoaderTest : LoaderTestBase() {
 
     /** 当前存活、线程名以 [prefix] 开头的线程（受管执行器的命名见 [ManagedExecutorImpl]）。 */
     private fun livePluginThreads(prefix: String): List<String> =
-        Thread.getAllStackTraces().keys
+        Thread
+            .getAllStackTraces()
+            .keys
             .filter { it.isAlive && it.name.startsWith(prefix) }
             .map { it.name }
 
@@ -521,13 +568,18 @@ class PluginLoaderTest : LoaderTestBase() {
         //    在测试里的症状就是下面那次 snapshot 直接 NPE（instance 为 null）。
         //    ⚠️ 变异 → 红：让 recordDisabled 无条件 `records[id] = rec`
         //    （即去掉 PluginLoader.recordDisabled 里的"同 id 不同路径"守卫）。
-        assertEquals(PluginState.STARTED, h.loader.status("dup")?.state,
-            "被拒的安装不得把在册的先来者改成 DISABLED")
+        assertEquals(
+            PluginState.STARTED,
+            h.loader.status("dup")?.state,
+            "被拒的安装不得把在册的先来者改成 DISABLED",
+        )
 
         val second = FakePlugins.snapshot(h.loader, "dup")!!
         assertTrue(first.plugin() === second.plugin(), "先来的插件不得被顶掉")
-        assertTrue(h.loader.unload("dup").succeeded,
-            "先来的插件必须仍可被卸载——在册引用没丢")
+        assertTrue(
+            h.loader.unload("dup").succeeded,
+            "先来的插件必须仍可被卸载——在册引用没丢",
+        )
     }
 
     // ========================================================================
@@ -551,8 +603,10 @@ class PluginLoaderTest : LoaderTestBase() {
         val blockedOutcome = outcome as Blocked
         assertEquals(1, blockedOutcome.dependents.size)
         assertEquals("consumer", blockedOutcome.dependents.single().pluginId)
-        assertTrue(blockedOutcome.status.reason!!.contains("consumer"),
-            "原因必须列出依赖方：${blockedOutcome.status.reason}")
+        assertTrue(
+            blockedOutcome.status.reason!!.contains("consumer"),
+            "原因必须列出依赖方：${blockedOutcome.status.reason}",
+        )
     }
 
     @Test
@@ -680,8 +734,11 @@ class PluginLoaderTest : LoaderTestBase() {
         assertTrue(outcome is Blocked, "重载被依赖的插件也必须 BLOCKED，实际=$outcome")
 
         // 且**什么都不能发生**：旧实例连 onStop 都不该被调用。
-        assertEquals(listOf("onLoad", "onStart"), providerSnap.listField("CALLS"),
-            "被拒的重载不得触碰旧插件")
+        assertEquals(
+            listOf("onLoad", "onStart"),
+            providerSnap.listField("CALLS"),
+            "被拒的重载不得触碰旧插件",
+        )
         assertEquals(PluginState.STARTED, h.loader.status("provider")?.state)
         assertNotNull(h.loader.registry.lookup("cross-management"), "能力不得被摘除")
     }
@@ -811,8 +868,10 @@ class PluginLoaderTest : LoaderTestBase() {
         //    假插件**故意不自己关**任何东西——它扮演的正是 §6.3 要防的那种
         //    "不自觉的插件作者"。这条断言证明回收是核心强制的，而不是靠插件自觉。
         assertEquals(0, h.loader.totalManagedResources(), "onStop 后不得残留登记")
-        assertTrue(snap.callBoolean("submissionRejected"),
-            "受管执行器必须已被核心关闭（插件无法自行 shutdown，只能由核心回收）")
+        assertTrue(
+            snap.callBoolean("submissionRejected"),
+            "受管执行器必须已被核心关闭（插件无法自行 shutdown，只能由核心回收）",
+        )
         assertEquals(1, snap.intField("ON_STOP_COUNT"))
     }
 
@@ -832,8 +891,11 @@ class PluginLoaderTest : LoaderTestBase() {
         assertTrue(outcome.succeeded, "onStop 抛异常不应挡住卸载：${outcome.status}")
         assertEquals(0, h.loader.totalManagedResources(), "即便 onStop 失败也必须回收干净")
         assertEquals(1, snap.intField("ON_STOP_COUNT"))
-        assertEquals(listOf("onLoad", "onStart", "onStop", "onUnload"), snap.listField("CALLS"),
-            "onStop 失败也必须继续走 onUnload")
+        assertEquals(
+            listOf("onLoad", "onStart", "onStop", "onUnload"),
+            snap.listField("CALLS"),
+            "onStop 失败也必须继续走 onUnload",
+        )
     }
 
     @Test
@@ -886,12 +948,13 @@ class PluginLoaderTest : LoaderTestBase() {
     }
 
     /** 该受管执行器此刻还能否成功提交任务（提交被拒 = 已被核心回收）。 */
-    private fun submitsSuccessfully(executor: com.oecm.plugin.ManagedExecutor): Boolean = try {
-        executor.submit(Runnable { })
-        true
-    } catch (_: RuntimeException) {
-        false
-    }
+    private fun submitsSuccessfully(executor: com.oecm.plugin.ManagedExecutor): Boolean =
+        try {
+            executor.submit(Runnable { })
+            true
+        } catch (_: RuntimeException) {
+            false
+        }
 
     // ========================================================================
     // 6. 配置命名空间与审计主体化（§6.3 / §9.1）
@@ -899,22 +962,25 @@ class PluginLoaderTest : LoaderTestBase() {
 
     @Test
     fun `插件配置按独立命名空间隔离——A 读不到 B 的配置`() {
-        val h = harness(
-            config = mapOf(
-                "plugin.alpha.token" to "A 的值",
-                "plugin.beta.token" to "B 的值",
-            ),
-        )
+        val h =
+            harness(
+                config =
+                    mapOf(
+                        "plugin.alpha.token" to "A 的值",
+                        "plugin.beta.token" to "B 的值",
+                    ),
+            )
         h.fakePlugin(simpleSpec(id = "alpha"))
         h.fakePlugin(simpleSpec(id = "beta"))
         h.loader.discoverAndStart()
 
-        val alphaCtx = FakePlugins.snapshot(h.loader, "alpha")!!.let { snap ->
-            // ⚠️ 从**插件那一份** CoreContext 读，而不是另造一个 PluginContext。
-            //    后者测的是"我构造的隔离类"，而不是"加载器真的给了隔离类"——
-            //    而真实失效模式恰恰是加载器忘了用 NamespacedPluginConfig。
-            snap.context()
-        }
+        val alphaCtx =
+            FakePlugins.snapshot(h.loader, "alpha")!!.let { snap ->
+                // ⚠️ 从**插件那一份** CoreContext 读，而不是另造一个 PluginContext。
+                //    后者测的是"我构造的隔离类"，而不是"加载器真的给了隔离类"——
+                //    而真实失效模式恰恰是加载器忘了用 NamespacedPluginConfig。
+                snap.context()
+            }
 
         assertEquals("A 的值", alphaCtx.config.get("token"))
         assertNull(alphaCtx.config.get("plugin.beta.token"), "不得经短键读到别人的配置")
@@ -925,16 +991,18 @@ class PluginLoaderTest : LoaderTestBase() {
     fun `审计由核心补全主体——插件无法用自填字段顶掉它`() {
         // ⚠️ 这条直接测纯函数：它是"核心写的主体能否被插件覆盖"的唯一实现点，
         //    而这类错误**不会报错**（审计里出现两行主体字段，人眼很难发现）。
-        val forged = AuditEvent(
-            action = "cross.add",
-            result = "ok",
-            detail = mapOf(
-                "subject.plugin" to "冒充的插件",
-                "subject.pluginId" to "另一个冒充",
-                "who" to "人",
-                "device" to "OXC-1",
-            ),
-        )
+        val forged =
+            AuditEvent(
+                action = "cross.add",
+                result = "ok",
+                detail =
+                    mapOf(
+                        "subject.plugin" to "冒充的插件",
+                        "subject.pluginId" to "另一个冒充",
+                        "who" to "人",
+                        "device" to "OXC-1",
+                    ),
+            )
 
         val result = subjectivizeAudit(forged, "real-plugin")
 

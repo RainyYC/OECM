@@ -56,7 +56,9 @@ import java.util.concurrent.atomic.AtomicLong
  *    用了一条已关闭的会话。两者处置完全不同（前者该重连，后者是调用方的 bug）。
  *    在类型上分开，才不会让调用方的 bug 伪装成设备抖动（§9.6 的失败降级会说谎）。
  */
-class SessionClosedException(message: String) : IllegalStateException(message)
+class SessionClosedException(
+    message: String,
+) : IllegalStateException(message)
 
 /**
  * 把 [NetconfTransport] 适配成会话层的 [NetconfSession]。
@@ -79,7 +81,6 @@ class TransportNetconfSession(
     private val clock: Clock = Clock.systemUTC(),
     sessionId: String = allocateSessionId(device),
 ) : NetconfSession {
-
     private val closed = AtomicBoolean(false)
 
     init {
@@ -166,7 +167,6 @@ class TransportNetconfSession(
          *  2. **可归因**：id **不只是**设备侧会话号/设备名，含进程内序号，
          *     故"长会话复用"不会让多个发起方共用一个 id（§9.1）。
          */
-        fun allocateSessionId(device: DeviceRef): String =
-            "sess-" + SEQ.incrementAndGet() + "@" + device.opaqueId
+        fun allocateSessionId(device: DeviceRef): String = "sess-" + SEQ.incrementAndGet() + "@" + device.opaqueId
     }
 }

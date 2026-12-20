@@ -37,7 +37,9 @@ import java.nio.charset.StandardCharsets
  * ⚠️ RFC 6242 §4.2 末段：解码失败时对端 MUST 关闭 SSH 通道（不得"跳过坏块继续"）。
  *    故服务端捕获它之后的唯一正确动作是关通道，而不是回一条 rpc-error。
  */
-class FramingException(message: String) : Exception(message)
+class FramingException(
+    message: String,
+) : Exception(message)
 
 /** RFC 6242 §4.3 的 end-of-message framing（`]]>]]>`），仅用于 hello 阶段。 */
 object EomFraming {
@@ -46,8 +48,10 @@ object EomFraming {
     internal val DELIMITER_BYTES = DELIMITER.toByteArray(StandardCharsets.US_ASCII)
 
     /** 给报文补上 `]]>]]>`。hello 必须用它收尾（§4.1）。 */
-    fun encode(message: String, charset: Charset = StandardCharsets.UTF_8): ByteArray =
-        encode(message.toByteArray(charset))
+    fun encode(
+        message: String,
+        charset: Charset = StandardCharsets.UTF_8,
+    ): ByteArray = encode(message.toByteArray(charset))
 
     fun encode(message: ByteArray): ByteArray {
         val out = ByteArrayOutputStream(message.size + DELIMITER_BYTES.size)
@@ -56,7 +60,10 @@ object EomFraming {
         return out.toByteArray()
     }
 
-    fun write(message: ByteArray, out: OutputStream) {
+    fun write(
+        message: ByteArray,
+        out: OutputStream,
+    ) {
         out.write(message)
         out.write(DELIMITER_BYTES)
         out.flush()
@@ -78,11 +85,15 @@ class EomDecoder(
      * 喂入一段字节，返回**完整**报文（已去掉分隔符、已去掉首尾空白）。
      * 不完整的报文留在内部缓冲，等下次 [feed] —— 分隔符可能被 TCP 切成两段。
      */
-    fun feed(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset): List<ByteArray> {
+    fun feed(
+        bytes: ByteArray,
+        offset: Int = 0,
+        length: Int = bytes.size - offset,
+    ): List<ByteArray> {
         pending.write(bytes, offset, length)
         if (pending.size() > maxMessageBytes) {
             throw FramingException(
-                "EOM 缓冲超过上限 ${maxMessageBytes}B（分隔符未出现）：可能对端用了分块 framing"
+                "EOM 缓冲超过上限 ${maxMessageBytes}B（分隔符未出现）：可能对端用了分块 framing",
             )
         }
         val all = pending.toByteArray()
@@ -116,7 +127,10 @@ class EomDecoder(
 
     fun reset() = pending.reset()
 
-    private fun indexOfDelimiter(buf: ByteArray, from: Int): Int {
+    private fun indexOfDelimiter(
+        buf: ByteArray,
+        from: Int,
+    ): Int {
         val d = EomFraming.DELIMITER_BYTES
         outer@ for (i in from..buf.size - d.size) {
             for (j in d.indices) if (buf[i + j] != d[j]) continue@outer
@@ -140,13 +154,20 @@ object ChunkedFraming {
      * ⚠️ `<len>` 是**字节数**，不是字符数 —— 报文里有中文（设备名/描述）时两者不等，
      *    按字符数写会让对端读到一个被截断的 XML（然后报 malformed，且极难定位）。
      */
-    fun encode(message: String, charset: Charset = StandardCharsets.UTF_8, chunkBytes: Int = DEFAULT_CHUNK_BYTES): ByteArray {
+    fun encode(
+        message: String,
+        charset: Charset = StandardCharsets.UTF_8,
+        chunkBytes: Int = DEFAULT_CHUNK_BYTES,
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         write(message.toByteArray(charset), out, chunkBytes)
         return out.toByteArray()
     }
 
-    fun encode(message: ByteArray, chunkBytes: Int = DEFAULT_CHUNK_BYTES): ByteArray {
+    fun encode(
+        message: ByteArray,
+        chunkBytes: Int = DEFAULT_CHUNK_BYTES,
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         write(message, out, chunkBytes)
         return out.toByteArray()
@@ -157,7 +178,11 @@ object ChunkedFraming {
      *
      * @throws IllegalArgumentException 空报文：ABNF 要求 `1*chunk`，空消息无合法编码。
      */
-    fun write(message: ByteArray, out: OutputStream, chunkBytes: Int = DEFAULT_CHUNK_BYTES) {
+    fun write(
+        message: ByteArray,
+        out: OutputStream,
+        chunkBytes: Int = DEFAULT_CHUNK_BYTES,
+    ) {
         require(chunkBytes > 0) { "chunkBytes 必须为正：$chunkBytes" }
         require(message.isNotEmpty()) {
             "空报文没有合法的分块编码（ABNF 要求 1*chunk）；" +
@@ -237,7 +262,11 @@ class ChunkedDecoder(
     private val completed = mutableListOf<ByteArray>()
 
     /** 喂入字节，返回**本段中新完成**的报文（可能 0 条、也可能多条）。 */
-    fun feed(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset): List<ByteArray> {
+    fun feed(
+        bytes: ByteArray,
+        offset: Int = 0,
+        length: Int = bytes.size - offset,
+    ): List<ByteArray> {
         completed.clear()
         var i = offset
         val end = offset + length
@@ -338,7 +367,11 @@ class ChunkedDecoder(
 }
 
 /** 去掉首尾 ASCII 空白（报文两侧的换行不属于 XML 文档内容）。 */
-internal fun trimAsciiWhitespace(buf: ByteArray, from: Int, until: Int): ByteArray {
+internal fun trimAsciiWhitespace(
+    buf: ByteArray,
+    from: Int,
+    until: Int,
+): ByteArray {
     var s = from
     var e = until
     while (s < e && isAsciiWhitespace(buf[s])) s++

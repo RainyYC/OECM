@@ -30,23 +30,30 @@ package com.oecm.host.security
 
 /** 凭据字段名的识别（§9.2）。刻意宽松：宁可误拒一个键，也不能漏放一个口令。 */
 object CredentialFieldLint {
-
     /**
      * 命中即拒绝的**键名**模式。
      *
      * ⚠️ 与 `AppConfig` 里那条保持**逐字一致**（同一份字符串，不是"看起来差不多"）。
      */
-    val KEY_PATTERN: Regex = Regex(
-        "(?i)(password|passwd|pwd|secret|token|credential|private[-_.]?key|api[-_.]?key)",
-    )
+    val KEY_PATTERN: Regex =
+        Regex(
+            "(?i)(password|passwd|pwd|secret|token|credential|private[-_.]?key|api[-_.]?key)",
+        )
 
     /** 设备档案里**允许**的凭据**引用**键（R13 定稿布局）。 */
     val CREDENTIAL_REFERENCE_KEY: Regex = Regex("^devices\\.[^.\\s]+\\.credential\\.(storeKey|env)$")
 
     /** 动态设备表文件里允许的键（**一个都不是凭据**）。 */
-    val DEVICE_TABLE_ALLOWED_KEYS: Set<String> = setOf(
-        "id", "host", "port", "fingerprint", "createdAt", "createdBy", "source",
-    )
+    val DEVICE_TABLE_ALLOWED_KEYS: Set<String> =
+        setOf(
+            "id",
+            "host",
+            "port",
+            "fingerprint",
+            "createdAt",
+            "createdBy",
+            "source",
+        )
 
     /** @return 命中的键名（调用方据此报错，**不得回显值**）；null = 干净。 */
     fun firstOffendingKey(keys: Iterable<String>): String? = keys.firstOrNull { KEY_PATTERN.containsMatchIn(it) }

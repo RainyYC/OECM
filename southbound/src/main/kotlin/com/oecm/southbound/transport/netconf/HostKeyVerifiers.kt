@@ -55,7 +55,6 @@ internal class HostKeyVerifier(
     port: Int,
     warn: (String) -> Unit = HostKeyVerifiers.defaultWarn,
 ) : ServerKeyVerifier {
-
     private val delegate = PolicyServerKeyVerifier(policy, host, port, warn) { r -> recordRejection(r) }
     private val rejectionRef = AtomicReference<HostKeyRejection?>(null)
 
@@ -127,7 +126,6 @@ internal class HostKeyVerifier(
 }
 
 internal object HostKeyVerifiers {
-
     private val log = LoggerFactory.getLogger("com.oecm.southbound.transport.netconf.hostkey")
 
     /** 默认告警出口：slf4j（生产走日志框架，脱敏也在那一层）。 */
@@ -171,7 +169,6 @@ private class PolicyServerKeyVerifier(
     /** 拒绝现场的出口：由 HostKeyVerifier 注入（它负责保留第一次的原因）。 */
     private val onReject: (HostKeyRejection) -> Unit,
 ) : ServerKeyVerifier {
-
     /** 逃生口的告警只打一次：连一次打一条是有用的提醒，连 N 次刷屏会让人关掉日志。 */
     private val insecureWarned = AtomicBoolean(false)
 
@@ -186,7 +183,12 @@ private class PolicyServerKeyVerifier(
         }
         val fingerprint = HostKeyFingerprint.of(serverKey)
         val pasteReady = HostKeyFingerprint.knownHostsLine(host, port, serverKey)
-        val presentedBase64 = PublicKeyEntry.toString(serverKey).trim().split(Regex("\\s+")).getOrNull(1)
+        val presentedBase64 =
+            PublicKeyEntry
+                .toString(serverKey)
+                .trim()
+                .split(Regex("\\s+"))
+                .getOrNull(1)
 
         return when (policy) {
             is HostKeyPolicy.KnownHosts ->
@@ -201,7 +203,9 @@ private class PolicyServerKeyVerifier(
                 } else {
                     reject(
                         "对端指纹不在白名单内（白名单 ${policy.allowed.size} 个）",
-                        fingerprint, pasteReady, null,
+                        fingerprint,
+                        pasteReady,
+                        null,
                     )
                 }
 
@@ -211,7 +215,7 @@ private class PolicyServerKeyVerifier(
                         "⚠️ 主机密钥校验已关闭（HostKeyPolicy.InsecureAcceptAnyHostKey）：" +
                             "对端身份未校验，中间人可冒充设备并取得凭据。" +
                             "仅限开发/测试；生产请改用 HostKeyPolicy.KnownHosts / " +
-                            "TrustOnFirstUse / Fingerprints。目标=${host}:${port}，对端指纹=$fingerprint",
+                            "TrustOnFirstUse / Fingerprints。目标=$host:$port，对端指纹=$fingerprint",
                     )
                 }
                 true
@@ -253,32 +257,38 @@ private class PolicyServerKeyVerifier(
         //    前者是正常状态：known_hosts 首次使用时本来就不存在；TOFU 的首个设备也是。
         //    把它当成读取失败会让 TOFU **永远无法首次信任**（真踩过：三个 TOFU 用例同时红）。
         //    而"文件存在但读失败"（权限、损坏、路径是目录）才是必须 fail-closed 的情形。
-        val entries = if (!Files.exists(path)) {
-            emptyList()
-        } else {
-            try {
-                KnownHostEntry.readKnownHostEntries(path)
-            } catch (e: Exception) {
-                // ⚠️ 读不到信任库 = 无法校验 = **拒绝**（fail-closed）。
-                //    若这里放行，"把 known_hosts 改成不可读"就成了绕过校验的捷径。
-                return reject(
-                    "无法读取信任库 $path（${e.javaClass.simpleName}: ${e.message}）",
-                    fingerprint, pasteReady, path,
-                )
+        val entries =
+            if (!Files.exists(path)) {
+                emptyList()
+            } else {
+                try {
+                    KnownHostEntry.readKnownHostEntries(path)
+                } catch (e: Exception) {
+                    // ⚠️ 读不到信任库 = 无法校验 = **拒绝**（fail-closed）。
+                    //    若这里放行，"把 known_hosts 改成不可读"就成了绕过校验的捷径。
+                    return reject(
+                        "无法读取信任库 $path（${e.javaClass.simpleName}: ${e.message}）",
+                        fingerprint,
+                        pasteReady,
+                        path,
+                    )
+                }
             }
-        }
         val matching = entries.filter { runCatching { it.isHostMatch(host, port) }.getOrDefault(false) }
         if (matching.isEmpty()) {
             if (!allowFirstUse) {
-                val why = if (!Files.exists(path)) {
-                    "信任库文件尚不存在（$path）"
-                } else {
-                    "信任库里没有 $host:$port 的条目"
-                }
+                val why =
+                    if (!Files.exists(path)) {
+                        "信任库文件尚不存在（$path）"
+                    } else {
+                        "信任库里没有 $host:$port 的条目"
+                    }
                 return reject(
                     "$why —— 未知主机一律拒绝（fail-closed）。首次纳管请按下面的行登记，" +
                         "或改用 HostKeyPolicy.TrustOnFirstUse",
-                    fingerprint, pasteReady, path,
+                    fingerprint,
+                    pasteReady,
+                    path,
                 )
             }
             // TOFU：先落盘再放行。顺序不能反——先放行后落盘的话，落盘失败就成了"静默不校验"。
@@ -294,7 +304,9 @@ private class PolicyServerKeyVerifier(
         return reject(
             "主机密钥与信任库中的记录不一致（可能是中间人攻击，也可能是设备重装/换密钥）。" +
                 "若确认是后者，请删除旧条目后重新纳管",
-            fingerprint, pasteReady, path,
+            fingerprint,
+            pasteReady,
+            path,
         )
     }
 
@@ -305,7 +317,10 @@ private class PolicyServerKeyVerifier(
      *    机器一崩就丢了——下一次连接会把"已知主机"重新当"未知主机"信任，
      *    于是 TOFU 退化成"每次都信任新密钥"（本任务点名要防的假安全）。
      */
-    private fun persistTrust(path: Path, line: String) {
+    private fun persistTrust(
+        path: Path,
+        line: String,
+    ) {
         val absolute = path.toAbsolutePath()
         absolute.parent?.let { Files.createDirectories(it) }
         val existed = Files.exists(absolute)

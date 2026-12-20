@@ -61,7 +61,6 @@ data class ModuleDescriptor(
     fun toPluginDescriptor(): PluginDescriptor = PluginDescriptor(id, spiVersion, provides, requires)
 
     companion object {
-
         /** 清单文件在 jar 内的路径。 */
         const val MANIFEST_ENTRY: String = "META-INF/oecm-plugin.properties"
 
@@ -89,7 +88,10 @@ data class ModuleDescriptor(
         /**
          * 解析清单内容。独立成方法以便直接单测（不需要造 jar）。
          */
-        fun parse(jarPath: Path, props: java.util.Properties): ModuleDescriptor {
+        fun parse(
+            jarPath: Path,
+            props: java.util.Properties,
+        ): ModuleDescriptor {
             val id = props.getProperty("id")?.trim().orEmpty()
             if (id.isEmpty()) {
                 throw DescriptorFormatException(
@@ -108,7 +110,9 @@ data class ModuleDescriptor(
                         "实例化之前判定兼容性——请补上（当前核心 SPI 为 ${SpiVersion.CURRENT}）。",
                 )
             }
-            if (!com.oecm.plugin.Version.isValid(spiVersion)) {
+            if (!com.oecm.plugin.Version
+                    .isValid(spiVersion)
+            ) {
                 throw DescriptorFormatException(
                     "插件 $id 的 spiVersion 必须为 major.minor.patch 形式，实际=$spiVersion",
                 )
@@ -130,10 +134,14 @@ data class ModuleDescriptor(
          *    而消费方看到的是"能力不存在"——把配置错误伪装成功能缺失，
          *    是排查成本最高的一类失败（这条与 §14.4 的"启动即校验"同一动机）。
          */
-        private fun parseCapabilities(pluginId: String, raw: String?): List<Capability> {
+        private fun parseCapabilities(
+            pluginId: String,
+            raw: String?,
+        ): List<Capability> {
             val text = raw?.trim().orEmpty()
             if (text.isEmpty()) return emptyList()
-            return text.split(',')
+            return text
+                .split(',')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .map { item ->
@@ -145,10 +153,14 @@ data class ModuleDescriptor(
         }
 
         /** 解析 `a@1.x, b@2.x` 形式的 requires（也接受具体版本，按主版本语义处理）。 */
-        private fun parseRequirements(pluginId: String, raw: String?): List<CapabilityRequirement> {
+        private fun parseRequirements(
+            pluginId: String,
+            raw: String?,
+        ): List<CapabilityRequirement> {
             val text = raw?.trim().orEmpty()
             if (text.isEmpty()) return emptyList()
-            return text.split(',')
+            return text
+                .split(',')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .map { item ->
@@ -167,7 +179,9 @@ data class ModuleDescriptor(
  * ⚠️ 与"依赖不满足"（BLOCKED）严格区分：本异常表示"这个 jar 本身有问题"，
  *    重试一万次结果相同。把它映射成 BLOCKED 会让运维一直等一个永远不会来的条件。
  */
-class DescriptorFormatException(message: String) : Exception(message)
+class DescriptorFormatException(
+    message: String,
+) : Exception(message)
 
 /**
  * jar 损坏 / 类加载失败 —— 同样对应 DISABLED（§6.3 "坏 jar 单独标记 DISABLED + 原因，
@@ -178,4 +192,7 @@ class DescriptorFormatException(message: String) : Exception(message)
  *    与"加载器自身的 bug"（→ 应当冒泡，因为它不是插件的错，
  *    吞掉会让加载器带着坏状态继续跑）。
  */
-class PluginArtifactException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class PluginArtifactException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)

@@ -29,7 +29,6 @@ import org.junit.jupiter.api.Test
  * ⚠️ 本组断言需要 A 的实现，未落地时跳过。
  */
 class PortRoleVariantTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -39,7 +38,10 @@ class PortRoleVariantTest {
         return p!!
     }
 
-    private fun port(fixture: String, name: String): OpticalPort {
+    private fun port(
+        fixture: String,
+        name: String,
+    ): OpticalPort {
         val result = parser().parseComponents(Fixtures.read(fixture))
         val p = result.opticalPorts[name]
         assertNotNull(p, "应解析出 $name 的光口，实际 key 集合=${result.opticalPorts.keys}")
@@ -59,13 +61,17 @@ class PortRoleVariantTest {
         assertNotNull(alm, "SR1 应有 POWER_ALM 阈值")
         assertEquals(8.0, alm!!.highDbm!!, Tolerance.DBM, "SR1 high 应为 8.0 dBm（80.0 归一化）")
         assertEquals(
-            -2.0, alm.lowDbm!!, Tolerance.DBM,
+            -2.0,
+            alm.lowDbm!!,
+            Tolerance.DBM,
             "SR1 low 应为 -2.0 dBm（-20.0 归一化）。负值必须保持符号 —— " +
                 "若得到 2.0，说明归一化过程丢了负号（如用了 abs 或取模）",
         )
 
         assertEquals(
-            5.3, p.inputPower!!.instant, Tolerance.DBM,
+            5.3,
+            p.inputPower!!.instant,
+            Tolerance.DBM,
             "SR1 仅 input-power = 5.3 dBm。【关键】它是 dBm，不得被 /10 成 0.53",
         )
 
@@ -109,7 +115,9 @@ class PortRoleVariantTest {
         assertEquals(-7.0, alm.lowDbm!!, Tolerance.DBM, "MON low 应为 -7.0 dBm（-70.0 归一化）")
 
         assertEquals(
-            2.4, p.inputPower!!.instant, Tolerance.DBM,
+            2.4,
+            p.inputPower!!.instant,
+            Tolerance.DBM,
             "MONT 仅 input-power = 2.4 dBm（dBm，不归一化）",
         )
     }
@@ -130,7 +138,9 @@ class PortRoleVariantTest {
                 "$name 不得有 sentry-config，实际=${p.sentryConfig}",
             )
             assertEquals(
-                expectedInput, p.inputPower!!.instant, Tolerance.DBM,
+                expectedInput,
+                p.inputPower!!.instant,
+                Tolerance.DBM,
                 "$name 的 input-power 应为 $expectedInput dBm",
             )
 
@@ -163,7 +173,8 @@ class PortRoleVariantTest {
         val monr = port(Fixtures.PORT_1_1_MONR, "PORT-1-1-MONR")
 
         assertEquals(
-            mont.threshold("POWER_ALM")!!.highDbm, monr.threshold("POWER_ALM")!!.highDbm,
+            mont.threshold("POWER_ALM")!!.highDbm,
+            monr.threshold("POWER_ALM")!!.highDbm,
             "MONT/MONR 阈值相同（都是 50.0）",
         )
         assertTrue(
@@ -188,7 +199,8 @@ class PortRoleVariantTest {
         assertEquals(8.0, sr1, Tolerance.DBM)
         assertEquals(5.0, mon, Tolerance.DBM)
         assertEquals(
-            3, setOf(biz, sr1, mon).size,
+            3,
+            setOf(biz, sr1, mon).size,
             "三组阈值必须互不相同（134.0/80.0/50.0 归一化后为 13.4/8.0/5.0）。 " +
                 "若出现重复，说明阈值被硬编码或在解析中串了口",
         )

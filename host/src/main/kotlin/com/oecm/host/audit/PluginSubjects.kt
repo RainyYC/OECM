@@ -54,7 +54,6 @@ package com.oecm.host.audit
  *    并由测试断言两侧的取值一致（见 `PluginSubjectTest`）。
  */
 object PluginAuditKeys {
-
     /** 发起插件 id。**核心写死**，插件不可伪造（§6.3 / §9.1）。 */
     const val PLUGIN: String = "subject.plugin"
 
@@ -73,7 +72,6 @@ object PluginAuditKeys {
  *    "谁写的"取决于字符串拼写而不是类型。
  */
 object PluginSubjects {
-
     /**
      * 从一条插件审计事件的 detail 反解出主体；不是插件事件时返回 null。
      *
@@ -105,6 +103,8 @@ object PluginSubjects {
      *    若只要某个作业的记录，调用方再按 `jobId` 过滤 —— 两个维度分开表达，
      *    免得"插件级查询"与"作业级查询"混成一个方法、语义随调用点漂移。
      */
-    fun recordsOf(records: List<AuditRecord>, pluginId: String): List<AuditRecord> =
-        records.filter { (it.actor.subject as? Subject.Plugin)?.pluginId == pluginId }
+    fun recordsOf(
+        records: List<AuditRecord>,
+        pluginId: String,
+    ): List<AuditRecord> = records.filter { (it.actor.subject as? Subject.Plugin)?.pluginId == pluginId }
 }

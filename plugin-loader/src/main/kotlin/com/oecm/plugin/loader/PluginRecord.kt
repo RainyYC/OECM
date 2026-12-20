@@ -20,7 +20,6 @@
  */
 package com.oecm.plugin.loader
 
-import com.oecm.plugin.CoreContext
 import com.oecm.plugin.Plugin
 import com.oecm.plugin.PluginDescriptor
 import com.oecm.plugin.PluginState
@@ -75,7 +74,6 @@ internal class PluginRecord(
     /** 交给插件的上下文。 */
     @Volatile var context: PluginContext? = null,
 ) {
-
     val status: PluginStatus get() = PluginStatus(id, state, reason)
 
     /** jar 文件名（日志用）。 */

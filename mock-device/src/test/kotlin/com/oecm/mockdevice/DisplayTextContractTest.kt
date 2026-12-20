@@ -25,24 +25,29 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 
 class DisplayTextContractTest {
-
-    private fun handle(@TempDir dir: Path, persistent: Boolean = true): Pair<MockDeviceHandle, MockScenario> {
+    private fun handle(
+        @TempDir dir: Path,
+        persistent: Boolean = true,
+    ): Pair<MockDeviceHandle, MockScenario> {
         val scenario = MockScenarios.of("real-field")
-        val device = startMockDevice(
-            scenario.config(
-                port = 0,
-                username = "mockuser",
-                password = "mockpass",
-                hostKeyPath = if (persistent) dir.resolve("hostkey.ser") else null,
-            ),
-        )
+        val device =
+            startMockDevice(
+                scenario.config(
+                    port = 0,
+                    username = "mockuser",
+                    password = "mockpass",
+                    hostKeyPath = if (persistent) dir.resolve("hostkey.ser") else null,
+                ),
+            )
         // 横幅用的是"已启动的设备"这个句柄；这里真起一次设备（端口 0），拿到真指纹与真路径
         return device to scenario
     }
 
     @Test
     @DisplayName("★★ 启动横幅（持久主机密钥形态）逐行都是纯文本")
-    fun `banner with persistent host key is plain text`(@TempDir dir: Path) {
+    fun `banner with persistent host key is plain text`(
+        @TempDir dir: Path,
+    ) {
         val (device, scenario) = handle(dir)
         device.use {
             val lines = bannerLines(device, scenario)
@@ -57,7 +62,9 @@ class DisplayTextContractTest {
 
     @Test
     @DisplayName("★★ 启动横幅（临时密钥形态）逐行都是纯文本 —— 那种形态会额外多两行警示")
-    fun `banner with ephemeral host key is plain text`(@TempDir dir: Path) {
+    fun `banner with ephemeral host key is plain text`(
+        @TempDir dir: Path,
+    ) {
         val (device, scenario) = handle(dir, persistent = false)
         device.use {
             val lines = bannerLines(device, scenario)

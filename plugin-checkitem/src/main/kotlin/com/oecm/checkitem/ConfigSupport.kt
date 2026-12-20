@@ -32,30 +32,34 @@ internal fun Any?.asMapOrNull(): Map<String, Any?>? =
 
 internal fun Any?.asListOrNull(): List<Any?>? = this as? List<*>
 
-internal fun Any?.asStringOrNull(): String? = when (this) {
-    null -> null
-    is String -> this
-    else -> this.toString()
-}
+internal fun Any?.asStringOrNull(): String? =
+    when (this) {
+        null -> null
+        is String -> this
+        else -> this.toString()
+    }
 
-internal fun Any?.asDoubleOrNull(): Double? = when (this) {
-    null -> null
-    is Number -> this.toDouble()
-    is String -> this.trim().toDoubleOrNull()
-    else -> null
-}
-
-internal fun Any?.asBoolOrNull(): Boolean? = when (this) {
-    null -> null
-    is Boolean -> this
-    // YAML 里写成字符串的布尔也算数（运维手写文件时很常见）
-    is String -> when (this.trim().lowercase()) {
-        "true" -> true
-        "false" -> false
+internal fun Any?.asDoubleOrNull(): Double? =
+    when (this) {
+        null -> null
+        is Number -> this.toDouble()
+        is String -> this.trim().toDoubleOrNull()
         else -> null
     }
-    else -> null
-}
+
+internal fun Any?.asBoolOrNull(): Boolean? =
+    when (this) {
+        null -> null
+        is Boolean -> this
+        // YAML 里写成字符串的布尔也算数（运维手写文件时很常见）
+        is String ->
+            when (this.trim().lowercase()) {
+                "true" -> true
+                "false" -> false
+                else -> null
+            }
+        else -> null
+    }
 
 /** 字符串列表的解析（元素为空串即报错：空串作为名字/角色没有任何意义）。 */
 internal fun Any?.asStringListOrNull(key: String): List<String>? =
@@ -70,7 +74,6 @@ internal fun Any?.asStringListOrNull(key: String): List<String>? =
 // ============================================================================
 
 internal object ConfigCommon {
-
     /** §15 端口角色闭集（本文档中唯一的角色名来源）。 */
     val ROLE_CLOSURE_TEXT: String = PortRole.WIRE_NAMES.joinToString(", ")
 
@@ -82,7 +85,10 @@ internal object ConfigCommon {
      * 放行一个零命中的合法值，正是 §14.4-4 点名要堵的静默失效：
      * 按字面写 `port_role: [MGMT]` 能过校验，却永远匹配不到任何端口。
      */
-    fun parseRole(value: Any?, path: String): PortRole {
+    fun parseRole(
+        value: Any?,
+        path: String,
+    ): PortRole {
         val raw = value.asStringOrNull()?.trim().orEmpty()
         return PortRole.of(raw) ?: throw CheckConfigException(
             "$path 含闭集外角色：'$raw'。§15 闭集=$ROLE_CLOSURE_TEXT。" +
@@ -93,9 +99,13 @@ internal object ConfigCommon {
     }
 
     /** 解析 `where.port_role` / `role_overrides[i].port_role` 这类角色列表。 */
-    fun parseRoleList(node: Any?, pathPrefix: String): Set<PortRole> {
-        val list = node.asListOrNull()
-            ?: throw CheckConfigException("$pathPrefix 必须是角色列表（如 [BUSINESS, SR1]）")
+    fun parseRoleList(
+        node: Any?,
+        pathPrefix: String,
+    ): Set<PortRole> {
+        val list =
+            node.asListOrNull()
+                ?: throw CheckConfigException("$pathPrefix 必须是角色列表（如 [BUSINESS, SR1]）")
         return list.mapIndexed { i, v -> parseRole(v, "$pathPrefix[$i]") }.toSet()
     }
 
@@ -105,7 +115,10 @@ internal object ConfigCommon {
      * 代码里没有任何"前缀 → 角色"的映射：角色表是设备事实（§1.3），随设备不同而不同，
      * 写进代码的后果是"命名一变，整组端口被静默判成别的角色"（§11 B3）。
      */
-    fun parseRoleRules(node: Any?, key: String): List<RoleRule> {
+    fun parseRoleRules(
+        node: Any?,
+        key: String,
+    ): List<RoleRule> {
         val rulesNode = node.asListOrNull()
         if (rulesNode.isNullOrEmpty()) {
             throw CheckConfigException(
@@ -119,7 +132,12 @@ internal object ConfigCommon {
         val roleRules = rulesNode.mapIndexed { i, item -> parseRoleRule(item, "$key[$i]") }
 
         // 同一角色多条规则 → "哪条生效"取决于声明顺序，属于隐患，当场拒绝。
-        val duplicated = roleRules.groupingBy { it.role }.eachCount().filterValues { it > 1 }.keys
+        val duplicated =
+            roleRules
+                .groupingBy { it.role }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
         if (duplicated.isNotEmpty()) {
             throw CheckConfigException(
                 "$key 对同一角色给了多条规则：" +
@@ -137,7 +155,10 @@ internal object ConfigCommon {
      *    先精确名单，再正则。两者都没有的端口返回 null，
      *    由判定器落 SKIPPED_ROLE（显式），绝不回落到"猜"或"默认业务口"。
      */
-    fun roleOf(port: String, roleRules: List<RoleRule>): PortRole? {
+    fun roleOf(
+        port: String,
+        roleRules: List<RoleRule>,
+    ): PortRole? {
         roleRules.firstOrNull { port in it.exactPorts }?.let { return it.role }
         roleRules.firstOrNull { it.nameRegex?.matches(port) == true }?.let { return it.role }
         return null
@@ -147,7 +168,10 @@ internal object ConfigCommon {
      * §14.4-4：`where.port_role` 声明的角色必须"能产生"，否则该组端口永不被检查
      * （既不出现在结果里，也不报任何 FAIL —— 全绿是最贵的一种错）。
      */
-    fun assertRolesProducible(scopeRoles: Set<PortRole>, roleRules: List<RoleRule>) {
+    fun assertRolesProducible(
+        scopeRoles: Set<PortRole>,
+        roleRules: List<RoleRule>,
+    ) {
         if (scopeRoles.isEmpty()) return
         val producible = roleRules.map { it.role }.toSet()
         val impossible = scopeRoles - producible
@@ -164,13 +188,17 @@ internal object ConfigCommon {
      * 端口公共的"本项不适用"口名单（§2 各检查项点名的设计事实，如
      * 检查项 3 的 1-11 板 MONT/MONR、检查项 10 的网管口）。
      */
-    fun parseNotApplicablePorts(node: Any?, key: String): Set<String> {
+    fun parseNotApplicablePorts(
+        node: Any?,
+        key: String,
+    ): Set<String> {
         val list = node.asListOrNull() ?: return emptySet()
-        return list.mapIndexed { i, v ->
-            val name = v.asStringOrNull()?.trim().orEmpty()
-            if (name.isEmpty()) throw CheckConfigException("$key[$i] 是空字符串")
-            name
-        }.toSet()
+        return list
+            .mapIndexed { i, v ->
+                val name = v.asStringOrNull()?.trim().orEmpty()
+                if (name.isEmpty()) throw CheckConfigException("$key[$i] 是空字符串")
+                name
+            }.toSet()
     }
 
     // ------------------------------------------------------------- 缺失处置
@@ -181,9 +209,13 @@ internal object ConfigCommon {
      * 缺省 `report`：这是 §14.3 的推荐值，也是**安全方向**——
      * 缺失绝不自动变成 PASS/FAIL，而是留下一条可查的 DATA_MISSING。
      */
-    fun parseMissingDataPolicy(raw: Map<String, Any?>, defaults: Map<String, Any?>?): MissingDataPolicy {
-        val policyRaw = raw[CheckConfigKeys.MISSING_DATA_POLICY].asStringOrNull()?.trim()
-            ?: defaults?.get(CheckConfigKeys.MISSING_DATA_POLICY).asStringOrNull()?.trim()
+    fun parseMissingDataPolicy(
+        raw: Map<String, Any?>,
+        defaults: Map<String, Any?>?,
+    ): MissingDataPolicy {
+        val policyRaw =
+            raw[CheckConfigKeys.MISSING_DATA_POLICY].asStringOrNull()?.trim()
+                ?: defaults?.get(CheckConfigKeys.MISSING_DATA_POLICY).asStringOrNull()?.trim()
         return if (policyRaw == null) {
             MissingDataPolicy.REPORT
         } else {
@@ -195,16 +227,22 @@ internal object ConfigCommon {
     }
 
     /** 叶缺失时按策略落状态（四个检查项共用；detail 由调用方给全）。 */
-    fun applyMissingPolicy(policy: MissingDataPolicy, checkId: String, subject: String, detail: String): CheckResult =
+    fun applyMissingPolicy(
+        policy: MissingDataPolicy,
+        checkId: String,
+        subject: String,
+        detail: String,
+    ): CheckResult =
         CheckResult(
             checkId = checkId,
             subject = subject,
-            status = when (policy) {
-                MissingDataPolicy.REPORT -> CheckStatus.DATA_MISSING
-                // ⚠️ `MissingDataPolicy.PASS` 已按产品裁决移除（缺失不得视为通过）：
-                //    见 CheckConfig.kt 里 MissingDataPolicy 的注释。
-                MissingDataPolicy.FAIL -> CheckStatus.FAIL
-            },
+            status =
+                when (policy) {
+                    MissingDataPolicy.REPORT -> CheckStatus.DATA_MISSING
+                    // ⚠️ `MissingDataPolicy.PASS` 已按产品裁决移除（缺失不得视为通过）：
+                    //    见 CheckConfig.kt 里 MissingDataPolicy 的注释。
+                    MissingDataPolicy.FAIL -> CheckStatus.FAIL
+                },
             detail = detail,
         )
 
@@ -253,26 +291,32 @@ internal object ConfigCommon {
 
     // ------------------------------------------------------------------ 规则
 
-    private fun parseRoleRule(item: Any?, path: String): RoleRule {
-        val node = item.asMapOrNull()
-            ?: throw CheckConfigException("$path 必须是对象（形如 {role: SR1, ports: [PORT-1-1-SR1]}）")
+    private fun parseRoleRule(
+        item: Any?,
+        path: String,
+    ): RoleRule {
+        val node =
+            item.asMapOrNull()
+                ?: throw CheckConfigException("$path 必须是对象（形如 {role: SR1, ports: [PORT-1-1-SR1]}）")
         val role = parseRole(node[CheckConfigKeys.ROLE], "$path.${CheckConfigKeys.ROLE}")
 
-        val ports = node[CheckConfigKeys.PORTS].asListOrNull()
-            .orEmpty()
-            .mapIndexed { i, v ->
-                val name = v.asStringOrNull()?.trim().orEmpty()
-                if (name.isEmpty()) throw CheckConfigException("$path.${CheckConfigKeys.PORTS}[$i] 是空字符串")
-                name
-            }
-            .toSet()
+        val ports =
+            node[CheckConfigKeys.PORTS]
+                .asListOrNull()
+                .orEmpty()
+                .mapIndexed { i, v ->
+                    val name = v.asStringOrNull()?.trim().orEmpty()
+                    if (name.isEmpty()) throw CheckConfigException("$path.${CheckConfigKeys.PORTS}[$i] 是空字符串")
+                    name
+                }.toSet()
 
         val regexRaw = node[CheckConfigKeys.NAME_REGEX].asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
-        val regex = regexRaw?.let {
-            runCatching { Regex(it) }.getOrElse { e ->
-                throw CheckConfigException("$path.${CheckConfigKeys.NAME_REGEX} 不是合法正则：'$it'（${e.message}）")
+        val regex =
+            regexRaw?.let {
+                runCatching { Regex(it) }.getOrElse { e ->
+                    throw CheckConfigException("$path.${CheckConfigKeys.NAME_REGEX} 不是合法正则：'$it'（${e.message}）")
+                }
             }
-        }
 
         if (ports.isEmpty() && regex == null) {
             throw CheckConfigException(

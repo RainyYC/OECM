@@ -32,11 +32,11 @@ import com.oecm.host.config.CheckConfig
 import com.oecm.host.config.ChecksConfig
 import com.oecm.host.config.ChecksConfigValidator
 import com.oecm.host.config.RuleConfig
+import com.oecm.host.device.ConnectDecision
 import com.oecm.host.device.CredentialRef
 import com.oecm.host.device.DeviceProfile
 import com.oecm.host.device.DeviceRegistry
 import com.oecm.host.device.RefusalReason
-import com.oecm.host.device.ConnectDecision
 import com.oecm.host.schedule.DeviceExecutionGate
 import com.oecm.host.security.Redactor
 import com.oecm.host.web.ApiTokenFile
@@ -55,15 +55,16 @@ import java.nio.file.attribute.PosixFilePermission
 import java.time.Instant
 
 class DisplayTextContractTest {
-
     private fun profile(
         id: String = "ocs-1",
         host: String = "10.1.0.7",
         hostKey: HostKeyPolicy? = HostKeyPolicy.Fingerprints(setOf("SHA256:abc")),
         credential: CredentialRef = CredentialRef.Env("ocs-1"),
     ) = DeviceProfile(
-        id = id, host = host,
-        credential = credential, hostKey = hostKey,
+        id = id,
+        host = host,
+        credential = credential,
+        hostKey = hostKey,
     )
 
     // ========================================================================
@@ -79,20 +80,26 @@ class DisplayTextContractTest {
         // 后面三类拒绝就永远跑不到（守卫会假装覆盖了全集）——这正是"断言全集"要防的
         val hasCredential: (String) -> String? = { if (it.endsWith("_USERNAME")) "ops" else "secret" }
 
-        fun decide(id: String, profiles: List<DeviceProfile>, env: (String) -> String? = hasCredential) {
+        fun decide(
+            id: String,
+            profiles: List<DeviceProfile>,
+            env: (String) -> String? = hasCredential,
+        ) {
             val decision = DeviceRegistry.of(profiles).decide(id, env)
             assertTrue(decision is ConnectDecision.Refused, "$id 应当被拒：$decision")
             val r = decision as ConnectDecision.Refused
             seen[r.reason] = r.detail to r.fixHint
         }
 
-        decide("nope", listOf(profile()))                                   // UNKNOWN_DEVICE
-        decide("ocs-1", listOf(profile(hostKey = null)))                    // HOST_KEY_UNCONFIGURED
-        decide("ocs-1", listOf(profile(credential = CredentialRef.Env("missing"))), env = { null }) // CREDENTIAL_UNAVAILABLE
+        decide("nope", listOf(profile())) // UNKNOWN_DEVICE
+        decide("ocs-1", listOf(profile(hostKey = null))) // HOST_KEY_UNCONFIGURED
+        // CREDENTIAL_UNAVAILABLE
+        decide("ocs-1", listOf(profile(credential = CredentialRef.Env("missing"))), env = { null })
 
         // ★ 跑到的原因集合必须等于枚举全集（§9.7 删除后只剩三条）：新增一类拒绝时，上面的夹具必须补上
         assertEquals(
-            RefusalReason.entries.toSet(), seen.keys,
+            RefusalReason.entries.toSet(),
+            seen.keys,
             "每种拒绝原因都要被这套夹具覆盖（新增原因时守卫要一起长）：缺 ${RefusalReason.entries - seen.keys}",
         )
         seen.forEach { (reason, texts) ->
@@ -104,8 +111,10 @@ class DisplayTextContractTest {
     @Test
     @DisplayName("★ 凭据缺失那条的原文要「可照做」（不含记号，且指向环境变量/凭据库）")
     fun `credential unavailable hint stays actionable`() {
-        val decision = DeviceRegistry.of(listOf(profile(credential = CredentialRef.Env("missing"))))
-            .decide("ocs-1", { null })
+        val decision =
+            DeviceRegistry
+                .of(listOf(profile(credential = CredentialRef.Env("missing"))))
+                .decide("ocs-1", { null })
         val refused = decision as ConnectDecision.Refused
         assertEquals(RefusalReason.CREDENTIAL_UNAVAILABLE, refused.reason)
         assertTrue(refused.fixHint.contains("不要写进配置文件"), refused.fixHint)
@@ -119,14 +128,18 @@ class DisplayTextContractTest {
 
     @Test
     @DisplayName("★ 令牌文件的拒绝消息（格式错 / 令牌过短）都是纯文本")
-    fun `token file messages are plain text`(@TempDir dir: Path) {
+    fun `token file messages are plain text`(
+        @TempDir dir: Path,
+    ) {
         val path = dir.resolve("api-auth.tsv")
-        val badFormat = assertThrows(ApiTokenFileException::class.java) {
-            ApiTokenFile.parse(path, "only-one-field\n")
-        }.message!!
-        val tooShort = assertThrows(ApiTokenFileException::class.java) {
-            ApiTokenFile.parse(path, "short alice human\n")
-        }.message!!
+        val badFormat =
+            assertThrows(ApiTokenFileException::class.java) {
+                ApiTokenFile.parse(path, "only-one-field\n")
+            }.message!!
+        val tooShort =
+            assertThrows(ApiTokenFileException::class.java) {
+                ApiTokenFile.parse(path, "short alice human\n")
+            }.message!!
         PlainText.assertPlain("令牌文件格式错", badFormat)
         PlainText.assertPlain("令牌过短", tooShort)
         assertTrue(tooShort.contains("冒充"), tooShort)
@@ -134,14 +147,17 @@ class DisplayTextContractTest {
 
     @Test
     @DisplayName("★ 令牌文件权限过宽的拒绝 + 读不到权限位时的告警都是纯文本")
-    fun `token permission messages are plain text`(@TempDir dir: Path) {
+    fun `token permission messages are plain text`(
+        @TempDir dir: Path,
+    ) {
         val path = dir.resolve("api-auth.tsv")
         Files.write(path, "tokenvaluevaluevaluevalue alice human\n".toByteArray())
         val capturing = CapturingLog()
         val tooOpen = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.GROUP_READ)
-        val e = assertThrows(ApiTokenFileException::class.java) {
-            TokenFilePermissions.requireOwnerOnly(path, tooOpen, capturing.log)
-        }
+        val e =
+            assertThrows(ApiTokenFileException::class.java) {
+                TokenFilePermissions.requireOwnerOnly(path, tooOpen, capturing.log)
+            }
         PlainText.assertPlain("令牌文件权限过宽", e.message!!)
 
         // 读不到权限位（非 POSIX 平台）走的是**告警**那条路：日志出口收到的就是运维看到的
@@ -157,13 +173,16 @@ class DisplayTextContractTest {
 
     @Test
     @DisplayName("★ 审计哈希链的两种异常说明（锚点落后 / 尾部截断）都是纯文本")
-    fun `audit tamper reasons are plain text`(@TempDir dir: Path) {
-        fun record(i: Int): AuditRecord = AuditRecord(
-            at = Instant.parse("2024-06-01T00:00:0${i}Z"),
-            actor = Actor(Subject.System("job-$i")),
-            action = "a.$i",
-            result = AuditResult.OK,
-        )
+    fun `audit tamper reasons are plain text`(
+        @TempDir dir: Path,
+    ) {
+        fun record(i: Int): AuditRecord =
+            AuditRecord(
+                at = Instant.parse("2024-06-01T00:00:0${i}Z"),
+                actor = Actor(Subject.System("job-$i")),
+                action = "a.$i",
+                result = AuditResult.OK,
+            )
 
         // ① 良性：锚点落后于文件（进程在更新锚点前崩溃）
         val benignPath = dir.resolve("benign.ndjson")
@@ -183,7 +202,14 @@ class DisplayTextContractTest {
         val tampered = FileAuditLog.open(tamperedPath)
         repeat(3) { tampered.append(record(it)) }
         val lines = Files.readAllLines(tamperedPath)
-        Files.write(tamperedPath, lines.dropLast(1).joinToString("\n").plus("\n").toByteArray())
+        Files.write(
+            tamperedPath,
+            lines
+                .dropLast(1)
+                .joinToString("\n")
+                .plus("\n")
+                .toByteArray(),
+        )
         val report = tampered.verifyIntegrity()
         assertTrue(!report.isIntact, "尾部截断必须被报出来")
         assertTrue(report.reason.contains("锚点"), report.reason)
@@ -197,13 +223,26 @@ class DisplayTextContractTest {
     @Test
     @DisplayName("★ 判据配置的校验消息（kind 打错）是纯文本")
     fun `config validation messages are plain text`() {
-        val config = ChecksConfig(
-            checks = listOf(
-                CheckConfig(id = "3", name = "输入光功率", rule = RuleConfig(kind = "equal_when_idle")),
-                CheckConfig(id = "11", metric = "topologies", rule = RuleConfig(kind = "present_in_topologies")),
-            ),
-        )
-        val errors = ChecksConfigValidator().validate(config, declaredKinds = mapOf("11" to setOf("present_in_topologies")))
+        val config =
+            ChecksConfig(
+                checks =
+                    listOf(
+                        CheckConfig(id = "3", name = "输入光功率", rule = RuleConfig(kind = "equal_when_idle")),
+                        CheckConfig(
+                            id = "11",
+                            metric = "topologies",
+                            rule = RuleConfig(kind = "present_in_topologies"),
+                        ),
+                    ),
+            )
+        val errors =
+            ChecksConfigValidator().validate(
+                config,
+                declaredKinds =
+                    mapOf(
+                        "11" to setOf("present_in_topologies"),
+                    ),
+            )
         assertTrue(errors.isNotEmpty(), "打错的 kind 必须被拒")
         errors.forEach { PlainText.assertPlain("配置校验消息（${it.checkId}/${it.field}）", it.message) }
     }
@@ -211,15 +250,18 @@ class DisplayTextContractTest {
     @Test
     @DisplayName("★ 判据配置的摘要（describe：拒绝/警告节）是纯文本")
     fun `config summary is plain text`() {
-        val yaml = """
+        val yaml =
+            """
             version: 1
             checks:
               - id: "3"
                 rule:
                   kind: equal_when_idle
                 unknownKey: 1
-        """.trimIndent()
-        val parsed = com.oecm.host.config.ChecksConfigYaml.parse(yaml)
+            """.trimIndent()
+        val parsed =
+            com.oecm.host.config.ChecksConfigYaml
+                .parse(yaml)
         val summary = parsed.describe()
         assertTrue(summary.contains("拒绝"), "这份配置应当被拒：$summary")
         assertTrue(summary.contains("真正未知的键"), "未知键要单独成节：$summary")
@@ -260,19 +302,20 @@ class DisplayTextContractTest {
 internal class CapturingLog {
     val warned = ArrayList<String>()
     val log: com.oecm.host.security.Log
-        get() = com.oecm.host.security.Logs.logger("test.capture").also { logger ->
-            // 通过安装后端来抓取：后端收到的消息已经过 Redactor（与生产一致）
-            com.oecm.host.security.Logs.install(
-                object : com.oecm.host.security.LogBackend {
-                    override fun write(
-                        level: com.oecm.host.security.Level,
-                        loggerName: String,
-                        message: String,
-                        error: Throwable?,
-                    ) {
-                        if (level == com.oecm.host.security.Level.WARN) warned += message
-                    }
-                },
-            )
-        }
+        get() =
+            com.oecm.host.security.Logs.logger("test.capture").also { logger ->
+                // 通过安装后端来抓取：后端收到的消息已经过 Redactor（与生产一致）
+                com.oecm.host.security.Logs.install(
+                    object : com.oecm.host.security.LogBackend {
+                        override fun write(
+                            level: com.oecm.host.security.Level,
+                            loggerName: String,
+                            message: String,
+                            error: Throwable?,
+                        ) {
+                            if (level == com.oecm.host.security.Level.WARN) warned += message
+                        }
+                    },
+                )
+            }
 }

@@ -46,7 +46,6 @@ import com.oecm.host.web.WebServer
 
 /** 审批链的路由与常量。 */
 object InspectionApprovalRoutes {
-
     /** `POST` 发起申请 / `GET` 列出待批（或 `?id=` 单条）。 */
     const val PATH_REQUESTS: String = "/api/inspection/requests"
 
@@ -67,20 +66,46 @@ object InspectionApprovalRoutes {
      *
      * ⚠️ 这张表也是"非 GET 路由恰好是白名单"那条断言的输入之一（契约 §7.2 ①）。
      */
-    val ROUTES: List<Pair<String, String>> = listOf(
-        "POST" to PATH_REQUESTS,
-        "GET" to PATH_REQUESTS,
-        "POST" to PATH_APPROVE,
-        "POST" to PATH_REJECT,
-        "POST" to PATH_EXECUTE,
-    )
+    val ROUTES: List<Pair<String, String>> =
+        listOf(
+            "POST" to PATH_REQUESTS,
+            "GET" to PATH_REQUESTS,
+            "POST" to PATH_APPROVE,
+            "POST" to PATH_REJECT,
+            "POST" to PATH_EXECUTE,
+        )
 
-    internal fun register(server: WebServer, approval: InspectionApproval, config: AppConfig, env: Map<String, String>): WebServer {
-        server.register("POST", PATH_REQUESTS, AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST)) { r -> create(r, approval, config, env) }
-        server.register("GET", PATH_REQUESTS, AccessPolicy.listOrOwn("id", ApiCapability.APPROVAL_DECIDE)) { r -> read(r, approval) }
-        server.register("POST", PATH_APPROVE, AccessPolicy.fixed(ApiCapability.APPROVAL_DECIDE)) { r -> decide(r, approval, approve = true) }
-        server.register("POST", PATH_REJECT, AccessPolicy.fixed(ApiCapability.APPROVAL_DECIDE)) { r -> decide(r, approval, approve = false) }
-        server.register("POST", PATH_EXECUTE, AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST)) { r -> execute(r, approval) }
+    internal fun register(
+        server: WebServer,
+        approval: InspectionApproval,
+        config: AppConfig,
+        env: Map<String, String>,
+    ): WebServer {
+        server.register(
+            "POST",
+            PATH_REQUESTS,
+            AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST),
+        ) { r -> create(r, approval, config, env) }
+        server.register(
+            "GET",
+            PATH_REQUESTS,
+            AccessPolicy.listOrOwn("id", ApiCapability.APPROVAL_DECIDE),
+        ) { r -> read(r, approval) }
+        server.register(
+            "POST",
+            PATH_APPROVE,
+            AccessPolicy.fixed(ApiCapability.APPROVAL_DECIDE),
+        ) { r -> decide(r, approval, approve = true) }
+        server.register(
+            "POST",
+            PATH_REJECT,
+            AccessPolicy.fixed(ApiCapability.APPROVAL_DECIDE),
+        ) { r -> decide(r, approval, approve = false) }
+        server.register(
+            "POST",
+            PATH_EXECUTE,
+            AccessPolicy.fixed(ApiCapability.INSPECTION_REQUEST),
+        ) { r -> execute(r, approval) }
         return server
     }
 
@@ -95,8 +120,11 @@ object InspectionApprovalRoutes {
         env: Map<String, String>,
     ): WebResponse {
         val caller = request.caller
-        requireCapability(caller.capabilities.contains(ApiCapability.INSPECTION_REQUEST), caller, ApiCapability.INSPECTION_REQUEST)
-            ?.let { return it }
+        requireCapability(
+            caller.capabilities.contains(ApiCapability.INSPECTION_REQUEST),
+            caller,
+            ApiCapability.INSPECTION_REQUEST,
+        )?.let { return it }
 
         val fields = parseBody(request) ?: return badBody()
         val device = fields["device"]?.trim().orEmpty()
@@ -105,7 +133,8 @@ object InspectionApprovalRoutes {
         val reason = fields["reason"]?.trim()?.takeIf { it.isNotEmpty() }
         if ((reason?.length ?: 0) > InspectionTriggerRoutes.MAX_REASON_LENGTH) {
             return WebResponse.error(
-                400, "bad_request",
+                400,
+                "bad_request",
                 "reason 超长（上限 ${InspectionTriggerRoutes.MAX_REASON_LENGTH} 字）",
             )
         }
@@ -140,13 +169,14 @@ object InspectionApprovalRoutes {
         val created = approval.create(caller, device, reason)
         return WebResponse(
             status = 202,
-            body = InspectionTriggerRoutes.jsonObject(
-                "id" to created.id,
-                "state" to created.state.wire,
-                "device" to created.deviceId,
-                "digest" to created.paramsDigest,
-                "expiresAt" to created.expiresAt.toString(),
-            ),
+            body =
+                InspectionTriggerRoutes.jsonObject(
+                    "id" to created.id,
+                    "state" to created.state.wire,
+                    "device" to created.deviceId,
+                    "digest" to created.paramsDigest,
+                    "expiresAt" to created.expiresAt.toString(),
+                ),
         )
     }
 
@@ -154,7 +184,10 @@ object InspectionApprovalRoutes {
     // GET /requests —— 列待批（要 approval.decide）或 ?id= 单条（本人或批准人）
     // ========================================================================
 
-    private fun read(request: WebRequest, approval: InspectionApproval): WebResponse {
+    private fun read(
+        request: WebRequest,
+        approval: InspectionApproval,
+    ): WebResponse {
         val caller = request.caller
         val id = request.query[QUERY_ID]?.trim()?.takeIf { it.isNotEmpty() }
         if (id != null) {
@@ -164,15 +197,18 @@ object InspectionApprovalRoutes {
             return WebResponse(200, body = renderOne(stored))
         }
         requireCapability(
-            caller.capabilities.contains(ApiCapability.APPROVAL_DECIDE), caller, ApiCapability.APPROVAL_DECIDE,
+            caller.capabilities.contains(ApiCapability.APPROVAL_DECIDE),
+            caller,
+            ApiCapability.APPROVAL_DECIDE,
         )?.let { return it }
         val pending = approval.listPending()
         return WebResponse(
             200,
-            body = InspectionTriggerRoutes.jsonObject(
-                "requests" to pending.joinToString(",", "[", "]") { renderOne(it) },
-                "count" to pending.size.toString(),
-            ),
+            body =
+                InspectionTriggerRoutes.jsonObject(
+                    "requests" to pending.joinToString(",", "[", "]") { renderOne(it) },
+                    "count" to pending.size.toString(),
+                ),
         )
     }
 
@@ -180,13 +216,18 @@ object InspectionApprovalRoutes {
     // POST /approve · /reject —— 只接受 ApproverIdentity（类型级保证）
     // ========================================================================
 
-    private fun decide(request: WebRequest, approval: InspectionApproval, approve: Boolean): WebResponse {
+    private fun decide(
+        request: WebRequest,
+        approval: InspectionApproval,
+        approve: Boolean,
+    ): WebResponse {
         val caller = request.caller
         // ★ 这里就是"Agent 不得批准"的**使用点**：拿不到身份 ⇒ 403（契约 §3.3）。
         //   ⚠️ 注意 403 的 reason 是**能力**，不是"你不是人" —— 对外只说"缺哪个能力"，
         //      不把"来源判定"的细节讲给调用方（那是服务端的内部口径）。
-        val identity = ApproverIdentity.of(caller)
-            ?: return requireCapability(false, caller, ApiCapability.APPROVAL_DECIDE)!!
+        val identity =
+            ApproverIdentity.of(caller)
+                ?: return requireCapability(false, caller, ApiCapability.APPROVAL_DECIDE)!!
 
         val fields = parseBody(request) ?: return badBody()
         val id = fields["id"]?.trim().orEmpty()
@@ -201,25 +242,29 @@ object InspectionApprovalRoutes {
         }
 
         return when (val outcome = approval.decide(id, identity, approve, digest, note)) {
-            is DecideOutcome.Approved -> WebResponse(
-                200,
-                body = InspectionTriggerRoutes.jsonObject(
-                    "id" to outcome.request.id,
-                    "state" to outcome.request.state.wire,
-                    "device" to outcome.request.deviceId,
-                    "decidedBy" to (outcome.request.decidedBy ?: ""),
-                    "approvedUntil" to (outcome.request.approvedUntil?.toString() ?: ""),
-                    "digest" to outcome.request.paramsDigest,
-                ),
-            )
-            is DecideOutcome.Rejected -> WebResponse(
-                200,
-                body = InspectionTriggerRoutes.jsonObject(
-                    "id" to outcome.request.id,
-                    "state" to outcome.request.state.wire,
-                    "decidedBy" to (outcome.request.decidedBy ?: ""),
-                ),
-            )
+            is DecideOutcome.Approved ->
+                WebResponse(
+                    200,
+                    body =
+                        InspectionTriggerRoutes.jsonObject(
+                            "id" to outcome.request.id,
+                            "state" to outcome.request.state.wire,
+                            "device" to outcome.request.deviceId,
+                            "decidedBy" to (outcome.request.decidedBy ?: ""),
+                            "approvedUntil" to (outcome.request.approvedUntil?.toString() ?: ""),
+                            "digest" to outcome.request.paramsDigest,
+                        ),
+                )
+            is DecideOutcome.Rejected ->
+                WebResponse(
+                    200,
+                    body =
+                        InspectionTriggerRoutes.jsonObject(
+                            "id" to outcome.request.id,
+                            "state" to outcome.request.state.wire,
+                            "decidedBy" to (outcome.request.decidedBy ?: ""),
+                        ),
+                )
             is DecideOutcome.Failed -> failure(outcome.code, outcome.detail)
         }
     }
@@ -228,26 +273,34 @@ object InspectionApprovalRoutes {
     // POST /execute —— 申请人本人在票期内执行（202）
     // ========================================================================
 
-    private fun execute(request: WebRequest, approval: InspectionApproval): WebResponse {
+    private fun execute(
+        request: WebRequest,
+        approval: InspectionApproval,
+    ): WebResponse {
         val caller = request.caller
-        requireCapability(caller.capabilities.contains(ApiCapability.INSPECTION_REQUEST), caller, ApiCapability.INSPECTION_REQUEST)
-            ?.let { return it }
+        requireCapability(
+            caller.capabilities.contains(ApiCapability.INSPECTION_REQUEST),
+            caller,
+            ApiCapability.INSPECTION_REQUEST,
+        )?.let { return it }
 
         val fields = parseBody(request) ?: return badBody()
         val id = fields["id"]?.trim().orEmpty()
         if (id.isEmpty()) return WebResponse.error(400, "bad_request", "缺少 id 字段")
 
         return when (val outcome = approval.execute(id, caller)) {
-            is ExecuteOutcome.Accepted -> WebResponse(
-                status = 202,
-                body = InspectionTriggerRoutes.jsonObject(
-                    "requestId" to outcome.request.id,
-                    "state" to "RUNNING",
-                    "device" to outcome.request.deviceId,
-                    "jobId" to outcome.jobId,
-                    "startedAt" to outcome.startedAt.toString(),
-                ),
-            )
+            is ExecuteOutcome.Accepted ->
+                WebResponse(
+                    status = 202,
+                    body =
+                        InspectionTriggerRoutes.jsonObject(
+                            "requestId" to outcome.request.id,
+                            "state" to "RUNNING",
+                            "device" to outcome.request.deviceId,
+                            "jobId" to outcome.jobId,
+                            "startedAt" to outcome.startedAt.toString(),
+                        ),
+                )
             is ExecuteOutcome.Failed -> failure(outcome.code, outcome.detail)
         }
     }
@@ -257,53 +310,84 @@ object InspectionApprovalRoutes {
     // ========================================================================
 
     /** 409 家族 / 403 not_requester / 404 no_request 的映射（契约 §5.4，逐个码定死）。 */
-    private fun failure(code: String, detail: Map<String, String>): WebResponse = when (code) {
-        "no_request" -> noRequest()
-        // ⚠️ not_requester 用 403：他不是"看不见这条"，而是"这条不是给他执行的"（契约 §5.4）。
-        "not_requester" -> WebResponse.error(403, "not_requester", "这条申请不是发给你的：执行只能由申请人发起")
-        // ★ 自批：自己申请的自己批 —— 409 而不是 403（请求合法，"状态不允许"才是原因），
-        //   与 digest_mismatch 同一档。审计里会记下这次尝试（见 decide 的调用方）。
-        "self_approval" -> conflict("self_approval", "不能批自己发起的申请：审批的意义是另一个人看过", detail)
-        "already_decided" -> conflict("already_decided", "这条申请已经被处理过（不重复处理）", detail)
-        "expired" -> conflict("expired", "这条申请已经过了待批有效期（不复活，请重新申请）", detail)
-        "ticket_expired" -> conflict("ticket_expired", "批准已过票期（批了但没执行）—— 请重新申请", detail)
-        "already_consumed" -> conflict("already_consumed", "这张票已经被执行过（单次：一次批准只能执行一次）", detail)
-        "not_approved" -> conflict("not_approved", "这条申请还没有被批准（先批准，再执行）", detail)
-        "digest_mismatch" -> conflict(
-            "digest_mismatch", "回传的摘要与申请里的不一致 —— 你看到的那份与要批的那份不是同一件事", detail,
-        )
-        "inspection_running" -> conflict("inspection_running", "该设备正在巡检（409 优先于 429）", detail)
-        "too_frequent" -> {
-            val millis = detail["retryAfterMillis"]?.toLongOrNull() ?: 0L
-            WebResponse(
-                status = 429,
-                body = InspectionTriggerRoutes.jsonBody(
-                    "too_frequent", "距上次触发不足最短间隔", *detail.map { (k, v) -> k to v }.toTypedArray(),
-                ),
-                headers = mapOf("Retry-After" to (((millis + 999) / 1000).coerceAtLeast(1)).toString()),
-            )
+    private fun failure(
+        code: String,
+        detail: Map<String, String>,
+    ): WebResponse =
+        when (code) {
+            "no_request" -> noRequest()
+            // ⚠️ not_requester 用 403：他不是"看不见这条"，而是"这条不是给他执行的"（契约 §5.4）。
+            "not_requester" -> WebResponse.error(403, "not_requester", "这条申请不是发给你的：执行只能由申请人发起")
+            // ★ 自批：自己申请的自己批 —— 409 而不是 403（请求合法，"状态不允许"才是原因），
+            //   与 digest_mismatch 同一档。审计里会记下这次尝试（见 decide 的调用方）。
+            "self_approval" -> conflict("self_approval", "不能批自己发起的申请：审批的意义是另一个人看过", detail)
+            "already_decided" -> conflict("already_decided", "这条申请已经被处理过（不重复处理）", detail)
+            "expired" -> conflict("expired", "这条申请已经过了待批有效期（不复活，请重新申请）", detail)
+            "ticket_expired" -> conflict("ticket_expired", "批准已过票期（批了但没执行）—— 请重新申请", detail)
+            "already_consumed" -> conflict("already_consumed", "这张票已经被执行过（单次：一次批准只能执行一次）", detail)
+            "not_approved" -> conflict("not_approved", "这条申请还没有被批准（先批准，再执行）", detail)
+            "digest_mismatch" ->
+                conflict(
+                    "digest_mismatch",
+                    "回传的摘要与申请里的不一致 —— 你看到的那份与要批的那份不是同一件事",
+                    detail,
+                )
+            "inspection_running" -> conflict("inspection_running", "该设备正在巡检（409 优先于 429）", detail)
+            "too_frequent" -> {
+                val millis = detail["retryAfterMillis"]?.toLongOrNull() ?: 0L
+                WebResponse(
+                    status = 429,
+                    body =
+                        InspectionTriggerRoutes.jsonBody(
+                            "too_frequent",
+                            "距上次触发不足最短间隔",
+                            *detail.map { (k, v) -> k to v }.toTypedArray(),
+                        ),
+                    headers = mapOf("Retry-After" to (((millis + 999) / 1000).coerceAtLeast(1)).toString()),
+                )
+            }
+            else -> WebResponse.error(409, code, "状态不允许这次操作")
         }
-        else -> WebResponse.error(409, code, "状态不允许这次操作")
-    }
 
-    private fun conflict(code: String, message: String, detail: Map<String, String>): WebResponse =
-        WebResponse(409, InspectionTriggerRoutes.jsonBody(code, message, *detail.map { (k, v) -> k to v }.toTypedArray()))
+    private fun conflict(
+        code: String,
+        message: String,
+        detail: Map<String, String>,
+    ): WebResponse =
+        WebResponse(
+            409,
+            InspectionTriggerRoutes.jsonBody(
+                code,
+                message,
+                *detail
+                    .map { (k, v) ->
+                        k to v
+                    }.toTypedArray(),
+            ),
+        )
 
-    private fun noRequest(): WebResponse =
-        WebResponse.error(404, "no_request", "没有这条申请（不存在，或不属于你 —— 两者刻意不区分）")
+    private fun noRequest(): WebResponse = WebResponse.error(404, "no_request", "没有这条申请（不存在，或不属于你 —— 两者刻意不区分）")
 
-    private fun unknownDevice(): WebResponse = WebResponse.error(
-        404, "unknown_device",
-        "设备不在纳管名单里（或档案里没有这台设备）——两者刻意不区分，避免泄露设备存在性",
-    )
+    private fun unknownDevice(): WebResponse =
+        WebResponse.error(
+            404,
+            "unknown_device",
+            "设备不在纳管名单里（或档案里没有这台设备）——两者刻意不区分，避免泄露设备存在性",
+        )
 
-    private fun badBody(): WebResponse = WebResponse.error(
-        400, "bad_request",
-        "请求体必须是扁平的 {\"字段\":\"字符串\"} 对象（不支持嵌套/数组/数字）",
-    )
+    private fun badBody(): WebResponse =
+        WebResponse.error(
+            400,
+            "bad_request",
+            "请求体必须是扁平的 {\"字段\":\"字符串\"} 对象（不支持嵌套/数组/数字）",
+        )
 
     /** 能力不足 ⇒ 403（**在路由命中之后**，且**先于** 400/404）。 */
-    private fun requireCapability(ok: Boolean, caller: com.oecm.host.web.AuthenticatedCaller, capability: ApiCapability): WebResponse? {
+    private fun requireCapability(
+        ok: Boolean,
+        caller: com.oecm.host.web.AuthenticatedCaller,
+        capability: ApiCapability,
+    ): WebResponse? {
         if (ok) return null
         return WebResponse(
             403,
@@ -322,21 +406,22 @@ object InspectionApprovalRoutes {
     }
 
     /** 单条申请的 JSON（**唯一的**一条渲染实现：列表与单条查询共用，避免两处漂移）。 */
-    internal fun renderOne(r: InspectionRequest): String = InspectionTriggerRoutes.jsonObject(
-        "id" to r.id,
-        "state" to r.state.wire,
-        "device" to r.deviceId,
-        "requestedBy" to r.requestedBy,
-        "requestedSource" to r.requestedSource.wire,
-        "requestedAt" to r.requestedAt.toString(),
-        // ⚠️ 自由文本（reason）**只在这里**出现（给批准人看）；审计里只有长度（契约 §6.4）。
-        "reason" to (r.reason ?: ""),
-        "digest" to r.paramsDigest,
-        "expiresAt" to r.expiresAt.toString(),
-        "decidedBy" to (r.decidedBy ?: ""),
-        "decidedAt" to (r.decidedAt?.toString() ?: ""),
-        "approvedUntil" to (r.approvedUntil?.toString() ?: ""),
-        "consumedAt" to (r.consumedAt?.toString() ?: ""),
-        "jobId" to (r.jobId ?: ""),
-    )
+    internal fun renderOne(r: InspectionRequest): String =
+        InspectionTriggerRoutes.jsonObject(
+            "id" to r.id,
+            "state" to r.state.wire,
+            "device" to r.deviceId,
+            "requestedBy" to r.requestedBy,
+            "requestedSource" to r.requestedSource.wire,
+            "requestedAt" to r.requestedAt.toString(),
+            // ⚠️ 自由文本（reason）**只在这里**出现（给批准人看）；审计里只有长度（契约 §6.4）。
+            "reason" to (r.reason ?: ""),
+            "digest" to r.paramsDigest,
+            "expiresAt" to r.expiresAt.toString(),
+            "decidedBy" to (r.decidedBy ?: ""),
+            "decidedAt" to (r.decidedAt?.toString() ?: ""),
+            "approvedUntil" to (r.approvedUntil?.toString() ?: ""),
+            "consumedAt" to (r.consumedAt?.toString() ?: ""),
+            "jobId" to (r.jobId ?: ""),
+        )
 }

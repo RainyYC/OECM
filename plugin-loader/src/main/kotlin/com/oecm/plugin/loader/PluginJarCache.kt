@@ -45,8 +45,9 @@ import java.security.MessageDigest
  *    所以"复制副本"这个动作**不会**被自己的 watcher 看见——否则就是死循环。
  *    这两条都有用例钉住（CopyLoadTest）。
  */
-internal class PluginJarCache(val dir: Path) {
-
+internal class PluginJarCache(
+    val dir: Path,
+) {
     companion object {
         /** 私有目录名。以 '.' 开头，运维一眼能看出它不是插件。 */
         const val DIR_NAME: String = ".loaded-copies"
@@ -59,7 +60,8 @@ internal class PluginJarCache(val dir: Path) {
 
         /** id 里可能有路径分隔符等字符（id 来自插件清单），落到文件名前必须净化。 */
         internal fun sanitize(pluginId: String): String =
-            pluginId.map { if (it.isLetterOrDigit() || it == '.' || it == '_' || it == '-') it else '_' }
+            pluginId
+                .map { if (it.isLetterOrDigit() || it == '.' || it == '_' || it == '-') it else '_' }
                 .joinToString("")
                 .take(64)
                 .ifEmpty { "plugin" }
@@ -71,7 +73,10 @@ internal class PluginJarCache(val dir: Path) {
      * ⚠️ **幂等且不触碰可能被锁定的文件**：若同名副本已存在且内容哈希一致，直接复用
      *    （不做任何写操作）。这正是"重复安装同一内容"与"Windows 上重装"都能过的原因。
      */
-    fun copyOf(original: Path, pluginId: String): Path {
+    fun copyOf(
+        original: Path,
+        pluginId: String,
+    ): Path {
         Files.createDirectories(dir)
         val hash = sha256Hex(original)
         val target = dir.resolve("${sanitize(pluginId)}-$hash.jar")
@@ -97,7 +102,10 @@ internal class PluginJarCache(val dir: Path) {
         return target
     }
 
-    private fun moveInto(tmp: Path, target: Path) {
+    private fun moveInto(
+        tmp: Path,
+        target: Path,
+    ) {
         try {
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (_: java.nio.file.AtomicMoveNotSupportedException) {

@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import java.time.Clock
 import java.time.Duration
 
 /**
@@ -40,8 +39,8 @@ import java.time.Duration
  * ============================================================================
  */
 class PluginDeclaredKeysTest {
-
-    private val config = """
+    private val config =
+        """
         version: 1
         defaults: { power_no_light_dbm: -60.0 }
         checks:
@@ -57,7 +56,7 @@ class PluginDeclaredKeysTest {
             metric: properties.rx_port_fault
             rule: { kind: all_false }
             properties: [rx_port_fault, tx_port_fault]
-    """.trimIndent()
+        """.trimIndent()
 
     /** 假插件：只声明给定的键（`CheckItem` 的最小实现）。 */
     private class FakeCheckItem(
@@ -66,10 +65,15 @@ class PluginDeclaredKeysTest {
     ) : CheckItem {
         override val interval: Duration = Duration.ofMinutes(5)
         override val descriptor: PluginDescriptor = PluginDescriptor("fake-$id", "1.0.0")
+
         override fun onLoad(ctx: CoreContext) = Unit
+
         override fun onStart() = Unit
+
         override fun onStop() = Unit
+
         override fun onUnload() = Unit
+
         override suspend fun run(ctx: CheckContext): Report = Report(id, emptyList())
     }
 
@@ -89,10 +93,15 @@ class PluginDeclaredKeysTest {
             "前提：未声明时它们确实会被报未知（否则本测试测不到东西）：${withoutDecl.warnings}",
         )
 
-        val declared = ChecksConfigYaml.parse(
-            config,
-            declaredPluginKeys = declared(FakeCheckItem("1", setOf("board_expectations")), FakeCheckItem("10", setOf("properties"))),
-        )
+        val declared =
+            ChecksConfigYaml.parse(
+                config,
+                declaredPluginKeys =
+                    declared(
+                        FakeCheckItem("1", setOf("board_expectations")),
+                        FakeCheckItem("10", setOf("properties")),
+                    ),
+            )
 
         assertEquals(emptyList<String>(), declared.warnings, "声明过的键不该再告警：${declared.warnings}")
         assertEquals(
@@ -106,12 +115,21 @@ class PluginDeclaredKeysTest {
     @Test
     @DisplayName("★ 真笔误仍然告警：`propertes`（少一个 i）—— 这是本次修复的**主要收益**")
     fun `笔误仍然告警`() {
-        val typo = config.replace("properties: [rx_port_fault, tx_port_fault]", "propertes: [rx_port_fault, tx_port_fault]")
+        val typo =
+            config.replace(
+                "properties: [rx_port_fault, tx_port_fault]",
+                "propertes: [rx_port_fault, tx_port_fault]",
+            )
 
-        val parsed = ChecksConfigYaml.parse(
-            typo,
-            declaredPluginKeys = declared(FakeCheckItem("1", setOf("board_expectations")), FakeCheckItem("10", setOf("properties"))),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                typo,
+                declaredPluginKeys =
+                    declared(
+                        FakeCheckItem("1", setOf("board_expectations")),
+                        FakeCheckItem("10", setOf("properties")),
+                    ),
+            )
 
         assertEquals(1, parsed.warnings.size, parsed.warnings.toString())
         assertTrue(parsed.warnings.single().contains("propertes"), parsed.warnings.toString())
@@ -128,17 +146,18 @@ class PluginDeclaredKeysTest {
     @DisplayName("★ 未声明键的插件（configKeys 为空）⇒ 行为与扩展前**一致**：兜底集照旧生效，其它键照旧告警")
     fun `未声明的插件行为不变`() {
         val undeclared = declared(FakeCheckItem("1", emptySet()), FakeCheckItem("10", emptySet()))
-        val withRoleRules = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "1"
-                subject: board
-                metric: m
-                rule: { kind: equals, value: X }
-                role_rules: [ { role: BUSINESS, ports: [P1] } ]
-            """.trimIndent(),
-            declaredPluginKeys = undeclared,
-        )
+        val withRoleRules =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "1"
+                    subject: board
+                    metric: m
+                    rule: { kind: equals, value: X }
+                    role_rules: [ { role: BUSINESS, ports: [P1] } ]
+                """.trimIndent(),
+                declaredPluginKeys = undeclared,
+            )
 
         // 兜底集里的键：不告警（与 t23 一致）
         assertEquals(emptyList<String>(), withRoleRules.warnings, withRoleRules.warnings.toString())
@@ -146,17 +165,18 @@ class PluginDeclaredKeysTest {
         // ⚠️ 只标**这条配置里真的出现**的键（`not_applicable_ports` 没写，就不该被算成"兜底在用"）
         assertEquals(setOf("role_rules"), withRoleRules.passedThroughByFallback)
         // 兜底集之外的键：与扩展前一样告警（既没更严也没更松）
-        val other = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "1"
-                subject: board
-                metric: m
-                rule: { kind: equals, value: X }
-                board_expectations: [ { component: A, model: B } ]
-            """.trimIndent(),
-            declaredPluginKeys = undeclared,
-        )
+        val other =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "1"
+                    subject: board
+                    metric: m
+                    rule: { kind: equals, value: X }
+                    board_expectations: [ { component: A, model: B } ]
+                """.trimIndent(),
+                declaredPluginKeys = undeclared,
+            )
         assertEquals(1, other.warnings.size, other.warnings.toString())
         assertTrue(other.warnings.single().contains("board_expectations"), other.warnings.toString())
     }
@@ -164,27 +184,29 @@ class PluginDeclaredKeysTest {
     @Test
     @DisplayName("声明了宿主已解释的键 ⇒ 归入 known，三类仍互斥（不得同时出现在 passedThrough）")
     fun `声明宿主已知键不破坏互斥`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "1"
-                subject: board
-                metric: m
-                rule: { kind: equals, value: X }
-                board_expectations: [ { component: A, model: B } ]
-            """.trimIndent(),
-            declaredPluginKeys = declared(FakeCheckItem("1", setOf("rule", "metric", "board_expectations"))),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "1"
+                    subject: board
+                    metric: m
+                    rule: { kind: equals, value: X }
+                    board_expectations: [ { component: A, model: B } ]
+                """.trimIndent(),
+                declaredPluginKeys = declared(FakeCheckItem("1", setOf("rule", "metric", "board_expectations"))),
+            )
 
         assertEquals(emptyList<String>(), parsed.warnings, parsed.warnings.toString())
         // `board_expectations` 是插件域键（进 passedThrough）；`rule`/`metric` 由宿主解释
         assertEquals(mapOf("1" to listOf("check.board_expectations")), parsed.passedThrough)
 
-        val survey = KeySurvey.classify(
-            keys = setOf("rule", "metric", "board_expectations"),
-            known = setOf("rule", "metric"),
-            passThrough = setOf("rule", "board_expectations"),
-        )
+        val survey =
+            KeySurvey.classify(
+                keys = setOf("rule", "metric", "board_expectations"),
+                known = setOf("rule", "metric"),
+                passThrough = setOf("rule", "board_expectations"),
+            )
         assertEquals(setOf("rule", "metric"), survey.known)
         assertEquals(setOf("board_expectations"), survey.passedThrough, "声明了宿主已知键时不得两边都算")
         assertEquals(emptySet<String>(), survey.unknown)
@@ -193,9 +215,10 @@ class PluginDeclaredKeysTest {
     @Test
     @DisplayName("declaredKeysOf：从检查项实例收集 checkId → 键集（引擎/启动层接线用）")
     fun `收集声明`() {
-        val map = ChecksConfigYaml.declaredKeysOf(
-            listOf(FakeCheckItem("1", setOf("a")), FakeCheckItem("10", setOf("b", "c"))),
-        )
+        val map =
+            ChecksConfigYaml.declaredKeysOf(
+                listOf(FakeCheckItem("1", setOf("a")), FakeCheckItem("10", setOf("b", "c"))),
+            )
         assertEquals(mapOf("1" to setOf("a"), "10" to setOf("b", "c")), map)
     }
 
@@ -206,13 +229,14 @@ class PluginDeclaredKeysTest {
     @Test
     @DisplayName("★ 内层插件键按**路径**声明：`rule.when_unused` 不再告警（而 `rule.kind` 仍是宿主 known）")
     fun `内层插件键按路径声明`() {
-        val cfg = """
+        val cfg =
+            """
             checks:
               - id: "11"
                 subject: port
                 metric: cross_links
                 rule: { kind: present_in_any_link, when_unused: skip }
-        """.trimIndent()
+            """.trimIndent()
 
         // 未声明 ⇒ 与 lead 实跑一致：报在 `rule` 节里，且**给出路径**
         val undeclared = ChecksConfigYaml.parse(cfg)
@@ -228,13 +252,14 @@ class PluginDeclaredKeysTest {
     @Test
     @DisplayName("★★ 声明内层键**不会**把整个 `rule` 变成透传：§14.4-2 的 kind 闭集校验照旧生效")
     fun `声明内层键不影响闭集校验`() {
-        val badKind = """
+        val badKind =
+            """
             checks:
               - id: "11"
                 subject: port
                 metric: cross_links
                 rule: { kind: 我编的kind, when_unused: skip }
-        """.trimIndent()
+            """.trimIndent()
 
         val parsed = ChecksConfigYaml.parse(badKind, declaredPluginKeys = mapOf("11" to setOf("rule.when_unused")))
 
@@ -250,17 +275,18 @@ class PluginDeclaredKeysTest {
     @Test
     @DisplayName("★ 反例：把整个 `rule` 声明成透传**也**不能消掉内层未知键（声明粒度是路径）")
     fun `整对象声明无效`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "11"
-                subject: port
-                metric: cross_links
-                rule: { kind: present_in_any_link, 拼错的键: 1 }
-            """.trimIndent(),
-            // 有人可能想"图省事"声明整个 rule —— 本层刻意不认这种写法
-            declaredPluginKeys = mapOf("11" to setOf("rule")),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "11"
+                    subject: port
+                    metric: cross_links
+                    rule: { kind: present_in_any_link, 拼错的键: 1 }
+                """.trimIndent(),
+                // 有人可能想"图省事"声明整个 rule —— 本层刻意不认这种写法
+                declaredPluginKeys = mapOf("11" to setOf("rule")),
+            )
         assertEquals(1, parsed.warnings.size, parsed.warnings.toString())
         assertTrue(parsed.warnings.single().contains("rule.拼错的键"), parsed.warnings.toString())
     }
@@ -276,10 +302,17 @@ class PluginDeclaredKeysTest {
     @Test
     @DisplayName("★★ 真实插件声明 ⇒ lead 实跑报的那两条（board_expectations / properties）不再出现，且兜底集未被用到")
     fun `真实插件声明后不再误报`() {
-        val items = listOf(
-            BoardConfigCheckItem(), BoardStatusCheckItem(), InputPowerCheckItem(), OutputPowerCheckItem(),
-            LaserBiasCheckItem(), SourceOutputPowerCheckItem(), PortFaultLedCheckItem(), PortUsageCheckItem(),
-        )
+        val items =
+            listOf(
+                BoardConfigCheckItem(),
+                BoardStatusCheckItem(),
+                InputPowerCheckItem(),
+                OutputPowerCheckItem(),
+                LaserBiasCheckItem(),
+                SourceOutputPowerCheckItem(),
+                PortFaultLedCheckItem(),
+                PortUsageCheckItem(),
+            )
         val declaredKeys = ChecksConfigYaml.declaredKeysOf(items)
         assertTrue(declaredKeys.size >= 8, "8 个检查项都应当声明：$declaredKeys")
 
@@ -306,7 +339,8 @@ class PluginDeclaredKeysTest {
     }
 
     /** lead 实跑时报出假警报的那份配置形态（检查项 1 / 10 / 3 的关键键都在）。 */
-    private val reportedConfig = """
+    private val reportedConfig =
+        """
         version: 1
         defaults:
           power_no_light_dbm: -60.0
@@ -343,5 +377,5 @@ class PluginDeclaredKeysTest {
             subject: port
             metric: cross_links
             rule: { kind: present_in_any_link, when_unused: skip }
-    """.trimIndent()
+        """.trimIndent()
 }

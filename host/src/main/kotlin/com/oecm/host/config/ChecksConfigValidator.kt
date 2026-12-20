@@ -51,7 +51,6 @@ data class ValidationError(
  * 本类只做语义校验，这样两层各自可独立测试。
  */
 class ChecksConfigValidator {
-
     // ========================================================================
     // §14.1 闭集
     // ========================================================================
@@ -64,23 +63,30 @@ class ChecksConfigValidator {
      *    核心硬编码一份只属于插件域的名字表，会让"装一个带新判据的插件"必须先改核心源码，
      *    与 §0 的"运行时热插拔"直接冲突（`configKeys` 那次修的是同一个病）。
      */
-    val validKinds: Set<String> = setOf(
-        "equals",
-        "not_equals",
-        "equals_when_idle",
-        "blacklist_absent",
-        "all_false",
-        "present_in_any_link",
-        "greater_than_zero",
-    )
+    val validKinds: Set<String> =
+        setOf(
+            "equals",
+            "not_equals",
+            "equals_when_idle",
+            "blacklist_absent",
+            "all_false",
+            "present_in_any_link",
+            "greater_than_zero",
+        )
 
     /** §15 端口角色闭集（V2.2；MGMT 不在此集合）。 */
-    val validPortRoles: Set<String> = setOf(
-        "BUSINESS",
-        "SR1", "SR2",
-        "MONT", "MONR",
-        "ST1", "ST2", "ST3", "ST4",
-    )
+    val validPortRoles: Set<String> =
+        setOf(
+            "BUSINESS",
+            "SR1",
+            "SR2",
+            "MONT",
+            "MONR",
+            "ST1",
+            "ST2",
+            "ST3",
+            "ST4",
+        )
 
     /**
      * §14.2 subject 取值闭集。
@@ -139,18 +145,22 @@ class ChecksConfigValidator {
         if (noLight != null) {
             // §14.4-1 量纲守卫：合理量级在光通信可达范围（§1.4-6 的物理论证）
             if (noLight < -200.0 || noLight > 50.0) {
-                errors += ValidationError(
-                    "GLOBAL",
-                    "defaults.power_no_light_dbm",
-                    "power_no_light_dbm=$noLight 超出合理光功率量级 [-200, 50] dBm。" +
-                        "常见错误：把 0.1dBm 原值（如 -600.0）写成了 dBm，或把 dBm 再除了一次（-6.0）。",
-                )
+                errors +=
+                    ValidationError(
+                        "GLOBAL",
+                        "defaults.power_no_light_dbm",
+                        "power_no_light_dbm=$noLight 超出合理光功率量级 [-200, 50] dBm。" +
+                            "常见错误：把 0.1dBm 原值（如 -600.0）写成了 dBm，或把 dBm 再除了一次（-6.0）。",
+                    )
             }
         }
         return errors
     }
 
-    private fun validateCheck(c: CheckConfig, declaredKinds: Set<String>): List<ValidationError> {
+    private fun validateCheck(
+        c: CheckConfig,
+        declaredKinds: Set<String>,
+    ): List<ValidationError> {
         val errors = mutableListOf<ValidationError>()
         val id = c.id ?: return errors
 
@@ -166,11 +176,12 @@ class ChecksConfigValidator {
             if (subject == null) {
                 errors += ValidationError(id, "subject", "已启用的检查项缺少 subject（§14.4-6）")
             } else if (subject !in validSubjects) {
-                errors += ValidationError(
-                    id,
-                    "subject",
-                    "subject=$subject 不在 §14.2 闭集 $validSubjects 内",
-                )
+                errors +=
+                    ValidationError(
+                        id,
+                        "subject",
+                        "subject=$subject 不在 §14.2 闭集 $validSubjects 内",
+                    )
             }
         }
 
@@ -181,14 +192,15 @@ class ChecksConfigValidator {
             if (kind.isNullOrBlank()) {
                 errors += ValidationError(id, "rule.kind", "rule 存在但 kind 为空")
             } else if (kind !in validKinds && kind !in declaredKinds) {
-                errors += ValidationError(
-                    id,
-                    "rule.kind",
-                    "rule.kind=$kind 不在 §14.1 词汇表 $validKinds 内，" +
-                        "也没有任何检查项声明它（检查项 $id 声明的是 $declaredKinds）（§14.4-2）。" +
-                        "⚠️ 本条防的是打错的 kind（如 equal_when_idle）：若这确实是本插件" +
-                        "要用的新判据，请在插件的 CheckItem.ruleKinds 里声明它。",
-                )
+                errors +=
+                    ValidationError(
+                        id,
+                        "rule.kind",
+                        "rule.kind=$kind 不在 §14.1 词汇表 $validKinds 内，" +
+                            "也没有任何检查项声明它（检查项 $id 声明的是 $declaredKinds）（§14.4-2）。" +
+                            "⚠️ 本条防的是打错的 kind（如 equal_when_idle）：若这确实是本插件" +
+                            "要用的新判据，请在插件的 CheckItem.ruleKinds 里声明它。",
+                    )
             } else if (kind !in validKinds) {
                 // §14.4-2 放行的是**插件声明的** kind：宿主不认识它的量纲约定，不猜。
                 // ⚠️ §14.4-1 的量纲规则编码的是 §14.1 各 kind 的约定（谁该有 value_dbm），
@@ -200,28 +212,31 @@ class ChecksConfigValidator {
                 val hasDbm = rule.valueDbm != null
                 if (kind in dbmKinds && !hasDbm && kind == "not_equals") {
                     // equals_when_idle 允许从 defaults.power_no_light_dbm 取默认值
-                    errors += ValidationError(
-                        id,
-                        "rule.value_dbm",
-                        "kind=$kind 属 dBm 类但缺少 value_dbm（§14.4-1）",
-                    )
+                    errors +=
+                        ValidationError(
+                            id,
+                            "rule.value_dbm",
+                            "kind=$kind 属 dBm 类但缺少 value_dbm（§14.4-1）",
+                        )
                 }
                 if (kind !in dbmKinds && hasDbm) {
-                    errors += ValidationError(
-                        id,
-                        "rule.value_dbm",
-                        "kind=$kind 非 dBm 类，不得写 value_dbm（§14.4-1 禁止非 dBm 量写进 value_dbm）",
-                    )
+                    errors +=
+                        ValidationError(
+                            id,
+                            "rule.value_dbm",
+                            "kind=$kind 非 dBm 类，不得写 value_dbm（§14.4-1 禁止非 dBm 量写进 value_dbm）",
+                        )
                 }
                 // value_dbm 量级守卫
                 rule.valueDbm?.let { v ->
                     if (v < -200.0 || v > 50.0) {
-                        errors += ValidationError(
-                            id,
-                            "rule.value_dbm",
-                            "value_dbm=$v 超出合理光功率量级 [-200, 50] dBm。" +
-                                "常见错误：写成了 0.1dBm 原值（-600.0）或进行了额外的 /10。",
-                        )
+                        errors +=
+                            ValidationError(
+                                id,
+                                "rule.value_dbm",
+                                "value_dbm=$v 超出合理光功率量级 [-200, 50] dBm。" +
+                                    "常见错误：写成了 0.1dBm 原值（-600.0）或进行了额外的 /10。",
+                            )
                     }
                 }
             }
@@ -230,13 +245,14 @@ class ChecksConfigValidator {
         // §14.4-4 where.port_role 闭集
         c.where?.portRole?.forEachIndexed { i, role ->
             if (role !in validPortRoles) {
-                errors += ValidationError(
-                    id,
-                    "where.port_role[$i]",
-                    "where.port_role 含闭集外角色：$role。" +
-                        "§14.4-4：必须是 ${validPortRoles} 中的值。" +
-                        "注意：是 SR1/SR2 不是 SR，是 MONT/MONR 不是 MON。",
-                )
+                errors +=
+                    ValidationError(
+                        id,
+                        "where.port_role[$i]",
+                        "where.port_role 含闭集外角色：$role。" +
+                            "§14.4-4：必须是 $validPortRoles 中的值。" +
+                            "注意：是 SR1/SR2 不是 SR，是 MONT/MONR 不是 MON。",
+                    )
             }
         }
 
@@ -244,11 +260,12 @@ class ChecksConfigValidator {
         c.roleOverrides?.forEachIndexed { oi, ov ->
             ov.portRole?.forEachIndexed { i, role ->
                 if (role !in validPortRoles) {
-                    errors += ValidationError(
-                        id,
-                        "role_overrides[$oi].port_role[$i]",
-                        "role_overrides 含闭集外角色：$role（§14.4-4）",
-                    )
+                    errors +=
+                        ValidationError(
+                            id,
+                            "role_overrides[$oi].port_role[$i]",
+                            "role_overrides 含闭集外角色：$role（§14.4-4）",
+                        )
                 }
             }
         }
@@ -257,22 +274,24 @@ class ChecksConfigValidator {
         val outerRoles = c.where?.portRole?.toSet()
         if (!c.roleOverrides.isNullOrEmpty()) {
             if (outerRoles == null) {
-                errors += ValidationError(
-                    id,
-                    "role_overrides",
-                    "有 role_overrides 但外层 where 未限定 port_role —— override 永不触发（§14.4-5）",
-                )
+                errors +=
+                    ValidationError(
+                        id,
+                        "role_overrides",
+                        "有 role_overrides 但外层 where 未限定 port_role —— override 永不触发（§14.4-5）",
+                    )
             } else {
                 c.roleOverrides.forEachIndexed { oi, ov ->
                     val ovRoles = ov.portRole?.toSet() ?: emptySet()
                     val uncovered = ovRoles - outerRoles
                     if (uncovered.isNotEmpty()) {
-                        errors += ValidationError(
-                            id,
-                            "role_overrides[$oi].port_role",
-                            "override 的角色 $uncovered 未被外层 where.port_role=$outerRoles 覆盖 " +
-                                "→ 死配置（§14.4-5）",
-                        )
+                        errors +=
+                            ValidationError(
+                                id,
+                                "role_overrides[$oi].port_role",
+                                "override 的角色 $uncovered 未被外层 where.port_role=$outerRoles 覆盖 " +
+                                    "→ 死配置（§14.4-5）",
+                            )
                     }
                 }
             }

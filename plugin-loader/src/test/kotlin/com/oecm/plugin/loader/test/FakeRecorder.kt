@@ -32,7 +32,6 @@ import java.util.concurrent.atomic.AtomicLong
  * 且 fake-resource-leaker 的周期任务在独立线程上写探针。故全部用并发容器。
  */
 object FakeRecorder {
-
     /**
      * 全局单调序号。
      *
@@ -56,11 +55,18 @@ object FakeRecorder {
      *
      * 用 data class 但只含不可变字段——见类注释第 2 条约束。
      */
-    data class TracedEvent(val seq: Long, val traceId: String, val name: String)
+    data class TracedEvent(
+        val seq: Long,
+        val traceId: String,
+        val name: String,
+    )
 
     /** 插件类被加载时调用（构造器里）。幂等。 */
     @JvmStatic
-    fun register(traceId: String, buildTag: String) {
+    fun register(
+        traceId: String,
+        buildTag: String,
+    ) {
         knownIds.addIfAbsent(traceId)
         // 记录 buildTag 而不是覆盖：reload 后新旧 jar 的 buildTag 会不同，
         // 测试据此区分"换了新 jar"与"旧 jar 重新加载了一遍"。
@@ -69,30 +75,40 @@ object FakeRecorder {
 
     /** 记录一个生命周期事件。 */
     @JvmStatic
-    fun record(traceId: String, event: String) {
+    fun record(
+        traceId: String,
+        event: String,
+    ) {
         knownIds.addIfAbsent(traceId)
-        events.computeIfAbsent(traceId) { CopyOnWriteArrayList() }
+        events
+            .computeIfAbsent(traceId) { CopyOnWriteArrayList() }
             .add(TracedEvent(sequence.incrementAndGet(), traceId, event))
     }
 
     /** 写一个观测探针（值一律是字符串）。 */
     @JvmStatic
-    fun probe(traceId: String, key: String, value: String) {
+    fun probe(
+        traceId: String,
+        key: String,
+        value: String,
+    ) {
         knownIds.addIfAbsent(traceId)
         probes.computeIfAbsent(traceId) { ConcurrentHashMap() }[key] = value
     }
 
     /** 读一个观测探针；无则为 null。 */
     @JvmStatic
-    fun probeOrNull(traceId: String, key: String): String? = probes[traceId]?.get(key)
+    fun probeOrNull(
+        traceId: String,
+        key: String,
+    ): String? = probes[traceId]?.get(key)
 
     /** 已登记的 traceId 全集。 */
     fun knownTraceIds(): List<String> = knownIds.toList()
 
     /** 某插件的生命周期事件名列表（按发生顺序）。 */
     @JvmStatic
-    fun eventsOf(traceId: String): List<String> =
-        events[traceId]?.map { it.name } ?: emptyList()
+    fun eventsOf(traceId: String): List<String> = events[traceId]?.map { it.name } ?: emptyList()
 
     /** 某插件的构建标记；未登记则为 null。 */
     @JvmStatic
@@ -105,15 +121,19 @@ object FakeRecorder {
      *    返回值形如 `[("fake-chain-c","onStart"), ("fake-chain-b","onStart"), ...]`。
      */
     fun timeline(): List<Pair<String, String>> =
-        events.values.flatten().sortedBy { it.seq }.map { it.traceId to it.name }
+        events.values
+            .flatten()
+            .sortedBy { it.seq }
+            .map { it.traceId to it.name }
 
     /** 某个 traceId 在全局时间线上的位置（首次出现的序号）；未出现则为 null。 */
-    fun firstSeqOf(traceId: String, event: String): Long? =
-        events[traceId]?.firstOrNull { it.name == event }?.seq
+    fun firstSeqOf(
+        traceId: String,
+        event: String,
+    ): Long? = events[traceId]?.firstOrNull { it.name == event }?.seq
 
     /** 断言用：把时间线渲染成可读文本（失败消息里直接看得到顺序）。 */
-    fun timelineAsString(): String =
-        timeline().joinToString("\n") { "  #${it.first} -> ${it.second}" }
+    fun timelineAsString(): String = timeline().joinToString("\n") { "  #${it.first} -> ${it.second}" }
 
     /**
      * 清空全部状态。

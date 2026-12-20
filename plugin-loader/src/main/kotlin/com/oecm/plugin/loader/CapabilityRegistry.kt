@@ -93,9 +93,10 @@ data class CapabilityRegistration(
      *       查询期诊断 [queryMisses] 兜住。
      */
     val canNeverBeHonored: Boolean
-        get() = providerInterfaces.none {
-            it != Plugin::class.java.name && !it.startsWith("java.")
-        }
+        get() =
+            providerInterfaces.none {
+                it != Plugin::class.java.name && !it.startsWith("java.")
+            }
 }
 
 /**
@@ -131,7 +132,9 @@ class DuplicateCapabilityException(
 ) : IllegalStateException(message)
 
 /** 查询 `capabilities(Class)` 时出现多个同样匹配的提供方——这是配置错误，不猜。 */
-class AmbiguousCapabilityQueryException(message: String) : IllegalStateException(message)
+class AmbiguousCapabilityQueryException(
+    message: String,
+) : IllegalStateException(message)
 
 /**
  * 能力注册表。
@@ -146,7 +149,6 @@ class AmbiguousCapabilityQueryException(message: String) : IllegalStateException
  *    后者正是要堵的那类静默失效。
  */
 class CapabilityRegistry {
-
     /** 能力名 → 注册记录。主键取名字，理由见类注释。 */
     private val byName = LinkedHashMap<String, CapabilityRegistration>()
 
@@ -165,7 +167,11 @@ class CapabilityRegistry {
      *    而新来的那个此刻还没有任何使用者。这也符合运维直觉——
      *    往 plugins/ 目录丢一个 jar 不应该弄坏已经在跑的东西。
      */
-    fun register(capability: Capability, pluginId: String, provider: Any) {
+    fun register(
+        capability: Capability,
+        pluginId: String,
+        provider: Any,
+    ) {
         synchronized(lock) {
             val incumbent = byName[capability.name]
             if (incumbent != null) {
@@ -173,18 +179,20 @@ class CapabilityRegistry {
                     capability = capability,
                     incumbentPluginId = incumbent.pluginId,
                     contenderPluginId = pluginId,
-                    message = "能力 ${capability.name} 已被插件 ${incumbent.pluginId} 提供" +
-                        "（${incumbent.capability}），插件 $pluginId 不得重复提供" +
-                        "（本插件声明为 $capability）。同名能力必须只有一个提供方：" +
-                        "capabilities(Class) 查询不带版本参数，多个提供方会使查询结果不确定。",
+                    message =
+                        "能力 ${capability.name} 已被插件 ${incumbent.pluginId} 提供" +
+                            "（${incumbent.capability}），插件 $pluginId 不得重复提供" +
+                            "（本插件声明为 $capability）。同名能力必须只有一个提供方：" +
+                            "capabilities(Class) 查询不带版本参数，多个提供方会使查询结果不确定。",
                 )
             }
-            byName[capability.name] = CapabilityRegistration(
-                capability = capability,
-                pluginId = pluginId,
-                provider = provider,
-                providerInterfaces = interfaceNamesOf(provider),
-            )
+            byName[capability.name] =
+                CapabilityRegistration(
+                    capability = capability,
+                    pluginId = pluginId,
+                    provider = provider,
+                    providerInterfaces = interfaceNamesOf(provider),
+                )
         }
     }
 
@@ -206,9 +214,10 @@ class CapabilityRegistry {
      *    拿到它没预期的实现。此时抛出并列出候选，让配置错误在第一次查询就暴露。
      */
     fun <T : Any> lookupByType(type: Class<T>): T? {
-        val matches = synchronized(lock) {
-            byName.values.filter { type.isInstance(it.provider) }
-        }
+        val matches =
+            synchronized(lock) {
+                byName.values.filter { type.isInstance(it.provider) }
+            }
         if (matches.isEmpty()) {
             // ★ 不静默：返回值仍是 null（§6.2 的契约不动），但"有登记却都类型不符"
             //   这件事**记下来**。它正是"谎报 provides"的现场：
@@ -241,11 +250,12 @@ class CapabilityRegistry {
      *    该实例会钉住插件类，URLClassLoader 就永远关不掉（§6.3）。
      *    entries 是**唯一**持有 provider 的地方，故本方法就是 ClassLoader 回收的前置条件。
      */
-    fun release(pluginId: String): List<CapabilityRegistration> = synchronized(lock) {
-        val removed = byName.values.filter { it.pluginId == pluginId }
-        removed.forEach { byName.remove(it.capability.name) }
-        removed
-    }
+    fun release(pluginId: String): List<CapabilityRegistration> =
+        synchronized(lock) {
+            val removed = byName.values.filter { it.pluginId == pluginId }
+            removed.forEach { byName.remove(it.capability.name) }
+            removed
+        }
 
     /** 供诊断/测试使用：当前登记条数。 */
     fun size(): Int = synchronized(lock) { byName.size }
@@ -328,6 +338,7 @@ class CapabilityRegistry {
  */
 internal fun interfaceNamesOf(instance: Any): List<String> {
     val names = LinkedHashSet<String>()
+
     fun collect(c: Class<*>?) {
         var cur = c
         while (cur != null) {
@@ -339,7 +350,10 @@ internal fun interfaceNamesOf(instance: Any): List<String> {
     return names.toList()
 }
 
-private fun collectInterface(type: Class<*>, into: MutableSet<String>) {
+private fun collectInterface(
+    type: Class<*>,
+    into: MutableSet<String>,
+) {
     if (!into.add(type.name)) return
     type.interfaces.forEach { collectInterface(it, into) }
 }

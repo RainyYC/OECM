@@ -94,7 +94,6 @@ data class BoardConfig(
 
 /** 检查项 1 的配置读取与校验（§14.4「启动即校验，失败即拒绝启动」）。 */
 object BoardConfigReader {
-
     /**
      * `state/description` 的叶路径。
      *
@@ -120,18 +119,21 @@ object BoardConfigReader {
             supported = setOf(BoardConfigKeys.COMPONENT_TYPE),
             itemScopeText = "检查项 1 是板卡粒度（§14.2 subject=board），只支持 where.component_type。",
         )
-        val scopeTypes = where?.get(BoardConfigKeys.COMPONENT_TYPE)
-            ?.let { parseComponentTypes(it, "${BoardConfigKeys.WHERE}.${BoardConfigKeys.COMPONENT_TYPE}") }
-            ?.toSet()
-            ?: emptySet()
+        val scopeTypes =
+            where
+                ?.get(BoardConfigKeys.COMPONENT_TYPE)
+                ?.let { parseComponentTypes(it, "${BoardConfigKeys.WHERE}.${BoardConfigKeys.COMPONENT_TYPE}") }
+                ?.toSet()
+                ?: emptySet()
 
         // ---- rule：本项只实现 equals，且期望值必须按实例给 ----
-        val rule = raw[CheckConfigKeys.RULE].asMapOrNull()
-            ?: throw CheckConfigException(
-                "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
-                    "检查项 1 的形态是 {kind: equals}，期望板型码按组件实例给在 " +
-                    "${BoardConfigKeys.EXPECTATIONS}。",
-            )
+        val rule =
+            raw[CheckConfigKeys.RULE].asMapOrNull()
+                ?: throw CheckConfigException(
+                    "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
+                        "检查项 1 的形态是 {kind: equals}，期望板型码按组件实例给在 " +
+                        "${BoardConfigKeys.EXPECTATIONS}。",
+                )
         val kindRaw = rule[CheckConfigKeys.KIND].asStringOrNull()?.trim().orEmpty()
         if (kindRaw.isEmpty()) {
             throw CheckConfigException(
@@ -167,8 +169,9 @@ object BoardConfigReader {
         val expectations = LinkedHashMap<String, BoardExpectation>()
         expectationsNode.forEachIndexed { i, item ->
             val path = "${BoardConfigKeys.EXPECTATIONS}[$i]"
-            val node = item.asMapOrNull()
-                ?: throw CheckConfigException("$path 必须是对象（形如 {component: OCS-1-1, description: P1OM256}）")
+            val node =
+                item.asMapOrNull()
+                    ?: throw CheckConfigException("$path 必须是对象（形如 {component: OCS-1-1, description: P1OM256}）")
             val component = node[BoardConfigKeys.COMPONENT].asStringOrNull()?.trim().orEmpty()
             if (component.isEmpty()) throw CheckConfigException("$path.${BoardConfigKeys.COMPONENT} 不得为空")
             val description = node[BoardConfigKeys.DESCRIPTION].asStringOrNull()?.trim().orEmpty()
@@ -223,9 +226,13 @@ object BoardConfigReader {
     }
 
     /** `where.component_type` 的闭集校验（取值见 §1.2；`OTHER` 是未识别兜底，§11 B2）。 */
-    private fun parseComponentTypes(node: Any?, pathPrefix: String): List<ComponentType> {
-        val list = node.asListOrNull()
-            ?: throw CheckConfigException("$pathPrefix 必须是组件类型列表（如 [OCS, CONTROLLER_CARD, FAN, POWER_SUPPLY]）")
+    private fun parseComponentTypes(
+        node: Any?,
+        pathPrefix: String,
+    ): List<ComponentType> {
+        val list =
+            node.asListOrNull()
+                ?: throw CheckConfigException("$pathPrefix 必须是组件类型列表（如 [OCS, CONTROLLER_CARD, FAN, POWER_SUPPLY]）")
         return list.mapIndexed { i, v ->
             val raw = v.asStringOrNull()?.trim().orEmpty()
             val parsed = ComponentType.fromYang(raw)
@@ -245,7 +252,6 @@ object BoardConfigReader {
 
 /** 检查项 1 的判定（纯函数：只读快照与已校验配置）。 */
 object BoardConfigJudge {
-
     const val CHECK_ID: String = BoardConfigSpec.CHECK_ID
 
     /**
@@ -256,16 +262,26 @@ object BoardConfigJudge {
      *    它会**整条消失**在结果里，而 §15 红线 3 要求"跳过/缺失"必须被记录；
      *  - 只看配置表：设备上多出来一块没在表里的板卡就永远不会被发现。
      */
-    fun universe(snapshot: DeviceSnapshot, config: BoardConfig): List<String> =
-        (snapshot.components.filter { it.type != null && it.type in config.scopeTypes }.map { it.name } +
-            config.expectations.keys)
-            .distinct()
+    fun universe(
+        snapshot: DeviceSnapshot,
+        config: BoardConfig,
+    ): List<String> =
+        (
+            snapshot.components.filter { it.type != null && it.type in config.scopeTypes }.map { it.name } +
+                config.expectations.keys
+        ).distinct()
             .sorted()
 
-    fun run(snapshot: DeviceSnapshot, config: BoardConfig): List<CheckResult> =
-        universe(snapshot, config).map { judge(it, snapshot, config) }
+    fun run(
+        snapshot: DeviceSnapshot,
+        config: BoardConfig,
+    ): List<CheckResult> = universe(snapshot, config).map { judge(it, snapshot, config) }
 
-    fun judge(name: String, snapshot: DeviceSnapshot, config: BoardConfig): CheckResult {
+    fun judge(
+        name: String,
+        snapshot: DeviceSnapshot,
+        config: BoardConfig,
+    ): CheckResult {
         val expectation = config.expectations[name]
         val component = snapshot.component(name)
 
@@ -274,7 +290,9 @@ object BoardConfigJudge {
         //    与"读到值但值不对"是两回事（后者才是 FAIL）。整机快照也可能只取到一部分。
         if (component == null) {
             return ConfigCommon.applyMissingPolicy(
-                config.missingDataPolicy, CHECK_ID, name,
+                config.missingDataPolicy,
+                CHECK_ID,
+                name,
                 "配置在 ${BoardConfigKeys.EXPECTATIONS} 里点名了该实例，但本次快照里没有这个组件" +
                     "（期望板型码=${expectation?.expectedDescription}）。" +
                     "按 §13.1「节点不存在 = 未知」落缺失处置，而不是判 FAIL（FAIL 表示读到了值但值不对）",
@@ -287,10 +305,11 @@ object BoardConfigJudge {
                 checkId = CHECK_ID,
                 subject = name,
                 status = CheckStatus.SKIPPED_ROLE,
-                detail = "该组件被 ${BoardConfigKeys.WHERE}.${BoardConfigKeys.COMPONENT_TYPE} 选中，" +
-                    "但 ${BoardConfigKeys.EXPECTATIONS} 里没有它的期望板型码 → 本项无法判定。" +
-                    "⚠️ 必须显式记录而不是悄悄跳过（§15 红线 3）：少一个实例 = 该板根本不被检查，" +
-                    "而报告里没有任何 FAIL。请补配置。",
+                detail =
+                    "该组件被 ${BoardConfigKeys.WHERE}.${BoardConfigKeys.COMPONENT_TYPE} 选中，" +
+                        "但 ${BoardConfigKeys.EXPECTATIONS} 里没有它的期望板型码 → 本项无法判定。" +
+                        "⚠️ 必须显式记录而不是悄悄跳过（§15 红线 3）：少一个实例 = 该板根本不被检查，" +
+                        "而报告里没有任何 FAIL。请补配置。",
             )
         }
 
@@ -298,14 +317,17 @@ object BoardConfigJudge {
         val actual = component.description
         if (actual == null) {
             val recorded = snapshot.isMissing(name, BoardConfigReader.LEAF_DESCRIPTION)
-            val reason = if (recorded) {
-                "叶 ${BoardConfigReader.LEAF_DESCRIPTION} 本次未返回（已记入 missingPaths）"
-            } else {
-                "叶 ${BoardConfigReader.LEAF_DESCRIPTION} 的值为 null，但未记入 missingPaths" +
-                    "（解析器与模型的缺失语义不一致，属需要上游修的观察）"
-            }
+            val reason =
+                if (recorded) {
+                    "叶 ${BoardConfigReader.LEAF_DESCRIPTION} 本次未返回（已记入 missingPaths）"
+                } else {
+                    "叶 ${BoardConfigReader.LEAF_DESCRIPTION} 的值为 null，但未记入 missingPaths" +
+                        "（解析器与模型的缺失语义不一致，属需要上游修的观察）"
+                }
             return ConfigCommon.applyMissingPolicy(
-                config.missingDataPolicy, CHECK_ID, name,
+                config.missingDataPolicy,
+                CHECK_ID,
+                name,
                 "数据缺失：$reason。期望板型码=${expectation.expectedDescription}。" +
                     "⚠️ 缺失【不得】用占位值代替（§13.1-2）：节点不存在与「值是某个板型码」是两回事。",
             )
@@ -319,8 +341,9 @@ object BoardConfigJudge {
             status = if (pass) CheckStatus.PASS else CheckStatus.FAIL,
             expected = expectation.expectedText(),
             actual = actual,
-            detail = "板型码判据来自配置的 ${BoardConfigKeys.EXPECTATIONS}（§15 红线 4：代码里没有 §1.2 的板型码表）" +
-                "；组件类型=${component.type?.name ?: "未返回"}；判据 kind=${BoardConfigReader.KIND}",
+            detail =
+                "板型码判据来自配置的 ${BoardConfigKeys.EXPECTATIONS}（§15 红线 4：代码里没有 §1.2 的板型码表）" +
+                    "；组件类型=${component.type?.name ?: "未返回"}；判据 kind=${BoardConfigReader.KIND}",
         )
     }
 }
@@ -332,15 +355,6 @@ object BoardConfigJudge {
  * 由 [BaseCheckItemPlugin] 统一保证（§6.3）。
  */
 class BoardConfigCheckItem : BaseCheckItemPlugin() {
-
-    /**
-     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
-     *
-     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
-     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
-     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
-     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
-     */
     /**
      * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
@@ -351,12 +365,21 @@ class BoardConfigCheckItem : BaseCheckItemPlugin() {
      */
     override val ruleKinds: Set<String> = setOf("equals")
 
-    override val configKeys: Set<String> = setOf(
-        "board_expectations", // 组件名 → 期望板型码（判据值的唯一来源，§14.3 检查项 1）
-        "expected_component_count", // §14.4-6 的实例数校验（按选出的实例集比，不是硬编码 10）
-        "require_config_name", // 要求 config/name 子判据（§2 的契约缺口，见该检查项 KDoc）
-        "missing_data_policy", // 叶缺失时的处置策略（也可由 defaults 提供）
-    )
+    /**
+     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
+     *
+     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
+     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
+     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
+     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
+     */
+    override val configKeys: Set<String> =
+        setOf(
+            "board_expectations", // 组件名 → 期望板型码（判据值的唯一来源，§14.3 检查项 1）
+            "expected_component_count", // §14.4-6 的实例数校验（按选出的实例集比，不是硬编码 10）
+            "require_config_name", // 要求 config/name 子判据（§2 的契约缺口，见该检查项 KDoc）
+            "missing_data_policy", // 叶缺失时的处置策略（也可由 defaults 提供）
+        )
 
     override val spec: CheckItemPluginSpec get() = BoardConfigSpec.PLUGIN
 

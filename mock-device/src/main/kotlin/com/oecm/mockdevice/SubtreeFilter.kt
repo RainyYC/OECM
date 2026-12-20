@@ -21,14 +21,17 @@ import org.w3c.dom.Document
 import org.w3c.dom.Element
 
 internal object SubtreeFilter {
-
     /**
      * 对 `data` 应用 `filter`，产出新的 `<data>` 元素。
      *
      * @param filter `<filter>` 元素本身（其子节点是选择条件）；null/空 = 不过滤，返回全部。
      * @return 新的 `<data>` 元素（挂在 `doc` 上）。
      */
-    fun apply(data: Element, filter: Element?, doc: Document): Element {
+    fun apply(
+        data: Element,
+        filter: Element?,
+        doc: Document,
+    ): Element {
         val out = NetconfXml.baseElement(doc, "data")
         val filterChildren = NetconfXml.childElements(filter)
         if (filter == null || filterChildren.isEmpty()) {
@@ -46,7 +49,12 @@ internal object SubtreeFilter {
         return NetconfXml.childElements(filter).any { usesSelectionNode(it) }
     }
 
-    private fun selectInto(dataParent: Element, filterParent: Element, outParent: Element, doc: Document) {
+    private fun selectInto(
+        dataParent: Element,
+        filterParent: Element,
+        outParent: Element,
+        doc: Document,
+    ) {
         for (condition in NetconfXml.childElements(filterParent)) {
             val candidates = NetconfXml.childElements(dataParent).filter { NetconfXml.namesMatch(condition, it) }
             for (dataChild in candidates) {

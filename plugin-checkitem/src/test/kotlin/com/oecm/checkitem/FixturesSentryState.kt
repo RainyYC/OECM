@@ -29,15 +29,18 @@ import com.oecm.southbound.model.SentryState
 import java.time.Instant
 
 internal object SentryFx {
-
     /** 一个光口组件（本项只读它的 optical-port/config/sentry-config）。 */
-    fun component(name: String, properties: Map<String, String> = emptyMap()): Component = Component(
-        name = name,
-        description = null,
-        type = ComponentType.PORT,
-        operStatus = null,
-        properties = properties,
-    )
+    fun component(
+        name: String,
+        properties: Map<String, String> = emptyMap(),
+    ): Component =
+        Component(
+            name = name,
+            description = null,
+            type = ComponentType.PORT,
+            operStatus = null,
+            properties = properties,
+        )
 
     /**
      * 一个口的 optical-port 容器。
@@ -64,15 +67,16 @@ internal object SentryFx {
         components: List<Component> = ports.keys.map { component(it) },
         missing: Set<MissingPathKey> = emptySet(),
         links: List<CrossLink> = emptyList(),
-    ): DeviceSnapshot = DeviceSnapshot(
-        deviceRef = DeviceRef("OXC-1"),
-        takenAt = Instant.parse("2026-01-01T00:00:00Z"),
-        components = components,
-        opticalPorts = ports,
-        crossLinks = links,
-        alarms = emptyList(),
-        missingPaths = missing,
-    )
+    ): DeviceSnapshot =
+        DeviceSnapshot(
+            deviceRef = DeviceRef("OXC-1"),
+            takenAt = Instant.parse("2026-01-01T00:00:00Z"),
+            components = components,
+            opticalPorts = ports,
+            crossLinks = links,
+            alarms = emptyList(),
+            missingPaths = missing,
+        )
 
     /** 解析层对"整块 sentry-config 缺席"记的键（与 `LeafPaths.SENTRY_CONFIG` 逐字一致）。 */
     fun missingWholeConfig(component: String): MissingPathKey =
@@ -85,11 +89,11 @@ internal object SentryFx {
 
 /** 检查项 9 的配置构造（判据与容忍集合都来自配置）。 */
 internal object CfgSentry {
-
     /** §14.3 里"业务口"这一条角色规则（检查项 9 的范围）。 */
-    val BUSINESS_ROLE_ONLY: List<Map<String, Any?>> = listOf(
-        mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-(B?[0-9]{1,3})$"),
-    )
+    val BUSINESS_ROLE_ONLY: List<Map<String, Any?>> =
+        listOf(
+            mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-(B?[0-9]{1,3})$"),
+        )
 
     fun check9(
         kind: String? = "equals",
@@ -118,5 +122,7 @@ internal object CfgSentry {
     }
 }
 
-internal fun runSentry(snapshot: DeviceSnapshot, config: Map<String, Any?>): List<CheckResult> =
-    runItem(SentryStateCheckItem(), snapshot, config)
+internal fun runSentry(
+    snapshot: DeviceSnapshot,
+    config: Map<String, Any?>,
+): List<CheckResult> = runItem(SentryStateCheckItem(), snapshot, config)

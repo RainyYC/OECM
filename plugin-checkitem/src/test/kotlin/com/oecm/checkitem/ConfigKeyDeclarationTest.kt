@@ -39,18 +39,18 @@ import java.time.Duration
  * ============================================================================
  */
 class ConfigKeyDeclarationTest {
-
-    private fun implementedItems(): List<CheckItem> = listOf(
-        BoardConfigCheckItem(),
-        BoardStatusCheckItem(),
-        InputPowerCheckItem(),
-        OutputPowerCheckItem(),
-        LaserBiasCheckItem(),
-        SourceOutputPowerCheckItem(),
-        PortFaultLedCheckItem(),
-        PortUsageCheckItem(),
-        SentryStateCheckItem(),
-    )
+    private fun implementedItems(): List<CheckItem> =
+        listOf(
+            BoardConfigCheckItem(),
+            BoardStatusCheckItem(),
+            InputPowerCheckItem(),
+            OutputPowerCheckItem(),
+            LaserBiasCheckItem(),
+            SourceOutputPowerCheckItem(),
+            PortFaultLedCheckItem(),
+            PortUsageCheckItem(),
+            SentryStateCheckItem(),
+        )
 
     @Test
     @DisplayName("★ 9 个检查项各自**声明了非空**的配置键（新增检查项忘了声明会在这里红）")
@@ -107,28 +107,35 @@ class ConfigKeyDeclarationTest {
     @Test
     @DisplayName("★★ 守卫本身有效：故意漏报的检查项必须被拦住（否则这组测试等于没有）")
     fun `守卫能拦住漏报`() {
-        val sloppy = object : CheckItem {
-            override val id: String = "99"
-            override val interval: Duration = Duration.ofMinutes(5)
-            override val descriptor: PluginDescriptor = CheckItemSpec.DESCRIPTOR
-            override val configKeys: Set<String> = setOf("properties") // ← 漏了 propertes 之外的键
-            override fun onLoad(ctx: com.oecm.plugin.CoreContext) = Unit
-            override fun onStart() = Unit
-            override fun onStop() = Unit
-            override fun onUnload() = Unit
-            override suspend fun run(ctx: CheckContext): Report {
-                // 读了一个**没声明的**键（就是宿主会漏掉的那类笔误）
-                ctx.config.raw()["propertes"]
-                return Report(id, emptyList())
+        val sloppy =
+            object : CheckItem {
+                override val id: String = "99"
+                override val interval: Duration = Duration.ofMinutes(5)
+                override val descriptor: PluginDescriptor = CheckItemSpec.DESCRIPTOR
+                override val configKeys: Set<String> = setOf("properties") // ← 漏了 propertes 之外的键
+
+                override fun onLoad(ctx: com.oecm.plugin.CoreContext) = Unit
+
+                override fun onStart() = Unit
+
+                override fun onStop() = Unit
+
+                override fun onUnload() = Unit
+
+                override suspend fun run(ctx: CheckContext): Report {
+                    // 读了一个**没声明的**键（就是宿主会漏掉的那类笔误）
+                    ctx.config.raw()["propertes"]
+                    return Report(id, emptyList())
+                }
             }
-        }
 
         val view = RecordingCheckConfigView(mapOf("propertes" to listOf("rx_port_fault")))
-        val ctx = object : CheckContext {
-            override val snapshot = Fx.snapshot()
-            override val config: CheckConfigView = view
-            override val clock = java.time.Clock.systemUTC()
-        }
+        val ctx =
+            object : CheckContext {
+                override val snapshot = Fx.snapshot()
+                override val config: CheckConfigView = view
+                override val clock = java.time.Clock.systemUTC()
+            }
         // 用一个假的"跑一遍"把读取发生掉
         runBlocking { sloppy.run(ctx) }
 
@@ -162,15 +169,17 @@ class ConfigKeyDeclarationTest {
         )
 
         // 守卫必须能发现"读了内层键却没声明"——记录视图要能追到内层
-        val view = RecordingCheckConfigView(
-            mapOf("rule" to mapOf("kind" to "present_in_any_link", "when_unused" to "skip")),
-        )
+        val view =
+            RecordingCheckConfigView(
+                mapOf("rule" to mapOf("kind" to "present_in_any_link", "when_unused" to "skip")),
+            )
         view.raw()["rule"].let { it as Map<*, *> }.get("when_unused")
         assertTrue("rule.when_unused" in view.accessed, "记录视图必须追到内层路径：${view.accessed}")
 
-        val sloppy = object : CheckItem by item {
-            override val configKeys: Set<String> = item.configKeys - "rule.when_unused"
-        }
+        val sloppy =
+            object : CheckItem by item {
+                override val configKeys: Set<String> = item.configKeys - "rule.when_unused"
+            }
         val e = assertThrows<IllegalStateException> { assertDeclaresEveryAccessedKey(sloppy, view) }
         assertTrue(e.message!!.contains("rule.when_unused"), "报错要给出**路径**：${e.message}")
     }

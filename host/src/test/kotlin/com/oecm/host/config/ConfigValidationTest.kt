@@ -21,7 +21,6 @@ import org.junit.jupiter.api.Test
  * 故本测试的重点是**防静默失效**：每一类错误都必须让校验**报出来**。
  */
 class ConfigValidationTest {
-
     private val v = ChecksConfigValidator()
 
     private fun check(
@@ -33,8 +32,14 @@ class ConfigValidationTest {
         rule: RuleConfig? = null,
         overrides: List<RoleOverrideConfig>? = null,
     ) = CheckConfig(
-        id = id, name = "n-$id", enabled = enabled, subject = subject,
-        where = where, metric = metric, rule = rule, roleOverrides = overrides,
+        id = id,
+        name = "n-$id",
+        enabled = enabled,
+        subject = subject,
+        where = where,
+        metric = metric,
+        rule = rule,
+        roleOverrides = overrides,
     )
 
     private fun errors(c: CheckConfig) = v.validate(ChecksConfig(checks = listOf(c)))
@@ -68,16 +73,18 @@ class ConfigValidationTest {
         val undeclared = v.validate(ChecksConfig(checks = listOf(check(rule = rule))))
         assertTrue(undeclared.any { it.field.contains("kind") }, "未声明时应报错：$undeclared")
         // 声明后：放行
-        val declared = v.validate(
-            ChecksConfig(checks = listOf(check(rule = rule))),
-            mapOf("1" to setOf("power_by_fiber_presence")),
-        )
+        val declared =
+            v.validate(
+                ChecksConfig(checks = listOf(check(rule = rule))),
+                mapOf("1" to setOf("power_by_fiber_presence")),
+            )
         assertTrue(declared.isEmpty(), "插件声明过的 kind 仍被拒：$declared")
         // ⚠️ 声明是**按检查项**生效的：别的检查项声明了它，不该放行本项（否则等于全局开洞）
-        val otherDeclared = v.validate(
-            ChecksConfig(checks = listOf(check(rule = rule))),
-            mapOf("11" to setOf("power_by_fiber_presence")),
-        )
+        val otherDeclared =
+            v.validate(
+                ChecksConfig(checks = listOf(check(rule = rule))),
+                mapOf("11" to setOf("power_by_fiber_presence")),
+            )
         assertTrue(otherDeclared.any { it.field.contains("kind") }, "别的检查项的声明不该放行本项：$otherDeclared")
     }
 
@@ -93,17 +100,21 @@ class ConfigValidationTest {
         // 插件声明的 kind：宿主**不认识**它的量纲约定，不猜（该不该有 value_dbm 由插件裁决）
         val declaredSet = mapOf("1" to setOf("power_by_fiber_presence"))
         assertTrue(
-            v.validate(
-                ChecksConfig(checks = listOf(check(rule = RuleConfig(kind = "power_by_fiber_presence", valueDbm = -60.0)))),
-                declaredSet,
-            ).isEmpty(),
+            v
+                .validate(
+                    ChecksConfig(
+                        checks = listOf(check(rule = RuleConfig(kind = "power_by_fiber_presence", valueDbm = -60.0))),
+                    ),
+                    declaredSet,
+                ).isEmpty(),
             "声明的 kind 带 value_dbm 被宿主误拒（宿主不知道它是不是 dBm 类，不该猜）",
         )
         assertTrue(
-            v.validate(
-                ChecksConfig(checks = listOf(check(rule = RuleConfig(kind = "power_by_fiber_presence")))),
-                declaredSet,
-            ).isEmpty(),
+            v
+                .validate(
+                    ChecksConfig(checks = listOf(check(rule = RuleConfig(kind = "power_by_fiber_presence")))),
+                    declaredSet,
+                ).isEmpty(),
             "声明的 kind 不带 value_dbm 也不该被宿主猜成错——那是插件的裁决（§14.4-1 的责任人换了）",
         )
     }
@@ -120,10 +131,11 @@ class ConfigValidationTest {
             "未声明时该被拒（这正是缺陷的形态）",
         )
         assertTrue(
-            v.validate(
-                ChecksConfig(checks = listOf(check(id = "2", rule = rule))),
-                mapOf("2" to setOf("equals", "in_whitelist")),
-            ).isEmpty(),
+            v
+                .validate(
+                    ChecksConfig(checks = listOf(check(id = "2", rule = rule))),
+                    mapOf("2" to setOf("equals", "in_whitelist")),
+                ).isEmpty(),
             "声明后必须可用：否则'插件实现了却装不上'",
         )
     }
@@ -132,12 +144,13 @@ class ConfigValidationTest {
     @DisplayName("★ §14.4-2：§14.1 词汇表里的全部 7 个 kind 都合法")
     fun `all documented kinds are accepted`() {
         for (k in v.validKinds) {
-            val rule = when (k) {
-                "not_equals", "equals_when_idle" -> RuleConfig(kind = k, valueDbm = -60.0)
-                "greater_than_zero", "all_false", "present_in_any_link" -> RuleConfig(kind = k)
-                "blacklist_absent" -> RuleConfig(kind = k, blacklist = listOf("X"))
-                else -> RuleConfig(kind = k, value = "v")
-            }
+            val rule =
+                when (k) {
+                    "not_equals", "equals_when_idle" -> RuleConfig(kind = k, valueDbm = -60.0)
+                    "greater_than_zero", "all_false", "present_in_any_link" -> RuleConfig(kind = k)
+                    "blacklist_absent" -> RuleConfig(kind = k, blacklist = listOf("X"))
+                    else -> RuleConfig(kind = k, value = "v")
+                }
             val errs = errors(check(rule = rule))
             assertTrue(errs.isEmpty(), "合法 kind=$k 被判为错误：$errs")
         }
@@ -178,9 +191,15 @@ class ConfigValidationTest {
     @Test
     @DisplayName("★ §14.4-4：闭集里的 9 个角色全部合法（BUSINESS/SR1/SR2/MONT/MONR/ST1-4）")
     fun `all closed set roles are accepted`() {
-        val errs = errors(
-            check(where = WhereConfig(portRole = listOf("BUSINESS", "SR1", "SR2", "MONT", "MONR", "ST1", "ST2", "ST3", "ST4"))),
-        )
+        val errs =
+            errors(
+                check(
+                    where =
+                        WhereConfig(
+                            portRole = listOf("BUSINESS", "SR1", "SR2", "MONT", "MONR", "ST1", "ST2", "ST3", "ST4"),
+                        ),
+                ),
+            )
         assertTrue(errs.isEmpty(), "闭集内角色被误拒：$errs")
         assertEquals(9, v.validPortRoles.size)
     }
@@ -201,13 +220,14 @@ class ConfigValidationTest {
     fun `uncovered overrides are rejected`() {
         // 这是历史真实错误：subject 限定 [BUSINESS] 而 override 写 [SR, MON]，
         // 两层 scope 互斥 → override 永不触发。
-        val errs = errors(
-            check(
-                where = WhereConfig(portRole = listOf("BUSINESS")),
-                overrides = listOf(RoleOverrideConfig(portRole = listOf("MONT", "MONR"))),
-                rule = RuleConfig(kind = "equals_when_idle", valueDbm = -60.0),
-            ),
-        )
+        val errs =
+            errors(
+                check(
+                    where = WhereConfig(portRole = listOf("BUSINESS")),
+                    overrides = listOf(RoleOverrideConfig(portRole = listOf("MONT", "MONR"))),
+                    rule = RuleConfig(kind = "equals_when_idle", valueDbm = -60.0),
+                ),
+            )
         assertTrue(
             errs.any { it.field.contains("role_overrides") },
             "override 未被外层覆盖却未报错（死配置）：$errs",
@@ -217,13 +237,14 @@ class ConfigValidationTest {
     @Test
     @DisplayName("★ §14.4-5：有 override 但外层 where 未限定 port_role → 报错")
     fun `overrides without outer role scope are rejected`() {
-        val errs = errors(
-            check(
-                where = WhereConfig(componentType = listOf("OCS")),
-                overrides = listOf(RoleOverrideConfig(portRole = listOf("SR1"))),
-                rule = RuleConfig(kind = "not_equals", valueDbm = -60.0),
-            ),
-        )
+        val errs =
+            errors(
+                check(
+                    where = WhereConfig(componentType = listOf("OCS")),
+                    overrides = listOf(RoleOverrideConfig(portRole = listOf("SR1"))),
+                    rule = RuleConfig(kind = "not_equals", valueDbm = -60.0),
+                ),
+            )
         assertTrue(errs.any { it.field.contains("role_overrides") }, "缺少外层 scope 未报错：$errs")
     }
 
@@ -232,19 +253,21 @@ class ConfigValidationTest {
     fun `the documented valid shape passes`() {
         // 完全照 §14.3 检查项 3 的形态：外层 [BUSINESS,SR1,SR2,MONT,MONR]，
         // override [SR1,SR2,MONT,MONR] ⊆ 外层 ✓
-        val errs = errors(
-            check(
-                id = "3",
-                where = WhereConfig(portRole = listOf("BUSINESS", "SR1", "SR2", "MONT", "MONR")),
-                overrides = listOf(
-                    RoleOverrideConfig(
-                        portRole = listOf("SR1", "SR2", "MONT", "MONR"),
-                        rule = RuleConfig(kind = "not_equals", valueDbm = -60.0),
-                    ),
+        val errs =
+            errors(
+                check(
+                    id = "3",
+                    where = WhereConfig(portRole = listOf("BUSINESS", "SR1", "SR2", "MONT", "MONR")),
+                    overrides =
+                        listOf(
+                            RoleOverrideConfig(
+                                portRole = listOf("SR1", "SR2", "MONT", "MONR"),
+                                rule = RuleConfig(kind = "not_equals", valueDbm = -60.0),
+                            ),
+                        ),
+                    rule = RuleConfig(kind = "equals_when_idle", valueDbm = -60.0),
                 ),
-                rule = RuleConfig(kind = "equals_when_idle", valueDbm = -60.0),
-            ),
-        )
+            )
         assertTrue(errs.isEmpty(), "§14.3 的合法配置被误判：$errs")
     }
 
@@ -398,7 +421,8 @@ class ConfigValidationTest {
         // 那意味着一次判据评估里可能读到半新半旧的配置。
         reg.set("p", "k", "v2")
         assertEquals(
-            "v1", view.get("k"),
+            "v1",
+            view.get("k"),
             "配置视图不是快照 —— 插件可能在同一次运行内看到不一致的配置",
         )
         assertEquals("v2", reg.viewFor("p").get("k"), "新视图应当拿到新值")

@@ -36,7 +36,6 @@ import java.nio.file.WatchService
 import java.time.Instant
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -68,7 +67,6 @@ internal class ManagedWatchServiceImpl(
     val name: String,
     private val registry: ManagedResourceRegistry,
 ) : ManagedWatchService {
-
     private val closed = AtomicBoolean(false)
 
     /** 底层监听器。**private**：对外没有任何入口能拿到它（见类注释第 2 条纪律）。 */
@@ -107,18 +105,26 @@ internal class ManagedWatchServiceImpl(
     /** 是否已关闭（测试与运维观测用）。 */
     val isClosed: Boolean get() = closed.get()
 
-    override fun register(dir: Path, vararg kinds: WatchEvent.Kind<*>): ManagedWatch {
+    override fun register(
+        dir: Path,
+        vararg kinds: WatchEvent.Kind<*>,
+    ): ManagedWatch {
         check(!closed.get()) {
             "受管监听器已关闭（插件 $pluginId，名称 $name）：关闭后不得再注册目录 —— " +
                 "否则会出现'登记在已回收插件名下'的孤儿监听"
         }
         // ⚠️ 事件类型必须显式给：默认注册哪些是业务语义（例如只关心创建），
         //    给一个默认集合会让调用方以为"我只要创建"，实际收到全部事件。
-        val effective = if (kinds.isEmpty()) {
-            arrayOf(StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_MODIFY, StandardWatchEventKinds.ENTRY_DELETE)
-        } else {
-            kinds
-        }
+        val effective =
+            if (kinds.isEmpty()) {
+                arrayOf(
+                    StandardWatchEventKinds.ENTRY_CREATE,
+                    StandardWatchEventKinds.ENTRY_MODIFY,
+                    StandardWatchEventKinds.ENTRY_DELETE,
+                )
+            } else {
+                kinds
+            }
         val key = dir.register(watcher, effective)
         val handle = ManagedWatchImpl(pluginId, dir, key, registry)
         watches[key] = handle
@@ -149,13 +155,14 @@ internal class ManagedWatchServiceImpl(
 
     private fun pumpLoop() {
         while (!closed.get()) {
-            val key = try {
-                watcher.take()
-            } catch (e: ClosedWatchServiceException) {
-                return          // 关闭即退出（close() 会打断 take()）
-            } catch (e: InterruptedException) {
-                return          // 中断即退出
-            }
+            val key =
+                try {
+                    watcher.take()
+                } catch (e: ClosedWatchServiceException) {
+                    return // 关闭即退出（close() 会打断 take()）
+                } catch (e: InterruptedException) {
+                    return // 中断即退出
+                }
             val handle = watches[key]
             for (event in key.pollEvents()) {
                 val context = (event.context() as? Path)?.toString()
@@ -165,7 +172,7 @@ internal class ManagedWatchServiceImpl(
                         kind = event.kind().name(),
                         context = context,
                         at = Instant.now(),
-                    )
+                    ),
                 )
             }
             // ⚠️ key 失效（目录被删/不可访问）必须摘除：不 reset 的话
@@ -196,7 +203,7 @@ internal class ManagedWatchServiceImpl(
      *    关 watcher 是**确定的**退出信号。两者都做，以关为先后顺序的保证。
      */
     override fun closeManaged() {
-        if (!closed.compareAndSet(false, true)) return   // 幂等
+        if (!closed.compareAndSet(false, true)) return // 幂等
         runCatching { watcher.close() }
         pump.interrupt()
         // ⚠️ join 只是"给它时间自己结束"，**不得**阻塞卸载流程超过一个常数：
@@ -236,7 +243,6 @@ internal class ManagedWatchImpl(
     private val key: WatchKey,
     private val registry: ManagedResourceRegistry,
 ) : ManagedWatch {
-
     private val closed = AtomicBoolean(false)
 
     @Volatile
@@ -255,7 +261,7 @@ internal class ManagedWatchImpl(
     }
 
     override fun cancel() {
-        if (!closed.compareAndSet(false, true)) return   // 幂等
+        if (!closed.compareAndSet(false, true)) return // 幂等
         runCatching { key.cancel() }
     }
 
@@ -271,9 +277,12 @@ internal class ManagedWatchImpl(
  *    真正接到 `CoreContext.newWatchService` 由 plugin-loader 完成
  *    （那里才知道"当前是哪个插件在调用"）。
  */
-class ManagedWatchServiceFactory(private val registry: ManagedResourceRegistry) {
-
+class ManagedWatchServiceFactory(
+    private val registry: ManagedResourceRegistry,
+) {
     /** 为某插件创建一个受管目录监听器。 */
-    fun create(pluginId: String, name: String): ManagedWatchService =
-        ManagedWatchServiceImpl(pluginId, name, registry)
+    fun create(
+        pluginId: String,
+        name: String,
+    ): ManagedWatchService = ManagedWatchServiceImpl(pluginId, name, registry)
 }

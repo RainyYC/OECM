@@ -38,7 +38,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class ConfigPathAnchorTest {
-
     private fun repoRoot(): Path {
         var p: Path? = Path.of("").toAbsolutePath()
         while (p != null) {
@@ -61,7 +60,9 @@ class ConfigPathAnchorTest {
 
     @Test
     @DisplayName("★★ 从不同目录启动，只要配置文件相同 ⇒ 读到**同一个**凭据库（t76 的一句话判据）")
-    fun `配置文件相同就读同一个库`(@TempDir root: Path) {
+    fun `配置文件相同就读同一个库`(
+        @TempDir root: Path,
+    ) {
         val cfgDir = Files.createDirectories(root.resolve("cfg"))
         val cfg = writeConfig(cfgDir)
         val cwdA = Files.createDirectories(root.resolve("cwdA"))
@@ -72,7 +73,8 @@ class ConfigPathAnchorTest {
         val b = AppConfigLoader.load(configPath = cfg, baseDir = cwdB)
 
         assertEquals(
-            a.credentialsFile, b.credentialsFile,
+            a.credentialsFile,
+            b.credentialsFile,
             "配置文件相同 ⇒ 凭据库必须相同；否则『我读的是哪个库』就取决于我站在哪",
         )
         assertTrue(a.credentialsFile.isAbsolute, "解析结果必须是绝对路径：${a.credentialsFile}")
@@ -82,7 +84,8 @@ class ConfigPathAnchorTest {
             "默认值以**配置文件所在目录**为锚",
         )
         assertNotEquals(
-            Path.of(com.oecm.host.security.FileCredentialVault.DEFAULT_FILE), a.credentialsFile,
+            Path.of(com.oecm.host.security.FileCredentialVault.DEFAULT_FILE),
+            a.credentialsFile,
             "★ 反向对照：不得退回 cwd 相对（那正是本笔要治的形态）",
         )
         // 设备表同理（同一类，一起治）
@@ -95,7 +98,9 @@ class ConfigPathAnchorTest {
 
     @Test
     @DisplayName("★ 显式写的**相对**路径也以配置文件目录为锚（不是 cwd）")
-    fun `显式相对路径以配置目录为锚`(@TempDir root: Path) {
+    fun `显式相对路径以配置目录为锚`(
+        @TempDir root: Path,
+    ) {
         val cfgDir = Files.createDirectories(root.resolve("cfg"))
         val cfg = cfgDir.resolve(AppConfigLoader.DEFAULT_FILE)
         Files.writeString(cfg, "oecm.credentials.file=secrets/creds.tsv\noecm.devices.dir=devs\n")
@@ -107,11 +112,14 @@ class ConfigPathAnchorTest {
 
     @Test
     @DisplayName("★ 没有配置文件 ⇒ 相对路径/默认值**响亮失败**，且说清怎么配（不许退回 cwd）")
-    fun `没有配置文件时响亮失败`(@TempDir root: Path) {
+    fun `没有配置文件时响亮失败`(
+        @TempDir root: Path,
+    ) {
         // 内联配置（test/propertiesText）**不给锚点** = 没有配置文件
-        val e = assertThrows(ConfigException::class.java) {
-            AppConfigLoader.load(propertiesText = "oecm.scheduler.maxConcurrent=2\n")
-        }
+        val e =
+            assertThrows(ConfigException::class.java) {
+                AppConfigLoader.load(propertiesText = "oecm.scheduler.maxConcurrent=2\n")
+            }
         val msg = e.message ?: ""
         assertTrue(msg.contains("没有配置文件"), "要说清是「没有配置文件」⇒ 无法确定锚点：$msg")
         assertTrue(msg.contains("--config="), "要给出第一条修法（用 --config= 启动）：$msg")
@@ -128,7 +136,9 @@ class ConfigPathAnchorTest {
 
     @Test
     @DisplayName("★★ 跑完不留产物：凭据库/设备表既**不被 git 跟踪**，也不会被默认值建到模块目录里")
-    fun `测试不在模块目录里留产物`(@TempDir tmp: Path) {
+    fun `测试不在模块目录里留产物`(
+        @TempDir tmp: Path,
+    ) {
         val root = repoRoot()
 
         // ① ★ 不许被跟踪 —— 这是那次 91 条失败的**放大器**：
@@ -136,10 +146,13 @@ class ConfigPathAnchorTest {
         //    ⇒ 本地 umask 022 红、CI umask 077 绿。一旦有人再 `git add -A`，这条会红。
         val tracked = TrackedSources.trackedFiles(root)
         assertTrue(tracked.size > 500, "跟踪清单太小（${tracked.size}）⇒ 这条网会假绿（git 出毛病时要大声失败）")
-        val strayTracked = tracked.filter {
-            it.endsWith("/oecm-credentials.tsv") || it.contains("/oecm-credentials.tsv") ||
-                it.endsWith("/oecm-devices") || it.contains("/oecm-devices/")
-        }
+        val strayTracked =
+            tracked.filter {
+                it.endsWith("/oecm-credentials.tsv") ||
+                    it.contains("/oecm-credentials.tsv") ||
+                    it.endsWith("/oecm-devices") ||
+                    it.contains("/oecm-devices/")
+            }
         assertTrue(
             strayTracked.isEmpty(),
             "★ 凭据库/设备表是**运行期产物**，不得进 git（t76 那次 91 条失败就是检出的 0644 副本造成的）：$strayTracked",

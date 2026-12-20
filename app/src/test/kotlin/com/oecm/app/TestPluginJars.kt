@@ -33,7 +33,6 @@ import java.util.jar.Manifest
 import javax.tools.ToolProvider
 
 object TestPluginJars {
-
     /**
      * 造一个插件 jar。
      *
@@ -96,12 +95,13 @@ object TestPluginJars {
         spiVersion: String,
         provides: List<String>,
         requires: List<String>,
-    ): String = buildString {
-        appendLine("id=$id")
-        appendLine("spiVersion=$spiVersion")
-        if (provides.isNotEmpty()) appendLine("provides=${provides.joinToString(",")}")
-        if (requires.isNotEmpty()) appendLine("requires=${requires.joinToString(",")}")
-    }
+    ): String =
+        buildString {
+            appendLine("id=$id")
+            appendLine("spiVersion=$spiVersion")
+            if (provides.isNotEmpty()) appendLine("provides=${provides.joinToString(",")}")
+            if (requires.isNotEmpty()) appendLine("requires=${requires.joinToString(",")}")
+        }
 
     private fun javaSource(
         pkg: String,
@@ -112,15 +112,17 @@ object TestPluginJars {
         requires: List<String>,
     ): String {
         // provides: name@1.2.3 → new Capability("name","1.2.3")
-        val providesJava = provides.joinToString(", ") { item ->
-            val (name, version) = item.split('@', limit = 2)
-            "new Capability(\"$name\", \"$version\")"
-        }
+        val providesJava =
+            provides.joinToString(", ") { item ->
+                val (name, version) = item.split('@', limit = 2)
+                "new Capability(\"$name\", \"$version\")"
+            }
         // requires: name@1.x → new CapabilityRequirement("name", 1)
-        val requiresJava = requires.joinToString(", ") { item ->
-            val (name, major) = item.split('@', limit = 2)
-            "new CapabilityRequirement(\"$name\", ${major.removeSuffix(".x").toInt()})"
-        }
+        val requiresJava =
+            requires.joinToString(", ") { item ->
+                val (name, major) = item.split('@', limit = 2)
+                "new CapabilityRequirement(\"$name\", ${major.removeSuffix(".x").toInt()})"
+            }
         return """
             package $pkg;
 
@@ -155,30 +157,36 @@ object TestPluginJars {
                 @Override
                 public void onUnload() { }
             }
-        """.trimIndent()
+            """.trimIndent()
     }
 
-    private fun compile(srcFile: Path, outDir: Path) {
-        val compiler = ToolProvider.getSystemJavaCompiler()
-            ?: error("运行时没有 javax.tools.JavaCompiler（需要 JDK 而不是 JRE）")
+    private fun compile(
+        srcFile: Path,
+        outDir: Path,
+    ) {
+        val compiler =
+            ToolProvider.getSystemJavaCompiler()
+                ?: error("运行时没有 javax.tools.JavaCompiler（需要 JDK 而不是 JRE）")
         val err = ByteArrayOutputStream()
         // classpath 直接用测试 JVM 的，它已经含 plugin-api 等模块
-        val ok = compiler.run(
-            null,
-            null,
-            err,
-            "-classpath",
-            System.getProperty("java.class.path"),
-            "-d",
-            outDir.toString(),
-            srcFile.toString(),
-        )
+        val ok =
+            compiler.run(
+                null,
+                null,
+                err,
+                "-classpath",
+                System.getProperty("java.class.path"),
+                "-d",
+                outDir.toString(),
+                srcFile.toString(),
+            )
         check(ok == 0) { "生成插件源码编译失败：\n$err" }
     }
 
     /** 固定时间戳的清单：让同一输入产出逐字节相同的 jar（可复现）。 */
-    private fun manifest(): Manifest = Manifest().apply {
-        mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
-        mainAttributes.putValue("Created-By", "TestPluginJars (oecm app tests)")
-    }
+    private fun manifest(): Manifest =
+        Manifest().apply {
+            mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+            mainAttributes.putValue("Created-By", "TestPluginJars (oecm app tests)")
+        }
 }

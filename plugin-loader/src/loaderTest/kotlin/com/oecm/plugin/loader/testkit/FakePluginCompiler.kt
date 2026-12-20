@@ -90,7 +90,9 @@ data class FakePluginSpec(
 )
 
 /** 编译失败时抛出，**带 javac 的原始诊断**（夹具问题的唯一线索，不能吞）。 */
-class FakePluginCompilationFailed(diagnostics: String) : Exception(diagnostics)
+class FakePluginCompilationFailed(
+    diagnostics: String,
+) : Exception(diagnostics)
 
 /**
  * 假插件编译器。
@@ -100,14 +102,16 @@ class FakePluginCompilationFailed(diagnostics: String) : Exception(diagnostics)
  * 而那会让"插件是否被独立加载"这类断言失去意义）。
  */
 object FakePluginCompiler {
-
     /**
      * 编译并打包。
      *
      * @param workDir 本用例的临时根目录（用例结束即丢弃）。
      * @return 生成的 jar 路径。
      */
-    fun build(workDir: Path, spec: FakePluginSpec): Path {
+    fun build(
+        workDir: Path,
+        spec: FakePluginSpec,
+    ): Path {
         val fqcn = fqcnOf(spec.id)
         val srcDir = workDir.resolve("src-${spec.id}")
         val classesDir = workDir.resolve("classes-${spec.id}")
@@ -140,7 +144,10 @@ object FakePluginCompiler {
      *   症状与"插件针对旧 SPI 编译、引用了已删除的类型"完全一致：
      *   类能加载、能实例化，执行到那一行才抛 `NoClassDefFoundError`。
      */
-    private fun dropMissingNestedClass(classesDir: Path, fqcn: String) {
+    private fun dropMissingNestedClass(
+        classesDir: Path,
+        fqcn: String,
+    ) {
         val pkgDir = classesDir.resolve(fqcn.substringBeforeLast('.').replace('.', '/'))
         val file = pkgDir.resolve(nestedMissingClassName(fqcn) + ".class")
         check(Files.deleteIfExists(file)) {
@@ -154,29 +161,34 @@ object FakePluginCompiler {
         fqcn.substringAfterLast('.') + "$" + "Missing_" + fqcn.substringAfterLast('.')
 
     /** 插件类的全限定名。 */
-    fun fqcnOf(id: String): String =
-        "fakeplugin." + id.replace('-', '_').replace('.', '_')
+    fun fqcnOf(id: String): String = "fakeplugin." + id.replace('-', '_').replace('.', '_')
 
-    private fun compile(sourceFile: Path, classesDir: Path) {
-        val compiler = ToolProvider.getSystemJavaCompiler()
-            ?: error(
-                "没有可用的系统 Java 编译器（ToolProvider.getSystemJavaCompiler() 为 null）：" +
-                    "本测试树需要 JDK 而非 JRE。",
-            )
+    private fun compile(
+        sourceFile: Path,
+        classesDir: Path,
+    ) {
+        val compiler =
+            ToolProvider.getSystemJavaCompiler()
+                ?: error(
+                    "没有可用的系统 Java 编译器（ToolProvider.getSystemJavaCompiler() 为 null）：" +
+                        "本测试树需要 JDK 而非 JRE。",
+                )
         val diagnostics = ByteArrayOutputStream()
         // ⚠️ JavaCompiler.getTask 的第二个参数是 Writer（诊断输出目标），不是 PrintStream。
         val err = PrintStream(diagnostics, true, "UTF-8")
         compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8).use { fm ->
-            val ok = compiler.getTask(
-                java.io.PrintWriter(err, true),
-                fm,
-                null,
-                // ⚠️ -proc:none：显式关掉注解处理。否则 javac 可能在类路径上发现
-                //    处理器并尝试运行，既慢又引入无关失败源。
-                listOf("-d", classesDir.toString(), "-encoding", "UTF-8", "-nowarn", "-proc:none"),
-                null,
-                fm.getJavaFileObjects(sourceFile),
-            ).call()
+            val ok =
+                compiler
+                    .getTask(
+                        java.io.PrintWriter(err, true),
+                        fm,
+                        null,
+                        // ⚠️ -proc:none：显式关掉注解处理。否则 javac 可能在类路径上发现
+                        //    处理器并尝试运行，既慢又引入无关失败源。
+                        listOf("-d", classesDir.toString(), "-encoding", "UTF-8", "-nowarn", "-proc:none"),
+                        null,
+                        fm.getJavaFileObjects(sourceFile),
+                    ).call()
             if (!ok) {
                 throw FakePluginCompilationFailed(
                     "假插件源码编译失败（" + sourceFile.fileName + "）：\n" + diagnostics,
@@ -185,7 +197,12 @@ object FakePluginCompiler {
         }
     }
 
-    private fun pack(classesDir: Path, jarPath: Path, spec: FakePluginSpec, fqcn: String) {
+    private fun pack(
+        classesDir: Path,
+        jarPath: Path,
+        spec: FakePluginSpec,
+        fqcn: String,
+    ) {
         val manifest = Manifest().apply { mainAttributes.putValue("Manifest-Version", "1.0") }
         JarOutputStream(Files.newOutputStream(jarPath), manifest).use { out ->
             Files.walk(classesDir).use { stream ->
@@ -204,16 +221,17 @@ object FakePluginCompiler {
             }
             // 清单文件 —— 两段式探查的输入
             if (spec.spiVersion != null) {
-                val props = buildString {
-                    append("id=").append(spec.manifestIdOverride ?: spec.id).append('\n')
-                    append("spiVersion=").append(spec.spiVersion).append('\n')
-                    if (spec.provides.isNotEmpty()) {
-                        append("provides=").append(spec.provides.joinToString(", ")).append('\n')
+                val props =
+                    buildString {
+                        append("id=").append(spec.manifestIdOverride ?: spec.id).append('\n')
+                        append("spiVersion=").append(spec.spiVersion).append('\n')
+                        if (spec.provides.isNotEmpty()) {
+                            append("provides=").append(spec.provides.joinToString(", ")).append('\n')
+                        }
+                        if (spec.requires.isNotEmpty()) {
+                            append("requires=").append(spec.requires.joinToString(", ")).append('\n')
+                        }
                     }
-                    if (spec.requires.isNotEmpty()) {
-                        append("requires=").append(spec.requires.joinToString(", ")).append('\n')
-                    }
-                }
                 out.putNextEntry(JarEntry("META-INF/oecm-plugin.properties"))
                 out.write(props.toByteArray(StandardCharsets.UTF_8))
                 out.closeEntry()
@@ -221,7 +239,10 @@ object FakePluginCompiler {
         }
     }
 
-    private fun renderSource(spec: FakePluginSpec, fqcn: String): String {
+    private fun renderSource(
+        spec: FakePluginSpec,
+        fqcn: String,
+    ): String {
         val pkg = fqcn.substringBeforeLast('.')
         val cls = fqcn.substringAfterLast('.')
 
@@ -229,15 +250,16 @@ object FakePluginCompiler {
         val requiresLiteral = spec.requires.joinToString(", ") { "\"" + it + "\"" }
         val declaredSpi = spec.spiVersion ?: "1.0.0"
 
-        val descriptorCode = renderTemplate(
-            DESCRIPTOR_TEMPLATE,
-            mapOf(
-                "@@PROVIDES@@" to providesLiteral,
-                "@@REQUIRES@@" to requiresLiteral,
-                "@@ID@@" to spec.id,
-                "@@DECLARED_SPI@@" to declaredSpi,
-            ),
-        )
+        val descriptorCode =
+            renderTemplate(
+                DESCRIPTOR_TEMPLATE,
+                mapOf(
+                    "@@PROVIDES@@" to providesLiteral,
+                    "@@REQUIRES@@" to requiresLiteral,
+                    "@@ID@@" to spec.id,
+                    "@@DECLARED_SPI@@" to declaredSpi,
+                ),
+            )
 
         val brokenMember = if (spec.brokenClass) BROKEN_MEMBER_TEMPLATE else ""
 
@@ -264,7 +286,9 @@ object FakePluginCompiler {
                 startLines.add("    ctx.getAudit().append(new AuditEvent(\"fake.start\", \"ok\",")
                 startLines.add("        java.util.Collections.<String, String>emptyMap()));")
             } else {
-                startLines.add("    java.util.Map<String, String> auditDetail = new java.util.LinkedHashMap<String, String>();")
+                startLines.add(
+                    "    java.util.Map<String, String> auditDetail = new java.util.LinkedHashMap<String, String>();",
+                )
                 startLines.add("    auditDetail.put(\"jobId\", \"" + javaStringEscape(claim) + "\");")
                 startLines.add("    ctx.getAudit().append(new AuditEvent(\"fake.start\", \"ok\", auditDetail));")
             }
@@ -278,11 +302,12 @@ object FakePluginCompiler {
         }
         val startBody = startLines.joinToString("\n") { if (it.isEmpty()) it else "        " + it }
 
-        val stopBody = if (spec.failOnStop) {
-            "        if (true) throw new IllegalStateException(\"夹具：onStop 故意失败\");"
-        } else {
-            ""
-        }
+        val stopBody =
+            if (spec.failOnStop) {
+                "        if (true) throw new IllegalStateException(\"夹具：onStop 故意失败\");"
+            } else {
+                ""
+            }
 
         return renderTemplate(
             JAVA_TEMPLATE,
@@ -310,7 +335,10 @@ object FakePluginCompiler {
      *   模板里新增一个占位符而忘了登记替换表时，报错直接指向"模板与替换表不同步"，
      *   而不是让错误在下游以别的形态出现。
      */
-    private fun renderTemplate(template: String, values: Map<String, String>): String {
+    private fun renderTemplate(
+        template: String,
+        values: Map<String, String>,
+    ): String {
         var current = template
         var rounds = 0
         while (current.contains("@@") && rounds++ < MAX_RENDER_ROUNDS) {
@@ -336,19 +364,20 @@ object FakePluginCompiler {
      *    "夹具源码编译失败"，与真正被测的东西无关）。转义后夹具永远编得过，
      *    非法值才会走到被测的校验逻辑里。
      */
-    private fun javaStringEscape(s: String): String = buildString {
-        for (c in s) {
-            when {
-                c == '\\' -> append("\\\\")
-                c == '"' -> append("\\\"")
-                c == '\n' -> append("\\n")
-                c == '\r' -> append("\\r")
-                c == '\t' -> append("\\t")
-                c.code < 0x20 -> append(String.format("\\u%04x", c.code))
-                else -> append(c)
+    private fun javaStringEscape(s: String): String =
+        buildString {
+            for (c in s) {
+                when {
+                    c == '\\' -> append("\\\\")
+                    c == '"' -> append("\\\"")
+                    c == '\n' -> append("\\n")
+                    c == '\r' -> append("\\r")
+                    c == '\t' -> append("\\t")
+                    c.code < 0x20 -> append(String.format("\\u%04x", c.code))
+                    else -> append(c)
+                }
             }
         }
-    }
 
     /**
      * 描述符构造代码模板。
@@ -358,21 +387,22 @@ object FakePluginCompiler {
      *    理由：夹具自己写错能力串就会立刻暴露，而不是变成"插件没有任何能力"
      *    的静默失败——后者会让"依赖拓扑"的测试在假前提上恒绿。
      */
-    private val DESCRIPTOR_TEMPLATE: String = listOf(
-        "List<Capability> p = new ArrayList<Capability>();",
-        "            for (String s : new String[]{@@PROVIDES@@}) {",
-        "                Capability c = Capability.Companion.parseOrNull(s);",
-        "                if (c == null) throw new IllegalStateException(\"夹具错误：provides 无法解析 \" + s);",
-        "                p.add(c);",
-        "            }",
-        "            List<CapabilityRequirement> r = new ArrayList<CapabilityRequirement>();",
-        "            for (String s : new String[]{@@REQUIRES@@}) {",
-        "                CapabilityRequirement q = CapabilityRequirement.Companion.parseOrNull(s);",
-        "                if (q == null) throw new IllegalStateException(\"夹具错误：requires 无法解析 \" + s);",
-        "                r.add(q);",
-        "            }",
-        "            descriptor = new PluginDescriptor(\"@@ID@@\", \"@@DECLARED_SPI@@\", p, r);",
-    ).joinToString("\n")
+    private val DESCRIPTOR_TEMPLATE: String =
+        listOf(
+            "List<Capability> p = new ArrayList<Capability>();",
+            "            for (String s : new String[]{@@PROVIDES@@}) {",
+            "                Capability c = Capability.Companion.parseOrNull(s);",
+            "                if (c == null) throw new IllegalStateException(\"夹具错误：provides 无法解析 \" + s);",
+            "                p.add(c);",
+            "            }",
+            "            List<CapabilityRequirement> r = new ArrayList<CapabilityRequirement>();",
+            "            for (String s : new String[]{@@REQUIRES@@}) {",
+            "                CapabilityRequirement q = CapabilityRequirement.Companion.parseOrNull(s);",
+            "                if (q == null) throw new IllegalStateException(\"夹具错误：requires 无法解析 \" + s);",
+            "                r.add(q);",
+            "            }",
+            "            descriptor = new PluginDescriptor(\"@@ID@@\", \"@@DECLARED_SPI@@\", p, r);",
+        ).joinToString("\n")
 
     /**
      * 坏类成员模板。
@@ -386,14 +416,15 @@ object FakePluginCompiler {
      *    故这里声明一个嵌套类并引用它，由 [dropMissingNestedClass] 在打包前剔除它的
      *    class 文件：jar 缺少自己引用的类，运行到该行才抛 NoClassDefFoundError。
      */
-    private val BROKEN_MEMBER_TEMPLATE: String = listOf(
-        "",
-        "    /** 夹具：下面这个嵌套类的 class 会被从 jar 里剔除（见 FakePluginCompiler）。 */",
-        "    private static final class Missing_@@CLS@@ { }",
-        "    private static Object broken() {",
-        "        return new Missing_@@CLS@@();",
-        "    }",
-    ).joinToString("\n")
+    private val BROKEN_MEMBER_TEMPLATE: String =
+        listOf(
+            "",
+            "    /** 夹具：下面这个嵌套类的 class 会被从 jar 里剔除（见 FakePluginCompiler）。 */",
+            "    private static final class Missing_@@CLS@@ { }",
+            "    private static Object broken() {",
+            "        return new Missing_@@CLS@@();",
+            "    }",
+        ).joinToString("\n")
 
     /**
      * 假插件的 Java 源码模板。
@@ -401,95 +432,96 @@ object FakePluginCompiler {
      * 见文件头的说明：用字符串列表而不是 Kotlin 模板字符串，
      * 避免 Java 的花括号与文档注释被 Kotlin 的解析规则吃掉。
      */
-    private val JAVA_TEMPLATE: String = listOf(
-        "package @@PKG@@;",
-        "",
-        "import com.oecm.plugin.AuditEvent;",
-        "import com.oecm.plugin.Capability;",
-        "import com.oecm.plugin.CapabilityRequirement;",
-        "import com.oecm.plugin.CoreContext;",
-        "import com.oecm.plugin.ManagedExecutor;",
-        "import com.oecm.plugin.ManagedTask;",
-        "import com.oecm.plugin.Plugin;",
-        "import com.oecm.plugin.PluginDescriptor;",
-        "import java.time.Duration;",
-        "import java.util.ArrayList;",
-        "import java.util.Collections;",
-        "import java.util.List;",
-        "",
-        "public class @@CLS@@ implements Plugin {",
-        "",
-        "    public static final List<String> CALLS =",
-        "        Collections.synchronizedList(new ArrayList<String>());",
-        "    public static volatile int ON_STOP_COUNT = 0;",
-        "    public static volatile int ON_UNLOAD_COUNT = 0;",
-        "    public static volatile int TICKS = 0;",
-        "",
-        "    private PluginDescriptor descriptor;",
-        "    private CoreContext ctx;",
-        "    private ManagedExecutor executor;",
-        "    private ManagedTask periodic;",
-        "    private int ticks = 0;",
-        "@@BROKEN_MEMBER@@",
-        "    @Override",
-        "    public PluginDescriptor getDescriptor() {",
-        "        if (descriptor == null) {",
-        "@@DESCRIPTOR_CODE@@",
-        "        }",
-        "        return descriptor;",
-        "    }",
-        "",
-        "    @Override",
-        "    public void onLoad(CoreContext c) {",
-        "        this.ctx = c;",
-        "        CALLS.add(\"onLoad\");",
-        "    }",
-        "",
-        "    @Override",
-        "    public void onStart() {",
-        "        CALLS.add(\"onStart\");",
-        "@@START_BODY@@",
-        "    }",
-        "",
-        "    @Override",
-        "    public void onStop() {",
-        "        CALLS.add(\"onStop\");",
-        "        ON_STOP_COUNT++;",
-        "@@STOP_BODY@@",
-        "    }",
-        "",
-        "    @Override",
-        "    public void onUnload() {",
-        "        CALLS.add(\"onUnload\");",
-        "        ON_UNLOAD_COUNT++;",
-        "    }",
-        "",
-        "    public CoreContext context() { return ctx; }",
-        "",
-        "    /**",
-        "     * 夹具：把核心给的受管执行器交出来。",
-        "     *",
-        "     * ⚠️ 存在的理由：插件被卸载/核心 shutdown 后，它的 ClassLoader 已关，",
-        "     *    测试**不能再调本类自己的方法**（会去加载新的匿名内部类 → NoClassDefFoundError）。",
-        "     *    但受管执行器的实现类在核心侧（plugin-api 接口 + plugin-loader 实现），",
-        "     *    测试拿到这个句柄后可以直接对它断言\"提交被拒绝\"——那是核心强制回收的直接证据。",
-        "     */",
-        "    public ManagedExecutor executor() { return executor; }",
-        "",
-        "    public boolean submissionRejected() {",
-        "        ManagedExecutor e = executor;",
-        "        if (e == null) return true;",
-        "        try {",
-        "            e.submit(new Runnable() { public void run() { } });",
-        "            return false;",
-        "        } catch (RuntimeException ex) {",
-        "            return true;",
-        "        }",
-        "    }",
-        "",
-        "    public static List<String> calls() {",
-        "        return new ArrayList<String>(CALLS);",
-        "    }",
-        "}",
-    ).joinToString("\n")
+    private val JAVA_TEMPLATE: String =
+        listOf(
+            "package @@PKG@@;",
+            "",
+            "import com.oecm.plugin.AuditEvent;",
+            "import com.oecm.plugin.Capability;",
+            "import com.oecm.plugin.CapabilityRequirement;",
+            "import com.oecm.plugin.CoreContext;",
+            "import com.oecm.plugin.ManagedExecutor;",
+            "import com.oecm.plugin.ManagedTask;",
+            "import com.oecm.plugin.Plugin;",
+            "import com.oecm.plugin.PluginDescriptor;",
+            "import java.time.Duration;",
+            "import java.util.ArrayList;",
+            "import java.util.Collections;",
+            "import java.util.List;",
+            "",
+            "public class @@CLS@@ implements Plugin {",
+            "",
+            "    public static final List<String> CALLS =",
+            "        Collections.synchronizedList(new ArrayList<String>());",
+            "    public static volatile int ON_STOP_COUNT = 0;",
+            "    public static volatile int ON_UNLOAD_COUNT = 0;",
+            "    public static volatile int TICKS = 0;",
+            "",
+            "    private PluginDescriptor descriptor;",
+            "    private CoreContext ctx;",
+            "    private ManagedExecutor executor;",
+            "    private ManagedTask periodic;",
+            "    private int ticks = 0;",
+            "@@BROKEN_MEMBER@@",
+            "    @Override",
+            "    public PluginDescriptor getDescriptor() {",
+            "        if (descriptor == null) {",
+            "@@DESCRIPTOR_CODE@@",
+            "        }",
+            "        return descriptor;",
+            "    }",
+            "",
+            "    @Override",
+            "    public void onLoad(CoreContext c) {",
+            "        this.ctx = c;",
+            "        CALLS.add(\"onLoad\");",
+            "    }",
+            "",
+            "    @Override",
+            "    public void onStart() {",
+            "        CALLS.add(\"onStart\");",
+            "@@START_BODY@@",
+            "    }",
+            "",
+            "    @Override",
+            "    public void onStop() {",
+            "        CALLS.add(\"onStop\");",
+            "        ON_STOP_COUNT++;",
+            "@@STOP_BODY@@",
+            "    }",
+            "",
+            "    @Override",
+            "    public void onUnload() {",
+            "        CALLS.add(\"onUnload\");",
+            "        ON_UNLOAD_COUNT++;",
+            "    }",
+            "",
+            "    public CoreContext context() { return ctx; }",
+            "",
+            "    /**",
+            "     * 夹具：把核心给的受管执行器交出来。",
+            "     *",
+            "     * ⚠️ 存在的理由：插件被卸载/核心 shutdown 后，它的 ClassLoader 已关，",
+            "     *    测试**不能再调本类自己的方法**（会去加载新的匿名内部类 → NoClassDefFoundError）。",
+            "     *    但受管执行器的实现类在核心侧（plugin-api 接口 + plugin-loader 实现），",
+            "     *    测试拿到这个句柄后可以直接对它断言\"提交被拒绝\"——那是核心强制回收的直接证据。",
+            "     */",
+            "    public ManagedExecutor executor() { return executor; }",
+            "",
+            "    public boolean submissionRejected() {",
+            "        ManagedExecutor e = executor;",
+            "        if (e == null) return true;",
+            "        try {",
+            "            e.submit(new Runnable() { public void run() { } });",
+            "            return false;",
+            "        } catch (RuntimeException ex) {",
+            "            return true;",
+            "        }",
+            "    }",
+            "",
+            "    public static List<String> calls() {",
+            "        return new ArrayList<String>(CALLS);",
+            "    }",
+            "}",
+        ).joinToString("\n")
 }

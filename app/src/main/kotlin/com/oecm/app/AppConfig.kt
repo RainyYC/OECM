@@ -26,9 +26,7 @@ package com.oecm.app
 
 import com.oecm.host.device.CredentialRef
 import com.oecm.host.device.DeviceProfile
-import com.oecm.host.device.DeviceTable
 import com.oecm.host.device.FileDeviceTable
-import com.oecm.host.security.CredentialVault
 import com.oecm.host.security.FileCredentialVault
 import com.oecm.session.SessionConfig
 import com.oecm.session.SessionConfigLoader
@@ -38,9 +36,12 @@ import java.nio.file.Path
 import java.util.Properties
 
 /** 配置错误：启动期即失败（不进入"带着错配置跑起来"的状态）。 */
-class ConfigException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+class ConfigException(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
 
-/**
+/*
  * ★ **§9.7 的纳管白名单已删除**（t74，用户裁定 P1 读法 A：**准入面就是设备表**）。
  *
  * ⚠️ 遗留的 `admission.*` 键**不再是配置**，而是**启动失败**（见 [AppConfigLoader] 的
@@ -50,6 +51,7 @@ class ConfigException(message: String, cause: Throwable? = null) : RuntimeExcept
  * 删掉之后谁在约束"能打哪些设备"、以及**放弃了什么**，逐条见
  * `docs/Agent动态管理OXC-设计.md` §8（"A 挡 X 挡不住 Y，Y 由 B 挡"）与 §8.3（放弃清单）。
  */
+
 /**
  * **插件会话**（经 [com.oecm.session.SessionArbiter] 的写通道）校验对端主机密钥用的锚。
  *
@@ -76,12 +78,21 @@ data class HostKeyConfig(
     val isConfigured: Boolean
         get() = knownHostsPath != null || fingerprints.isNotEmpty() || tofuPath != null
 
-    fun policyOrNull(): HostKeyPolicy? = when {
-        knownHostsPath != null -> HostKeyPolicy.KnownHosts(java.nio.file.Path.of(knownHostsPath))
-        fingerprints.isNotEmpty() -> HostKeyPolicy.Fingerprints(fingerprints.toSet())
-        tofuPath != null -> HostKeyPolicy.TrustOnFirstUse(java.nio.file.Path.of(tofuPath))
-        else -> null
-    }
+    fun policyOrNull(): HostKeyPolicy? =
+        when {
+            knownHostsPath != null ->
+                HostKeyPolicy.KnownHosts(
+                    java.nio.file.Path
+                        .of(knownHostsPath),
+                )
+            fingerprints.isNotEmpty() -> HostKeyPolicy.Fingerprints(fingerprints.toSet())
+            tofuPath != null ->
+                HostKeyPolicy.TrustOnFirstUse(
+                    java.nio.file.Path
+                        .of(tofuPath),
+                )
+            else -> null
+        }
 }
 
 /** demo 模式的参数（mock 设备 + 示例样本）。 */
@@ -117,14 +128,6 @@ data class DemoConfig(
 }
 
 /**
- * 生效配置（装配的唯一输入）。
- *
- * @param auditPath null = 内存审计（demo 与测试），非 null = append-only 落盘（生产）
- * @param sessionRaw `session.*` 原始键值，交给 [SessionConfigLoader] 解析
- * @param pluginRaw `plugin.<id>.<key>` 原始键值，作为插件配置源（命名空间由 loader 隔离）
- * @param source 诊断：本次配置来自哪些位置（打印在 `config show` 里）
- */
-/**
  * 只读 HTTP 面的配置。
  *
  * @param enabled **默认关闭**：默认打开会让每次装配（含全部测试）都去占一个端口，
@@ -156,13 +159,27 @@ data class WebApiConfig(
  *    配置解析层的错误信息要能列出"合法取值"，而 host 那个枚举在 host 模块里
  *    （app 依赖它，但配置错误文案不该跟着模块实现走）。
  */
-enum class LogLevel { ERROR, WARN, INFO, DEBUG;
+enum class LogLevel {
+    ERROR,
+    WARN,
+    INFO,
+    DEBUG,
+    ;
+
     companion object {
         /** 解析；不认识 ⇒ null（调用方据此启动失败）。 */
         fun parse(raw: String): LogLevel? = entries.firstOrNull { it.name == raw.trim().uppercase() }
     }
 }
 
+/**
+ * 生效配置（装配的唯一输入）。
+ *
+ * @param auditPath null = 内存审计（demo 与测试），非 null = append-only 落盘（生产）
+ * @param sessionRaw `session.*` 原始键值，交给 [SessionConfigLoader] 解析
+ * @param pluginRaw `plugin.<id>.<key>` 原始键值，作为插件配置源（命名空间由 loader 隔离）
+ * @param source 诊断：本次配置来自哪些位置（打印在 `config show` 里）
+ */
 data class AppConfig(
     val pluginsDir: Path,
     val auditPath: Path?,
@@ -170,7 +187,6 @@ data class AppConfig(
     val deviceCapacity: Int,
     /** 同一设备两次巡检触发之间的最短间隔（ms）。0 = 不限。见 [ConfigKeys.INSPECTION_MIN_INTERVAL_MS]。 */
     val inspectionMinIntervalMs: Long = 0,
-
     /**
      * 巡检**前置哨兵启动**开关（默认 **true** = 产品决定：触发巡检就先把哨兵光打一遍）。
      *
@@ -180,7 +196,6 @@ data class AppConfig(
      * ⚠️ 只在"有历史快照 + 调用方具备 device.manage"时才真会写；否则记跳过原因，见 [ConfigKeys.SENTRY_START_ON_INSPECTION]。
      */
     val sentryStartOnInspection: Boolean = true,
-
     /**
      * **卡死**判据：哨兵落定阶段多久没有任何心跳就判卡死（毫秒，默认 **60000**）。
      *
@@ -192,7 +207,6 @@ data class AppConfig(
      *    唯一判异常的标准是**心跳停了**。
      */
     val stallTimeoutSettleMs: Long = 60_000,
-
     /**
      * **卡死**判据：没有中间进度的阶段（components / links / topologies / alarms 各是一条 RPC）
      * 多久没有心跳就判卡死（毫秒，默认 **90000**）。
@@ -203,7 +217,6 @@ data class AppConfig(
      * 而不是被外层判成含糊的"卡死"。
      */
     val stallTimeoutRpcMs: Long = 90_000,
-
     /**
      * 日志级别（默认 [LogLevel.INFO]）。见 [ConfigKeys.LOG_LEVEL]。
      *
@@ -211,7 +224,6 @@ data class AppConfig(
      *    在此之前 `StderrLogBackend` 的 INFO 是写死的、`install` 从未被调用 ⇒ DEBUG 打不出来。
      */
     val logLevel: LogLevel = LogLevel.INFO,
-
     /**
      * 原始报文日志的**单条截断**上限（字节）。见 [ConfigKeys.LOG_RAW_MAX_BYTES]。
      *
@@ -221,13 +233,10 @@ data class AppConfig(
      * ⚠️ 只有 `oecm.log.level=DEBUG` 时有意义（非 DEBUG 时原始报文一条都不打）。
      */
     val logRawMaxBytes: Int = 0,
-
     /** 待批申请的有效期（ms）。见 [ConfigKeys.APPROVAL_PENDING_TTL_MS]。 */
     val approvalPendingTtlMs: Long = 300_000,
-
     /** 已批票的有效期（ms）。见 [ConfigKeys.APPROVAL_TICKET_TTL_MS]。 */
     val approvalTicketTtlMs: Long = 60_000,
-
     /**
      * **设备变更**申请的待批有效期（ms，默认 **30 分钟**；P6）。
      *
@@ -235,7 +244,6 @@ data class AppConfig(
      *    把 5 分钟的窗口套上去，只会训练出"先把窗口调大"或"干脆手填指纹绕过"两种坏习惯。
      */
     val deviceApprovalPendingTtlMs: Long = 1_800_000,
-
     /** **设备变更**已批票的有效期（ms，默认 **10 分钟**；P6）。 */
     val deviceApprovalTicketTtlMs: Long = 600_000,
     val sessionRaw: Map<String, String>,
@@ -251,6 +259,8 @@ data class AppConfig(
      * ⚠️ 凭据只有**引用**，口令本体不在这里（§9.2）。
      */
     val devices: List<DeviceProfile> = emptyList(),
+    /** 数据库文件（null = 内存库，仅供无配置文件的纯内存用例）。 */
+    val storeDb: Path?,
     /**
      * 动态设备表目录（`oecm-devices/<id>.properties`，0600；t74 切片①/②）。
      *
@@ -267,11 +277,7 @@ data class AppConfig(
      *   · **没有配置文件时相对路径/默认值一律响亮失败**（不许退回 cwd）。
      *   ⇒ 两个字段**故意没有默认值**：默认值若写成 `Path.of("...")` 就又变回"取决于站在哪"。
      */
-    /** 数据库文件（null = 内存库，仅供无配置文件的纯内存用例）。 */
-    val storeDb: Path?,
-
     val devicesDir: Path,
-
     /**
      * 文件凭据库路径（0600 TSV，key=deviceId；t74 切片②）。
      *
@@ -283,7 +289,6 @@ data class AppConfig(
      *    （a）测试把库落在**模块目录**里（套件因此不幂等）、（b）`serve` 从哪个目录启动就读哪个库。
      */
     val credentialsFile: Path,
-
     /** §14 判据配置路径（null = 未配置 ⇒ `check run` 拒绝执行）。 */
     val checksConfigPath: Path? = null,
     /** 只读 HTTP 面（默认关闭；见 [WebApiConfig]）。 */
@@ -301,8 +306,7 @@ data class AppConfig(
      * ⚠️ 为什么 app 不替运维选一个默认路径：信任锚是**运维的信任决定**
      *    （信任哪台设备、信到什么程度），不是实现细节。TOFU 是比"不校验"好得多的
      *    中间档，但它同样要运维显式选（见 [HostKeyConfig] 的说明）。
-     */
-    /**
+     *
      * 插件会话用的策略（null = 未配置 ⇒ 会话拒建）。
      *
      * ⚠️ **不要**拿它当"设备信任锚"用：设备那条路看**设备表**（t80/t84）。
@@ -386,10 +390,10 @@ object ConfigKeys {
      */
     const val INSPECTION_STALL_RPC_MS = "oecm.inspection.stallTimeoutRpcMs"
 
-    /** 动态设备表目录（t74）。默认相对工作目录，与 `plugins/`、`api-auth.tsv` 同一约定。 */
     /** 插件目录的默认**名字**（相对配置文件目录；交付包里与 `app.properties` 同目录）。 */
     const val PLUGINS_DIR_DEFAULT = "plugins"
 
+    /** 动态设备表目录（t74）。默认相对工作目录，与 `plugins/`、`api-auth.tsv` 同一约定。 */
     const val DEVICES_DIR = "oecm.devices.dir"
 
     /** 文件凭据库路径（t74，0600）。 */
@@ -416,6 +420,7 @@ object ConfigKeys {
 
     /** 设备变更已批票的有效期（t74，P6：默认 10 分钟）。 */
     const val DEVICE_APPROVAL_TICKET_TTL_MS = "oecm.deviceApproval.ticketTtlMs"
+
     /** 插件会话的锚（三选一互斥）。★ t84 从 `oecm.device.hostKey.*` 改名而来 —— 见下面的已删除前缀。 */
     const val HOSTKEY_KNOWN_HOSTS = "oecm.session.hostKey.knownHosts"
     const val HOSTKEY_FINGERPRINTS = "oecm.session.hostKey.fingerprints"
@@ -431,11 +436,13 @@ object ConfigKeys {
     const val REMOVED_HOSTKEY_PREFIX = "oecm.device.hostKey."
 
     /** 旧**环境变量**名（同样响亮：见 [AppConfigLoader] 的检查）。 */
-    val REMOVED_HOSTKEY_ENV: Set<String> = setOf(
-        "OECM_HOSTKEY_KNOWN_HOSTS",
-        "OECM_HOSTKEY_FINGERPRINTS",
-        "OECM_HOSTKEY_TOFU",
-    )
+    val REMOVED_HOSTKEY_ENV: Set<String> =
+        setOf(
+            "OECM_HOSTKEY_KNOWN_HOSTS",
+            "OECM_HOSTKEY_FINGERPRINTS",
+            "OECM_HOSTKEY_TOFU",
+        )
+
     /** §14 判据配置（YAML）的路径。**没有它就没法跑巡检**：判据只能来自配置。 */
     const val CHECKS_CONFIG = "oecm.checks.config"
 
@@ -472,43 +479,44 @@ object ConfigKeys {
     const val REMOVED_ADMISSION_PREFIX = "admission."
 
     /** 环境变量覆盖的映射（容器部署用；环境变量优先于文件）。 */
-    val ENV: Map<String, String> = mapOf(
-        PLUGINS_DIR to "OECM_PLUGINS_DIR",
-        AUDIT_PATH to "OECM_AUDIT_PATH",
-        MAX_CONCURRENT to "OECM_MAX_CONCURRENT",
-        INSPECTION_MIN_INTERVAL_MS to "OECM_INSPECTION_MIN_INTERVAL_MS",
-        SENTRY_START_ON_INSPECTION to "OECM_SENTRY_START_ON_INSPECTION",
-        DEVICES_DIR to "OECM_DEVICES_DIR",
-        CREDENTIALS_FILE to "OECM_CREDENTIALS_FILE",
-        APPROVAL_PENDING_TTL_MS to "OECM_APPROVAL_PENDING_TTL_MS",
-        APPROVAL_TICKET_TTL_MS to "OECM_APPROVAL_TICKET_TTL_MS",
-        DEVICE_APPROVAL_PENDING_TTL_MS to "OECM_DEVICE_APPROVAL_PENDING_TTL_MS",
-        DEVICE_APPROVAL_TICKET_TTL_MS to "OECM_DEVICE_APPROVAL_TICKET_TTL_MS",
-        DEVICE_CAPACITY to "OECM_DEVICE_CAPACITY",
-        HOSTKEY_KNOWN_HOSTS to "OECM_SESSION_HOSTKEY_KNOWN_HOSTS",
-        HOSTKEY_FINGERPRINTS to "OECM_SESSION_HOSTKEY_FINGERPRINTS",
-        HOSTKEY_TOFU to "OECM_SESSION_HOSTKEY_TOFU",
-        CHECKS_CONFIG to "OECM_CHECKS_CONFIG",
-        DEMO_PORT to "OECM_DEMO_PORT",
-        DEMO_USERNAME to "OECM_DEMO_USERNAME",
-        DEMO_SAMPLES_DIR to "OECM_DEMO_SAMPLES_DIR",
-        DEMO_PLUGIN_JAR to "OECM_DEMO_PLUGIN_JAR",
-        WEB_ENABLED to "OECM_WEB_ENABLED",
-        WEB_PORT to "OECM_WEB_PORT",
-        WEB_AUTH_FILE to "OECM_WEB_AUTH_FILE",
-    )
+    val ENV: Map<String, String> =
+        mapOf(
+            PLUGINS_DIR to "OECM_PLUGINS_DIR",
+            AUDIT_PATH to "OECM_AUDIT_PATH",
+            MAX_CONCURRENT to "OECM_MAX_CONCURRENT",
+            INSPECTION_MIN_INTERVAL_MS to "OECM_INSPECTION_MIN_INTERVAL_MS",
+            SENTRY_START_ON_INSPECTION to "OECM_SENTRY_START_ON_INSPECTION",
+            DEVICES_DIR to "OECM_DEVICES_DIR",
+            CREDENTIALS_FILE to "OECM_CREDENTIALS_FILE",
+            APPROVAL_PENDING_TTL_MS to "OECM_APPROVAL_PENDING_TTL_MS",
+            APPROVAL_TICKET_TTL_MS to "OECM_APPROVAL_TICKET_TTL_MS",
+            DEVICE_APPROVAL_PENDING_TTL_MS to "OECM_DEVICE_APPROVAL_PENDING_TTL_MS",
+            DEVICE_APPROVAL_TICKET_TTL_MS to "OECM_DEVICE_APPROVAL_TICKET_TTL_MS",
+            DEVICE_CAPACITY to "OECM_DEVICE_CAPACITY",
+            HOSTKEY_KNOWN_HOSTS to "OECM_SESSION_HOSTKEY_KNOWN_HOSTS",
+            HOSTKEY_FINGERPRINTS to "OECM_SESSION_HOSTKEY_FINGERPRINTS",
+            HOSTKEY_TOFU to "OECM_SESSION_HOSTKEY_TOFU",
+            CHECKS_CONFIG to "OECM_CHECKS_CONFIG",
+            DEMO_PORT to "OECM_DEMO_PORT",
+            DEMO_USERNAME to "OECM_DEMO_USERNAME",
+            DEMO_SAMPLES_DIR to "OECM_DEMO_SAMPLES_DIR",
+            DEMO_PLUGIN_JAR to "OECM_DEMO_PLUGIN_JAR",
+            WEB_ENABLED to "OECM_WEB_ENABLED",
+            WEB_PORT to "OECM_WEB_PORT",
+            WEB_AUTH_FILE to "OECM_WEB_AUTH_FILE",
+        )
 }
 
 /** 配置加载器。 */
 object AppConfigLoader {
-
     /** 默认配置文件（存在则自动读取；不存在不是错误——环境变量足以完成装配）。 */
     const val DEFAULT_FILE: String = "app.properties"
 
     /** 凭据键的识别（§9.2）。刻意宽松：宁可误拒一个键，也不能漏放一个口令。 */
-    private val CREDENTIAL_KEY = Regex(
-        "(?i)(password|passwd|pwd|secret|token|credential|private[-_.]?key|api[-_.]?key)",
-    )
+    private val CREDENTIAL_KEY =
+        Regex(
+            "(?i)(password|passwd|pwd|secret|token|credential|private[-_.]?key|api[-_.]?key)",
+        )
 
     /**
      * 豁免：设备档案里**凭据引用**的两个键（R13 定稿的布局，见 [DeviceProfiles]）。
@@ -521,8 +529,7 @@ object AppConfigLoader {
      * ⚠️ 口子开得**尽可能窄**：只认这两个精确形状，且它们的值是**引用**
      *    （凭据库的键名 / 环境变量的 host 段），不是口令。
      *    `devices.X.credential.password=...` 这类写法仍然被拒（正则照旧命中）。
-     */
-    /**
+     *
      * ★ 豁免（t74）：**凭据库的路径**。
      *
      * `oecm.credentials.file` 是"去哪取凭据"，不是凭据本身 —— 与 R13 的
@@ -538,9 +545,10 @@ object AppConfigLoader {
      */
     private val CREDENTIAL_PATH_VALUE = Regex("^[A-Za-z0-9_./\\\\:-]{1,255}$")
 
-    private val CREDENTIAL_REFERENCE_KEY = Regex(
-        "^devices\\.[^.\\s]+\\.credential\\.(storeKey|env)$",
-    )
+    private val CREDENTIAL_REFERENCE_KEY =
+        Regex(
+            "^devices\\.[^.\\s]+\\.credential\\.(storeKey|env)$",
+        )
 
     /**
      * 豁免键的**值**必须是"引用标识符"形状。
@@ -597,17 +605,18 @@ object AppConfigLoader {
         val sources = ArrayList<String>()
         val props = Properties()
 
-        val file: Path? = when {
-            propertiesText != null -> null
-            configPath != null -> configPath
-            env["OECM_CONFIG"]?.isNotBlank() == true -> Path.of(env.getValue("OECM_CONFIG"))
-            // ⚠️ 只查 baseDir（显式给的锚点）与 cwd 下的默认配置文件 —— 找不到就是"没有配置文件"，
-            //    由锚点解析决定"相对路径要不要响亮失败"（见 resolveAgainstAnchor）。
-            baseDir?.let { it.resolve(DEFAULT_FILE) }?.takeIf { Files.isRegularFile(it) } != null ->
-                baseDir!!.resolve(DEFAULT_FILE)
-            Files.isRegularFile(Path.of(DEFAULT_FILE)) -> Path.of(DEFAULT_FILE)
-            else -> null
-        }
+        val file: Path? =
+            when {
+                propertiesText != null -> null
+                configPath != null -> configPath
+                env["OECM_CONFIG"]?.isNotBlank() == true -> Path.of(env.getValue("OECM_CONFIG"))
+                // ⚠️ 只查 baseDir（显式给的锚点）与 cwd 下的默认配置文件 —— 找不到就是"没有配置文件"，
+                //    由锚点解析决定"相对路径要不要响亮失败"（见 resolveAgainstAnchor）。
+                baseDir?.let { it.resolve(DEFAULT_FILE) }?.takeIf { Files.isRegularFile(it) } != null ->
+                    baseDir!!.resolve(DEFAULT_FILE)
+                Files.isRegularFile(Path.of(DEFAULT_FILE)) -> Path.of(DEFAULT_FILE)
+                else -> null
+            }
 
         when {
             propertiesText != null -> {
@@ -634,33 +643,42 @@ object AppConfigLoader {
         // 【判据】从任何目录启动，只要配置文件相同，就读同一个库。
         // 【没有配置文件时】不退回 cwd —— **响亮失败**并说清怎么配（照 admission.* 的口径）。
         // ====================================================================
-        val anchor: Path? = when {
-            file != null -> file.toAbsolutePath().normalize().parent
-            baseDir != null -> baseDir.toAbsolutePath().normalize()
-            else -> null
-        }
+        val anchor: Path? =
+            when {
+                file != null -> file.toAbsolutePath().normalize().parent
+                baseDir != null -> baseDir.toAbsolutePath().normalize()
+                else -> null
+            }
 
-        fun resolveAgainstAnchor(key: String, value: String): Path {
+        fun resolveAgainstAnchor(
+            key: String,
+            value: String,
+        ): Path {
             val candidate = Path.of(value)
             if (candidate.isAbsolute) return candidate.normalize()
-            val base = anchor ?: throw ConfigException(
-                "配置项 $key 是相对路径（'$value'），而这次启动没有配置文件 ⇒ 无法确定它相对谁。" +
-                    "⚠️ 用 cwd 当锚会让『我读的是哪个文件』取决于我站在哪个目录 —— " +
-                    "在 §9.2（凭据）的语境里那是安全问题，不只是卫生问题。" +
-                    "修：① 用 --config=<配置文件> 启动（它的目录就是锚点）；" +
-                    "或 ② 把 $key 写成绝对路径。" +
-                    "⚠️ 测试请传 baseDir=@TempDir（内联配置时的锚点），不要让它落在模块目录里。",
-            )
+            val base =
+                anchor ?: throw ConfigException(
+                    "配置项 $key 是相对路径（'$value'），而这次启动没有配置文件 ⇒ 无法确定它相对谁。" +
+                        "⚠️ 用 cwd 当锚会让『我读的是哪个文件』取决于我站在哪个目录 —— " +
+                        "在 §9.2（凭据）的语境里那是安全问题，不只是卫生问题。" +
+                        "修：① 用 --config=<配置文件> 启动（它的目录就是锚点）；" +
+                        "或 ② 把 $key 写成绝对路径。" +
+                        "⚠️ 测试请传 baseDir=@TempDir（内联配置时的锚点），不要让它落在模块目录里。",
+                )
             return base.resolve(candidate).normalize()
         }
 
-        fun resolveDefault(key: String, defaultName: String): Path {
-            val base = anchor ?: throw ConfigException(
-                "没有配置文件 ⇒ 无法确定 $key 的默认值（'$defaultName'）该放在哪。" +
-                    "⚠️ 不退回 cwd：那会让『我读的是哪个库』取决于启动目录。" +
-                    "修：① 用 --config=<配置文件> 启动（默认值就落在它旁边）；" +
-                    "或 ② 显式配 $key=<绝对路径>。",
-            )
+        fun resolveDefault(
+            key: String,
+            defaultName: String,
+        ): Path {
+            val base =
+                anchor ?: throw ConfigException(
+                    "没有配置文件 ⇒ 无法确定 $key 的默认值（'$defaultName'）该放在哪。" +
+                        "⚠️ 不退回 cwd：那会让『我读的是哪个库』取决于启动目录。" +
+                        "修：① 用 --config=<配置文件> 启动（默认值就落在它旁边）；" +
+                        "或 ② 显式配 $key=<绝对路径>。",
+                )
             return base.resolve(defaultName).normalize()
         }
 
@@ -682,9 +700,10 @@ object AppConfigLoader {
         //
         // ⚠️ 它只能抓住前三种（含已知转义的）。第四种（未知转义、纯丢反斜杠）
         //    无法与"运维真的就想要 C:datax"区分 —— 那条只能靠文档与"用正斜杠"的建议兜。
-        val controlCharKeys = props.stringPropertyNames().filter { k ->
-            props.getProperty(k)?.any { it.code < 0x20 } == true
-        }
+        val controlCharKeys =
+            props.stringPropertyNames().filter { k ->
+                props.getProperty(k)?.any { it.code < 0x20 } == true
+            }
         if (controlCharKeys.isNotEmpty()) {
             throw ConfigException(
                 "配置值里出现控制字符：$controlCharKeys —— 最可能是 Windows 路径的反斜杠" +
@@ -697,12 +716,14 @@ object AppConfigLoader {
         }
 
         // ---- §9.2：凭据不得出现在配置文件里 ----
-        val offenders = props.keys.map { it.toString() }
-            .filter {
-                CREDENTIAL_KEY.containsMatchIn(it) &&
-                    !CREDENTIAL_REFERENCE_KEY.matches(it) &&
-                    !CREDENTIAL_PATH_KEY.matches(it)
-            }
+        val offenders =
+            props.keys
+                .map { it.toString() }
+                .filter {
+                    CREDENTIAL_KEY.containsMatchIn(it) &&
+                        !CREDENTIAL_REFERENCE_KEY.matches(it) &&
+                        !CREDENTIAL_PATH_KEY.matches(it)
+                }
         if (offenders.isNotEmpty()) {
             throw ConfigException(
                 "配置文件里出现凭据类键：$offenders —— §9.2 要求「凭据不落文档、不落配置文件」。" +
@@ -716,9 +737,11 @@ object AppConfigLoader {
         // ⚠️ 上面那道防线只判键名，豁免只说了"这些键名可以"——两者合起来仍留一个洞：
         //    把口令写进 credential.storeKey 的值里。故这里对豁免键的值再判一次形状。
         // 路径键的值也要过形状检查（同上：只判键名会留一个"往路径里写口令"的洞）。
-        val badPaths = props.keys.map { it.toString() }
-            .filter { CREDENTIAL_PATH_KEY.matches(it) }
-            .filterNot { CREDENTIAL_PATH_VALUE.matches(props.getProperty(it).orEmpty().trim()) }
+        val badPaths =
+            props.keys
+                .map { it.toString() }
+                .filter { CREDENTIAL_PATH_KEY.matches(it) }
+                .filterNot { CREDENTIAL_PATH_VALUE.matches(props.getProperty(it).orEmpty().trim()) }
         if (badPaths.isNotEmpty()) {
             // ⚠️ 同样只报键名、不回显值。
             throw ConfigException(
@@ -728,16 +751,18 @@ object AppConfigLoader {
             )
         }
 
-        val badReferences = props.keys.map { it.toString() }
-            .filter { CREDENTIAL_REFERENCE_KEY.matches(it) }
-            .filterNot { key ->
-                val value = props.getProperty(key).orEmpty().trim()
-                if (key.endsWith(".credential.env")) {
-                    REFERENCE_HOST.matches(value)
-                } else {
-                    REFERENCE_IDENTIFIER.matches(value)
+        val badReferences =
+            props.keys
+                .map { it.toString() }
+                .filter { CREDENTIAL_REFERENCE_KEY.matches(it) }
+                .filterNot { key ->
+                    val value = props.getProperty(key).orEmpty().trim()
+                    if (key.endsWith(".credential.env")) {
+                        REFERENCE_HOST.matches(value)
+                    } else {
+                        REFERENCE_IDENTIFIER.matches(value)
+                    }
                 }
-            }
         if (badReferences.isNotEmpty()) {
             // ⚠️ 只报键名，**不回显值**：那个值很可能就是口令本身。
             throw ConfigException(
@@ -768,82 +793,103 @@ object AppConfigLoader {
         // ⚠️ 同一类（t76）：插件目录 / 审计文件也是"读的是哪个"取决于站在哪。
         //    交付包里 `app.properties` 与 `plugins/`、`audit.jsonl` 同目录 ⇒ 锚定后行为不变，
         //    但从别处启动不再读错目录。
-        val pluginsDir = raw(ConfigKeys.PLUGINS_DIR)?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { resolveAgainstAnchor(ConfigKeys.PLUGINS_DIR, it) }
-            ?: resolveDefault(ConfigKeys.PLUGINS_DIR, ConfigKeys.PLUGINS_DIR_DEFAULT)
+        val pluginsDir =
+            raw(ConfigKeys.PLUGINS_DIR)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { resolveAgainstAnchor(ConfigKeys.PLUGINS_DIR, it) }
+                ?: resolveDefault(ConfigKeys.PLUGINS_DIR, ConfigKeys.PLUGINS_DIR_DEFAULT)
         val auditRaw = raw(ConfigKeys.AUDIT_PATH)?.trim()
-        val auditPath = when (auditRaw?.lowercase()) {
-            null, "memory", "none" -> null
-            else -> resolveAgainstAnchor(ConfigKeys.AUDIT_PATH, auditRaw)
-        }
+        val auditPath =
+            when (auditRaw?.lowercase()) {
+                null, "memory", "none" -> null
+                else -> resolveAgainstAnchor(ConfigKeys.AUDIT_PATH, auditRaw)
+            }
         val maxConcurrent = intOf(raw(ConfigKeys.MAX_CONCURRENT) ?: "4", ConfigKeys.MAX_CONCURRENT)
         val deviceCapacity = intOf(raw(ConfigKeys.DEVICE_CAPACITY) ?: "1", ConfigKeys.DEVICE_CAPACITY)
-        val inspectionMinIntervalMs = longOf(
-            raw(ConfigKeys.INSPECTION_MIN_INTERVAL_MS) ?: "0",
-            ConfigKeys.INSPECTION_MIN_INTERVAL_MS,
-        ).also {
-            if (it < 0) {
-                throw ConfigException("${ConfigKeys.INSPECTION_MIN_INTERVAL_MS} 不得为负（原样收到：$it）")
+        val inspectionMinIntervalMs =
+            longOf(
+                raw(ConfigKeys.INSPECTION_MIN_INTERVAL_MS) ?: "0",
+                ConfigKeys.INSPECTION_MIN_INTERVAL_MS,
+            ).also {
+                if (it < 0) {
+                    throw ConfigException("${ConfigKeys.INSPECTION_MIN_INTERVAL_MS} 不得为负（原样收到：$it）")
+                }
             }
-        }
         // ★ 巡检前置哨兵：默认 true（产品决定）。只接受 true/false——同 oecm.web.enabled 的理由：
         //   猜 yes/1/on 的语义，猜错的形态是"我明明配了却按默认跑"，而这是一条**写路径**。
-        val sentryStartOnInspection = when (
-            val text = raw(ConfigKeys.SENTRY_START_ON_INSPECTION)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        ) {
-            null, "true" -> true
-            "false" -> false
-            else -> throw ConfigException(
-                "${ConfigKeys.SENTRY_START_ON_INSPECTION} 只接受 true/false（原样收到：$text）——" +
-                    "这是一条写路径（会往设备写 sentry-state=START），不能靠猜。",
+        val sentryStartOnInspection =
+            when (
+                val text = raw(ConfigKeys.SENTRY_START_ON_INSPECTION)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            ) {
+                null, "true" -> true
+                "false" -> false
+                else -> throw ConfigException(
+                    "${ConfigKeys.SENTRY_START_ON_INSPECTION} 只接受 true/false（原样收到：$text）——" +
+                        "这是一条写路径（会往设备写 sentry-state=START），不能靠猜。",
+                )
+            }
+        val logLevel =
+            when (val raw = raw(ConfigKeys.LOG_LEVEL)?.trim()?.takeIf { it.isNotEmpty() }) {
+                null -> LogLevel.INFO
+                else ->
+                    LogLevel.parse(raw) ?: throw ConfigException(
+                        "${ConfigKeys.LOG_LEVEL} 只接受 ${LogLevel.entries.joinToString("|")}（原样收到：'$raw'）。" +
+                            "⚠️ 不静默退回 INFO：那会让『我配了 DEBUG 却没有报文』变成查不出来的怪事。",
+                    )
+            }
+        val logRawMaxBytes =
+            longOf(
+                raw(ConfigKeys.LOG_RAW_MAX_BYTES) ?: "0",
+                ConfigKeys.LOG_RAW_MAX_BYTES,
+            ).also {
+                if (it < 0) {
+                    throw ConfigException("${ConfigKeys.LOG_RAW_MAX_BYTES} 不得为负（0 = 不截断；原样收到：$it）")
+                }
+            }.toInt()
+        val stallTimeoutSettleMs =
+            positiveMillis(
+                raw(ConfigKeys.INSPECTION_STALL_SETTLE_MS),
+                ConfigKeys.INSPECTION_STALL_SETTLE_MS,
+                "60000",
             )
-        }
-        val logLevel = when (val raw = raw(ConfigKeys.LOG_LEVEL)?.trim()?.takeIf { it.isNotEmpty() }) {
-            null -> LogLevel.INFO
-            else -> LogLevel.parse(raw) ?: throw ConfigException(
-                "${ConfigKeys.LOG_LEVEL} 只接受 ${LogLevel.entries.joinToString("|")}（原样收到：'$raw'）。" +
-                    "⚠️ 不静默退回 INFO：那会让『我配了 DEBUG 却没有报文』变成查不出来的怪事。",
+        val stallTimeoutRpcMs =
+            positiveMillis(
+                raw(ConfigKeys.INSPECTION_STALL_RPC_MS),
+                ConfigKeys.INSPECTION_STALL_RPC_MS,
+                "90000",
             )
-        }
-        val logRawMaxBytes = longOf(
-            raw(ConfigKeys.LOG_RAW_MAX_BYTES) ?: "0",
-            ConfigKeys.LOG_RAW_MAX_BYTES,
-        ).also {
-            if (it < 0) {
-                throw ConfigException("${ConfigKeys.LOG_RAW_MAX_BYTES} 不得为负（0 = 不截断；原样收到：$it）")
+        val deviceApprovalPendingTtlMs =
+            longOf(
+                raw(ConfigKeys.DEVICE_APPROVAL_PENDING_TTL_MS) ?: "1800000",
+                ConfigKeys.DEVICE_APPROVAL_PENDING_TTL_MS,
+            )
+        val deviceApprovalTicketTtlMs =
+            longOf(
+                raw(ConfigKeys.DEVICE_APPROVAL_TICKET_TTL_MS) ?: "600000",
+                ConfigKeys.DEVICE_APPROVAL_TICKET_TTL_MS,
+            )
+        val approvalPendingTtlMs =
+            longOf(
+                raw(ConfigKeys.APPROVAL_PENDING_TTL_MS) ?: "300000",
+                ConfigKeys.APPROVAL_PENDING_TTL_MS,
+            ).also {
+                if (it <= 0) {
+                    throw ConfigException(
+                        "${ConfigKeys.APPROVAL_PENDING_TTL_MS} 必须为正（原样收到：$it）——" +
+                            "过期是审批链的必要组成：不给过期等于发长期通行证",
+                    )
+                }
             }
-        }.toInt()
-        val stallTimeoutSettleMs = positiveMillis(
-            raw(ConfigKeys.INSPECTION_STALL_SETTLE_MS), ConfigKeys.INSPECTION_STALL_SETTLE_MS, "60000",
-        )
-        val stallTimeoutRpcMs = positiveMillis(
-            raw(ConfigKeys.INSPECTION_STALL_RPC_MS), ConfigKeys.INSPECTION_STALL_RPC_MS, "90000",
-        )
-        val deviceApprovalPendingTtlMs = longOf(
-            raw(ConfigKeys.DEVICE_APPROVAL_PENDING_TTL_MS) ?: "1800000",
-            ConfigKeys.DEVICE_APPROVAL_PENDING_TTL_MS,
-        )
-        val deviceApprovalTicketTtlMs = longOf(
-            raw(ConfigKeys.DEVICE_APPROVAL_TICKET_TTL_MS) ?: "600000",
-            ConfigKeys.DEVICE_APPROVAL_TICKET_TTL_MS,
-        )
-        val approvalPendingTtlMs = longOf(
-            raw(ConfigKeys.APPROVAL_PENDING_TTL_MS) ?: "300000",
-            ConfigKeys.APPROVAL_PENDING_TTL_MS,
-        ).also {
-            if (it <= 0) {
-                throw ConfigException("${ConfigKeys.APPROVAL_PENDING_TTL_MS} 必须为正（原样收到：$it）——" +
-                    "过期是审批链的必要组成：不给过期等于发长期通行证")
+        val approvalTicketTtlMs =
+            longOf(
+                raw(ConfigKeys.APPROVAL_TICKET_TTL_MS) ?: "60000",
+                ConfigKeys.APPROVAL_TICKET_TTL_MS,
+            ).also {
+                if (it <= 0) {
+                    throw ConfigException("${ConfigKeys.APPROVAL_TICKET_TTL_MS} 必须为正（原样收到：$it）")
+                }
             }
-        }
-        val approvalTicketTtlMs = longOf(
-            raw(ConfigKeys.APPROVAL_TICKET_TTL_MS) ?: "60000",
-            ConfigKeys.APPROVAL_TICKET_TTL_MS,
-        ).also {
-            if (it <= 0) {
-                throw ConfigException("${ConfigKeys.APPROVAL_TICKET_TTL_MS} 必须为正（原样收到：$it）")
-            }
-        }
         if (maxConcurrent < 1) {
             throw ConfigException("有界并发上限必须 ≥ 1（${ConfigKeys.MAX_CONCURRENT}=$maxConcurrent）")
         }
@@ -854,23 +900,29 @@ object AppConfigLoader {
             )
         }
 
-        val sessionRaw = props.stringPropertyNames()
-            .filter { it.startsWith(ConfigKeys.SESSION_PREFIX) }
-            .associateWith { props.getProperty(it) }
-        val pluginRaw = props.stringPropertyNames()
-            .filter { it.startsWith(ConfigKeys.PLUGIN_PREFIX) }
-            .associateWith { props.getProperty(it) }
+        val sessionRaw =
+            props
+                .stringPropertyNames()
+                .filter { it.startsWith(ConfigKeys.SESSION_PREFIX) }
+                .associateWith { props.getProperty(it) }
+        val pluginRaw =
+            props
+                .stringPropertyNames()
+                .filter { it.startsWith(ConfigKeys.PLUGIN_PREFIX) }
+                .associateWith { props.getProperty(it) }
 
-        val hostKey = HostKeyConfig(
-            knownHostsPath = raw(ConfigKeys.HOSTKEY_KNOWN_HOSTS),
-            fingerprints = csvOf(raw(ConfigKeys.HOSTKEY_FINGERPRINTS)),
-            tofuPath = raw(ConfigKeys.HOSTKEY_TOFU),
-        )
-        val trustAnchors = listOfNotNull(
-            hostKey.knownHostsPath?.let { "knownHosts=$it" },
-            hostKey.fingerprints.takeIf { it.isNotEmpty() }?.let { "fingerprints=${it.size} 个" },
-            hostKey.tofuPath?.let { "tofu=$it" },
-        )
+        val hostKey =
+            HostKeyConfig(
+                knownHostsPath = raw(ConfigKeys.HOSTKEY_KNOWN_HOSTS),
+                fingerprints = csvOf(raw(ConfigKeys.HOSTKEY_FINGERPRINTS)),
+                tofuPath = raw(ConfigKeys.HOSTKEY_TOFU),
+            )
+        val trustAnchors =
+            listOfNotNull(
+                hostKey.knownHostsPath?.let { "knownHosts=$it" },
+                hostKey.fingerprints.takeIf { it.isNotEmpty() }?.let { "fingerprints=${it.size} 个" },
+                hostKey.tofuPath?.let { "tofu=$it" },
+            )
         if (trustAnchors.size > 1) {
             throw ConfigException(
                 "对端主机密钥的信任锚给了多个（${trustAnchors.joinToString("；")}）：" +
@@ -884,9 +936,11 @@ object AppConfigLoader {
         val allProps: Map<String, String> = props.stringPropertyNames().associateWith { props.getProperty(it) }
 
         // ★★ §9.7 白名单已删除（t74）：遗留键**拒绝启动**，而不是静默忽略。
-        val removedAdmissionKeys = props.stringPropertyNames()
-            .filter { it.startsWith(ConfigKeys.REMOVED_ADMISSION_PREFIX) }
-            .sorted()
+        val removedAdmissionKeys =
+            props
+                .stringPropertyNames()
+                .filter { it.startsWith(ConfigKeys.REMOVED_ADMISSION_PREFIX) }
+                .sorted()
         if (removedAdmissionKeys.isNotEmpty()) {
             throw ConfigException(
                 "配置里有 ${removedAdmissionKeys.size} 个已删除机制的键（§9.7 纳管白名单，t74 已删除）：" +
@@ -902,9 +956,11 @@ object AppConfigLoader {
         //   · 这两者是"设备的**第二个来源**"，而静默忽略会让运维以为"我在配置里配的设备还在"——
         //     实际它不在设备表里、连不上、也不会出现在面板上（最坏的一类故障：**看起来配过了**）；
         //   · 报错本身就把**现在怎么加设备**讲清楚（见下），故升级成本只是一次知情的确认。
-        val removedDeviceKeys = props.stringPropertyNames()
-            .filter { it.startsWith(ConfigKeys.DEVICE_PREFIX) }
-            .sorted()
+        val removedDeviceKeys =
+            props
+                .stringPropertyNames()
+                .filter { it.startsWith(ConfigKeys.DEVICE_PREFIX) }
+                .sorted()
         if (removedDeviceKeys.isNotEmpty()) {
             throw ConfigException(
                 "配置里有 ${removedDeviceKeys.size} 个已删除机制的键（devices.<设备id>.<字段> 设备档案，t80 已删除）：" +
@@ -917,9 +973,11 @@ object AppConfigLoader {
         }
 
         // ★★ 插件会话锚的**旧键名**（t84）：遗留 ⇒ 拒绝启动，并说清它到底管什么。
-        val removedHostKeyKeys = props.stringPropertyNames()
-            .filter { it.startsWith(ConfigKeys.REMOVED_HOSTKEY_PREFIX) }
-            .sorted()
+        val removedHostKeyKeys =
+            props
+                .stringPropertyNames()
+                .filter { it.startsWith(ConfigKeys.REMOVED_HOSTKEY_PREFIX) }
+                .sorted()
         val removedHostKeyEnv = env.keys.filter { it in ConfigKeys.REMOVED_HOSTKEY_ENV }.sorted()
         if (removedHostKeyKeys.isNotEmpty() || removedHostKeyEnv.isNotEmpty()) {
             throw ConfigException(
@@ -937,37 +995,59 @@ object AppConfigLoader {
         }
 
         // ---- 动态设备表 + 文件凭据库（t74 切片①②）----
-        val storeDb = raw(ConfigKeys.STORE_DB)?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { resolveAgainstAnchor(ConfigKeys.STORE_DB, it) }
-            ?: anchor?.resolve(ConfigKeys.STORE_DB_DEFAULT)?.normalize()
-        val devicesDir = raw(ConfigKeys.DEVICES_DIR)?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { resolveAgainstAnchor(ConfigKeys.DEVICES_DIR, it) }
-            ?: resolveDefault(ConfigKeys.DEVICES_DIR, FileDeviceTable.DIR_DEFAULT)
-        val credentialsFile = raw(ConfigKeys.CREDENTIALS_FILE)?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { resolveAgainstAnchor(ConfigKeys.CREDENTIALS_FILE, it) }
-            ?: resolveDefault(ConfigKeys.CREDENTIALS_FILE, FileCredentialVault.DEFAULT_FILE)
+        val storeDb =
+            raw(ConfigKeys.STORE_DB)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { resolveAgainstAnchor(ConfigKeys.STORE_DB, it) }
+                ?: anchor?.resolve(ConfigKeys.STORE_DB_DEFAULT)?.normalize()
+        val devicesDir =
+            raw(ConfigKeys.DEVICES_DIR)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { resolveAgainstAnchor(ConfigKeys.DEVICES_DIR, it) }
+                ?: resolveDefault(ConfigKeys.DEVICES_DIR, FileDeviceTable.DIR_DEFAULT)
+        val credentialsFile =
+            raw(ConfigKeys.CREDENTIALS_FILE)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { resolveAgainstAnchor(ConfigKeys.CREDENTIALS_FILE, it) }
+                ?: resolveDefault(ConfigKeys.CREDENTIALS_FILE, FileCredentialVault.DEFAULT_FILE)
         // ★ 动态设备：一台一个文件（0600）。它的凭据引用是 `Store(<id>)`（key=deviceId），
         //   信任锚是"已确认的指纹"（**没有 TOFU 这一档**，P9）。
-        val dynamic = FileDeviceTable.readOnly(devicesDir).list().map { d ->
-            DeviceProfile(
-                id = d.id,
-                host = d.host,
-                port = d.port,
-                credential = com.oecm.host.device.CredentialRef.Store(d.id),
-                hostKey = d.fingerprint?.takeIf { it.isNotBlank() }
-                    ?.let { com.oecm.southbound.transport.netconf.HostKeyPolicy.Fingerprints(setOf(it)) },
-            )
-        }
+        val dynamic =
+            FileDeviceTable.readOnly(devicesDir).list().map { d ->
+                DeviceProfile(
+                    id = d.id,
+                    host = d.host,
+                    port = d.port,
+                    credential =
+                        com.oecm.host.device.CredentialRef
+                            .Store(d.id),
+                    hostKey =
+                        d.fingerprint
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let {
+                                com.oecm.southbound.transport.netconf.HostKeyPolicy
+                                    .Fingerprints(setOf(it))
+                            },
+                )
+            }
         // ★ 凭据库（0600）：加载进 CredentialStore，让 `CredentialRef.Store(id)` 取得到。
         //   ⚠️ 这是**启动期装配**的一部分（与令牌文件的加载同一性质），失败即启动失败。
-        runCatching { FileCredentialVault.open(credentialsFile) }.getOrElse { throw ConfigException(it.message ?: "凭据库加载失败") }
+        runCatching { FileCredentialVault.open(credentialsFile) }.getOrElse {
+            throw ConfigException(
+                it.message ?: "凭据库加载失败",
+            )
+        }
 
-        val demo = DemoConfig(
-            port = intOf(raw(ConfigKeys.DEMO_PORT) ?: "0", ConfigKeys.DEMO_PORT),
-            username = raw(ConfigKeys.DEMO_USERNAME) ?: DemoConfig.DEFAULT_USERNAME,
-            samplesDir = raw(ConfigKeys.DEMO_SAMPLES_DIR),
-            pluginJar = raw(ConfigKeys.DEMO_PLUGIN_JAR),
-        )
+        val demo =
+            DemoConfig(
+                port = intOf(raw(ConfigKeys.DEMO_PORT) ?: "0", ConfigKeys.DEMO_PORT),
+                username = raw(ConfigKeys.DEMO_USERNAME) ?: DemoConfig.DEFAULT_USERNAME,
+                samplesDir = raw(ConfigKeys.DEMO_SAMPLES_DIR),
+                pluginJar = raw(ConfigKeys.DEMO_PLUGIN_JAR),
+            )
 
         return AppConfig(
             pluginsDir = pluginsDir,
@@ -984,25 +1064,32 @@ object AppConfigLoader {
             demo = demo,
             hostKey = hostKey,
             // 设备 = **设备表**（唯一来源，t80）。没有信任锚的 ⇒ hostKey=null ⇒ 建连被拒
-            //（fail-closed + P9：动态设备**没有 TOFU 这一档**）。
+            // （fail-closed + P9：动态设备**没有 TOFU 这一档**）。
             devices = dynamic,
             devicesDir = devicesDir,
             credentialsFile = credentialsFile,
-            checksConfigPath = raw(ConfigKeys.CHECKS_CONFIG)?.trim()?.takeIf { it.isNotEmpty() }
-                ?.let { resolveAgainstAnchor(ConfigKeys.CHECKS_CONFIG, it) },
+            checksConfigPath =
+                raw(ConfigKeys.CHECKS_CONFIG)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { resolveAgainstAnchor(ConfigKeys.CHECKS_CONFIG, it) },
             storeDb = storeDb,
             sentryStartOnInspection = sentryStartOnInspection,
             logLevel = logLevel,
             logRawMaxBytes = logRawMaxBytes,
             stallTimeoutSettleMs = stallTimeoutSettleMs,
             stallTimeoutRpcMs = stallTimeoutRpcMs,
-            web = webOf(
-                enabledText = raw(ConfigKeys.WEB_ENABLED),
-                portText = raw(ConfigKeys.WEB_PORT),
-                authFilePath = raw(ConfigKeys.WEB_AUTH_FILE)?.trim()?.takeIf { it.isNotEmpty() }
-                    ?.let { resolveAgainstAnchor(ConfigKeys.WEB_AUTH_FILE, it) }
-                    ?: resolveDefault(ConfigKeys.WEB_AUTH_FILE, WebApiConfig.DEFAULT_AUTH_FILE),
-            ),
+            web =
+                webOf(
+                    enabledText = raw(ConfigKeys.WEB_ENABLED),
+                    portText = raw(ConfigKeys.WEB_PORT),
+                    authFilePath =
+                        raw(ConfigKeys.WEB_AUTH_FILE)
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.let { resolveAgainstAnchor(ConfigKeys.WEB_AUTH_FILE, it) }
+                            ?: resolveDefault(ConfigKeys.WEB_AUTH_FILE, WebApiConfig.DEFAULT_AUTH_FILE),
+                ),
             source = sources.distinct().joinToString(" + "),
         )
     }
@@ -1015,31 +1102,41 @@ object AppConfigLoader {
      * ⚠️ 布尔值只接受 true/false（不接受 1/0/yes）：配置解析不该猜语义，
      *    猜错的形态是"我明明配了 yes 却还是关闭"。
      */
-    private fun webOf(enabledText: String?, portText: String?, authFilePath: Path): WebApiConfig {
+    private fun webOf(
+        enabledText: String?,
+        portText: String?,
+        authFilePath: Path,
+    ): WebApiConfig {
         val enabledRaw = enabledText?.trim()?.takeIf { it.isNotEmpty() } ?: "false"
-        val enabled = when (enabledRaw.lowercase()) {
-            "true" -> true
-            "false" -> false
-            else -> throw ConfigException(
-                "${ConfigKeys.WEB_ENABLED} 只接受 true/false（原样收到：$enabledRaw）——" +
-                    "不猜 yes/1/on 的语义：猜错会表现为'配了却不生效'。",
+        val enabled =
+            when (enabledRaw.lowercase()) {
+                "true" -> true
+                "false" -> false
+                else -> throw ConfigException(
+                    "${ConfigKeys.WEB_ENABLED} 只接受 true/false（原样收到：$enabledRaw）——" +
+                        "不猜 yes/1/on 的语义：猜错会表现为'配了却不生效'。",
+                )
+            }
+        val port =
+            intOf(
+                portText?.trim()?.takeIf { it.isNotEmpty() } ?: WebApiConfig.DEFAULT_PORT.toString(),
+                ConfigKeys.WEB_PORT,
             )
-        }
-        val port = intOf(
-            portText?.trim()?.takeIf { it.isNotEmpty() } ?: WebApiConfig.DEFAULT_PORT.toString(),
-            ConfigKeys.WEB_PORT,
-        )
         if (port !in 0..65535) {
             throw ConfigException("${ConfigKeys.WEB_PORT} 必须在 0..65535 之间（原样收到：$port）")
         }
         return WebApiConfig(enabled = enabled, port = port, authFile = authFilePath)
     }
 
-    private fun intOf(text: String, key: String): Int =
-        text.trim().toIntOrNull() ?: throw ConfigException("$key 需要一个整数（原样收到：$text）")
+    private fun intOf(
+        text: String,
+        key: String,
+    ): Int = text.trim().toIntOrNull() ?: throw ConfigException("$key 需要一个整数（原样收到：$text）")
 
-    private fun longOf(text: String, key: String): Long =
-        text.trim().toLongOrNull() ?: throw ConfigException("$key 需要一个整数（原样收到：$text）")
+    private fun longOf(
+        text: String,
+        key: String,
+    ): Long = text.trim().toLongOrNull() ?: throw ConfigException("$key 需要一个整数（原样收到：$text）")
 
     /**
      * 正整数毫秒配置（卡死阈值这类）。
@@ -1047,7 +1144,11 @@ object AppConfigLoader {
      * ⚠️ 0/负数一律**启动失败**，不夹成默认值：0 的效果是"立刻判卡死"，
      *    而夹成默认值会让"我配了 0 却按 60s 跑"变成查不出来的怪事。
      */
-    private fun positiveMillis(rawValue: String?, key: String, default: String): Long {
+    private fun positiveMillis(
+        rawValue: String?,
+        key: String,
+        default: String,
+    ): Long {
         val value = longOf(rawValue ?: default, key)
         if (value <= 0) {
             throw ConfigException("$key 必须是正整数毫秒（原样收到：$value）——0 等于立刻判卡死，不猜。")
@@ -1057,5 +1158,4 @@ object AppConfigLoader {
 
     private fun csvOf(text: String?): List<String> =
         text?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
-
 }

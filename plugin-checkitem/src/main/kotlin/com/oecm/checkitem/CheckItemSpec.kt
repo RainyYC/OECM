@@ -36,7 +36,6 @@ import java.time.Duration
  *    不一致时测试红——这是唯一能挡住"改了 id 忘了改 properties"的手段。
  */
 object CheckItemSpec {
-
     /** 插件 id（注册表主键）。与 jar 的 artifact 名 `oecm-plugin-checkitem` 呼应。 */
     const val PLUGIN_ID: String = "plugin-checkitem"
 
@@ -90,24 +89,26 @@ object CheckItemSpec {
      * ⚠️ `allowCrossAware = false`：交叉感知是同一个被证伪推导的配套开关，
      *    与本项的判据会给出互相矛盾的期望。
      */
-    val PROFILE: CheckConfigProfile = CheckConfigProfile(
-        label = "检查项 3",
-        allowedKinds = listOf(RuleKind.POWER_BY_FIBER_PRESENCE, RuleKind.NOT_EQUALS),
-        requiredBaseKind = RuleKind.POWER_BY_FIBER_PRESENCE,
-        allowCrossAware = false,
-        whereGaps = mapOf("board_model" to ConfigCommon.BOARD_MODEL_GAP),
-    )
+    val PROFILE: CheckConfigProfile =
+        CheckConfigProfile(
+            label = "检查项 3",
+            allowedKinds = listOf(RuleKind.POWER_BY_FIBER_PRESENCE, RuleKind.NOT_EQUALS),
+            requiredBaseKind = RuleKind.POWER_BY_FIBER_PRESENCE,
+            allowCrossAware = false,
+            whereGaps = mapOf("board_model" to ConfigCommon.BOARD_MODEL_GAP),
+        )
 
     /** 插件提供的能力（与 properties 文件里的 `provides` 必须逐字一致）。 */
     val CAPABILITY: Capability = Capability(CAPABILITY_NAME, CAPABILITY_VERSION)
 
     /** 插件描述符（§6.2）。 */
-    val DESCRIPTOR: PluginDescriptor = PluginDescriptor(
-        id = PLUGIN_ID,
-        spiVersion = SPI_VERSION,
-        provides = listOf(CAPABILITY),
-        requires = REQUIREMENTS,
-    )
+    val DESCRIPTOR: PluginDescriptor =
+        PluginDescriptor(
+            id = PLUGIN_ID,
+            spiVersion = SPI_VERSION,
+            provides = listOf(CAPABILITY),
+            requires = REQUIREMENTS,
+        )
 
     // ---- 审计动作名（§9.1：插件只描述"我做了什么"，who 由核心补全）----
 

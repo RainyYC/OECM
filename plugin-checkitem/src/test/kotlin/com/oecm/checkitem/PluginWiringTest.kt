@@ -44,7 +44,6 @@ import java.util.ServiceLoader
 import java.util.concurrent.atomic.AtomicInteger
 
 class PluginWiringTest {
-
     // ========================================================================
     // SPI 声明（写错 = 热插拔彻底失效，且没有报错）
     // ========================================================================
@@ -74,7 +73,8 @@ class PluginWiringTest {
         val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
 
         assertEquals(
-            listOf(InputPowerCheckItem::class.java.name), lines,
+            listOf(InputPowerCheckItem::class.java.name),
+            lines,
             "SPI 声明必须是实现类的全限定名（每行一个，允许 # 注释）",
         )
         assertFalse(text.isBlank(), "SPI 声明文件不得为空")
@@ -93,14 +93,24 @@ class PluginWiringTest {
         assertEquals(d.id, props.getProperty("id"), "清单 id 与代码 descriptor.id 不一致")
         assertEquals(d.spiVersion, props.getProperty("spiVersion"), "清单 spiVersion 与代码不一致")
 
-        val provides = props.getProperty("provides").orEmpty()
-            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            .map { Capability.parseOrNull(it) ?: error("provides 项无法解析：'$it'") }
+        val provides =
+            props
+                .getProperty("provides")
+                .orEmpty()
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { Capability.parseOrNull(it) ?: error("provides 项无法解析：'$it'") }
         assertEquals(d.provides, provides, "清单 provides 与代码不一致：加载器会按清单规划，运行期按实例校验")
 
-        val requires = props.getProperty("requires").orEmpty()
-            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            .map { CapabilityRequirement.parseOrNull(it) ?: error("requires 项无法解析：'$it'") }
+        val requires =
+            props
+                .getProperty("requires")
+                .orEmpty()
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { CapabilityRequirement.parseOrNull(it) ?: error("requires 项无法解析：'$it'") }
         assertEquals(d.requires, requires, "清单 requires 与代码不一致")
         assertTrue(requires.isEmpty(), "本插件不依赖任何能力（§15 红线 1：输入来自注入的 snapshot）")
     }
@@ -130,11 +140,15 @@ class PluginWiringTest {
             "找不到 ${buildFile.absolutePath}：本断言依赖 Gradle 以【模块目录】为测试工作目录",
         )
         val text = buildFile.readText()
-        val projectDeps = Regex("""project\("([^"]+)"\)""")
-            .findAll(text).map { it.groupValues[1] }.toSet()
+        val projectDeps =
+            Regex("""project\("([^"]+)"\)""")
+                .findAll(text)
+                .map { it.groupValues[1] }
+                .toSet()
 
         assertEquals(
-            setOf(":plugin-api"), projectDeps,
+            setOf(":plugin-api"),
+            projectDeps,
             "插件只允许依赖 plugin-api（§6.2）。current=$projectDeps。" +
                 "依赖实现模块（host/session/plugin-loader/southbound）会让插件在别人的类加载器里" +
                 "被重新加载一份 SPI 接口，ServiceLoader 静默发现不到实现。",
@@ -206,18 +220,20 @@ class PluginWiringTest {
         val ctx = FakeCheckContext(snapshot, Cfg.check3())
 
         val neverLoaded = InputPowerCheckItem()
-        val e1 = assertThrows(IllegalStateException::class.java) {
-            kotlinx.coroutines.runBlocking { neverLoaded.run(ctx) }
-        }
+        val e1 =
+            assertThrows(IllegalStateException::class.java) {
+                kotlinx.coroutines.runBlocking { neverLoaded.run(ctx) }
+            }
         assertTrue(e1.message!!.contains("STARTED"), e1.message!!)
 
         val stopped = InputPowerCheckItem()
         stopped.onLoad(FakeCoreContext())
         stopped.onStart()
         stopped.onStop()
-        val e2 = assertThrows(IllegalStateException::class.java) {
-            kotlinx.coroutines.runBlocking { stopped.run(ctx) }
-        }
+        val e2 =
+            assertThrows(IllegalStateException::class.java) {
+                kotlinx.coroutines.runBlocking { stopped.run(ctx) }
+            }
         assertTrue(e2.message!!.contains("onStop") || e2.message!!.contains("STOPPED"), e2.message!!)
     }
 
@@ -233,11 +249,12 @@ class PluginWiringTest {
 
         assertEquals(InputPowerCheckItem.Lifecycle.UNLOADED, item.currentLifecycle)
 
-        val leftoverReferences = item::class.java.declaredFields.mapNotNull { f ->
-            f.isAccessible = true
-            val v = f.get(item)
-            if (v is com.oecm.plugin.CoreContext) "${f.name}=${v::class.java.name}" else null
-        }
+        val leftoverReferences =
+            item::class.java.declaredFields.mapNotNull { f ->
+                f.isAccessible = true
+                val v = f.get(item)
+                if (v is com.oecm.plugin.CoreContext) "${f.name}=${v::class.java.name}" else null
+            }
         assertTrue(
             leftoverReferences.isEmpty(),
             "onUnload 后仍持有 CoreContext 引用 → ClassLoader 无法回收（§6.3）：$leftoverReferences",
@@ -333,10 +350,11 @@ class PluginWiringTest {
     @Test
     @DisplayName("§13.4 结果状态只用文档定义的枚举值（本插件不得自造状态）")
     fun statusesAreFromTheFrozenEnum() {
-        val snapshot = Fx.snapshot(
-            ports = listOf(Fx.dark("PORT-1-1-1"), Fx.lit("PORT-1-1-2", -10.0)),
-            links = listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")),
-        )
+        val snapshot =
+            Fx.snapshot(
+                ports = listOf(Fx.dark("PORT-1-1-1"), Fx.lit("PORT-1-1-2", -10.0)),
+                links = listOf(Fx.twoWay("PORT-1-1-1", "PORT-1-1-2")),
+            )
         val seen = Fx.runCheck(snapshot, Cfg.check3()).map { it.status }.toSet()
         val allowed = CheckStatus.entries.toSet()
         assertTrue(allowed.containsAll(seen), "出现了 §13.4 之外的状态：${seen - allowed}")
@@ -365,12 +383,13 @@ class PluginWiringTest {
     }
 
     /** 设备访问面（Rpc / Reply / 会话 / 驱动）——本插件的成员里一个都不该出现。 */
-    private val deviceAccessTypes = setOf(
-        Rpc::class.java.name,
-        Reply::class.java.name,
-        ManagedSession::class.java.name,
-        "com.oecm.plugin.DeviceDriver",
-    )
+    private val deviceAccessTypes =
+        setOf(
+            Rpc::class.java.name,
+            Reply::class.java.name,
+            ManagedSession::class.java.name,
+            "com.oecm.plugin.DeviceDriver",
+        )
 
     private fun assertNoDeviceAccess(cls: Class<*>) {
         val offenders = mutableListOf<String>()
@@ -379,7 +398,8 @@ class PluginWiringTest {
         }
         for (m in cls.declaredMethods) {
             if (m.returnType.name in deviceAccessTypes) offenders += "方法 ${m.name} 返回 ${m.returnType.name}"
-            m.parameterTypes.filter { it.name in deviceAccessTypes }
+            m.parameterTypes
+                .filter { it.name in deviceAccessTypes }
                 .forEach { offenders += "方法 ${m.name} 参数 ${it.name}" }
         }
         assertTrue(

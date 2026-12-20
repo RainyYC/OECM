@@ -20,7 +20,6 @@ import java.nio.file.Path
  * 界面上按"缺失/未跑"呈现，既不是通过也不是不合格。
  */
 class ConclusionPartialDataTest {
-
     private fun xml(name: String): String =
         requireNotNull(javaClass.getResourceAsStream("/fixtures/$name")) {
             "缺少测试 fixture：/fixtures/$name"
@@ -57,7 +56,10 @@ class ConclusionPartialDataTest {
         store.devices.insert(DeviceRow("DEV1", "127.0.0.1", 830, "SHA256:x", 1, 1L, "t"))
     }
 
-    private fun seed(data: DeviceDataStore, vararg kinds: Pair<String, String>) {
+    private fun seed(
+        data: DeviceDataStore,
+        vararg kinds: Pair<String, String>,
+    ) {
         kinds.forEach { (kind, file) ->
             data.refresh(
                 device = "DEV1",
@@ -72,7 +74,9 @@ class ConclusionPartialDataTest {
 
     @Test
     @DisplayName("★★ 只有组件数据 ⇒ 依赖告警/拓扑/交叉的检查项记 DATA_NOT_COLLECTED（不许绿）")
-    fun missingDataIsNotPass(@TempDir dir: Path) {
+    fun missingDataIsNotPass(
+        @TempDir dir: Path,
+    ) {
         val rt = runtime(dir)
         try {
             seed(rt.deviceData, DeviceDataStore.Kind.COMPONENTS to "reply-get-components.xml")
@@ -82,7 +86,11 @@ class ConclusionPartialDataTest {
 
             // 缺的三类要如实报出来
             assertEquals(
-                listOf(DeviceDataStore.Kind.LINKS, DeviceDataStore.Kind.TOPOLOGIES, DeviceDataStore.Kind.ALARMS).sorted(),
+                listOf(
+                    DeviceDataStore.Kind.LINKS,
+                    DeviceDataStore.Kind.TOPOLOGIES,
+                    DeviceDataStore.Kind.ALARMS,
+                ).sorted(),
                 ok.missing.sorted(),
             )
 
@@ -105,7 +113,9 @@ class ConclusionPartialDataTest {
 
     @Test
     @DisplayName("★ 数据齐全 ⇒ 不再有多余的 DATA_NOT_COLLECTED（这条网不能把正常情况也判掉）")
-    fun completeDataRunsEverything(@TempDir dir: Path) {
+    fun completeDataRunsEverything(
+        @TempDir dir: Path,
+    ) {
         val rt = runtime(dir)
         try {
             seed(

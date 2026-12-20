@@ -21,7 +21,6 @@ import java.time.Instant
 // ============================================================================
 
 internal object PortLedFx {
-
     fun port(
         name: String,
         rxFault: String? = null,
@@ -45,35 +44,38 @@ internal object PortLedFx {
     fun dark(name: String): Component = port(name, rxFault = "false", txFault = "false")
 
     /** 网管口：§1.3 —— 没有这两个 property（故不属本项范围）。 */
-    fun mgmt(name: String): Component = Component(
-        name = name,
-        description = null,
-        type = ComponentType.PORT,
-        operStatus = null,
-        properties = mapOf("patch-version" to "1.0"),
-    )
+    fun mgmt(name: String): Component =
+        Component(
+            name = name,
+            description = null,
+            type = ComponentType.PORT,
+            operStatus = null,
+            properties = mapOf("patch-version" to "1.0"),
+        )
 
     fun snapshot(
         components: List<Component>,
         missing: Set<MissingPathKey> = emptySet(),
         links: List<CrossLink> = emptyList(),
-    ): DeviceSnapshot = DeviceSnapshot(
-        deviceRef = DeviceRef("OXC-1"),
-        takenAt = Instant.parse("2026-01-01T00:00:00Z"),
-        components = components,
-        opticalPorts = emptyMap(),
-        crossLinks = links,
-        alarms = emptyList(),
-        missingPaths = missing,
-    )
+    ): DeviceSnapshot =
+        DeviceSnapshot(
+            deviceRef = DeviceRef("OXC-1"),
+            takenAt = Instant.parse("2026-01-01T00:00:00Z"),
+            components = components,
+            opticalPorts = emptyMap(),
+            crossLinks = links,
+            alarms = emptyList(),
+            missingPaths = missing,
+        )
 
-    fun missingProperty(component: String, propertyName: String): MissingPathKey =
-        MissingPathKey.of(component, LedReading.leafPathOf(propertyName))
+    fun missingProperty(
+        component: String,
+        propertyName: String,
+    ): MissingPathKey = MissingPathKey.of(component, LedReading.leafPathOf(propertyName))
 }
 
 /** 检查项 10 的配置构造（属性名与角色表都来自配置）。 */
 internal object CfgLed {
-
     /** 检查项 10 的配置（属性名与角色表都来自配置）。 */
     fun check10(
         properties: List<String>? = listOf("rx-port-fault", "tx-port-fault"),
@@ -97,9 +99,10 @@ internal object CfgLed {
     }
 
     /** §3 的设备角色表里"业务口"这一条（检查项 10 的范围）。 */
-    val BUSINESS_ROLE_ONLY: List<Map<String, Any?>> = listOf(
-        mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-(B?[0-9]{1,3})$"),
-    )
+    val BUSINESS_ROLE_ONLY: List<Map<String, Any?>> =
+        listOf(
+            mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-(B?[0-9]{1,3})$"),
+        )
 
     /**
      * §3 的完整角色表（9 条规则，含 SR1/SR2/MONT/MONR/ST1-4 这些**非业务口**）。
@@ -110,5 +113,7 @@ internal object CfgLed {
     val DEVICE_ROLE_TABLE_FOR_TEN: List<Map<String, Any?>> = Cfg.DEVICE_ROLE_TABLE
 }
 
-internal fun runFaultLed(snapshot: DeviceSnapshot, config: Map<String, Any?>): List<CheckResult> =
-    runItem(PortFaultLedCheckItem(), snapshot, config)
+internal fun runFaultLed(
+    snapshot: DeviceSnapshot,
+    config: Map<String, Any?>,
+): List<CheckResult> = runItem(PortFaultLedCheckItem(), snapshot, config)

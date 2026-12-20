@@ -26,14 +26,17 @@ package com.oecm.host.security
 
 /** 凭据库契约（**唯一一份**）。 */
 interface CredentialVault {
-
     /** 在库的设备 id（**不含任何口令**）。 */
     fun ids(): List<String>
 
     fun has(id: String): Boolean
 
     /** 写/覆盖一条：**文件与内存一起生效**（`CredentialStore` 是进程内取凭据的唯一通路）。 */
-    fun put(id: String, username: String, secret: Secret)
+    fun put(
+        id: String,
+        username: String,
+        secret: Secret,
+    )
 
     /** 删一条（**删设备时连带调用**）。@return 是否本来就有 */
     fun remove(id: String): Boolean

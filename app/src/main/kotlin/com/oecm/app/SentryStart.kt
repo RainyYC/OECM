@@ -61,7 +61,6 @@ import java.time.Clock
 import java.time.Duration
 
 internal object SentryStart {
-
     // ---- 报文里的命名空间（逐层如此；R2 实测，写错就是 unknown-element，见 mock 需求 A16）----
 
     /** `components`（openconfig platform）。 */
@@ -76,8 +75,9 @@ internal object SentryStart {
     /** 一次触发的口数上限（= 真机 PORT 组件总数 284；超过它一定是报文写错了）。 */
     const val MAX_PORTS: Int = 284
 
-    /** 轮询预算：设备实测 ~1.2s 落定；给 10s 是给"慢一点的设备/慢速测试模式"留的余量。 */
-    /** 轮询预算：3 口实测 ~1.2s 落定；272 口时一次轮询 get 就要 ~4s，故给 60s（真机 2026-10-26 实测）。 */
+    // 轮询预算：设备实测 ~1.2s 落定；给 10s 是给"慢一点的设备/慢速测试模式"留的余量。
+    // 轮询预算：3 口实测 ~1.2s 落定；272 口时一次轮询 get 就要 ~4s，故给 60s（真机 2026-10-26 实测）。
+
     /**
      * **卡死**阈值（哨兵落定阶段）：多久没有任何心跳就放弃等待。
      *
@@ -91,7 +91,8 @@ internal object SentryStart {
      */
     val DEFAULT_STALL_TIMEOUT_MS: Long = 60_000
 
-    /** 轮询间隔：真机 TESTING 窗口 ~0.4~1.2s，300ms 足够看到它，又不会把设备打满。 */
+    // 轮询间隔：真机 TESTING 窗口 ~0.4~1.2s，300ms 足够看到它，又不会把设备打满。
+
     /**
      * 轮询间隔（毫秒）的**下限**——默认 **2 秒**。
      *
@@ -113,8 +114,7 @@ internal object SentryStart {
      *    单条等 30s 的话，一个卡住的设备会把请求挂住两分钟、
      *    期间设备上还挂着一个 pending confirmed（更别提运维早已等到超时）。
      *    10s 与整条轮询预算同量级：比它更久的单条等待，不如早点把"结果未知"告诉调用方。
-     */
-    /**
+     *
      * 单条 RPC 上限。
      *
      * ⚠️ 从 10s 提到 60s：真机 272 口 `commit confirmed` 的回复**实测 13.8s**（2026-10-26 .156），
@@ -128,7 +128,6 @@ internal object SentryStart {
 
     /** 一次流程的结局。**每一种**都要能被调用方映射成一个明确的处置（不是一句话）。 */
     internal sealed interface Outcome {
-
         /** 写下去了（终态可能是 NORMAL/FAILED/FAULT/OXC_EXIST/UNKNOWN，也可能没落定）。 */
         data class Settled(
             val sessionId: String,
@@ -170,10 +169,15 @@ internal object SentryStart {
         ) : Outcome
 
         /** 等设备回复超时 ⇒ **这次写的结果未知**（设备可能已经执行了）。 */
-        data class TimedOut(val message: String) : Outcome
+        data class TimedOut(
+            val message: String,
+        ) : Outcome
 
         /** 其它失败（连接/解析等）。 */
-        data class Failed(val reason: String, val message: String?) : Outcome
+        data class Failed(
+            val reason: String,
+            val message: String?,
+        ) : Outcome
     }
 
     /**
@@ -215,77 +219,83 @@ internal object SentryStart {
         require(ports.size <= MAX_PORTS) { "一次触发最多 $MAX_PORTS 个口（收到 ${ports.size}）" }
 
         val startedNanos = System.nanoTime()
-        val capped = if (sessionConfig.requestTimeout > MAX_RPC_TIMEOUT) {
-            sessionConfig.copy(requestTimeout = MAX_RPC_TIMEOUT)
-        } else {
-            sessionConfig
-        }
-        val arbiter = SessionArbiter(
-            factory = SingleSessionFactory(profile, credential, hostKey, clock, transportFactory),
-            config = capped,
-            clock = clock,
-        )
+        val capped =
+            if (sessionConfig.requestTimeout > MAX_RPC_TIMEOUT) {
+                sessionConfig.copy(requestTimeout = MAX_RPC_TIMEOUT)
+            } else {
+                sessionConfig
+            }
+        val arbiter =
+            SessionArbiter(
+                factory = SingleSessionFactory(profile, credential, hostKey, clock, transportFactory),
+                config = capped,
+                clock = clock,
+            )
         try {
             // ① 同一会话里：edit → confirmed-commit
-            val opened = runBlocking {
-                arbiter.rpcSequence(
-                    deviceRef,
-                    listOf(
-                        NetconfXml.editConfigCandidate(renderPayload(ports, dir)),
-                        NetconfXml.confirmedCommit(confirmTimeout),
-                    ),
-                )
-            }
+            val opened =
+                runBlocking {
+                    arbiter.rpcSequence(
+                        deviceRef,
+                        listOf(
+                            NetconfXml.editConfigCandidate(renderPayload(ports, dir)),
+                            NetconfXml.confirmedCommit(confirmTimeout),
+                        ),
+                    )
+                }
             val sessionId = opened.first().call.sessionId
 
             // ② 同一会话里轮询（设备实测 ~0.4s 可读到 TESTING，~1.2s 落定）
-            val polled = try {
-                pollUntilSettled(
-                    arbiter = arbiter,
-                    device = deviceRef,
-                    ports = ports,
-                    dir = dir,
-                    stallTimeoutMs = stallTimeoutMs,
-                    intervalMs = pollIntervalMs,
-                    onProgress = onProgress,
-                )
-            } catch (e: NetconfRpcErrorException) {
-                // 轮询被设备拒绝：先补一次确认（把 pending 收掉），再按设备错误分流。
-                runCatching { confirmOnSameSession(arbiter, deviceRef, sessionId) }
-                return deviceError(e)
-            } catch (e: Throwable) {
-                // ⚠️ 轮询失败 ≠ 改动没生效。且设备上此刻可能挂着 pending confirmed
-                //    （R2：断会话不回滚；而活着但没确认的 pending 会在 confirm-timeout 后回滚）。
-                //    故先**尽力补一次确认**，再把失败如实报出（别把它吞成"成功"）。
-                val confirmFailure = runCatching { confirmOnSameSession(arbiter, deviceRef, sessionId) }
-                    .exceptionOrNull()
-                log.warn("哨兵启动后轮询失败（device=${deviceRef.opaqueId}）：${e::class.simpleName}: ${e.message}", e)
-                if (confirmFailure is SessionChangedException) {
-                    // 会话已经不在了 ⇒ 这是对调用方**最要紧**的那条事实（确认没发出、改动可能已生效）。
-                    return confirmFailure.toOutcome()
+            val polled =
+                try {
+                    pollUntilSettled(
+                        arbiter = arbiter,
+                        device = deviceRef,
+                        ports = ports,
+                        dir = dir,
+                        stallTimeoutMs = stallTimeoutMs,
+                        intervalMs = pollIntervalMs,
+                        onProgress = onProgress,
+                    )
+                } catch (e: NetconfRpcErrorException) {
+                    // 轮询被设备拒绝：先补一次确认（把 pending 收掉），再按设备错误分流。
+                    runCatching { confirmOnSameSession(arbiter, deviceRef, sessionId) }
+                    return deviceError(e)
+                } catch (e: Throwable) {
+                    // ⚠️ 轮询失败 ≠ 改动没生效。且设备上此刻可能挂着 pending confirmed
+                    //    （R2：断会话不回滚；而活着但没确认的 pending 会在 confirm-timeout 后回滚）。
+                    //    故先**尽力补一次确认**，再把失败如实报出（别把它吞成"成功"）。
+                    val confirmFailure =
+                        runCatching { confirmOnSameSession(arbiter, deviceRef, sessionId) }
+                            .exceptionOrNull()
+                    log.warn("哨兵启动后轮询失败（device=${deviceRef.opaqueId}）：${e::class.simpleName}: ${e.message}", e)
+                    if (confirmFailure is SessionChangedException) {
+                        // 会话已经不在了 ⇒ 这是对调用方**最要紧**的那条事实（确认没发出、改动可能已生效）。
+                        return confirmFailure.toOutcome()
+                    }
+                    confirmFailure?.let {
+                        log.warn("轮询失败后补发确认也失败（device=${deviceRef.opaqueId}）：${it.message}", it)
+                    }
+                    return when (e) {
+                        is NetconfTimeoutException -> Outcome.TimedOut(e.message ?: "等待设备回复超时")
+                        is SessionChangedException -> e.toOutcome()
+                        else -> Outcome.Failed(e::class.simpleName ?: "Throwable", e.message)
+                    }
                 }
-                confirmFailure?.let {
-                    log.warn("轮询失败后补发确认也失败（device=${deviceRef.opaqueId}）：${it.message}", it)
-                }
-                return when (e) {
-                    is NetconfTimeoutException -> Outcome.TimedOut(e.message ?: "等待设备回复超时")
-                    is SessionChangedException -> e.toOutcome()
-                    else -> Outcome.Failed(e::class.simpleName ?: "Throwable", e.message)
-                }
-            }
 
             // ③ 显式确认：**不依赖设备自动回滚**（R2 实测：断会话不回滚 = 隐式确认）
-            val confirmed = try {
-                confirmOnSameSession(arbiter, deviceRef, sessionId)
-            } catch (e: SessionChangedException) {
-                return e.toOutcome()
-            } catch (e: NetconfRpcErrorException) {
-                return deviceError(e)
-            } catch (e: NetconfTimeoutException) {
-                return Outcome.TimedOut(e.message ?: "等待确认 commit 回复超时")
-            } catch (e: Throwable) {
-                return Outcome.Failed(e::class.simpleName ?: "Throwable", e.message)
-            }
+            val confirmed =
+                try {
+                    confirmOnSameSession(arbiter, deviceRef, sessionId)
+                } catch (e: SessionChangedException) {
+                    return e.toOutcome()
+                } catch (e: NetconfRpcErrorException) {
+                    return deviceError(e)
+                } catch (e: NetconfTimeoutException) {
+                    return Outcome.TimedOut(e.message ?: "等待确认 commit 回复超时")
+                } catch (e: Throwable) {
+                    return Outcome.Failed(e::class.simpleName ?: "Throwable", e.message)
+                }
 
             return Outcome.Settled(
                 sessionId = sessionId,
@@ -321,11 +331,23 @@ internal object SentryStart {
 
     private fun deviceError(e: NetconfRpcErrorException): Outcome {
         val inUse = e.errors.any { it.errorTag?.equals("in-use", ignoreCase = true) == true }
-        val appTag = Regex("""<error-app-tag>([^<]*)</error-app-tag>""")
-            .find(e.replyXml)?.groupValues?.get(1)
-        val tags = e.errors.filterNot { it.isWarning }.mapNotNull { it.errorTag }.distinct().joinToString(",")
-        val message = e.errors.filterNot { it.isWarning }
-            .mapNotNull { it.message }.distinct().joinToString("；")
+        val appTag =
+            Regex("""<error-app-tag>([^<]*)</error-app-tag>""")
+                .find(e.replyXml)
+                ?.groupValues
+                ?.get(1)
+        val tags =
+            e.errors
+                .filterNot { it.isWarning }
+                .mapNotNull { it.errorTag }
+                .distinct()
+                .joinToString(",")
+        val message =
+            e.errors
+                .filterNot { it.isWarning }
+                .mapNotNull { it.message }
+                .distinct()
+                .joinToString("；")
         return if (inUse) {
             Outcome.InUse(tags.ifEmpty { "in-use" }, appTag, message)
         } else {
@@ -333,11 +355,12 @@ internal object SentryStart {
         }
     }
 
-    private fun SessionChangedException.toOutcome(): Outcome.SessionChanged = Outcome.SessionChanged(
-        expectedSessionId = expectedSessionId,
-        actualSessionId = actualSessionId,
-        detail = detail,
-    )
+    private fun SessionChangedException.toOutcome(): Outcome.SessionChanged =
+        Outcome.SessionChanged(
+            expectedSessionId = expectedSessionId,
+            actualSessionId = actualSessionId,
+            detail = detail,
+        )
 
     // ========================================================================
     // 轮询 / 确认
@@ -402,9 +425,10 @@ internal object SentryStart {
         var lastRpcLabel = "（还没有 RPC 完成）"
         while (true) {
             val getStartNanos = System.nanoTime()
-            val reply = runBlocking {
-                arbiter.rpcSequence(device, listOf(NetconfXml.getSubtree(filter)))
-            }.single().reply
+            val reply =
+                runBlocking {
+                    arbiter.rpcSequence(device, listOf(NetconfXml.getSubtree(filter)))
+                }.single().reply
             lastGetMs = (System.nanoTime() - getStartNanos) / 1_000_000
             polls++
             // 信号①：一条 RPC 回来了（只说明连接活着）。
@@ -412,9 +436,13 @@ internal object SentryStart {
             lastRpcLabel = "哨兵轮询 get（第 $polls 次，返回 ${reply.xml.length} 字节）"
 
             val parsed = parser.parseComponents(reply.xml)
-            latest = ports.associateWith { port ->
-                parsed.opticalPorts[port]?.sentry(dir)?.sentryState?.name ?: SentryState.UNKNOWN.name
-            }
+            latest =
+                ports.associateWith { port ->
+                    parsed.opticalPorts[port]
+                        ?.sentry(dir)
+                        ?.sentryState
+                        ?.name ?: SentryState.UNKNOWN.name
+                }
             if (latest.values.any { it == SentryState.TESTING.name }) seenTesting = true
 
             // ★ 进度（估算）：已离开 TESTING 的可测口 / 可测口总数 + ETA。
@@ -427,8 +455,15 @@ internal object SentryStart {
             onProgress?.invoke(next)
 
             if (latest.values.none { it == SentryState.TESTING.name }) {
-                return Polled(latest, seenTesting, stalled = false, lastRpcLabel = "", sinceHeartbeatMs = 0,
-                    polls = polls, progress = next)
+                return Polled(
+                    latest,
+                    seenTesting,
+                    stalled = false,
+                    lastRpcLabel = "",
+                    sinceHeartbeatMs = 0,
+                    polls = polls,
+                    progress = next,
+                )
             }
             val sinceHeartbeatMs = (System.nanoTime() - lastProgressNanos) / 1_000_000
             if (sinceHeartbeatMs >= stallTimeoutMs) {
@@ -460,14 +495,15 @@ internal object SentryStart {
         device: DeviceRef,
         expectedSessionId: String,
     ): Boolean {
-        val current = arbiter.currentSessionId(device)
-            ?: throw SessionChangedException(
-                device = device,
-                expectedSessionId = expectedSessionId,
-                actualSessionId = SessionArbiter.CLOSED_SESSION,
-                failedAtIndex = 2,
-                detail = "确认前会话已不存在（第 3 条 RPC：空 commit 未下发）",
-            )
+        val current =
+            arbiter.currentSessionId(device)
+                ?: throw SessionChangedException(
+                    device = device,
+                    expectedSessionId = expectedSessionId,
+                    actualSessionId = SessionArbiter.CLOSED_SESSION,
+                    failedAtIndex = 2,
+                    detail = "确认前会话已不存在（第 3 条 RPC：空 commit 未下发）",
+                )
         if (current != expectedSessionId) {
             throw SessionChangedException(
                 device = device,
@@ -510,18 +546,22 @@ internal object SentryStart {
      * ⚠️ 端口名由调用方校验过字符集（HTTP 路由在 [SentryStartRoutes.parseRequest] 里做；
      *    巡检前置用的名字来自**设备自己返回的快照**，不可能含 XML 元字符）。
      */
-    fun renderPayload(ports: List<String>, dir: SentryDirection): String = buildString {
-        append("<components xmlns=\"").append(NS_OC_PLATFORM).append("\">")
-        for (port in ports) {
-            append("<component><name>").append(port).append("</name>")
-            append("<optical-port xmlns=\"").append(NS_OC_TRANSPORT_LINE).append("\"><config>")
-            append("<sentry-config xmlns=\"").append(NS_HW_DC_OXC_INTERFACE).append("\">")
-            append("<dir>").append(dir.name.lowercase()).append("</dir>")
-            append("<sentry-state>").append(SentryState.START.name).append("</sentry-state>")
-            append("</sentry-config></config></optical-port></component>")
+    fun renderPayload(
+        ports: List<String>,
+        dir: SentryDirection,
+    ): String =
+        buildString {
+            append("<components xmlns=\"").append(NS_OC_PLATFORM).append("\">")
+            for (port in ports) {
+                append("<component><name>").append(port).append("</name>")
+                append("<optical-port xmlns=\"").append(NS_OC_TRANSPORT_LINE).append("\"><config>")
+                append("<sentry-config xmlns=\"").append(NS_HW_DC_OXC_INTERFACE).append("\">")
+                append("<dir>").append(dir.name.lowercase()).append("</dir>")
+                append("<sentry-state>").append(SentryState.START.name).append("</sentry-state>")
+                append("</sentry-config></config></optical-port></component>")
+            }
+            append("</components>")
         }
-        append("</components>")
-    }
 
     /**
      * 轮询用的 subtree 过滤器（只带 list key）。
@@ -531,8 +571,7 @@ internal object SentryStart {
      *    （[pollUntilSettled] 就是这么做的），不假设回复只含过滤项。
      * ⚠️ 规格 §4.8 禁止"逐口 RPC"：多个口在**一个**过滤器里（`<component>` 重复），
      *    一次 get 读全部，不是每口一次。
-     */
-    /**
+     *
      * 轮询用的 subtree 过滤器：**不带口名单**，只选 `components` 整棵子树。
      *
      * ⚠️⚠️ 真机实测（2026-10-26 .156，272 口）决定了这个形态：
@@ -550,7 +589,11 @@ internal object SentryStart {
      *    （它是"没有单一终态"的如实表达，逐口真值在 `statesByPort` 里）。
      *    判卡死同样是 `UNKNOWN`（此时看到的还是 TESTING——用 `stalled` 区分）。
      */
-    fun terminalStateOf(ports: List<String>, statesByPort: Map<String, String>, stalled: Boolean): String {
+    fun terminalStateOf(
+        ports: List<String>,
+        statesByPort: Map<String, String>,
+        stalled: Boolean,
+    ): String {
         if (stalled) return SentryState.UNKNOWN.name
         val states = ports.mapNotNull { statesByPort[it] }.distinct()
         return states.singleOrNull() ?: SentryState.UNKNOWN.name
@@ -569,7 +612,11 @@ internal object SentryStart {
         private val credential: DeviceCredential,
         private val hostKey: HostKeyPolicy,
         private val clock: Clock,
-        private val transportFactory: (com.oecm.host.device.DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport,
+        private val transportFactory: (
+            com.oecm.host.device.DeviceProfile,
+            DeviceCredential,
+            HostKeyPolicy,
+        ) -> NetconfTransport,
     ) : SessionFactory {
         private var opened = false
 

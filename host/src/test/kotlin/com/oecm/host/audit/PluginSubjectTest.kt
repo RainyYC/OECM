@@ -33,17 +33,17 @@ import java.time.Instant
 import java.time.ZoneOffset
 
 class PluginSubjectTest {
-
     private val log = InMemoryAuditLog()
 
     /** 核心自己的主体（插件事件**不应**落到它上面 —— 那正是本缺陷的形态）。 */
     private val coreActor = Actor(Subject.System("core"))
 
-    private fun sink() = CoreAuditSink(
-        log = log,
-        actor = coreActor,
-        clock = Clock.fixed(Instant.parse("2024-06-01T00:00:00Z"), ZoneOffset.UTC),
-    )
+    private fun sink() =
+        CoreAuditSink(
+            log = log,
+            actor = coreActor,
+            clock = Clock.fixed(Instant.parse("2024-06-01T00:00:00Z"), ZoneOffset.UTC),
+        )
 
     /** 加载器在插件事件里写下的主体字段（见 plugin-loader 的 subjectivizeAudit）。 */
     private fun pluginEvent(
@@ -54,11 +54,12 @@ class PluginSubjectTest {
     ) = AuditEvent(
         action = action,
         result = "ok",
-        detail = buildMap {
-            put(PluginAuditKeys.PLUGIN, pluginId)
-            if (jobId != null) put(PluginAuditKeys.JOB, jobId)
-            putAll(extra)
-        },
+        detail =
+            buildMap {
+                put(PluginAuditKeys.PLUGIN, pluginId)
+                if (jobId != null) put(PluginAuditKeys.JOB, jobId)
+                putAll(extra)
+            },
     )
 
     // ========================================================================
@@ -139,13 +140,14 @@ class PluginSubjectTest {
     @Test
     @DisplayName("★ 只认精确的两个键名：近似键一律不构成主体（防宽松匹配带来的伪造面）")
     fun nearMissKeysDoNotFormASubject() {
-        val nearMiss = mapOf(
-            "subject.pluginId" to "冒充",
-            "subject.plugin.id" to "冒充",
-            "plugin" to "冒充",
-            "who" to "冒充",
-            "subject" to "冒充",
-        )
+        val nearMiss =
+            mapOf(
+                "subject.pluginId" to "冒充",
+                "subject.plugin.id" to "冒充",
+                "plugin" to "冒充",
+                "who" to "冒充",
+                "subject" to "冒充",
+            )
         assertNull(
             PluginSubjects.fromDetail(nearMiss),
             "近似键不得构成插件主体 —— 否则一个插件只要换个键名就能伪造主体",
@@ -209,10 +211,11 @@ class PluginSubjectTest {
     @Test
     @DisplayName("★ 派生主体不认领通道：不得凭构造期 actor 伪造 sessionId/message-id")
     fun derivedActorClaimsNoChannel() {
-        val withChannel = CoreAuditSink(
-            log = log,
-            actor = Actor(Subject.System("core"), sessionId = "sess-9", rpcMessageId = "42"),
-        )
+        val withChannel =
+            CoreAuditSink(
+                log = log,
+                actor = Actor(Subject.System("core"), sessionId = "sess-9", rpcMessageId = "42"),
+            )
         withChannel.append(pluginEvent("checkitem"))
 
         val record = log.snapshot().single()
@@ -226,15 +229,17 @@ class PluginSubjectTest {
     @DisplayName("主体字段在 detail 里保留（诊断用），且核心写入的插件身份不可被近似键顶掉")
     fun detailKeepsSubjectKeysButNoForgery() {
         // 一条**恶意/有 bug** 的插件事件：既想伪造身份、又想伪造作业
-        val hostile = AuditEvent(
-            action = "cross.add",
-            result = "ok",
-            detail = mapOf(
-                PluginAuditKeys.PLUGIN to "fake-plugin", // 注释：若这条事件**未经加载器**就进来，它就是伪造
-                PluginAuditKeys.JOB to "fake-job",
-                "subject.pluginId" to "另一个伪造",
-            ),
-        )
+        val hostile =
+            AuditEvent(
+                action = "cross.add",
+                result = "ok",
+                detail =
+                    mapOf(
+                        PluginAuditKeys.PLUGIN to "fake-plugin", // 注释：若这条事件**未经加载器**就进来，它就是伪造
+                        PluginAuditKeys.JOB to "fake-job",
+                        "subject.pluginId" to "另一个伪造",
+                    ),
+            )
         sink().append(hostile)
 
         val record = log.snapshot().single()
@@ -306,6 +311,11 @@ class PluginSubjectTest {
         val asSink: AuditSink = sink()
         asSink.append(pluginEvent("p"))
         assertEquals(1, log.size)
-        assertNotNull(log.snapshot().single().actor.subject)
+        assertNotNull(
+            log
+                .snapshot()
+                .single()
+                .actor.subject,
+        )
     }
 }

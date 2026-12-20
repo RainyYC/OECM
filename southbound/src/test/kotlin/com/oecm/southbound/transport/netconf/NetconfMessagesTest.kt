@@ -22,10 +22,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class NetconfMessagesTest {
-
     private val base = NS_NETCONF_BASE
 
-    private fun getReply(body: String, messageId: Int = 1): String =
+    private fun getReply(
+        body: String,
+        messageId: Int = 1,
+    ): String =
         """<?xml version="1.0" encoding="UTF-8"?>
 <rpc-reply xmlns="$base" message-id="$messageId">
 $body
@@ -46,8 +48,11 @@ $body
     fun `报文已有 message-id 时只替换其值`() {
         val xml = """<rpc message-id="99" xmlns="$base"><get/></rpc>"""
         val out = NetconfMessages.injectMessageId(xml, 7)
-        assertEquals("""<rpc message-id="7" xmlns="$base"><get/></rpc>""", out,
-            "除 message-id 的值外必须逐字节保留调用方报文")
+        assertEquals(
+            """<rpc message-id="7" xmlns="$base"><get/></rpc>""",
+            out,
+            "除 message-id 的值外必须逐字节保留调用方报文",
+        )
     }
 
     @Test
@@ -61,7 +66,10 @@ $body
         assertTrue(out.contains("<confirmed/>"), "空元素形态必须原样保留：$out")
         assertFalse(out.contains("<confirmed>true</confirmed>"))
         assertFalse(out.contains("<confirmed></confirmed>"), "不得把空元素展开成成对标签")
-        assertEquals("""<rpc xmlns="$base" message-id="3"><commit><confirmed/><confirm-timeout>120</confirm-timeout></commit></rpc>""", out)
+        assertEquals(
+            """<rpc xmlns="$base" message-id="3"><commit><confirmed/><confirm-timeout>120</confirm-timeout></commit></rpc>""",
+            out,
+        )
     }
 
     @Test
@@ -91,9 +99,10 @@ $body
 
     @Test
     fun `报文缺少 rpc 根元素时报错而不是猜着插入`() {
-        val e = assertThrows(NetconfProtocolException::class.java) {
-            NetconfMessages.injectMessageId("""<get xmlns="$base"/>""", 1)
-        }
+        val e =
+            assertThrows(NetconfProtocolException::class.java) {
+                NetconfMessages.injectMessageId("""<get xmlns="$base"/>""", 1)
+            }
         assertTrue(e.message!!.contains("<rpc>"), "错误信息要指出契约：${e.message}")
     }
 
@@ -151,8 +160,10 @@ $body
     fun `★ 成功的 get 回复没有 ok 元素，也必须判成功`() {
         val reply = getReply("<data><components/></data>")
         assertFalse(reply.contains("<ok/>"), "前提：成功的 get 回复本来就没有 <ok/>")
-        assertTrue(NetconfMessages.isSuccess(reply),
-            "§1.4 实测：成功的 <get> 回复无 <ok/>；把 <ok/> 当成功标志会永远判失败")
+        assertTrue(
+            NetconfMessages.isSuccess(reply),
+            "§1.4 实测：成功的 <get> 回复无 <ok/>；把 <ok/> 当成功标志会永远判失败",
+        )
     }
 
     @Test
@@ -162,39 +173,42 @@ $body
 
     @Test
     fun `带 rpc-error 的回复判失败`() {
-        val reply = getReply(
-            """<rpc-error>
+        val reply =
+            getReply(
+                """<rpc-error>
   <error-type>application</error-type>
   <error-tag>operation-failed</error-tag>
   <error-severity>error</error-severity>
   <error-message>The request requires a resource that already is in use</error-message>
 </rpc-error>""",
-        )
+            )
         assertFalse(NetconfMessages.isSuccess(reply))
     }
 
     @Test
     fun `仅 warning 的 rpc-error 不判失败——RFC6241 的 warning 表示操作成功`() {
-        val reply = getReply(
-            """<rpc-error>
+        val reply =
+            getReply(
+                """<rpc-error>
   <error-severity>warning</error-severity>
   <error-message>部分叶片不可读</error-message>
 </rpc-error>""",
-        )
+            )
         assertTrue(NetconfMessages.isSuccess(reply))
     }
 
     @Test
     fun `rpc-error 的字段被完整取出——排查依赖 error-message 原文`() {
-        val reply = getReply(
-            """<rpc-error>
+        val reply =
+            getReply(
+                """<rpc-error>
   <error-type>protocol</error-type>
   <error-tag>invalid-value</error-tag>
   <error-severity>error</error-severity>
   <error-path>/rpc/commit/confirmed</error-path>
   <error-message>Invalid empty value length 4</error-message>
 </rpc-error>""",
-        )
+            )
         val err = NetconfMessages.rpcErrors(reply).single()
         assertEquals("protocol", err.errorType)
         assertEquals("invalid-value", err.errorTag)
@@ -206,14 +220,16 @@ $body
 
     @Test
     fun `requireSuccess 抛异常并带上 message-id 与设备原因`() {
-        val reply = getReply(
-            """<rpc-error><error-tag>operation-failed</error-tag>
+        val reply =
+            getReply(
+                """<rpc-error><error-tag>operation-failed</error-tag>
 <error-severity>error</error-severity><error-message>设备忙</error-message></rpc-error>""",
-            messageId = 77,
-        )
-        val e = assertThrows(NetconfRpcErrorException::class.java) {
-            NetconfMessages.requireSuccess(reply, messageId = 77)
-        }
+                messageId = 77,
+            )
+        val e =
+            assertThrows(NetconfRpcErrorException::class.java) {
+                NetconfMessages.requireSuccess(reply, messageId = 77)
+            }
         assertEquals(77, e.messageId, "§9.1：审计要记 RPC message-id，异常必须带上它")
         assertTrue(e.message!!.contains("设备忙"), "设备给的原因必须原样透出：${e.message}")
     }

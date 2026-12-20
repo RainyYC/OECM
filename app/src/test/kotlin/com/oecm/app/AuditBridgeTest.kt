@@ -6,9 +6,9 @@ import com.oecm.host.audit.CoreAuditSink
 import com.oecm.host.audit.InMemoryAuditLog
 import com.oecm.host.audit.Subject
 import com.oecm.plugin.AuditEvent
-import com.oecm.southbound.model.DeviceRef
 import com.oecm.session.WriteAuditRecord
 import com.oecm.session.WriteSubject
+import com.oecm.southbound.model.DeviceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -33,7 +33,6 @@ import java.time.Instant
  *    （"反解不出来就退化成占位主体"是同一类缺陷的另一半）。
  */
 class AuditBridgeTest {
-
     private val clock: Clock = Clock.systemUTC()
     private val device = DeviceRef("10.1.0.1")
 
@@ -122,14 +121,28 @@ class AuditBridgeTest {
 
         // ⚠️ 刻意用 `core.append(event)`（而不是 app 里的某个包装类）：装配层**没有**自己的还原实现，
         //    这里验的就是"host 那个唯一实现点"在 app 的装配里确实生效。
-        core.append(AuditEvent(action = "check-item.start", result = "ok", detail = mapOf(
-            "subject.plugin" to "plugin-checkitem",
-            "checkId" to "3",
-        )))
-        core.append(AuditEvent(action = "check-item.run", result = "ok", detail = mapOf(
-            "subject.plugin" to "plugin-checkitem",
-            "subject.jobId" to "sweep-7",
-        )))
+        core.append(
+            AuditEvent(
+                action = "check-item.start",
+                result = "ok",
+                detail =
+                    mapOf(
+                        "subject.plugin" to "plugin-checkitem",
+                        "checkId" to "3",
+                    ),
+            ),
+        )
+        core.append(
+            AuditEvent(
+                action = "check-item.run",
+                result = "ok",
+                detail =
+                    mapOf(
+                        "subject.plugin" to "plugin-checkitem",
+                        "subject.jobId" to "sweep-7",
+                    ),
+            ),
+        )
 
         val records = log.snapshot()
         assertEquals(Subject.Plugin("plugin-checkitem"), records[0].actor.subject)

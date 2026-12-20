@@ -27,7 +27,6 @@ package com.oecm.southbound.transport.cli
 
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import com.oecm.southbound.transport.netconf.NetconfAuthException
-import com.oecm.southbound.transport.netconf.NetconfConnectException
 import com.oecm.southbound.transport.netconf.NetconfHostKeyException
 import com.oecm.southbound.transport.netconf.SshHandshake
 import org.apache.sshd.client.SshClient
@@ -64,14 +63,19 @@ data class SshCliConfig(
 }
 
 /** 一条命令的原始回显（只读命令）。 */
-data class CliCommandOutput(val command: String, val output: String)
+data class CliCommandOutput(
+    val command: String,
+    val output: String,
+)
 
 /** 只读命令白名单。 */
 object SwitchCliCommands {
     const val DISPLAY_INTERFACE_BRIEF: String = "display interface brief"
     const val DISPLAY_INTERFACE: String = "display interface"
+
     /** 全局采样窗口来源：VRP 的 flow-stat 间隔（只读配置查询）。 */
     const val DISPLAY_FLOW_STAT_CONFIG: String = "display current-configuration | include flow-stat"
+
     /** 关闭分页的会话初始化命令；仅由传输层内部发送，不作为业务命令暴露。 */
     const val SCREEN_LENGTH_TEMPORARY: String = "screen-length 0 temporary"
 
@@ -98,7 +102,9 @@ object SwitchCliCommands {
  *     直接抛出 [SwitchCliIncompleteResponseException]，绝不返回部分输出当成功；
  *   · 欢迎提示符允许为空；其读取可用 250ms 静默兜底快速收敛，且不混入命令回复。
  */
-internal class SwitchCliIncompleteResponseException(message: String) : Exception(message)
+internal class SwitchCliIncompleteResponseException(
+    message: String,
+) : Exception(message)
 
 internal class SwitchCliShell(
     private val input: InputStream,
@@ -170,9 +176,12 @@ internal class SwitchCliShell(
                 }
                 continue
             }
-            if (allowQuietFallback && out.isNotEmpty() &&
+            if (allowQuietFallback &&
+                out.isNotEmpty() &&
                 nanoTime() - lastData >= TimeUnit.MILLISECONDS.toNanos(quietFallbackMillis)
-            ) break
+            ) {
+                break
+            }
             Thread.sleep(pollMillis)
         }
         if (requirePrompt) {
@@ -184,7 +193,10 @@ internal class SwitchCliShell(
     }
 
     /** 返回尾部未处理过的 More 标记绝对下标；同一标记只补一次空格。 */
-    private fun pendingMoreIndex(text: StringBuilder, lastHandled: Int): Int {
+    private fun pendingMoreIndex(
+        text: StringBuilder,
+        lastHandled: Int,
+    ): Int {
         val start = maxOf(0, text.length - MORE_MARKER_TAIL_CHARS)
         val tail = text.substring(start)
         val idx = maxOf(tail.lastIndexOf(MORE_LONG), tail.lastIndexOf(MORE_SHORT))
@@ -238,7 +250,6 @@ internal class SshSwitchCliSession private constructor(
     private val pipeIn: PipedInputStream,
     private val writer: java.io.OutputStream,
 ) : SwitchCliSession {
-
     private var closed = false
     private val shell = SwitchCliShell(pipeIn, writer, config.commandTimeoutMillis)
 
@@ -259,20 +270,28 @@ internal class SshSwitchCliSession private constructor(
 
     companion object {
         internal fun open(config: SshCliConfig): SshSwitchCliSession {
-            val (client, verifier) = SshHandshake.startClient(
-                config.host, config.port, config.hostKeyPolicy,
-            )
-            try {
-                val session = SshHandshake.handshake(
-                    client = client,
-                    verifier = verifier,
-                    host = config.host,
-                    port = config.port,
-                    timeoutMillis = config.connectTimeoutMillis,
-                    userPlaceholder = config.username,
+            val (client, verifier) =
+                SshHandshake.startClient(
+                    config.host,
+                    config.port,
+                    config.hostKeyPolicy,
                 )
+            try {
+                val session =
+                    SshHandshake.handshake(
+                        client = client,
+                        verifier = verifier,
+                        host = config.host,
+                        port = config.port,
+                        timeoutMillis = config.connectTimeoutMillis,
+                        userPlaceholder = config.username,
+                    )
                 SshHandshake.authenticatePassword(
-                    session, config.password, config.host, config.port, config.connectTimeoutMillis,
+                    session,
+                    config.password,
+                    config.host,
+                    config.port,
+                    config.connectTimeoutMillis,
                 )
                 val pipeOut = PipedOutputStream()
                 val pipeIn = PipedInputStream(pipeOut, 64 * 1024)

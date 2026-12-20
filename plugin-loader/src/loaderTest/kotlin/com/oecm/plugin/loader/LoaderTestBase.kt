@@ -23,7 +23,6 @@ import java.nio.file.Path
  * 而插件加载器的共享状态恰恰是最难复原的那类：静态注册表、线程、ClassLoader）。
  */
 abstract class LoaderTestBase {
-
     /**
      * 一个用例的完整环境。
      *
@@ -78,11 +77,12 @@ abstract class LoaderTestBase {
         val root = Files.createTempDirectory("oecm-loader-test-")
         val pluginsDir = root.resolve("plugins")
         Files.createDirectories(pluginsDir)
-        val services = CoreServices(
-            audit = InMemoryAuditSink(),
-            configSource = PluginConfigSource { config },
-            sessionProvider = sessionProvider,
-        )
+        val services =
+            CoreServices(
+                audit = InMemoryAuditSink(),
+                configSource = PluginConfigSource { config },
+                sessionProvider = sessionProvider,
+            )
         val loader = PluginLoader(pluginsDir, services, coreSpiVersion)
         return Harness(root, pluginsDir, loader, services)
     }
@@ -108,7 +108,11 @@ abstract class LoaderTestBase {
      * ⚠️ 重写 jar 时必须**重建整个 zip**：zip 不支持原地替换条目内容。
      *    实现上先读到内存、删原文件、再写新文件。
      */
-    protected fun rewriteManifestProperty(jar: Path, workDir: Path, removeKeys: Set<String> = emptySet()) {
+    protected fun rewriteManifestProperty(
+        jar: Path,
+        workDir: Path,
+        removeKeys: Set<String> = emptySet(),
+    ) {
         val entries = LinkedHashMap<String, ByteArray>()
         java.util.zip.ZipFile(jar.toFile()).use { zip ->
             zip.entries().asSequence().forEach { entry ->
@@ -119,10 +123,12 @@ abstract class LoaderTestBase {
         }
         val manifestName = ModuleDescriptor.MANIFEST_ENTRY
         val original = entries[manifestName] ?: error("jar 里没有 $manifestName：$jar")
-        val rewritten = original.toString(Charsets.UTF_8)
-            .lineSequence()
-            .filterNot { line -> removeKeys.any { line.startsWith("$it=") } }
-            .joinToString("\n")
+        val rewritten =
+            original
+                .toString(Charsets.UTF_8)
+                .lineSequence()
+                .filterNot { line -> removeKeys.any { line.startsWith("$it=") } }
+                .joinToString("\n")
         entries[manifestName] = rewritten.toByteArray(Charsets.UTF_8)
 
         Files.delete(jar)

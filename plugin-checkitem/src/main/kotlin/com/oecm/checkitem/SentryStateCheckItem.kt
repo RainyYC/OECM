@@ -161,7 +161,6 @@ data class SentryStateConfig(
 
 /** 检查项 9 的配置读取与校验（§14.4「启动即校验，失败即拒绝启动」）。 */
 object SentryStateReader {
-
     fun read(view: CheckConfigView): SentryStateConfig = read(view.raw())
 
     fun read(raw: Map<String, Any?>): SentryStateConfig {
@@ -171,18 +170,21 @@ object SentryStateReader {
             supported = setOf(SentryStateKeys.PORT_ROLE),
             itemScopeText = "检查项 9 是端口粒度（§14.2 subject=port），只支持 where.port_role。",
         )
-        val scopeRoles = where?.get(SentryStateKeys.PORT_ROLE)
-            ?.let { ConfigCommon.parseRoleList(it, "${SentryStateKeys.WHERE}.${SentryStateKeys.PORT_ROLE}") }
-            ?.toSet()
-            ?: emptySet()
+        val scopeRoles =
+            where
+                ?.get(SentryStateKeys.PORT_ROLE)
+                ?.let { ConfigCommon.parseRoleList(it, "${SentryStateKeys.WHERE}.${SentryStateKeys.PORT_ROLE}") }
+                ?.toSet()
+                ?: emptySet()
 
         // ---- rule：本项只实现 equals，且单值只能是 NORMAL（§2-9 的判据原文）----
-        val ruleNode = raw[CheckConfigKeys.RULE].asMapOrNull()
-            ?: throw CheckConfigException(
-                "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
-                    "检查项 9 的形态是 {kind: ${SentryStateKeys.KIND_EQUALS}, " +
-                    "value: ${SentryStateKeys.EXPECTED.name}}。",
-            )
+        val ruleNode =
+            raw[CheckConfigKeys.RULE].asMapOrNull()
+                ?: throw CheckConfigException(
+                    "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
+                        "检查项 9 的形态是 {kind: ${SentryStateKeys.KIND_EQUALS}, " +
+                        "value: ${SentryStateKeys.EXPECTED.name}}。",
+                )
         val kindRaw = ruleNode[CheckConfigKeys.KIND].asStringOrNull()?.trim().orEmpty()
         if (kindRaw != SentryStateKeys.KIND_EQUALS) {
             throw CheckConfigException(
@@ -201,11 +203,12 @@ object SentryStateReader {
                     "判据值只能来自配置（§15 红线 4），本实现【没有】把它写成代码里的隐含默认。",
             )
         }
-        val expected = SentryState.fromYang(valueRaw) ?: throw CheckConfigException(
-            "${CheckConfigKeys.RULE}.${CheckConfigKeys.VALUE}=$valueRaw 不是模型 SentryState 收录的取值 " +
-                "${SentryState.entries.map { it.name }}（§13.2）。若设备上确实存在这个状态，" +
-                "需先把它补进模型（模型是唯一权威），再写进配置。",
-        )
+        val expected =
+            SentryState.fromYang(valueRaw) ?: throw CheckConfigException(
+                "${CheckConfigKeys.RULE}.${CheckConfigKeys.VALUE}=$valueRaw 不是模型 SentryState 收录的取值 " +
+                    "${SentryState.entries.map { it.name }}（§13.2）。若设备上确实存在这个状态，" +
+                    "需先把它补进模型（模型是唯一权威），再写进配置。",
+            )
         if (expected != SentryStateKeys.EXPECTED) {
             throw CheckConfigException(
                 "${CheckConfigKeys.RULE}.${CheckConfigKeys.VALUE}=$expected 不是检查项 9 的判据。" +
@@ -226,10 +229,11 @@ object SentryStateReader {
         return SentryStateConfig(
             scopeRoles = scopeRoles,
             roleRules = roleRules,
-            notApplicablePorts = ConfigCommon.parseNotApplicablePorts(
-                raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
-                CheckConfigKeys.NOT_APPLICABLE_PORTS,
-            ),
+            notApplicablePorts =
+                ConfigCommon.parseNotApplicablePorts(
+                    raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
+                    CheckConfigKeys.NOT_APPLICABLE_PORTS,
+                ),
             tolerate = tolerate,
         )
     }
@@ -245,39 +249,42 @@ object SentryStateReader {
      */
     private fun parseTolerate(node: Any?): Set<SentryState> {
         if (node == null) return SentryStateKeys.DEFAULT_TOLERATED
-        val list = node.asListOrNull()
-            ?: throw CheckConfigException(
-                "${SentryStateKeys.TOLERATE} 必须是状态列表（如 [${SentryState.OXC_EXIST.name}]）",
-            )
-        val parsed = list.mapIndexed { i, v ->
-            val raw = v.asStringOrNull()?.trim().orEmpty()
-            if (raw.isEmpty()) {
-                throw CheckConfigException(
-                    "${SentryStateKeys.TOLERATE}[$i] 是空字符串（模型词汇表 ${SentryState.entries.map { it.name }}）",
+        val list =
+            node.asListOrNull()
+                ?: throw CheckConfigException(
+                    "${SentryStateKeys.TOLERATE} 必须是状态列表（如 [${SentryState.OXC_EXIST.name}]）",
                 )
+        val parsed =
+            list.mapIndexed { i, v ->
+                val raw = v.asStringOrNull()?.trim().orEmpty()
+                if (raw.isEmpty()) {
+                    throw CheckConfigException(
+                        "${SentryStateKeys.TOLERATE}[$i] 是空字符串（模型词汇表 ${SentryState.entries.map { it.name }}）",
+                    )
+                }
+                val state =
+                    SentryState.fromYang(raw) ?: throw CheckConfigException(
+                        "${SentryStateKeys.TOLERATE}[$i]=$raw 不是模型 SentryState 收录的取值 " +
+                            "${SentryState.entries.map { it.name }}（§13.2）。" +
+                            "⚠️ 拼错会让容忍「静默失效」：交叉作业后该口全是 ${SentryState.OXC_EXIST.name}，" +
+                            "本项会逐条报 FAIL，而配置里看起来「写了容忍」。",
+                    )
+                if (state == SentryState.UNKNOWN) {
+                    throw CheckConfigException(
+                        "${SentryStateKeys.TOLERATE}[$i]=$raw：${SentryState.UNKNOWN.name} 不能进容忍集。" +
+                            "它表示「设备返回的取值不在模型词汇表内」——容忍它等于替设备猜一个状态。" +
+                            "本项对这种取值一律落 DATA_MISSING（不判通过、也不判未通过）。",
+                    )
+                }
+                if (state == SentryState.FAILED || state == SentryState.FAULT) {
+                    throw CheckConfigException(
+                        "${SentryStateKeys.TOLERATE}[$i]=$raw：$state 是「结论性的失败态」，不是过渡态。" +
+                            "把它放进容忍集合等于把「哨兵检测未通过」判成收敛——那正是本仓最贵的一类错" +
+                            "（报告看着绿，而设备明明测失败了）。要放宽请从设备侧查清失败原因。",
+                    )
+                }
+                state
             }
-            val state = SentryState.fromYang(raw) ?: throw CheckConfigException(
-                "${SentryStateKeys.TOLERATE}[$i]=$raw 不是模型 SentryState 收录的取值 " +
-                    "${SentryState.entries.map { it.name }}（§13.2）。" +
-                    "⚠️ 拼错会让容忍「静默失效」：交叉作业后该口全是 ${SentryState.OXC_EXIST.name}，" +
-                    "本项会逐条报 FAIL，而配置里看起来「写了容忍」。",
-            )
-            if (state == SentryState.UNKNOWN) {
-                throw CheckConfigException(
-                    "${SentryStateKeys.TOLERATE}[$i]=$raw：${SentryState.UNKNOWN.name} 不能进容忍集。" +
-                        "它表示「设备返回的取值不在模型词汇表内」——容忍它等于替设备猜一个状态。" +
-                        "本项对这种取值一律落 DATA_MISSING（不判通过、也不判未通过）。",
-                )
-            }
-            if (state == SentryState.FAILED || state == SentryState.FAULT) {
-                throw CheckConfigException(
-                    "${SentryStateKeys.TOLERATE}[$i]=$raw：$state 是「结论性的失败态」，不是过渡态。" +
-                        "把它放进容忍集合等于把「哨兵检测未通过」判成收敛——那正是本仓最贵的一类错" +
-                        "（报告看着绿，而设备明明测失败了）。要放宽请从设备侧查清失败原因。",
-                )
-            }
-            state
-        }
         if (parsed.size != parsed.distinct().size) {
             throw CheckConfigException("${SentryStateKeys.TOLERATE} 出现重复项：${parsed.map { it.name }}")
         }
@@ -295,7 +302,10 @@ object SentryStateReader {
 internal sealed interface SentryReading {
     val dir: SentryDirection
 
-    data class Value(override val dir: SentryDirection, val state: SentryState) : SentryReading
+    data class Value(
+        override val dir: SentryDirection,
+        val state: SentryState,
+    ) : SentryReading
 
     /**
      * @param wholeConfigMissing 整块 `sentry-config` 缺席（不是某一条缺席）——
@@ -312,7 +322,6 @@ internal sealed interface SentryReading {
 
 /** 检查项 9 的判定（纯函数：只读快照与已校验配置）。 */
 object SentryStateJudge {
-
     const val CHECK_ID: String = SentryStateSpec.CHECK_ID
 
     /**
@@ -325,10 +334,14 @@ object SentryStateJudge {
      */
     const val PORT_NAME_PREFIX: String = "PORT-"
 
-    fun universe(snapshot: DeviceSnapshot, config: SentryStateConfig): List<String> =
-        (snapshot.components.map { it.name }.filter { it.startsWith(PORT_NAME_PREFIX) } +
-            config.roleRules.flatMap { it.exactPorts })
-            .distinct()
+    fun universe(
+        snapshot: DeviceSnapshot,
+        config: SentryStateConfig,
+    ): List<String> =
+        (
+            snapshot.components.map { it.name }.filter { it.startsWith(PORT_NAME_PREFIX) } +
+                config.roleRules.flatMap { it.exactPorts }
+        ).distinct()
             .sorted()
 
     /**
@@ -349,9 +362,10 @@ object SentryStateJudge {
         observationSummary: String? = null,
         /** 本轮进度（"已落定 N/M（不可测 K）"）；null = 没有可说的进度。 */
         settleNote: String? = null,
-    ): List<CheckResult> = universe(snapshot, config).map {
-        judge(it, snapshot, config, observedStates[it], observationSummary, settleNote)
-    }
+    ): List<CheckResult> =
+        universe(snapshot, config).map {
+            judge(it, snapshot, config, observedStates[it], observationSummary, settleNote)
+        }
 
     fun judge(
         port: String,
@@ -373,43 +387,49 @@ object SentryStateJudge {
         }
 
         // ---- 2. 角色判定不了 / 不在范围 ----
-        val role = config.roleOf(port)
-            ?: return CheckResult(
-                checkId = CHECK_ID,
-                subject = port,
-                status = CheckStatus.SKIPPED_ROLE,
-                detail = "没有任何 ${CheckConfigKeys.ROLE_RULES} 能判定该口的角色。" +
-                    "按 §15 红线 5，代码不得按名字前缀猜角色，故本项对它不作判定。" +
-                    "若它确实不属本项范围（如网管口），请补配置说明或确认角色表。",
-            )
+        val role =
+            config.roleOf(port)
+                ?: return CheckResult(
+                    checkId = CHECK_ID,
+                    subject = port,
+                    status = CheckStatus.SKIPPED_ROLE,
+                    detail =
+                        "没有任何 ${CheckConfigKeys.ROLE_RULES} 能判定该口的角色。" +
+                            "按 §15 红线 5，代码不得按名字前缀猜角色，故本项对它不作判定。" +
+                            "若它确实不属本项范围（如网管口），请补配置说明或确认角色表。",
+                )
         if (config.scopeRoles.isNotEmpty() && role !in config.scopeRoles) {
             return CheckResult(
                 checkId = CHECK_ID,
                 subject = port,
                 status = CheckStatus.SKIPPED_ROLE,
-                detail = "角色 ${role.wireName} 不在本检查项的 where.port_role=[${config.scopeText}] 内" +
-                    "（§2-9 的范围是有哨兵配置的口）。",
+                detail =
+                    "角色 ${role.wireName} 不在本检查项的 where.port_role=[${config.scopeText}] 内" +
+                        "（§2-9 的范围是有哨兵配置的口）。",
             )
         }
 
         // ⚠️ 顺序有意：范围判定先于"组件/数据在不在"——否则范围外的口会落 DATA_MISSING，
         //    把"本项按配置不查它"说成"本项该查却没读到"（§15 红线 3 要的是准确的跳过原因）。
-        val component = snapshot.component(port)
-            ?: return dataMissing(
+        val component =
+            snapshot.component(port)
+                ?: return dataMissing(
+                    port,
+                    expected = expectedText(config),
+                    actual = null,
+                    detail =
+                        "配置通过 ${CheckConfigKeys.ROLE_RULES} 判定该口角色=${role.wireName}" +
+                            "（且在 where.port_role=[${config.scopeText}] 内），但本次快照里没有这个组件" +
+                            "（§13.1：节点不存在 = 未知，不是故障）。",
+                )
+
+        val opticalPort =
+            snapshot.opticalPort(port) ?: return dataMissing(
                 port,
                 expected = expectedText(config),
                 actual = null,
-                detail = "配置通过 ${CheckConfigKeys.ROLE_RULES} 判定该口角色=${role.wireName}" +
-                    "（且在 where.port_role=[${config.scopeText}] 内），但本次快照里没有这个组件" +
-                    "（§13.1：节点不存在 = 未知，不是故障）。",
+                detail = "该组件在本次快照里没有 optical-port 容器（${SentryStateKeys.LEAF_SENTRY_CONFIG} 也就无从读取）。",
             )
-
-        val opticalPort = snapshot.opticalPort(port) ?: return dataMissing(
-            port,
-            expected = expectedText(config),
-            actual = null,
-            detail = "该组件在本次快照里没有 optical-port 容器（${SentryStateKeys.LEAF_SENTRY_CONFIG} 也就无从读取）。",
-        )
 
         val readings = SentryDirection.entries.map { read(it, port, opticalPort, snapshot) }
         val snapshotSummary = readings.joinToString(", ") { "${it.dir.name}=${textOf(it)}" }
@@ -417,54 +437,64 @@ object SentryStateJudge {
         // ★ 本轮触发后轮询到的终态：**优先**于快照值，并标出来源（`source`）。
         //   ⚠️ 两者不是同一件事：快照值是"取数那一刻设备上的值"（可能上一轮留下的），
         //      观察值是"我们刚刚写下去、等它跑完读到的终态"。同一个口两份值必须能区分。
-        val observedState: SentryState? = observedWire?.let { wire ->
-            SentryState.entries.firstOrNull { it.name == wire } ?: SentryState.UNKNOWN
-        }
+        val observedState: SentryState? =
+            observedWire?.let { wire ->
+                SentryState.entries.firstOrNull { it.name == wire } ?: SentryState.UNKNOWN
+            }
         val source = if (observedState != null) SOURCE_POST_TRIGGER else SOURCE_SNAPSHOT
-        val summary = if (observedState != null) {
-            "本轮触发后轮询=${observedState.name}（快照原值 $snapshotSummary）"
-        } else {
-            snapshotSummary
-        }
-        val sourceNote = if (observationSummary != null) {
-            // ★ 追加"已落定 N/M（不可测 K）"：只凭"本轮触发后轮询"读不出**测完没测完**，
-            //   而这个数字直接决定"这条结论是终态还是仍在检测"。
-            "来源：$observationSummary（本口的终态取自触发后轮询）" + (settleNote?.let { "；$it" } ?: "")
-        } else {
-            "来源：本次快照原值（本轮未触发哨兵 ⇒ 这可能是设备遗留值，不是本轮检测结果）"
-        }
+        val summary =
+            if (observedState != null) {
+                "本轮触发后轮询=${observedState.name}（快照原值 $snapshotSummary）"
+            } else {
+                snapshotSummary
+            }
+        val sourceNote =
+            if (observationSummary != null) {
+                // ★ 追加"已落定 N/M（不可测 K）"：只凭"本轮触发后轮询"读不出**测完没测完**，
+                //   而这个数字直接决定"这条结论是终态还是仍在检测"。
+                "来源：$observationSummary（本口的终态取自触发后轮询）" + (settleNote?.let { "；$it" } ?: "")
+            } else {
+                "来源：本次快照原值（本轮未触发哨兵 ⇒ 这可能是设备遗留值，不是本轮检测结果）"
+            }
 
         // ---- 3. 没读到 / 读不懂：一律 DATA_MISSING（不判通过、不判未通过、不套 missing_data_policy）----
-        readings.filterIsInstance<SentryReading.Absent>()
+        readings
+            .filterIsInstance<SentryReading.Absent>()
             .takeIf { it.isNotEmpty() && observedState == null }
             ?.let { absent ->
-            val detail = absent.joinToString("；") {
-                val what = if (it.wholeConfigMissing) {
-                    "整块 ${SentryStateKeys.LEAF_SENTRY_CONFIG} 缺席"
-                } else {
-                    "该方向的条目没有可用的 sentry-state（本次未返回，或取值不被模型收录）"
-                }
-                val recorded = if (it.recorded) "已记入 missingPaths" else "但未记入 missingPaths（解析层与本项的缺失语义不一致）"
-                "${it.dir.name}：$what（$recorded）"
+                val detail =
+                    absent.joinToString("；") {
+                        val what =
+                            if (it.wholeConfigMissing) {
+                                "整块 ${SentryStateKeys.LEAF_SENTRY_CONFIG} 缺席"
+                            } else {
+                                "该方向的条目没有可用的 sentry-state（本次未返回，或取值不被模型收录）"
+                            }
+                        val recorded = if (it.recorded) "已记入 missingPaths" else "但未记入 missingPaths（解析层与本项的缺失语义不一致）"
+                        "${it.dir.name}：$what（$recorded）"
+                    }
+                return dataMissing(
+                    port,
+                    expected = expectedText(config),
+                    actual = summary,
+                    detail =
+                        "数据缺失：$detail。" +
+                            "⚠️ 缺失不得当作 ${SentryStateKeys.EXPECTED.name}（§13.1-2：读不到 ≠ 正常；" +
+                            "也不得当作故障）。；$sourceNote",
+                    source = source,
+                )
             }
-            return dataMissing(
-                port,
-                expected = expectedText(config),
-                actual = summary,
-                detail = "数据缺失：$detail。" +
-                    "⚠️ 缺失不得当作 ${SentryStateKeys.EXPECTED.name}（§13.1-2：读不到 ≠ 正常；" +
-                    "也不得当作故障）。；$sourceNote",
-                source = source,
-            )
-        }
         // ---- 3.5 TESTING：测试进行中（无条件过渡态；先于 UNKNOWN 判，见下的说明）----
         //  ⚠️ 顺序：TESTING 在 UNKNOWN 之前。若一条口 in=TESTING、out=取值不可识别，
         //     最贴近事实的说法是"正在测试"（设备明确处于该过程），而不是"读不到"。
         //     两者都不是结论，都不会着绿/着红；这里选择的依据是"哪个事实更确定"。
         // 有效取值：有观察值就用它（口粒度；两个方向视为同一终态），否则用快照读数
         val values: List<SentryState> =
-            if (observedState != null) listOf(observedState)
-            else readings.map { (it as SentryReading.Value).state }
+            if (observedState != null) {
+                listOf(observedState)
+            } else {
+                readings.map { (it as SentryReading.Value).state }
+            }
         val testing = values.firstOrNull { it in SentryStateKeys.ALWAYS_TRANSIENT }
         if (testing != null) {
             return CheckResult(
@@ -473,10 +503,11 @@ object SentryStateJudge {
                 status = CheckStatus.PENDING_CONVERGENCE,
                 expected = expectedText(config),
                 actual = summary,
-                detail = "哨兵测试进行中：sentry-state = ${testing.name}。" +
-                    "该状态是触发后的瞬时态（真机实测 ~0.4s 可读到，跑完落 ${SentryState.NORMAL.name} / " +
-                    "${SentryState.FAILED.name} / ${SentryState.FAULT.name}）——" +
-                    "此刻既不是正常，也不是未通过；等它落定后再看一次即可下结论。；$sourceNote",
+                detail =
+                    "哨兵测试进行中：sentry-state = ${testing.name}。" +
+                        "该状态是触发后的瞬时态（真机实测 ~0.4s 可读到，跑完落 ${SentryState.NORMAL.name} / " +
+                        "${SentryState.FAILED.name} / ${SentryState.FAULT.name}）——" +
+                        "此刻既不是正常，也不是未通过；等它落定后再看一次即可下结论。；$sourceNote",
                 source = source,
             )
         }
@@ -487,10 +518,11 @@ object SentryStateJudge {
                 port,
                 expected = expectedText(config),
                 actual = summary,
-                detail = "取值不在模型词汇表内：sentry-state = ${SentryState.UNKNOWN.name}。" +
-                    "这表示设备返回的值不在模型的 ${SentryState.entries.map { it.name }} 里" +
-                    "（模型不收录的字符串由解析层丢弃并记缺失；原值未保留）。" +
-                    "本项不猜好坏：既不判通过，也不判未通过。；$sourceNote",
+                detail =
+                    "取值不在模型词汇表内：sentry-state = ${SentryState.UNKNOWN.name}。" +
+                        "这表示设备返回的值不在模型的 ${SentryState.entries.map { it.name }} 里" +
+                        "（模型不收录的字符串由解析层丢弃并记缺失；原值未保留）。" +
+                        "本项不猜好坏：既不判通过，也不判未通过。；$sourceNote",
                 source = source,
             )
         }
@@ -505,10 +537,11 @@ object SentryStateJudge {
                 status = CheckStatus.PENDING_CONVERGENCE,
                 expected = expectedText(config),
                 actual = summary,
-                detail = "处于容忍的过渡态：${tolerated.map { it.name }.distinct().sorted()}（容忍集合=[" +
-                    "${config.tolerateText}]）。交叉作业后哨兵状态会短暂变为 " +
-                    "${SentryState.OXC_EXIST.name}，数分钟内随巡检回落（§4.7）——" +
-                    "此刻既不是正常，也不是故障；收敛后再看一次即可下结论。；$sourceNote",
+                detail =
+                    "处于容忍的过渡态：${tolerated.map { it.name }.distinct().sorted()}（容忍集合=[" +
+                        "${config.tolerateText}]）。交叉作业后哨兵状态会短暂变为 " +
+                        "${SentryState.OXC_EXIST.name}，数分钟内随巡检回落（§4.7）——" +
+                        "此刻既不是正常，也不是故障；收敛后再看一次即可下结论。；$sourceNote",
                 source = source,
             )
         }
@@ -521,14 +554,15 @@ object SentryStateJudge {
             status = if (allNormal) CheckStatus.PASS else CheckStatus.FAIL,
             expected = expectedText(config),
             actual = summary,
-            detail = if (allNormal) {
-                "sentry-state 都是 ${SentryStateKeys.EXPECTED.name}（判据 kind=${SentryStateKeys.KIND_EQUALS}，" +
-                    "值来自配置；容忍集合=[${config.tolerateText}]；角色=${role.wireName}）。$sourceNote"
-            } else {
-                "sentry-state 必须都是 ${SentryStateKeys.EXPECTED.name}，实际=$summary。" +
-                    "这些取值不在容忍集合 [${config.tolerateText}] 内，故判未通过（不是过渡态）。" +
-                    "⚠️ 判据不读交叉链表：哨兵状态与交叉活性是两个事实（§13.3）。$sourceNote"
-            },
+            detail =
+                if (allNormal) {
+                    "sentry-state 都是 ${SentryStateKeys.EXPECTED.name}（判据 kind=${SentryStateKeys.KIND_EQUALS}，" +
+                        "值来自配置；容忍集合=[${config.tolerateText}]；角色=${role.wireName}）。$sourceNote"
+                } else {
+                    "sentry-state 必须都是 ${SentryStateKeys.EXPECTED.name}，实际=$summary。" +
+                        "这些取值不在容忍集合 [${config.tolerateText}] 内，故判未通过（不是过渡态）。" +
+                        "⚠️ 判据不读交叉链表：哨兵状态与交叉活性是两个事实（§13.3）。$sourceNote"
+                },
             source = source,
         )
     }
@@ -555,10 +589,11 @@ object SentryStateJudge {
         )
     }
 
-    private fun textOf(reading: SentryReading): String = when (reading) {
-        is SentryReading.Value -> reading.state.name
-        is SentryReading.Absent -> "(未返回)"
-    }
+    private fun textOf(reading: SentryReading): String =
+        when (reading) {
+            is SentryReading.Value -> reading.state.name
+            is SentryReading.Absent -> "(未返回)"
+        }
 
     /**
      * 缺失/无法识别的**唯一**出口。
@@ -574,17 +609,18 @@ object SentryStateJudge {
         actual: String?,
         detail: String,
         source: String? = null,
-    ): CheckResult = CheckResult(
-        checkId = CHECK_ID,
-        subject = port,
-        status = CheckStatus.DATA_MISSING,
-        expected = expected,
-        // ⚠️ 读到什么就写什么（可能只有一条方向、也可能一条都没有）：缺失项同样要让运维看到
-        //    "本项到底拿到了哪些值"，否则 detail 里那句"实际=…"会没地方放。
-        actual = actual,
-        detail = detail,
-        source = source,
-    )
+    ): CheckResult =
+        CheckResult(
+            checkId = CHECK_ID,
+            subject = port,
+            status = CheckStatus.DATA_MISSING,
+            expected = expected,
+            // ⚠️ 读到什么就写什么（可能只有一条方向、也可能一条都没有）：缺失项同样要让运维看到
+            //    "本项到底拿到了哪些值"，否则 detail 里那句"实际=…"会没地方放。
+            actual = actual,
+            detail = detail,
+            source = source,
+        )
 }
 
 /**
@@ -593,7 +629,6 @@ object SentryStateJudge {
  * 只实现 [evaluate]；生命周期由 [BaseCheckItemPlugin] 统一保证（§6.3）。
  */
 class SentryStateCheckItem : BaseCheckItemPlugin() {
-
     /**
      * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验）。
      *
@@ -609,10 +644,11 @@ class SentryStateCheckItem : BaseCheckItemPlugin() {
      *    由宿主自己校验）。由**实际读取**推导：测试用记录视图跑一遍本检查项并断言
      *    "读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
      */
-    override val configKeys: Set<String> = setOf(
-        "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
-        "not_applicable_ports", // 配置声明"本项对该口不适用"的口（落 SKIPPED_ROLE）
-    )
+    override val configKeys: Set<String> =
+        setOf(
+            "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
+            "not_applicable_ports", // 配置声明"本项对该口不适用"的口（落 SKIPPED_ROLE）
+        )
 
     override val spec: CheckItemPluginSpec get() = SentryStateSpec.PLUGIN
 

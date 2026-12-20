@@ -18,19 +18,23 @@ class SqliteCredentialVault private constructor(
     private val cipher: CredentialCipher,
     private val log: Log = Logs.logger("credential.db"),
 ) : CredentialVault {
-
     companion object {
         /**
          * 打开并装载。
          *
          * @param keyring 为 null ⇒ 库里**没有**凭据时允许启动；一旦发现有行 ⇒ 响亮失败。
          */
-        fun open(store: SqliteStore, keyring: CredentialKeyring?, log: Log = Logs.logger("credential.db")): SqliteCredentialVault {
+        fun open(
+            store: SqliteStore,
+            keyring: CredentialKeyring?,
+            log: Log = Logs.logger("credential.db"),
+        ): SqliteCredentialVault {
             val rows = store.credentials.all()
             if (rows.isNotEmpty() && keyring == null) {
                 throw IllegalStateException(
                     "库里有 ${rows.size} 条设备凭据，但没有可用的加密密钥：" +
-                        "设置 ${CredentialKeyring.ENV_VAR}（base64 32 字节）或 ~/.oecm/${CredentialKeyring.DEFAULT_FILE}（0600）。" +
+                        "设置 ${CredentialKeyring.ENV_VAR}（base64 32 字节）或 " +
+                        "~/.oecm/${CredentialKeyring.DEFAULT_FILE}（0600）。" +
                         "⚠️ 不会静默跳过 —— 跳过会让设备用空口令去连。",
                 )
             }
@@ -45,8 +49,10 @@ class SqliteCredentialVault private constructor(
          *
          * ⚠️ 它存在是因为夹具需要一个**可复现**的密钥；不给它，测试只能去读真实密钥文件。
          */
-        fun lockedForTest(store: SqliteStore, keyring: CredentialKeyring): SqliteCredentialVault =
-            SqliteCredentialVault(store, CredentialCipher(keyring))
+        fun lockedForTest(
+            store: SqliteStore,
+            keyring: CredentialKeyring,
+        ): SqliteCredentialVault = SqliteCredentialVault(store, CredentialCipher(keyring))
 
         // 没有密钥时的占位：任何 put/读取都会失败（而不是偷偷用明文）
         private val FAKE = CredentialCipher(CredentialKeyring(mapOf("none" to ByteArray(32)), "none"))
@@ -59,11 +65,12 @@ class SqliteCredentialVault private constructor(
         val rows = store.credentials.all()
         if (rows.isEmpty()) return
         rows.forEach { row ->
-            val plain = try {
-                cipher.open(row.deviceId, SealedCredential(row.keyId, row.secret))
-            } catch (e: Exception) {
-                throw IllegalStateException("凭据解密失败（设备 ${row.deviceId}，key=${row.keyId}）：${e.message}", e)
-            }
+            val plain =
+                try {
+                    cipher.open(row.deviceId, SealedCredential(row.keyId, row.secret))
+                } catch (e: Exception) {
+                    throw IllegalStateException("凭据解密失败（设备 ${row.deviceId}，key=${row.keyId}）：${e.message}", e)
+                }
             val text = plain.toString(Charsets.UTF_8)
             val user = text.substringBefore('\u0000')
             val pass = text.substringAfter('\u0000', "")
@@ -78,7 +85,11 @@ class SqliteCredentialVault private constructor(
 
     override fun has(id: String): Boolean = store.credentials.find(id) != null
 
-    override fun put(id: String, username: String, secret: Secret) {
+    override fun put(
+        id: String,
+        username: String,
+        secret: Secret,
+    ) {
         require(id.isNotBlank()) { "凭据的 key（设备 id）不得为空" }
         require(username.isNotBlank()) { "凭据的用户名不得为空" }
         require(!username.contains('\u0000') && !username.contains('\n')) { "用户名含非法字符" }
@@ -96,10 +107,11 @@ class SqliteCredentialVault private constructor(
         plain.fill(0)
     }
 
-    override fun remove(id: String): Boolean = synchronized(lock) {
-        // ⚠️ 无论库里有没有这一行，都要清**内存**：删设备时"内存里还留着口令"
-        //    是最坏的一种残留（设备已经不在表里，凭据却还能被取到）。
-        CredentialStore.forget(id)
-        store.credentials.delete(id)
-    }
+    override fun remove(id: String): Boolean =
+        synchronized(lock) {
+            // ⚠️ 无论库里有没有这一行，都要清**内存**：删设备时"内存里还留着口令"
+            //    是最坏的一种残留（设备已经不在表里，凭据却还能被取到）。
+            CredentialStore.forget(id)
+            store.credentials.delete(id)
+        }
 }

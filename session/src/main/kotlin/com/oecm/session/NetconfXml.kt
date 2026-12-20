@@ -25,7 +25,6 @@ import java.time.Duration
 
 /** NETCONF 报文的生成与判别。全部为纯函数，便于单测断言报文形态。 */
 object NetconfXml {
-
     const val BASE_NS = "urn:ietf:params:xml:ns:netconf:base:1.0"
 
     /**
@@ -72,14 +71,20 @@ object NetconfXml {
      * ⚠️ 不是 `<rpc>` 形态的报文（裸 XML 片段）原样返回：本模块不为非 NETCONF
      *    报文凭空造一个根元素。
      */
-    fun withMessageId(rpc: Rpc, messageId: Long): Rpc {
+    fun withMessageId(
+        rpc: Rpc,
+        messageId: Long,
+    ): Rpc {
         val replaced = rpc.xml.replace(MESSAGE_ID_PLACEHOLDER, messageId.toString())
         val normalized = withRootMessageId(replaced, messageId)
         return if (normalized == rpc.xml) rpc else rpc.copy(xml = normalized)
     }
 
     /** 给根元素 `<rpc>` 挂上/覆盖 `message-id`；非 `<rpc>` 报文原样返回。 */
-    private fun withRootMessageId(xml: String, messageId: Long): String {
+    private fun withRootMessageId(
+        xml: String,
+        messageId: Long,
+    ): String {
         val rootStart = xml.indexOf("<rpc")
         if (rootStart < 0) return xml
         // ⚠️ 只在**根元素**的起始标签内改：报文体里若出现字符串 "message-id"
@@ -89,11 +94,12 @@ object NetconfXml {
         val head = xml.substring(0, rootEnd)
         val tail = xml.substring(rootEnd)
         val attr = Regex("""\s+message-id\s*=\s*"[^"]*"""")
-        val newHead = if (attr.containsMatchIn(head)) {
-            attr.replaceFirst(head, " message-id=\"$messageId\"")
-        } else {
-            "$head message-id=\"$messageId\""
-        }
+        val newHead =
+            if (attr.containsMatchIn(head)) {
+                attr.replaceFirst(head, " message-id=\"$messageId\"")
+            } else {
+                "$head message-id=\"$messageId\""
+            }
         return newHead + tail
     }
 
@@ -102,10 +108,11 @@ object NetconfXml {
         require(paths.isNotEmpty()) { "备份路径不得为空" }
         val filter = paths.joinToString("") { "<$it/>" }
         return Rpc(
-            xml = """<rpc message-id="__MID__" xmlns="$BASE_NS">""" +
-                """<get-config><source><running/></source>""" +
-                """<filter type="subtree">$filter</filter>""" +
-                """</get-config></rpc>""",
+            xml =
+                """<rpc message-id="__MID__" xmlns="$BASE_NS">""" +
+                    """<get-config><source><running/></source>""" +
+                    """<filter type="subtree">$filter</filter>""" +
+                    """</get-config></rpc>""",
             label = "get-config-backup",
         )
     }
@@ -126,8 +133,9 @@ object NetconfXml {
     fun getSubtree(filterXml: String): Rpc {
         require(filterXml.isNotBlank()) { "subtree 过滤器不得为空：空过滤器会拉回整棵 running" }
         return Rpc(
-            xml = """<rpc message-id="__MID__" xmlns="$BASE_NS">""" +
-                """<get><filter type="subtree">$filterXml</filter></get></rpc>""",
+            xml =
+                """<rpc message-id="__MID__" xmlns="$BASE_NS">""" +
+                    """<get><filter type="subtree">$filterXml</filter></get></rpc>""",
             label = "get-subtree",
         )
     }
@@ -139,13 +147,15 @@ object NetconfXml {
      *    本函数不提供 target 参数，正是为了让"写 running"在类型上不可能
      *    ——而不是靠调用方记得别写 running。
      */
-    fun editConfigCandidate(payload: String): Rpc = Rpc(
-        xml = """<rpc message-id="__MID__" xmlns="$BASE_NS">""" +
-            """<edit-config><target><candidate/></target>""" +
-            """<config>$payload</config>""" +
-            """</edit-config></rpc>""",
-        label = "edit-config-candidate",
-    )
+    fun editConfigCandidate(payload: String): Rpc =
+        Rpc(
+            xml =
+                """<rpc message-id="__MID__" xmlns="$BASE_NS">""" +
+                    """<edit-config><target><candidate/></target>""" +
+                    """<config>$payload</config>""" +
+                    """</edit-config></rpc>""",
+            label = "edit-config-candidate",
+        )
 
     /**
      * confirmed-commit。
@@ -156,14 +166,16 @@ object NetconfXml {
      * @param timeout confirm-timeout。**必须短**：pending confirmed 存活期内
      *   禁止对同一设备 delete（§4.6-2），窗口越长设备被占住的越久。
      */
-    fun confirmedCommit(timeout: Duration): Rpc = Rpc(
-        xml = """<rpc message-id="__MID__" xmlns="$BASE_NS">""" +
-            """<commit>""" +
-            """$CONFIRMED_EMPTY""" +
-            """<confirm-timeout>${timeout.seconds}</confirm-timeout>""" +
-            """</commit></rpc>""",
-        label = "commit-confirmed",
-    )
+    fun confirmedCommit(timeout: Duration): Rpc =
+        Rpc(
+            xml =
+                """<rpc message-id="__MID__" xmlns="$BASE_NS">""" +
+                    """<commit>""" +
+                    """$CONFIRMED_EMPTY""" +
+                    """<confirm-timeout>${timeout.seconds}</confirm-timeout>""" +
+                    """</commit></rpc>""",
+            label = "commit-confirmed",
+        )
 
     /**
      * 普通 commit（确认 pending confirmed / 提交删除）。
@@ -173,10 +185,11 @@ object NetconfXml {
      *    （§3）未见该能力，故本模块不经 cancel-commit 做回滚
      *    （改用 §4.6-1 的"超时自动回滚"，已实测可靠）。
      */
-    fun plainCommit(): Rpc = Rpc(
-        xml = """<rpc message-id="__MID__" xmlns="$BASE_NS"><commit/></rpc>""",
-        label = "commit",
-    )
+    fun plainCommit(): Rpc =
+        Rpc(
+            xml = """<rpc message-id="__MID__" xmlns="$BASE_NS"><commit/></rpc>""",
+            label = "commit",
+        )
 
     /**
      * 删除若干节点。
@@ -194,11 +207,12 @@ object NetconfXml {
         require(paths.isNotEmpty()) { "删除路径不得为空" }
         val body = paths.joinToString("") { """<$it nc:operation="delete"/>""" }
         return Rpc(
-            xml = """<rpc message-id="__MID__" xmlns="$BASE_NS" """ +
-                """xmlns:nc="$BASE_NS">""" +
-                """<edit-config><target><candidate/></target>""" +
-                """<config>$body</config>""" +
-                """</edit-config></rpc>""",
+            xml =
+                """<rpc message-id="__MID__" xmlns="$BASE_NS" """ +
+                    """xmlns:nc="$BASE_NS">""" +
+                    """<edit-config><target><candidate/></target>""" +
+                    """<config>$body</config>""" +
+                    """</edit-config></rpc>""",
             label = "edit-config-delete",
         )
     }
@@ -213,7 +227,9 @@ object NetconfXml {
      */
     fun deletedNodes(xml: String): List<String> =
         Regex("""<([A-Za-z][A-Za-z0-9\-_.]*)\s+[^<>]*nc:operation\s*=\s*"delete"""")
-            .findAll(xml).map { it.groupValues[1] }.toList()
+            .findAll(xml)
+            .map { it.groupValues[1] }
+            .toList()
 
     /**
      * 从报文里抽出被选择的 datastore 名。
@@ -223,10 +239,11 @@ object NetconfXml {
      *    且它守的是"我们自己生成的报文"——不是攻击面，不需要抗畸形输入。
      */
     fun datastoresIn(xml: String): Set<String> =
-        Datastore.entries.mapNotNull { ds ->
-            val marker = "<${ds.yangName}/>"
-            if (xml.contains(marker)) ds.yangName else null
-        }.toSet()
+        Datastore.entries
+            .mapNotNull { ds ->
+                val marker = "<${ds.yangName}/>"
+                if (xml.contains(marker)) ds.yangName else null
+            }.toSet()
 }
 
 /**
@@ -246,16 +263,28 @@ object NetconfXml {
  *    对 §6.2 措辞的更正）。本模块的定位同样是"不递刀"，不是"拦得住恶意"。
  */
 object WriteRpcClassifier {
-
     /** 会改变设备配置的 RPC 元素（NETCONF base:1.0 的写操作集合）。 */
-    private val WRITE_ELEMENTS = listOf(
-        "<edit-config", "<commit", "<cancel-commit", "<discard-changes",
-        "<copy-config", "<delete-config", "<lock", "<unlock",
-    )
+    private val WRITE_ELEMENTS =
+        listOf(
+            "<edit-config",
+            "<commit",
+            "<cancel-commit",
+            "<discard-changes",
+            "<copy-config",
+            "<delete-config",
+            "<lock",
+            "<unlock",
+        )
 
     /** 写语义的内联属性（哪怕挂在一个看起来是读的元素下）。 */
-    private val WRITE_ATTRS = listOf("nc:operation=", "operation=\"delete\"", "operation=\"replace\"",
-        "operation=\"create\"", "operation=\"merge\"")
+    private val WRITE_ATTRS =
+        listOf(
+            "nc:operation=",
+            "operation=\"delete\"",
+            "operation=\"replace\"",
+            "operation=\"create\"",
+            "operation=\"merge\"",
+        )
 
     /**
      * 是否属于写类 RPC。
@@ -264,6 +293,5 @@ object WriteRpcClassifier {
      *    （可恢复）；误判为读的后果是绕过审计直写设备（不可恢复，且设备侧
      *    可能报 21001899）。不对称的代价决定了判据的方向。
      */
-    fun isWrite(xml: String): Boolean =
-        WRITE_ELEMENTS.any { xml.contains(it) } || WRITE_ATTRS.any { xml.contains(it) }
+    fun isWrite(xml: String): Boolean = WRITE_ELEMENTS.any { xml.contains(it) } || WRITE_ATTRS.any { xml.contains(it) }
 }

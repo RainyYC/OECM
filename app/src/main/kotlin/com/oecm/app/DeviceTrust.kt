@@ -24,7 +24,6 @@
 package com.oecm.app
 
 import com.oecm.host.device.DeviceTable
-import com.oecm.host.device.FileDeviceTable
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import com.oecm.southbound.transport.netconf.HostKeyPresentation
 import com.oecm.southbound.transport.netconf.HostKeyProbe
@@ -33,27 +32,45 @@ import java.time.Clock
 import java.time.Instant
 
 /** 最近一次 probe 的记忆（**只存指纹**：公钥散列不是秘密）。 */
-internal data class ProbeRecord(val fingerprint: String, val trusted: Boolean, val seenAt: Instant)
+internal data class ProbeRecord(
+    val fingerprint: String,
+    val trusted: Boolean,
+    val seenAt: Instant,
+)
 
 /** `probe` 的结局。 */
 internal sealed interface ProbeOutcome {
-    data class Ok(val presentation: HostKeyPresentation) : ProbeOutcome
+    data class Ok(
+        val presentation: HostKeyPresentation,
+    ) : ProbeOutcome
 
     /** 对端连不上 / KEX 失败（**是设备侧的问题**，不是我们的 bug）。 */
-    data class Unreachable(val reason: String) : ProbeOutcome
+    data class Unreachable(
+        val reason: String,
+    ) : ProbeOutcome
 
     data object NotFound : ProbeOutcome
 }
 
 /** `confirm` 的结局。 */
 internal sealed interface ConfirmOutcome {
-    data class Ok(val id: String, val fingerprint: String, val source: String) : ConfirmOutcome
+    data class Ok(
+        val id: String,
+        val fingerprint: String,
+        val source: String,
+    ) : ConfirmOutcome
 
     /** 回传的指纹 ≠ **最近一次 probe** 给出的那个（防盲签）。 */
-    data class FingerprintMismatch(val probed: String, val echoed: String) : ConfirmOutcome
+    data class FingerprintMismatch(
+        val probed: String,
+        val echoed: String,
+    ) : ConfirmOutcome
 
     /** 与**已确认的锚**不同 ⇒ 不写、不提供 override（要改锚先撤销）。 */
-    data class HostKeyMismatch(val anchored: String, val echoed: String) : ConfirmOutcome
+    data class HostKeyMismatch(
+        val anchored: String,
+        val echoed: String,
+    ) : ConfirmOutcome
 
     data object NotFound : ConfirmOutcome
 }
@@ -76,11 +93,13 @@ internal class DeviceTrust(
         HostKeyProbe.probe(HostKeyProbeRequest(host = host, port = port, hostKeyPolicy = policy))
     },
 ) {
-
     private val lastProbe = LinkedHashMap<String, ProbeRecord>()
     private val lock = Any()
 
-    fun remember(id: String, record: ProbeRecord) = synchronized(lock) { lastProbe[id] = record }
+    fun remember(
+        id: String,
+        record: ProbeRecord,
+    ) = synchronized(lock) { lastProbe[id] = record }
 
     fun lastProbeOf(id: String): ProbeRecord? = synchronized(lock) { lastProbe[id] }
 
@@ -98,26 +117,31 @@ internal class DeviceTrust(
         port: Int,
         policy: HostKeyPolicy,
         onPresented: (HostKeyPresentation) -> Unit = {},
-    ): ProbeOutcome = try {
-        val presented = probeFn(host, port, policy)
-        onPresented(presented)
-        ProbeOutcome.Ok(presented)
-    } catch (t: Throwable) {
-        ProbeOutcome.Unreachable("${t.javaClass.simpleName}: ${t.message ?: "(无详情)"}")
-    }
+    ): ProbeOutcome =
+        try {
+            val presented = probeFn(host, port, policy)
+            onPresented(presented)
+            ProbeOutcome.Ok(presented)
+        } catch (t: Throwable) {
+            ProbeOutcome.Unreachable("${t.javaClass.simpleName}: ${t.message ?: "(无详情)"}")
+        }
 
     /** 探一次指纹。★ **不写锚、不改纳管状态**。 */
-    fun probe(store: DeviceTable, id: String): ProbeOutcome {
+    fun probe(
+        store: DeviceTable,
+        id: String,
+    ): ProbeOutcome {
         val device = store.get(id) ?: return ProbeOutcome.NotFound
         // 策略：**生产将采用的同一个** —— 有锚就按锚校验（于是"变了"会体现为 trusted=false），
         // 没锚就用空指纹集（presentation 里 trusted=false + 指纹仍然给我们 ⇒ 那正是给人判断的输入）。
         val anchor = device.fingerprint?.takeIf { it.isNotBlank() }
-        val policy = if (anchor != null) {
-            HostKeyPolicy.Fingerprints(setOf(anchor))
-        } else {
-            // 空信任库：不会写、也不会接受任何东西 —— 只负责把「对端出示了什么」带回来
-            probeAnchor.policy()
-        }
+        val policy =
+            if (anchor != null) {
+                HostKeyPolicy.Fingerprints(setOf(anchor))
+            } else {
+                // 空信任库：不会写、也不会接受任何东西 —— 只负责把「对端出示了什么」带回来
+                probeAnchor.policy()
+            }
         return kex(device.host, device.port, policy) { presented ->
             remember(id, ProbeRecord(presented.fingerprint, presented.trusted, Instant.now(clock)))
         }
@@ -135,15 +159,22 @@ internal class DeviceTrust(
      * ⚠️ 调用方必须**先**校验 host/port：非法值若漏进来，KEX 请求的 `require`
      *    会变成 `Unreachable`（502），而那是**报文错误**（400）—— 分类会错。
      */
-    fun probeHost(host: String, port: Int): ProbeOutcome =
-        kex(host, port, probeAnchor.policy())
+    fun probeHost(
+        host: String,
+        port: Int,
+    ): ProbeOutcome = kex(host, port, probeAnchor.policy())
 
     /**
      * 确认信任锚。
      *
      * @param manual true = 手填（没有 probe 记录，或调用方明确声明）；审计里会标 `source=manual`。
      */
-    fun confirm(store: DeviceTable, id: String, fingerprint: String, manual: Boolean = false): ConfirmOutcome {
+    fun confirm(
+        store: DeviceTable,
+        id: String,
+        fingerprint: String,
+        manual: Boolean = false,
+    ): ConfirmOutcome {
         val device = store.get(id) ?: return ConfirmOutcome.NotFound
         val echoed = fingerprint.trim()
         require(echoed.isNotEmpty()) { "fingerprint 不得为空" }
@@ -167,7 +198,10 @@ internal class DeviceTrust(
     }
 
     /** 撤销信任：回到 `PENDING_TRUST`（**不删设备、不删凭据**）。@return 被撤销的锚（原来没有 ⇒ null） */
-    fun revoke(store: DeviceTable, id: String): String? {
+    fun revoke(
+        store: DeviceTable,
+        id: String,
+    ): String? {
         val device = store.get(id) ?: return null
         val previous = device.fingerprint
         store.setFingerprint(id, null)

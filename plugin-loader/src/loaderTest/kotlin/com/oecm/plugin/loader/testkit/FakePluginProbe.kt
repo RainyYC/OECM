@@ -36,8 +36,9 @@ import com.oecm.plugin.Plugin
  * ⚠️ 反过来说：**持有它会阻止该插件类被真正回收**。故它是测试专用手段，
  *    生产代码里不能这样写（本类只存在于 loaderTest source set）。
  */
-class FakePluginSnapshot(private val instance: Plugin) {
-
+class FakePluginSnapshot(
+    private val instance: Plugin,
+) {
     private val cls: Class<*> = instance.javaClass
 
     fun listField(name: String): List<String> {
@@ -85,10 +86,11 @@ class FakePluginSnapshot(private val instance: Plugin) {
 
 /** 测试辅助。 */
 object FakePlugins {
-
     /** 抓一个当前已装载插件实例的快照；未装载则 null。 */
-    fun snapshot(loader: com.oecm.plugin.loader.PluginLoader, id: String): FakePluginSnapshot? =
-        loader.pluginInstanceForTest(id)?.let { FakePluginSnapshot(it) }
+    fun snapshot(
+        loader: com.oecm.plugin.loader.PluginLoader,
+        id: String,
+    ): FakePluginSnapshot? = loader.pluginInstanceForTest(id)?.let { FakePluginSnapshot(it) }
 
     /**
      * 等待条件成立，带超时。
@@ -96,7 +98,11 @@ object FakePlugins {
      * ⚠️ 超时后**抛出**而不是静默返回：静默返回会让后续断言看到"中途状态"，
      *    于是测试偶发失败、且失败信息指向被测代码而非超时本身——最难查的一类。
      */
-    fun awaitTrue(timeoutMillis: Long = 3000, description: String = "条件", check: () -> Boolean) {
+    fun awaitTrue(
+        timeoutMillis: Long = 3000,
+        description: String = "条件",
+        check: () -> Boolean,
+    ) {
         val deadline = System.nanoTime() + timeoutMillis * 1_000_000
         while (System.nanoTime() < deadline) {
             if (check()) return

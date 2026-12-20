@@ -1,17 +1,13 @@
 package com.oecm.southbound.parse
 
-import com.oecm.southbound.model.ComponentType
 import com.oecm.southbound.model.MissingPathKey
-import com.oecm.southbound.model.OperStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.DisplayName
-import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 
 /**
@@ -34,7 +30,6 @@ import org.junit.jupiter.api.Test
  * ⚠️ 本组断言需要 A 的实现，未落地时跳过。
  */
 class NamespaceIsolationTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -53,7 +48,9 @@ class NamespaceIsolationTest {
 
         // 对照：正确 ns 的 input-power 必须照常读到
         assertEquals(
-            6.0, port!!.inputPower!!.instant, Tolerance.DBM,
+            6.0,
+            port!!.inputPower!!.instant,
+            Tolerance.DBM,
             "正确 ns（transport-line-common）下的 input-power 必须被读到",
         )
 
@@ -80,7 +77,9 @@ class NamespaceIsolationTest {
 
         // 样本里错误 ns 的 input-power（99.0）刻意放在【前面】
         assertEquals(
-            6.0, port!!.inputPower!!.instant, Tolerance.DBM,
+            6.0,
+            port!!.inputPower!!.instant,
+            Tolerance.DBM,
             "★ 必须取【正确 ns】的 6.0。若得到 99.0，说明实现或只比 local name、" +
                 "或取了第一个匹配的节点（错误 ns 那份在前）—— 两种错法都不抛异常，" +
                 "只是让检查项 3 认为该口有强光",
@@ -126,7 +125,6 @@ class NamespaceIsolationTest {
  *    的发生条件，而此前全部 fixture 里该组合【不存在】，故 bug 复发也无人看守。
  */
 class BoardThresholdRegressionTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -139,9 +137,10 @@ class BoardThresholdRegressionTest {
     @Test
     @DisplayName("★ 板卡有 config/thresholds 但无 optical-port -> 不得误报 thresholds 缺失")
     fun `boardWithThresholdsButNoOpticalPort`() {
-        val result = parser().parseComponents(
-            Fixtures.read(Fixtures.BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT),
-        )
+        val result =
+            parser().parseComponents(
+                Fixtures.read(Fixtures.BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT),
+            )
         val board = result.components.firstOrNull { it.name == "OCS-1-2" }
         assertNotNull(board, "应解析出 OCS-1-2，实际=${result.components.map { it.name }}")
 
@@ -164,9 +163,10 @@ class BoardThresholdRegressionTest {
     @Test
     @DisplayName("thresholds 解析不得依赖 optical-port 存在（二者是两棵子树）")
     fun `thresholdsParsingIndependentOfOpticalPort`() {
-        val result = parser().parseComponents(
-            Fixtures.read(Fixtures.BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT),
-        )
+        val result =
+            parser().parseComponents(
+                Fixtures.read(Fixtures.BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT),
+            )
 
         // 该组件无 opticalPorts 条目，但阈值仍应被解析出来。
         // 模型里 thresholds 字段落在 OpticalPort 上，而本组件没有 OpticalPort 对象 ——
@@ -192,7 +192,6 @@ class BoardThresholdRegressionTest {
  *    若复发，此前一条断言都不会红。本组补上"不存在"侧，形成双向。
  */
 class LaserBiasAbsenceTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(

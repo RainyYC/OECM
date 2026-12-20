@@ -47,7 +47,11 @@ import java.nio.file.attribute.PosixFilePermissions
  *
  * @param id 设备 id（= 凭据 key = `CredentialRef.Store` 的 storeKey）
  */
-private data class Entry(val id: String, val username: String, val secret: Secret)
+private data class Entry(
+    val id: String,
+    val username: String,
+    val secret: Secret,
+)
 
 /**
  * **凭据库的文件实现**（今天的唯一实现；t80 把契约抽到 [CredentialVault]）。
@@ -61,7 +65,6 @@ class FileCredentialVault private constructor(
     private val path: Path,
     private val log: Log = Logs.logger("credential.file"),
 ) : CredentialVault {
-
     companion object {
         /** 默认文件名（**相对工作目录**，与 `api-auth.tsv`、`plugins/` 同一约定）。 */
         const val DEFAULT_FILE: String = "oecm-credentials.tsv"
@@ -75,7 +78,10 @@ class FileCredentialVault private constructor(
          * @throws IllegalStateException 权限不是 0600 / 解析失败（**响亮失败**：静默丢一条
          *         等于"某台设备悄悄没了凭据"，而那种失败看起来与"从没配过"一模一样）。
          */
-        fun open(path: Path, log: Log = Logs.logger("credential.file")): FileCredentialVault {
+        fun open(
+            path: Path,
+            log: Log = Logs.logger("credential.file"),
+        ): FileCredentialVault {
             val file = FileCredentialVault(path, log)
             file.loadIntoStore()
             return file
@@ -97,7 +103,11 @@ class FileCredentialVault private constructor(
      *
      * @throws IllegalArgumentException 字段含分隔符/换行，或 id/username 为空
      */
-    override fun put(id: String, username: String, secret: Secret) {
+    override fun put(
+        id: String,
+        username: String,
+        secret: Secret,
+    ) {
         require(id.isNotBlank()) { "凭据的 key（设备 id）不得为空" }
         require(username.isNotBlank()) { "凭据的用户名不得为空" }
         requireClean(id, "id")
@@ -112,14 +122,15 @@ class FileCredentialVault private constructor(
     }
 
     /** 删一条（**删设备时连带调用**）。@return 是否本来就有 */
-    override fun remove(id: String): Boolean = synchronized(lock) {
-        val existed = memory.remove(id) != null
-        if (existed) {
-            rewrite()
-            CredentialStore.forget(id)
+    override fun remove(id: String): Boolean =
+        synchronized(lock) {
+            val existed = memory.remove(id) != null
+            if (existed) {
+                rewrite()
+                CredentialStore.forget(id)
+            }
+            existed
         }
-        existed
-    }
 
     // ========================================================================
     // 内存 / 磁盘
@@ -183,14 +194,19 @@ class FileCredentialVault private constructor(
         val parent = path.toAbsolutePath().parent
         if (parent != null && !Files.exists(parent)) Files.createDirectories(parent)
         val tmp = path.resolveSibling("." + path.fileName.toString() + ".tmp")
-        val content = buildString {
-            appendLine(HEADER_LINE)
-            appendLine("# 每行：<设备 id>\\t<用户名>\\t<口令>（只允许属主读写；不得进 git / 备份 / 镜像）")
-            memory.values.sortedBy { it.id }.forEach { e ->
-                append(e.id).append(SEPARATOR).append(e.username).append(SEPARATOR)
-                    .append(e.secret.revealForSessionUse()).append('\n')
+        val content =
+            buildString {
+                appendLine(HEADER_LINE)
+                appendLine("# 每行：<设备 id>\\t<用户名>\\t<口令>（只允许属主读写；不得进 git / 备份 / 镜像）")
+                memory.values.sortedBy { it.id }.forEach { e ->
+                    append(e.id)
+                        .append(SEPARATOR)
+                        .append(e.username)
+                        .append(SEPARATOR)
+                        .append(e.secret.revealForSessionUse())
+                        .append('\n')
+                }
             }
-        }
         Files.write(
             tmp,
             content.toByteArray(StandardCharsets.UTF_8),
@@ -205,7 +221,10 @@ class FileCredentialVault private constructor(
         }
     }
 
-    private fun requireClean(value: String, field: String) {
+    private fun requireClean(
+        value: String,
+        field: String,
+    ) {
         require(!value.contains(SEPARATOR) && !value.contains('\n') && !value.contains('\r')) {
             "$field 不得含制表符或换行（否则会在 TSV 里伪装成新的一行）"
         }

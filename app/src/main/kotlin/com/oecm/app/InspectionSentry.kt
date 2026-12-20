@@ -60,7 +60,6 @@ import java.time.Clock
 import java.time.Instant
 
 internal object InspectionSentry {
-
     /** 审计动作名：与"人点的启动按钮"**同一条** action（`device.sentry.start`），靠 detail 区分来源。 */
     internal const val ACTION: String = SentryStartRoutes.ACTION_START
 
@@ -73,7 +72,10 @@ internal object InspectionSentry {
      * ⚠️ 不做自由文本：这五种处置**完全不同**（改配置 / 换令牌 / 先跑一轮 / 查设备 / 等一会），
      *    用一句话糊起来的后果是运维看不出该做哪一步。
      */
-    internal enum class Skip(val wire: String, val why: String) {
+    internal enum class Skip(
+        val wire: String,
+        val why: String,
+    ) {
         /** `oecm.sentry.startOnInspection=false`：本轮不触发（零额外 RPC）。 */
         DISABLED(
             "disabled",
@@ -122,10 +124,15 @@ internal object InspectionSentry {
         ) : Result
 
         /** 没写（含"配置关了"与"能力/快照不够"）。 */
-        data class Skipped(val skip: Skip) : Result
+        data class Skipped(
+            val skip: Skip,
+        ) : Result
 
         /** 试了但失败（不中断巡检）。 */
-        data class Failed(val reason: String, val message: String) : Result
+        data class Failed(
+            val reason: String,
+            val message: String,
+        ) : Result
 
         /**
          * 渲染成一行给巡检输出（CLI 与人可读）。
@@ -137,9 +144,10 @@ internal object InspectionSentry {
         fun render(): String {
             val base = SentryProgress.of(this).sentence()
             return when (this) {
-                is Started -> base +
-                    (if (seenTesting) "（观察到 TESTING）" else "（未观察到 TESTING——可能是口本来就已落定）") +
-                    (if (confirmed) "" else "；⚠️ 确认 commit 未发出")
+                is Started ->
+                    base +
+                        (if (seenTesting) "（观察到 TESTING）" else "（未观察到 TESTING——可能是口本来就已落定）") +
+                        (if (confirmed) "" else "；⚠️ 确认 commit 未发出")
                 is Skipped -> base
                 is Failed -> base
             }
@@ -153,31 +161,35 @@ internal object InspectionSentry {
      *    `SentryObservation`——两处各翻一次的话，"ran/skipped/failed"的措辞
      *    迟早会分叉，而分叉的症状是"#8 说成功、#9 说是遗留值"。
      */
-    internal fun observationOf(result: Result): SentryObservation = when (result) {
-        is Result.Started -> SentryObservation(
-            state = SentryObservation.STATE_RAN,
-            ports = result.ports,
-            statesByPort = result.statesByPort,
-            polls = result.polls,
-            elapsedMs = result.elapsedMs,
-            stalled = result.stalled,
-            // ★ 进度是**估算**（设备没有作业进度 API）：已落定/可测总数/不可测/ETA。
-            settledPorts = result.progress.settled,
-            totalPorts = result.progress.total,
-            notTestablePorts = result.progress.notTestable,
-            etaMs = result.progress.etaMs,
-        )
+    internal fun observationOf(result: Result): SentryObservation =
+        when (result) {
+            is Result.Started ->
+                SentryObservation(
+                    state = SentryObservation.STATE_RAN,
+                    ports = result.ports,
+                    statesByPort = result.statesByPort,
+                    polls = result.polls,
+                    elapsedMs = result.elapsedMs,
+                    stalled = result.stalled,
+                    // ★ 进度是**估算**（设备没有作业进度 API）：已落定/可测总数/不可测/ETA。
+                    settledPorts = result.progress.settled,
+                    totalPorts = result.progress.total,
+                    notTestablePorts = result.progress.notTestable,
+                    etaMs = result.progress.etaMs,
+                )
 
-        is Result.Skipped -> SentryObservation(
-            state = SentryObservation.STATE_SKIPPED,
-            reason = result.skip.wire,
-        )
+            is Result.Skipped ->
+                SentryObservation(
+                    state = SentryObservation.STATE_SKIPPED,
+                    reason = result.skip.wire,
+                )
 
-        is Result.Failed -> SentryObservation(
-            state = SentryObservation.STATE_FAILED,
-            reason = result.reason,
-        )
-    }
+            is Result.Failed ->
+                SentryObservation(
+                    state = SentryObservation.STATE_FAILED,
+                    reason = result.reason,
+                )
+        }
 
     private val log: Log = Logs.logger("app.inspection.sentry")
 
@@ -203,46 +215,50 @@ internal object InspectionSentry {
         /** 每次轮询报一次进度（估算）；null = 不报（CLI 只关心结局）。 */
         onProgress: ((SentryRunProgress) -> Unit)? = null,
     ): Result {
-        val result: Result = when {
-            // ① 开关（默认开）。关掉 = 零额外 RPC，行为与没有该功能时一字不差。
-            !config.sentryStartOnInspection -> Result.Skipped(Skip.DISABLED)
+        val result: Result =
+            when {
+                // ① 开关（默认开）。关掉 = 零额外 RPC，行为与没有该功能时一字不差。
+                !config.sentryStartOnInspection -> Result.Skipped(Skip.DISABLED)
 
-            // ② 权限：只有**同时**具备 device.manage 的调用方才做写。
-            caller != null && ApiCapability.DEVICE_MANAGE !in caller.capabilities ->
-                Result.Skipped(Skip.NO_CAPABILITY)
+                // ② 权限：只有**同时**具备 device.manage 的调用方才做写。
+                caller != null && ApiCapability.DEVICE_MANAGE !in caller.capabilities ->
+                    Result.Skipped(Skip.NO_CAPABILITY)
 
-            // ③ 口清单：**本轮** components 的解析结果（调用方传入；规则只在
-            //    `SentryPorts.capablePorts` 里写一次，与手动触发那条路由共用同一份判据）。
-            else -> {
-                val ports = capablePorts
-                run {
-                    if (ports.isEmpty()) {
-                        Result.Skipped(Skip.NO_SENTRY_PORTS)
-                    } else {
-                        val outcome = SentryStart.start(
-                            deviceRef = com.oecm.southbound.model.DeviceRef(allowed.profile.id),
-                            profile = allowed.profile,
-                            credential = allowed.credential,
-                            hostKey = allowed.hostKey,
-                            ports = ports,
-                            // 方向：`out` 是 R2 实测过的（`in` 机制同、未单独实测）。
-                            // ⚠️ 产品口径是"把哨兵打一遍"，不是"精确控制某个方向"——
-                            //    每口 in/out 各一条 sentry-config，打 out 是已实测的那条。
-                            dir = SentryDirection.OUT,
-                            sessionConfig = config.sessionConfig(),
-                            clock = clock,
-                            transportFactory = transportFactory,
-                            // ★ 巡检前置**没有总预算**：一直等到落定；唯一判异常的是"卡死"。
-                            //   阈值来自配置（默认 60s 无心跳）：心跳 = 任一条 RPC 完成，
-                            //   或 settled 计数增加。真机 ~1.2s/口 ⇒ 60s 连一个口都没落定就是卡住。
-                            stallTimeoutMs = config.stallTimeoutSettleMs,
-                            onProgress = onProgress,
-                        )
-                        mapOutcome(outcome, ports.size)
+                // ③ 口清单：**本轮** components 的解析结果（调用方传入；规则只在
+                //    `SentryPorts.capablePorts` 里写一次，与手动触发那条路由共用同一份判据）。
+                else -> {
+                    val ports = capablePorts
+                    run {
+                        if (ports.isEmpty()) {
+                            Result.Skipped(Skip.NO_SENTRY_PORTS)
+                        } else {
+                            val outcome =
+                                SentryStart.start(
+                                    deviceRef =
+                                        com.oecm.southbound.model
+                                            .DeviceRef(allowed.profile.id),
+                                    profile = allowed.profile,
+                                    credential = allowed.credential,
+                                    hostKey = allowed.hostKey,
+                                    ports = ports,
+                                    // 方向：`out` 是 R2 实测过的（`in` 机制同、未单独实测）。
+                                    // ⚠️ 产品口径是"把哨兵打一遍"，不是"精确控制某个方向"——
+                                    //    每口 in/out 各一条 sentry-config，打 out 是已实测的那条。
+                                    dir = SentryDirection.OUT,
+                                    sessionConfig = config.sessionConfig(),
+                                    clock = clock,
+                                    transportFactory = transportFactory,
+                                    // ★ 巡检前置**没有总预算**：一直等到落定；唯一判异常的是"卡死"。
+                                    //   阈值来自配置（默认 60s 无心跳）：心跳 = 任一条 RPC 完成，
+                                    //   或 settled 计数增加。真机 ~1.2s/口 ⇒ 60s 连一个口都没落定就是卡住。
+                                    stallTimeoutMs = config.stallTimeoutSettleMs,
+                                    onProgress = onProgress,
+                                )
+                            mapOutcome(outcome, ports.size)
+                        }
                     }
                 }
             }
-        }
 
         val line = result.render()
         onLine(line)
@@ -252,41 +268,50 @@ internal object InspectionSentry {
     }
 
     /** 把核心流程的结局翻成巡检侧的三类（**只有 in-use 是"跳过"，其余失败都记 Failed**）。 */
-    private fun mapOutcome(outcome: SentryStart.Outcome, portCount: Int): Result = when (outcome) {
-        is SentryStart.Outcome.Settled -> Result.Started(
-            ports = portCount,
-            statesByPort = outcome.statesByPort,
-            terminalState = SentryStart.terminalStateOf(
-                statesByPort = outcome.statesByPort,
-                stalled = outcome.stalled,
-                ports = outcome.statesByPort.keys.sorted(),
-            ),
-            seenTesting = outcome.seenTesting,
-            stalled = outcome.stalled,
-            lastRpcLabel = outcome.lastRpcLabel,
-            sinceHeartbeatMs = outcome.sinceHeartbeatMs,
-            polls = outcome.polls,
-            elapsedMs = outcome.elapsedMs,
-            confirmed = outcome.confirmed,
-            progress = outcome.progress,
-        )
+    private fun mapOutcome(
+        outcome: SentryStart.Outcome,
+        portCount: Int,
+    ): Result =
+        when (outcome) {
+            is SentryStart.Outcome.Settled ->
+                Result.Started(
+                    ports = portCount,
+                    statesByPort = outcome.statesByPort,
+                    terminalState =
+                        SentryStart.terminalStateOf(
+                            statesByPort = outcome.statesByPort,
+                            stalled = outcome.stalled,
+                            ports = outcome.statesByPort.keys.sorted(),
+                        ),
+                    seenTesting = outcome.seenTesting,
+                    stalled = outcome.stalled,
+                    lastRpcLabel = outcome.lastRpcLabel,
+                    sinceHeartbeatMs = outcome.sinceHeartbeatMs,
+                    polls = outcome.polls,
+                    elapsedMs = outcome.elapsedMs,
+                    confirmed = outcome.confirmed,
+                    progress = outcome.progress,
+                )
 
-        // ★ in-use = "上一轮还在跑"，按设计**跳过**（不是失败）
-        is SentryStart.Outcome.InUse -> Result.Skipped(Skip.IN_USE)
+            // ★ in-use = "上一轮还在跑"，按设计**跳过**（不是失败）
+            is SentryStart.Outcome.InUse -> Result.Skipped(Skip.IN_USE)
 
-        is SentryStart.Outcome.Rejected ->
-            Result.Failed("device_rejected", "设备拒绝：${outcome.errorTag}${outcome.deviceMessage.let { if (it.isBlank()) "" else "（$it）" }}")
+            is SentryStart.Outcome.Rejected ->
+                Result.Failed(
+                    "device_rejected",
+                    "设备拒绝：${outcome.errorTag}${outcome.deviceMessage.let { if (it.isBlank()) "" else "（$it）" }}",
+                )
 
-        is SentryStart.Outcome.SessionChanged ->
-            Result.Failed(
-                "session_changed",
-                "会话在确认前被更换（期望 ${outcome.expectedSessionId}，实际 ${outcome.actualSessionId}）",
-            )
+            is SentryStart.Outcome.SessionChanged ->
+                Result.Failed(
+                    "session_changed",
+                    "会话在确认前被更换（期望 ${outcome.expectedSessionId}，实际 ${outcome.actualSessionId}）",
+                )
 
-        is SentryStart.Outcome.TimedOut -> Result.Failed("timeout", outcome.message)
+            is SentryStart.Outcome.TimedOut -> Result.Failed("timeout", outcome.message)
 
-        is SentryStart.Outcome.Failed -> Result.Failed(outcome.reason, outcome.message ?: "（无消息）")
-    }
+            is SentryStart.Outcome.Failed -> Result.Failed(outcome.reason, outcome.message ?: "（无消息）")
+        }
 
     /**
      * 落一条审计（`device.sentry.start`，`triggeredBy=inspection`）。
@@ -301,34 +326,38 @@ internal object InspectionSentry {
         caller: AuthenticatedCaller?,
         result: Result,
     ) {
-        val (resultText, extra) = when (result) {
-            is Result.Started -> "ok" to mapOf(
-                "ports" to result.ports.toString(),
-                "terminal_state" to result.terminalState,
-                "seen_testing" to result.seenTesting.toString(),
-                "polls" to result.polls.toString(),
-                "elapsed_ms" to result.elapsedMs.toString(),
-                "confirmed" to result.confirmed.toString(),
-            )
+        val (resultText, extra) =
+            when (result) {
+                is Result.Started ->
+                    "ok" to
+                        mapOf(
+                            "ports" to result.ports.toString(),
+                            "terminal_state" to result.terminalState,
+                            "seen_testing" to result.seenTesting.toString(),
+                            "polls" to result.polls.toString(),
+                            "elapsed_ms" to result.elapsedMs.toString(),
+                            "confirmed" to result.confirmed.toString(),
+                        )
 
-            is Result.Skipped -> "skipped:${result.skip.wire}" to mapOf("reason" to result.skip.wire)
+                is Result.Skipped -> "skipped:${result.skip.wire}" to mapOf("reason" to result.skip.wire)
 
-            is Result.Failed -> "failed:${result.reason}" to mapOf("reason" to result.reason)
-        }
+                is Result.Failed -> "failed:${result.reason}" to mapOf("reason" to result.reason)
+            }
         audit.append(
             AuditRecord(
                 at = Instant.now(clock),
                 actor = Actor(Subject.User(caller?.userId ?: "cli")),
                 action = ACTION,
                 result = resultText,
-                detail = buildMap {
-                    put("device", deviceId)
-                    put("dirs", "out")
-                    put("triggeredBy", TRIGGERED_BY_VALUE)
-                    put("via", "inspection")
-                    caller?.let { put("source", it.source.wire) }
-                    putAll(extra)
-                },
+                detail =
+                    buildMap {
+                        put("device", deviceId)
+                        put("dirs", "out")
+                        put("triggeredBy", TRIGGERED_BY_VALUE)
+                        put("via", "inspection")
+                        caller?.let { put("source", it.source.wire) }
+                        putAll(extra)
+                    },
             ),
         )
     }

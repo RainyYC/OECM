@@ -1,11 +1,11 @@
 package com.oecm.app
 
-import com.oecm.plugin.PluginState
-import com.oecm.plugin.PluginStatus
-import com.oecm.plugin.loader.CapabilityRegistration
 import com.oecm.host.audit.PluginSubjects
 import com.oecm.host.audit.Subject
 import com.oecm.plugin.Capability
+import com.oecm.plugin.PluginState
+import com.oecm.plugin.PluginStatus
+import com.oecm.plugin.loader.CapabilityRegistration
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -27,26 +27,32 @@ import java.nio.file.Path
  * 但它落地后，"装配 → 装载 → 能力 → 审计 → 卸载回收"这条链必须在这里被真的走一遍。
  */
 class PluginEvidenceTest {
-
     @TempDir
     lateinit var tmp: Path
 
     @Test
     @DisplayName("证据渲染：状态/原因/能力/审计动作/受管资源数都在，且 BLOCKED 的原因必须显式提示")
     fun `证据渲染`() {
-        val evidence = PluginEvidence(
-            pluginsDir = Path.of("/opt/oecm/plugins"),
-            installedJar = "/tmp/oecm-plugin-checkitem.jar",
-            statuses = listOf(
-                PluginStatus("plugin-checkitem", PluginState.STARTED),
-                PluginStatus("plugin.cross", PluginState.BLOCKED, "requires capability 'cross-management@1.x'"),
-            ),
-            capabilities = listOf(
-                CapabilityRegistration(Capability("check-item.input-power", "1.0.0"), "plugin-checkitem", Any()),
-            ),
-            auditActions = listOf("app.start", "check-item.start"),
-            managedResources = 0,
-        )
+        val evidence =
+            PluginEvidence(
+                pluginsDir = Path.of("/opt/oecm/plugins"),
+                installedJar = "/tmp/oecm-plugin-checkitem.jar",
+                statuses =
+                    listOf(
+                        PluginStatus("plugin-checkitem", PluginState.STARTED),
+                        PluginStatus("plugin.cross", PluginState.BLOCKED, "requires capability 'cross-management@1.x'"),
+                    ),
+                capabilities =
+                    listOf(
+                        CapabilityRegistration(
+                            Capability("check-item.input-power", "1.0.0"),
+                            "plugin-checkitem",
+                            Any(),
+                        ),
+                    ),
+                auditActions = listOf("app.start", "check-item.start"),
+                managedResources = 0,
+            )
         val text = evidence.render()
         assertTrue(text.startsWith("=== §1 插件热插拔证据"), text)
         assertTrue(text.contains("本次装载的jar: /tmp/oecm-plugin-checkitem.jar"), text)
@@ -65,14 +71,15 @@ class PluginEvidenceTest {
     @Test
     @DisplayName("空目录：证据也必须有结论（「没有插件」与「插件都没起来」必须能区分）")
     fun `空目录的证据`() {
-        val evidence = PluginEvidence(
-            pluginsDir = tmp,
-            installedJar = null,
-            statuses = emptyList(),
-            capabilities = emptyList(),
-            auditActions = emptyList(),
-            managedResources = 0,
-        )
+        val evidence =
+            PluginEvidence(
+                pluginsDir = tmp,
+                installedJar = null,
+                statuses = emptyList(),
+                capabilities = emptyList(),
+                auditActions = emptyList(),
+                managedResources = 0,
+            )
         val text = evidence.render()
         assertTrue(text.contains("（无已发现插件）"), text)
         assertTrue(text.contains("oecm.demo.pluginJar"), "要告诉使用者怎么喂一个插件进来：$text")
@@ -88,18 +95,21 @@ class PluginEvidenceTest {
 
         val pluginsDir = tmp.resolve("plugins")
         Files.createDirectories(pluginsDir)
-        val config = AppConfigLoader.load(
-            propertiesText = "oecm.plugins.dir=${pluginsDir.asPropsValue()}\n" +
-                    "oecm.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}\n" +
-                    // ⚠️ t76：装配真的会打开凭据库/设备表/令牌文件 ⇒ 显式指向临时目录
-                    "oecm.credentials.file=${tmp.resolve("oecm-credentials.tsv").asPropsValue()}\n" +
-                    "oecm.devices.dir=${tmp.resolve("oecm-devices").asPropsValue()}\n" +
-                    "oecm.web.authFile=${tmp.resolve("api-auth.tsv").asPropsValue()}",
-        )
-        val runtime = AppRuntime.assemble(
-            config,
-            AssemblyOverrides(startWatcher = false, discoverPlugins = false),
-        )
+        val config =
+            AppConfigLoader.load(
+                propertiesText =
+                    "oecm.plugins.dir=${pluginsDir.asPropsValue()}\n" +
+                        "oecm.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}\n" +
+                        // ⚠️ t76：装配真的会打开凭据库/设备表/令牌文件 ⇒ 显式指向临时目录
+                        "oecm.credentials.file=${tmp.resolve("oecm-credentials.tsv").asPropsValue()}\n" +
+                        "oecm.devices.dir=${tmp.resolve("oecm-devices").asPropsValue()}\n" +
+                        "oecm.web.authFile=${tmp.resolve("api-auth.tsv").asPropsValue()}",
+            )
+        val runtime =
+            AppRuntime.assemble(
+                config,
+                AssemblyOverrides(startWatcher = false, discoverPlugins = false),
+            )
 
         try {
             val outcome = runtime.loader.install(jar!!)
@@ -173,7 +183,9 @@ class PluginEvidenceTest {
             finalRecords.first { it.action == "check-item.stop" }.actor.subject,
         )
         assertTrue(
-            PluginSubjects.recordsOf(finalRecords, "plugin-checkitem").map { it.action }
+            PluginSubjects
+                .recordsOf(finalRecords, "plugin-checkitem")
+                .map { it.action }
                 .containsAll(listOf("check-item.start", "check-item.stop")),
             "按插件主体应查得到它的启停两条记录",
         )
@@ -199,14 +211,23 @@ class PluginEvidenceTest {
         var dir: Path? = cwd
         repeat(6) {
             val base = dir ?: return@repeat
-            val candidates = listOf(
-                base.resolve("plugin-checkitem/build/libs"),
-                base.resolve("checkitem/plugin-checkitem/build/libs"),
-            )
+            val candidates =
+                listOf(
+                    base.resolve("plugin-checkitem/build/libs"),
+                    base.resolve("checkitem/plugin-checkitem/build/libs"),
+                )
             for (libs in candidates) {
                 if (!Files.isDirectory(libs)) continue
                 Files.list(libs).use { stream ->
-                    val found = stream.filter { it.fileName.toString().endsWith(".jar") }.sorted().findFirst().orElse(null)
+                    val found =
+                        stream
+                            .filter {
+                                it.fileName.toString().endsWith(
+                                    ".jar",
+                                )
+                            }.sorted()
+                            .findFirst()
+                            .orElse(null)
                     if (found != null) return found
                 }
             }

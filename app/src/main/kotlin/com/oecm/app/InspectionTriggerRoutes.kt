@@ -36,11 +36,9 @@ import com.oecm.host.web.WebHandler
 import com.oecm.host.web.WebRequest
 import com.oecm.host.web.WebResponse
 import com.oecm.host.web.WebServer
-import java.time.Instant
 
 /** 触发路由的路径与常量（**一处常量**：契约改名时只动这里）。 */
 object InspectionTriggerRoutes {
-
     /** `POST`：人直接触发一次巡检（契约 §5.1）。 */
     const val PATH_INSPECTION_TRIGGERS: String = "/api/inspection/triggers"
 
@@ -99,11 +97,13 @@ object InspectionTriggerRoutes {
         if (request.body.toByteArray(Charsets.UTF_8).size > MAX_BODY_BYTES) {
             return WebResponse.error(400, "bad_request", "请求体过大（上限 ${MAX_BODY_BYTES} 字节）")
         }
-        val fields = parseFlatJson(request.body)
-            ?: return WebResponse.error(
-                400, "bad_request",
-                "请求体必须是扁平的 {\"字段\":\"字符串\"} 对象（不支持嵌套/数组/数字）",
-            )
+        val fields =
+            parseFlatJson(request.body)
+                ?: return WebResponse.error(
+                    400,
+                    "bad_request",
+                    "请求体必须是扁平的 {\"字段\":\"字符串\"} 对象（不支持嵌套/数组/数字）",
+                )
         val device = fields["device"]?.trim().orEmpty()
         if (device.isEmpty()) {
             return WebResponse.error(400, "bad_request", "缺少 device 字段")
@@ -146,41 +146,48 @@ object InspectionTriggerRoutes {
 
         // ---- ④ 单飞 / 间隔（409 优先于 429）→ 202 ----
         return when (val result = trigger.trigger(device, caller, reasonLength)) {
-            is TriggerResult.Accepted -> WebResponse(
-                status = 202,
-                body = jsonObject(
-                    "requestId" to result.jobId,
-                    "state" to "RUNNING",
-                    "device" to device,
-                    "startedAt" to result.startedAt.toString(),
-                ),
-            )
-            is TriggerResult.Busy -> WebResponse(
-                409,
-                jsonBody(
-                    "inspection_running",
-                    "该设备正在巡检（jobId=${result.jobId}，by=${result.by}）",
-                    "runningRequestId" to result.jobId,
-                    "runningSince" to result.startedAt.toString(),
-                    "runningBy" to result.by,
-                ),
-            )
-            is TriggerResult.TooSoon -> WebResponse(
-                status = 429,
-                body = jsonBody(
-                    "too_frequent",
-                    "距上次触发不足最短间隔（还需约 ${result.retryAfterMillis}ms）",
-                    "retryAfterMillis" to result.retryAfterMillis.toString(),
-                ),
-                headers = mapOf("Retry-After" to retryAfterSeconds(result.retryAfterMillis)),
-            )
+            is TriggerResult.Accepted ->
+                WebResponse(
+                    status = 202,
+                    body =
+                        jsonObject(
+                            "requestId" to result.jobId,
+                            "state" to "RUNNING",
+                            "device" to device,
+                            "startedAt" to result.startedAt.toString(),
+                        ),
+                )
+            is TriggerResult.Busy ->
+                WebResponse(
+                    409,
+                    jsonBody(
+                        "inspection_running",
+                        "该设备正在巡检（jobId=${result.jobId}，by=${result.by}）",
+                        "runningRequestId" to result.jobId,
+                        "runningSince" to result.startedAt.toString(),
+                        "runningBy" to result.by,
+                    ),
+                )
+            is TriggerResult.TooSoon ->
+                WebResponse(
+                    status = 429,
+                    body =
+                        jsonBody(
+                            "too_frequent",
+                            "距上次触发不足最短间隔（还需约 ${result.retryAfterMillis}ms）",
+                            "retryAfterMillis" to result.retryAfterMillis.toString(),
+                        ),
+                    headers = mapOf("Retry-After" to retryAfterSeconds(result.retryAfterMillis)),
+                )
         }
     }
 
-    private fun unknownDevice(): WebResponse = WebResponse.error(
-        404, "unknown_device",
-        "设备不在纳管名单里（或档案里没有这台设备）——两者刻意不区分，避免泄露设备存在性",
-    )
+    private fun unknownDevice(): WebResponse =
+        WebResponse.error(
+            404,
+            "unknown_device",
+            "设备不在纳管名单里（或档案里没有这台设备）——两者刻意不区分，避免泄露设备存在性",
+        )
 
     /** `Retry-After` 按**秒**（HTTP 规定），向上取整；至少 1 秒（0 会被读成"立刻可以"）。 */
     private fun retryAfterSeconds(millis: Long): String = (((millis + 999) / 1000).coerceAtLeast(1)).toString()
@@ -279,6 +286,9 @@ object InspectionTriggerRoutes {
     internal fun jsonRaw(vararg pairs: Pair<String, String>): String =
         pairs.joinToString(prefix = "{", postfix = "}") { (k, v) -> "${WebResponse.quote(k)}:$v" }
 
-    internal fun jsonBody(code: String, message: String, vararg extra: Pair<String, String>): String =
-        jsonObject(*arrayOf("error" to code, "message" to message), *extra)
+    internal fun jsonBody(
+        code: String,
+        message: String,
+        vararg extra: Pair<String, String>,
+    ): String = jsonObject(*arrayOf("error" to code, "message" to message), *extra)
 }

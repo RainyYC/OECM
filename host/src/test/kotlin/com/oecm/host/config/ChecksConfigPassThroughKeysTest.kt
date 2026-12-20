@@ -28,8 +28,8 @@ import org.junit.jupiter.api.Test
  * ============================================================================
  */
 class ChecksConfigPassThroughKeysTest {
-
-    private val withPassThrough = """
+    private val withPassThrough =
+        """
         version: 1
         defaults: { power_no_light_dbm: -60.0 }
         checks:
@@ -42,7 +42,7 @@ class ChecksConfigPassThroughKeysTest {
               - { role: BUSINESS, name_regex: "^PORT-1-1-(B?[0-9]{1,3})${'$'}" }
               - { role: SR1, ports: [PORT-1-1-SR1] }
             not_applicable_ports: [PORT-1-11-MONT, PORT-1-11-MONR]
-    """.trimIndent()
+        """.trimIndent()
 
     // ======================================================================
     // 1. 透传键：不报警，但仍然读得到
@@ -93,16 +93,17 @@ class ChecksConfigPassThroughKeysTest {
     @Test
     @DisplayName("★ 真正的未知键**仍然是警告**（透传集不得做成『什么都收』的兜底）")
     fun `真未知键仍然警告`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                metric: m
-                rule: { kind: equals_when_idle, value_dbm: -60.0 }
-                拼错的键: 1
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    metric: m
+                    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+                    拼错的键: 1
+                """.trimIndent(),
+            )
 
         assertEquals(1, parsed.warnings.size, parsed.warnings.toString())
         assertTrue(parsed.warnings.single().contains("不认识的键"), parsed.warnings.toString())
@@ -113,19 +114,20 @@ class ChecksConfigPassThroughKeysTest {
     @Test
     @DisplayName("★ 混合场景：警告里**只**出现未知键，透传键只出现在 passedThrough")
     fun `混合场景分类正确`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                metric: m
-                rule: { kind: equals_when_idle, value_dbm: -60.0 }
-                role_rules:
-                  - { role: BUSINESS, ports: [PORT-1-1-1] }
-                not_applicable_ports: [PORT-1-11-MONT]
-                拼错的键: 1
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    metric: m
+                    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+                    role_rules:
+                      - { role: BUSINESS, ports: [PORT-1-1-1] }
+                    not_applicable_ports: [PORT-1-11-MONT]
+                    拼错的键: 1
+                """.trimIndent(),
+            )
 
         val warning = parsed.warnings.single()
         assertTrue(warning.contains("拼错的键"), warning)
@@ -137,16 +139,17 @@ class ChecksConfigPassThroughKeysTest {
     @Test
     @DisplayName("★ 钉住默认：未知键**是警告而不是错误**（若将来收紧成错误，必须显式改这条测试）")
     fun `未知键默认不拦路`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                metric: m
-                rule: { kind: equals_when_idle, value_dbm: -60.0 }
-                未来的扩展键: { a: 1 }
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    metric: m
+                    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+                    未来的扩展键: { a: 1 }
+                """.trimIndent(),
+            )
 
         assertTrue(parsed.ok, "未知键不得让启动失败（§14.3 的 schema 仍在演进）：${parsed.describe()}")
         assertTrue(parsed.errors.isEmpty())
@@ -162,11 +165,12 @@ class ChecksConfigPassThroughKeysTest {
     @Test
     @DisplayName("KeySurvey.classify：三类互斥且不重叠（透传键不算未知，登记键不算未知）")
     fun `分类互斥`() {
-        val survey = KeySurvey.classify(
-            keys = setOf("rule", "role_rules", "not_applicable_ports", "拼错的键"),
-            known = setOf("rule", "metric"),
-            passThrough = ChecksConfigYaml.FALLBACK_CHECK_KEYS,
-        )
+        val survey =
+            KeySurvey.classify(
+                keys = setOf("rule", "role_rules", "not_applicable_ports", "拼错的键"),
+                known = setOf("rule", "metric"),
+                passThrough = ChecksConfigYaml.FALLBACK_CHECK_KEYS,
+            )
 
         assertEquals(setOf("rule"), survey.known)
         assertEquals(setOf("role_rules", "not_applicable_ports"), survey.passedThrough)
@@ -184,18 +188,22 @@ class ChecksConfigPassThroughKeysTest {
     @Test
     @DisplayName("where / rule 节里**没有**透传键：插件自己会拒绝它不认识的筛选键（不越权代它放行）")
     fun `透传集只作用于 check 节`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                where: { role_rules: [x] }
-                metric: m
-                rule: { kind: equals_when_idle, value_dbm: -60.0, role_rules: 1 }
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    where: { role_rules: [x] }
+                    metric: m
+                    rule: { kind: equals_when_idle, value_dbm: -60.0, role_rules: 1 }
+                """.trimIndent(),
+            )
         // ⚠️ where 里的 role_rules 是**放错位置**的键：本层只警告（插件会按自己的域语义拒绝）
-        assertTrue(parsed.warnings.any { it.contains("where") && it.contains("role_rules") }, parsed.warnings.toString())
+        assertTrue(
+            parsed.warnings.any { it.contains("where") && it.contains("role_rules") },
+            parsed.warnings.toString(),
+        )
         assertTrue(parsed.passedThrough.isEmpty(), "透传只登记在 check 节：${parsed.passedThrough}")
     }
 }

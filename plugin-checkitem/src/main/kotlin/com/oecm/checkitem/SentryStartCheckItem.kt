@@ -80,7 +80,6 @@ object SentryStartReasons {
  * 只实现 [evaluate]（纯判定：输入来自 [CheckContext]）；生命周期由 [BaseCheckItemPlugin] 统一保证。
  */
 class SentryStartCheckItem : BaseCheckItemPlugin() {
-
     /**
      * 本项**没有**可配置的判据（判据表由产品给定，见文件头）：故不声明任何 rule kind。
      *
@@ -104,99 +103,124 @@ class SentryStartCheckItem : BaseCheckItemPlugin() {
      * @param subject 结果主体 = **设备**（本项是设备级：一次下发覆盖整台设备）
      * @param observed 本轮哨兵结局；null = 没有记录
      */
-    fun judge(subject: String, observed: SentryObservation?): CheckResult {
+    fun judge(
+        subject: String,
+        observed: SentryObservation?,
+    ): CheckResult {
         // ---- ⑦ 没有记录：不猜（旧报告 / 单独跑某项 / 引擎没接线）----
         if (observed == null) {
             return result(
                 subject = subject,
                 status = CheckStatus.DATA_MISSING,
                 actual = "（无下发记录）",
-                detail = "本轮没有哨兵下发记录：本项判的是'这一次下发的结果'，" +
-                    "没有记录就无从判断（不等于'没下发'，也不等于'下发成功'）。",
+                detail =
+                    "本轮没有哨兵下发记录：本项判的是'这一次下发的结果'，" +
+                        "没有记录就无从判断（不等于'没下发'，也不等于'下发成功'）。",
             )
         }
 
         return when (observed.state) {
             // ---- ① 下发了 ⇒ PASS（只有这一格是绿）----
-            SentryObservation.STATE_RAN -> result(
-                subject = subject,
-                status = CheckStatus.PASS,
-                actual = observed.summary(),
-                detail = "本轮巡检已下发哨兵启动命令：${observed.ports} 个口 · 终态 " +
-                    "${observed.statesByPort.values.distinct().sorted().joinToString("/").ifEmpty { "未落定" }} · " +
-                    "轮询 ${observed.polls} 次 · ${observed.elapsedMs} ms" +
-                    (if (observed.stalled) {
-                        "（⚠️ 判卡死、已放弃等待：未落定的口仍按 TESTING 处置，不算通过；" +
-                            "设备侧可能仍在检测）"
-                    } else {
-                        ""
-                    }) +
-                    "。判据：下发成功即通过（本项判的是下发，不判设备检测结果的好坏——那是检查项 9）。",
-            )
+            SentryObservation.STATE_RAN ->
+                result(
+                    subject = subject,
+                    status = CheckStatus.PASS,
+                    actual = observed.summary(),
+                    detail =
+                        "本轮巡检已下发哨兵启动命令：${observed.ports} 个口 · 终态 " +
+                            "${observed.statesByPort.values.distinct().sorted().joinToString(
+                                "/",
+                            ).ifEmpty { "未落定" }} · " +
+                            "轮询 ${observed.polls} 次 · ${observed.elapsedMs} ms" +
+                            (
+                                if (observed.stalled) {
+                                    "（⚠️ 判卡死、已放弃等待：未落定的口仍按 TESTING 处置，不算通过；" +
+                                        "设备侧可能仍在检测）"
+                                } else {
+                                    ""
+                                }
+                            ) +
+                            "。判据：下发成功即通过（本项判的是下发，不判设备检测结果的好坏——那是检查项 9）。",
+                )
 
             // ---- ② 下发了但失败 ⇒ FAIL ----
-            SentryObservation.STATE_FAILED -> result(
-                subject = subject,
-                status = CheckStatus.FAIL,
-                actual = observed.summary(),
-                detail = "下发失败：${observed.reason ?: "原因未记录"}。" +
-                    "处置：按原因处置（设备拒绝 → 看设备能力/告警；会话变化 → 重试本轮巡检；" +
-                    "其余 → 看审计里 device.sentry.start 的 detail）。",
-            )
+            SentryObservation.STATE_FAILED ->
+                result(
+                    subject = subject,
+                    status = CheckStatus.FAIL,
+                    actual = observed.summary(),
+                    detail =
+                        "下发失败：${observed.reason ?: "原因未记录"}。" +
+                            "处置：按原因处置（设备拒绝 → 看设备能力/告警；会话变化 → 重试本轮巡检；" +
+                            "其余 → 看审计里 device.sentry.start 的 detail）。",
+                )
 
             // ---- ③ 没下发：按原因分派（**没有一格是绿**）----
-            SentryObservation.STATE_SKIPPED -> when (observed.reason) {
-                SentryStartReasons.IN_USE -> result(
-                    subject = subject,
-                    status = CheckStatus.PENDING_CONVERGENCE,
-                    actual = observed.summary(),
-                    detail = "上一轮检测仍在进行（设备回 in-use），本轮未重复下发。" +
-                        "按真机行为不排队、不等它：等它跑完，下一轮巡检会给出结论。",
-                )
+            SentryObservation.STATE_SKIPPED ->
+                when (observed.reason) {
+                    SentryStartReasons.IN_USE ->
+                        result(
+                            subject = subject,
+                            status = CheckStatus.PENDING_CONVERGENCE,
+                            actual = observed.summary(),
+                            detail =
+                                "上一轮检测仍在进行（设备回 in-use），本轮未重复下发。" +
+                                    "按真机行为不排队、不等它：等它跑完，下一轮巡检会给出结论。",
+                        )
 
-                SentryStartReasons.DISABLED -> result(
-                    subject = subject,
-                    status = CheckStatus.DISABLED,
-                    actual = observed.summary(),
-                    detail = "巡检前置哨兵被配置关闭（oecm.sentry.startOnInspection=false）：" +
-                        "本轮没有下发，也就没有下发结果可判。这是运维的显式选择，不是缺陷。",
-                )
+                    SentryStartReasons.DISABLED ->
+                        result(
+                            subject = subject,
+                            status = CheckStatus.DISABLED,
+                            actual = observed.summary(),
+                            detail =
+                                "巡检前置哨兵被配置关闭（oecm.sentry.startOnInspection=false）：" +
+                                    "本轮没有下发，也就没有下发结果可判。这是运维的显式选择，不是缺陷。",
+                        )
 
-                SentryStartReasons.NO_CAPABILITY -> result(
-                    subject = subject,
-                    status = CheckStatus.SKIPPED_ROLE,
-                    actual = observed.summary(),
-                    detail = "调用方没有设备写权限（哨兵是写操作，需要 device.manage 能力）：" +
-                        "本轮没有下发，故本项对它不作判定。要拿到这一项，请用有写权限的令牌触发巡检。",
-                )
+                    SentryStartReasons.NO_CAPABILITY ->
+                        result(
+                            subject = subject,
+                            status = CheckStatus.SKIPPED_ROLE,
+                            actual = observed.summary(),
+                            detail =
+                                "调用方没有设备写权限（哨兵是写操作，需要 device.manage 能力）：" +
+                                    "本轮没有下发，故本项对它不作判定。要拿到这一项，请用有写权限的令牌触发巡检。",
+                        )
 
-                SentryStartReasons.NO_SENTRY_PORTS -> result(
-                    subject = subject,
-                    status = CheckStatus.SKIPPED_ROLE,
-                    actual = observed.summary(),
-                    detail = "这台设备没有任何带哨兵配置的口（本轮 components 里 sentry-config 为空）：" +
-                        "没有口可写，故本项对它不作判定（这不等于下发失败）。",
-                )
+                    SentryStartReasons.NO_SENTRY_PORTS ->
+                        result(
+                            subject = subject,
+                            status = CheckStatus.SKIPPED_ROLE,
+                            actual = observed.summary(),
+                            detail =
+                                "这台设备没有任何带哨兵配置的口（本轮 components 里 sentry-config 为空）：" +
+                                    "没有口可写，故本项对它不作判定（这不等于下发失败）。",
+                        )
 
-                // ---- 未登记的跳过原因：不猜好坏（宁可 DATA_MISSING，也不给假结论）----
-                else -> result(
+                    // ---- 未登记的跳过原因：不猜好坏（宁可 DATA_MISSING，也不给假结论）----
+                    else ->
+                        result(
+                            subject = subject,
+                            status = CheckStatus.DATA_MISSING,
+                            actual = observed.summary(),
+                            detail =
+                                "本轮未下发哨兵，但跳过原因 " + (observed.reason ?: "（空）") +
+                                    " 不在本项认识的闭集 [in_use, disabled, no_capability, no_sentry_ports] 内。" +
+                                    "不知道原因就不下结论（既不判通过，也不判失败）。",
+                        )
+                }
+
+            // ---- 未登记的 state：同样不猜 ----
+            else ->
+                result(
                     subject = subject,
                     status = CheckStatus.DATA_MISSING,
                     actual = observed.summary(),
-                    detail = "本轮未下发哨兵，但跳过原因 " + (observed.reason ?: "（空）") +
-                        " 不在本项认识的闭集 [in_use, disabled, no_capability, no_sentry_ports] 内。" +
-                        "不知道原因就不下结论（既不判通过，也不判失败）。",
+                    detail =
+                        "本轮哨兵结局 state=" + observed.state + " 不在闭集 [ran, skipped, failed] 内：" +
+                            "不知道它是什么意思就不下结论。",
                 )
-            }
-
-            // ---- 未登记的 state：同样不猜 ----
-            else -> result(
-                subject = subject,
-                status = CheckStatus.DATA_MISSING,
-                actual = observed.summary(),
-                detail = "本轮哨兵结局 state=" + observed.state + " 不在闭集 [ran, skipped, failed] 内：" +
-                    "不知道它是什么意思就不下结论。",
-            )
         }
     }
 
@@ -205,16 +229,17 @@ class SentryStartCheckItem : BaseCheckItemPlugin() {
         status: CheckStatus,
         actual: String,
         detail: String,
-    ): CheckResult = CheckResult(
-        checkId = SentryStartSpec.CHECK_ID,
-        subject = subject,
-        status = status,
-        expected = "本轮巡检下发哨兵启动命令成功（PASS）/ 失败（FAIL）",
-        actual = actual,
-        detail = detail,
-        // 本项的"来源"就是本轮的那次下发：只有真的下发过才标 post_trigger
-        //（`CheckResult.source` 的闭集是 post_trigger / snapshot，这里**不新造**第三个值），
-        // 否则如实标 null——不拿快照值冒充下发结果。
-        source = if (status == CheckStatus.PASS || status == CheckStatus.FAIL) "post_trigger" else null,
-    )
+    ): CheckResult =
+        CheckResult(
+            checkId = SentryStartSpec.CHECK_ID,
+            subject = subject,
+            status = status,
+            expected = "本轮巡检下发哨兵启动命令成功（PASS）/ 失败（FAIL）",
+            actual = actual,
+            detail = detail,
+            // 本项的"来源"就是本轮的那次下发：只有真的下发过才标 post_trigger
+            // （`CheckResult.source` 的闭集是 post_trigger / snapshot，这里**不新造**第三个值），
+            // 否则如实标 null——不拿快照值冒充下发结果。
+            source = if (status == CheckStatus.PASS || status == CheckStatus.FAIL) "post_trigger" else null,
+        )
 }

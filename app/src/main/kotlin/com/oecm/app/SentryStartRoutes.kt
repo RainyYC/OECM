@@ -59,8 +59,8 @@
 package com.oecm.app
 
 import com.oecm.host.audit.AuditLog
-import com.oecm.host.security.DeviceCredential
 import com.oecm.host.device.DeviceProfile
+import com.oecm.host.security.DeviceCredential
 import com.oecm.host.security.Log
 import com.oecm.host.security.Logs
 import com.oecm.host.web.AccessPolicy
@@ -78,7 +78,6 @@ import java.time.Clock
 import java.time.Duration
 
 object SentryStartRoutes {
-
     /** `POST`：启动哨兵光检测（写路径）。 */
     const val PATH_SENTRY_START: String = "/api/devices/sentry/start"
 
@@ -137,12 +136,22 @@ object SentryStartRoutes {
         pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
         confirmTimeout: Duration = DEFAULT_CONFIRM_TIMEOUT,
     ): WebServer {
-        val handler = WebHandler { request ->
-            handle(
-                request, config, catalog(), env, clock, audit, transportFactory,
-                stallTimeoutMs, pollIntervalMs, confirmTimeout, snapshotCache,
-            )
-        }
+        val handler =
+            WebHandler { request ->
+                handle(
+                    request,
+                    config,
+                    catalog(),
+                    env,
+                    clock,
+                    audit,
+                    transportFactory,
+                    stallTimeoutMs,
+                    pollIntervalMs,
+                    confirmTimeout,
+                    snapshotCache,
+                )
+            }
         server.register("POST", PATH_SENTRY_START, AccessPolicy.fixed(ApiCapability.DEVICE_MANAGE), handler)
         return server
     }
@@ -188,47 +197,57 @@ object SentryStartRoutes {
         if (body.toByteArray(Charsets.UTF_8).size > MAX_BODY_BYTES) {
             return WebResponse.error(400, "bad_request", "请求体过大（上限 $MAX_BODY_BYTES 字节）")
         }
-        val parsed = try {
-            parseRequest(body)
-        } catch (e: IllegalArgumentException) {
-            return WebResponse.error(400, "bad_request", e.message ?: "请求体不合法")
-        }
+        val parsed =
+            try {
+                parseRequest(body)
+            } catch (e: IllegalArgumentException) {
+                return WebResponse.error(400, "bad_request", e.message ?: "请求体不合法")
+            }
 
         // ---- ③ 准入（与巡检**同一条**闸；不通过就不建链）----
-        val allowed = when (val pre = InspectionPreflight.check(config, parsed.id, env, catalog)) {
-            is PreflightResult.Ok -> pre.allowed
-            is PreflightResult.UnknownDevice -> {
-                HttpActionAudit.append(
-                    audit, clock, caller, ACTION_START, "failed:no_device",
-                    "device" to parsed.id,
-                    "ports" to (parsed.explicitPorts?.size?.toString() ?: "(推导)"),
-                    "dirs" to parsed.dirs.joinToString(","),
-                )
-                return WebResponse.error(
-                    404,
-                    "no_device",
-                    "设备不在纳管名单里（不在设备表，或 id 打错）——两者刻意不区分，避免泄露设备存在性",
-                )
-            }
-            is PreflightResult.NotTrusted -> {
-                HttpActionAudit.append(
-                    audit, clock, caller, ACTION_START, "failed:trust_not_confirmed",
-                    "device" to parsed.id,
-                    "ports" to (parsed.explicitPorts?.size?.toString() ?: "(推导)"),
-                    "dirs" to parsed.dirs.joinToString(","),
-                )
-                return WebResponse(
-                    409,
-                    InspectionTriggerRoutes.jsonBody(
-                        "trust_not_confirmed",
-                        "该设备的信任锚还没确认：先探测指纹并与设备控制台核对，再确认信任（PENDING_TRUST）。" +
-                            "⚠️ 本路由会往设备写配置，对端身份必须先核对过。",
+        val allowed =
+            when (val pre = InspectionPreflight.check(config, parsed.id, env, catalog)) {
+                is PreflightResult.Ok -> pre.allowed
+                is PreflightResult.UnknownDevice -> {
+                    HttpActionAudit.append(
+                        audit,
+                        clock,
+                        caller,
+                        ACTION_START,
+                        "failed:no_device",
                         "device" to parsed.id,
-                        "required" to "trust.confirm",
-                    ),
-                )
+                        "ports" to (parsed.explicitPorts?.size?.toString() ?: "(推导)"),
+                        "dirs" to parsed.dirs.joinToString(","),
+                    )
+                    return WebResponse.error(
+                        404,
+                        "no_device",
+                        "设备不在纳管名单里（不在设备表，或 id 打错）——两者刻意不区分，避免泄露设备存在性",
+                    )
+                }
+                is PreflightResult.NotTrusted -> {
+                    HttpActionAudit.append(
+                        audit,
+                        clock,
+                        caller,
+                        ACTION_START,
+                        "failed:trust_not_confirmed",
+                        "device" to parsed.id,
+                        "ports" to (parsed.explicitPorts?.size?.toString() ?: "(推导)"),
+                        "dirs" to parsed.dirs.joinToString(","),
+                    )
+                    return WebResponse(
+                        409,
+                        InspectionTriggerRoutes.jsonBody(
+                            "trust_not_confirmed",
+                            "该设备的信任锚还没确认：先探测指纹并与设备控制台核对，再确认信任（PENDING_TRUST）。" +
+                                "⚠️ 本路由会往设备写配置，对端身份必须先核对过。",
+                            "device" to parsed.id,
+                            "required" to "trust.confirm",
+                        ),
+                    )
+                }
             }
-        }
 
         // ---- ③.5 口清单：显式给的优先；没给就**从快照推导**（与巡检前置同一份逻辑）----
         //
@@ -245,7 +264,11 @@ object SentryStartRoutes {
             when (val derived = SentryPorts.fromSnapshot(snapshotCache, parsed.id)) {
                 null -> {
                     HttpActionAudit.append(
-                        audit, clock, caller, ACTION_START, "failed:no_port_snapshot",
+                        audit,
+                        clock,
+                        caller,
+                        ACTION_START,
+                        "failed:no_port_snapshot",
                         "device" to parsed.id,
                         "ports" to "(推导)",
                         "dirs" to parsed.dirs.joinToString(","),
@@ -266,7 +289,11 @@ object SentryStartRoutes {
                 else -> {
                     if (derived.isEmpty()) {
                         HttpActionAudit.append(
-                            audit, clock, caller, ACTION_START, "failed:no_sentry_ports",
+                            audit,
+                            clock,
+                            caller,
+                            ACTION_START,
+                            "failed:no_sentry_ports",
                             "device" to parsed.id,
                             "ports" to "0",
                             "dirs" to parsed.dirs.joinToString(","),
@@ -295,26 +322,31 @@ object SentryStartRoutes {
         //    分叉的症状是"按钮能用、巡检前置不能用"。
         val deviceRef = DeviceRef(allowed.profile.id)
         val dir = directionOf(parsed.dirs)
-        val outcome = SentryStart.start(
-            deviceRef = deviceRef,
-            profile = allowed.profile,
-            credential = allowed.credential,
-            hostKey = allowed.hostKey,
-            ports = ports,
-            dir = dir,
-            sessionConfig = config.sessionConfig(),
-            clock = clock,
-            transportFactory = transportFactory,
-            stallTimeoutMs = stallTimeoutMs,
-            pollIntervalMs = pollIntervalMs,
-            confirmTimeout = confirmTimeout,
-        )
+        val outcome =
+            SentryStart.start(
+                deviceRef = deviceRef,
+                profile = allowed.profile,
+                credential = allowed.credential,
+                hostKey = allowed.hostKey,
+                ports = ports,
+                dir = dir,
+                sessionConfig = config.sessionConfig(),
+                clock = clock,
+                transportFactory = transportFactory,
+                stallTimeoutMs = stallTimeoutMs,
+                pollIntervalMs = pollIntervalMs,
+                confirmTimeout = confirmTimeout,
+            )
         val portsCount = ports.size.toString()
         return when (outcome) {
             is SentryStart.Outcome.Settled -> {
                 val terminal = SentryStart.terminalStateOf(ports, outcome.statesByPort, outcome.stalled)
                 HttpActionAudit.append(
-                    audit, clock, caller, ACTION_START, "ok",
+                    audit,
+                    clock,
+                    caller,
+                    ACTION_START,
+                    "ok",
                     "device" to deviceRef.opaqueId,
                     "ports" to portsCount,
                     "ports_from" to portsFrom,
@@ -338,7 +370,11 @@ object SentryStartRoutes {
 
             is SentryStart.Outcome.InUse -> {
                 HttpActionAudit.append(
-                    audit, clock, caller, ACTION_START, "failed:in_use",
+                    audit,
+                    clock,
+                    caller,
+                    ACTION_START,
+                    "failed:in_use",
                     "device" to deviceRef.opaqueId,
                     "ports" to portsCount,
                     "ports_from" to portsFrom,
@@ -353,7 +389,7 @@ object SentryStartRoutes {
                         "设备拒绝：这些口此刻正在哨兵检测中（重入不排队、不重启）。稍后再看状态或等本轮结束。",
                         "device" to deviceRef.opaqueId,
                         "ports" to portsCount,
-                    "ports_from" to portsFrom,
+                        "ports_from" to portsFrom,
                         "error_tag" to outcome.errorTag,
                         "error_app_tag" to (outcome.errorAppTag ?: ""),
                         "device_message" to outcome.deviceMessage,
@@ -363,7 +399,11 @@ object SentryStartRoutes {
 
             is SentryStart.Outcome.Rejected -> {
                 HttpActionAudit.append(
-                    audit, clock, caller, ACTION_START, "failed:device_rejected",
+                    audit,
+                    clock,
+                    caller,
+                    ACTION_START,
+                    "failed:device_rejected",
                     "device" to deviceRef.opaqueId,
                     "ports" to portsCount,
                     "ports_from" to portsFrom,
@@ -386,7 +426,11 @@ object SentryStartRoutes {
 
             is SentryStart.Outcome.SessionChanged -> {
                 HttpActionAudit.append(
-                    audit, clock, caller, ACTION_START, "failed:session_changed",
+                    audit,
+                    clock,
+                    caller,
+                    ACTION_START,
+                    "failed:session_changed",
                     "device" to deviceRef.opaqueId,
                     "ports" to portsCount,
                     "ports_from" to portsFrom,
@@ -408,14 +452,18 @@ object SentryStartRoutes {
                         "expectedSessionId" to outcome.expectedSessionId,
                         "actualSessionId" to outcome.actualSessionId,
                         "ports" to portsCount,
-                    "ports_from" to portsFrom,
+                        "ports_from" to portsFrom,
                     ),
                 )
             }
 
             is SentryStart.Outcome.TimedOut -> {
                 HttpActionAudit.append(
-                    audit, clock, caller, ACTION_START, "failed:timeout",
+                    audit,
+                    clock,
+                    caller,
+                    ACTION_START,
+                    "failed:timeout",
                     "device" to deviceRef.opaqueId,
                     "ports" to portsCount,
                     "ports_from" to portsFrom,
@@ -430,14 +478,18 @@ object SentryStartRoutes {
                             "不要直接重发——请先读一次该口状态再决定。",
                         "device" to deviceRef.opaqueId,
                         "ports" to portsCount,
-                    "ports_from" to portsFrom,
+                        "ports_from" to portsFrom,
                     ),
                 )
             }
 
             is SentryStart.Outcome.Failed -> {
                 HttpActionAudit.append(
-                    audit, clock, caller, ACTION_START, "failed:error",
+                    audit,
+                    clock,
+                    caller,
+                    ACTION_START,
+                    "failed:error",
                     "device" to deviceRef.opaqueId,
                     "ports" to portsCount,
                     "ports_from" to portsFrom,
@@ -452,7 +504,7 @@ object SentryStartRoutes {
                         "启动哨兵检测失败（设备/连接侧问题，细节见服务端日志与审计）。",
                         "device" to deviceRef.opaqueId,
                         "ports" to portsCount,
-                    "ports_from" to portsFrom,
+                        "ports_from" to portsFrom,
                         "reason" to outcome.reason,
                     ),
                 )
@@ -488,28 +540,30 @@ object SentryStartRoutes {
         polled: SentryStart.Outcome.Settled,
         terminalState: String,
         portsFrom: String,
-    ): String = buildString {
-        append('{')
-        append("\"id\":").append(WebResponse.quote(id)).append(',')
-        append("\"ports\":[").append(ports.joinToString(",") { WebResponse.quote(it) }).append("],")
-        append("\"dirs\":[").append(dirs.joinToString(",") { WebResponse.quote(it) }).append("],")
-        // ★ 口清单从哪来：snapshot = 服务端从快照推导；explicit = 调用方给的。
-        //   读响应的人必须能一眼分清"这批口是谁选的"——它决定排查方向（去跑巡检 vs 看自己传的参数）。
-        append("\"portsFrom\":").append(WebResponse.quote(portsFrom)).append(',')
-        append("\"seenTesting\":").append(WebResponse.quote(polled.seenTesting.toString())).append(',')
-        append("\"terminalState\":").append(WebResponse.quote(terminalState)).append(',')
-        append("\"stalled\":").append(WebResponse.quote(polled.stalled.toString())).append(',')
-        append("\"polls\":").append(WebResponse.quote(polled.polls.toString())).append(',')
-        append("\"elapsedMs\":").append(WebResponse.quote(polled.elapsedMs.toString())).append(',')
-        append("\"commitConfirmed\":").append(WebResponse.quote(polled.confirmed.toString())).append(',')
-        append("\"statesByPort\":{")
-        ports.forEachIndexed { i, port ->
-            if (i > 0) append(',')
-            append(WebResponse.quote(port)).append(':')
-                .append(WebResponse.quote(polled.statesByPort[port] ?: SentryState.UNKNOWN.name))
+    ): String =
+        buildString {
+            append('{')
+            append("\"id\":").append(WebResponse.quote(id)).append(',')
+            append("\"ports\":[").append(ports.joinToString(",") { WebResponse.quote(it) }).append("],")
+            append("\"dirs\":[").append(dirs.joinToString(",") { WebResponse.quote(it) }).append("],")
+            // ★ 口清单从哪来：snapshot = 服务端从快照推导；explicit = 调用方给的。
+            //   读响应的人必须能一眼分清"这批口是谁选的"——它决定排查方向（去跑巡检 vs 看自己传的参数）。
+            append("\"portsFrom\":").append(WebResponse.quote(portsFrom)).append(',')
+            append("\"seenTesting\":").append(WebResponse.quote(polled.seenTesting.toString())).append(',')
+            append("\"terminalState\":").append(WebResponse.quote(terminalState)).append(',')
+            append("\"stalled\":").append(WebResponse.quote(polled.stalled.toString())).append(',')
+            append("\"polls\":").append(WebResponse.quote(polled.polls.toString())).append(',')
+            append("\"elapsedMs\":").append(WebResponse.quote(polled.elapsedMs.toString())).append(',')
+            append("\"commitConfirmed\":").append(WebResponse.quote(polled.confirmed.toString())).append(',')
+            append("\"statesByPort\":{")
+            ports.forEachIndexed { i, port ->
+                if (i > 0) append(',')
+                append(WebResponse.quote(port))
+                    .append(':')
+                    .append(WebResponse.quote(polled.statesByPort[port] ?: SentryState.UNKNOWN.name))
+            }
+            append("}}")
         }
-        append("}}")
-    }
 
     // ========================================================================
     // 请求体
@@ -543,11 +597,13 @@ object SentryStartRoutes {
         // ★ `ports` **可选**（t11）：缺省/空数组 ⇒ 由服务端从该设备最近一份快照推导"哨兵能力口"。
         //   显式给出仍然是高级/排查路径（行为与 t8 一致），故这里只做校验、不填默认值。
         //   ⚠️ 缺省时**不猜、不全量盲发**：没有快照 ⇒ 上层回 409（见 handle 的 ③.5）。
-        val explicitPorts: List<String>? = fields.texts("ports")
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
-            ?.distinct()
-            ?.takeIf { it.isNotEmpty() }
+        val explicitPorts: List<String>? =
+            fields
+                .texts("ports")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                ?.takeIf { it.isNotEmpty() }
         if (explicitPorts != null) {
             if (explicitPorts.size > MAX_PORTS) throw IllegalArgumentException("ports 过多（上限 $MAX_PORTS 个）")
             explicitPorts.forEach { p ->
@@ -568,16 +624,21 @@ object SentryStartRoutes {
                     "多方向无法用这个形状如实表达；且真机目前只实测了 out。要两个方向请分两次调用。",
             )
         }
-        if (dirs.single() !in setOf("in", "out")) throw IllegalArgumentException("dirs 只接受 in / out（收到 '${dirs.single()}'）")
+        if (dirs.single() !in
+            setOf("in", "out")
+        ) {
+            throw IllegalArgumentException("dirs 只接受 in / out（收到 '${dirs.single()}'）")
+        }
 
         return Request(id = id, explicitPorts = explicitPorts, dirs = dirs)
     }
 
     /** 解析出来的方向（`in`/`out` → 模型枚举）。 */
-    internal fun directionOf(dirs: List<String>): SentryDirection = when (dirs.single()) {
-        "in" -> SentryDirection.IN
-        else -> SentryDirection.OUT
-    }
+    internal fun directionOf(dirs: List<String>): SentryDirection =
+        when (dirs.single()) {
+            "in" -> SentryDirection.IN
+            else -> SentryDirection.OUT
+        }
 
     /**
      * 极小的 JSON 读取器：只接受 `{"key": "text" | ["text", …]}`。
@@ -591,9 +652,10 @@ object SentryStartRoutes {
      *    把它回显进错误响应或日志没有收益。
      */
     internal object BodyJson {
-
         /** 解析结果：只保留字符串与字符串数组两种值。 */
-        internal class Values(private val map: Map<String, Any>) {
+        internal class Values(
+            private val map: Map<String, Any>,
+        ) {
             fun text(key: String): String? = map[key] as? String
 
             fun texts(key: String): List<String>? = (map[key] as? List<*>)?.map { it as String }
@@ -618,29 +680,30 @@ object SentryStartRoutes {
                 p.skipWs()
                 p.expect(':')
                 p.skipWs()
-                val value: Any = if (p.peek() == '[') {
-                    val list = ArrayList<String>()
-                    p.expect('[')
-                    p.skipWs()
-                    if (p.peek() == ']') {
-                        p.expect(']')
-                    } else {
-                        while (true) {
-                            p.skipWs()
-                            list += p.readString()
-                            p.skipWs()
-                            if (p.peek() == ',') {
-                                p.expect(',')
-                                continue
-                            }
+                val value: Any =
+                    if (p.peek() == '[') {
+                        val list = ArrayList<String>()
+                        p.expect('[')
+                        p.skipWs()
+                        if (p.peek() == ']') {
                             p.expect(']')
-                            break
+                        } else {
+                            while (true) {
+                                p.skipWs()
+                                list += p.readString()
+                                p.skipWs()
+                                if (p.peek() == ',') {
+                                    p.expect(',')
+                                    continue
+                                }
+                                p.expect(']')
+                                break
+                            }
                         }
+                        list
+                    } else {
+                        p.readString()
                     }
-                    list
-                } else {
-                    p.readString()
-                }
                 if (map.put(key, value) != null) {
                     throw IllegalArgumentException("请求体里有重复的键（位置 ${p.pos}）")
                 }
@@ -657,7 +720,9 @@ object SentryStartRoutes {
             return Values(map)
         }
 
-        private class Parser(private val s: String) {
+        private class Parser(
+            private val s: String,
+        ) {
             var pos: Int = 0
 
             fun peek(): Char = if (pos < s.length) s[pos] else '\u0000'
@@ -699,8 +764,9 @@ object SentryStartRoutes {
                                 'u' -> {
                                     if (pos + 4 >= s.length) throw IllegalArgumentException("请求体里的 \\u 转义不完整")
                                     val hex = s.substring(pos + 1, pos + 5)
-                                    val code = hex.toIntOrNull(16)
-                                        ?: throw IllegalArgumentException("请求体里的 \\u 转义不是十六进制")
+                                    val code =
+                                        hex.toIntOrNull(16)
+                                            ?: throw IllegalArgumentException("请求体里的 \\u 转义不是十六进制")
                                     sb.append(code.toChar())
                                     pos += 4
                                 }

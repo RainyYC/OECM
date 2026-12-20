@@ -13,25 +13,26 @@ import org.junit.jupiter.api.Test
  *    样本依据 §4.5 真机 read-back（非手写推测）。
  */
 class CrossClassifierTest {
-
     // ---- §4.5 TWO_WAY 真机样本：PORT-1-1-255 → PORT-1-1-256，双端 LINK_UP ----
-    private val twoWay = CrossLink(
-        srcPort = "PORT-1-1-255",
-        dstPort = "PORT-1-1-256",
-        crossMode = CrossMode.TWO_WAY,
-        srcDstState = LinkState.LINK_UP,
-        dstSrcState = LinkState.LINK_UP,
-    )
+    private val twoWay =
+        CrossLink(
+            srcPort = "PORT-1-1-255",
+            dstPort = "PORT-1-1-256",
+            crossMode = CrossMode.TWO_WAY,
+            srcDstState = LinkState.LINK_UP,
+            dstSrcState = LinkState.LINK_UP,
+        )
 
     // ---- §4.5 ONE_WAY 真机样本：PORT-1-1-254 → PORT-1-1-255 ----
     //      src-dst=UP、返向 dst-src=LINK_DOWN —— 返向 DOWN 属【设计正常态】
-    private val oneWay = CrossLink(
-        srcPort = "PORT-1-1-254",
-        dstPort = "PORT-1-1-255",
-        crossMode = CrossMode.ONE_WAY,
-        srcDstState = LinkState.LINK_UP,
-        dstSrcState = LinkState.LINK_DOWN,
-    )
+    private val oneWay =
+        CrossLink(
+            srcPort = "PORT-1-1-254",
+            dstPort = "PORT-1-1-255",
+            crossMode = CrossMode.ONE_WAY,
+            srcDstState = LinkState.LINK_UP,
+            dstSrcState = LinkState.LINK_DOWN,
+        )
 
     // ========================================================================
     // 空闲口
@@ -53,7 +54,8 @@ class CrossClassifierTest {
     fun `one_way reverse DOWN is normal when forward is up`() {
         val verdict = CrossClassifier.classify("PORT-1-1-254", listOf(oneWay))
         assertEquals(
-            CrossVerdict.ActiveCross, verdict,
+            CrossVerdict.ActiveCross,
+            verdict,
             "ONE_WAY 的返向 DOWN 是设计正常态；前向 UP 时应为活跃，不得上报",
         )
     }
@@ -62,7 +64,8 @@ class CrossClassifierTest {
     @DisplayName("★ ONE_WAY 的 dst 端在前向 UP 时也应为活跃")
     fun `one_way dst end is active when forward is up`() {
         assertEquals(
-            CrossVerdict.ActiveCross, CrossClassifier.classify("PORT-1-1-255", listOf(oneWay)),
+            CrossVerdict.ActiveCross,
+            CrossClassifier.classify("PORT-1-1-255", listOf(oneWay)),
             "前向 UP，收端正常",
         )
     }
@@ -83,7 +86,6 @@ class CrossClassifierTest {
             "label 应标明真实方向（前向 src->dst）",
         )
     }
-
 
     @Test
     @DisplayName("ONE_WAY 正向真 DOWN → 必须上报")
@@ -136,13 +138,14 @@ class CrossClassifierTest {
     @Test
     @DisplayName("cross-mode 缺失时按 TWO_WAY 兜底（YANG default），不得崩溃")
     fun `missing cross mode falls back to two way`() {
-        val noMode = CrossLink(
-            srcPort = "PORT-1-1-1",
-            dstPort = "PORT-1-1-2",
-            crossMode = null,
-            srcDstState = LinkState.LINK_UP,
-            dstSrcState = LinkState.LINK_UP,
-        )
+        val noMode =
+            CrossLink(
+                srcPort = "PORT-1-1-1",
+                dstPort = "PORT-1-1-2",
+                crossMode = null,
+                srcDstState = LinkState.LINK_UP,
+                dstSrcState = LinkState.LINK_UP,
+            )
         assertEquals(CrossVerdict.ActiveCross, CrossClassifier.classify("PORT-1-1-1", listOf(noMode)))
         assertEquals(CrossVerdict.ActiveCross, CrossClassifier.classify("PORT-1-1-2", listOf(noMode)))
     }

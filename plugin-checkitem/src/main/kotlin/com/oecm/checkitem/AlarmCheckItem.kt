@@ -86,17 +86,40 @@ object AlarmKeys {
      * ⚠️ 这 31 个字符串**从未在真机上核对过**（§11 B1）。它们是"缺省"而不是"事实"：
      *    真机上出现的精确 type-id 以设备的实际返回为准，内网导一次历史告警即可校正。
      */
-    val DEFAULT_BLACKLIST: List<String> = listOf(
-        "BD_LEDTEST", "BD_STATUS", "NO_BD_PARA", "NO_ELABEL", "TEMP_OVER",
-        "NO_BD_POWER", "PATCH_INIT_FAIL", "HARD_BAD", "HARD_ERR",
-        "SWDL_BD_MATCH_FAIL", "SWDL_BD_NOT_MATCH",
-        "IN_PWR_HIGH", "IN_PWR_LOW", "MODULE_ADJUST_FAIL", "NEBD_OXC_DIF",
-        "FIBER_INSERT_LOSS_HIGH", "OXC_PATH_ERR", "OXC_PORT_ERR",
-        "BACKUP_PORTS_EXHAUST", "FIBER_MISCONNECT", "COMMUN_FAIL",
-        "PORT_MODULE_OFFLINE", "OUT_PWR_HIGH", "OUT_PWR_LOW",
-        "TF", "TD", "LSR_WILL_DIE", "LASER_MODULE_MISMATCH",
-        "MOD_COM_FAIL", "STORAGE_FAIL", "R_LOS",
-    )
+    val DEFAULT_BLACKLIST: List<String> =
+        listOf(
+            "BD_LEDTEST",
+            "BD_STATUS",
+            "NO_BD_PARA",
+            "NO_ELABEL",
+            "TEMP_OVER",
+            "NO_BD_POWER",
+            "PATCH_INIT_FAIL",
+            "HARD_BAD",
+            "HARD_ERR",
+            "SWDL_BD_MATCH_FAIL",
+            "SWDL_BD_NOT_MATCH",
+            "IN_PWR_HIGH",
+            "IN_PWR_LOW",
+            "MODULE_ADJUST_FAIL",
+            "NEBD_OXC_DIF",
+            "FIBER_INSERT_LOSS_HIGH",
+            "OXC_PATH_ERR",
+            "OXC_PORT_ERR",
+            "BACKUP_PORTS_EXHAUST",
+            "FIBER_MISCONNECT",
+            "COMMUN_FAIL",
+            "PORT_MODULE_OFFLINE",
+            "OUT_PWR_HIGH",
+            "OUT_PWR_LOW",
+            "TF",
+            "TD",
+            "LSR_WILL_DIE",
+            "LASER_MODULE_MISMATCH",
+            "MOD_COM_FAIL",
+            "STORAGE_FAIL",
+            "R_LOS",
+        )
 
     /** 缺 type-id 的告警条目数（进 detail：让人知道"还有几条没比过"）。 */
     const val MISSING_TYPE_ID_PATH: String = "system/alarms/alarm/state/type-id"
@@ -115,7 +138,6 @@ data class AlarmConfig(
 
 /** 检查项 7 的配置读取与校验（§14.4「启动即校验，失败即拒绝启动」）。 */
 object AlarmReader {
-
     fun read(view: CheckConfigView): AlarmConfig = read(view.raw())
 
     fun read(raw: Map<String, Any?>): AlarmConfig {
@@ -127,11 +149,12 @@ object AlarmReader {
         )
 
         // ---- rule：本项只实现 blacklist_absent（判据集合来自配置，§15 红线 4）----
-        val ruleNode = raw[CheckConfigKeys.RULE].asMapOrNull()
-            ?: throw CheckConfigException(
-                "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
-                    "检查项 7 的形态是 {kind: ${AlarmKeys.KIND_BLACKLIST_ABSENT}}。",
-            )
+        val ruleNode =
+            raw[CheckConfigKeys.RULE].asMapOrNull()
+                ?: throw CheckConfigException(
+                    "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
+                        "检查项 7 的形态是 {kind: ${AlarmKeys.KIND_BLACKLIST_ABSENT}}。",
+                )
         val kindRaw = ruleNode[CheckConfigKeys.KIND].asStringOrNull()?.trim().orEmpty()
         if (kindRaw != AlarmKeys.KIND_BLACKLIST_ABSENT) {
             throw CheckConfigException(
@@ -144,25 +167,27 @@ object AlarmReader {
 
         // ---- alarm_blacklist：缺省用规格 31 项；显式 [] 就是空 ----
         val node = raw[AlarmKeys.BLACKLIST]
-        val list: List<String> = when {
-            node == null -> AlarmKeys.DEFAULT_BLACKLIST
-            else -> {
-                val arr = node.asListOrNull() ?: throw CheckConfigException(
-                    "${AlarmKeys.BLACKLIST} 必须是字符串列表（如 [R_LOS, TEMP_OVER]）。" +
-                        "⚠️ 想表达'空黑名单'请写 [] 而不是留空。",
-                )
-                arr.mapIndexed { i, v ->
-                    val s = v.asStringOrNull()?.trim().orEmpty()
-                    if (s.isEmpty()) {
-                        throw CheckConfigException(
-                            "${AlarmKeys.BLACKLIST}[$i] 是空串：告警 type-id 不可能为空，" +
-                                "写空串只会让这条配置永远匹配不上（§14.4-4 的静默失效）。",
+        val list: List<String> =
+            when {
+                node == null -> AlarmKeys.DEFAULT_BLACKLIST
+                else -> {
+                    val arr =
+                        node.asListOrNull() ?: throw CheckConfigException(
+                            "${AlarmKeys.BLACKLIST} 必须是字符串列表（如 [R_LOS, TEMP_OVER]）。" +
+                                "⚠️ 想表达'空黑名单'请写 [] 而不是留空。",
                         )
+                    arr.mapIndexed { i, v ->
+                        val s = v.asStringOrNull()?.trim().orEmpty()
+                        if (s.isEmpty()) {
+                            throw CheckConfigException(
+                                "${AlarmKeys.BLACKLIST}[$i] 是空串：告警 type-id 不可能为空，" +
+                                    "写空串只会让这条配置永远匹配不上（§14.4-4 的静默失效）。",
+                            )
+                        }
+                        s
                     }
-                    s
                 }
             }
-        }
         return AlarmConfig(blacklist = list.toSet())
     }
 }
@@ -173,7 +198,6 @@ object AlarmReader {
  * 只实现 [evaluate]（纯判定：输入来自 [CheckContext]）；生命周期由 [BaseCheckItemPlugin] 统一保证。
  */
 class AlarmCheckItem : BaseCheckItemPlugin() {
-
     /** 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验）。 */
     override val ruleKinds: Set<String> = setOf(AlarmKeys.KIND_BLACKLIST_ABSENT)
 
@@ -197,18 +221,21 @@ class AlarmCheckItem : BaseCheckItemPlugin() {
  *    这样报告里 #7 只有一行，计数与命中项都在 actual/detail 里——与 #8 同一个形态。
  */
 object AlarmJudge {
-
     const val CHECK_ID: String = AlarmSpec.CHECK_ID
 
-    fun run(snapshot: DeviceSnapshot, config: AlarmConfig): CheckResult {
+    fun run(
+        snapshot: DeviceSnapshot,
+        config: AlarmConfig,
+    ): CheckResult {
         val subject = snapshot.deviceRef.opaqueId
         val alarms = snapshot.alarms
 
         // ---- ① 缺 type-id 的条目：解析层已跳过并记缺失；这里数一下 ----
         // 缺失键是 value class（`组件名|叶路径` 的扁平串）：按叶路径后缀数一遍。
-        val missingTypeId = snapshot.missingPaths.count {
-            it.value.endsWith(MissingPathKey.SEPARATOR + AlarmKeys.MISSING_TYPE_ID_PATH)
-        }
+        val missingTypeId =
+            snapshot.missingPaths.count {
+                it.value.endsWith(MissingPathKey.SEPARATOR + AlarmKeys.MISSING_TYPE_ID_PATH)
+            }
 
         // ---- ② 一条可用告警都没有：分清"设备说没有"与"读不到/都没法比" ----
         if (alarms.isEmpty()) {
@@ -216,9 +243,10 @@ object AlarmJudge {
                 dataMissing(
                     subject = subject,
                     actual = "有 $missingTypeId 条告警条目但都缺 type-id，无法比对",
-                    detail = "告警条目缺少 type-id，无法比对：本次读到的 $missingTypeId 条告警全部没有 " +
-                        "type-id（解析层已跳过并记入缺失）。⚠️ 这不等于无告警（§13.1-2：读不到 ≠ 正常），" +
-                        "也不等于有故障——就是没法判。处置：确认设备侧告警模型是否与本仓模型一致（§11 B1）。",
+                    detail =
+                        "告警条目缺少 type-id，无法比对：本次读到的 $missingTypeId 条告警全部没有 " +
+                            "type-id（解析层已跳过并记入缺失）。⚠️ 这不等于无告警（§13.1-2：读不到 ≠ 正常），" +
+                            "也不等于有故障——就是没法判。处置：确认设备侧告警模型是否与本仓模型一致（§11 B1）。",
                 )
             } else {
                 CheckResult(
@@ -246,9 +274,10 @@ object AlarmJudge {
                 status = CheckStatus.FAIL,
                 expected = expectedText(config),
                 actual = "命中黑名单：" + renderCounts(hits),
-                detail = "设备当前有 ${alarms.size} 条告警，其中落在黑名单里的：" + renderCounts(hits) + "。" +
-                    "这些 type-id 来自公司清单（§2 表下），按判据判未通过。" +
-                    (if (unknown.isNotEmpty()) "另有未登记告警（不影响结论）：" + renderCounts(unknown) + "。" else ""),
+                detail =
+                    "设备当前有 ${alarms.size} 条告警，其中落在黑名单里的：" + renderCounts(hits) + "。" +
+                        "这些 type-id 来自公司清单（§2 表下），按判据判未通过。" +
+                        (if (unknown.isNotEmpty()) "另有未登记告警（不影响结论）：" + renderCounts(unknown) + "。" else ""),
                 source = "snapshot",
             )
         }
@@ -260,11 +289,12 @@ object AlarmJudge {
             status = CheckStatus.PASS,
             expected = expectedText(config),
             actual = "有 ${alarms.size} 条告警且均不在黑名单：" + renderCounts(unknown),
-            detail = "设备当前有 ${alarms.size} 条告警，没有一条落在黑名单里 ⇒ 按判据判通过。" +
-                "⚠️ 依据（产品口径）：告警类型非常多，其中大部分可以忽略，只有清单里的才判 FAIL。" +
-                "下面的未登记 type-id 只是给你补清单用的，它不改变结论：" + renderCounts(unknown) + "。" +
-                "要让它（们）以后导致失败，把它们加进 ${AlarmKeys.BLACKLIST} 即可。" +
-                (if (missingTypeId > 0) "另有 $missingTypeId 条告警缺 type-id（已跳过，未参与比对）。" else ""),
+            detail =
+                "设备当前有 ${alarms.size} 条告警，没有一条落在黑名单里 ⇒ 按判据判通过。" +
+                    "⚠️ 依据（产品口径）：告警类型非常多，其中大部分可以忽略，只有清单里的才判 FAIL。" +
+                    "下面的未登记 type-id 只是给你补清单用的，它不改变结论：" + renderCounts(unknown) + "。" +
+                    "要让它（们）以后导致失败，把它们加进 ${AlarmKeys.BLACKLIST} 即可。" +
+                    (if (missingTypeId > 0) "另有 $missingTypeId 条告警缺 type-id（已跳过，未参与比对）。" else ""),
             source = "snapshot",
         )
     }
@@ -273,21 +303,25 @@ object AlarmJudge {
     fun renderCounts(counts: Map<String, Int>): String =
         counts.entries.sortedBy { it.key }.joinToString(", ") { "${it.key}(×${it.value})" }
 
-    private fun expectedText(config: AlarmConfig): String =
-        "告警 type-id 不在黑名单（黑名单 ${config.blacklist.size} 项）"
+    private fun expectedText(config: AlarmConfig): String = "告警 type-id 不在黑名单（黑名单 ${config.blacklist.size} 项）"
 
     /**
      * DATA_MISSING 的唯一出口。
      *
      * ⚠️ 缺失**不得**判 PASS（那会把"没读到"说成"没问题"），也不得判 FAIL（那是假故障）。
      */
-    private fun dataMissing(subject: String, actual: String, detail: String): CheckResult = CheckResult(
-        checkId = CHECK_ID,
-        subject = subject,
-        status = CheckStatus.DATA_MISSING,
-        expected = "设备当前告警的 type-id 可读",
-        actual = actual,
-        detail = detail,
-        source = "snapshot",
-    )
+    private fun dataMissing(
+        subject: String,
+        actual: String,
+        detail: String,
+    ): CheckResult =
+        CheckResult(
+            checkId = CHECK_ID,
+            subject = subject,
+            status = CheckStatus.DATA_MISSING,
+            expected = "设备当前告警的 type-id 可读",
+            actual = actual,
+            detail = detail,
+            source = "snapshot",
+        )
 }

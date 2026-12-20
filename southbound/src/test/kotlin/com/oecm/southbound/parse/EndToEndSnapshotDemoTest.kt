@@ -1,19 +1,14 @@
 package com.oecm.southbound.parse
 
 import com.oecm.southbound.model.CheckStatus
-import com.oecm.southbound.model.ComponentType
 import com.oecm.southbound.model.CrossClassifier
 import com.oecm.southbound.model.CrossVerdict
 import com.oecm.southbound.model.DeviceRef
 import com.oecm.southbound.model.DeviceSnapshot
-import com.oecm.southbound.model.MissingPathKey
 import com.oecm.southbound.model.SentryDirection
-import com.oecm.southbound.transport.Reply
-import com.oecm.southbound.transport.Rpc
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -31,10 +26,10 @@ import java.time.Instant
  *    全程无设备、无内网、无二进制附件，仅靠 §3 模型 + §4 样本即可跑通。
  */
 class EndToEndSnapshotDemoTest {
-
     private val parser: NetconfXmlParser
-        get() = ParserFactory.parserOrNull()
-            ?: throw AssertionError("解析器未落地。诊断：${ParserFactory.diagnosis()}")
+        get() =
+            ParserFactory.parserOrNull()
+                ?: throw AssertionError("解析器未落地。诊断：${ParserFactory.diagnosis()}")
 
     // ========================================================================
     // 一、装配 DeviceSnapshot（§15）
@@ -64,34 +59,37 @@ class EndToEndSnapshotDemoTest {
         val sr1Out = p.parseComponents(Fixtures.read(Fixtures.PORT_1_1_SR1))
         val montOut = p.parseComponents(Fixtures.read(Fixtures.PORT_1_1_MONT))
 
-        val mergedComponents = buildList {
-            addAll(componentsOut.components)
-            addAll(boardOut.components)
-            addAll(st1Out.components)
-            addAll(sr1Out.components)
-            addAll(montOut.components)
-        }.distinctBy { it.name }
+        val mergedComponents =
+            buildList {
+                addAll(componentsOut.components)
+                addAll(boardOut.components)
+                addAll(st1Out.components)
+                addAll(sr1Out.components)
+                addAll(montOut.components)
+            }.distinctBy { it.name }
 
-        val mergedPorts = buildMap {
-            putAll(componentsOut.opticalPorts)
-            putAll(boardOut.opticalPorts)
-            putAll(st1Out.opticalPorts)
-            putAll(sr1Out.opticalPorts)
-            putAll(montOut.opticalPorts)
-        }
+        val mergedPorts =
+            buildMap {
+                putAll(componentsOut.opticalPorts)
+                putAll(boardOut.opticalPorts)
+                putAll(st1Out.opticalPorts)
+                putAll(sr1Out.opticalPorts)
+                putAll(montOut.opticalPorts)
+            }
 
         // ⚠️ missingPaths 必须【合并】而非取其一：每份响应各自贡献缺失叶，
         //    若只取最后一份，前几份的缺失会被静默丢掉。
-        val mergedMissing = buildSet {
-            addAll(componentsOut.missingPaths)
-            addAll(boardOut.missingPaths)
-            addAll(st1Out.missingPaths)
-            addAll(sr1Out.missingPaths)
-            addAll(montOut.missingPaths)
-            addAll(linksOut.missingPaths)
-            addAll(topologiesOut.missingPaths)
-            addAll(alarmsOut.missingPaths)
-        }
+        val mergedMissing =
+            buildSet {
+                addAll(componentsOut.missingPaths)
+                addAll(boardOut.missingPaths)
+                addAll(st1Out.missingPaths)
+                addAll(sr1Out.missingPaths)
+                addAll(montOut.missingPaths)
+                addAll(linksOut.missingPaths)
+                addAll(topologiesOut.missingPaths)
+                addAll(alarmsOut.missingPaths)
+            }
 
         return DeviceSnapshot(
             deviceRef = DeviceRef("fixture-device"),
@@ -205,8 +203,9 @@ class EndToEndSnapshotDemoTest {
             for (port in listOf(link.srcPort, link.dstPort)) {
                 val verdict = CrossClassifier.classifyWithIndex(port, index)
                 assertEquals(
-                    CrossVerdict.ActiveCross, verdict,
-                    "TWO_WAY 双端 UP 时 ${port} 应为 ActiveCross，实际=$verdict",
+                    CrossVerdict.ActiveCross,
+                    verdict,
+                    "TWO_WAY 双端 UP 时 $port 应为 ActiveCross，实际=$verdict",
                 )
             }
         }
@@ -250,116 +249,126 @@ class EndToEndSnapshotDemoTest {
         assertTrue(report.contains("PORT-1-1-1"), "摘要应列出端口")
     }
 
-    private fun renderSummary(snap: DeviceSnapshot): String = buildString {
-        val index = CrossClassifier.buildPortIndex(snap.crossLinks)
+    private fun renderSummary(snap: DeviceSnapshot): String =
+        buildString {
+            val index = CrossClassifier.buildPortIndex(snap.crossLinks)
 
-        appendLine()
-        appendLine("=".repeat(78))
-        appendLine("P1 巡检摘要（由 fixtures 驱动，无设备）")
-        appendLine("=".repeat(78))
-        appendLine("设备      : ${snap.deviceRef.opaqueId}")
-        appendLine("快照时刻  : ${snap.takenAt}")
-        appendLine("RPC 次数  : 4（components / links / topologies / alarms —— 四者不在同一子树下）")
-        appendLine("拓扑登记  : ${snap.topologies.size} 条（远端已知 ${snap.topologies.count { it.hasRemote }} 条）")
-        appendLine()
+            appendLine()
+            appendLine("=".repeat(78))
+            appendLine("P1 巡检摘要（由 fixtures 驱动，无设备）")
+            appendLine("=".repeat(78))
+            appendLine("设备      : ${snap.deviceRef.opaqueId}")
+            appendLine("快照时刻  : ${snap.takenAt}")
+            appendLine("RPC 次数  : 4（components / links / topologies / alarms —— 四者不在同一子树下）")
+            appendLine("拓扑登记  : ${snap.topologies.size} 条（远端已知 ${snap.topologies.count { it.hasRemote }} 条）")
+            appendLine()
 
-        appendLine("-".repeat(78))
-        appendLine("组件（${snap.components.size}）")
-        appendLine("-".repeat(78))
-        for (c in snap.components.sortedBy { it.name }) {
-            val type = c.type?.name ?: "?"
-            val desc = c.description ?: "-"
-            val laser = c.laserBiasCurrentMa?.let { " laser=${it}mA" } ?: ""
-            val temp = c.temperatureC?.let { " temp=${it}C" } ?: ""
-            appendLine(fmt("  ${c.name}", 22) + fmt(type, 18) + fmt(desc, 12) + laser + temp)
-        }
-
-        appendLine()
-        appendLine("-".repeat(78))
-        appendLine("光口（${snap.opticalPorts.size}）")
-        appendLine("-".repeat(78))
-        appendLine(fmt("  端口", 22) + fmt("in(dBm)", 10) + fmt("out(dBm)", 10) +
-            fmt("atten(dBm)", 12) + fmt("阈值", 18) + "交叉")
-        for ((name, p) in snap.opticalPorts.entries.sortedBy { it.key }) {
-            val th = p.threshold("POWER_ALM")?.let { "${it.highDbm}/${it.lowDbm}" } ?: "-"
-            val verdict = when (val v = CrossClassifier.classifyWithIndex(name, index)) {
-                is CrossVerdict.Idle -> "Idle"
-                is CrossVerdict.ActiveCross -> "Active"
-                is CrossVerdict.CrossDown -> "DOWN(${v.reasons.joinToString(",")})"
-                is CrossVerdict.Unknown -> "Unknown"
+            appendLine("-".repeat(78))
+            appendLine("组件（${snap.components.size}）")
+            appendLine("-".repeat(78))
+            for (c in snap.components.sortedBy { it.name }) {
+                val type = c.type?.name ?: "?"
+                val desc = c.description ?: "-"
+                val laser = c.laserBiasCurrentMa?.let { " laser=${it}mA" } ?: ""
+                val temp = c.temperatureC?.let { " temp=${it}C" } ?: ""
+                appendLine(fmt("  ${c.name}", 22) + fmt(type, 18) + fmt(desc, 12) + laser + temp)
             }
-            appendLine(
-                fmt("  $name", 22) +
-                    fmt(p.inputPower?.instant?.toString() ?: "-", 10) +
-                    fmt(p.outputPower?.instant?.toString() ?: "-", 10) +
-                    fmt(p.infiberAbsoluteAttenDbm?.toString() ?: "-", 12) +
-                    fmt(th, 18) + verdict,
-            )
-        }
 
-        // 哨兵
-        val sentryPorts = snap.opticalPorts.filterValues { it.sentryConfig.isNotEmpty() }
-        if (sentryPorts.isNotEmpty()) {
             appendLine()
             appendLine("-".repeat(78))
-            appendLine("哨兵配置")
+            appendLine("光口（${snap.opticalPorts.size}）")
             appendLine("-".repeat(78))
-            for ((name, p) in sentryPorts.entries.sortedBy { it.key }) {
-                val s = p.sentryConfig.joinToString(" ") { c ->
-                    when (c.dir) {
-                        SentryDirection.IN -> "in=${c.sentryState}"
-                        SentryDirection.OUT -> "out=${c.sentryState}"
+            appendLine(
+                fmt("  端口", 22) + fmt("in(dBm)", 10) + fmt("out(dBm)", 10) +
+                    fmt("atten(dBm)", 12) + fmt("阈值", 18) + "交叉",
+            )
+            for ((name, p) in snap.opticalPorts.entries.sortedBy { it.key }) {
+                val th = p.threshold("POWER_ALM")?.let { "${it.highDbm}/${it.lowDbm}" } ?: "-"
+                val verdict =
+                    when (val v = CrossClassifier.classifyWithIndex(name, index)) {
+                        is CrossVerdict.Idle -> "Idle"
+                        is CrossVerdict.ActiveCross -> "Active"
+                        is CrossVerdict.CrossDown -> "DOWN(${v.reasons.joinToString(",")})"
+                        is CrossVerdict.Unknown -> "Unknown"
                     }
-                }
-                appendLine("  $name  $s")
-            }
-        }
-
-        appendLine()
-        appendLine("-".repeat(78))
-        appendLine("交叉链路（${snap.crossLinks.size}）")
-        appendLine("-".repeat(78))
-        if (snap.crossLinks.isEmpty()) {
-            appendLine("  （无）")
-        } else {
-            for (l in snap.crossLinks) {
                 appendLine(
-                    "  ${l.srcPort} -> ${l.dstPort}  mode=${l.crossMode}  " +
-                        "fwd=${l.srcDstState}  rev=${l.dstSrcState}",
+                    fmt("  $name", 22) +
+                        fmt(p.inputPower?.instant?.toString() ?: "-", 10) +
+                        fmt(p.outputPower?.instant?.toString() ?: "-", 10) +
+                        fmt(p.infiberAbsoluteAttenDbm?.toString() ?: "-", 12) +
+                        fmt(th, 18) + verdict,
                 )
             }
+
+            // 哨兵
+            val sentryPorts = snap.opticalPorts.filterValues { it.sentryConfig.isNotEmpty() }
+            if (sentryPorts.isNotEmpty()) {
+                appendLine()
+                appendLine("-".repeat(78))
+                appendLine("哨兵配置")
+                appendLine("-".repeat(78))
+                for ((name, p) in sentryPorts.entries.sortedBy { it.key }) {
+                    val s =
+                        p.sentryConfig.joinToString(" ") { c ->
+                            when (c.dir) {
+                                SentryDirection.IN -> "in=${c.sentryState}"
+                                SentryDirection.OUT -> "out=${c.sentryState}"
+                            }
+                        }
+                    appendLine("  $name  $s")
+                }
+            }
+
+            appendLine()
+            appendLine("-".repeat(78))
+            appendLine("交叉链路（${snap.crossLinks.size}）")
+            appendLine("-".repeat(78))
+            if (snap.crossLinks.isEmpty()) {
+                appendLine("  （无）")
+            } else {
+                for (l in snap.crossLinks) {
+                    appendLine(
+                        "  ${l.srcPort} -> ${l.dstPort}  mode=${l.crossMode}  " +
+                            "fwd=${l.srcDstState}  rev=${l.dstSrcState}",
+                    )
+                }
+            }
+
+            appendLine()
+            appendLine("-".repeat(78))
+            appendLine("告警（${snap.alarms.size}）")
+            appendLine("-".repeat(78))
+            if (snap.alarms.isEmpty()) {
+                appendLine("  （无 —— 空集不等于未知，见 §5.5 第 5 类）")
+            } else {
+                for (a in snap.alarms) appendLine("  ${a.severity ?: "?"}  ${a.typeId}  ${a.resource ?: ""}")
+            }
+
+            appendLine()
+            appendLine("-".repeat(78))
+            appendLine("缺失叶（missingPaths，${snap.missingPaths.size} 条）")
+            appendLine("-".repeat(78))
+            appendLine("  ⚠️ 语义：仅表示「该叶本次未返回」，不含角色语义。")
+            appendLine("     检查层据 §14 配置决定是 ${CheckStatus.SKIPPED_ROLE} 还是 ${CheckStatus.DATA_MISSING}。")
+            for (k in snap.missingPaths
+                .map { it.value }
+                .sorted()
+                .take(20)) {
+                appendLine("    $k")
+            }
+            if (snap.missingPaths.size > 20) {
+                appendLine("    …（另有 ${snap.missingPaths.size - 20} 条）")
+            }
+
+            appendLine()
+            appendLine("=".repeat(78))
+            appendLine("单位核对（§1.4-6）：功率 dBm 直读；thresholds 与 atten 为 0.1dBm 已 ÷10；")
+            appendLine("                    laser-bias-current 为 mA，不缩放。")
+            appendLine("=".repeat(78))
         }
 
-        appendLine()
-        appendLine("-".repeat(78))
-        appendLine("告警（${snap.alarms.size}）")
-        appendLine("-".repeat(78))
-        if (snap.alarms.isEmpty()) {
-            appendLine("  （无 —— 空集不等于未知，见 §5.5 第 5 类）")
-        } else {
-            for (a in snap.alarms) appendLine("  ${a.severity ?: "?"}  ${a.typeId}  ${a.resource ?: ""}")
-        }
-
-        appendLine()
-        appendLine("-".repeat(78))
-        appendLine("缺失叶（missingPaths，${snap.missingPaths.size} 条）")
-        appendLine("-".repeat(78))
-        appendLine("  ⚠️ 语义：仅表示「该叶本次未返回」，不含角色语义。")
-        appendLine("     检查层据 §14 配置决定是 ${CheckStatus.SKIPPED_ROLE} 还是 ${CheckStatus.DATA_MISSING}。")
-        for (k in snap.missingPaths.map { it.value }.sorted().take(20)) {
-            appendLine("    $k")
-        }
-        if (snap.missingPaths.size > 20) {
-            appendLine("    …（另有 ${snap.missingPaths.size - 20} 条）")
-        }
-
-        appendLine()
-        appendLine("=".repeat(78))
-        appendLine("单位核对（§1.4-6）：功率 dBm 直读；thresholds 与 atten 为 0.1dBm 已 ÷10；")
-        appendLine("                    laser-bias-current 为 mA，不缩放。")
-        appendLine("=".repeat(78))
-    }
-
-    private fun fmt(s: String, width: Int): String =
-        if (s.length >= width) s else s + " ".repeat(width - s.length)
+    private fun fmt(
+        s: String,
+        width: Int,
+    ): String = if (s.length >= width) s else s + " ".repeat(width - s.length)
 }

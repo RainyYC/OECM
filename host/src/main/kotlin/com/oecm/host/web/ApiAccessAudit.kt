@@ -56,7 +56,9 @@ import java.time.Clock
 import java.time.Instant
 
 /** 请求被拒的原因（审计取值；**不含任何令牌片段**）。 */
-enum class RejectReason(val wire: String) {
+enum class RejectReason(
+    val wire: String,
+) {
     /** `Authorization` 头缺席。 */
     MISSING("missing"),
 
@@ -89,20 +91,23 @@ class ApiAccessAudit(
         path: String,
         status: Int,
         durationMillis: Long,
-    ): AuditRecord = log.append(
-        AuditRecord(
-            at = Instant.now(clock),
-            actor = Actor(Subject.User(caller.userId)),
-            action = actionOf(method),
-            result = resultOf(status),
-            detail = baseDetail(method, path, status, durationMillis) + mapOf(
-                "via" to VIA_HTTP,
-                // ★ 执行来源：由令牌在服务端判定，客户端无从影响（见 ApiTokens.kt 文件头）
-                "source" to caller.source.wire,
-                "caller" to "authenticated",
+    ): AuditRecord =
+        log.append(
+            AuditRecord(
+                at = Instant.now(clock),
+                actor = Actor(Subject.User(caller.userId)),
+                action = actionOf(method),
+                result = resultOf(status),
+                detail =
+                    baseDetail(method, path, status, durationMillis) +
+                        mapOf(
+                            "via" to VIA_HTTP,
+                            // ★ 执行来源：由令牌在服务端判定，客户端无从影响（见 ApiTokens.kt 文件头）
+                            "source" to caller.source.wire,
+                            "caller" to "authenticated",
+                        ),
             ),
-        ),
-    )
+        )
 
     /**
      * 记一次**被拒**的调用（无令牌 / 格式错 / 令牌不匹配）。
@@ -114,20 +119,23 @@ class ApiAccessAudit(
         path: String,
         reason: RejectReason,
         durationMillis: Long,
-    ): AuditRecord = log.append(
-        AuditRecord(
-            at = Instant.now(clock),
-            actor = Actor(Subject.System(SUBJECT_JOB)),
-            action = actionOf(method),
-            result = AuditResult.REJECTED,
-            detail = baseDetail(method, path, HTTP_UNAUTHORIZED, durationMillis) + mapOf(
-                "via" to VIA_HTTP,
-                "caller" to "unauthenticated",
-                // ⚠️ 只记原因枚举：不记头内容、不记令牌长度、不记前缀
-                "reason" to reason.wire,
+    ): AuditRecord =
+        log.append(
+            AuditRecord(
+                at = Instant.now(clock),
+                actor = Actor(Subject.System(SUBJECT_JOB)),
+                action = actionOf(method),
+                result = AuditResult.REJECTED,
+                detail =
+                    baseDetail(method, path, HTTP_UNAUTHORIZED, durationMillis) +
+                        mapOf(
+                            "via" to VIA_HTTP,
+                            "caller" to "unauthenticated",
+                            // ⚠️ 只记原因枚举：不记头内容、不记令牌长度、不记前缀
+                            "reason" to reason.wire,
+                        ),
             ),
-        ),
-    )
+        )
 
     /**
      * 记一次**兜底失败**（t67）：在"已经应答 500"或"连响应都发不出去"的路径上补记。
@@ -146,22 +154,30 @@ class ApiAccessAudit(
         path: String,
         status: Int,
         durationMillis: Long,
-    ): AuditRecord = log.append(
-        AuditRecord(
-            at = Instant.now(clock),
-            actor = caller?.let { Actor(Subject.User(it.userId)) } ?: Actor(Subject.System(SUBJECT_JOB)),
-            action = actionOf(method),
-            result = resultOf(status),
-            detail = baseDetail(method, path, status, durationMillis) + buildMap {
-                put("via", VIA_HTTP)
-                put("caller", if (caller == null) "unauthenticated" else "authenticated")
-                caller?.let { put("source", it.source.wire) }
-                put("fallback", "true")
-            },
-        ),
-    )
+    ): AuditRecord =
+        log.append(
+            AuditRecord(
+                at = Instant.now(clock),
+                actor = caller?.let { Actor(Subject.User(it.userId)) } ?: Actor(Subject.System(SUBJECT_JOB)),
+                action = actionOf(method),
+                result = resultOf(status),
+                detail =
+                    baseDetail(method, path, status, durationMillis) +
+                        buildMap {
+                            put("via", VIA_HTTP)
+                            put("caller", if (caller == null) "unauthenticated" else "authenticated")
+                            caller?.let { put("source", it.source.wire) }
+                            put("fallback", "true")
+                        },
+            ),
+        )
 
-    private fun baseDetail(method: String, path: String, status: Int, durationMillis: Long): Map<String, String> =
+    private fun baseDetail(
+        method: String,
+        path: String,
+        status: Int,
+        durationMillis: Long,
+    ): Map<String, String> =
         mapOf(
             "method" to method.uppercase(),
             // ⚠️ 只记**路径**，不记查询串：查询串里可能带设备名/参数，
@@ -189,10 +205,11 @@ class ApiAccessAudit(
          *    5xx 是 `failed`（我们的缺陷），2xx 是 `ok`。
          *    把 5xx 也记成 rejected 会让"这次失败是调用方的问题还是我们的问题"无从区分。
          */
-        fun resultOf(status: Int): String = when {
-            status in 200..299 -> AuditResult.OK
-            status in 300..499 -> AuditResult.REJECTED
-            else -> AuditResult.FAILED
-        }
+        fun resultOf(status: Int): String =
+            when {
+                status in 200..299 -> AuditResult.OK
+                status in 300..499 -> AuditResult.REJECTED
+                else -> AuditResult.FAILED
+            }
     }
 }

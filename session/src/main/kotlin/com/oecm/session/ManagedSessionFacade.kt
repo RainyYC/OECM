@@ -21,8 +21,8 @@
 package com.oecm.session
 
 import com.oecm.plugin.ManagedSession
-import com.oecm.plugin.Rpc
 import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
 import com.oecm.southbound.model.DeviceRef
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -47,7 +47,6 @@ internal class ManagedSessionFacade(
     /** 用途描述，进审计与日志（Lead 的契约要求）。 */
     private val purpose: String,
 ) : ManagedSession {
-
     private val closed = AtomicBoolean(false)
 
     override val resourceKind: String get() = ManagedSession.KIND
@@ -65,9 +64,10 @@ internal class ManagedSessionFacade(
      *    （文案刻意不是 "unknown"：它是"确实还没有会话"，不是"我们不知道"）。
      */
     override val sessionId: String
-        get() = arbiter.currentSessionId(device)
-            ?: arbiter.lastCall(device)?.sessionId
-            ?: "none"
+        get() =
+            arbiter.currentSessionId(device)
+                ?: arbiter.lastCall(device)?.sessionId
+                ?: "none"
 
     /**
      * 最近一次经本设备下发的调用凭证（会话 id + message-id）。
@@ -86,7 +86,7 @@ internal class ManagedSessionFacade(
         if (closed.get()) {
             throw DirectWriteForbiddenException(
                 "受管会话租约已回收（插件 $pluginId，设备 $device，用途 $purpose）：" +
-                    "插件 onStop 后不得再下发 RPC（§6.3 泄漏防线）"
+                    "插件 onStop 后不得再下发 RPC（§6.3 泄漏防线）",
             )
         }
         // ⚠️ 写类报文一律拒绝：只允许经 WriteChannel（§9.1 审计不可绕过 / §9.5 candidate）。
@@ -94,14 +94,14 @@ internal class ManagedSessionFacade(
             throw DirectWriteForbiddenException(
                 "ManagedSession.rpc 不允许下发写类 RPC（设备 $device，用途 $purpose）：" +
                     "写路径必须走 WriteChannel —— 它承载 candidate + confirmed-commit、" +
-                    "备份回滚与强制审计（§9.1 / §9.5）"
+                    "备份回滚与强制审计（§9.1 / §9.5）",
             )
         }
         return arbiter.rpc(device, request).reply
     }
 
     override fun closeManaged() {
-        if (!closed.compareAndSet(false, true)) return   // 幂等
+        if (!closed.compareAndSet(false, true)) return // 幂等
         // 只注销租约，不动底层会话（见类注释）。
         registry.forgetLease(pluginId, this)
     }
@@ -120,7 +120,6 @@ class ManagedSessionFactory(
     private val registry: ManagedResourceRegistry,
     private val writeChannel: WriteChannel,
 ) {
-
     /**
      * 为某插件取得受管会话。
      *
@@ -131,15 +130,20 @@ class ManagedSessionFactory(
      *    若让 acquireSession 也返回同一个门面对象，就无法表达
      *    "插件 A 的租约到期但插件 B 的租约仍有效"。
      */
-    fun acquire(pluginId: String, device: DeviceRef, purpose: String): ManagedSession {
-        val facade = ManagedSessionFacade(
-            device = device,
-            arbiter = arbiter,
-            pluginId = pluginId,
-            registry = registry,
-            writeChannel = writeChannel,
-            purpose = purpose,
-        )
+    fun acquire(
+        pluginId: String,
+        device: DeviceRef,
+        purpose: String,
+    ): ManagedSession {
+        val facade =
+            ManagedSessionFacade(
+                device = device,
+                arbiter = arbiter,
+                pluginId = pluginId,
+                registry = registry,
+                writeChannel = writeChannel,
+                purpose = purpose,
+            )
         registry.register(pluginId, facade)
         return facade
     }

@@ -33,15 +33,14 @@ package com.oecm.southbound.transport.netconf
 
 import com.oecm.mockdevice.MockDeviceConfig
 import com.oecm.mockdevice.startMockDevice
+import com.oecm.plugin.Rpc
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
-import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
-import com.oecm.plugin.Rpc
 
 class HostKeyWaitIsConstructedTest {
-
     private val dataXml = "<components><component><name>PORT-1-1-1</name></component></components>"
 
     /**
@@ -58,21 +57,23 @@ class HostKeyWaitIsConstructedTest {
     fun `rejection must not burn the timeout`() {
         startMockDevice(MockDeviceConfig(port = 0, dataXml = dataXml)).use { dev ->
             val bogus = HostKeyPolicy.Fingerprints(setOf(HostKeyFingerprint.dummy("bogus-${System.nanoTime()}")))
-            val config = NetconfConnectConfig(
-                host = dev.host,
-                port = dev.port,
-                username = dev.username,
-                password = dev.password,
-                connectTimeoutMillis = toleranceMs,
-                idleTimeoutMillis = toleranceMs,
-                hostKeyPolicy = bogus,
-            )
+            val config =
+                NetconfConnectConfig(
+                    host = dev.host,
+                    port = dev.port,
+                    username = dev.username,
+                    password = dev.password,
+                    connectTimeoutMillis = toleranceMs,
+                    idleTimeoutMillis = toleranceMs,
+                    hostKeyPolicy = bogus,
+                )
             val transport = NetconfSshTransport(config)
             try {
                 val started = System.nanoTime()
-                val e = org.junit.jupiter.api.Assertions.assertThrows(NetconfHostKeyException::class.java) {
-                    runBlocking { transport.rpc(Rpc(NetconfRpcTemplates.get(), "get-all")) }
-                }
+                val e =
+                    org.junit.jupiter.api.Assertions.assertThrows(NetconfHostKeyException::class.java) {
+                        runBlocking { transport.rpc(Rpc(NetconfRpcTemplates.get(), "get-all")) }
+                    }
                 val elapsed = (System.nanoTime() - started) / 1_000_000
                 assertTrue(e.fingerprint.startsWith("SHA256:"), "拒绝现场仍要完整：${e.fingerprint}")
                 assertTrue(
@@ -93,12 +94,13 @@ class HostKeyWaitIsConstructedTest {
     fun `probe rejection must not burn the timeout`() {
         startMockDevice(MockDeviceConfig(port = 0, dataXml = dataXml)).use { dev ->
             val bogus = HostKeyPolicy.Fingerprints(setOf(HostKeyFingerprint.dummy("bogus-${System.nanoTime()}")))
-            val request = HostKeyProbeRequest(
-                host = "127.0.0.1",
-                port = dev.port,
-                connectTimeoutMillis = toleranceMs,
-                hostKeyPolicy = bogus,
-            )
+            val request =
+                HostKeyProbeRequest(
+                    host = "127.0.0.1",
+                    port = dev.port,
+                    connectTimeoutMillis = toleranceMs,
+                    hostKeyPolicy = bogus,
+                )
             val started = System.nanoTime()
             val presented = HostKeyProbe.probe(request)
             val elapsed = (System.nanoTime() - started) / 1_000_000
@@ -117,12 +119,13 @@ class HostKeyWaitIsConstructedTest {
     fun `acceptance is fast too`() {
         startMockDevice(MockDeviceConfig(port = 0, dataXml = dataXml)).use { dev ->
             val policy = HostKeyPolicy.InsecureAcceptAnyHostKey
-            val request = HostKeyProbeRequest(
-                host = "127.0.0.1",
-                port = dev.port,
-                connectTimeoutMillis = toleranceMs,
-                hostKeyPolicy = policy,
-            )
+            val request =
+                HostKeyProbeRequest(
+                    host = "127.0.0.1",
+                    port = dev.port,
+                    connectTimeoutMillis = toleranceMs,
+                    hostKeyPolicy = policy,
+                )
             val started = System.nanoTime()
             val presented = HostKeyProbe.probe(request)
             val elapsed = (System.nanoTime() - started) / 1_000_000

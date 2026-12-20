@@ -19,16 +19,16 @@ import com.oecm.southbound.model.CheckResult
 import org.junit.jupiter.api.Assertions.assertTrue
 
 internal object PlainText {
-
     /** 与 engine 的 `DisplayText.MARKER_PATTERN` **同定义**（见文件头）。 */
-    val MARKER_PATTERN: Regex = Regex(
-        """\*\*""" +
-            """|(?<![A-Za-z0-9_*])\*(?![ \t*])[^*\n]{1,80}?(?<![ \t])\*(?!\*)""" +
-            """|`""" +
-            """|\[[^\]\n]{1,80}\]\([^)\n]{1,200}\)""" +
-            """|^[ \t]{0,3}#{1,6}[ \t]""",
-        RegexOption.MULTILINE,
-    )
+    val MARKER_PATTERN: Regex =
+        Regex(
+            """\*\*""" +
+                """|(?<![A-Za-z0-9_*])\*(?![ \t*])[^*\n]{1,80}?(?<![ \t])\*(?!\*)""" +
+                """|`""" +
+                """|\[[^\]\n]{1,80}\]\([^)\n]{1,200}\)""" +
+                """|^[ \t]{0,3}#{1,6}[ \t]""",
+            RegexOption.MULTILINE,
+        )
 
     /**
      * 脱敏掩码：连续 3 个以上星号（[Redactor] 的 `***`）。
@@ -43,21 +43,22 @@ internal object PlainText {
     /** [text] 里出现的记号（空列表 = 干净）。**脱敏掩码不算**。 */
     fun violations(text: String): List<String> {
         val masks = MASK_PATTERN.findAll(text).map { it.range }.toList()
-        return MARKER_PATTERN.findAll(text)
+        return MARKER_PATTERN
+            .findAll(text)
             .filterNot { m -> masks.any { m.range.first >= it.first && m.range.last <= it.last } }
             .map { it.value }
             .toList()
     }
 
-
     /** 逐条检查结果里的展示字段（subject 是标识符，不查——见 engine 版的说明）。 */
-    fun violationsOf(results: Iterable<CheckResult>): List<String> = results.flatMap { r ->
-        listOfNotNull(
-            r.detail?.let { "detail" to it },
-            r.expected?.let { "expected" to it },
-            r.actual?.let { "actual" to it },
-        ).flatMap { (field, text) -> violations(text).map { "$field ${r.subject}: $it" } }
-    }
+    fun violationsOf(results: Iterable<CheckResult>): List<String> =
+        results.flatMap { r ->
+            listOfNotNull(
+                r.detail?.let { "detail" to it },
+                r.expected?.let { "expected" to it },
+                r.actual?.let { "actual" to it },
+            ).flatMap { (field, text) -> violations(text).map { "$field ${r.subject}: $it" } }
+        }
 
     /**
      * 断言这批结果里的展示文本干净。
@@ -65,13 +66,19 @@ internal object PlainText {
      * ⚠️ 这条断言被挂在**每个既有用例**上（`runItem` / `Fx.runCheck` / `runPortUsage` 的收尾），
      *    故它不需要为每个检查项另写一遍配置——新写的 detail 一旦带记号，当场红。
      */
-    fun assertPlain(results: Iterable<CheckResult>, where: String) {
+    fun assertPlain(
+        results: Iterable<CheckResult>,
+        where: String,
+    ) {
         val bad = violationsOf(results)
         assertTrue(bad.isEmpty(), "$where：展示文本含 markdown 记号（契约=纯文本）：$bad")
     }
 
     /** 断言一段给人看的字符串干净（配置校验消息、报告行等）。 */
-    fun assertPlainText(text: String, where: String) {
+    fun assertPlainText(
+        text: String,
+        where: String,
+    ) {
         val bad = violations(text)
         assertTrue(bad.isEmpty(), "$where：展示文本含 markdown 记号（契约=纯文本）：$bad")
     }

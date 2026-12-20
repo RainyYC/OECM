@@ -23,12 +23,16 @@ import java.nio.charset.StandardCharsets
  */
 @DisplayName("RFC6242 framing：ABNF 一致性 + 跨读边界")
 class FramingTest {
-
-    private fun chunkedOf(message: String, chunkBytes: Int = ChunkedFraming.DEFAULT_CHUNK_BYTES) =
-        ChunkedFraming.encode(message, StandardCharsets.UTF_8, chunkBytes)
+    private fun chunkedOf(
+        message: String,
+        chunkBytes: Int = ChunkedFraming.DEFAULT_CHUNK_BYTES,
+    ) = ChunkedFraming.encode(message, StandardCharsets.UTF_8, chunkBytes)
 
     /** 把一段字节一条一条喂进去，模拟 TCP 把报文切碎。 */
-    private fun feedByteByByte(decoder: ChunkedDecoder, bytes: ByteArray): List<ByteArray> {
+    private fun feedByteByByte(
+        decoder: ChunkedDecoder,
+        bytes: ByteArray,
+    ): List<ByteArray> {
         val out = mutableListOf<ByteArray>()
         for (b in bytes) out += decoder.feed(byteArrayOf(b))
         return out
@@ -37,7 +41,6 @@ class FramingTest {
     @Nested
     @DisplayName("编码：必须是 `\\n#<字节数>\\n<data>` + `\\n##\\n`")
     inner class Encoding {
-
         @Test
         @DisplayName("RFC 6242 §4.2 的报文形态：`\\n#<len>\\n` 开头、`\\n##\\n` 收尾，len 是字节数")
         fun `wire shape follows the ABNF`() {
@@ -98,7 +101,6 @@ class FramingTest {
     @Nested
     @DisplayName("解码：合法输入")
     inner class Decoding {
-
         @Test
         @DisplayName("chunk-data 里出现 `\\n##\\n` 也必须原样还原（分块是长度制，不是分隔符制）")
         fun `data may contain the end marker`() {
@@ -165,8 +167,11 @@ class FramingTest {
     @Nested
     @DisplayName("解码：非法输入必须报错（RFC 6242 §4.2：关通道，不得跳过）")
     inner class InvalidInput {
-
-        private fun expectFail(bytes: ByteArray, why: String, decoder: ChunkedDecoder = ChunkedDecoder()) {
+        private fun expectFail(
+            bytes: ByteArray,
+            why: String,
+            decoder: ChunkedDecoder = ChunkedDecoder(),
+        ) {
             val e = assertThrows(FramingException::class.java) { decoder.feed(bytes) }
             assertTrue(e.message!!.contains("分块 framing 解码失败"), "$why —— 实际：${e.message}")
         }
@@ -198,9 +203,10 @@ class FramingTest {
         fun `end of chunks without trailing LF is invalid`() {
             // 块头/块体都合法，只有结束标记少了收尾 LF（`\n##` 后面直接跟了下一条报文的字节）。
             val decoder = ChunkedDecoder()
-            val e = assertThrows(FramingException::class.java) {
-                decoder.feed("\n#5\n<rpc/\n##".toByteArray() + "x".toByteArray())
-            }
+            val e =
+                assertThrows(FramingException::class.java) {
+                    decoder.feed("\n#5\n<rpc/\n##".toByteArray() + "x".toByteArray())
+                }
             assertTrue(e.message!!.contains("##"), "报错要指向 `\\n##\\n`，实际：${e.message}")
         }
 
@@ -233,7 +239,6 @@ class FramingTest {
     @Nested
     @DisplayName("EOM（`]]>]]>`）：只用于 hello，且要能把遗留字节交给分块解码器")
     inner class Eom {
-
         @Test
         @DisplayName("hello + 分隔符能被解出，且分隔符跨 feed 切开也能识别")
         fun `delimited message across feeds`() {

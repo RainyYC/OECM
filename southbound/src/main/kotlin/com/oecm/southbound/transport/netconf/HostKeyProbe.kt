@@ -99,7 +99,6 @@ data class HostKeyPresentation(
  *    它只负责"走到 KEX 完成为止，然后取指纹走人"。
  */
 object HostKeyProbe {
-
     /**
      * 只做 KEX、**不认证**，返回对端出示的主机密钥。
      *
@@ -111,12 +110,13 @@ object HostKeyProbe {
         request: HostKeyProbeRequest,
         warn: (String) -> Unit = HostKeyVerifiers.defaultWarn,
     ): HostKeyPresentation {
-        val (client, verifier) = SshHandshake.startClient(
-            host = request.host,
-            port = request.port,
-            policy = request.hostKeyPolicy,
-            warn = warn,
-        )
+        val (client, verifier) =
+            SshHandshake.startClient(
+                host = request.host,
+                port = request.port,
+                policy = request.hostKeyPolicy,
+                warn = warn,
+            )
         try {
             // ★ 只到 KEX 为止：**不** addPasswordIdentity、**不** auth()。
             //   ⚠️ 这里传的是常量占位用户名（MINA 的会话对象需要一个 user 字段），
@@ -132,11 +132,12 @@ object HostKeyProbe {
             )
 
             // 到这一步：密钥交换完成、对端身份已按策略校验过（接受或拒绝都已落定）。
-            val fingerprint = verifier.presentedFingerprint()
-                ?: throw NetconfConnectException(
-                    "KEX 已完成但拿不到对端指纹（$request）：这不是「连不上」，" +
-                        "而是校验器没被调用 —— 属于实现缺陷，请报 bug",
-                )
+            val fingerprint =
+                verifier.presentedFingerprint()
+                    ?: throw NetconfConnectException(
+                        "KEX 已完成但拿不到对端指纹（$request）：这不是「连不上」，" +
+                            "而是校验器没被调用 —— 属于实现缺陷，请报 bug",
+                    )
             val rejection = verifier.rejection()
             return HostKeyPresentation(
                 host = request.host,

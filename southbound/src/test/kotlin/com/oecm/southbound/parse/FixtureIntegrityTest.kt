@@ -20,13 +20,13 @@ import java.math.BigDecimal
  *    分离器样本必须真的有区分力（这条最关键，见下）。
  */
 class FixtureIntegrityTest {
-
     @Test
     @DisplayName("§5.5 七类 fixtures 全部存在且能从 classpath 读到")
     fun `all seven fixture classes present`() {
-        val missing = Fixtures.ALL.filter { path ->
-            runCatching { Fixtures.read(path) }.isFailure
-        }
+        val missing =
+            Fixtures.ALL.filter { path ->
+                runCatching { Fixtures.read(path) }.isFailure
+            }
         assertTrue(missing.isEmpty(), "以下 fixture 读不到：$missing")
         assertTrue(
             Fixtures.ALL.size >= 20,
@@ -64,12 +64,14 @@ class FixtureIntegrityTest {
             "衰减叶与 thresholds 必须显式声明 dc-oxc-interface 命名空间（否则单位陷阱不可复现）",
         )
         assertTrue(
-            XmlProbe.stripComments(Fixtures.read(Fixtures.PORT_1_11_ST1))
+            XmlProbe
+                .stripComments(Fixtures.read(Fixtures.PORT_1_11_ST1))
                 .contains("xmlns=\"http://openconfig.net/yang/platform/transceiver\""),
             "ST1 的 laser-bias-current 必须显式声明 transceiver 命名空间",
         )
         assertTrue(
-            XmlProbe.stripComments(Fixtures.read(Fixtures.CROSS_TWO_WAY_BOTH_UP))
+            XmlProbe
+                .stripComments(Fixtures.read(Fixtures.CROSS_TWO_WAY_BOTH_UP))
                 .contains("xmlns=\"urn:huawei:params:xml:ns:yang:oxc-cross\""),
             "links 必须显式声明 oxc-cross 命名空间",
         )
@@ -78,15 +80,15 @@ class FixtureIntegrityTest {
     @Nested
     @DisplayName("★ 分离器样本的【区分力】必须被证明，而不是被假定")
     inner class SeparatorPower {
-
         @Test
         @DisplayName("134.0 样本【抓不到】Double 除法路径 —— 这是文档 §5.5 的理由错误之处")
         fun `named sample cannot distinguish double path`() {
-            val raw = XmlProbe.leafText(
-                Fixtures.read(Fixtures.PORT_1_1_1),
-                "urn:huawei:params:xml:ns:yang:dc-oxc-interface",
-                "high-threshold-val",
-            )!!
+            val raw =
+                XmlProbe.leafText(
+                    Fixtures.read(Fixtures.PORT_1_1_1),
+                    "urn:huawei:params:xml:ns:yang:dc-oxc-interface",
+                    "high-threshold-val",
+                )!!
             assertEquals("134.0", raw, "§5.5 点名的样本原始值应为 134.0")
 
             val canonical = DbmNormalizer.toDbmDouble(raw)
@@ -106,11 +108,12 @@ class FixtureIntegrityTest {
         @DisplayName("★ 分离器样本确实能区分两条路径 —— 否则「必须走 BigDecimal」这条断言等于没测")
         fun `separator sample really distinguishes the two paths`() {
             val xml = Fixtures.read(Fixtures.PORT_1_1_2_SEPARATOR)
-            val raws = XmlProbe.leafTexts(
-                xml,
-                "urn:huawei:params:xml:ns:yang:dc-oxc-interface",
-                "high-threshold-val",
-            )
+            val raws =
+                XmlProbe.leafTexts(
+                    xml,
+                    "urn:huawei:params:xml:ns:yang:dc-oxc-interface",
+                    "high-threshold-val",
+                )
             assertTrue(raws.isNotEmpty(), "分离器样本必须含 high-threshold-val")
 
             for (raw in raws) {
@@ -181,22 +184,50 @@ class FixtureIntegrityTest {
     }
 
     /** 良构返回 true；畸形返回 false（不抛异常，便于断言"必须畸形"）。 */
-    private fun isWellFormed(xml: String): Boolean = runCatching {
-        javax.xml.parsers.DocumentBuilderFactory.newInstance()
-            .apply { isNamespaceAware = true }
-            .newDocumentBuilder()
-            .parse(xml.byteInputStream(Charsets.UTF_8))
-    }.isSuccess
+    private fun isWellFormed(xml: String): Boolean =
+        runCatching {
+            javax.xml.parsers.DocumentBuilderFactory
+                .newInstance()
+                .apply { isNamespaceAware = true }
+                .newDocumentBuilder()
+                .parse(xml.byteInputStream(Charsets.UTF_8))
+        }.isSuccess
 
     private companion object {
         /** §14 / §2 的 31 项告警黑名单（仅用于本测试的对照判断）。 */
-        val BLACKLIST = setOf(
-            "BD_LEDTEST", "BD_STATUS", "NO_BD_PARA", "NO_ELABEL", "TEMP_OVER", "NO_BD_POWER",
-            "PATCH_INIT_FAIL", "HARD_BAD", "HARD_ERR", "SWDL_BD_MATCH_FAIL", "SWDL_BD_NOT_MATCH",
-            "IN_PWR_HIGH", "IN_PWR_LOW", "MODULE_ADJUST_FAIL", "NEBD_OXC_DIF", "FIBER_INSERT_LOSS_HIGH",
-            "OXC_PATH_ERR", "OXC_PORT_ERR", "BACKUP_PORTS_EXHAUST", "FIBER_MISCONNECT", "COMM_FAIL",
-            "PORT_MODULE_OFFLINE", "OUT_PWR_HIGH", "OUT_PWR_LOW", "TF", "TD", "LSR_WILL_DIE",
-            "LASER_MODULE_MISMATCH", "MOD_COM_FAIL", "STORAGE_FAIL", "R_LOS",
-        )
+        val BLACKLIST =
+            setOf(
+                "BD_LEDTEST",
+                "BD_STATUS",
+                "NO_BD_PARA",
+                "NO_ELABEL",
+                "TEMP_OVER",
+                "NO_BD_POWER",
+                "PATCH_INIT_FAIL",
+                "HARD_BAD",
+                "HARD_ERR",
+                "SWDL_BD_MATCH_FAIL",
+                "SWDL_BD_NOT_MATCH",
+                "IN_PWR_HIGH",
+                "IN_PWR_LOW",
+                "MODULE_ADJUST_FAIL",
+                "NEBD_OXC_DIF",
+                "FIBER_INSERT_LOSS_HIGH",
+                "OXC_PATH_ERR",
+                "OXC_PORT_ERR",
+                "BACKUP_PORTS_EXHAUST",
+                "FIBER_MISCONNECT",
+                "COMM_FAIL",
+                "PORT_MODULE_OFFLINE",
+                "OUT_PWR_HIGH",
+                "OUT_PWR_LOW",
+                "TF",
+                "TD",
+                "LSR_WILL_DIE",
+                "LASER_MODULE_MISMATCH",
+                "MOD_COM_FAIL",
+                "STORAGE_FAIL",
+                "R_LOS",
+            )
     }
 }

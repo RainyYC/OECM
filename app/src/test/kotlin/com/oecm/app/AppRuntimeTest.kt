@@ -27,7 +27,6 @@ import java.nio.file.Path
  *      - 审计链必须自洽（append-only 的三层保证之一）
  */
 class AppRuntimeTest {
-
     @TempDir
     lateinit var tmp: Path
 
@@ -45,18 +44,19 @@ class AppRuntimeTest {
     private fun config(extra: String = ""): AppConfig {
         Files.createDirectories(tmp.resolve("plugins"))
         return AppConfigLoader.load(
-            propertiesText = buildString {
-                appendLine("oecm.plugins.dir=${tmp.resolve("plugins").asPropsValue()}")
-                appendLine("oecm.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}")
-                // ⚠️ t76：装配会**真的**打开凭据库/设备表 ⇒ 必须显式指向临时目录，
-                //    否则（默认值时代）它会落在 cwd = 模块目录里，套件因此不幂等、CI 绿而本地红。
-                appendLine("oecm.credentials.file=${tmp.resolve("oecm-credentials.tsv").asPropsValue()}")
-                appendLine("oecm.web.authFile=${tmp.resolve("api-auth.tsv").asPropsValue()}")
-                appendLine("oecm.devices.dir=${tmp.resolve("oecm-devices").asPropsValue()}")
-                appendLine("oecm.store.db=${tmp.resolve("oecm.db").asPropsValue()}")
-                appendLine("oecm.scheduler.maxConcurrent=4")
-                append(extra)
-            },
+            propertiesText =
+                buildString {
+                    appendLine("oecm.plugins.dir=${tmp.resolve("plugins").asPropsValue()}")
+                    appendLine("oecm.audit.path=${tmp.resolve("audit.jsonl").asPropsValue()}")
+                    // ⚠️ t76：装配会**真的**打开凭据库/设备表 ⇒ 必须显式指向临时目录，
+                    //    否则（默认值时代）它会落在 cwd = 模块目录里，套件因此不幂等、CI 绿而本地红。
+                    appendLine("oecm.credentials.file=${tmp.resolve("oecm-credentials.tsv").asPropsValue()}")
+                    appendLine("oecm.web.authFile=${tmp.resolve("api-auth.tsv").asPropsValue()}")
+                    appendLine("oecm.devices.dir=${tmp.resolve("oecm-devices").asPropsValue()}")
+                    appendLine("oecm.store.db=${tmp.resolve("oecm.db").asPropsValue()}")
+                    appendLine("oecm.scheduler.maxConcurrent=4")
+                    append(extra)
+                },
         )
     }
 
@@ -95,7 +95,9 @@ class AppRuntimeTest {
             // ★ §9.7 白名单已删除：本例设备表为空 ⇒ 任何目标都被拒（fail-closed 的载体换成了设备表）
             assertInstanceOf(
                 com.oecm.host.device.ConnectDecision.Refused::class.java,
-                com.oecm.host.device.DeviceRegistry.of(runtime.config.devices).decide("10.1.0.1", { null }),
+                com.oecm.host.device.DeviceRegistry
+                    .of(runtime.config.devices)
+                    .decide("10.1.0.1", { null }),
             )
 
             // 装配本身落了审计（app.start），且链是自洽的
@@ -133,9 +135,10 @@ class AppRuntimeTest {
         // ★ 反向断言：模块目录（测试进程的工作目录）里**不得**出现被转义吃坏的审计文件。
         //    这条在 Linux 上恒真（没有反斜杠），但它是给 Windows 留的防线：
         //    一旦有人再写裸路径，Windows 上就会在这里红，而不是"静默换个地方写"。
-        val stray = Files.list(Path.of(".")).use { s ->
-            s.map { it.fileName.toString() }.filter { it.contains("oecm.db") }.toList()
-        }
+        val stray =
+            Files.list(Path.of(".")).use { s ->
+                s.map { it.fileName.toString() }.filter { it.contains("oecm.db") }.toList()
+            }
         assertTrue(stray.isEmpty(), "模块目录里出现了审计文件：$stray（路径被转义吃掉的典型症状）")
 
         // 幂等：Ctrl-C 与正常退出都会走 close（§6.3 的卸载路径必须能重复触碰）
@@ -147,22 +150,25 @@ class AppRuntimeTest {
     @DisplayName("装配期的可注入点：自定义 SessionFactory 被真正用上（测试才能不起真 SSH）")
     fun `会话工厂可注入`() {
         var opened = 0
-        val runtime = AppRuntime.assemble(
-            config(),
-            AssemblyOverrides(
-                startWatcher = false,
-                sessionFactory = { device ->
-                    opened++
-                    // 与生产路径同一个实现（session 模块的适配器）——装配层只是换了传输层替身
-                    TransportNetconfSession(device, FailingTransport())
-                },
-            ),
-        )
+        val runtime =
+            AppRuntime.assemble(
+                config(),
+                AssemblyOverrides(
+                    startWatcher = false,
+                    sessionFactory = { device ->
+                        opened++
+                        // 与生产路径同一个实现（session 模块的适配器）——装配层只是换了传输层替身
+                        TransportNetconfSession(device, FailingTransport())
+                    },
+                ),
+            )
         try {
             assertEquals(0, opened, "装配期不建链（懒建连：第一次 RPC 才开）")
             assertInstanceOf(
                 com.oecm.host.device.ConnectDecision.Refused::class.java,
-                com.oecm.host.device.DeviceRegistry.of(runtime.config.devices).decide("10.0.0.1", { null }),
+                com.oecm.host.device.DeviceRegistry
+                    .of(runtime.config.devices)
+                    .decide("10.0.0.1", { null }),
             )
         } finally {
             runtime.close()
@@ -188,8 +194,8 @@ class AppRuntimeTest {
 /** 永远失败的传输层替身：本组测试不需要真的收发。 */
 private class FailingTransport : com.oecm.southbound.transport.NetconfTransport {
     override val protocol: String = "failing"
-    override suspend fun rpc(request: com.oecm.plugin.Rpc): com.oecm.plugin.Reply =
-        error("本替身不应当被调用")
+
+    override suspend fun rpc(request: com.oecm.plugin.Rpc): com.oecm.plugin.Reply = error("本替身不应当被调用")
 
     override fun close() = Unit
 }

@@ -30,7 +30,6 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 class DisplayTextContractTest {
-
     // ========================================================================
     // 一、检查器自身有效（"检查工具也要被验证"）
     // ========================================================================
@@ -38,10 +37,11 @@ class DisplayTextContractTest {
     @Test
     @DisplayName("★ 检查器有牙：带记号的展示文本必须被点名（含 `**` 与反引号）")
     fun `チェッカー catches markers`() {
-        val dirty = listOf(
-            CheckResult("3", "PORT-1-1-1", CheckStatus.PASS, detail = "本次**没有执行**"),
-            CheckResult("11", "PORT-1-1-2", CheckStatus.OBSERVED, actual = "值", detail = "先执行 `check run`"),
-        )
+        val dirty =
+            listOf(
+                CheckResult("3", "PORT-1-1-1", CheckStatus.PASS, detail = "本次**没有执行**"),
+                CheckResult("11", "PORT-1-1-2", CheckStatus.OBSERVED, actual = "值", detail = "先执行 `check run`"),
+            )
         val bad = PlainText.violationsOf(dirty)
         // ⚠️ 一个 `**` 会被匹配成两处（开、闭各一次），故这里按**字段**去重后计数：
         //    要断言的是"这两条结果的展示字段各自被点名"，不是"记号出现了几次"。
@@ -56,16 +56,17 @@ class DisplayTextContractTest {
     fun `checker allows domain notation`() {
         // ⚠️ 这份样例表与 engine 的 `DisplayTextTest` **逐条一致**：两份副本的定义
         //    若悄悄分叉，这里会红（本模块不能依赖 engine，故用同一张表来对齐）。
-        val allowed = listOf(
-            "不得读成跳过（不是 SKIPPED_*——本项评估了）",
-            "候选集是全部的 PORT-* 口",
-            "§2 的 #8/#9 默认如此",
-            "  - 列表项（CLI 就是这么缩进的）",
-            "判据 kind=equals_when_idle",
-            "设备      : PORT1（列对齐用的连续空格）",
-            "hostKey.fingerprints=SHA256:abc",
-            "文本里一个 * 星号单独出现",
-        )
+        val allowed =
+            listOf(
+                "不得读成跳过（不是 SKIPPED_*——本项评估了）",
+                "候选集是全部的 PORT-* 口",
+                "§2 的 #8/#9 默认如此",
+                "  - 列表项（CLI 就是这么缩进的）",
+                "判据 kind=equals_when_idle",
+                "设备      : PORT1（列对齐用的连续空格）",
+                "hostKey.fingerprints=SHA256:abc",
+                "文本里一个 * 星号单独出现",
+            )
         allowed.forEach {
             assertTrue(PlainText.violations(it).isEmpty(), "不该被判成记号：$it ⇒ ${PlainText.violations(it)}")
         }
@@ -80,7 +81,10 @@ class DisplayTextContractTest {
     // ========================================================================
 
     /** 逐项喂一份**故意写坏**的配置，返回它抛出的消息（必须抛：这些配置都是不合法的）。 */
-    private fun configErrorMessage(what: String, block: () -> Unit): String {
+    private fun configErrorMessage(
+        what: String,
+        block: () -> Unit,
+    ): String {
         val e = assertThrows(CheckConfigException::class.java, block, "$what：应拒绝但不合法配置")
         return e.message ?: ""
     }
@@ -88,45 +92,74 @@ class DisplayTextContractTest {
     @Test
     @DisplayName("★ 八项的配置校验消息都不含记号（配置不合法时，用户看到的第一段文字就是它）")
     fun `config errors are plain text`() {
-        val messages = buildList {
-            // #1 / #2 / #5 / #10：kind 写错 → 消息里带"通常是抄错了行"那段说明
-            add(configErrorMessage("#1 kind 写错") { BoardConfigReader.read(mapOf("rule" to mapOf("kind" to "not_equals"))) })
-            add(configErrorMessage("#2 kind 写错") { BoardStatusReader.read(mapOf("rule" to mapOf("kind" to "all_false"))) })
-            add(
-                configErrorMessage("#5 kind 写错") {
-                    LaserBiasReader.read(mapOf("rule" to mapOf("kind" to "not_equals", "value_dbm" to -60.0)))
-                },
-            )
-            add(
-                configErrorMessage("#10 kind 写错") {
-                    PortFaultLedReader.read(mapOf("rule" to mapOf("kind" to "equals_when_idle", "value_dbm" to -60.0)))
-                },
-            )
-            // #3 / #4 / #6 / #11：profile 限定的 kind（最多说明文字的那几条）
-            add(configErrorMessage("#3 基础判据写错") { Fx.runCheck(Fx.snapshot(), Cfg.check3(kind = "equals_when_idle")) })
-            add(
-                configErrorMessage("#4 kind 写错") {
-                    runOutputPower(OutPowerFx.snapshot(OutPowerFx.businessPorts()), CfgOutPower.check4(kind = "not_equals"))
-                },
-            )
-            add(
-                configErrorMessage("#6 kind 写错") {
-                    runSourceOutputPower(OutPowerFx.snapshot(OutPowerFx.sourcePorts()), CfgOutPower.check6(kind = "equals_when_idle"))
-                },
-            )
-            add(
-                configErrorMessage("#11 旧 kind") {
-                    runPortUsage(UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1"))), CfgUsage.check11(kind = "present_in_any_link"))
-                },
-            )
-            // 缺 role_rules（红线 5 的指名拒绝）与 where 的模型侧缺口（board_model）
-            add(configErrorMessage("#3 缺 role_rules") { Fx.runCheck(Fx.snapshot(), Cfg.check3(roleRules = null)) })
-            add(
-                configErrorMessage("#11 board_model") {
-                    runPortUsage(UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1"))), CfgUsage.check11(boardModel = "P1OMC"))
-                },
-            )
-        }
+        val messages =
+            buildList {
+                // #1 / #2 / #5 / #10：kind 写错 → 消息里带"通常是抄错了行"那段说明
+                add(
+                    configErrorMessage(
+                        "#1 kind 写错",
+                    ) { BoardConfigReader.read(mapOf("rule" to mapOf("kind" to "not_equals"))) },
+                )
+                add(
+                    configErrorMessage(
+                        "#2 kind 写错",
+                    ) { BoardStatusReader.read(mapOf("rule" to mapOf("kind" to "all_false"))) },
+                )
+                add(
+                    configErrorMessage("#5 kind 写错") {
+                        LaserBiasReader.read(mapOf("rule" to mapOf("kind" to "not_equals", "value_dbm" to -60.0)))
+                    },
+                )
+                add(
+                    configErrorMessage("#10 kind 写错") {
+                        PortFaultLedReader.read(
+                            mapOf(
+                                "rule" to mapOf("kind" to "equals_when_idle", "value_dbm" to -60.0),
+                            ),
+                        )
+                    },
+                )
+                // #3 / #4 / #6 / #11：profile 限定的 kind（最多说明文字的那几条）
+                add(
+                    configErrorMessage(
+                        "#3 基础判据写错",
+                    ) { Fx.runCheck(Fx.snapshot(), Cfg.check3(kind = "equals_when_idle")) },
+                )
+                add(
+                    configErrorMessage("#4 kind 写错") {
+                        runOutputPower(
+                            OutPowerFx.snapshot(OutPowerFx.businessPorts()),
+                            CfgOutPower.check4(kind = "not_equals"),
+                        )
+                    },
+                )
+                add(
+                    configErrorMessage("#6 kind 写错") {
+                        runSourceOutputPower(
+                            OutPowerFx.snapshot(OutPowerFx.sourcePorts()),
+                            CfgOutPower.check6(kind = "equals_when_idle"),
+                        )
+                    },
+                )
+                add(
+                    configErrorMessage("#11 旧 kind") {
+                        runPortUsage(
+                            UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1"))),
+                            CfgUsage.check11(kind = "present_in_any_link"),
+                        )
+                    },
+                )
+                // 缺 role_rules（红线 5 的指名拒绝）与 where 的模型侧缺口（board_model）
+                add(configErrorMessage("#3 缺 role_rules") { Fx.runCheck(Fx.snapshot(), Cfg.check3(roleRules = null)) })
+                add(
+                    configErrorMessage("#11 board_model") {
+                        runPortUsage(
+                            UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1"))),
+                            CfgUsage.check11(boardModel = "P1OMC"),
+                        )
+                    },
+                )
+            }
 
         assertTrue(messages.size >= 10, "应当收集到多条消息：${messages.size}")
         messages.forEachIndexed { i, m -> PlainText.assertPlainText(m, "配置校验消息 #${i + 1}") }
@@ -136,36 +169,39 @@ class DisplayTextContractTest {
     @DisplayName("★ 八项全跑的展示字段都不含记号（含 FAIL / DATA_MISSING / SKIPPED 各档）")
     fun `all eight items produce plain text`() {
         val components = BoardFx.healthyComponents()
-        val results = buildList {
-            addAll(runBoardConfig(BoardFx.snapshot(components), CfgBoards.check1()))
-            addAll(runBoardStatus(BoardFx.snapshot(components), CfgStatus.check2()))
-            addAll(Fx.runCheck(Fx.snapshot(ports = listOf(Fx.lit("PORT-1-1-1", 6.0))), Cfg.check3()))
-            addAll(
-                runOutputPower(
-                    OutPowerFx.snapshot(OutPowerFx.businessPorts()),
-                    CfgOutPower.check4(roleRules = OutPowerFx.BUSINESS_ROLE_TABLE),
-                ),
-            )
-            addAll(
-                runLaserBias(
-                    LaserFx.snapshot(LaserFx.sourcePorts()),
-                    CfgLaser.check5(roleRules = LaserFx.ST_ROLE_TABLE),
-                ),
-            )
-            addAll(
-                runSourceOutputPower(
-                    OutPowerFx.snapshot(OutPowerFx.sourcePorts()),
-                    CfgOutPower.check6(roleRules = LaserFx.ST_ROLE_TABLE),
-                ),
-            )
-            addAll(
-                runFaultLed(
-                    PortLedFx.snapshot(listOf(PortLedFx.dark("PORT-1-1-1"), PortLedFx.port("PORT-1-1-2", rxFault = "true"))),
-                    CfgLed.check10(roleRules = CfgLed.BUSINESS_ROLE_ONLY),
-                ),
-            )
-            addAll(runPortUsage(UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1"))), CfgUsage.check11()))
-        }
+        val results =
+            buildList {
+                addAll(runBoardConfig(BoardFx.snapshot(components), CfgBoards.check1()))
+                addAll(runBoardStatus(BoardFx.snapshot(components), CfgStatus.check2()))
+                addAll(Fx.runCheck(Fx.snapshot(ports = listOf(Fx.lit("PORT-1-1-1", 6.0))), Cfg.check3()))
+                addAll(
+                    runOutputPower(
+                        OutPowerFx.snapshot(OutPowerFx.businessPorts()),
+                        CfgOutPower.check4(roleRules = OutPowerFx.BUSINESS_ROLE_TABLE),
+                    ),
+                )
+                addAll(
+                    runLaserBias(
+                        LaserFx.snapshot(LaserFx.sourcePorts()),
+                        CfgLaser.check5(roleRules = LaserFx.ST_ROLE_TABLE),
+                    ),
+                )
+                addAll(
+                    runSourceOutputPower(
+                        OutPowerFx.snapshot(OutPowerFx.sourcePorts()),
+                        CfgOutPower.check6(roleRules = LaserFx.ST_ROLE_TABLE),
+                    ),
+                )
+                addAll(
+                    runFaultLed(
+                        PortLedFx.snapshot(
+                            listOf(PortLedFx.dark("PORT-1-1-1"), PortLedFx.port("PORT-1-1-2", rxFault = "true")),
+                        ),
+                        CfgLed.check10(roleRules = CfgLed.BUSINESS_ROLE_ONLY),
+                    ),
+                )
+                addAll(runPortUsage(UsageFx.snapshot(listOf(UsageFx.port("PORT-1-1-1"))), CfgUsage.check11()))
+            }
         assertTrue(results.size >= 8, "八项都应有结果：${results.size}")
         // 明细要够多：全都是"一条 PASS"就守不住 FAIL/DATA_MISSING 那些更长的文案
         assertTrue(

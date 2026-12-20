@@ -53,12 +53,24 @@ enum class Level { DEBUG, INFO, WARN, ERROR }
  * 实现方拿到的是**已脱敏**的文本，因此后端不需要（也不应该）再做脱敏。
  */
 internal interface LogBackend {
-    fun write(level: Level, loggerName: String, message: String, error: Throwable?)
+    fun write(
+        level: Level,
+        loggerName: String,
+        message: String,
+        error: Throwable?,
+    )
 }
 
 /** 默认后端：标准错误。由核心在启动时用 [Logs.install] 替换。 */
-internal class StderrLogBackend(private val minLevel: Level = Level.INFO) : LogBackend {
-    override fun write(level: Level, loggerName: String, message: String, error: Throwable?) {
+internal class StderrLogBackend(
+    private val minLevel: Level = Level.INFO,
+) : LogBackend {
+    override fun write(
+        level: Level,
+        loggerName: String,
+        message: String,
+        error: Throwable?,
+    ) {
         if (level.ordinal < minLevel.ordinal) return
         val out: PrintStream = System.err
         out.println("${Instant.now()} ${level.name.padEnd(5)} [$loggerName] $message")
@@ -73,24 +85,37 @@ internal class StderrLogBackend(private val minLevel: Level = Level.INFO) : LogB
  *    必须能**读到日志内容**并断言其中不含明文。
  *    只看代码"看起来调用了脱敏"不构成证据（本任务明确要求变异验证）。
  */
-internal class CapturingLogBackend(private val minLevel: Level = Level.DEBUG) : LogBackend {
-    data class Line(val level: Level, val logger: String, val message: String, val error: Throwable?)
+internal class CapturingLogBackend(
+    private val minLevel: Level = Level.DEBUG,
+) : LogBackend {
+    data class Line(
+        val level: Level,
+        val logger: String,
+        val message: String,
+        val error: Throwable?,
+    )
 
     private val lines = java.util.concurrent.CopyOnWriteArrayList<Line>()
 
-    override fun write(level: Level, loggerName: String, message: String, error: Throwable?) {
+    override fun write(
+        level: Level,
+        loggerName: String,
+        message: String,
+        error: Throwable?,
+    ) {
         if (level.ordinal < minLevel.ordinal) return
         lines += Line(level, loggerName, message, error)
     }
 
     fun all(): List<Line> = lines.toList()
+
     fun joinedText(): String = lines.joinToString("\n") { it.message }
+
     fun clear() = lines.clear()
 }
 
 /** 日志门面。 */
 object Logs {
-
     @Volatile
     private var backend: LogBackend = StderrLogBackend()
 
@@ -100,7 +125,9 @@ object Logs {
      * ⚠️ **internal**：插件（其它模块/其它 ClassLoader）无法调用它，
      *    因此无法接一条绕过脱敏的出口。见文件头的约束 1。
      */
-    internal fun install(b: LogBackend) { backend = b }
+    internal fun install(b: LogBackend) {
+        backend = b
+    }
 
     /**
      * 按**级别**装默认后端（internal：核心启动装配用）。
@@ -110,7 +137,9 @@ object Logs {
      * ⚠️ 为什么需要它：`StderrLogBackend` 的缺省级别是 INFO，而 `install` 从没被调用过
      *    ⇒ 在本次改动之前，**DEBUG 永远打不出来**（配置里写了也没用）。
      */
-    internal fun installLevel(minLevel: Level) { backend = StderrLogBackend(minLevel) }
+    internal fun installLevel(minLevel: Level) {
+        backend = StderrLogBackend(minLevel)
+    }
 
     /**
      * **跨模块**设置级别（装配层用）。
@@ -121,10 +150,14 @@ object Logs {
      * ⚠️ 它**只**接受一个 [Level]：既不能注入自定义后端（那就绕开脱敏了），
      *    也拿不到 [LogBackend] 类型。脱敏仍在 [Log.emit]，入口仍然只有一个。
      */
-    fun installStderrLevel(minLevel: Level) { backend = StderrLogBackend(minLevel) }
+    fun installStderrLevel(minLevel: Level) {
+        backend = StderrLogBackend(minLevel)
+    }
 
     /** 恢复默认后端（internal，与 [install] 同权限）。 */
-    internal fun reset() { backend = StderrLogBackend() }
+    internal fun reset() {
+        backend = StderrLogBackend()
+    }
 
     /** 当前后端 —— **internal**，外部模块无法取到（见文件头约束 1）。 */
     internal fun backend(): LogBackend = backend
@@ -137,28 +170,56 @@ object Logs {
  *
  * ⚠️ 所有方法都经过 [Redactor]。**没有任何绕过入口**，这是刻意的。
  */
-class Log internal constructor(private val name: String) {
-
+class Log internal constructor(
+    private val name: String,
+) {
     fun debug(message: String) = emit(Level.DEBUG, message, null)
-    fun debug(message: String, error: Throwable) = emit(Level.DEBUG, message, error)
+
+    fun debug(
+        message: String,
+        error: Throwable,
+    ) = emit(Level.DEBUG, message, error)
 
     fun info(message: String) = emit(Level.INFO, message, null)
-    fun info(message: String, error: Throwable) = emit(Level.INFO, message, error)
+
+    fun info(
+        message: String,
+        error: Throwable,
+    ) = emit(Level.INFO, message, error)
 
     fun warn(message: String) = emit(Level.WARN, message, null)
-    fun warn(message: String, error: Throwable) = emit(Level.WARN, message, error)
+
+    fun warn(
+        message: String,
+        error: Throwable,
+    ) = emit(Level.WARN, message, error)
 
     fun error(message: String) = emit(Level.ERROR, message, null)
-    fun error(message: String, error: Throwable) = emit(Level.ERROR, message, error)
+
+    fun error(
+        message: String,
+        error: Throwable,
+    ) = emit(Level.ERROR, message, error)
 
     /** 带结构化键值的日志。**键名可疑的值一律抹除**（机制 2）。 */
-    fun infoFields(message: String, fields: Map<String, String?>) =
-        emit(Level.INFO, message + fields.entries.joinToString("") { (k, v) ->
-            val (safeKey, safeVal) = Redactor.redactEntry(k, v)
-            " $safeKey=$safeVal"
-        }, null)
+    fun infoFields(
+        message: String,
+        fields: Map<String, String?>,
+    ) = emit(
+        Level.INFO,
+        message +
+            fields.entries.joinToString("") { (k, v) ->
+                val (safeKey, safeVal) = Redactor.redactEntry(k, v)
+                " $safeKey=$safeVal"
+            },
+        null,
+    )
 
-    private fun emit(level: Level, message: String, error: Throwable?) {
+    private fun emit(
+        level: Level,
+        message: String,
+        error: Throwable?,
+    ) {
         // ★ 唯一收口点：先脱敏，再交给后端
         val safe = Redactor.redactKeyValueText(message)
         // ⚠️ 异常也脱敏：堆栈消息里带凭据是**常见**现象
@@ -193,8 +254,9 @@ class Log internal constructor(private val name: String) {
  *    对每一环的消息做脱敏。不这么做的话，任何一处
  *    `log.error(msg, e)` + 后端的 `printStackTrace` 都会绕过本模块的全部脱敏。
  */
-class SanitizedThrowable(cause: Throwable) : RuntimeException(Redactor.redact(cause.message) ?: "", cause) {
-
+class SanitizedThrowable(
+    cause: Throwable,
+) : RuntimeException(Redactor.redact(cause.message) ?: "", cause) {
     /** 本异常对外可见的消息（已脱敏）。 */
     override val message: String get() = Redactor.redact(super.message) ?: ""
 

@@ -18,7 +18,6 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 class CheckStatusTest {
-
     @Test
     @DisplayName("★ OBSERVED 不是判据结论：isVerdict 只对 PASS/FAIL 为真")
     fun `observed is not a verdict`() {
@@ -57,9 +56,14 @@ class CheckStatusTest {
         //    新增取值只能**追加**或在语义相邻处插入，且必须同步所有 `when (status)` 的穷尽分支。
         assertEquals(
             listOf(
-                "PASS", "FAIL", "OBSERVED",
-                "SKIPPED_IDLE_CROSS", "SKIPPED_ROLE",
-                "PENDING_CONVERGENCE", "DATA_MISSING", "DISABLED",
+                "PASS",
+                "FAIL",
+                "OBSERVED",
+                "SKIPPED_IDLE_CROSS",
+                "SKIPPED_ROLE",
+                "PENDING_CONVERGENCE",
+                "DATA_MISSING",
+                "DISABLED",
                 // ★ 只**追加**在末尾（t52）：既有取值一个不改、不重排
                 "SKIPPED_UNUSED",
             ),
@@ -89,13 +93,14 @@ class CheckStatusTest {
     @Test
     @DisplayName("观测值仍是一条 CheckResult：subject/actual 都照常带事实（不是空壳）")
     fun `observation carries the fact`() {
-        val r = CheckResult(
-            checkId = "11",
-            subject = "PORT-1-1-1",
-            status = CheckStatus.OBSERVED,
-            actual = "UNUSED",
-            detail = "观测事实",
-        )
+        val r =
+            CheckResult(
+                checkId = "11",
+                subject = "PORT-1-1-1",
+                status = CheckStatus.OBSERVED,
+                actual = "UNUSED",
+                detail = "观测事实",
+            )
         assertEquals("UNUSED", r.actual)
         assertFalse(r.status.isVerdict)
     }

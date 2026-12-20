@@ -33,6 +33,24 @@ gradlew.bat build                  # Windows（务必用 .bat，见 .gitattribut
 
 首次构建需联网（MINA SSHD 等）；依赖预热后可全程 `--offline`。
 
+### 代码风格（ktlint）
+
+```bash
+./gradlew ktlintCheck                    # 检查（CI 在构建/测试前执行）
+./gradlew ktlintFormat                   # 自动格式化
+```
+
+- 规则集中在根 `.editorconfig`：4 空格、LF、UTF-8、最终换行、`ktlint_official`、120 列。
+- 覆盖全部 Kotlin 模块的主代码与测试代码（含 `plugin-loader` 的 `loaderTest`）；排除 `.worktrees/`、`.bundle-out/` 等派生目录。
+- 插件与 ktlint 引擎版本钉定在 `gradle/libs.versions.toml`。历史告警已全量清理（`ktlintFormat` + 手工修复）；后续仅对本次改动的 Kotlin 文件运行 `ktlintFormat`。
+- 当前仅保留 4 份 baseline（共 15 条，均有可追溯理由）；`engine` / `host` / `mock-device` / `plugin-api` / `session` / `southbound-model` 已无违规，其 baseline 已删除：
+  - `app/config/ktlint/baseline.xml`（4 条）：`app/build.gradle.kts` 第 94 行 `multiline-expression-wrapping` / `chain-method-continuation`、第 96 / 136 行 `chain-method-continuation`。
+  - `plugin-checkitem/config/ktlint/baseline.xml`（7 条）：`plugin-checkitem/build.gradle.kts` 第 63 行 `class-signature` ×4、第 65 / 86 行 `multiline-expression-wrapping`；以及 `plugin-checkitem/src/main/kotlin/com/oecm/checkitem/CheckConfig.kt:89` 的 `class-naming`（`object Section14_1Kinds`）。
+  - `plugin-loader/config/ktlint/baseline.xml`（3 条）：`plugin-loader/build.gradle.kts` 第 70 行 `chain-method-continuation`、第 125 / 146 行 `multiline-expression-wrapping`。
+  - `southbound/config/ktlint/baseline.xml`（1 条）：`southbound/build.gradle.kts` 第 48 行 `chain-method-continuation`。
+- 保留理由：上述 `*/build.gradle.kts` 条目均为 ktlint 插件自动检查的模块构建脚本（不属 Kotlin 主/测源码；本次不改构建配置），条目按行锁定，新增脚本违规仍会失败；`Section14_1Kinds` 按规格 §14.1 分节命名，是该插件主代码、测试与说明多处引用的公开标识符，重命名会改变公开 API 名称，故保留该单条 `class-naming` 例外。
+- 维护方式：有意修复例外或消除旧告警后运行 `./gradlew ktlintGenerateBaseline` 重生成对应模块 baseline 并审查 diff；模块清零即删除其 baseline。不要用重生成基线来掩盖新增违规（baseline 之外的 `ktlintCheck` 失败照常阻断）。
+
 ⚠️ 本仓的 `gradlew` 是**手写脚本**（非官方 wrapper）：它把 `GRADLE_USER_HOME`
 重定向到工作区内 `.gradle-home`；`gradlew.bat` **不**这么做（Windows 上没必要，
 重定向只会让首次构建全部重下）。

@@ -23,7 +23,6 @@ import com.oecm.southbound.model.ComponentType
 import com.oecm.southbound.model.CrossLink
 import com.oecm.southbound.model.CrossMode
 import com.oecm.southbound.model.LinkState
-import com.oecm.southbound.model.MissingPathKey
 import com.oecm.southbound.model.OperStatus
 import com.oecm.southbound.model.OpticalPort
 import com.oecm.southbound.model.OpticalPower
@@ -45,7 +44,6 @@ import java.io.IOException
  * 不持有任何可变字段：同一份输入必然得到同一份输出（契约约束 2）。
  */
 class NetconfXmlParserImpl : NetconfXmlParser {
-
     // ========================================================================
     // 1. 全量 components 解析
     // ========================================================================
@@ -57,8 +55,10 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         // <components xmlns="http://openconfig.net/yang/platform">
         // ⚠️ 只取 oc-platform 命名空间下的 components：running 里还有
         //    interfaces / system / topologies 等根，按 local name 匹配会误取。
-        val componentsEl = data.childElements()
-            .firstOrNull { it.matches(Q(NS_OC_PLATFORM, "components")) }
+        val componentsEl =
+            data
+                .childElements()
+                .firstOrNull { it.matches(Q(NS_OC_PLATFORM, "components")) }
 
         // <components/> 整体缺席是结构性异常：设备对 subtree filter 的支持是实测过的，
         // 拉全量却拿不到 components 根，说明响应与 §3 模型不符 → 抛异常而非静默返回空表。
@@ -122,9 +122,11 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         //    - links 容器【不存在】→ 无交叉，返回空表（不是缺失、更不是异常）
         //    - links 容器存在但为空 → 无交叉，返回空表
         //    二者均归"无交叉"。同理单条 link 缺席 ≠ 该 link 处于 DOWN。
-        val linksEl = data.childElements()
-            .firstOrNull { it.matches(Q(NS_HW_DC_OXC_CROSS, "links")) }
-            ?: return ParseOutcome(emptyList(), missing.toSet())
+        val linksEl =
+            data
+                .childElements()
+                .firstOrNull { it.matches(Q(NS_HW_DC_OXC_CROSS, "links")) }
+                ?: return ParseOutcome(emptyList(), missing.toSet())
 
         val links = ArrayList<CrossLink>()
         for (linkEl in linksEl.children(Q(NS_HW_DC_OXC_CROSS, "link"))) {
@@ -155,9 +157,11 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         val data = parseEnvelope(xml)
         val missing = MissingTracker()
 
-        val topologiesEl = data.childElements()
-            .firstOrNull { it.matches(Q(NS_HW_DC_OXC_TOPOLOGY, "topologies")) }
-            ?: return ParseOutcome(emptyList(), missing.toSet())
+        val topologiesEl =
+            data
+                .childElements()
+                .firstOrNull { it.matches(Q(NS_HW_DC_OXC_TOPOLOGY, "topologies")) }
+                ?: return ParseOutcome(emptyList(), missing.toSet())
 
         val entries = ArrayList<TopologyEntry>()
         var keyless = 0
@@ -194,7 +198,7 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      *    若照单收下，检查层会拿到一个"指向 0 号框 0 号槽 0 号口"的**看似真实**的远端对象，
      *    而"未填"与"真的连到 0 号口"在处置上完全相反。
      *    故这里把取值交给 [RemoteSwitchPort.of] 统一判定（文本→类型在解析层，零值/空 = 无信息在模型层）：
- *    全零/空 ⇒ `null`。
+     *    全零/空 ⇒ `null`。
      *
      * ⚠️ 与 missingPaths 的分工：**叶缺席**才记 missing（含整个 switch-port 容器缺席），
      *    叶存在但值为零/空**不**记 —— 它不是"未返回"，而是设备明确返回了零值。
@@ -222,7 +226,10 @@ class NetconfXmlParserImpl : NetconfXmlParser {
          *    两者在模型层都落成"该字段无信息"（[RemoteSwitchPort.of]），所以判据不受影响，
          *    但排查时能分清。
          */
-        fun stringLeaf(name: String, path: String): String? {
+        fun stringLeaf(
+            name: String,
+            path: String,
+        ): String? {
             val q = Q(NS_HW_DC_OXC_TOPOLOGY, name)
             if (!switchEl.has(q)) {
                 missing.record(oxcPort, path)
@@ -240,7 +247,10 @@ class NetconfXmlParserImpl : NetconfXmlParser {
          * ⛔ 注意"值是 `0`"**不**记缺失 —— 0 是设备明确给出的值，只是按 YANG 的
          *    `default "0"` 语义表示"未指定"；那份判定归 [RemoteSwitchPort.of]。
          */
-        fun uintLeaf(name: String, path: String): Int? {
+        fun uintLeaf(
+            name: String,
+            path: String,
+        ): Int? {
             val q = Q(NS_HW_DC_OXC_TOPOLOGY, name)
             if (!switchEl.has(q)) {
                 missing.record(oxcPort, path)
@@ -263,7 +273,10 @@ class NetconfXmlParserImpl : NetconfXmlParser {
     }
 
     /** 整个 switch-port 容器缺席：其下全部被建模的叶都记缺失。 */
-    private fun recordSwitchPortAbsent(oxcPort: String, missing: MissingTracker) {
+    private fun recordSwitchPortAbsent(
+        oxcPort: String,
+        missing: MissingTracker,
+    ) {
         missing.record(oxcPort, LeafPaths.TOPOLOGY_SWITCH_PORT)
         missing.record(oxcPort, LeafPaths.TOPOLOGY_REMOTE_SN_ID)
         missing.record(oxcPort, LeafPaths.TOPOLOGY_REMOTE_NE_IP)
@@ -284,10 +297,12 @@ class NetconfXmlParserImpl : NetconfXmlParser {
 
         // <system xmlns="http://openconfig.net/yang/system"><alarms>
         // ⚠️ 当前设备告警为空，返回 <data/>（§4.3）——这是正常态，不是错误。
-        val alarmsEl = data.childElements()
-            .firstOrNull { it.matches(Q(NS_OC_SYSTEM, "system")) }
-            ?.child(Q(NS_OC_SYSTEM, "alarms"))
-            ?: return ParseOutcome(emptyList(), missing.toSet())
+        val alarmsEl =
+            data
+                .childElements()
+                .firstOrNull { it.matches(Q(NS_OC_SYSTEM, "system")) }
+                ?.child(Q(NS_OC_SYSTEM, "alarms"))
+                ?: return ParseOutcome(emptyList(), missing.toSet())
 
         val alarms = ArrayList<Alarm>()
         for (alarmEl in alarmsEl.children(Q(NS_OC_SYSTEM, "alarm"))) {
@@ -300,7 +315,10 @@ class NetconfXmlParserImpl : NetconfXmlParser {
     // 组件级字段
     // ========================================================================
 
-    private fun parseComponent(el: Element, missing: MissingTracker): Component {
+    private fun parseComponent(
+        el: Element,
+        missing: MissingTracker,
+    ): Component {
         // name：list key，取 component/name（§13.2 必）。
         // ⚠️ 取不到 name 就无法构造 Component——但也不该抛异常让整份 652KB 响应作废。
         //    此处返回空串，由调用方循环跳过该条目并计数（见 readComponentName）。
@@ -333,9 +351,10 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         // 该缺失由检查层按角色决定处置，解析层不预判）。
         val temperatureEl = stateEl?.child(Q(NS_OC_PLATFORM, "temperature"))
         if (temperatureEl == null) missing.record(name, LeafPaths.STATE_TEMPERATURE)
-        val temperatureC = temperatureEl
-            ?.childText(Q(NS_OC_PLATFORM, "instant"))
-            ?.let { UnitNormalizer.plainDouble(it) }
+        val temperatureC =
+            temperatureEl
+                ?.childText(Q(NS_OC_PLATFORM, "instant"))
+                ?.let { UnitNormalizer.plainDouble(it) }
 
         // --- transceiver/state/laser-bias-current（platform/transceiver 命名空间）---
         // 检查项 5 的数据源。字段挂 Component 而非 OpticalPort：
@@ -349,11 +368,12 @@ class NetconfXmlParserImpl : NetconfXmlParser {
             description = description,
             type = type,
             operStatus = operStatus,
-            adminState = resolveAdminState(
-                // state 优先，config 兜底（§4.4 样本两处都有；§4.1 只有 config 有 name）
-                stateEl?.childText(Q(NS_OC_PLATFORM, "admin-state"))
-                    ?: configEl?.childText(Q(NS_OC_PLATFORM, "admin-state")),
-            ),
+            adminState =
+                resolveAdminState(
+                    // state 优先，config 兜底（§4.4 样本两处都有；§4.1 只有 config 有 name）
+                    stateEl?.childText(Q(NS_OC_PLATFORM, "admin-state"))
+                        ?: configEl?.childText(Q(NS_OC_PLATFORM, "admin-state")),
+                ),
             hardwareVersion = stateEl?.childText(Q(NS_OC_PLATFORM, "hardware-version")),
             softwareVersion = stateEl?.childText(Q(NS_OC_PLATFORM, "software-version")),
             serialNo = stateEl?.childText(Q(NS_OC_PLATFORM, "serial-no")),
@@ -378,7 +398,11 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      *    至于"SR/MON 口本就没有这两个属性"，属角色语义 → 由检查层查 §14 配置判定，
      *    解析层不预设（§15 红线 5）。
      */
-    private fun parseProperties(el: Element, compName: String, missing: MissingTracker): Map<String, String> {
+    private fun parseProperties(
+        el: Element,
+        compName: String,
+        missing: MissingTracker,
+    ): Map<String, String> {
         val propsEl = el.child(Q(NS_OC_PLATFORM, "properties"))
         val out = LinkedHashMap<String, String>()
         if (propsEl == null) {
@@ -389,13 +413,15 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         }
         for (p in propsEl.children(Q(NS_OC_PLATFORM, "property"))) {
             // property 的 name 在 config/name 与 state/name 下都出现，直接取 component 层的 name 叶
-            val pname = p.childText(Q(NS_OC_PLATFORM, "name"))
-                ?: p.child(Q(NS_OC_PLATFORM, "config"))?.childText(Q(NS_OC_PLATFORM, "name"))
-                ?: p.child(Q(NS_OC_PLATFORM, "state"))?.childText(Q(NS_OC_PLATFORM, "name"))
-                ?: continue // 无名 property 无法表达语义，跳过（不抛异常）
+            val pname =
+                p.childText(Q(NS_OC_PLATFORM, "name"))
+                    ?: p.child(Q(NS_OC_PLATFORM, "config"))?.childText(Q(NS_OC_PLATFORM, "name"))
+                    ?: p.child(Q(NS_OC_PLATFORM, "state"))?.childText(Q(NS_OC_PLATFORM, "name"))
+                    ?: continue // 无名 property 无法表达语义，跳过（不抛异常）
             // state/value 优先，config/value 兜底：§4.4 的 sentry-period 只有 config/value
-            val value = p.child(Q(NS_OC_PLATFORM, "state"))?.childText(Q(NS_OC_PLATFORM, "value"))
-                ?: p.child(Q(NS_OC_PLATFORM, "config"))?.childText(Q(NS_OC_PLATFORM, "value"))
+            val value =
+                p.child(Q(NS_OC_PLATFORM, "state"))?.childText(Q(NS_OC_PLATFORM, "value"))
+                    ?: p.child(Q(NS_OC_PLATFORM, "config"))?.childText(Q(NS_OC_PLATFORM, "value"))
             if (value != null) {
                 out[pname] = value
             } else {
@@ -413,7 +439,11 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         return out
     }
 
-    private fun resolveComponentType(raw: String?, compName: String, missing: MissingTracker): ComponentType? {
+    private fun resolveComponentType(
+        raw: String?,
+        compName: String,
+        missing: MissingTracker,
+    ): ComponentType? {
         if (raw == null) {
             // 叶不存在：记缺失，且【不】伪造取值
             missing.record(compName, LeafPaths.STATE_TYPE)
@@ -422,7 +452,11 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         return ComponentType.fromYang(raw) ?: ComponentType.OTHER
     }
 
-    private fun resolveOperStatus(raw: String?, compName: String, missing: MissingTracker): OperStatus? {
+    private fun resolveOperStatus(
+        raw: String?,
+        compName: String,
+        missing: MissingTracker,
+    ): OperStatus? {
         if (raw == null) {
             missing.record(compName, LeafPaths.STATE_OPER_STATUS)
             return null
@@ -437,8 +471,7 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         return v
     }
 
-    private fun resolveAdminState(raw: String?): AdminState? =
-        if (raw == null) null else AdminState.fromYang(raw)
+    private fun resolveAdminState(raw: String?): AdminState? = if (raw == null) null else AdminState.fromYang(raw)
 
     // ========================================================================
     // 光口（optical-port）
@@ -478,15 +511,16 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         val outputPower = parsePower(stateEl, LeafPaths.OUTPUT_POWER, name, missing)
 
         // --- link-state（华为扩展，dc-oxc-interface）---
-        val linkState = parseEnumLeaf(
-            stateEl = stateEl,
-            leaf = "link-state",
-            leafNs = NS_HW_DC_OXC_INTERFACE,
-            path = LeafPaths.LINK_STATE,
-            compName = name,
-            missing = missing,
-            convert = PortLinkState::fromYang,
-        )
+        val linkState =
+            parseEnumLeaf(
+                stateEl = stateEl,
+                leaf = "link-state",
+                leafNs = NS_HW_DC_OXC_INTERFACE,
+                path = LeafPaths.LINK_STATE,
+                compName = name,
+                missing = missing,
+                convert = PortLinkState::fromYang,
+            )
 
         // --- 4 个衰减叶（0.1dBm → dBm，走 BigDecimal.movePointLeft(1)）---
         val infAbs = parseTenthDbm(stateEl, "infiber-absolute-atten", LeafPaths.INFIBER_ABSOLUTE_ATTEN, name, missing)
@@ -602,7 +636,11 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      * ⚠️ 位置陷阱：YANG 的 augment 挂在 component/config 下（§3），而模型字段在 OpticalPort 上。
      *    §4.1 样本印证：thresholds 是 component/config 的子元素，不是 optical-port/config 的。
      */
-    private fun parseThresholds(compEl: Element, compName: String, missing: MissingTracker): List<Threshold> {
+    private fun parseThresholds(
+        compEl: Element,
+        compName: String,
+        missing: MissingTracker,
+    ): List<Threshold> {
         val configEl = compEl.child(Q(NS_OC_PLATFORM, "config"))
         val list = configEl?.children(Q(NS_HW_DC_OXC_INTERFACE, "thresholds")).orEmpty()
         if (list.isEmpty()) {
@@ -618,12 +656,13 @@ class NetconfXmlParserImpl : NetconfXmlParser {
             val lowRaw = t.childText(Q(NS_HW_DC_OXC_INTERFACE, "low-threshold-val"))
             if (highRaw == null) missing.record(compName, LeafPaths.THRESHOLD_HIGH)
             if (lowRaw == null) missing.record(compName, LeafPaths.THRESHOLD_LOW)
-            out += Threshold(
-                thresholdType = type,
-                // 134.0(0.1dBm) → 13.4 dBm，必须走 BigDecimal.movePointLeft(1)
-                highDbm = UnitNormalizer.tenthDbmToDbm(highRaw),
-                lowDbm = UnitNormalizer.tenthDbmToDbm(lowRaw),
-            )
+            out +=
+                Threshold(
+                    thresholdType = type,
+                    // 134.0(0.1dBm) → 13.4 dBm，必须走 BigDecimal.movePointLeft(1)
+                    highDbm = UnitNormalizer.tenthDbmToDbm(highRaw),
+                    lowDbm = UnitNormalizer.tenthDbmToDbm(lowRaw),
+                )
         }
         return out
     }
@@ -638,7 +677,11 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      *    否则哨兵异常会被判为通过（t8 起 TESTING 是模型词汇表里的一等状态，
      *    因为真机 R2 实测它是可观察的瞬时态；见 `SentryState` 的注释）。
      */
-    private fun parseSentryConfigs(portConfigEl: Element?, compName: String, missing: MissingTracker): List<SentryConfig> {
+    private fun parseSentryConfigs(
+        portConfigEl: Element?,
+        compName: String,
+        missing: MissingTracker,
+    ): List<SentryConfig> {
         // ⚠️ 统一口径：sentry-config 缺席即记缺失（每口恒应有 in/out 两条，§3 key=dir），
         //    不判断"该口角色是否该有哨兵配置"——那是检查层按 §14 配置的职责。
         if (portConfigEl == null) {
@@ -677,7 +720,10 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      * ⚠️ 只记 [LeafPaths] 中已建模的叶，不记无关叶（模型的冻结范围就是这些）。
      *    这里不做任何"该角色是否应该有光口"的判断——那是检查层的职责（§14 配置）。
      */
-    private fun recordOpticalPortAbsent(compName: String, missing: MissingTracker) {
+    private fun recordOpticalPortAbsent(
+        compName: String,
+        missing: MissingTracker,
+    ) {
         missing.record(compName, LeafPaths.OPTICAL_PORT)
         missing.record(compName, LeafPaths.INPUT_POWER)
         missing.record(compName, LeafPaths.OUTPUT_POWER)
@@ -709,12 +755,17 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      *    注意这里【不】判断"该口角色本就没有此叶"——解析层产出的 missingPaths
      *    只有一种语义：该叶本次未返回。
      */
-    private fun parseLaserBiasCurrentMa(compEl: Element, compName: String, missing: MissingTracker): Double? {
-        val instant = compEl
-            .child(Q(NS_OC_TRANSCEIVER, "transceiver"))
-            ?.child(Q(NS_OC_TRANSCEIVER, "state"))
-            ?.child(Q(NS_OC_TRANSCEIVER, "laser-bias-current"))
-            ?.childText(Q(NS_OC_TRANSCEIVER, "instant"))
+    private fun parseLaserBiasCurrentMa(
+        compEl: Element,
+        compName: String,
+        missing: MissingTracker,
+    ): Double? {
+        val instant =
+            compEl
+                .child(Q(NS_OC_TRANSCEIVER, "transceiver"))
+                ?.child(Q(NS_OC_TRANSCEIVER, "state"))
+                ?.child(Q(NS_OC_TRANSCEIVER, "laser-bias-current"))
+                ?.childText(Q(NS_OC_TRANSCEIVER, "instant"))
         if (instant == null) {
             missing.record(compName, LeafPaths.LASER_BIAS_CURRENT)
             return null
@@ -729,16 +780,21 @@ class NetconfXmlParserImpl : NetconfXmlParser {
     // 交叉 link
     // ========================================================================
 
-    private fun parseCrossLink(el: Element, missing: MissingTracker): CrossLink {
+    private fun parseCrossLink(
+        el: Element,
+        missing: MissingTracker,
+    ): CrossLink {
         // ⚠️ 键的 componentName 用 list key = src-port（§3）。src-port 读不到时无法定位该条，
         //    退化为空串——仍记录 state 叶的缺失，但键退化为 "|links/link/..."。
         //    这里刻意不抛异常：一条畸形 link 不应让整份 links 响应作废。
-        val srcPort = el.childText(Q(NS_HW_DC_OXC_CROSS, "src-port"))
-            ?: el.childText(Q(NS_OC_PLATFORM, "src-port"))
-            ?: ""
-        val dstPort = el.childText(Q(NS_HW_DC_OXC_CROSS, "dst-port"))
-            ?: el.childText(Q(NS_OC_PLATFORM, "dst-port"))
-            ?: ""
+        val srcPort =
+            el.childText(Q(NS_HW_DC_OXC_CROSS, "src-port"))
+                ?: el.childText(Q(NS_OC_PLATFORM, "src-port"))
+                ?: ""
+        val dstPort =
+            el.childText(Q(NS_HW_DC_OXC_CROSS, "dst-port"))
+                ?: el.childText(Q(NS_OC_PLATFORM, "dst-port"))
+                ?: ""
 
         val keyComp = srcPort.ifEmpty { dstPort }
 
@@ -746,13 +802,16 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         if (dstPort.isEmpty()) missing.record(keyComp.ifEmpty { UNKNOWN_COMPONENT }, LeafPaths.LINK_DST_PORT)
 
         // cross-mode：受 ≤1s 传播延迟影响，首读可能缺失 → 模型可空，记缺失但不伪造默认值（§4.5）
-        val crossMode = parseCrossLeaf(el, "cross-mode", LeafPaths.LINK_CROSS_MODE, keyComp, missing, CrossMode::fromYang)
+        val crossMode =
+            parseCrossLeaf(el, "cross-mode", LeafPaths.LINK_CROSS_MODE, keyComp, missing, CrossMode::fromYang)
 
         // ⚠️⚠️ 两个 state 叶：link 存在时【恒在】（§4.5 实测）。
         //     absent ≠ LINK_DOWN —— 读不到必须返回 null 并记缺失，
         //     绝不解析成 LINK_DOWN（那会让 ONE_WAY 业务全量误报）。
-        val srcDstState = parseCrossLeaf(el, "src-dst-state", LeafPaths.LINK_SRC_DST_STATE, keyComp, missing, LinkState::fromYang)
-        val dstSrcState = parseCrossLeaf(el, "dst-src-state", LeafPaths.LINK_DST_SRC_STATE, keyComp, missing, LinkState::fromYang)
+        val srcDstState =
+            parseCrossLeaf(el, "src-dst-state", LeafPaths.LINK_SRC_DST_STATE, keyComp, missing, LinkState::fromYang)
+        val dstSrcState =
+            parseCrossLeaf(el, "dst-src-state", LeafPaths.LINK_DST_SRC_STATE, keyComp, missing, LinkState::fromYang)
 
         return CrossLink(
             srcPort = srcPort,
@@ -761,10 +820,38 @@ class NetconfXmlParserImpl : NetconfXmlParser {
             srcDstState = srcDstState,
             dstSrcState = dstSrcState,
             // 4 个衰减叶：0.1dBm → dBm
-            srcDstAbsoluteAttenDbm = parseCrossAtten(el, "src-dst-absolute-atten", LeafPaths.LINK_SRC_DST_ABS_ATTEN, keyComp, missing),
-            srcDstRelativeAttenDbm = parseCrossAtten(el, "src-dst-relative-atten", LeafPaths.LINK_SRC_DST_REL_ATTEN, keyComp, missing),
-            dstSrcAbsoluteAttenDbm = parseCrossAtten(el, "dst-src-absolute-atten", LeafPaths.LINK_DST_SRC_ABS_ATTEN, keyComp, missing),
-            dstSrcRelativeAttenDbm = parseCrossAtten(el, "dst-src-relative-atten", LeafPaths.LINK_DST_SRC_REL_ATTEN, keyComp, missing),
+            srcDstAbsoluteAttenDbm =
+                parseCrossAtten(
+                    el,
+                    "src-dst-absolute-atten",
+                    LeafPaths.LINK_SRC_DST_ABS_ATTEN,
+                    keyComp,
+                    missing,
+                ),
+            srcDstRelativeAttenDbm =
+                parseCrossAtten(
+                    el,
+                    "src-dst-relative-atten",
+                    LeafPaths.LINK_SRC_DST_REL_ATTEN,
+                    keyComp,
+                    missing,
+                ),
+            dstSrcAbsoluteAttenDbm =
+                parseCrossAtten(
+                    el,
+                    "dst-src-absolute-atten",
+                    LeafPaths.LINK_DST_SRC_ABS_ATTEN,
+                    keyComp,
+                    missing,
+                ),
+            dstSrcRelativeAttenDbm =
+                parseCrossAtten(
+                    el,
+                    "dst-src-relative-atten",
+                    LeafPaths.LINK_DST_SRC_REL_ATTEN,
+                    keyComp,
+                    missing,
+                ),
         )
     }
 
@@ -788,7 +875,13 @@ class NetconfXmlParserImpl : NetconfXmlParser {
     }
 
     /** 交叉衰减叶：0.1dBm → dBm。 */
-    private fun parseCrossAtten(el: Element, leaf: String, path: String, compName: String, missing: MissingTracker): Double? {
+    private fun parseCrossAtten(
+        el: Element,
+        leaf: String,
+        path: String,
+        compName: String,
+        missing: MissingTracker,
+    ): Double? {
         val raw = el.childText(Q(NS_HW_DC_OXC_CROSS, leaf))
         if (raw == null) {
             missing.record(compName, path)
@@ -810,15 +903,19 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      * ——返回 null 让调用方跳过该条，而不是伪造 type-id。同时记缺失，
      * 使上层能看出"设备报了告警但读不出类型"，而不是安静地少一条告警。
      */
-    private fun parseAlarm(el: Element, missing: MissingTracker): Alarm? {
+    private fun parseAlarm(
+        el: Element,
+        missing: MissingTracker,
+    ): Alarm? {
         val stateEl = el.child(Q(NS_OC_SYSTEM, "state"))
         val typeId = stateEl?.childText(Q(NS_OC_SYSTEM, "type-id"))
         if (typeId == null) {
             // 键的 componentName 位置放告警资源标识（读不到则用占位），
             // 使缺失记录仍可定位到具体是哪一条告警缺 type-id。
-            val res = el.childText(Q(NS_OC_SYSTEM, "resource"))
-                ?: stateEl?.childText(Q(NS_OC_SYSTEM, "resource"))
-                ?: UNKNOWN_COMPONENT
+            val res =
+                el.childText(Q(NS_OC_SYSTEM, "resource"))
+                    ?: stateEl?.childText(Q(NS_OC_SYSTEM, "resource"))
+                    ?: UNKNOWN_COMPONENT
             missing.record(res, LeafPaths.ALARM_TYPE_ID)
             return null
         }
@@ -846,22 +943,25 @@ class NetconfXmlParserImpl : NetconfXmlParser {
      *    无 rpc-error 即成功。故这里【不得】要求存在 <ok/>。
      */
     private fun parseEnvelope(xml: String): Element {
-        val doc: Document = try {
-            val builder = secureDocumentBuilderFactory().newDocumentBuilder()
-            builder.parse(xml.byteInputStream(Charsets.UTF_8))
-        } catch (e: SAXException) {
-            throw ParseException("NETCONF 响应不是合法 XML：${e.message}", e)
-        } catch (e: IOException) {
-            throw ParseException("NETCONF 响应读取失败：${e.message}", e)
-        }
+        val doc: Document =
+            try {
+                val builder = secureDocumentBuilderFactory().newDocumentBuilder()
+                builder.parse(xml.byteInputStream(Charsets.UTF_8))
+            } catch (e: SAXException) {
+                throw ParseException("NETCONF 响应不是合法 XML：${e.message}", e)
+            } catch (e: IOException) {
+                throw ParseException("NETCONF 响应读取失败：${e.message}", e)
+            }
 
-        val root = doc.documentElement
-            ?: throw ParseException("NETCONF 响应没有根元素")
+        val root =
+            doc.documentElement
+                ?: throw ParseException("NETCONF 响应没有根元素")
 
         // --- rpc-error：设备侧失败，必须抛（§5 fixtures 清单要求）---
         // 递归查找：rpc-error 位于 rpc-reply 下，也可能出现在任何位置
-        val rpcError = root.descendantFirst(Q(NS_NETCONF_BASE, "rpc-error"))
-            ?: root.descendantFirstByTag("rpc-error")
+        val rpcError =
+            root.descendantFirst(Q(NS_NETCONF_BASE, "rpc-error"))
+                ?: root.descendantFirstByTag("rpc-error")
         if (rpcError != null) {
             throw ParseException("NETCONF 响应含 rpc-error：${describeRpcError(rpcError)}")
         }
@@ -872,7 +972,14 @@ class NetconfXmlParserImpl : NetconfXmlParser {
         if (root.matches(Q(NS_NETCONF_BASE, "data")) || root.localName == "data" || root.tagName == "data") {
             return root
         }
-        root.childElements().firstOrNull { it.matches(Q(NS_NETCONF_BASE, "data")) || it.localName == "data" }?.let { return it }
+        root
+            .childElements()
+            .firstOrNull {
+                it.matches(
+                    Q(NS_NETCONF_BASE, "data"),
+                ) ||
+                    it.localName == "data"
+            }?.let { return it }
         // 极少数实现用 <rpc-reply> 直接包内容（无 data 层）
         if (root.matches(Q(NS_NETCONF_BASE, "rpc-reply"))) return root
 

@@ -62,7 +62,6 @@ import java.nio.file.Path
 import java.time.Instant
 
 class StatusConsumerNetTest {
-
     // ========================================================================
     // 夹具
     // ========================================================================
@@ -71,46 +70,54 @@ class StatusConsumerNetTest {
     private val perStatus = 2
 
     private fun reportWithEveryStatus(): Pair<InspectionReport, Map<String, Int>> {
-        val results = CheckStatus.entries.flatMapIndexed { i, st ->
-            (0 until perStatus).map { n ->
-                CheckResult(
-                    checkId = "3",
-                    subject = "PORT-1-1-$i-$n",
-                    status = st,
-                    expected = "期望",
-                    actual = "实际",
-                    detail = "状态 ${st.name} 的样本",
-                )
+        val results =
+            CheckStatus.entries.flatMapIndexed { i, st ->
+                (0 until perStatus).map { n ->
+                    CheckResult(
+                        checkId = "3",
+                        subject = "PORT-1-1-$i-$n",
+                        status = st,
+                        expected = "期望",
+                        actual = "实际",
+                        detail = "状态 ${st.name} 的样本",
+                    )
+                }
             }
-        }
-        val report = InspectionReport(
-            device = DeviceRef("PORT1"),
-            startedAt = Instant.parse("2024-06-01T00:00:00Z"),
-            reports = listOf(Report(checkId = "3", results = results)),
-            notRun = emptyList(),
-        )
+        val report =
+            InspectionReport(
+                device = DeviceRef("PORT1"),
+                startedAt = Instant.parse("2024-06-01T00:00:00Z"),
+                reports = listOf(Report(checkId = "3", results = results)),
+                notRun = emptyList(),
+            )
         return report to CheckStatus.entries.associate { it.name to perStatus }
     }
 
-    private fun render(report: InspectionReport): String = CheckReportRenderer.render(
-        report,
-        CheckPlan.PLANNED,
-        com.oecm.host.device.DeviceProfile(
-            id = "PORT1",
-            host = "127.0.0.1",
-            credential = com.oecm.host.device.CredentialRef.Store("port1"),
-            hostKey = com.oecm.southbound.transport.netconf.HostKeyPolicy.KnownHosts(
-                Path.of("/etc/oecm/known_hosts"),
+    private fun render(report: InspectionReport): String =
+        CheckReportRenderer.render(
+            report,
+            CheckPlan.PLANNED,
+            com.oecm.host.device.DeviceProfile(
+                id = "PORT1",
+                host = "127.0.0.1",
+                credential =
+                    com.oecm.host.device.CredentialRef
+                        .Store("port1"),
+                hostKey =
+                    com.oecm.southbound.transport.netconf.HostKeyPolicy.KnownHosts(
+                        Path.of("/etc/oecm/known_hosts"),
+                    ),
             ),
-        ),
-        Path.of("checks.yaml"),
-    )
+            Path.of("checks.yaml"),
+        )
 
     /** 从"状态：A=1 B=2"那一行解析出 `名字 → 计数`：**消费方给出的数字**才是断言对象。 */
     private fun parseCountsLine(text: String): Map<String, Int> {
-        val line = text.lines().firstOrNull { it.trimStart().startsWith("状态：") }
-            ?: error("报告里没有计数行：\n$text")
-        return Regex("""([A-Z_]+)=(\d+)""").findAll(line)
+        val line =
+            text.lines().firstOrNull { it.trimStart().startsWith("状态：") }
+                ?: error("报告里没有计数行：\n$text")
+        return Regex("""([A-Z_]+)=(\d+)""")
+            .findAll(line)
             .associate { it.groupValues[1] to it.groupValues[2].toInt() }
     }
 
@@ -136,14 +143,16 @@ class StatusConsumerNetTest {
 
         CheckStatus.entries.forEach { st ->
             assertEquals(
-                expected[st.name], counts[st.name],
+                expected[st.name],
+                counts[st.name],
                 "计数行必须给出 ${st.name} 的真实条数（它没出现或算错，运维就会信一个假数）：$counts",
             )
         }
         // ★ 算术自洽：所有计数之和 == 报告里的结果总数。
         //   这一条抓的是"手写状态名列表"：漏掉任何一类，和就对不上（哪怕它照样打印了一行）。
         assertEquals(
-            report.reports.sumOf { it.results.size }, counts.values.sum(),
+            report.reports.sumOf { it.results.size },
+            counts.values.sum(),
             "计数行的各状态之和必须等于结果总数（少算/漏算会让运维信一个假数）：$counts",
         )
         // 状态口径一节必须是 `entries` 驱动（加值会由**编译期**的穷尽 when 兜住）
@@ -172,8 +181,11 @@ class StatusConsumerNetTest {
      *    解析结果随后与 `entries` 逐条比对（见用例）。
      */
     private fun panelStatusStyleKeys(js: String): Set<String> {
-        val block = Regex("""const\s+STATUS_STYLE\s*=\s*\{(.*?)\n\};""", RegexOption.DOT_MATCHES_ALL)
-            .find(js)?.groupValues?.get(1) ?: error("面板里找不到 STATUS_STYLE 映射块")
+        val block =
+            Regex("""const\s+STATUS_STYLE\s*=\s*\{(.*?)\n\};""", RegexOption.DOT_MATCHES_ALL)
+                .find(js)
+                ?.groupValues
+                ?.get(1) ?: error("面板里找不到 STATUS_STYLE 映射块")
         return Regex("""(?m)^\s*([A-Z][A-Z_]+)\s*:""").findAll(block).map { it.groupValues[1] }.toSet()
     }
 
@@ -193,12 +205,17 @@ class StatusConsumerNetTest {
     @DisplayName("★★★ 面板的「跳过族」合计必须算上**每一个** SKIPPED_* 状态（t54 的原始故障）")
     fun `panel skip aggregates cover every skipped status`() {
         val js = panelSource()
-        val expected = CheckStatus.entries.map { it.name }.filter { it.startsWith("SKIPPED_") }.toSet()
+        val expected =
+            CheckStatus.entries
+                .map { it.name }
+                .filter { it.startsWith("SKIPPED_") }
+                .toSet()
         val actual = panelSkipAggregateNames(js)
 
         assertTrue(expected.isNotEmpty(), "判据自检：SKIPPED_* 一族不该为空（否则本网恒绿）")
         assertEquals(
-            expected, actual,
+            expected,
+            actual,
             "面板的「跳过」合计漏了这些状态：${expected - actual}\n" +
                 "（t54 就是漏了 SKIPPED_UNUSED ⇒ 只含范围跳过的项被说成「跳过 0 条」；" +
                 "⚠️ tools/ 不在本笔写范围 ⇒ 漏了请报 Lead，不要自己改）",
@@ -208,12 +225,14 @@ class StatusConsumerNetTest {
         //    它必须报出缺的那个名字 —— 这样"网的有效性"就不依赖"去改 tools/ 做变异"了。
         // ⚠️ 这份片段要**真的**是 t54 修复前的形态：只有"角色 + 交叉"那一项合计，
         //    **没有** SKIPPED_UNUSED 那一行（第一次我把它也抄进来了 ⇒ 自检恒绿，等于没自检）。
-        val preT54 = """
+        val preT54 =
+            """
             const skippedRoleCount = (counts.SKIPPED_ROLE ?? 0) + (counts.SKIPPED_IDLE_CROSS ?? 0);
-        """.trimIndent()
+            """.trimIndent()
         val teeth = expected - panelSkipAggregateNames(preT54)
         assertEquals(
-            setOf("SKIPPED_UNUSED"), teeth,
+            setOf("SKIPPED_UNUSED"),
+            teeth,
             "判据自检失败：这份片段（缺 SKIPPED_UNUSED）本该被判据报出来：实际漏报=$teeth",
         )
     }
@@ -239,16 +258,18 @@ class StatusConsumerNetTest {
         )
         // ★★ 网必须**真的会红**：拿一份"少登记了一个状态"的面板片段跑同一个判据，
         //    它必须报出缺的那个名字（与 N3 的自检同形：不依赖"去改 tools/ 做变异"）。
-        val fewer = """
+        val fewer =
+            """
             const STATUS_STYLE = {
               PASS: { tone: "success", suffix: "通过" },
               FAIL: { tone: "danger", suffix: "不满足" },
             };
-        """.trimIndent()
+            """.trimIndent()
         val detected = names.filterNot { it in panelStatusStyleKeys(fewer) }.filterNot { it in excused.keys }.toSet()
         // 该片段只登记 PASS/FAIL ⇒ **除了两条已登记的待办**，其余状态全都该被判据报成"未覆盖"
         assertEquals(
-            (names.toSet() - setOf("PASS", "FAIL")) - excused.keys, detected,
+            (names.toSet() - setOf("PASS", "FAIL")) - excused.keys,
+            detected,
             "判据自检失败：这份只登记两个状态的片段，本该把其余状态全部报成未覆盖（实际=$detected）",
         )
         assertTrue("SKIPPED_UNUSED" in detected, "自检必须覆盖到 t52 新加的那个值：$detected")
@@ -269,8 +290,11 @@ class StatusConsumerNetTest {
      *    这个保序保重复 —— t61 的第二个坑正是"解冲突时插出了重复键"。
      */
     private fun panelStatusStyleEntries(js: String): List<Pair<String, String>> {
-        val block = Regex("""const\s+STATUS_STYLE\s*=\s*\{(.*?)\n\};""", RegexOption.DOT_MATCHES_ALL)
-            .find(js)?.groupValues?.get(1) ?: error("面板里找不到 STATUS_STYLE 映射块")
+        val block =
+            Regex("""const\s+STATUS_STYLE\s*=\s*\{(.*?)\n\};""", RegexOption.DOT_MATCHES_ALL)
+                .find(js)
+                ?.groupValues
+                ?.get(1) ?: error("面板里找不到 STATUS_STYLE 映射块")
         return Regex("""(?m)^\s*([A-Z][A-Z_]+)\s*:\s*\{\s*tone:\s*"([a-z]+)"""")
             .findAll(block)
             .map { it.groupValues[1] to it.groupValues[2] }
@@ -344,7 +368,12 @@ class StatusConsumerNetTest {
         // ★ 第二个坑：解冲突时插出**重复键**（后一个静默覆盖前一个 ⇒ 一个条目的语义凭空消失）
         val entries = panelStatusStyleEntries(panelSource())
         val names = entries.map { it.first }
-        val dup = names.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        val dup =
+            names
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
         assertTrue(dup.isEmpty(), "STATUS_STYLE 里有重复键（后一个会静默覆盖前一个）：$dup")
         assertEquals(names.size, names.toSet().size, "STATUS_STYLE 的键必须唯一：$names")
     }
@@ -369,19 +398,53 @@ class StatusConsumerNetTest {
             val n = if (i + 1 < js.length) js[i + 1] else '\u0000'
             if (c == '\n') line += 1
             when (mode) {
-                "code" -> when {
-                    c == '/' && n == '*' -> { mode = "block"; i += 2; continue }
-                    c == '/' && n == '/' -> { mode = "line"; i += 2; continue }
-                    c == '"' || c == '\'' || c == '`' -> { mode = "string"; quote = c; start = i + 1; i += 1; continue }
-                    else -> i += 1
-                }
-                "line" -> when { c == '\n' -> { mode = "code"; i += 1 }; else -> i += 1 }
-                "block" -> when { c == '*' && n == '/' -> { mode = "code"; i += 2 }; else -> i += 1 }
-                else -> when {
-                    c == '\\' -> i += 2
-                    c == quote -> { out.add(line to js.substring(start, i)); mode = "code"; i += 1 }
-                    else -> i += 1
-                }
+                "code" ->
+                    when {
+                        c == '/' && n == '*' -> {
+                            mode = "block"
+                            i += 2
+                            continue
+                        }
+                        c == '/' && n == '/' -> {
+                            mode = "line"
+                            i += 2
+                            continue
+                        }
+                        c == '"' || c == '\'' || c == '`' -> {
+                            mode = "string"
+                            quote = c
+                            start = i + 1
+                            i += 1
+                            continue
+                        }
+                        else -> i += 1
+                    }
+                "line" ->
+                    when {
+                        c == '\n' -> {
+                            mode = "code"
+                            i += 1
+                        }
+                        else -> i += 1
+                    }
+                "block" ->
+                    when {
+                        c == '*' && n == '/' -> {
+                            mode = "code"
+                            i += 2
+                        }
+                        else -> i += 1
+                    }
+                else ->
+                    when {
+                        c == '\\' -> i += 2
+                        c == quote -> {
+                            out.add(line to js.substring(start, i))
+                            mode = "code"
+                            i += 1
+                        }
+                        else -> i += 1
+                    }
             }
         }
         return out
@@ -427,9 +490,10 @@ class StatusConsumerNetTest {
     @DisplayName("★★ API 的 JSON 原样给出每个状态名（不得别名/映射——消费端按名字筛选用）")
     fun `api json carries every status name verbatim`() {
         val (report, _) = reportWithEveryStatus()
-        val json = WebApiRoutes.renderReportJson(
-            ReportHub.Stored(report, Instant.parse("2024-06-01T00:00:01Z")),
-        )
+        val json =
+            WebApiRoutes.renderReportJson(
+                ReportHub.Stored(report, Instant.parse("2024-06-01T00:00:01Z")),
+            )
 
         CheckStatus.entries.forEach { st ->
             assertTrue(
@@ -448,12 +512,14 @@ class StatusConsumerNetTest {
     @DisplayName("★ 引擎的 main 源**不引用** CheckStatus（只搬运结果 ⇒ 新值自动流过）")
     fun `engine does not consume check status`() {
         val root = repoRoot()
-        val offenders = Files.walk(root.resolve("engine/src/main")).use { s ->
-            s.filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }
-                .filter { Files.readString(it).contains("CheckStatus") }
-                .map { root.relativize(it).toString() }
-                .toList()
-        }
+        val offenders =
+            Files.walk(root.resolve("engine/src/main")).use { s ->
+                s
+                    .filter { Files.isRegularFile(it) && it.toString().endsWith(".kt") }
+                    .filter { Files.readString(it).contains("CheckStatus") }
+                    .map { root.relativize(it).toString() }
+                    .toList()
+            }
         assertTrue(
             offenders.isEmpty(),
             "引擎开始消费 CheckStatus 了 ⇒ 请把它登记进消费者清单（并想清楚新值落进哪个分支）：$offenders",
@@ -467,28 +533,32 @@ class StatusConsumerNetTest {
         // ⚠️ 这张表是 t55 逐处扫出来的**分类结果**（同一份写进了 CheckStatus 的 KDoc）：
         //    "⌾ 枚举/聚合" = 会被新增值影响，必须有 entries 驱动的用例；
         //    "· 生产" = 只**赋值**状态（`status = CheckStatus.X`）或做策略映射，不受新增值影响。
-        val pinned = mapOf(
-            "app" to mapOf(
-                "app/src/main/kotlin/com/oecm/app/CheckRun.kt" to "⌾ 计数行（数据驱动）+ 穷尽 when 的口径解释",
-                "app/src/main/kotlin/com/oecm/app/WebApiRoutes.kt" to "⌾ fail 计数（具名常量比较）",
-                // t64 新增：巡检闸口从 CheckRun.kt 搬到独立文件（行为一字未变），登记随之更新。
-                "app/src/main/kotlin/com/oecm/app/InspectionRunner.kt" to "⌾ 计数行（数据驱动）+ 穷尽 when（由 CheckRun.kt 原样搬来）",
-                // 结论视图：PASS/FAIL 计数（具名常量比较），与 WebApiRoutes 同一口径
-                "app/src/main/kotlin/com/oecm/app/InspectionConclusion.kt" to "⌾ 结论计数（具名常量比较 PASS/FAIL）",
-                // t64 新增：触发服务只对报告做**聚合计数**（FAIL 条数），不分支状态语义。
-                "app/src/main/kotlin/com/oecm/app/InspectionTrigger.kt" to "⌾ FAIL 计数聚合（具名常量比较，不分支状态语义）",
-                // 设备总览路由：JSON 键由 entries 推导、每个状态各计一条数 ——
-                // 新增取值会自动多一个键（消费方是面板的计数行），故归 ⌾ 并配 entries 驱动的用例。
-                "app/src/main/kotlin/com/oecm/app/DeviceOverviewRoutes.kt" to "⌾ 逐状态计数 + 键由 entries 推导（DeviceOverviewTest 有 entries 驱动用例）",
-                // t28 新增：分步巡检的 conclude 步只对报告做**聚合计数**（FAIL 条数），
-                // 与 InspectionTrigger 同一口径：不分支状态语义，故归 "· 生产"。
-            ),
-            "southbound-model" to mapOf(
-                "southbound-model/src/main/kotlin/com/oecm/southbound/model/CheckResult.kt" to "⌾ isVerdict",
-            ),
-            // 插件侧全是**生产者**（按名赋值/策略映射）⇒ 不逐文件登记（否则每加一个检查项都要动这张表）
-            "plugin-checkitem" to emptyMap(),
-        )
+        val pinned =
+            mapOf(
+                "app" to
+                    mapOf(
+                        "app/src/main/kotlin/com/oecm/app/CheckRun.kt" to "⌾ 计数行（数据驱动）+ 穷尽 when 的口径解释",
+                        "app/src/main/kotlin/com/oecm/app/WebApiRoutes.kt" to "⌾ fail 计数（具名常量比较）",
+                        // ⚠️ InspectionRunner.kt 曾在 t64 登记，但其 CheckStatus 只是未使用的 import；
+                        //    ktlint 清理未用 import 后它不再命中「含 CheckStatus 的 main 源」扫描。
+                        // 结论视图：PASS/FAIL 计数（具名常量比较），与 WebApiRoutes 同一口径
+                        "app/src/main/kotlin/com/oecm/app/InspectionConclusion.kt" to "⌾ 结论计数（具名常量比较 PASS/FAIL）",
+                        // t64 新增：触发服务只对报告做**聚合计数**（FAIL 条数），不分支状态语义。
+                        "app/src/main/kotlin/com/oecm/app/InspectionTrigger.kt" to "⌾ FAIL 计数聚合（具名常量比较，不分支状态语义）",
+                        // 设备总览路由：JSON 键由 entries 推导、每个状态各计一条数 ——
+                        // 新增取值会自动多一个键（消费方是面板的计数行），故归 ⌾ 并配 entries 驱动的用例。
+                        "app/src/main/kotlin/com/oecm/app/DeviceOverviewRoutes.kt" to
+                            "⌾ 逐状态计数 + 键由 entries 推导（DeviceOverviewTest 有 entries 驱动用例）",
+                        // t28 新增：分步巡检的 conclude 步只对报告做**聚合计数**（FAIL 条数），
+                        // 与 InspectionTrigger 同一口径：不分支状态语义，故归 "· 生产"。
+                    ),
+                "southbound-model" to
+                    mapOf(
+                        "southbound-model/src/main/kotlin/com/oecm/southbound/model/CheckResult.kt" to "⌾ isVerdict",
+                    ),
+                // 插件侧全是**生产者**（按名赋值/策略映射）⇒ 不逐文件登记（否则每加一个检查项都要动这张表）
+                "plugin-checkitem" to emptyMap(),
+            )
 
         // ⚠️ 范围：**本仓库跟踪的** main 源（t56）。这里原来也是 `Files.walk(root)` ——
         //    它不看 gitignore，于是走进了 `.worktrees/<别的分支>`（别的分支的副本），
@@ -497,21 +567,25 @@ class StatusConsumerNetTest {
         //      expected: <[app, southbound-model, plugin-checkitem]>
         //      but was: <[app, southbound-model, .worktrees, plugin-checkitem]>
         //    ——多出来的那个 "模块" 叫 `.worktrees`，即**别的分支的工作区副本**。
-        val found = TrackedSources.trackedKtSources(root, "/src/main/")
-            .map { root.relativize(it).toString().replace('\\', '/') }
-            .filter { Files.readString(root.resolve(it)).contains("CheckStatus") }
+        val found =
+            TrackedSources
+                .trackedKtSources(root, "/src/main/")
+                .map { root.relativize(it).toString().replace('\\', '/') }
+                .filter { Files.readString(root.resolve(it)).contains("CheckStatus") }
         // ★ 牙：登记表里的路径必须真实存在于跟踪清单里（否则扫描源不可信 ⇒ 本网可能在假绿）
         TrackedSources.assertAllTracked(root, pinned.values.flatMap { it.keys }, "CheckStatus 消费者登记表")
         val foundModules = found.map { it.substringBefore('/') }.toSet()
         assertEquals(
-            pinned.keys, foundModules,
+            pinned.keys,
+            foundModules,
             "引用 CheckStatus 的**模块**变了：新增模块必须分类（枚举还是生产）并登记进 pinned：$found",
         )
         listOf("app", "southbound-model").forEach { module ->
             val moduleFiles = found.filter { it.startsWith("$module/") }.toSet()
             val pinnedFiles = pinned.getValue(module).keys
             assertEquals(
-                pinnedFiles, moduleFiles,
+                pinnedFiles,
+                moduleFiles,
                 "$module 的 CheckStatus 消费者清单变了：新增文件必须分类（枚举还是生产）并登记：" +
                     "多出来=${moduleFiles - pinnedFiles}，登记了但不存在=${pinnedFiles - moduleFiles}",
             )

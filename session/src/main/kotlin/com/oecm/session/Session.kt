@@ -16,8 +16,8 @@
  */
 package com.oecm.session
 
-import com.oecm.plugin.Rpc
 import com.oecm.plugin.Reply
+import com.oecm.plugin.Rpc
 import com.oecm.southbound.model.DeviceRef
 import java.time.Instant
 
@@ -30,7 +30,6 @@ import java.time.Instant
  *    插件永远拿不到本接口，因为本接口的实现持有底层连接（§6.3 泄漏防线）。
  */
 interface NetconfSession : AutoCloseable {
-
     /**
      * 会话标识，供日志与审计使用。
      *

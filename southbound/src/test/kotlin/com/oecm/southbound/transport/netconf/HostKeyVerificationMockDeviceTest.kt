@@ -23,7 +23,6 @@ import com.oecm.plugin.Rpc
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -32,7 +31,6 @@ import java.nio.file.Path
 import java.security.KeyPairGenerator
 
 class HostKeyVerificationMockDeviceTest {
-
     private val tempDirs = ArrayList<Path>()
 
     @AfterEach
@@ -51,7 +49,10 @@ class HostKeyVerificationMockDeviceTest {
 
     private val dataXml = "<components><component><name>PORT-1-1-1</name></component></components>"
 
-    private fun configFor(dev: MockDeviceHandle, policy: HostKeyPolicy) = NetconfConnectConfig(
+    private fun configFor(
+        dev: MockDeviceHandle,
+        policy: HostKeyPolicy,
+    ) = NetconfConnectConfig(
         host = dev.host,
         port = dev.port,
         username = dev.username,
@@ -90,33 +91,40 @@ class HostKeyVerificationMockDeviceTest {
         try {
             startMockDevice(MockDeviceConfig(port = 0, dataXml = dataXml)).use { dev ->
                 // ⚠️ 刻意**不传** hostKeyPolicy —— 验的就是默认行为
-                val transport = NetconfSshTransport(
-                    NetconfConnectConfig(
-                        host = dev.host,
-                        port = dev.port,
-                        username = dev.username,
-                        password = dev.password,
-                        connectTimeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
-                        idleTimeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
-                    ),
-                )
+                val transport =
+                    NetconfSshTransport(
+                        NetconfConnectConfig(
+                            host = dev.host,
+                            port = dev.port,
+                            username = dev.username,
+                            password = dev.password,
+                            connectTimeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
+                            idleTimeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
+                        ),
+                    )
                 try {
-                    val e = assertThrows(NetconfHostKeyException::class.java) {
-                        runBlocking { transport.rpc(getRpc()) }
-                    }
+                    val e =
+                        assertThrows(NetconfHostKeyException::class.java) {
+                            runBlocking { transport.rpc(getRpc()) }
+                        }
                     assertTrue(e.fingerprint.startsWith("SHA256:"), "必须给出对端实际指纹：${e.fingerprint}")
                     assertTrue(e.knownHostsLine.contains(dev.host), "必须给出可粘贴的 known_hosts 行")
                     val msg = e.message!!
-                    assertTrue(msg.contains("不是**超时") || msg.contains("不是**超时，也**不是**认证失败") || msg.contains("超时"),
-                        "错误信息必须点明这不是超时/认证失败：$msg")
+                    assertTrue(
+                        msg.contains("不是**超时") || msg.contains("不是**超时，也**不是**认证失败") || msg.contains("超时"),
+                        "错误信息必须点明这不是超时/认证失败：$msg",
+                    )
                     assertEquals(HostKeyPolicy.DEFAULT.describe(), e.policyDescription)
                 } finally {
                     transport.close()
                 }
             }
         } finally {
-            if (old == null) System.clearProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY)
-            else System.setProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY, old)
+            if (old == null) {
+                System.clearProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY)
+            } else {
+                System.setProperty(HostKeyPolicy.KNOWN_HOSTS_PROPERTY, old)
+            }
         }
     }
 
@@ -128,9 +136,10 @@ class HostKeyVerificationMockDeviceTest {
     fun `拒绝信息里给出的指纹可直接用于 Fingerprints 策略并连上`() {
         startMockDevice(MockDeviceConfig(port = 0, dataXml = dataXml)).use { dev ->
             val rejection = probeRejection(dev)
-            val transport = NetconfSshTransport(
-                configFor(dev, HostKeyPolicy.Fingerprints(setOf(rejection.fingerprint))),
-            )
+            val transport =
+                NetconfSshTransport(
+                    configFor(dev, HostKeyPolicy.Fingerprints(setOf(rejection.fingerprint))),
+                )
             try {
                 runBlocking {
                     val reply = transport.rpc(getRpc())
@@ -166,7 +175,12 @@ class HostKeyVerificationMockDeviceTest {
         startMockDevice(MockDeviceConfig(port = 0, dataXml = dataXml)).use { dev ->
             val knownHosts = tempDir().resolve("known_hosts")
             // 用另一把密钥冒充"上次记录的那把"
-            val other = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public
+            val other =
+                KeyPairGenerator
+                    .getInstance("RSA")
+                    .apply { initialize(2048) }
+                    .generateKeyPair()
+                    .public
             Files.write(
                 knownHosts,
                 (HostKeyFingerprint.knownHostsLine(dev.host, dev.port, other) + "\n").toByteArray(),
@@ -174,9 +188,10 @@ class HostKeyVerificationMockDeviceTest {
 
             val transport = NetconfSshTransport(configFor(dev, HostKeyPolicy.KnownHosts(knownHosts)))
             try {
-                val e = assertThrows(NetconfHostKeyException::class.java) {
-                    runBlocking { transport.rpc(getRpc()) }
-                }
+                val e =
+                    assertThrows(NetconfHostKeyException::class.java) {
+                        runBlocking { transport.rpc(getRpc()) }
+                    }
                 assertTrue(e.reason.contains("不一致"), "原因要指向密钥不一致：${e.reason}")
             } finally {
                 transport.close()
@@ -220,16 +235,22 @@ class HostKeyVerificationMockDeviceTest {
             }
 
             // 把信任库里的密钥换成**另一把** → 必须拒绝（防"每次都重新信任"的假安全）
-            val other = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public
+            val other =
+                KeyPairGenerator
+                    .getInstance("RSA")
+                    .apply { initialize(2048) }
+                    .generateKeyPair()
+                    .public
             Files.write(
                 store,
                 (HostKeyFingerprint.knownHostsLine(dev.host, dev.port, other) + "\n").toByteArray(),
             )
             val third = NetconfSshTransport(configFor(dev, policy))
             try {
-                val e = assertThrows(NetconfHostKeyException::class.java) {
-                    runBlocking { third.rpc(getRpc()) }
-                }
+                val e =
+                    assertThrows(NetconfHostKeyException::class.java) {
+                        runBlocking { third.rpc(getRpc()) }
+                    }
                 assertTrue(e.reason.contains("不一致"), "密钥变更必须拒绝：${e.reason}")
             } finally {
                 third.close()

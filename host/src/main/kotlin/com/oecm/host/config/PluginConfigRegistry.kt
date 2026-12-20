@@ -35,8 +35,8 @@ import com.oecm.plugin.PluginConfig
  * 持有所有插件的配置，但每个插件通过 [viewFor] 拿到的视图只能看到自己那一份。
  */
 class PluginConfigRegistry {
-
     private val lock = Any()
+
     /** pluginId → (key → value) */
     private val store: MutableMap<String, MutableMap<String, String>> = LinkedHashMap()
 
@@ -46,12 +46,19 @@ class PluginConfigRegistry {
      * ⚠️ 核心在插件 onLoad 之前调用（此时插件还拿不到 [PluginConfig]），
      *    不得在插件运行期间调用（线程安全由此保证：onLoad 是单线程的）。
      */
-    fun set(pluginId: String, key: String, value: String) = synchronized(lock) {
+    fun set(
+        pluginId: String,
+        key: String,
+        value: String,
+    ) = synchronized(lock) {
         store.getOrPut(pluginId) { LinkedHashMap() }[key] = value
     }
 
     /** 批量设置（用于从 YAML 文件加载）。 */
-    fun setAll(pluginId: String, entries: Map<String, String>) = synchronized(lock) {
+    fun setAll(
+        pluginId: String,
+        entries: Map<String, String>,
+    ) = synchronized(lock) {
         store.getOrPut(pluginId) { LinkedHashMap() }.putAll(entries)
     }
 
@@ -62,10 +69,11 @@ class PluginConfigRegistry {
      *    后续 [set] 对已返回的实例不可见。
      *    若需要热更新，核心应当重建 [CoreContext] 并重新 onLoad。
      */
-    fun viewFor(pluginId: String): PluginConfig = synchronized(lock) {
-        val snapshot = store[pluginId]?.toMap() ?: emptyMap()
-        NamespacedPluginConfig(pluginId, snapshot)
-    }
+    fun viewFor(pluginId: String): PluginConfig =
+        synchronized(lock) {
+            val snapshot = store[pluginId]?.toMap() ?: emptyMap()
+            NamespacedPluginConfig(pluginId, snapshot)
+        }
 
     /** 插件是否有任何配置条目（供日志用）。 */
     fun hasConfig(pluginId: String): Boolean = synchronized(lock) { store.containsKey(pluginId) }
@@ -84,10 +92,12 @@ class NamespacedPluginConfig(
     private val pluginId: String,
     private val data: Map<String, String>,
 ) : PluginConfig {
-
     override fun get(key: String): String? = data[key]
 
-    override fun getOrDefault(key: String, default: String): String = data[key] ?: default
+    override fun getOrDefault(
+        key: String,
+        default: String,
+    ): String = data[key] ?: default
 
     override fun keys(): Set<String> = data.keys
 

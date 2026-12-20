@@ -32,15 +32,17 @@ import java.util.concurrent.TimeUnit
 @DisplayName("mock 设备端到端：真 SSH（MINA 客户端）")
 @Timeout(60)
 class MockDeviceServerTest {
-
-    private val data = """
+    private val data =
+        """
         <components xmlns="http://example.com/oecm">
           <component><name>PORT-1-1-1</name><power>-60.0</power></component>
           <component><name>PORT-1-1-2</name><power>-61.0</power></component>
         </components>
-    """.trimIndent()
+        """.trimIndent()
 
-    private val rpcErrorReply = """<?xml version="1.0" encoding="UTF-8"?>
+    private val rpcErrorReply =
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
         <rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="102">
          <rpc-error>
           <error-type>protocol</error-type>
@@ -49,28 +51,37 @@ class MockDeviceServerTest {
           <error-message xml:lang="en">Invalid value for the requested node.</error-message>
           <error-info><bad-element>components</bad-element></error-info>
          </rpc-error>
-        </rpc-reply>""".trimIndent()
+        </rpc-reply>
+        """.trimIndent()
 
-    private fun rpc(body: String, id: String = "102"): String =
+    private fun rpc(
+        body: String,
+        id: String = "102",
+    ): String =
         """<?xml version="1.0" encoding="UTF-8"?>
-           |<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="$id">$body</rpc>""".trimMargin()
+           |<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="$id">$body</rpc>
+        """.trimMargin()
 
     // ------------------------------------------------------------------ 客户端夹具
 
     /** 把 socket 上的字节搬进阻塞队列：测试侧可以带超时地取，避免挂死。 */
-    private class StreamReader(input: InputStream) {
+    private class StreamReader(
+        input: InputStream,
+    ) {
         private val queue = LinkedBlockingQueue<ByteArray>()
+
         @Volatile private var eof = false
 
         init {
             Thread({
                 val buf = ByteArray(4096)
                 while (true) {
-                    val n = try {
-                        input.read(buf)
-                    } catch (e: Exception) {
-                        -1
-                    }
+                    val n =
+                        try {
+                            input.read(buf)
+                        } catch (e: Exception) {
+                            -1
+                        }
                     if (n < 0) {
                         eof = true
                         break
@@ -97,7 +108,9 @@ class MockDeviceServerTest {
     }
 
     /** 最朴素的 NETCONF 客户端：MINA 的 SSH 客户端 + 手写 framing。 */
-    private class Client(handle: MockDeviceHandle) : AutoCloseable {
+    private class Client(
+        handle: MockDeviceHandle,
+    ) : AutoCloseable {
         private val ssh = SshClient.setUpDefaultClient()
         private val session: ClientSession
         private val channel: ChannelSubsystem
@@ -109,8 +122,11 @@ class MockDeviceServerTest {
         init {
             ssh.serverKeyVerifier = AcceptAllServerKeyVerifier.INSTANCE
             ssh.start()
-            session = ssh.connect(handle.username, handle.host, handle.port)
-                .verify(10, TimeUnit.SECONDS).session
+            session =
+                ssh
+                    .connect(handle.username, handle.host, handle.port)
+                    .verify(10, TimeUnit.SECONDS)
+                    .session
             session.addPasswordIdentity(handle.password)
             session.auth().verify(10, TimeUnit.SECONDS)
             channel = session.createSubsystemChannel("netconf")
@@ -133,13 +149,17 @@ class MockDeviceServerTest {
             return String(decoded.single(), StandardCharsets.UTF_8)
         }
 
-        fun sendHello(capabilities: List<String> = listOf(
-            "urn:ietf:params:netconf:base:1.0",
-            "urn:ietf:params:netconf:base:1.1",
-        )) {
+        fun sendHello(
+            capabilities: List<String> =
+                listOf(
+                    "urn:ietf:params:netconf:base:1.0",
+                    "urn:ietf:params:netconf:base:1.1",
+                ),
+        ) {
             val caps = capabilities.joinToString("") { "<capability>$it</capability>" }
-            val hello = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
-                "<hello xmlns=\"${NetconfXml.BASE_NS}\"><capabilities>$caps</capabilities></hello>"
+            val hello =
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                    "<hello xmlns=\"${NetconfXml.BASE_NS}\"><capabilities>$caps</capabilities></hello>"
             out.write(EomFraming.encode(hello))
             out.flush()
         }
@@ -192,7 +212,10 @@ class MockDeviceServerTest {
 
                 // ② 客户端 hello（通告 1.1）→ 之后切分块 framing。
                 client.sendHello()
-                val get = rpc("<get><filter type=\"subtree\"><components><component><name/></component></components></filter></get>")
+                val get =
+                    rpc(
+                        "<get><filter type=\"subtree\"><components><component><name/></component></components></filter></get>",
+                    )
                 client.sendRpc(get)
 
                 // ③ 回复必须是**分块编码**的（RFC6242 §4.2：回复同样要分块）。
@@ -221,15 +244,17 @@ class MockDeviceServerTest {
     @Test
     @DisplayName("配置里指定的 <get> 回复：线上拿到的就是 responses 里写的那份数据")
     fun `configured get payload reaches the client`() {
-        val dev = startMockDevice(
-            MockDeviceConfig(
-                responses = mapOf(
-                    // 按 filter 片段命中：只有带上 <components/> 的 get 才走这份回复。
-                    "filter:<components/>" to
-                        "<components><component><name>ONLY-ONE</name><power>-42.0</power></component></components>",
+        val dev =
+            startMockDevice(
+                MockDeviceConfig(
+                    responses =
+                        mapOf(
+                            // 按 filter 片段命中：只有带上 <components/> 的 get 才走这份回复。
+                            "filter:<components/>" to
+                                "<components><component><name>ONLY-ONE</name><power>-42.0</power></component></components>",
+                        ),
                 ),
-            ),
-        )
+            )
         dev.use {
             Client(dev).use { client ->
                 client.readEom()
@@ -249,7 +274,8 @@ class MockDeviceServerTest {
     fun `commented full reply survives the whole ssh path`() {
         // 与 app 的 DemoCommand.sampleScript 同构：key 用裸子串 "<components"，value 是样本文件原文
         // （声明 + 多行文档注释 + <rpc-reply>）。这正是集成时被打不通的那条路径。
-        val commentedReply = """
+        val commentedReply =
+            """
             <?xml version="1.0" encoding="UTF-8"?>
             <!--
               demo 样本：全量 <get> 的回复（形状与 §4.1 真机样本一致，规模缩小到 3 个组件）
@@ -270,14 +296,15 @@ class MockDeviceServerTest {
                 </components>
               </data>
             </rpc-reply>
-        """.trimIndent()
+            """.trimIndent()
 
-        val dev = startMockDevice(
-            MockDeviceConfig(
-                responses = mapOf("<components" to commentedReply),
-                defaultResponse = commentedReply,
-            ),
-        )
+        val dev =
+            startMockDevice(
+                MockDeviceConfig(
+                    responses = mapOf("<components" to commentedReply),
+                    defaultResponse = commentedReply,
+                ),
+            )
         dev.use {
             Client(dev).use { client ->
                 client.readEom()
@@ -328,7 +355,8 @@ class MockDeviceServerTest {
                 client.sendRpc(
                     rpc(
                         """<edit-config><target><candidate/></target><config>""" +
-                            """<components><component><name>PORT-1-1-1</name><power>-63.0</power></component></components>""" +
+                            """<components><component><name>PORT-1-1-1</name>""" +
+                            """<power>-63.0</power></component></components>""" +
                             """</config></edit-config>""",
                     ),
                 )
@@ -359,12 +387,13 @@ class MockDeviceServerTest {
     @Test
     @DisplayName("可脚本化错误分支：配置一条按 RPC 内容命中的 rpc-error，客户端线上就能收到")
     fun `scripted rpc error reaches the client`() {
-        val dev = startMockDevice(
-            MockDeviceConfig(
-                dataXml = data,
-                responses = mapOf("tag:get" to rpcErrorReply),
-            ),
-        )
+        val dev =
+            startMockDevice(
+                MockDeviceConfig(
+                    dataXml = data,
+                    responses = mapOf("tag:get" to rpcErrorReply),
+                ),
+            )
         dev.use {
             Client(dev).use { client ->
                 client.readEom()

@@ -164,4 +164,3 @@ interface MockDeviceHandle : AutoCloseable {
  */
 fun startMockDevice(config: MockDeviceConfig = MockDeviceConfig()): MockDeviceHandle =
     MinaMockDevice(config).also { it.start() }
-

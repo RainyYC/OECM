@@ -27,7 +27,6 @@ import com.oecm.host.web.WebServer
 import java.time.Clock
 
 object NetworkTopologyRoutes {
-
     const val PATH_IMPORT: String = "/api/network/topology/import"
     const val PATH_VIEW: String = "/api/network/topology/view"
     const val PATH_REFRESH: String = "/api/network/topology/refresh"
@@ -39,12 +38,13 @@ object NetworkTopologyRoutes {
     /** 导入请求体上限（与交接文档建议的 16 MiB 起步一致）。 */
     const val MAX_IMPORT_BODY_BYTES: Int = 16 * 1024 * 1024
 
-    val ROUTES: List<Pair<String, String>> = listOf(
-        "POST" to PATH_IMPORT,
-        "GET" to PATH_VIEW,
-        "POST" to PATH_REFRESH,
-        "GET" to PATH_PORT_LOAD,
-    )
+    val ROUTES: List<Pair<String, String>> =
+        listOf(
+            "POST" to PATH_IMPORT,
+            "GET" to PATH_VIEW,
+            "POST" to PATH_REFRESH,
+            "GET" to PATH_PORT_LOAD,
+        )
 
     private val log: Log = Logs.logger("app.network-topology-routes")
 
@@ -87,7 +87,10 @@ object NetworkTopologyRoutes {
     // GET /api/network/topology/view
     // ========================================================================
 
-    internal fun handleView(request: WebRequest, service: OxcTopologyService): WebResponse {
+    internal fun handleView(
+        request: WebRequest,
+        service: OxcTopologyService,
+    ): WebResponse {
         if (ApiCapability.DEVICE_READ !in request.caller.capabilities) {
             return missingCapability(request.caller, ApiCapability.DEVICE_READ)
         }
@@ -143,18 +146,22 @@ object NetworkTopologyRoutes {
             auditImport(audit, clock, caller, "failed:bad_request", "errorCode" to "bad_request")
             return topologyError(400, "bad_request", "If-Match 必须是十进制 revision")
         }
-        val outcome = try {
-            service.importJson(request.body, expectedRevision)
-        } catch (e: Throwable) {
-            // ⚠️ 不把请求体或异常消息写进日志/响应；只记录异常类型。
-            log.error("组网拓扑导入处理异常（${e::class.simpleName}）")
-            auditImport(audit, clock, caller, "failed:internal_error", "errorCode" to "internal_error")
-            return topologyError(500, "internal_error", "组网拓扑导入失败（细节见服务端日志）")
-        }
+        val outcome =
+            try {
+                service.importJson(request.body, expectedRevision)
+            } catch (e: Throwable) {
+                // ⚠️ 不把请求体或异常消息写进日志/响应；只记录异常类型。
+                log.error("组网拓扑导入处理异常（${e::class.simpleName}）")
+                auditImport(audit, clock, caller, "failed:internal_error", "errorCode" to "internal_error")
+                return topologyError(500, "internal_error", "组网拓扑导入失败（细节见服务端日志）")
+            }
         return when (outcome) {
             is TopologyImportOutcome.Success -> {
                 auditImport(
-                    audit, clock, caller, "ok",
+                    audit,
+                    clock,
+                    caller,
+                    "ok",
                     "requestId" to outcome.requestId,
                     "revision" to outcome.revision.toString(),
                     "mappedPorts" to outcome.summary.mappedPortCount.toString(),
@@ -180,25 +187,26 @@ object NetworkTopologyRoutes {
         }
     }
 
-    private fun renderImportSuccess(s: TopologyImportOutcome.Success): String = buildString {
-        append('{')
-        append("\"requestId\":").append(WebResponse.quote(s.requestId)).append(',')
-        append("\"revision\":").append(s.revision).append(',')
-        append("\"changed\":").append(s.changed).append(',')
-        append("\"summary\":{")
-        append("\"oxcCount\":").append(s.summary.oxcCount).append(',')
-        append("\"groupCount\":").append(s.summary.groupCount).append(',')
-        append("\"mappedPortCount\":").append(s.summary.mappedPortCount).append(',')
-        append("\"ignoredEdgeCount\":").append(s.summary.ignoredEdgeCount).append(',')
-        append("\"duplicateEdgeCount\":").append(s.summary.duplicateEdgeCount).append('}')
-        append(",\"warnings\":[")
-        s.warnings.forEachIndexed { i, w ->
-            if (i > 0) append(',')
-            append("{\"oxcIp\":").append(WebResponse.quote(w.oxcIp))
-            append(",\"code\":").append(WebResponse.quote(w.code)).append('}')
+    private fun renderImportSuccess(s: TopologyImportOutcome.Success): String =
+        buildString {
+            append('{')
+            append("\"requestId\":").append(WebResponse.quote(s.requestId)).append(',')
+            append("\"revision\":").append(s.revision).append(',')
+            append("\"changed\":").append(s.changed).append(',')
+            append("\"summary\":{")
+            append("\"oxcCount\":").append(s.summary.oxcCount).append(',')
+            append("\"groupCount\":").append(s.summary.groupCount).append(',')
+            append("\"mappedPortCount\":").append(s.summary.mappedPortCount).append(',')
+            append("\"ignoredEdgeCount\":").append(s.summary.ignoredEdgeCount).append(',')
+            append("\"duplicateEdgeCount\":").append(s.summary.duplicateEdgeCount).append('}')
+            append(",\"warnings\":[")
+            s.warnings.forEachIndexed { i, w ->
+                if (i > 0) append(',')
+                append("{\"oxcIp\":").append(WebResponse.quote(w.oxcIp))
+                append(",\"code\":").append(WebResponse.quote(w.code)).append('}')
+            }
+            append("]}")
         }
-        append("]}")
-    }
 
     // ========================================================================
     // POST /api/network/topology/refresh
@@ -223,7 +231,13 @@ object NetworkTopologyRoutes {
         }
         return when (val outcome = service.requestRefresh()) {
             RefreshOutcome.NotImported -> {
-                auditRefresh(audit, clock, caller, "failed:topology_not_imported", "errorCode" to "topology_not_imported")
+                auditRefresh(
+                    audit,
+                    clock,
+                    caller,
+                    "failed:topology_not_imported",
+                    "errorCode" to "topology_not_imported",
+                )
                 topologyError(409, "topology_not_imported", "尚未导入组网拓扑")
             }
             is RefreshOutcome.Accepted -> {
@@ -231,21 +245,25 @@ object NetworkTopologyRoutes {
                 runCatching { switchLoad?.triggerRefresh() }
                     .onFailure { log.warn("触发交换机端口负载刷新失败：${it::class.simpleName}") }
                 auditRefresh(
-                    audit, clock, caller, "ok",
+                    audit,
+                    clock,
+                    caller,
+                    "ok",
                     "refreshId" to v.refreshId,
                     "revision" to v.revision.toString(),
                     "coalesced" to v.coalesced.toString(),
                 )
                 WebResponse(
                     status = v.status,
-                    body = buildString {
-                        append('{')
-                        append("\"revision\":").append(v.revision).append(',')
-                        append("\"refreshId\":").append(WebResponse.quote(v.refreshId)).append(',')
-                        append("\"accepted\":").append(v.accepted).append(',')
-                        append("\"coalesced\":").append(v.coalesced)
-                        append('}')
-                    },
+                    body =
+                        buildString {
+                            append('{')
+                            append("\"revision\":").append(v.revision).append(',')
+                            append("\"refreshId\":").append(WebResponse.quote(v.refreshId)).append(',')
+                            append("\"accepted\":").append(v.accepted).append(',')
+                            append("\"coalesced\":").append(v.coalesced)
+                            append('}')
+                        },
                 )
             }
         }
@@ -255,7 +273,10 @@ object NetworkTopologyRoutes {
     // 公共响应/审计
     // ========================================================================
 
-    private fun missingCapability(caller: AuthenticatedCaller, capability: ApiCapability): WebResponse =
+    private fun missingCapability(
+        caller: AuthenticatedCaller,
+        capability: ApiCapability,
+    ): WebResponse =
         WebResponse(
             403,
             InspectionTriggerRoutes.jsonBody(
@@ -274,19 +295,20 @@ object NetworkTopologyRoutes {
         path: String? = null,
         requestId: String? = null,
         revision: Long? = null,
-    ): WebResponse = WebResponse(
-        status,
-        buildString {
-            append('{')
-            append("\"error\":").append(WebResponse.quote(code)).append(',')
-            append("\"code\":").append(WebResponse.quote(code)).append(',')
-            append("\"message\":").append(WebResponse.quote(message))
-            path?.let { append(",\"path\":").append(WebResponse.quote(it)) }
-            requestId?.let { append(",\"requestId\":").append(WebResponse.quote(it)) }
-            revision?.let { append(",\"revision\":").append(it) }
-            append('}')
-        },
-    )
+    ): WebResponse =
+        WebResponse(
+            status,
+            buildString {
+                append('{')
+                append("\"error\":").append(WebResponse.quote(code)).append(',')
+                append("\"code\":").append(WebResponse.quote(code)).append(',')
+                append("\"message\":").append(WebResponse.quote(message))
+                path?.let { append(",\"path\":").append(WebResponse.quote(it)) }
+                requestId?.let { append(",\"requestId\":").append(WebResponse.quote(it)) }
+                revision?.let { append(",\"revision\":").append(it) }
+                append('}')
+            },
+        )
 
     private fun parseIfMatch(raw: String?): Pair<Long?, Boolean> {
         if (raw == null) return null to false

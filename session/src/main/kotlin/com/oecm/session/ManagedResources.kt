@@ -48,7 +48,6 @@ import java.util.concurrent.atomic.AtomicLong
  *    留下一个既没卸载干净、又无法重试的插件。
  */
 class ManagedResourceRegistry {
-
     /** pluginId -> 该插件名下全部资源（插入序，回收时逆序关闭）。 */
     private val byPlugin = ConcurrentHashMap<String, MutableList<ManagedResource>>()
 
@@ -74,7 +73,10 @@ class ManagedResourceRegistry {
     fun isReclaimed(pluginId: String): Boolean = pluginId in reclaimed
 
     /** 登记一个资源。插件已被回收时直接关闭它并返回 false（不泄漏）。 */
-    fun register(pluginId: String, resource: ManagedResource): Boolean {
+    fun register(
+        pluginId: String,
+        resource: ManagedResource,
+    ): Boolean {
         require(pluginId.isNotBlank()) { "pluginId 不得为空" }
         synchronized(byPlugin) {
             if (pluginId in reclaimed) {
@@ -127,7 +129,10 @@ class ManagedResourceRegistry {
      *    也可能在运行期主动释放一条）。把两者混同会让"释放一条租约"
      *    意外地把整个插件的资源回收标记打开，之后申请资源全被静默关闭。
      */
-    fun forgetLease(pluginId: String, resource: ManagedResource): Boolean =
+    fun forgetLease(
+        pluginId: String,
+        resource: ManagedResource,
+    ): Boolean =
         synchronized(byPlugin) {
             val list = byPlugin[pluginId] ?: return false
             val removed = list.remove(resource)
@@ -160,16 +165,16 @@ internal class ManagedExecutorImpl(
     val name: String,
     private val registry: ManagedResourceRegistry,
 ) : ManagedExecutor {
-
     private val closed = AtomicBoolean(false)
 
     /** 本执行器上已提交的任务计数（测试断言用）。 */
     private val submittedCount = AtomicLong(0)
 
     /** 单线程调度器：受管资源应尽量小，多线程由插件申请多个 executor 表达。 */
-    private val pool: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "managed-$pluginId-$name").apply { isDaemon = true }
-    }
+    private val pool: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "managed-$pluginId-$name").apply { isDaemon = true }
+        }
 
     init {
         // ⚠️ 执行器必须【自己登记】到记账表。
@@ -205,14 +210,19 @@ internal class ManagedExecutorImpl(
             return handle
         }
         submittedCount.incrementAndGet()
-        val future = pool.submit {
-            if (!handle.isCancelled) runCatching { task.run() }
-        }
+        val future =
+            pool.submit {
+                if (!handle.isCancelled) runCatching { task.run() }
+            }
         handle.attach(future)
         return handle
     }
 
-    override fun scheduleAtFixedRate(initialDelay: Duration, period: Duration, task: Runnable): ManagedTask {
+    override fun scheduleAtFixedRate(
+        initialDelay: Duration,
+        period: Duration,
+        task: Runnable,
+    ): ManagedTask {
         // ★ 先读一次关闭状态：**关闭之后提交的句柄根本不登记**。
         //   （登记发生在 ManagedTaskImpl 的 init 里，所以只能靠构造参数控制。）
         //   ⚠️ 不要试图用 closeManaged() 来"补注销"：`liveCount` 只由 `reclaimAll` 减，
@@ -227,12 +237,13 @@ internal class ManagedExecutorImpl(
             return handle
         }
         submittedCount.incrementAndGet()
-        val future = pool.scheduleAtFixedRate(
-            { if (!handle.isCancelled) runCatching { task.run() } },
-            initialDelay.toMillis(),
-            period.toMillis(),
-            TimeUnit.MILLISECONDS,
-        )
+        val future =
+            pool.scheduleAtFixedRate(
+                { if (!handle.isCancelled) runCatching { task.run() } },
+                initialDelay.toMillis(),
+                period.toMillis(),
+                TimeUnit.MILLISECONDS,
+            )
         handle.attach(future)
         return handle
     }
@@ -245,7 +256,7 @@ internal class ManagedExecutorImpl(
      *    而这段时间足够它把插件类的引用留在一个静态集合里。
      */
     override fun closeManaged() {
-        if (!closed.compareAndSet(false, true)) return   // 幂等
+        if (!closed.compareAndSet(false, true)) return // 幂等
         pool.shutdownNow()
         runCatching { pool.awaitTermination(2, TimeUnit.SECONDS) }
     }
@@ -259,8 +270,8 @@ internal class ManagedTaskImpl(
     /** false = 不登记（关闭之后提交的句柄：立刻作废，不留账）。 */
     registerNow: Boolean = true,
 ) : ManagedTask {
-
     @Volatile private var future: java.util.concurrent.Future<*>? = null
+
     @Volatile var isCancelled: Boolean = false
         private set
     private val closed = AtomicBoolean(false)
@@ -289,7 +300,7 @@ internal class ManagedTaskImpl(
     }
 
     override fun closeManaged() {
-        if (!closed.compareAndSet(false, true)) return   // 幂等
+        if (!closed.compareAndSet(false, true)) return // 幂等
         cancel()
     }
 }

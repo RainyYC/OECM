@@ -60,7 +60,6 @@ class PluginsDirectoryWatcher(
     private val loader: PluginLoader,
     private val debounceMillis: Long = 150,
 ) {
-
     private val dir: Path = loader.pluginsDir
 
     /**
@@ -95,10 +94,11 @@ class PluginsDirectoryWatcher(
         if (!running.compareAndSet(false, true)) return
         Files.createDirectories(dir)
         register()
-        thread = Thread({ runLoop() }, "oecm-plugin-watcher").apply {
-            isDaemon = true
-            start()
-        }
+        thread =
+            Thread({ runLoop() }, "oecm-plugin-watcher").apply {
+                isDaemon = true
+                start()
+            }
     }
 
     private fun register() {
@@ -182,7 +182,10 @@ class PluginsDirectoryWatcher(
         // 不在这里 await：处理本身是同步的，latch 只供测试用。
     }
 
-    private fun handlePresent(path: Path, latch: CountDownLatch) {
+    private fun handlePresent(
+        path: Path,
+        latch: CountDownLatch,
+    ) {
         try {
             val known = knownIdOf(path)
             if (known == null) {
@@ -205,7 +208,10 @@ class PluginsDirectoryWatcher(
         }
     }
 
-    private fun handleAbsent(path: Path, latch: CountDownLatch) {
+    private fun handleAbsent(
+        path: Path,
+        latch: CountDownLatch,
+    ) {
         try {
             val id = knownIdOf(path)
             if (id != null) {
@@ -224,8 +230,7 @@ class PluginsDirectoryWatcher(
     }
 
     /** 该路径当前对应哪个已装载插件（没有则 null）。 */
-    private fun knownIdOf(path: Path): String? =
-        loader.loadedIds().firstOrNull { loader.jarOf(it) == path }
+    private fun knownIdOf(path: Path): String? = loader.loadedIds().firstOrNull { loader.jarOf(it) == path }
 
     /** 停止监听（不卸载插件）。 */
     fun close() {

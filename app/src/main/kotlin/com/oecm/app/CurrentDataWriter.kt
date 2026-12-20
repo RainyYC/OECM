@@ -17,22 +17,26 @@ package com.oecm.app
 import com.oecm.southbound.model.DeviceSnapshot
 
 internal object CurrentDataWriter {
-
     /** 取数步 → 当前数据的 kind（`sentry` 不是取数步，但它的观察值也存一类）。 */
     fun kindOf(step: String): String = step
 
     /** 一类数据的 diff 条目（键 → 规范化文本）。 */
-    fun entriesOf(kind: String, snapshot: DeviceSnapshot): List<Pair<String, String>> = when (kind) {
-        DeviceDataStore.Kind.COMPONENTS -> buildList {
-            snapshot.opticalPorts.forEach { (name, p) -> add("port:$name" to Canonical.opticalPort(p)) }
-            snapshot.components.forEach { add("component:${it.name}" to Canonical.component(it)) }
+    fun entriesOf(
+        kind: String,
+        snapshot: DeviceSnapshot,
+    ): List<Pair<String, String>> =
+        when (kind) {
+            DeviceDataStore.Kind.COMPONENTS ->
+                buildList {
+                    snapshot.opticalPorts.forEach { (name, p) -> add("port:$name" to Canonical.opticalPort(p)) }
+                    snapshot.components.forEach { add("component:${it.name}" to Canonical.component(it)) }
+                }
+            DeviceDataStore.Kind.LINKS -> snapshot.crossLinks.map { Canonical.crossLink(it) to Canonical.crossLink(it) }
+            DeviceDataStore.Kind.TOPOLOGIES ->
+                snapshot.topologies.map { Canonical.topology(it) to Canonical.topology(it) }
+            DeviceDataStore.Kind.ALARMS -> snapshot.alarms.map { Canonical.alarm(it) to Canonical.alarm(it) }
+            else -> emptyList()
         }
-        DeviceDataStore.Kind.LINKS -> snapshot.crossLinks.map { Canonical.crossLink(it) to Canonical.crossLink(it) }
-        DeviceDataStore.Kind.TOPOLOGIES ->
-            snapshot.topologies.map { Canonical.topology(it) to Canonical.topology(it) }
-        DeviceDataStore.Kind.ALARMS -> snapshot.alarms.map { Canonical.alarm(it) to Canonical.alarm(it) }
-        else -> emptyList()
-    }
 
     /**
      * 写入**哨兵的观察值**（`sentry` 不是取数步，但它的结局必须留下来）。
@@ -50,29 +54,35 @@ internal object CurrentDataWriter {
     ) {
         // ⚠️ 用**自解释的纯文本**，不引 JSON 库：这一层已经在用文本投影（entries），
         //    再引一个序列化依赖只为存六个字段不值得（app 模块里就没有 kotlinx.serialization）。
-        val payload = buildString {
-            append(SENTRY_FIELDS.joinToString("|") {
-                when (it) {
-                    "state" -> observation.state
-                    "reason" -> observation.reason ?: ""
-                    "ports" -> observation.ports.toString()
-                    "polls" -> observation.polls.toString()
-                    "elapsedMs" -> observation.elapsedMs.toString()
-                    "stalled" -> observation.stalled.toString()
-                    else -> ""
+        val payload =
+            buildString {
+                append(
+                    SENTRY_FIELDS.joinToString("|") {
+                        when (it) {
+                            "state" -> observation.state
+                            "reason" -> observation.reason ?: ""
+                            "ports" -> observation.ports.toString()
+                            "polls" -> observation.polls.toString()
+                            "elapsedMs" -> observation.elapsedMs.toString()
+                            "stalled" -> observation.stalled.toString()
+                            else -> ""
+                        }
+                    },
+                )
+                append('\n')
+                observation.statesByPort.entries.sortedBy { it.key }.forEach { (port, state) ->
+                    append(port).append('=').append(state).append('\n')
                 }
-            })
-            append('\n')
-            observation.statesByPort.entries.sortedBy { it.key }.forEach { (port, state) ->
-                append(port).append('=').append(state).append('\n')
             }
-        }
         // 变化记录的口径：每个口一行（"这个口这次是什么状态"），没有口时退一行总体状态
-        val entries = if (observation.statesByPort.isEmpty()) {
-            listOf("sentry" to "${observation.state}/${observation.reason ?: "-"}")
-        } else {
-            observation.statesByPort.entries.sortedBy { it.key }.map { it.key to it.value }
-        }
+        val entries =
+            if (observation.statesByPort.isEmpty()) {
+                listOf("sentry" to "${observation.state}/${observation.reason ?: "-"}")
+            } else {
+                observation.statesByPort.entries
+                    .sortedBy { it.key }
+                    .map { it.key to it.value }
+            }
         runCatching {
             deviceData.refresh(
                 device = device,
@@ -96,10 +106,13 @@ internal object CurrentDataWriter {
         val head = lines[0].split('|')
         if (head.size != SENTRY_FIELDS.size) return null
         val map = SENTRY_FIELDS.zip(head).toMap()
-        val states = lines.drop(1).mapNotNull { line ->
-            val i = line.indexOf('=')
-            if (i <= 0) null else line.substring(0, i) to line.substring(i + 1)
-        }.toMap()
+        val states =
+            lines
+                .drop(1)
+                .mapNotNull { line ->
+                    val i = line.indexOf('=')
+                    if (i <= 0) null else line.substring(0, i) to line.substring(i + 1)
+                }.toMap()
         return com.oecm.plugin.SentryObservation(
             state = map["state"].orEmpty(),
             reason = map["reason"]?.takeIf { it.isNotEmpty() },

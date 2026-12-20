@@ -42,7 +42,6 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Path
 
 class CredentialWritePathScanTest {
-
     /** 写凭据的调用形状。 */
     private val writeCall = Regex("""\bcredentials\.put\s*\(""")
 
@@ -56,7 +55,11 @@ class CredentialWritePathScanTest {
     private fun repoRoot(): Path {
         var p: Path? = Path.of("").toAbsolutePath()
         while (p != null) {
-            if (java.nio.file.Files.isRegularFile(p.resolve("settings.gradle.kts"))) return p
+            if (java.nio.file.Files
+                    .isRegularFile(p.resolve("settings.gradle.kts"))
+            ) {
+                return p
+            }
             p = p.parent
         }
         error("从 ${Path.of("").toAbsolutePath()} 上溯找不到仓库根（settings.gradle.kts）")
@@ -65,9 +68,14 @@ class CredentialWritePathScanTest {
     private fun mainSources(): List<Pair<String, String>> {
         val root = repoRoot()
         assertTrue(root.resolve("settings.gradle.kts").toFile().isFile, "找不到仓库根：$root")
-        return TrackedSources.trackedFiles(root)
+        return TrackedSources
+            .trackedFiles(root)
             .filter { it.startsWith("app/src/main/kotlin/") && it.endsWith(".kt") }
-            .map { it to java.nio.file.Files.readString(root.resolve(it)) }
+            .map {
+                it to
+                    java.nio.file.Files
+                        .readString(root.resolve(it))
+            }
     }
 
     /** 去掉注释与字符串字面量：只在注释里出现的调用不算调用（同 `MarkerWhitelistScanTest` 的纪律）。 */
@@ -93,37 +101,52 @@ class CredentialWritePathScanTest {
                 src[i] == '"' -> {
                     var j = i + 1
                     while (j < src.length) {
-                        if (src[j] == '\\') { j += 2; continue }
-                        if (src[j] == '"') { j += 1; break }
+                        if (src[j] == '\\') {
+                            j += 2
+                            continue
+                        }
+                        if (src[j] == '"') {
+                            j += 1
+                            break
+                        }
                         j += 1
                     }
                     i = j
                 }
-                else -> { out.append(src[i]); i += 1 }
+                else -> {
+                    out.append(src[i])
+                    i += 1
+                }
             }
         }
         return out.toString()
     }
 
-    private fun lineOf(src: String, index: Int): Int = src.take(index).count { it == '\n' } + 1
+    private fun lineOf(
+        src: String,
+        index: Int,
+    ): Int = src.take(index).count { it == '\n' } + 1
 
     @Test
     @DisplayName("★★★ 判据自检：写/验证两个正则都真的能命中（否则下面的网是恒绿的摆设）")
     fun `the scan patterns are not vacuous`() {
-        val sample = """
+        val sample =
+            """
             val validation = validator.validate(device, username, password)
             if (validation is ValidationResult.Failed) return failed()
             credentials.put(id, username, Secret.of(password.toCharArray()))
-        """.trimIndent()
+            """.trimIndent()
         assertEquals(1, writeCall.findAll(sample).count(), "写凭据的判据没命中样例")
         assertEquals(1, validateCall.findAll(sample).count(), "验证调用的判据没命中样例")
         // 负向对照：注释/字符串里的同样的字不算调用
-        val comments = """
+        val comments =
+            """
             // credentials.put(id, u, s) —— 注释里的不算
             val help = "credentials.put(x)"
-        """.trimIndent()
+            """.trimIndent()
         assertEquals(
-            0, writeCall.findAll(stripCommentsAndStrings(comments)).count(),
+            0,
+            writeCall.findAll(stripCommentsAndStrings(comments)).count(),
             "剥注释/字面量之后仍命中 —— 那注释里写一句就能绕过本网",
         )
     }
@@ -137,7 +160,12 @@ class CredentialWritePathScanTest {
             for (m in writeCall.findAll(src)) {
                 // 「它之前」= 同一个文件里往前 windowLines 行（够包住所属函数的开头；
                 // 本仓这两处都是"先算 validation、紧跟着 put"，行距很短）。
-                val window = src.take(m.range.first).split('\n').takeLast(windowLines).joinToString("\n")
+                val window =
+                    src
+                        .take(m.range.first)
+                        .split('\n')
+                        .takeLast(windowLines)
+                        .joinToString("\n")
                 hits += Triple(rel, lineOf(src, m.range.first), validateCall.containsMatchIn(window))
             }
         }
@@ -151,7 +179,8 @@ class CredentialWritePathScanTest {
         // ② 不变量：每一处前面都要有一次验证
         val unverified = hits.filter { !it.third }
         assertEquals(
-            emptyList<String>(), unverified.map { "${it.first}:${it.second}" },
+            emptyList<String>(),
+            unverified.map { "${it.first}:${it.second}" },
             "出现了**没先验证**就写凭据的路径 —— 用户那条不变量是「凭证必须当前可用」，" +
                 "任何新入口都必须在写之前调用 CredentialValidator.validate(...)。" +
                 "若这是刻意为之（例如一个新的受控入口），请连同审计与界面文案一起评审后再改本网。",

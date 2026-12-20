@@ -17,8 +17,8 @@
  */
 package com.oecm.app
 
-import com.oecm.engine.CheckRun
 import com.oecm.engine.CheckEngineImpl
+import com.oecm.engine.CheckRun
 import com.oecm.engine.InspectionReport
 import com.oecm.engine.NetconfSnapshotLoader
 import com.oecm.engine.SnapshotLoader
@@ -29,8 +29,8 @@ import com.oecm.plugin.CheckConfigView
 import com.oecm.plugin.CheckContext
 import com.oecm.plugin.CheckItem
 import com.oecm.plugin.PluginDescriptor
-import com.oecm.plugin.Report
 import com.oecm.plugin.Reply
+import com.oecm.plugin.Report
 import com.oecm.plugin.Rpc
 import com.oecm.southbound.model.DeviceRef
 import com.oecm.southbound.model.DeviceSnapshot
@@ -48,7 +48,6 @@ import java.nio.file.Path
 import java.time.Duration
 
 class CheckRunTest {
-
     private val tempDirs = ArrayList<Path>()
 
     @AfterEach
@@ -73,7 +72,10 @@ class CheckRunTest {
      *    手工验收（`:app:run --args="check run PORT1 --mock"`）用的就是那份，
      *    两处各写一份迟早会分叉——而"手工能跑、测试不能跑"是最浪费时间的形态。
      */
-    private fun writeChecksYaml(dir: Path, transform: (String) -> String = { it }): Path {
+    private fun writeChecksYaml(
+        dir: Path,
+        transform: (String) -> String = { it },
+    ): Path {
         // ⚠️ 默认**逐字复制**样本（不要在测试里另写一份配置：两份必然分叉）。
         //    [transform] 只给"故意构造某种世界"的用例用，且必须在调用处写明构造的是什么世界。
         //    实现搬到 [CheckFixtures]：`serve --check` 的用例要用**同一份**世界（见那里的文件头）。
@@ -81,7 +83,10 @@ class CheckRunTest {
     }
 
     /** 配置：一台正常档案（三要素齐 + 信任锚 + 凭据引用 + 白名单）。 */
-    private fun writeConfig(dir: Path, checksYaml: Path): Path {
+    private fun writeConfig(
+        dir: Path,
+        checksYaml: Path,
+    ): Path {
         // 实现搬到 [CheckFixtures]（`serve --check` 的用例要用**同一份**世界）：
         // 两条命令走的是同一条巡检路径，夹具分叉会让"另一条路径"悄悄地测错东西。
         return CheckFixtures.writeConfig(dir, checksYaml)
@@ -116,12 +121,13 @@ class CheckRunTest {
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
 
-        val code = AppMain.run(
-            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
-            env = emptyMap(),
-            out = { lines += it },
-            err = { errors += it },
-        )
+        val code =
+            AppMain.run(
+                arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+                env = emptyMap(),
+                out = { lines += it },
+                err = { errors += it },
+            )
         val text = lines.joinToString("\n")
 
         // ---- 退出码：跑完（0）或有 FAIL 结论（6）都算"跑完了"；7/5/2 都是没跑成 ----
@@ -134,7 +140,12 @@ class CheckRunTest {
         CheckPlan.PLANNED.forEach { spec ->
             val marker = "[${spec.id}] "
             assertEquals(
-                1, Regex.escape(marker).let { Regex(it) }.findAll(text).count(),
+                1,
+                Regex
+                    .escape(marker)
+                    .let { Regex(it) }
+                    .findAll(text)
+                    .count(),
                 "第 ${spec.id} 项应恰好出现一次\n$text",
             )
         }
@@ -162,8 +173,10 @@ class CheckRunTest {
         val check1Line = text.lineSequence().first { it.startsWith("[1]") }
         val check1Status = text.lineSequence().first { it.trimStart().startsWith("状态：") && check1Line.isNotEmpty() }
         assertTrue(
-            check1Status.contains("PASS") && check1Status.contains("FAIL") &&
-                check1Status.contains("SKIPPED_ROLE") && check1Status.contains("DATA_MISSING"),
+            check1Status.contains("PASS") &&
+                check1Status.contains("FAIL") &&
+                check1Status.contains("SKIPPED_ROLE") &&
+                check1Status.contains("DATA_MISSING"),
             "检查项 1 应体现 PASS/FAIL/SKIPPED_ROLE/DATA_MISSING 四类：$check1Status\n$text",
         )
         // 检查项 10 同样四类齐全（含"该查没读到"的 DATA_MISSING 与"不属本项范围"的 SKIPPED_ROLE）
@@ -252,14 +265,18 @@ class CheckRunTest {
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
 
-        val code = AppMain.run(
-            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
-            env = emptyMap(),
-            out = { lines += it },
-            err = { errors += it },
-        )
+        val code =
+            AppMain.run(
+                arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+                env = emptyMap(),
+                out = { lines += it },
+                err = { errors += it },
+            )
         val text = lines.joinToString("\n")
-        assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code\n$text\n${errors.joinToString("\n")}")
+        assertTrue(
+            code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL,
+            "实际=$code\n$text\n${errors.joinToString("\n")}",
+        )
 
         // ---- 逐项的结论构成（样本是"能喂出结论"的，故每项都应有多于一种结论） ----
         fun block(id: String): String {
@@ -397,14 +414,18 @@ class CheckRunTest {
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
 
-        val code = AppMain.run(
-            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
-            env = emptyMap(),
-            out = { lines += it },
-            err = { errors += it },
-        )
+        val code =
+            AppMain.run(
+                arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+                env = emptyMap(),
+                out = { lines += it },
+                err = { errors += it },
+            )
         val text = lines.joinToString("\n")
-        assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code\n$text\n${errors.joinToString("\n")}")
+        assertTrue(
+            code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL,
+            "实际=$code\n$text\n${errors.joinToString("\n")}",
+        )
 
         // ---- ★ 核心断言：一条"不认识的键"都不该有 ----
         val unknownKeyLines = lines.filter { it.contains("不认识的键") }
@@ -451,14 +472,18 @@ class CheckRunTest {
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
 
-        val code = AppMain.run(
-            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
-            env = emptyMap(),
-            out = { lines += it },
-            err = { errors += it },
-        )
+        val code =
+            AppMain.run(
+                arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+                env = emptyMap(),
+                out = { lines += it },
+                err = { errors += it },
+            )
         val text = lines.joinToString("\n")
-        assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code\n$text\n${errors.joinToString("\n")}")
+        assertTrue(
+            code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL,
+            "实际=$code\n$text\n${errors.joinToString("\n")}",
+        )
 
         // ① 逐条观测行的标记必须是中性的：不得用 ✓ / ✗ 冒充结论
         //    ⚠️ 报告是**一整块多行文本**（一次 out(...) 调用），故这里先按行拆开再逐行断言——
@@ -526,7 +551,13 @@ class CheckRunTest {
         installAllPlugins(pluginsDir)
 
         val typo = dir.resolve("checks-typo.yaml")
-        Files.writeString(typo, sampleYamlText().replace("    properties: [rx-port-fault, tx-port-fault]", "    propertes: [rx-port-fault, tx-port-fault]"))
+        Files.writeString(
+            typo,
+            sampleYamlText().replace(
+                "    properties: [rx-port-fault, tx-port-fault]",
+                "    propertes: [rx-port-fault, tx-port-fault]",
+            ),
+        )
         val cfg = writeConfig(dir, typo)
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
@@ -540,7 +571,8 @@ class CheckRunTest {
         val text = lines.joinToString("\n")
         val unknownKeyLines = lines.filter { it.contains("不认识的键") }
         assertEquals(
-            1, unknownKeyLines.size,
+            1,
+            unknownKeyLines.size,
             "注入一个笔误后应恰好报出 1 条'不认识的键'（多了说明样本本身有别的问题）：\n$text\n${errors.joinToString("\n")}",
         )
         assertTrue(
@@ -565,16 +597,18 @@ class CheckRunTest {
         //    §14.1 的已知集内——否则连配置层都过不去（"未知且未声明 ⇒ 报错"是 §14.4-2 的
         //    本意，另有 host 侧的对照用例钉住），本用例根本走不到"兜底集/提示"那一步。
         //    故这里只把样本里**两个插件扩展 kind** 换成等价的 §14.1 kind，别的不动。
-        val legacyKinds = mapOf(
-            "power_by_fiber_presence" to "equals_when_idle",
-            "present_in_topologies" to "present_in_any_link",
-        )
-        val cfg = writeConfig(
-            dir,
-            writeChecksYaml(dir) { text ->
-                legacyKinds.entries.fold(text) { acc, (new, old) -> acc.replace(new, old) }
-            },
-        )
+        val legacyKinds =
+            mapOf(
+                "power_by_fiber_presence" to "equals_when_idle",
+                "present_in_topologies" to "present_in_any_link",
+            )
+        val cfg =
+            writeConfig(
+                dir,
+                writeChecksYaml(dir) { text ->
+                    legacyKinds.entries.fold(text) { acc, (new, old) -> acc.replace(new, old) }
+                },
+            )
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
 
@@ -592,7 +626,8 @@ class CheckRunTest {
             "没有声明时应退回兜底集（role_rules/not_applicable_ports），其余插件域键照旧报'不认识'：\n$text",
         )
         assertTrue(
-            unknownKeyLines.any { it.contains("board_expectations") } && unknownKeyLines.any { it.contains("properties") },
+            unknownKeyLines.any { it.contains("board_expectations") } &&
+                unknownKeyLines.any { it.contains("properties") },
             "兜底集不含 board_expectations / properties ⇒ 它们必须被报出来：\n${unknownKeyLines.joinToString("\n")}",
         )
         // ② 并且**自报家门**：靠兜底集识别这件事必须可见（否则接线退化是静默的）
@@ -605,9 +640,10 @@ class CheckRunTest {
 
     /** 样本配置原文（`app/src/main/resources/checks-sample.yaml`）——笔误就在它上面注入。 */
     private fun sampleYamlText(): String {
-        val fromClasspath = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
-            "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
-        }
+        val fromClasspath =
+            requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
+                "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
+            }
         return Files.readString(Path.of(fromClasspath.toURI()))
     }
 
@@ -626,21 +662,24 @@ class CheckRunTest {
         val cfg = writeConfig(dir, writeChecksYaml(dir))
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
         val runtime = AppRuntime.assemble(config, AssemblyOverrides(env = emptyMap()))
-        val counter = java.util.concurrent.atomic.AtomicInteger(0)
+        val counter =
+            java.util.concurrent.atomic
+                .AtomicInteger(0)
         val counterLabels = java.util.Collections.synchronizedList(ArrayList<String>())
         try {
-            val code = CheckRunCommand.run(
-                config = config,
-                runtime = runtime,
-                deviceId = "PORT1",
-                useMockDevice = true,
-                env = emptyMap(),
-                out = {},
-                err = {},
-                transportFactory = { p, c, k ->
-                    CountingWrapper(CheckRunCommand.buildTransport(p, c, k), counter, counterLabels)
-                },
-            )
+            val code =
+                CheckRunCommand.run(
+                    config = config,
+                    runtime = runtime,
+                    deviceId = "PORT1",
+                    useMockDevice = true,
+                    env = emptyMap(),
+                    out = {},
+                    err = {},
+                    transportFactory = { p, c, k ->
+                        CountingWrapper(CheckRunCommand.buildTransport(p, c, k), counter, counterLabels)
+                    },
+                )
             assertTrue(code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际=$code")
             // ⚠️ t19：巡检**不是只读**——它在 components 之后会触发一次哨兵（写）。
             //    故"全程只 4 次 RPC"这个说法不再成立，正确的不变式拆成两条：
@@ -648,10 +687,11 @@ class CheckRunTest {
             //      ② **哨兵写**是**批量**的：每次巡检 1 条 edit + 1 条 confirmed-commit +
             //         若干次轮询 + 1 条确认 commit —— 与端口数无关（逐口写会变成 5 倍/284 倍）。
             val labels = counterLabels.toList()
-            val snapshotLabels = labels.filter { it in SNAPSHOT_LABELS }
-            val sentryLabels = labels.filter { it !in SNAPSHOT_LABELS }
+            val snapshotLabels = labels.filter { it in snapshotLabels }
+            val sentryLabels = labels.filter { it !in snapshotLabels }
             assertEquals(
-                4, snapshotLabels.size,
+                4,
+                snapshotLabels.size,
                 "取数只允许四次固定 RPC（§2 + topologies；§4.8：逐口外推 P95 640 秒）：实际=$labels",
             )
             assertEquals(
@@ -660,7 +700,8 @@ class CheckRunTest {
                 "哨兵的写必须是**一条**批量 edit + 一条 confirmed-commit（不是逐口）：$sentryLabels",
             )
             assertEquals(
-                1, sentryLabels.count { it == "commit" },
+                1,
+                sentryLabels.count { it == "commit" },
                 "确认 commit 只发一次：$sentryLabels",
             )
             assertTrue(
@@ -686,7 +727,8 @@ class CheckRunTest {
         val snapshot = runBlocking { loader.load(DeviceRef("d1")) }
 
         assertEquals(
-            4, counting.calls,
+            4,
+            counting.calls,
             "一次取数只允许四次固定取数（components / links / topologies / alarms；§2），" +
                 "且**不随端口数增长**：实际=${counting.calls}",
         )
@@ -721,20 +763,28 @@ class CheckRunTest {
         val out = ArrayList<String>()
         val err = ArrayList<String>()
         try {
-            val code = CheckRunCommand.run(
-                config = config,
-                runtime = runtime,
-                deviceId = "PORT1",
-                useMockDevice = true,
-                env = emptyMap(),
-                out = { out += it },
-                err = { err += it },
-                // 只在 <topologies/> 那一次取数上失败：模拟"第 4 个数据源取不到"
-                transportFactory = { p, c, k -> TopologiesFailingTransport(CheckRunCommand.buildTransport(p, c, k)) },
-            )
+            val code =
+                CheckRunCommand.run(
+                    config = config,
+                    runtime = runtime,
+                    deviceId = "PORT1",
+                    useMockDevice = true,
+                    env = emptyMap(),
+                    out = { out += it },
+                    err = { err += it },
+                    // 只在 <topologies/> 那一次取数上失败：模拟"第 4 个数据源取不到"
+                    transportFactory = {
+                        p,
+                        c,
+                        k,
+                        ->
+                        TopologiesFailingTransport(CheckRunCommand.buildTransport(p, c, k))
+                    },
+                )
             val text = (out + err).joinToString("\n")
             assertEquals(
-                CheckRunCommand.EXIT_SNAPSHOT_UNAVAILABLE, code,
+                CheckRunCommand.EXIT_SNAPSHOT_UNAVAILABLE,
+                code,
                 "取不到拓扑 ⇒ 无法产出结论（退出码 7），不是 6（有业务问题）也不是 0（全绿）：\n$text",
             )
             assertFalse(
@@ -761,7 +811,9 @@ class CheckRunTest {
      * 只在 `<topologies/>` 那一次取数上失败（其余走真传输）：
      * 模拟"RPC 层读不到拓扑子树"，即"**取不到**"而不是"设备没有拓扑登记"。
      */
-    private class TopologiesFailingTransport(private val delegate: NetconfTransport) : NetconfTransport {
+    private class TopologiesFailingTransport(
+        private val delegate: NetconfTransport,
+    ) : NetconfTransport {
         override val protocol: String get() = delegate.protocol
 
         override suspend fun rpc(request: Rpc): Reply {
@@ -776,13 +828,16 @@ class CheckRunTest {
         override fun close() = delegate.close()
     }
 
-    /** 端到端计数：包住真实传输，数"这个命令一共发了几次 RPC"。 */
     /** 四步取数的 label（与 `ProgressReportingTransport` 认的那组同源）。 */
-    private val SNAPSHOT_LABELS: Set<String> =
+    private val snapshotLabels: Set<String> =
         com.oecm.engine.SnapshotStep.entries
-            .map { com.oecm.engine.InspectionFilters.of(it).label }
-            .toSet()
+            .map {
+                com.oecm.engine.InspectionFilters
+                    .of(it)
+                    .label
+            }.toSet()
 
+    /** 端到端计数：包住真实传输，数"这个命令一共发了几次 RPC"。 */
     private class CountingWrapper(
         private val delegate: com.oecm.southbound.transport.NetconfTransport,
         private val counter: java.util.concurrent.atomic.AtomicInteger,
@@ -790,16 +845,20 @@ class CheckRunTest {
         private val labels: MutableList<String> = java.util.Collections.synchronizedList(ArrayList()),
     ) : com.oecm.southbound.transport.NetconfTransport {
         override val protocol: String get() = delegate.protocol
+
         override suspend fun rpc(request: Rpc): Reply {
             counter.incrementAndGet()
             labels += request.label
             return delegate.rpc(request)
         }
+
         override fun close() = delegate.close()
     }
 
     /** 统计 RPC 次数并按 §4 样本回复的替身（只用于"次数"断言）。 */
-    private class CountingTransport(private val samples: SampleSet) : NetconfTransport {
+    private class CountingTransport(
+        private val samples: SampleSet,
+    ) : NetconfTransport {
         var calls = 0
             private set
 
@@ -817,12 +876,13 @@ class CheckRunTest {
 
         override suspend fun rpc(request: Rpc): Reply {
             calls++
-            val xml = when {
-                request.xml.contains("<links") -> samples.getCrossLinksReply
-                request.xml.contains("<topologies") -> topologiesReply
-                request.xml.contains("<alarms") -> samples.getAlarmsReply
-                else -> samples.getComponentsReply
-            }
+            val xml =
+                when {
+                    request.xml.contains("<links") -> samples.getCrossLinksReply
+                    request.xml.contains("<topologies") -> topologiesReply
+                    request.xml.contains("<alarms") -> samples.getAlarmsReply
+                    else -> samples.getComponentsReply
+                }
             return Reply(xml = xml, elapsedMillis = 1)
         }
 
@@ -840,21 +900,26 @@ class CheckRunTest {
         //   "8" 写路径 → DISABLED_BY_CONFIG
         //   "4" 抛异常 → FAILED（失败隔离：不得中断整轮）
         //   "5" 返回空结果 → SKIPPED_BY_ITEM
-        val items = mapOf<String, CheckItem>(
-            "3" to StubItem("3") { Report("3", emptyList()) }, // 空结果 → SKIPPED_BY_ITEM
-            "4" to StubItem("4") { error("插件内部炸了：模拟缺陷") },
-        )
-        val view = object : CheckConfigView {
-            override fun get(key: String): String? = "x"
-            override fun getList(key: String): List<String> = emptyList()
-            override fun raw(): Map<String, Any?> = mapOf("rule" to mapOf("kind" to "equals_when_idle"))
-        }
+        val items =
+            mapOf<String, CheckItem>(
+                "3" to StubItem("3") { Report("3", emptyList()) }, // 空结果 → SKIPPED_BY_ITEM
+                "4" to StubItem("4") { error("插件内部炸了：模拟缺陷") },
+            )
+        val view =
+            object : CheckConfigView {
+                override fun get(key: String): String? = "x"
+
+                override fun getList(key: String): List<String> = emptyList()
+
+                override fun raw(): Map<String, Any?> = mapOf("rule" to mapOf("kind" to "equals_when_idle"))
+            }
         val plan = CheckPlan.build(available = items, configFor = { view })
         assertTrue(plan.ok, "所有有实现的项都有配置 ⇒ 计划应可用：${plan.missingConfigFor}")
 
-        val report = runBlocking {
-            CheckEngineImpl(SnapshotLoader { fakeSnapshot() }).inspect(DeviceRef("d1"), plan.runs)
-        }
+        val report =
+            runBlocking {
+                CheckEngineImpl(SnapshotLoader { fakeSnapshot() }).inspect(DeviceRef("d1"), plan.runs)
+            }
         val reasons = report.notRun.map { it.reason }.toSet()
         assertTrue(reasons.contains(InspectionReport.NotRunReason.NO_IMPLEMENTATION), "缺 NO_IMPLEMENTATION：$reasons")
         assertTrue(reasons.contains(InspectionReport.NotRunReason.DISABLED_BY_CONFIG), "缺 DISABLED_BY_CONFIG：$reasons")
@@ -863,7 +928,8 @@ class CheckRunTest {
 
         // ★ 不重不漏的另一面：计划内 11 项 = reports + notRun，且没有重复
         assertEquals(
-            CheckPlan.PLANNED.size, report.reports.size + report.notRun.size,
+            CheckPlan.PLANNED.size,
+            report.reports.size + report.notRun.size,
             "计划内的项必须逐项有交代（不重不漏）：reports=${report.reports.map { it.checkId }} " +
                 "notRun=${report.notRun.map { it.checkId }}",
         )
@@ -894,15 +960,15 @@ class CheckRunTest {
 
     @Test
     fun `§14 的 check 级 enabled 真的生效（写路径也能被配置显式打开或关闭）`() {
-        fun view(enabled: String?) = object : CheckConfigView {
-            override fun get(key: String): String? =
-                if (key == CheckPlan.KEY_ENABLED) enabled else "x"
+        fun view(enabled: String?) =
+            object : CheckConfigView {
+                override fun get(key: String): String? = if (key == CheckPlan.KEY_ENABLED) enabled else "x"
 
-            override fun getList(key: String): List<String> = emptyList()
+                override fun getList(key: String): List<String> = emptyList()
 
-            override fun raw(): Map<String, Any?> =
-                buildMap { if (enabled != null) put(CheckPlan.KEY_ENABLED, enabled) }
-        }
+                override fun raw(): Map<String, Any?> =
+                    buildMap { if (enabled != null) put(CheckPlan.KEY_ENABLED, enabled) }
+            }
 
         // ① 配置写 enabled: true ⇒ 写路径 #9 必须真的被执行（否则"配置入口"是句假话）
         val opened = CheckPlan.build(available = emptyMap(), configFor = { view("true") })
@@ -927,21 +993,23 @@ class CheckRunTest {
         val dir = tempDir()
         CredentialStore.store(DeviceCredential("PORT1", "mockuser", Secret.of("mockpass".toCharArray())))
         installAllPlugins(dir.resolve("plugins"))
-        val checksYaml = writeChecksYaml(dir) { text ->
-            val marker = "  - id: \"9\"\n    name: 哨兵检测状态\n    enabled: true\n"
-            assertEquals(1, text.split(marker).size - 1, "样本里 #9 那一节应恰好一处、形态如预期（enabled: true）")
-            text.replace(marker, marker.replace("enabled: true", "enabled: false"))
-        }
+        val checksYaml =
+            writeChecksYaml(dir) { text ->
+                val marker = "  - id: \"9\"\n    name: 哨兵检测状态\n    enabled: true\n"
+                assertEquals(1, text.split(marker).size - 1, "样本里 #9 那一节应恰好一处、形态如预期（enabled: true）")
+                text.replace(marker, marker.replace("enabled: true", "enabled: false"))
+            }
         val cfg = writeConfig(dir, checksYaml)
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
 
-        val code = AppMain.run(
-            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
-            env = emptyMap(),
-            out = { lines += it },
-            err = { errors += it },
-        )
+        val code =
+            AppMain.run(
+                arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1", "--mock"),
+                env = emptyMap(),
+                out = { lines += it },
+                err = { errors += it },
+            )
         val text = lines.joinToString("\n")
         assertTrue(
             code == AppMain.EXIT_OK || code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL,
@@ -963,7 +1031,13 @@ class CheckRunTest {
         val plan = CheckPlan.build(available = emptyMap(), configFor = { null })
         assertTrue(plan.ok, "全部未实现时不该要求任何配置：${plan.missingConfigFor}")
         assertEquals(2, plan.runs.count { !it.enabled }, "只有 #8/#9 默认关闭")
-        assertEquals(setOf("8", "9"), plan.runs.filter { !it.enabled }.map { it.checkId }.toSet())
+        assertEquals(
+            setOf("8", "9"),
+            plan.runs
+                .filter { !it.enabled }
+                .map { it.checkId }
+                .toSet(),
+        )
     }
 
     // ========================================================================
@@ -975,12 +1049,13 @@ class CheckRunTest {
         val dir = tempDir()
         val cfg = writeConfig(dir, writeChecksYaml(dir))
         val err = ArrayList<String>()
-        val code = AppMain.run(
-            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "NOPE"),
-            env = emptyMap(),
-            out = {},
-            err = { err += it },
-        )
+        val code =
+            AppMain.run(
+                arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "NOPE"),
+                env = emptyMap(),
+                out = {},
+                err = { err += it },
+            )
         assertEquals(AppMain.EXIT_CONFIG_ERROR, code, err.joinToString("\n"))
         assertTrue(err.any { it.contains("NOPE") }, err.toString())
     }
@@ -998,15 +1073,19 @@ class CheckRunTest {
             """
             oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}
             oecm.checks.config=${writeChecksYaml(dir).asPropsValue()}
-            """.trimIndent().let { it + "\n" }.toByteArray(),
+            """.trimIndent()
+                .let {
+                    it + "\n"
+                }.toByteArray(),
         )
         val err = ArrayList<String>()
-        val code = AppMain.run(
-            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1"),
-            env = emptyMap(),
-            out = {},
-            err = { err += it },
-        )
+        val code =
+            AppMain.run(
+                arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1"),
+                env = emptyMap(),
+                out = {},
+                err = { err += it },
+            )
         assertEquals(CheckRunCommand.EXIT_DEVICE_REFUSED, code, err.joinToString("\n"))
         assertTrue(
             err.any { it.contains("HOST_KEY_UNCONFIGURED") } || err.any { it.contains("主机密钥") },
@@ -1026,15 +1105,19 @@ class CheckRunTest {
             cfg,
             """
             oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}
-            """.trimIndent().let { it + "\n" }.toByteArray(),
+            """.trimIndent()
+                .let {
+                    it + "\n"
+                }.toByteArray(),
         )
         val err = ArrayList<String>()
-        val code = AppMain.run(
-            arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1"),
-            env = emptyMap(),
-            out = {},
-            err = { err += it },
-        )
+        val code =
+            AppMain.run(
+                arrayOf("--config=${cfg.asPropsValue()}", "check", "run", "PORT1"),
+                env = emptyMap(),
+                out = {},
+                err = { err += it },
+            )
         assertEquals(AppMain.EXIT_CONFIG_ERROR, code, err.joinToString("\n"))
         assertTrue(err.any { it.contains(ConfigKeys.CHECKS_CONFIG) }, err.toString())
     }
@@ -1064,31 +1147,45 @@ class CheckRunTest {
     // ========================================================================
 
     /** 最小的 CheckItem 替身：只实现 run 的行为由调用方给定。 */
-    private class StubItem(override val id: String, private val body: (CheckContext) -> Report) : CheckItem {
+    private class StubItem(
+        override val id: String,
+        private val body: (CheckContext) -> Report,
+    ) : CheckItem {
         override val interval: Duration = Duration.ofMinutes(5)
         override val descriptor: PluginDescriptor = PluginDescriptor(id = "stub-$id", spiVersion = "1.0.0")
+
         override fun onLoad(ctx: com.oecm.plugin.CoreContext) = Unit
+
         override fun onStart() = Unit
+
         override fun onStop() = Unit
+
         override fun onUnload() = Unit
+
         override suspend fun run(ctx: CheckContext): Report = body(ctx)
     }
 
     /** 空快照：这些用例验的是 notRun 的分类与计划，不验判据本身，故给一份"没有数据"的快照。 */
-    private fun fakeSnapshot(): DeviceSnapshot = DeviceSnapshot(
-        deviceRef = DeviceRef("d1"),
-        takenAt = java.time.Instant.parse("2026-01-01T00:00:00Z"),
-        components = emptyList(),
-        opticalPorts = emptyMap(),
-        crossLinks = emptyList(),
-        alarms = emptyList(),
-        missingPaths = emptySet(),
-    )
+    private fun fakeSnapshot(): DeviceSnapshot =
+        DeviceSnapshot(
+            deviceRef = DeviceRef("d1"),
+            takenAt = java.time.Instant.parse("2026-01-01T00:00:00Z"),
+            components = emptyList(),
+            opticalPorts = emptyMap(),
+            crossLinks = emptyList(),
+            alarms = emptyList(),
+            missingPaths = emptySet(),
+        )
 
-    private fun sampleProfile() = com.oecm.host.device.DeviceProfile(
-        id = "PORT1",
-        host = "127.0.0.1",
-        credential = com.oecm.host.device.CredentialRef.Store("port1"),
-        hostKey = com.oecm.southbound.transport.netconf.HostKeyPolicy.KnownHosts(Path.of("/etc/oecm/known_hosts")),
-    )
+    private fun sampleProfile() =
+        com.oecm.host.device.DeviceProfile(
+            id = "PORT1",
+            host = "127.0.0.1",
+            credential =
+                com.oecm.host.device.CredentialRef
+                    .Store("port1"),
+            hostKey =
+                com.oecm.southbound.transport.netconf.HostKeyPolicy
+                    .KnownHosts(Path.of("/etc/oecm/known_hosts")),
+        )
 }

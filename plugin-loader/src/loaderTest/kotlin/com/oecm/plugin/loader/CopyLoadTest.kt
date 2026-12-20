@@ -31,7 +31,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class CopyLoadTest : LoaderTestBase() {
-
     private val harnesses = ArrayList<Harness>()
 
     private fun harness(): Harness = newHarness().also { harnesses.add(it) }
@@ -62,13 +61,17 @@ class CopyLoadTest : LoaderTestBase() {
 
         val copy = h.loader.loadedCopyPathForTest("copy-basic")
         assertNotNull(copy, "装载后的插件必须有加载副本")
-        assertNotEquals(original.toAbsolutePath(), copy!!.toAbsolutePath(),
-            "★ 类加载器不得打开 plugins/ 里的原件——否则 Windows 上原件会被句柄钉住")
+        assertNotEquals(
+            original.toAbsolutePath(),
+            copy!!.toAbsolutePath(),
+            "★ 类加载器不得打开 plugins/ 里的原件——否则 Windows 上原件会被句柄钉住",
+        )
 
         assertTrue(Files.isRegularFile(copy), "副本必须真的落盘：$copy")
         assertTrue(copy.startsWith(copyDirOf(h)), "副本必须放在私有目录里：$copy")
         assertEquals(
-            original.toFile().readBytes().toList(), copy.toFile().readBytes().toList(),
+            original.toFile().readBytes().toList(),
+            copy.toFile().readBytes().toList(),
             "副本内容必须与原件逐字节一致（否则加载的是别的东西）",
         )
         // ★★ 最关键的一条：**类加载器实际持有的 URL** 必须指向副本。
@@ -77,11 +80,14 @@ class CopyLoadTest : LoaderTestBase() {
         //    变异验证专门打这个洞：把 loadLocked 改回 rec.jarPath，本断言必红。
         val urls = h.loader.classLoaderUrlsForTest("copy-basic")
         assertEquals(
-            listOf(copy.toUri().toURL().toString()), urls,
+            listOf(copy.toUri().toURL().toString()),
+            urls,
             "★ 类加载器的 URL 必须指向副本（这是「打开的是哪一份文件」的直接证据）",
         )
-        assertTrue(urls.none { it.endsWith("/${original.fileName}") },
-            "类加载器不得持有 plugins/ 里的原件 URL：$urls")
+        assertTrue(
+            urls.none { it.endsWith("/${original.fileName}") },
+            "类加载器不得持有 plugins/ 里的原件 URL：$urls",
+        )
 
         // 原件仍在（我们只是复制，没有搬走）
         assertTrue(Files.exists(original), "复制成功后原件必须还在原位")
@@ -92,7 +98,11 @@ class CopyLoadTest : LoaderTestBase() {
         val h = harness()
         val jar = h.fakePlugin(simpleSpec(id = "copy-hash"))
         h.loader.discoverAndStart()
-        val first = h.loader.loadedCopyPathForTest("copy-hash")!!.fileName.toString()
+        val first =
+            h.loader
+                .loadedCopyPathForTest("copy-hash")!!
+                .fileName
+                .toString()
 
         assertTrue(first.startsWith("copy-hash-"), "副本名应以插件 id 开头便于排查：$first")
         assertTrue(first.endsWith(".jar"))
@@ -104,7 +114,11 @@ class CopyLoadTest : LoaderTestBase() {
         h.loader.unload("copy-hash")
         val newJar = h.fakePlugin(simpleSpec(id = "copy-hash").copy(provides = listOf("extra-cap@1.0.0")))
         h.loader.discoverAndStart()
-        val second = h.loader.loadedCopyPathForTest("copy-hash")!!.fileName.toString()
+        val second =
+            h.loader
+                .loadedCopyPathForTest("copy-hash")!!
+                .fileName
+                .toString()
         assertNotEquals(first, second, "内容变了副本名就该变；复用旧名字会撞上可能仍被锁住的旧文件")
         assertTrue(Files.exists(newJar))
     }
@@ -128,8 +142,10 @@ class CopyLoadTest : LoaderTestBase() {
         // ② 插件仍然可用 —— 且这里刻意调用一个**尚未加载过**的方法：
         //    它的方法体里 new 了匿名 Runnable（PluginClass$2），属于插件类加载器，
         //    此刻只能从**副本**里加载。这比"调一个已经加载过的类"强得多。
-        assertFalse(snap.callBoolean("submissionRejected"),
-            "原件已删，插件仍应从副本加载类并正常工作")
+        assertFalse(
+            snap.callBoolean("submissionRejected"),
+            "原件已删，插件仍应从副本加载类并正常工作",
+        )
         assertEquals(PluginState.STARTED, h.loader.status("decoupled")?.state)
     }
 
@@ -146,8 +162,11 @@ class CopyLoadTest : LoaderTestBase() {
         val replacement = h.buildOnly(simpleSpec(id = "atomic").copy(provides = listOf("v2@1.0.0")))
         Files.copy(replacement, jar, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
 
-        assertEquals(bytesBefore, copyBefore.toFile().readBytes().toList(),
-            "★ 副本内容必须不变：原件被覆盖不得影响正在运行的实例（原子性）")
+        assertEquals(
+            bytesBefore,
+            copyBefore.toFile().readBytes().toList(),
+            "★ 副本内容必须不变：原件被覆盖不得影响正在运行的实例（原子性）",
+        )
         assertEquals(PluginState.STARTED, h.loader.status("atomic")?.state)
         // 运行中的插件不受影响：仍能正常内省
         assertNotNull(FakePlugins.snapshot(h.loader, "atomic"))
@@ -179,8 +198,10 @@ class CopyLoadTest : LoaderTestBase() {
         h.loader.discoverAndStart()
 
         assertEquals(PluginState.DISABLED, h.loader.status("flaky-copy")?.state)
-        assertNull(h.loader.loadedCopyPathForTest("flaky-copy"),
-            "停用路径也必须清掉副本（否则每次坏插件都在私有目录里留一份垃圾）")
+        assertNull(
+            h.loader.loadedCopyPathForTest("flaky-copy"),
+            "停用路径也必须清掉副本（否则每次坏插件都在私有目录里留一份垃圾）",
+        )
         assertTrue(listCopies(h).isEmpty(), "私有目录里不该有残留：${listCopies(h)}")
     }
 
@@ -208,8 +229,11 @@ class CopyLoadTest : LoaderTestBase() {
         assertFalse(Files.exists(orphan), "没有任何在册记录引用的副本必须被清掉")
         assertFalse(Files.exists(tmp), "崩溃残留的临时文件必须被清掉")
         assertTrue(Files.exists(keptCopy), "★ 在册插件的副本必须被保留（它正在被类加载器使用）")
-        assertEquals(listOf(keptCopy.fileName.toString()), listCopies(h),
-            "清扫后目录里只应剩在册插件的副本：${listCopies(h)}")
+        assertEquals(
+            listOf(keptCopy.fileName.toString()),
+            listCopies(h),
+            "清扫后目录里只应剩在册插件的副本：${listCopies(h)}",
+        )
     }
 
     @Test
@@ -243,8 +267,11 @@ class CopyLoadTest : LoaderTestBase() {
         //    真正的判据是在册集合没变（不能拿返回值当"有没有发现"）。
         val secondRun = h.loader.discoverAndStart()
         assertEquals(emptyList<String>(), secondRun, "已在跑的插件不该被重复启动")
-        assertEquals(listOf("solo"), h.loader.statuses().map { it.id },
-            "私有目录不得变成插件来源（副本名里带哈希段，一旦被当成插件就会出现伪 id）")
+        assertEquals(
+            listOf("solo"),
+            h.loader.statuses().map { it.id },
+            "私有目录不得变成插件来源（副本名里带哈希段，一旦被当成插件就会出现伪 id）",
+        )
     }
 
     @Test
@@ -254,8 +281,11 @@ class CopyLoadTest : LoaderTestBase() {
         h.loader.discoverAndStart()
 
         val dir = copyDirOf(h)
-        assertEquals(h.pluginsDir.resolve(PluginJarCache.DIR_NAME), dir,
-            "副本目录应在 plugins/ 内（运维搬走 plugins/ 即带走全部状态）")
+        assertEquals(
+            h.pluginsDir.resolve(PluginJarCache.DIR_NAME),
+            dir,
+            "副本目录应在 plugins/ 内（运维搬走 plugins/ 即带走全部状态）",
+        )
         assertTrue(dir.fileName.toString().startsWith("."), "以点号开头，运维一眼能看出它不是插件")
         assertTrue(Files.isDirectory(dir))
     }

@@ -30,56 +30,77 @@ import com.oecm.southbound.model.SentryDirection
 import com.oecm.southbound.model.SentryState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.time.Clock
-import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 
 class InspectionRunsTest {
-
     private val t0: Instant = Instant.parse("2026-10-28T08:00:00Z")
 
     /** 可推进的时钟（过期用例要"过 30 分钟"，不能真等）。 */
-    private class MutableClock(var now: Instant) : Clock() {
+    private class MutableClock(
+        var now: Instant,
+    ) : Clock() {
         override fun getZone(): ZoneOffset = ZoneOffset.UTC
+
         override fun withZone(zone: java.time.ZoneId): Clock = this
+
         override fun instant(): Instant = now
     }
 
-    private fun port(name: String, sentry: Boolean = true, power: Double = -10.0): OpticalPort = OpticalPort(
-        ownerComponent = name,
-        inputPower = com.oecm.southbound.model.OpticalPower(instant = power),
-        sentryConfig = if (sentry) {
-            listOf(SentryConfig(SentryDirection.IN, SentryState.NORMAL), SentryConfig(SentryDirection.OUT, SentryState.NORMAL))
-        } else {
-            emptyList()
-        },
-    )
+    private fun port(
+        name: String,
+        sentry: Boolean = true,
+        power: Double = -10.0,
+    ): OpticalPort =
+        OpticalPort(
+            ownerComponent = name,
+            inputPower =
+                com.oecm.southbound.model
+                    .OpticalPower(instant = power),
+            sentryConfig =
+                if (sentry) {
+                    listOf(
+                        SentryConfig(SentryDirection.IN, SentryState.NORMAL),
+                        SentryConfig(SentryDirection.OUT, SentryState.NORMAL),
+                    )
+                } else {
+                    emptyList()
+                },
+        )
 
     private fun snapshotOf(
         ports: Map<String, OpticalPort> = mapOf("PORT-1-1-1" to port("PORT-1-1-1")),
         alarms: List<Alarm> = emptyList(),
-    ): DeviceSnapshot = DeviceSnapshot(
-        deviceRef = DeviceRef("DEV-1"),
-        takenAt = t0,
-        components = ports.keys.map { Component(name = it, description = "P1OM256", type = null, operStatus = null) },
-        opticalPorts = ports,
-        crossLinks = emptyList(),
-        alarms = alarms,
-    )
+    ): DeviceSnapshot =
+        DeviceSnapshot(
+            deviceRef = DeviceRef("DEV-1"),
+            takenAt = t0,
+            components =
+                ports.keys.map {
+                    Component(
+                        name = it,
+                        description = "P1OM256",
+                        type = null,
+                        operStatus = null,
+                    )
+                },
+            opticalPorts = ports,
+            crossLinks = emptyList(),
+            alarms = alarms,
+        )
 
-    private fun runWith(snapshot: DeviceSnapshot): InspectionRun = InspectionRun(
-        device = "DEV-1",
-        snapshot = snapshot,
-        steps = emptyMap(),
-        createdAt = t0,
-        lastTouchedAt = t0,
-    )
+    private fun runWith(snapshot: DeviceSnapshot): InspectionRun =
+        InspectionRun(
+            device = "DEV-1",
+            snapshot = snapshot,
+            steps = emptyMap(),
+            createdAt = t0,
+            lastTouchedAt = t0,
+        )
 
     /**
      * 直接驱动**记账**（`RunLedger` 是纯函数：不建链、不取数、不碰 runtime）。
@@ -93,15 +114,16 @@ class InspectionRunsTest {
         summary: List<Pair<String, String>> = emptyList(),
         reportId: String? = null,
         durationMs: Long = 0,
-    ): StepOutcome = RunLedger.commit(
-        run = run,
-        step = step,
-        merged = merged,
-        summary = summary,
-        durationMs = durationMs,
-        now = t0,
-        reportId = reportId,
-    )
+    ): StepOutcome =
+        RunLedger.commit(
+            run = run,
+            step = step,
+            merged = merged,
+            summary = summary,
+            durationMs = durationMs,
+            now = t0,
+            reportId = reportId,
+        )
 
     private fun ok(outcome: StepOutcome): StepOutcome.Ok = outcome as StepOutcome.Ok
 
@@ -134,7 +156,8 @@ class InspectionRunsTest {
         val a = snapshotOf(linkedMapOf("P1" to port("P1", power = -10.0)))
         val b = snapshotOf(linkedMapOf("P1" to port("P1", power = -9.0)))
         assertEquals(
-            Canonical.sentryProjection(a), Canonical.sentryProjection(b),
+            Canonical.sentryProjection(a),
+            Canonical.sentryProjection(b),
             "功率变化与『哨兵要写哪些口』无关 ⇒ 投影必须相同（否则会白清 sentry）",
         )
         val c = snapshotOf(linkedMapOf("P1" to port("P1", sentry = false)))

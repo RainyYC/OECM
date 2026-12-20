@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Test
  *    键格式若被任一方绕过（各自手写拼串），这组测试会失败。
  */
 class MissingPathKeyTest {
-
     @Test
     @DisplayName("唯一构造入口产出 §15 规定的格式")
     fun `key format matches spec`() {
@@ -57,12 +56,13 @@ class MissingPathKeyTest {
     @Test
     @DisplayName("往返一致：of() 产出的键必能被 parseOrNull 解析回等值键")
     fun `roundtrip is stable`() {
-        val cases = listOf(
-            "PORT-1-1-1" to "optical-port/state/input-power",
-            "PORT-1-1-SR1" to "optical-port/state/input-power/instant",
-            "PORT-1-11-ST1" to "optical-port/state/output-power",
-            "MON-1-1-MONT" to "properties/property[rx-port-fault]/state/value",
-        )
+        val cases =
+            listOf(
+                "PORT-1-1-1" to "optical-port/state/input-power",
+                "PORT-1-1-SR1" to "optical-port/state/input-power/instant",
+                "PORT-1-11-ST1" to "optical-port/state/output-power",
+                "MON-1-1-MONT" to "properties/property[rx-port-fault]/state/value",
+            )
         for ((comp, leaf) in cases) {
             val key = MissingPathKey.of(comp, leaf)
             assertEquals(key, MissingPathKey.parseOrNull(key.value))
@@ -99,21 +99,21 @@ class MissingPathKeyTest {
  *    两种错法都不抛异常，只会给出相反结论。故此处钉死两条路径互不影响。
  */
 class MissingSemanticsTest {
-
     private val device = DeviceRef("test-device")
 
     @Test
     @DisplayName("isMissing 仅对真正未返回的叶命中")
     fun `isMissing hits only recorded paths`() {
-        val snapshot = DeviceSnapshot(
-            deviceRef = device,
-            takenAt = java.time.Instant.EPOCH,
-            components = emptyList(),
-            opticalPorts = emptyMap(),
-            crossLinks = emptyList(),
-            alarms = emptyList(),
-            missingPaths = setOf(MissingPathKey.of("PORT-1-1-MONT", "optical-port/state/output-power")),
-        )
+        val snapshot =
+            DeviceSnapshot(
+                deviceRef = device,
+                takenAt = java.time.Instant.EPOCH,
+                components = emptyList(),
+                opticalPorts = emptyMap(),
+                crossLinks = emptyList(),
+                alarms = emptyList(),
+                missingPaths = setOf(MissingPathKey.of("PORT-1-1-MONT", "optical-port/state/output-power")),
+            )
 
         assertTrue(snapshot.isMissing("PORT-1-1-MONT", "optical-port/state/output-power"))
         assertFalse(snapshot.isMissing("PORT-1-1-MONT", "optical-port/state/input-power"))
@@ -124,10 +124,11 @@ class MissingSemanticsTest {
     @DisplayName("值为 -60.0 是【真实测量值】，与缺失是两回事——不得互相推导")
     fun `sentinel value is not absence`() {
         // 叶存在且值 = -60.0（无光）：真实测量值
-        val port = OpticalPort(
-            ownerComponent = "PORT-1-1-1",
-            inputPower = OpticalPower(instant = -60.0),
-        )
+        val port =
+            OpticalPort(
+                ownerComponent = "PORT-1-1-1",
+                inputPower = OpticalPower(instant = -60.0),
+            )
         // 叶不存在：整体为 null
         val absentPort = OpticalPort(ownerComponent = "PORT-1-1-MONT", inputPower = null)
 
@@ -136,15 +137,16 @@ class MissingSemanticsTest {
         assertNull(absentPort.inputPower)
 
         // 缺失记录只应来自"节点不存在"，不得由 -60.0 触发
-        val snapshot = DeviceSnapshot(
-            deviceRef = device,
-            takenAt = java.time.Instant.EPOCH,
-            components = emptyList(),
-            opticalPorts = mapOf("PORT-1-1-1" to port, "PORT-1-1-MONT" to absentPort),
-            crossLinks = emptyList(),
-            alarms = emptyList(),
-            missingPaths = setOf(MissingPathKey.of("PORT-1-1-MONT", "optical-port/state/input-power")),
-        )
+        val snapshot =
+            DeviceSnapshot(
+                deviceRef = device,
+                takenAt = java.time.Instant.EPOCH,
+                components = emptyList(),
+                opticalPorts = mapOf("PORT-1-1-1" to port, "PORT-1-1-MONT" to absentPort),
+                crossLinks = emptyList(),
+                alarms = emptyList(),
+                missingPaths = setOf(MissingPathKey.of("PORT-1-1-MONT", "optical-port/state/input-power")),
+            )
         assertFalse(
             snapshot.isMissing("PORT-1-1-1", "optical-port/state/input-power"),
             "值为 -60.0 的口不得被判为缺失",
@@ -157,7 +159,6 @@ class MissingSemanticsTest {
  * 枚举解析的容忍性（§11 B2 / B3：全集未知，不得崩溃）。
  */
 class EnumParsingTest {
-
     @Nested
     @DisplayName("带 YANG 命名空间前缀")
     inner class NamespacedValues {

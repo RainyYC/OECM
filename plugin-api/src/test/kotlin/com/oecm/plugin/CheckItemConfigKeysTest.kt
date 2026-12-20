@@ -17,16 +17,20 @@ import java.time.Duration
  *    **运行时**（而不是编译期）以最难查的方式失效——故这里钉住它。
  */
 class CheckItemConfigKeysTest {
-
     /** 完全按扩展前的写法实现的检查项：不覆写 `configKeys`。 */
     private class LegacyCheckItem : CheckItem {
         override val id: String = "1"
         override val interval: Duration = Duration.ofMinutes(5)
         override val descriptor: PluginDescriptor = PluginDescriptor("legacy", "1.0.0")
+
         override fun onLoad(ctx: CoreContext) = Unit
+
         override fun onStart() = Unit
+
         override fun onStop() = Unit
+
         override fun onUnload() = Unit
+
         override suspend fun run(ctx: CheckContext): Report = Report(id, emptyList())
     }
 
@@ -63,19 +67,25 @@ class CheckItemConfigKeysTest {
     }
 
     private class FakeCheckContext : CheckContext {
-        override val snapshot: DeviceSnapshot = DeviceSnapshot(
-            deviceRef = com.oecm.southbound.model.DeviceRef("10.1.0.1"),
-            takenAt = java.time.Instant.EPOCH,
-            components = emptyList(),
-            opticalPorts = emptyMap(),
-            crossLinks = emptyList(),
-            alarms = emptyList(),
-        )
-        override val config: CheckConfigView = object : CheckConfigView {
-            override fun get(key: String): String? = null
-            override fun getList(key: String): List<String> = emptyList()
-            override fun raw(): Map<String, Any?> = emptyMap()
-        }
+        override val snapshot: DeviceSnapshot =
+            DeviceSnapshot(
+                deviceRef =
+                    com.oecm.southbound.model
+                        .DeviceRef("10.1.0.1"),
+                takenAt = java.time.Instant.EPOCH,
+                components = emptyList(),
+                opticalPorts = emptyMap(),
+                crossLinks = emptyList(),
+                alarms = emptyList(),
+            )
+        override val config: CheckConfigView =
+            object : CheckConfigView {
+                override fun get(key: String): String? = null
+
+                override fun getList(key: String): List<String> = emptyList()
+
+                override fun raw(): Map<String, Any?> = emptyMap()
+            }
         override val clock: java.time.Clock = java.time.Clock.systemUTC()
     }
 }

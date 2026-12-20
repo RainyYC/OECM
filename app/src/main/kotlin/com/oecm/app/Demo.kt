@@ -86,8 +86,10 @@ class SampleSet(
         /** 从 classpath 读取；缺任何一个都直接抛（示例数据缺失是部署错误，不是可降级项）。 */
         fun fromClasspath(dir: String = DEFAULT_DIR): SampleSet {
             fun read(name: String): String =
-                SampleSet::class.java.getResourceAsStream("$dir/$name")
-                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                SampleSet::class.java
+                    .getResourceAsStream("$dir/$name")
+                    ?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }
                     ?: error(
                         "找不到 demo 样本：$dir/$name（应由 mock-device 的 " +
                             "resources/scenarios/sample/ 提供；生产分发包不含 mock-device，" +
@@ -126,21 +128,22 @@ data class DemoReport(
     val portCount: Int get() = opticalPorts.size
     val boardCount: Int get() = components.size - portCount
 
-    fun render(): String = buildString {
-        appendLine("=== §2 设备无关链路（§5.1）：传输层 → 解析器 → 快照 → 报告 ===")
-        appendLine("设备        : $device")
-        appendLine("链路阶段    : ${stages.joinToString(" → ")}")
-        appendLine("组件        : ${components.size}（板卡 $boardCount / 光口 $portCount）")
-        appendLine("交叉        : ${crossLinks.size}")
-        appendLine("告警        : ${alarms.size}（空是正常态，§4.3）")
-        appendLine("未返回的叶  : ${missingPaths.size} 条（§13.4 的『该叶本次未返回』）")
-        if (components.isNotEmpty()) appendLine("组件清单    : " + components.joinToString("、") { it.name })
-        missingPaths.take(5).forEach { appendLine("  · 缺叶 $it") }
-        if (missingPaths.size > 5) appendLine("  · …（共 ${missingPaths.size} 条）")
-        appendLine("说明        : 本段不执行检查项——「跑出检查结果」需要检查引擎（P3），")
-        appendLine("              引擎负责按 §15 构造 CheckContext 并注入快照与判据配置。")
-        append("（全程无真机：进程内 mock 设备 + 真实传输层 + 真实解析器）")
-    }
+    fun render(): String =
+        buildString {
+            appendLine("=== §2 设备无关链路（§5.1）：传输层 → 解析器 → 快照 → 报告 ===")
+            appendLine("设备        : $device")
+            appendLine("链路阶段    : ${stages.joinToString(" → ")}")
+            appendLine("组件        : ${components.size}（板卡 $boardCount / 光口 $portCount）")
+            appendLine("交叉        : ${crossLinks.size}")
+            appendLine("告警        : ${alarms.size}（空是正常态，§4.3）")
+            appendLine("未返回的叶  : ${missingPaths.size} 条（§13.4 的『该叶本次未返回』）")
+            if (components.isNotEmpty()) appendLine("组件清单    : " + components.joinToString("、") { it.name })
+            missingPaths.take(5).forEach { appendLine("  · 缺叶 $it") }
+            if (missingPaths.size > 5) appendLine("  · …（共 ${missingPaths.size} 条）")
+            appendLine("说明        : 本段不执行检查项——「跑出检查结果」需要检查引擎（P3），")
+            appendLine("              引擎负责按 §15 构造 CheckContext 并注入快照与判据配置。")
+            append("（全程无真机：进程内 mock 设备 + 真实传输层 + 真实解析器）")
+        }
 }
 
 /**
@@ -161,44 +164,54 @@ data class PluginEvidence(
     val startedIds: List<String>
         get() = statuses.filter { it.state == PluginState.STARTED }.map { it.id }
 
-    fun render(): String = buildString {
-        appendLine("=== §1 插件热插拔证据（P2）：装载 → 能力注册 → 启动 → 落审计 ===")
-        installedJar?.let { appendLine("本次装载的jar: $it") }
-        appendLine("插件目录    : $pluginsDir")
-        if (statuses.isEmpty()) {
-            appendLine("插件状态    : （无已发现插件）")
-            appendLine("              把插件 jar 放进上面的目录，或用 oecm.demo.pluginJar 指定一个路径")
-        } else {
-            statuses.forEach { s ->
-                appendLine("插件状态    : ${s.state}  ${s.id}  原因=${s.reason ?: "-"}")
+    fun render(): String =
+        buildString {
+            appendLine("=== §1 插件热插拔证据（P2）：装载 → 能力注册 → 启动 → 落审计 ===")
+            installedJar?.let { appendLine("本次装载的jar: $it") }
+            appendLine("插件目录    : $pluginsDir")
+            if (statuses.isEmpty()) {
+                appendLine("插件状态    : （无已发现插件）")
+                appendLine("              把插件 jar 放进上面的目录，或用 oecm.demo.pluginJar 指定一个路径")
+            } else {
+                statuses.forEach { s ->
+                    appendLine("插件状态    : ${s.state}  ${s.id}  原因=${s.reason ?: "-"}")
+                }
+            }
+            if (capabilities.isEmpty()) {
+                appendLine("能力注册表  : （空：没有插件成功注册能力）")
+            } else {
+                capabilities.forEach { c ->
+                    appendLine("能力注册表  : ${c.capability}  ← ${c.pluginId}")
+                }
+            }
+            appendLine("审计动作    : ${auditActions.joinToString(", ").ifEmpty { "（无）" }}")
+            appendLine("受管资源    : $managedResources 项（装载期不应持有；卸载后必须归零，§6.3）")
+            if (statuses.any { it.state == PluginState.BLOCKED || it.state == PluginState.DISABLED }) {
+                appendLine(
+                    "⚠️ 有插件未启动：BLOCKED = 等依赖（可自愈），DISABLED = 需人工修（spiVersion/jar）。" +
+                        "两者都必须带原因——只打状态名等于让人去翻日志。",
+                )
             }
         }
-        if (capabilities.isEmpty()) {
-            appendLine("能力注册表  : （空：没有插件成功注册能力）")
-        } else {
-            capabilities.forEach { c ->
-                appendLine("能力注册表  : ${c.capability}  ← ${c.pluginId}")
-            }
-        }
-        appendLine("审计动作    : ${auditActions.joinToString(", ").ifEmpty { "（无）" }}")
-        appendLine("受管资源    : $managedResources 项（装载期不应持有；卸载后必须归零，§6.3）")
-        if (statuses.any { it.state == PluginState.BLOCKED || it.state == PluginState.DISABLED }) {
-            appendLine(
-                "⚠️ 有插件未启动：BLOCKED = 等依赖（可自愈），DISABLED = 需人工修（spiVersion/jar）。" +
-                    "两者都必须带原因——只打状态名等于让人去翻日志。",
-            )
-        }
-    }
 
     companion object {
         /** 从**活着的**加载器与审计出口收集（不重跑装配，看到的即进程真实状态）。 */
-        fun collect(loader: PluginLoader, audit: AuditLog, installedJar: String? = null): PluginEvidence =
+        fun collect(
+            loader: PluginLoader,
+            audit: AuditLog,
+            installedJar: String? = null,
+        ): PluginEvidence =
             PluginEvidence(
                 pluginsDir = loader.pluginsDir,
                 installedJar = installedJar,
                 statuses = loader.statuses(),
                 capabilities = loader.registry.snapshot().sortedBy { it.capability.name },
-                auditActions = audit.snapshot().map { it.action }.distinct().sorted(),
+                auditActions =
+                    audit
+                        .snapshot()
+                        .map { it.action }
+                        .distinct()
+                        .sorted(),
                 managedResources = loader.totalManagedResources(),
             )
     }
@@ -206,7 +219,6 @@ data class PluginEvidence(
 
 /** 无设备端到端链路（§5.1）。 */
 object DemoPipeline {
-
     /** 链路阶段名（断言与报告共用同一组常量，避免"报告说跑了、测试查的是别的字符串"）。 */
     object Stage {
         const val TRANSPORT = "transport"
@@ -246,15 +258,16 @@ object DemoPipeline {
 
         // ── 2. 组装快照（§13.2 / §15）──
         stages += Stage.SNAPSHOT
-        val snapshot = DeviceSnapshot(
-            deviceRef = device,
-            takenAt = Instant.now(clock),
-            components = parsed.components,
-            opticalPorts = parsed.opticalPorts,
-            crossLinks = cross.value,
-            alarms = alarms.value,
-            missingPaths = parsed.missingPaths + cross.missingPaths + alarms.missingPaths,
-        )
+        val snapshot =
+            DeviceSnapshot(
+                deviceRef = device,
+                takenAt = Instant.now(clock),
+                components = parsed.components,
+                opticalPorts = parsed.opticalPorts,
+                crossLinks = cross.value,
+                alarms = alarms.value,
+                missingPaths = parsed.missingPaths + cross.missingPaths + alarms.missingPaths,
+            )
 
         return DemoReport(
             device = device.opaqueId,
@@ -284,7 +297,6 @@ object DemoPipeline {
  *    `NotImplementedError` 的替身来驱动它。
  */
 object DemoCommand {
-
     /** 依赖（mock-device / 真实传输层）尚未实现时的退出码。 */
     const val EXIT_DEPENDENCY_MISSING: Int = 3
 
@@ -325,57 +337,60 @@ object DemoCommand {
 
         // ── §2 设备无关链路（§5.1）──
         val demo = config.demo
-        val handle = try {
-            deviceFactory(
-                MockDeviceConfig(
-                    port = demo.port,
-                    username = demo.username,
-                    password = demo.password,
-                    responses = sampleScript(samples),
-                    defaultResponse = samples.getComponentsReply,
-                ),
-            )
-        } catch (e: NotImplementedError) {
-            out(
-                "[demo] §2 未跑：进程内 mock 设备依赖尚未落地（${e.message}）。" +
-                    "本命令已按冻结签名装配完毕；mock-device 与真实传输层落地后重跑即可。" +
-                    "§1 的插件证据不依赖它们（上面已给出）。" +
-                    "想现在就验证链路，请跑 :app:test 的 DemoPipelineTest（它用 fake transport）。",
-            )
-            return EXIT_DEPENDENCY_MISSING
-        }
-
-        handle.use { dev ->
-            val device = DeviceRef(dev.host)
-            val transport = try {
-                transportFactory(
-                    NetconfConnectConfig(
-                        host = dev.host,
-                        port = dev.port,
-                        username = dev.username,
-                        password = dev.password,
-                        // ⚠️ **仅演示路径**：mock 设备用的是临时主机密钥，known_hosts 里必然没有它，
-                        //    故这里必须显式选择"不校验对端身份"。名字里的 Insecure 是刻意的——
-                        //    它绝不能被设为 app 的默认（真机路径未配置信任锚时**拒绝连接**，
-                        //    见 CredentialSessionFactory）。启用该策略时传输层会自己打 WARN。
-                        hostKeyPolicy = HostKeyPolicy.InsecureAcceptAnyHostKey,
+        val handle =
+            try {
+                deviceFactory(
+                    MockDeviceConfig(
+                        port = demo.port,
+                        username = demo.username,
+                        password = demo.password,
+                        responses = sampleScript(samples),
+                        defaultResponse = samples.getComponentsReply,
                     ),
                 )
             } catch (e: NotImplementedError) {
-                out("[demo] §2 未跑：真实传输层尚未落地（${e.message}）——mock 设备已起在 ${dev.host}:${dev.port}。")
+                out(
+                    "[demo] §2 未跑：进程内 mock 设备依赖尚未落地（${e.message}）。" +
+                        "本命令已按冻结签名装配完毕；mock-device 与真实传输层落地后重跑即可。" +
+                        "§1 的插件证据不依赖它们（上面已给出）。" +
+                        "想现在就验证链路，请跑 :app:test 的 DemoPipelineTest（它用 fake transport）。",
+                )
                 return EXIT_DEPENDENCY_MISSING
             }
 
-            transport.use {
-                val report = try {
-                    DemoPipeline.run(device = device, transport = it, samples = samples)
-                } catch (e: NotImplementedError) {
-                    out(
-                        "[demo] §2 中断在传输层/RPC 阶段：依赖尚未落地（${e.message}）。" +
-                            "mock 设备实际端口=${dev.port}——监听已建立，说明『只差传输层实现』本身是有价值的证据。",
+        handle.use { dev ->
+            val device = DeviceRef(dev.host)
+            val transport =
+                try {
+                    transportFactory(
+                        NetconfConnectConfig(
+                            host = dev.host,
+                            port = dev.port,
+                            username = dev.username,
+                            password = dev.password,
+                            // ⚠️ **仅演示路径**：mock 设备用的是临时主机密钥，known_hosts 里必然没有它，
+                            //    故这里必须显式选择"不校验对端身份"。名字里的 Insecure 是刻意的——
+                            //    它绝不能被设为 app 的默认（真机路径未配置信任锚时**拒绝连接**，
+                            //    见 CredentialSessionFactory）。启用该策略时传输层会自己打 WARN。
+                            hostKeyPolicy = HostKeyPolicy.InsecureAcceptAnyHostKey,
+                        ),
                     )
+                } catch (e: NotImplementedError) {
+                    out("[demo] §2 未跑：真实传输层尚未落地（${e.message}）——mock 设备已起在 ${dev.host}:${dev.port}。")
                     return EXIT_DEPENDENCY_MISSING
                 }
+
+            transport.use {
+                val report =
+                    try {
+                        DemoPipeline.run(device = device, transport = it, samples = samples)
+                    } catch (e: NotImplementedError) {
+                        out(
+                            "[demo] §2 中断在传输层/RPC 阶段：依赖尚未落地（${e.message}）。" +
+                                "mock 设备实际端口=${dev.port}——监听已建立，说明『只差传输层实现』本身是有价值的证据。",
+                        )
+                        return EXIT_DEPENDENCY_MISSING
+                    }
                 out(report.render())
                 // ⚠️ 诚实标注（与 §2 的"本段不执行检查项"同一个风格）：
                 //    演示路径**没有**校验对端身份，这是 mock 场景的必需让步，
@@ -402,14 +417,15 @@ object DemoCommand {
      *    故这里同时给出两种键：RPC 里出现的关键子树名，以及整段 RPC 原文。
      *    多给键不会有害（匹配不上就落到 defaultResponse），少给才会让 demo 静默跑偏。
      */
-    internal fun sampleScript(samples: SampleSet): Map<String, String> = mapOf(
-        "<components" to samples.getComponentsReply,
-        "<links" to samples.getCrossLinksReply,
-        "<topologies" to samples.getTopologiesReply,
-        "<alarms" to samples.getAlarmsReply,
-        "components" to samples.getComponentsReply,
-        "links" to samples.getCrossLinksReply,
-        "topologies" to samples.getTopologiesReply,
-        "alarms" to samples.getAlarmsReply,
-    )
+    internal fun sampleScript(samples: SampleSet): Map<String, String> =
+        mapOf(
+            "<components" to samples.getComponentsReply,
+            "<links" to samples.getCrossLinksReply,
+            "<topologies" to samples.getTopologiesReply,
+            "<alarms" to samples.getAlarmsReply,
+            "components" to samples.getComponentsReply,
+            "links" to samples.getCrossLinksReply,
+            "topologies" to samples.getTopologiesReply,
+            "alarms" to samples.getAlarmsReply,
+        )
 }

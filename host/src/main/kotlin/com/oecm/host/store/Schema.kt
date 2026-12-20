@@ -88,8 +88,8 @@ object DeviceCredentials : Table("device_credentials") {
 /** 每次刷新一条（**追加型**）。 */
 object DataChanges : Table("data_changes") {
     val id = long("id").autoIncrement()
-    val deviceId = text("device_id")          // ⚠️ 故意不设外键：历史要活过设备删除
-    val generation = integer("generation")    // 与 Devices.generation 对齐
+    val deviceId = text("device_id") // ⚠️ 故意不设外键：历史要活过设备删除
+    val generation = integer("generation") // 与 Devices.generation 对齐
     val at = long("at")
     val step = text("step")
     val attemptId = text("attempt_id")
@@ -119,14 +119,14 @@ object DataChanges : Table("data_changes") {
 /** 轻量结论快照：回答"上周三这台设备判过 PASS 吗"（不存完整报告）。 */
 object InspectionOutcomes : Table("inspection_outcomes") {
     val id = long("id").autoIncrement()
-    val deviceId = text("device_id")          // 不设外键：历史独立活
+    val deviceId = text("device_id") // 不设外键：历史独立活
     val generation = integer("generation")
     val at = long("at")
     val pass = integer("pass")
     val fail = integer("fail")
     val dataMissing = integer("data_missing")
     val notRun = integer("not_run")
-    val verdict = text("verdict")             // PASS / FAIL / UNKNOWN
+    val verdict = text("verdict") // PASS / FAIL / UNKNOWN
     val rulesDigest = text("rules_digest")
     val inputsDigest = text("inputs_digest")
     val actor = text("actor")

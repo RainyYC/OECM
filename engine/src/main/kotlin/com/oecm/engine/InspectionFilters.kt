@@ -65,7 +65,6 @@ enum class SnapshotStep(
  * （见 southbound 的 `NetconfSessionProtocol.rpc`），故这里不写 —— 写了反而会被替换掉。
  */
 object InspectionFilters {
-
     /** openconfig platform（components / optical-ports / transceiver）。 */
     const val NS_OC_PLATFORM: String = "http://openconfig.net/yang/platform"
 
@@ -90,10 +89,11 @@ object InspectionFilters {
     const val LABEL_ALARMS: String = "get-alarms"
 
     /** 1. 全量 components（**一次**取回全部 296 个组件 + 284 个光口）。 */
-    fun components(): Rpc = Rpc(
-        xml = NetconfRpcTemplates.get("""<components xmlns="$NS_OC_PLATFORM"/>"""),
-        label = LABEL_COMPONENTS,
-    )
+    fun components(): Rpc =
+        Rpc(
+            xml = NetconfRpcTemplates.get("""<components xmlns="$NS_OC_PLATFORM"/>"""),
+            label = LABEL_COMPONENTS,
+        )
 
     /**
      * 2. 交叉 links。
@@ -101,10 +101,11 @@ object InspectionFilters {
      * ⚠️ 这是 [SnapshotStep.CROSS_LINKS]，取不到时的语义见
      *    [CrossLinksUnavailableException]：**不得降级成"无交叉"**。
      */
-    fun crossLinks(): Rpc = Rpc(
-        xml = NetconfRpcTemplates.get("""<links xmlns="$NS_HW_DC_OXC_CROSS"/>"""),
-        label = LABEL_CROSS_LINKS,
-    )
+    fun crossLinks(): Rpc =
+        Rpc(
+            xml = NetconfRpcTemplates.get("""<links xmlns="$NS_HW_DC_OXC_CROSS"/>"""),
+            label = LABEL_CROSS_LINKS,
+        )
 
     /**
      * 3. 拓扑登记（整棵 topologies 子树）。
@@ -112,22 +113,25 @@ object InspectionFilters {
      * ⚠️ 与 links 一样是**整棵子树**取数：不得按 oxc-port 逐个过滤
      *    （那就是 §4.8 禁止的逐口路径，284 口 P95 640s）。
      */
-    fun topologies(): Rpc = Rpc(
-        xml = NetconfRpcTemplates.get("""<topologies xmlns="$NS_HW_DC_OXC_TOPOLOGY"/>"""),
-        label = LABEL_TOPOLOGIES,
-    )
+    fun topologies(): Rpc =
+        Rpc(
+            xml = NetconfRpcTemplates.get("""<topologies xmlns="$NS_HW_DC_OXC_TOPOLOGY"/>"""),
+            label = LABEL_TOPOLOGIES,
+        )
 
     /** 4. 当前告警（设备当前为空，返回 `<data/>` 是**正常态**，不是错误，§4.3）。 */
-    fun alarms(): Rpc = Rpc(
-        xml = NetconfRpcTemplates.get("""<system xmlns="$NS_OC_SYSTEM"><alarms/></system>"""),
-        label = LABEL_ALARMS,
-    )
+    fun alarms(): Rpc =
+        Rpc(
+            xml = NetconfRpcTemplates.get("""<system xmlns="$NS_OC_SYSTEM"><alarms/></system>"""),
+            label = LABEL_ALARMS,
+        )
 
     /** 按步骤取模板（让 [NetconfSnapshotLoader] 的循环保持单一形状）。 */
-    fun of(step: SnapshotStep): Rpc = when (step) {
-        SnapshotStep.COMPONENTS -> components()
-        SnapshotStep.CROSS_LINKS -> crossLinks()
-        SnapshotStep.TOPOLOGIES -> topologies()
-        SnapshotStep.ALARMS -> alarms()
-    }
+    fun of(step: SnapshotStep): Rpc =
+        when (step) {
+            SnapshotStep.COMPONENTS -> components()
+            SnapshotStep.CROSS_LINKS -> crossLinks()
+            SnapshotStep.TOPOLOGIES -> topologies()
+            SnapshotStep.ALARMS -> alarms()
+        }
 }

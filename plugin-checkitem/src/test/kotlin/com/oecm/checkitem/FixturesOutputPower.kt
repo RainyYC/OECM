@@ -25,17 +25,23 @@ internal sealed interface OutPortFx {
     val name: String
 
     /** 有 optical-port 容器且 output-power 返回了实测值（`-60.0` 也是**真实测量值**）。 */
-    data class WithPower(override val name: String, val dbm: Double) : OutPortFx
+    data class WithPower(
+        override val name: String,
+        val dbm: Double,
+    ) : OutPortFx
 
     /** 有容器，但 output-power 叶为 null（本次没读到）。 */
-    data class NoLeaf(override val name: String) : OutPortFx
+    data class NoLeaf(
+        override val name: String,
+    ) : OutPortFx
 
     /** 连 optical-port 容器都没有（ST1-4 这类"存在但无光数据"的口）。 */
-    data class NoContainer(override val name: String) : OutPortFx
+    data class NoContainer(
+        override val name: String,
+    ) : OutPortFx
 }
 
 internal object OutPowerFx {
-
     val PORT_NAME_PREFIX: String = "PORT-"
 
     /**
@@ -43,24 +49,29 @@ internal object OutPowerFx {
      *
      * ⚠️ 这份表在**测试**里是对的：它是"配置长什么样"的示例，不是被测代码里的常量。
      */
-    val ROLE_TABLE: List<Map<String, Any?>> = listOf(
-        mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-(B?[0-9]{1,3})$"),
-        mapOf("role" to "SR1", "ports" to listOf("PORT-1-1-SR1")),
-        mapOf("role" to "SR2", "ports" to listOf("PORT-1-1-SR2")),
-        mapOf("role" to "MONT", "ports" to listOf("PORT-1-1-MONT", "PORT-1-11-MONT")),
-        mapOf("role" to "MONR", "ports" to listOf("PORT-1-1-MONR", "PORT-1-11-MONR")),
-        mapOf("role" to "ST1", "ports" to listOf("PORT-1-11-ST1")),
-        mapOf("role" to "ST2", "ports" to listOf("PORT-1-11-ST2")),
-        mapOf("role" to "ST3", "ports" to listOf("PORT-1-11-ST3")),
-        mapOf("role" to "ST4", "ports" to listOf("PORT-1-11-ST4")),
-    )
+    val ROLE_TABLE: List<Map<String, Any?>> =
+        listOf(
+            mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-(B?[0-9]{1,3})$"),
+            mapOf("role" to "SR1", "ports" to listOf("PORT-1-1-SR1")),
+            mapOf("role" to "SR2", "ports" to listOf("PORT-1-1-SR2")),
+            mapOf("role" to "MONT", "ports" to listOf("PORT-1-1-MONT", "PORT-1-11-MONT")),
+            mapOf("role" to "MONR", "ports" to listOf("PORT-1-1-MONR", "PORT-1-11-MONR")),
+            mapOf("role" to "ST1", "ports" to listOf("PORT-1-11-ST1")),
+            mapOf("role" to "ST2", "ports" to listOf("PORT-1-11-ST2")),
+            mapOf("role" to "ST3", "ports" to listOf("PORT-1-11-ST3")),
+            mapOf("role" to "ST4", "ports" to listOf("PORT-1-11-ST4")),
+        )
 
     /** 只含业务口规则：用它时候选集恰好就是 §2 说的 272 个业务口。 */
-    val BUSINESS_ROLE_TABLE: List<Map<String, Any?>> = listOf(
-        mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-(B?[0-9]{1,3})$"),
-    )
+    val BUSINESS_ROLE_TABLE: List<Map<String, Any?>> =
+        listOf(
+            mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-(B?[0-9]{1,3})$"),
+        )
 
-    fun lit(name: String, dbm: Double): OutPortFx = OutPortFx.WithPower(name, dbm)
+    fun lit(
+        name: String,
+        dbm: Double,
+    ): OutPortFx = OutPortFx.WithPower(name, dbm)
 
     /** 空闲业务口的正常形态：真实测量值 -60.0 dBm（不是缺失）。 */
     fun dark(name: String): OutPortFx = OutPortFx.WithPower(name, -60.0)
@@ -70,16 +81,16 @@ internal object OutPowerFx {
     fun noContainer(name: String): OutPortFx = OutPortFx.NoContainer(name)
 
     /** §2 的口数：256 个数字业务口 + 16 个 B 口 = 272，全部 -60.0。 */
-    fun businessPorts(): List<OutPortFx> =
-        (1..256).map { dark("PORT-1-1-$it") } + (1..16).map { dark("PORT-1-1-B$it") }
+    fun businessPorts(): List<OutPortFx> = (1..256).map { dark("PORT-1-1-$it") } + (1..16).map { dark("PORT-1-1-B$it") }
 
     /** 哨兵光源口 ST1-4：正常态"有光"（§2 检查项 6 的判据 != -60.0）。 */
-    fun sourcePorts(): List<OutPortFx> = listOf(
-        lit("PORT-1-11-ST1", 3.5),
-        lit("PORT-1-11-ST2", 4.2),
-        lit("PORT-1-11-ST3", 5.0),
-        lit("PORT-1-11-ST4", 6.1),
-    )
+    fun sourcePorts(): List<OutPortFx> =
+        listOf(
+            lit("PORT-1-11-ST1", 3.5),
+            lit("PORT-1-11-ST2", 4.2),
+            lit("PORT-1-11-ST3", 5.0),
+            lit("PORT-1-11-ST4", 6.1),
+        )
 
     fun missingOutput(name: String): MissingPathKey = MissingPathKey.of(name, PortPowerLeaf.OUTPUT.leafPath)
 
@@ -89,21 +100,26 @@ internal object OutPowerFx {
         links: List<CrossLink> = emptyList(),
         extraComponents: List<Component> = emptyList(),
     ): DeviceSnapshot {
-        val components = ports.map {
-            Component(name = it.name, description = null, type = ComponentType.PORT, operStatus = null)
-        } + extraComponents
-        val optical = ports.mapNotNull { p ->
-            when (p) {
-                is OutPortFx.WithPower -> p.name to OpticalPort(
-                    ownerComponent = p.name,
-                    outputPower = OpticalPower(instant = p.dbm),
-                )
+        val components =
+            ports.map {
+                Component(name = it.name, description = null, type = ComponentType.PORT, operStatus = null)
+            } + extraComponents
+        val optical =
+            ports
+                .mapNotNull { p ->
+                    when (p) {
+                        is OutPortFx.WithPower ->
+                            p.name to
+                                OpticalPort(
+                                    ownerComponent = p.name,
+                                    outputPower = OpticalPower(instant = p.dbm),
+                                )
 
-                is OutPortFx.NoLeaf -> p.name to OpticalPort(ownerComponent = p.name, outputPower = null)
+                        is OutPortFx.NoLeaf -> p.name to OpticalPort(ownerComponent = p.name, outputPower = null)
 
-                is OutPortFx.NoContainer -> null
-            }
-        }.toMap()
+                        is OutPortFx.NoContainer -> null
+                    }
+                }.toMap()
         return DeviceSnapshot(
             deviceRef = DeviceRef("OXC-1"),
             takenAt = Instant.parse("2026-01-01T00:00:00Z"),
@@ -118,7 +134,6 @@ internal object OutPowerFx {
 
 /** 检查项 4 / 6 的配置构造（§14.3 的形状 + role_rules）。 */
 internal object CfgOutPower {
-
     /** 检查项 4：业务口空闲无光判据（`== value_dbm`）。 */
     @Suppress("LongParameterList")
     fun check4(
@@ -131,7 +146,18 @@ internal object CfgOutPower {
         missingDataPolicy: String? = null,
         boardModel: String? = null,
         includeRule: Boolean = true,
-    ): Map<String, Any?> = build(valueDbm, kind, scopeRoles, crossAware, roleRules, notApplicable, missingDataPolicy, boardModel, includeRule)
+    ): Map<String, Any?> =
+        build(
+            valueDbm,
+            kind,
+            scopeRoles,
+            crossAware,
+            roleRules,
+            notApplicable,
+            missingDataPolicy,
+            boardModel,
+            includeRule,
+        )
 
     /** 检查项 6：ST1-4 必须有光判据（`!= value_dbm`）。 */
     @Suppress("LongParameterList")
@@ -145,7 +171,18 @@ internal object CfgOutPower {
         missingDataPolicy: String? = null,
         boardModel: String? = null,
         includeRule: Boolean = true,
-    ): Map<String, Any?> = build(valueDbm, kind, scopeRoles, crossAware, roleRules, notApplicable, missingDataPolicy, boardModel, includeRule)
+    ): Map<String, Any?> =
+        build(
+            valueDbm,
+            kind,
+            scopeRoles,
+            crossAware,
+            roleRules,
+            notApplicable,
+            missingDataPolicy,
+            boardModel,
+            includeRule,
+        )
 
     @Suppress("LongParameterList")
     private fun build(
@@ -179,8 +216,12 @@ internal object CfgOutPower {
     }
 }
 
-internal fun runOutputPower(snapshot: DeviceSnapshot, config: Map<String, Any?>): List<CheckResult> =
-    runItem(OutputPowerCheckItem(), snapshot, config)
+internal fun runOutputPower(
+    snapshot: DeviceSnapshot,
+    config: Map<String, Any?>,
+): List<CheckResult> = runItem(OutputPowerCheckItem(), snapshot, config)
 
-internal fun runSourceOutputPower(snapshot: DeviceSnapshot, config: Map<String, Any?>): List<CheckResult> =
-    runItem(SourceOutputPowerCheckItem(), snapshot, config)
+internal fun runSourceOutputPower(
+    snapshot: DeviceSnapshot,
+    config: Map<String, Any?>,
+): List<CheckResult> = runItem(SourceOutputPowerCheckItem(), snapshot, config)

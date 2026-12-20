@@ -20,7 +20,6 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 一次调用的记录。
@@ -53,7 +52,6 @@ class FakeSession(
     /** 每次 RPC 的模拟耗时（毫秒）。**必须 > 0**，否则并发窗口不存在。 */
     private val latencyMillis: Long = 20,
 ) : NetconfSession {
-
     override val openedAt: Instant = Instant.now()
 
     @Volatile
@@ -113,7 +111,7 @@ class FakeSession(
                     startNanos = startNanos,
                     endNanos = System.nanoTime(),
                     threadName = Thread.currentThread().name,
-                )
+                ),
             )
             inFlight.decrementAndGet()
         }
@@ -165,7 +163,6 @@ class FakeSession(
 class FakeSessionFactory(
     private val latencyMillis: Long = 20,
 ) : SessionFactory {
-
     val opened: MutableList<FakeSession> = CopyOnWriteArrayList()
 
     /** 按设备统计建链次数。 */

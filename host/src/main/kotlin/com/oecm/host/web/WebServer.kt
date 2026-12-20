@@ -79,7 +79,10 @@ data class WebResponse(
     companion object {
         const val JSON: String = "application/json; charset=utf-8"
 
-        fun json(body: String, status: Int = 200): WebResponse = WebResponse(status, body)
+        fun json(
+            body: String,
+            status: Int = 200,
+        ): WebResponse = WebResponse(status, body)
 
         /**
          * 错误响应。
@@ -88,8 +91,11 @@ data class WebResponse(
          *    错误信息里经常夹带内部路径、类名、甚至设备地址；
          *    而"为什么失败"应该去**审计与服务端日志**里看（那里有主体与来源）。
          */
-        fun error(status: Int, code: String, message: String): WebResponse =
-            json("""{"error":${quote(code)},"message":${quote(message)}}""", status)
+        fun error(
+            status: Int,
+            code: String,
+            message: String,
+        ): WebResponse = json("""{"error":${quote(code)},"message":${quote(message)}}""", status)
 
         /**
          * 最小 JSON 字符串转义。
@@ -99,20 +105,21 @@ data class WebResponse(
          *    某个字符（`\u2028`、控制字符）上分叉，而症状是"偶发 JSON 解析失败"。
          *    故这里保留为全项目唯一实现。
          */
-        fun quote(s: String): String = buildString {
-            append('"')
-            for (c in s) {
-                when (c) {
-                    '"' -> append("\\\"")
-                    '\\' -> append("\\\\")
-                    '\n' -> append("\\n")
-                    '\r' -> append("\\r")
-                    '\t' -> append("\\t")
-                    else -> if (c < ' ') append("\\u%04x".format(c.code)) else append(c)
+        fun quote(s: String): String =
+            buildString {
+                append('"')
+                for (c in s) {
+                    when (c) {
+                        '"' -> append("\\\"")
+                        '\\' -> append("\\\\")
+                        '\n' -> append("\\n")
+                        '\r' -> append("\\r")
+                        '\t' -> append("\\t")
+                        else -> if (c < ' ') append("\\u%04x".format(c.code)) else append(c)
+                    }
                 }
+                append('"')
             }
-            append('"')
-        }
     }
 }
 
@@ -142,7 +149,6 @@ fun interface WebHandler {
  *  7. 日志与审计里**不得回显令牌**。
  */
 interface WebServer : AutoCloseable {
-
     /** 实际监听端口（`port = 0` 启动后由 OS 分配，这里给出真实值）；未启动时为 -1。 */
     val port: Int
 
@@ -161,14 +167,18 @@ interface WebServer : AutoCloseable {
      *
      * ⚠️ 只允许在 [start] **之前**注册（装配期一次性接线）：
      *    允许运行期注册会让"路由集合"可变，而路由集合是审计与鉴权判定的输入。
-     */
-    /**
+     *
      * 注册一条路由**并声明它的访问策略**。
      *
      * ⚠️ 策略是**必填**的（旧的三参数重载已删除）：漏声明在编译期就过不去，
      *    而不是等到运行期"默认放行"。见 [AccessPolicy] 的说明。
      */
-    fun register(method: String, path: String, policy: AccessPolicy, handler: WebHandler)
+    fun register(
+        method: String,
+        path: String,
+        policy: AccessPolicy,
+        handler: WebHandler,
+    )
 
     /**
      * 注册一条路由并显式指定请求体上限（字节）。
@@ -207,4 +217,7 @@ interface WebServer : AutoCloseable {
  *    没人监听的端口，症状是"连接被拒"，而真正的原因（端口冲突）无人得知。
  *    本系统的立场一贯是：宁可启动失败并说清原因，也不要带着错误配置继续跑。
  */
-class WebServerStartupException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+class WebServerStartupException(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)

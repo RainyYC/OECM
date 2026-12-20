@@ -26,7 +26,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class DeviceChangeRequestTest {
-
     @AfterEach
     fun tearDown() {
         runCatching { CredentialStore.clear() }
@@ -62,12 +61,23 @@ class DeviceChangeRequestTest {
         )
     }
 
-    private fun tokenOf(authFile: Path, source: String): String =
-        Files.readAllLines(authFile)
+    private fun tokenOf(
+        authFile: Path,
+        source: String,
+    ): String =
+        Files
+            .readAllLines(authFile)
             .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith(source) }
-            .trim().split(Regex("\\s+"))[0]
+            .trim()
+            .split(Regex("\\s+"))[0]
 
-    private fun call(port: Int, method: String, path: String, token: String?, body: String? = null): HttpResponse<String> {
+    private fun call(
+        port: Int,
+        method: String,
+        path: String,
+        token: String?,
+        body: String? = null,
+    ): HttpResponse<String> {
         val b = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Content-Type", "application/json")
         token?.let { b.header("Authorization", "Bearer $it") }
         when (method) {
@@ -78,11 +88,17 @@ class DeviceChangeRequestTest {
         return HttpClient.newHttpClient().send(b.build(), HttpResponse.BodyHandlers.ofString())
     }
 
-    private fun field(body: String, name: String): String =
-        Regex("\"$name\":\"([^\"]*)\"").find(body)?.groupValues?.get(1) ?: ""
+    private fun field(
+        body: String,
+        name: String,
+    ): String = Regex("\"$name\":\"([^\"]*)\"").find(body)?.groupValues?.get(1) ?: ""
 
     /** 人直接加一台动态设备（管理路由）——用于给申请链准备目标。 */
-    private fun addDevice(port: Int, human: String, id: String) {
+    private fun addDevice(
+        port: Int,
+        human: String,
+        id: String,
+    ) {
         val res = call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, human, """{"id":"$id","host":"10.9.9.9"}""")
         assertEquals(200, res.statusCode(), res.body())
     }
@@ -93,7 +109,9 @@ class DeviceChangeRequestTest {
 
     @Test
     @DisplayName("★★★ 覆盖凭据全链：agent 申请（202）⇒ 人批准（要 confirm）⇒ 执行（要 confirm）⇒ 凭据换了")
-    fun `credential overwrite requires challenge`(@TempDir dir: Path) {
+    fun `credential overwrite requires challenge`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         val human = tokenOf(runtime.config.web.authFile, "human")
@@ -103,10 +121,14 @@ class DeviceChangeRequestTest {
             addDevice(port, human, "DYN1")
 
             // ① agent 申请（口令**不在申请里**：它只在执行时提交）
-            val created = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, agent,
-                """{"kind":"device.credential.write","device":"DYN1","reason":"换操作账号"}""",
-            )
+            val created =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_REQUESTS,
+                    agent,
+                    """{"kind":"device.credential.write","device":"DYN1","reason":"换操作账号"}""",
+                )
             assertEquals(202, created.statusCode(), created.body())
             val requestId = field(created.body(), "id")
             val digest = field(created.body(), "paramsDigest")
@@ -124,29 +146,45 @@ class DeviceChangeRequestTest {
             assertFalse(pending.body().contains("\"username\""), "待批列表不得含用户名")
 
             // ③ 批准：★ 覆盖凭据必须先过挑战 ⇒ 缺 confirm / confirm 写错都 409
-            val noChallenge = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_APPROVE, human,
-                """{"id":"$requestId","digest":"$digest"}""",
-            )
+            val noChallenge =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_APPROVE,
+                    human,
+                    """{"id":"$requestId","digest":"$digest"}""",
+                )
             assertEquals(409, noChallenge.statusCode(), noChallenge.body())
             assertTrue(noChallenge.body().contains("challenge_mismatch"), noChallenge.body())
-            val wrongChallenge = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_APPROVE, human,
-                """{"id":"$requestId","digest":"$digest","confirm":"OTHER"}""",
-            )
+            val wrongChallenge =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_APPROVE,
+                    human,
+                    """{"id":"$requestId","digest":"$digest","confirm":"OTHER"}""",
+                )
             assertEquals(409, wrongChallenge.statusCode(), wrongChallenge.body())
-            val approved = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_APPROVE, human,
-                """{"id":"$requestId","digest":"$digest","confirm":"DYN1"}""",
-            )
+            val approved =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_APPROVE,
+                    human,
+                    """{"id":"$requestId","digest":"$digest","confirm":"DYN1"}""",
+                )
             assertEquals(200, approved.statusCode(), approved.body())
             assertEquals("APPROVED", field(approved.body(), "state"), approved.body())
 
             // ④ 执行：★ 也必须回传 confirm=<设备 id>
-            val executeNoChallenge = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_EXECUTE, agent,
-                """{"id":"$requestId","username":"ops-ro","password":"$password"}""",
-            )
+            val executeNoChallenge =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_EXECUTE,
+                    agent,
+                    """{"id":"$requestId","username":"ops-ro","password":"$password"}""",
+                )
             assertEquals(409, executeNoChallenge.statusCode(), executeNoChallenge.body())
             assertTrue(executeNoChallenge.body().contains("challenge_mismatch"), executeNoChallenge.body())
             assertFalse(
@@ -155,22 +193,37 @@ class DeviceChangeRequestTest {
             )
             assertEquals(null, CredentialStore.get("DYN1"), "★ 挑战没过 ⇒ 内存里也不许有")
 
-            val executed = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_EXECUTE, agent,
-                """{"id":"$requestId","confirm":"DYN1","username":"ops-ro","password":"$password"}""",
-            )
+            val executed =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_EXECUTE,
+                    agent,
+                    """{"id":"$requestId","confirm":"DYN1","username":"ops-ro","password":"$password"}""",
+                )
             assertEquals(202, executed.statusCode(), executed.body())
             // ★ 回执不含口令、也不含 username（连 length 之外的任何东西都不给）
             assertFalse(executed.body().contains(password), "★ 口令绝不回显：${executed.body()}")
             assertFalse(executed.body().contains("ops-ro"), "★ username 也不回显：${executed.body()}")
             assertEquals(password.length.toString(), field(executed.body(), "password_len"))
-            assertEquals(password, CredentialStore.get("DYN1")!!.password.revealForSessionUse().concatToString())
+            assertEquals(
+                password,
+                CredentialStore
+                    .get("DYN1")!!
+                    .password
+                    .revealForSessionUse()
+                    .concatToString(),
+            )
 
             // ⑤ ★★ 票单次消费：同一条再执行 ⇒ 409 already_consumed
-            val again = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_EXECUTE, agent,
-                """{"id":"$requestId","confirm":"DYN1","username":"x","password":"y"}""",
-            )
+            val again =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_EXECUTE,
+                    agent,
+                    """{"id":"$requestId","confirm":"DYN1","username":"x","password":"y"}""",
+                )
             assertEquals(409, again.statusCode(), again.body())
             assertTrue(again.body().contains("already_consumed"), again.body())
 
@@ -195,7 +248,9 @@ class DeviceChangeRequestTest {
 
     @Test
     @DisplayName("★ Agent 打不动写类路由、也批准不了（403/403）；申请链是它唯一的表达")
-    fun `agent can only request`(@TempDir dir: Path) {
+    fun `agent can only request`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         val human = tokenOf(runtime.config.web.authFile, "human")
@@ -204,23 +259,40 @@ class DeviceChangeRequestTest {
             // 直接写类：403（能力上不可达）
             assertEquals(
                 403,
-                call(port, "POST", DeviceAdminRoutes.PATH_DEVICES, agent, """{"id":"DYN9","host":"10.0.0.9"}""").statusCode(),
+                call(
+                    port,
+                    "POST",
+                    DeviceAdminRoutes.PATH_DEVICES,
+                    agent,
+                    """{"id":"DYN9","host":"10.0.0.9"}""",
+                ).statusCode(),
             )
             // 申请：allowed（device.request 在它的上限里）
-            val created = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, agent,
-                """{"kind":"device.add","device":"DYN9","host":"10.0.0.9","port":"830"}""",
-            )
+            val created =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_REQUESTS,
+                    agent,
+                    """{"kind":"device.add","device":"DYN9","host":"10.0.0.9","port":"830"}""",
+                )
             assertEquals(202, created.statusCode(), created.body())
             val id = field(created.body(), "id")
             val digest = field(created.body(), "paramsDigest")
 
             // ① Agent 自己是申请人 ⇒ 看得到自己的那条；但**批准不了**
-            assertEquals(200, call(port, "GET", DeviceChangeRequestRoutes.PATH_REQUESTS + "?id=$id", agent).statusCode())
-            val agentApprove = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_APPROVE, agent,
-                """{"id":"$id","digest":"$digest"}""",
+            assertEquals(
+                200,
+                call(port, "GET", DeviceChangeRequestRoutes.PATH_REQUESTS + "?id=$id", agent).statusCode(),
             )
+            val agentApprove =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_APPROVE,
+                    agent,
+                    """{"id":"$id","digest":"$digest"}""",
+                )
             assertEquals(403, agentApprove.statusCode(), agentApprove.body())
             // ② 列待批也要 approval.decide ⇒ agent 403
             assertEquals(403, call(port, "GET", DeviceChangeRequestRoutes.PATH_REQUESTS, agent).statusCode())
@@ -230,15 +302,25 @@ class DeviceChangeRequestTest {
             assertTrue(early.body().contains("not_approved"), early.body())
 
             // ④ 人批准（摘要防盲签：错摘要 ⇒ 409）
-            val badDigest = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_APPROVE, human,
-                """{"id":"$id","digest":"sha256:0000000000000000"}""",
-            )
+            val badDigest =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_APPROVE,
+                    human,
+                    """{"id":"$id","digest":"sha256:0000000000000000"}""",
+                )
             assertEquals(409, badDigest.statusCode(), badDigest.body())
             assertTrue(badDigest.body().contains("digest_mismatch"), badDigest.body())
             assertEquals(
                 200,
-                call(port, "POST", DeviceChangeRequestRoutes.PATH_APPROVE, human, """{"id":"$id","digest":"$digest"}""").statusCode(),
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_APPROVE,
+                    human,
+                    """{"id":"$id","digest":"$digest"}""",
+                ).statusCode(),
             )
             // ⑤ 执行 ⇒ 设备真的加进来了（PENDING_TRUST：申请里没给锚）
             val executed = call(port, "POST", DeviceChangeRequestRoutes.PATH_EXECUTE, agent, """{"id":"$id"}""")
@@ -252,7 +334,9 @@ class DeviceChangeRequestTest {
 
     @Test
     @DisplayName("★ 别人不能执行我的申请（404 不承认存在）；申请里出现口令形状的字段 ⇒ 400")
-    fun `ownership and no password in request`(@TempDir dir: Path) {
+    fun `ownership and no password in request`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         val human = tokenOf(runtime.config.web.authFile, "human")
@@ -260,20 +344,28 @@ class DeviceChangeRequestTest {
         try {
             addDevice(port, human, "DYN1")
             // 申请里塞口令 ⇒ 400（口令只在执行时提交）
-            val sneaky = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, agent,
-                """{"kind":"device.credential.write","device":"DYN1","password":"SuperSecret123"}""",
-            )
+            val sneaky =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_REQUESTS,
+                    agent,
+                    """{"kind":"device.credential.write","device":"DYN1","password":"SuperSecret123"}""",
+                )
             assertEquals(400, sneaky.statusCode(), sneaky.body())
             assertFalse(sneaky.body().contains("SuperSecret123"), "★ 响应不得回显口令")
 
             // Agent 申请（真实流程：Agent 只能申请）、人批准、人越权执行 ⇒ 404（不承认存在）
             // ⚠️ 2026-11 起**不能自批**（`self_approval`）：所以申请必须由 agent 发起，
             //    批准由人做 —— 这条用例同时验证了"自批被禁"之后的正常链路仍然通。
-            val mine = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, agent,
-                """{"kind":"device.delete","device":"DYN1"}""",
-            )
+            val mine =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_REQUESTS,
+                    agent,
+                    """{"kind":"device.delete","device":"DYN1"}""",
+                )
             assertEquals(202, mine.statusCode(), mine.body())
             val id = field(mine.body(), "id")
             val digest = field(mine.body(), "paramsDigest")
@@ -294,7 +386,9 @@ class DeviceChangeRequestTest {
 
     @Test
     @DisplayName("★ 已在册的 id 再申请加设备 ⇒ 409 device_exists；目标不在册 ⇒ 404；kind 不认识 ⇒ 400")
-    fun `refusals`(@TempDir dir: Path) {
+    fun `refusals`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         val human = tokenOf(runtime.config.web.authFile, "human")
@@ -302,22 +396,34 @@ class DeviceChangeRequestTest {
             // ★ 行为变了（t80）：原来这里是"配置设备的申请 ⇒ 409 device_from_config"，
             //   配置设备那条路径删除后 ⇒ 换成同一条**在册判定**的另一种拒法：
             //   对一台**已经存在**的设备申请"加设备"（重复创建）必须被拒。
-            val dup = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, human,
-                """{"kind":"device.add","device":"CFG1","host":"10.1.2.3"}""",
-            )
+            val dup =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_REQUESTS,
+                    human,
+                    """{"kind":"device.add","device":"CFG1","host":"10.1.2.3"}""",
+                )
             assertEquals(409, dup.statusCode(), dup.body())
             assertTrue(dup.body().contains("device_exists"), dup.body())
-            val nope = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, human,
-                """{"kind":"device.delete","device":"NOPE"}""",
-            )
+            val nope =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_REQUESTS,
+                    human,
+                    """{"kind":"device.delete","device":"NOPE"}""",
+                )
             assertEquals(404, nope.statusCode(), nope.body())
             assertTrue(nope.body().contains("no_device"), nope.body())
-            val badKind = call(
-                port, "POST", DeviceChangeRequestRoutes.PATH_REQUESTS, human,
-                """{"kind":"device.promote","device":"CFG1"}""",
-            )
+            val badKind =
+                call(
+                    port,
+                    "POST",
+                    DeviceChangeRequestRoutes.PATH_REQUESTS,
+                    human,
+                    """{"kind":"device.promote","device":"CFG1"}""",
+                )
             assertEquals(400, badKind.statusCode(), badKind.body())
             // 待批列表里**不该**留下被拒的申请
             assertTrue(
@@ -326,7 +432,12 @@ class DeviceChangeRequestTest {
                 "被拒的申请不该排队",
             )
             // ★ 失败也留痕
-            assertTrue(runtime.audit.snapshot().any { it.action == "device.request" && it.result == "refused:device_exists" })
+            assertTrue(
+                runtime.audit.snapshot().any {
+                    it.action == "device.request" &&
+                        it.result == "refused:device_exists"
+                },
+            )
         } finally {
             runtime.close()
         }

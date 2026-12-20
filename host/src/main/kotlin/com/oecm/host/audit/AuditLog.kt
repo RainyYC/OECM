@@ -56,7 +56,6 @@ import java.util.concurrent.CopyOnWriteArrayList
  *    把入口从类型上拿掉，比在文档里写"请不要删除"有效得多。
  */
 interface AuditLog {
-
     /**
      * 追加一条记录，返回**已分配序号**的记录。
      *
@@ -90,17 +89,17 @@ interface AuditLog {
  *    而"审计只活到重启"等于没有审计。
  */
 class InMemoryAuditLog : AuditLog {
-
     private val lock = Any()
     private val records = ArrayList<AuditRecord>()
     private var nextSeq: Long = 1L
 
     override fun append(record: AuditRecord): AuditRecord {
-        val stamped = synchronized(lock) {
-            val r = record.withSeq(nextSeq++)
-            records += r
-            r
-        }
+        val stamped =
+            synchronized(lock) {
+                val r = record.withSeq(nextSeq++)
+                records += r
+                r
+            }
         notifyAppended(stamped)
         return stamped
     }
@@ -116,7 +115,9 @@ class InMemoryAuditLog : AuditLog {
     private val listeners = CopyOnWriteArrayList<(AuditRecord) -> Unit>()
 
     /** 注册追加回调。回调在**锁外**触发，避免监听方阻塞审计写路径。 */
-    fun onAppend(listener: (AuditRecord) -> Unit) { listeners += listener }
+    fun onAppend(listener: (AuditRecord) -> Unit) {
+        listeners += listener
+    }
 
     private fun notifyAppended(r: AuditRecord) {
         // ⚠️ 监听方的异常**不得**影响审计写入：审计的可靠性优先于下游消费者。
@@ -157,8 +158,9 @@ class InMemoryAuditLog : AuditLog {
  *    故它用普通的写，不受 [OPEN_OPTIONS] 约束。
  * ============================================================================
  */
-class FileAuditLog(private val path: Path) : AuditLog {
-
+class FileAuditLog(
+    private val path: Path,
+) : AuditLog {
     private val lock = Any()
     private val records = ArrayList<AuditRecord>()
     private var nextSeq: Long = 1L
@@ -211,46 +213,47 @@ class FileAuditLog(private val path: Path) : AuditLog {
     }
 
     override fun append(record: AuditRecord): AuditRecord {
-        val written = synchronized(lock) {
-            // ⚠️⚠️ 序号只在**写成功之后**才推进：原来用的是 `nextSeq++`（先自增再写），
-            //    一次写盘失败就会**吃掉一个序号**，下一条记录随即跳号，
-            //    而完整性校验（哈希链/序号连续性）会因此判定整条链断裂。
-            //    一次磁盘抖动不该把审计日志变成"被篡改"的样子。
-            val r = record.withSeq(nextSeq)
-            // 脱敏在落盘前统一做一次（§9.2：兜底比"每个调用点记得脱敏"可靠）
-            val safe = r.withDetail(Redactor.redactMap(r.detail))
-            // 用 Files.write 的**单次调用**追加一条完整记录：
-            // 传入的是一个已经拼好换行的 byte[]，故不存在"写了一半"的中间态
-            // （单次 write 到 O_APPEND 文件在 POSIX 下对小于 PIPE_BUF 之外的写
-            //   不保证原子，但 APPEND 语义保证偏移不冲突；配合下面的末行校验，
-            //   崩溃留下的半行会在下次启动时被 resumeFromExistingFile 拦下）。
-            val encoded = AuditCodec.encodeLine(safe, lastHash)
-            Files.write(
-                path,
-                (encoded + "\n").toByteArray(StandardCharsets.UTF_8),
-                // ⚠️ 展开成 varargs：`Files.write` 只有 OpenOption... 这个重载，
-                //    直接传 Set 会走到"把 Set 当成单个 OpenOption"的歧义上（编译不过）。
-                *OPEN_OPTIONS.toTypedArray(),
-            )
-            // ⚠️ 从**刚写出的那一行**取 hash，而不是重新计算：
-            //    保证内存里的链状态与文件里的字节**逐位一致**。
-            //    若这里改成 `AuditCodec.chainHash(safe, lastHash)`，两者看似相同，
-            //    但一旦 encodeLine 的编码规则将来变化（如多一个字段），
-            //    内存链与实际落盘内容就会静默分叉。
-            lastHash = AuditCodec.decodeLine(encoded)!!.hash
-            // ★ 更新尾部锚点（与"写记录"处在同一临界区内）。
-            //   顺序很重要：**先写记录，后更新锚点**。
-            //   若反过来（先锚点后记录），进程在两步之间崩溃会留下
-            //   "锚点指向一条不存在的记录" → 一次**正常崩溃**被报成篡改。
-            //   当前顺序下崩溃只会让锚点**落后**于文件，而落后是可判定的良性情形
-            //   （见 verifyIntegrity 的处理）。
-            // ★ 走到这里说明记录已经**成功落盘** ⇒ 此刻才推进序号。
-            //   （上面若抛出，nextSeq 保持不变，下一条仍用同一个号，链不会断。）
-            nextSeq = r.seq + 1
-            writeAnchor(r.seq, lastHash)
-            records += safe
-            safe
-        }
+        val written =
+            synchronized(lock) {
+                // ⚠️⚠️ 序号只在**写成功之后**才推进：原来用的是 `nextSeq++`（先自增再写），
+                //    一次写盘失败就会**吃掉一个序号**，下一条记录随即跳号，
+                //    而完整性校验（哈希链/序号连续性）会因此判定整条链断裂。
+                //    一次磁盘抖动不该把审计日志变成"被篡改"的样子。
+                val r = record.withSeq(nextSeq)
+                // 脱敏在落盘前统一做一次（§9.2：兜底比"每个调用点记得脱敏"可靠）
+                val safe = r.withDetail(Redactor.redactMap(r.detail))
+                // 用 Files.write 的**单次调用**追加一条完整记录：
+                // 传入的是一个已经拼好换行的 byte[]，故不存在"写了一半"的中间态
+                // （单次 write 到 O_APPEND 文件在 POSIX 下对小于 PIPE_BUF 之外的写
+                //   不保证原子，但 APPEND 语义保证偏移不冲突；配合下面的末行校验，
+                //   崩溃留下的半行会在下次启动时被 resumeFromExistingFile 拦下）。
+                val encoded = AuditCodec.encodeLine(safe, lastHash)
+                Files.write(
+                    path,
+                    (encoded + "\n").toByteArray(StandardCharsets.UTF_8),
+                    // ⚠️ 展开成 varargs：`Files.write` 只有 OpenOption... 这个重载，
+                    //    直接传 Set 会走到"把 Set 当成单个 OpenOption"的歧义上（编译不过）。
+                    *OPEN_OPTIONS.toTypedArray(),
+                )
+                // ⚠️ 从**刚写出的那一行**取 hash，而不是重新计算：
+                //    保证内存里的链状态与文件里的字节**逐位一致**。
+                //    若这里改成 `AuditCodec.chainHash(safe, lastHash)`，两者看似相同，
+                //    但一旦 encodeLine 的编码规则将来变化（如多一个字段），
+                //    内存链与实际落盘内容就会静默分叉。
+                lastHash = AuditCodec.decodeLine(encoded)!!.hash
+                // ★ 更新尾部锚点（与"写记录"处在同一临界区内）。
+                //   顺序很重要：**先写记录，后更新锚点**。
+                //   若反过来（先锚点后记录），进程在两步之间崩溃会留下
+                //   "锚点指向一条不存在的记录" → 一次**正常崩溃**被报成篡改。
+                //   当前顺序下崩溃只会让锚点**落后**于文件，而落后是可判定的良性情形
+                //   （见 verifyIntegrity 的处理）。
+                // ★ 走到这里说明记录已经**成功落盘** ⇒ 此刻才推进序号。
+                //   （上面若抛出，nextSeq 保持不变，下一条仍用同一个号，链不会断。）
+                nextSeq = r.seq + 1
+                writeAnchor(r.seq, lastHash)
+                records += safe
+                safe
+            }
         // ⚠️ 返回**脱敏后**的记录：调用方看到的应当与落盘的一致，
         //    否则"内存里没有、文件里有"或反之，会让取证时对不上。
         notifyAppended(written)
@@ -265,10 +268,14 @@ class FileAuditLog(private val path: Path) : AuditLog {
      *    把 [snapshot] 当成全量会让"重启后审计历史消失"成为必然。
      */
     fun snapshotFromFile(): List<AuditRecord> =
-        if (!Files.exists(path)) emptyList()
-        else Files.readAllLines(path, StandardCharsets.UTF_8)
-            .filter { it.isNotBlank() }
-            .mapNotNull { AuditCodec.decodeLine(it)?.record }
+        if (!Files.exists(path)) {
+            emptyList()
+        } else {
+            Files
+                .readAllLines(path, StandardCharsets.UTF_8)
+                .filter { it.isNotBlank() }
+                .mapNotNull { AuditCodec.decodeLine(it)?.record }
+        }
 
     override fun snapshot(): List<AuditRecord> = synchronized(lock) { records.toList() }
 
@@ -283,10 +290,11 @@ class FileAuditLog(private val path: Path) : AuditLog {
      *   - 尾部锚点 → **删末行**（链与序号都抓不到的那一种）
      */
     override fun verifyIntegrity(): TamperReport {
-        val (lines, anchor) = synchronized(lock) {
-            if (!Files.exists(path)) return TamperReport.OK
-            Files.readAllLines(path, StandardCharsets.UTF_8) to readAnchor()
-        }
+        val (lines, anchor) =
+            synchronized(lock) {
+                if (!Files.exists(path)) return TamperReport.OK
+                Files.readAllLines(path, StandardCharsets.UTF_8) to readAnchor()
+            }
 
         val chainReport = AuditCodec.verify(lines)
         if (!chainReport.isIntact) return chainReport
@@ -314,9 +322,10 @@ class FileAuditLog(private val path: Path) : AuditLog {
         // 锚点落后于文件：进程在"写完记录、更新锚点前"崩溃的良性情形。
         // ⚠️ 判定的关键是**方向**：只有"锚点对应的 seq 确实存在于文件中"才算良性。
         //    若锚点指向一个**文件中不存在**的 seq，说明文件被截断了（真篡改）。
-        val anchorPoint = dataLines
-            .mapNotNull { AuditCodec.decodeLine(it) }
-            .firstOrNull { it.record.seq == anchorSeq }
+        val anchorPoint =
+            dataLines
+                .mapNotNull { AuditCodec.decodeLine(it) }
+                .firstOrNull { it.record.seq == anchorSeq }
 
         if (anchorPoint != null && anchorPoint.hash == anchorHash) {
             return TamperReport(
@@ -336,7 +345,10 @@ class FileAuditLog(private val path: Path) : AuditLog {
     }
 
     /** 写入尾部锚点（`seq hash` 两列）。允许覆写——它是指针，不是记录。 */
-    private fun writeAnchor(seq: Long, hash: String) {
+    private fun writeAnchor(
+        seq: Long,
+        hash: String,
+    ) {
         Files.write(
             anchorPath,
             "$seq $hash\n".toByteArray(StandardCharsets.UTF_8),
@@ -360,9 +372,14 @@ class FileAuditLog(private val path: Path) : AuditLog {
     val anchorFile: Path get() = anchorPath
 
     private val listeners = CopyOnWriteArrayList<(AuditRecord) -> Unit>()
-    fun onAppend(listener: (AuditRecord) -> Unit) { listeners += listener }
 
-    private fun notifyAppended(r: AuditRecord) { listeners.forEach { runCatching { it(r) } } }
+    fun onAppend(listener: (AuditRecord) -> Unit) {
+        listeners += listener
+    }
+
+    private fun notifyAppended(r: AuditRecord) {
+        listeners.forEach { runCatching { it(r) } }
+    }
 
     companion object {
         /**
@@ -375,10 +392,11 @@ class FileAuditLog(private val path: Path) : AuditLog {
          *
          * 这条断言的价值在于：将来有人为了"性能"改成 `WRITE` 时，测试会红。
          */
-        val OPEN_OPTIONS: Set<java.nio.file.OpenOption> = setOf(
-            StandardOpenOption.CREATE,
-            StandardOpenOption.APPEND,
-        )
+        val OPEN_OPTIONS: Set<java.nio.file.OpenOption> =
+            setOf(
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND,
+            )
 
         init {
             // 双保险：常量本身被改动时直接失败

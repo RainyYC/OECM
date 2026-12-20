@@ -20,8 +20,8 @@
 package com.oecm.mockdevice
 
 import org.apache.sshd.client.SshClient
-import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.client.keyverifier.ServerKeyVerifier
+import org.apache.sshd.client.session.ClientSession
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -38,9 +38,10 @@ import java.util.concurrent.TimeUnit
 @DisplayName("独立假设备：等价于真机（凭据校验 / 持久主机密钥 / 真机式取数）")
 @Timeout(120)
 class StandaloneDeviceEquivalenceTest {
-
     /** 客户端侧的"只看指纹"校验器（真机运维就是这么配的）。 */
-    private class FingerprintOnlyVerifier(private val expected: Set<String>) : ServerKeyVerifier {
+    private class FingerprintOnlyVerifier(
+        private val expected: Set<String>,
+    ) : ServerKeyVerifier {
         override fun verifyServerKey(
             sshClientSession: ClientSession?,
             remoteAddress: SocketAddress?,
@@ -48,8 +49,7 @@ class StandaloneDeviceEquivalenceTest {
         ): Boolean = serverKey != null && HostKey.fingerprintOf(serverKey) in expected
     }
 
-    private fun tempKeyPath(): java.nio.file.Path =
-        Files.createTempDirectory("oecm-standalone-").resolve("hostkey.ser")
+    private fun tempKeyPath(): java.nio.file.Path = Files.createTempDirectory("oecm-standalone-").resolve("hostkey.ser")
 
     /** 独立程序形态的设备（落盘主机密钥 + 真客户端会验的指纹）。 */
     private fun standaloneDevice(
@@ -57,14 +57,15 @@ class StandaloneDeviceEquivalenceTest {
         keyPath: java.nio.file.Path = tempKeyPath(),
         username: String = "mockuser",
         password: String = "mockpass",
-    ): MockDeviceHandle = startMockDevice(
-        MockScenarios.of(scenario).config(
-            port = 0,
-            username = username,
-            password = password,
-            hostKeyPath = keyPath,
-        ),
-    )
+    ): MockDeviceHandle =
+        startMockDevice(
+            MockScenarios.of(scenario).config(
+                port = 0,
+                username = username,
+                password = password,
+                hostKeyPath = keyPath,
+            ),
+        )
 
     /** 连上并认证；[expectedFingerprints] 为 null 时不校验对端身份（仅用于测"连不上"的路径）。 */
     private fun connect(
@@ -81,12 +82,13 @@ class StandaloneDeviceEquivalenceTest {
                 FingerprintOnlyVerifier(expectedFingerprints)
             }
         ssh.start()
-        val session = try {
-            ssh.connect(username, device.host, device.port).verify(15, TimeUnit.SECONDS).session
-        } catch (e: Exception) {
-            ssh.stop()
-            throw e
-        }
+        val session =
+            try {
+                ssh.connect(username, device.host, device.port).verify(15, TimeUnit.SECONDS).session
+            } catch (e: Exception) {
+                ssh.stop()
+                throw e
+            }
         session.addPasswordIdentity(password)
         session.auth().verify(15, TimeUnit.SECONDS)
         return ssh to session
@@ -98,9 +100,13 @@ class StandaloneDeviceEquivalenceTest {
     @DisplayName("★★ 错口令 ⇒ 认证被拒（真机会拒，假设备也必须拒）")
     fun `wrong password is rejected`() {
         standaloneDevice().use { device ->
-            val bad = assertThrows(Exception::class.java) {
-                connect(device, password = "not-the-password").let { it.second.close(); it.first.stop() }
-            }
+            val bad =
+                assertThrows(Exception::class.java) {
+                    connect(device, password = "not-the-password").let {
+                        it.second.close()
+                        it.first.stop()
+                    }
+                }
             assertTrue(
                 bad.message!!.contains("auth", ignoreCase = true) ||
                     bad.message!!.contains("Auth", ignoreCase = true) ||
@@ -116,7 +122,10 @@ class StandaloneDeviceEquivalenceTest {
         standaloneDevice().use { device ->
             assertThrows(Exception::class.java) {
                 connect(device, username = "root", password = device.password)
-                    .let { it.second.close(); it.first.stop() }
+                    .let {
+                        it.second.close()
+                        it.first.stop()
+                    }
             }
         }
     }
@@ -152,11 +161,13 @@ class StandaloneDeviceEquivalenceTest {
             // ② 用一个"看起来合法但不是对端"的指纹 ⇒ 必须在**建立会话之前**被拒
             val wrong = HostKey.fingerprintOf(HostKey.loadOrCreate(null).publicKey)
             assertNotEquals(device.hostKeyFingerprint, wrong)
-            val ex = assertThrows(Exception::class.java) {
-                connect(device, expectedFingerprints = setOf(wrong))
-            }
+            val ex =
+                assertThrows(Exception::class.java) {
+                    connect(device, expectedFingerprints = setOf(wrong))
+                }
             assertTrue(
-                ex.message!!.contains("key") || ex.message!!.contains("Key") ||
+                ex.message!!.contains("key") ||
+                    ex.message!!.contains("Key") ||
                     ex.javaClass.simpleName.contains("Key", ignoreCase = true),
                 "拒绝原因应指向**对端身份**：${ex::class.simpleName}: ${ex.message}",
             )
@@ -170,7 +181,10 @@ class StandaloneDeviceEquivalenceTest {
         val first = standaloneDevice(keyPath = keyPath)
         val firstFingerprint = first.hostKeyFingerprint
         assertTrue(first.hostKeyCreated, "首次应是新建")
-        connect(first).let { it.second.close(); it.first.stop() }
+        connect(first).let {
+            it.second.close()
+            it.first.stop()
+        }
         first.close()
 
         val second = standaloneDevice(keyPath = keyPath)
@@ -179,7 +193,10 @@ class StandaloneDeviceEquivalenceTest {
             assertEquals(firstFingerprint, second.hostKeyFingerprint, "重启后身份必须不变")
             // 客户端仍然只认那个指纹 —— 这就是"把假设备当真机接上去"的样子
             connect(second, expectedFingerprints = setOf(firstFingerprint))
-                .let { it.second.close(); it.first.stop() }
+                .let {
+                    it.second.close()
+                    it.first.stop()
+                }
         } finally {
             second.close()
         }
@@ -221,12 +238,14 @@ class StandaloneDeviceEquivalenceTest {
                 assertTrue(readEom(input).contains("<hello"), "服务端问候应先用 ]]&gt;]]&gt; 发出")
 
                 // 真机式取数：filter 只写 containers/components（与 app 的取数模板同形）
-                val rpc = """<?xml version="1.0" encoding="UTF-8"?>
+                val rpc =
+                    """<?xml version="1.0" encoding="UTF-8"?>
                     |<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="7">
                     |  <get><filter type="subtree">
                     |    <components xmlns="http://openconfig.net/yang/platform"/>
                     |  </filter></get>
-                    |</rpc>""".trimMargin()
+                    |</rpc>
+                    """.trimMargin()
                 out.write(EomFraming.encode(rpc))
                 out.flush()
 
@@ -260,19 +279,22 @@ class StandaloneDeviceEquivalenceTest {
                 out.flush()
                 readEom(input)
 
-                val rpc = """<?xml version="1.0" encoding="UTF-8"?>
+                val rpc =
+                    """<?xml version="1.0" encoding="UTF-8"?>
                     |<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="11">
                     |  <get><filter type="subtree">
                     |    <components xmlns="http://openconfig.net/yang/platform"/>
                     |  </filter></get>
-                    |</rpc>""".trimMargin()
+                    |</rpc>
+                    """.trimMargin()
                 out.write(EomFraming.encode(rpc))
                 out.flush()
                 val reply = readEom(input)
 
                 // ★ 按 DOM 判（不按字符串顺序）：每口 in/out 两条、state 与 key 叶同级、NS 对
                 SentryShape.assertBusinessSentryShape(
-                    "sentry-converging（经真 SSH 取数）", reply,
+                    "sentry-converging（经真 SSH 取数）",
+                    reply,
                     listOf("PORT-1-1-1", "PORT-1-1-2", "PORT-1-1-3", "PORT-1-1-255", "PORT-1-1-256"),
                 )
                 val comps = SentryShape.componentsByName(reply)
@@ -312,7 +334,8 @@ class StandaloneDeviceEquivalenceTest {
                         """<?xml version="1.0" encoding="UTF-8"?>
                            |<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="9">
                            |  <get><filter type="xpath" select="/x"/></get>
-                           |</rpc>""".trimMargin(),
+                           |</rpc>
+                        """.trimMargin(),
                     ),
                 )
                 out.flush()
@@ -336,7 +359,10 @@ class StandaloneDeviceEquivalenceTest {
     }
 
     /** 读一条以 `]]>]]>` 收尾的报文（本组刻意只协商 base:1.0，故全程走它）。 */
-    private fun readEom(input: java.io.InputStream, timeoutMillis: Long = 20_000): String {
+    private fun readEom(
+        input: java.io.InputStream,
+        timeoutMillis: Long = 20_000,
+    ): String {
         val sb = StringBuilder()
         val deadline = System.currentTimeMillis() + timeoutMillis
         val buf = ByteArray(8192)

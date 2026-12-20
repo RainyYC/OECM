@@ -18,9 +18,9 @@
  */
 package com.oecm.app
 
+import com.oecm.host.web.WebResponse
 import com.oecm.southbound.transport.cli.CliCommandOutput
 import com.oecm.southbound.transport.cli.SwitchCliCommands
-import com.oecm.host.web.WebResponse
 import java.time.Instant
 
 /** brief 表解析出的一行端口（未知值保持 null）。 */
@@ -39,7 +39,9 @@ internal data class ParsedSwitchCli(
     val briefRowCount: Int,
 )
 
-internal class SwitchCliParseException(message: String) : Exception(message)
+internal class SwitchCliParseException(
+    message: String,
+) : Exception(message)
 
 /** 采样窗口众数：众数并列时取最小值（按数值升序），不增设并列态。 */
 internal fun modeWindow(windows: Iterable<Int?>): Int? {
@@ -61,29 +63,33 @@ internal fun modeWindow(windows: Iterable<Int?>): Int? {
 }
 
 internal object SwitchPortCliParser {
-
     private val INTERFACE_TOKEN = Regex("^[A-Za-z0-9][A-Za-z0-9/_.:()\\-]*$")
-    private val WINDOW_VALUE = Regex(
-        """(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|秒|分钟)(?![A-Za-z])""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val BLOCK_HEADER = Regex(
-        "^\\s*([A-Za-z0-9][A-Za-z0-9/_.:()\\-]*" + ")" +
-            "\\s+(?:current\\s+state\\s*:|is\\s+(?:up|down)\\b|line\\s+protocol)",
-        RegexOption.IGNORE_CASE,
-    )
-    private val FLOW_STAT_HINT = Regex(
-        """set\s+flow-stat\s+interval\b""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val FLOW_STAT_DIRECTIVE = Regex(
-        """^set\s+flow-stat\s+interval\b""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val FLOW_STAT_INTERVAL_LINE = Regex(
-        """^set\s+flow-stat\s+interval\s+(\d+)$""",
-        RegexOption.IGNORE_CASE,
-    )
+    private val WINDOW_VALUE =
+        Regex(
+            """(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|秒|分钟)(?![A-Za-z])""",
+            RegexOption.IGNORE_CASE,
+        )
+    private val BLOCK_HEADER =
+        Regex(
+            "^\\s*([A-Za-z0-9][A-Za-z0-9/_.:()\\-]*" + ")" +
+                "\\s+(?:current\\s+state\\s*:|is\\s+(?:up|down)\\b|line\\s+protocol)",
+            RegexOption.IGNORE_CASE,
+        )
+    private val FLOW_STAT_HINT =
+        Regex(
+            """set\s+flow-stat\s+interval\b""",
+            RegexOption.IGNORE_CASE,
+        )
+    private val FLOW_STAT_DIRECTIVE =
+        Regex(
+            """^set\s+flow-stat\s+interval\b""",
+            RegexOption.IGNORE_CASE,
+        )
+    private val FLOW_STAT_INTERVAL_LINE =
+        Regex(
+            """^set\s+flow-stat\s+interval\s+(\d+)$""",
+            RegexOption.IGNORE_CASE,
+        )
     private val CLI_ERROR = Regex("""(?:^|\s)(?:Error|Unrecognized)\b""", RegexOption.IGNORE_CASE)
     private const val DEFAULT_FLOW_STAT_WINDOW_SEC = 300
 
@@ -118,35 +124,42 @@ internal object SwitchPortCliParser {
             for (rawLine in text.lines()) {
                 val line = rawLine.trim()
                 if (!FLOW_STAT_DIRECTIVE.containsMatchIn(line)) continue
-                val value = FLOW_STAT_INTERVAL_LINE.matchEntire(line)
-                    ?.groupValues?.get(1)?.toIntOrNull()
-                    ?.takeIf { it > 0 }
+                val value =
+                    FLOW_STAT_INTERVAL_LINE
+                        .matchEntire(line)
+                        ?.groupValues
+                        ?.get(1)
+                        ?.toIntOrNull()
+                        ?.takeIf { it > 0 }
                 if (value == null) configMalformed = true else configuredWindows += value
             }
         }
         val configPresent = configTexts.isNotEmpty()
         val configFailed = configTexts.any { CLI_ERROR.containsMatchIn(it) }
-        val configComplete = configTexts.any { text ->
-            text.isNotBlank() && !CLI_ERROR.containsMatchIn(text) && isCompleteCliResponse(text)
-        }
+        val configComplete =
+            configTexts.any { text ->
+                text.isNotBlank() && !CLI_ERROR.containsMatchIn(text) && isCompleteCliResponse(text)
+            }
         // 配置查询是当前采集器的窗口来源。命令报错或响应不完整时保持未知，
         // 绝不回退到 300；非法/非正的 flow-stat 行同样属于配置异常，不能当成"缺行"默认 300。
         val rejectConfig = configPresent && (configFailed || !configComplete || configMalformed)
         val configuredWindow = modeWindow(configuredWindows)
-        val globalWindow = when {
-            rejectConfig -> null
-            configPresent && configComplete -> configuredWindow ?: DEFAULT_FLOW_STAT_WINDOW_SEC
-            else -> modeWindow(briefGlobalWindows + detail.globalWindows)
-        }
+        val globalWindow =
+            when {
+                rejectConfig -> null
+                configPresent && configComplete -> configuredWindow ?: DEFAULT_FLOW_STAT_WINDOW_SEC
+                else -> modeWindow(briefGlobalWindows + detail.globalWindows)
+            }
         val merged = LinkedHashMap<String, CliPortRow>()
         for ((port, row) in rows) {
             // 配置查询完整时，其显式 flow-stat 配置（或确认缺行后的默认 300）优先于
             // 旧 brief 行/detail 窗口；仅在没有配置查询输出的旧路径才回退到行窗口。
-            val window = when {
-                rejectConfig -> null
-                configPresent && configComplete -> globalWindow
-                else -> row.windowSec ?: detail.byPort[port] ?: globalWindow
-            }
+            val window =
+                when {
+                    rejectConfig -> null
+                    configPresent && configComplete -> globalWindow
+                    else -> row.windowSec ?: detail.byPort[port] ?: globalWindow
+                }
             merged[port] = row.copy(windowSec = window)
         }
         if (briefRows == 0) throw SwitchCliParseException("未在设备输出中找到接口 brief 表")
@@ -180,7 +193,9 @@ internal object SwitchPortCliParser {
         var header = false
         for (line in lines) {
             val lower = line.lowercase()
-            if (lower.contains("interface") && lower.contains("phy") && lower.contains("protocol") &&
+            if (lower.contains("interface") &&
+                lower.contains("phy") &&
+                lower.contains("protocol") &&
                 (lower.contains("inuti") || lower.contains("inutil"))
             ) {
                 header = true
@@ -201,7 +216,9 @@ internal object SwitchPortCliParser {
                 continue
             }
             val lower = trimmed.lowercase()
-            if (lower.startsWith("interface") && lower.contains("phy") && lower.contains("protocol") &&
+            if (lower.startsWith("interface") &&
+                lower.contains("phy") &&
+                lower.contains("protocol") &&
                 (lower.contains("inuti") || lower.contains("inutil"))
             ) {
                 columns = parseHeaderColumns(trimmed)
@@ -221,19 +238,26 @@ internal object SwitchPortCliParser {
             val inUti = percentOrNull(tokens.getOrNull(cols.inUti))
             val outUti = percentOrNull(tokens.getOrNull(cols.outUti))
             // 至少要有可识别的端口行形态（PHY/协议或利用率任一可解析，否则是说明文字）。
-            if (phy == null && protocol == null && inUti == null && outUti == null &&
-                tokens.getOrNull(cols.inUti) == null && tokens.getOrNull(cols.outUti) == null
-            ) continue
+            if (phy == null &&
+                protocol == null &&
+                inUti == null &&
+                outUti == null &&
+                tokens.getOrNull(cols.inUti) == null &&
+                tokens.getOrNull(cols.outUti) == null
+            ) {
+                continue
+            }
             val rowWindow = cols.window?.let { idx -> parseWindowToken(tokens.getOrNull(idx)) }
             val portKey = normalizeSwitchPortKey(tokens[0])
-            rows[portKey] = CliPortRow(
-                port = portKey,
-                phy = phy,
-                protocol = protocol,
-                inUti = inUti,
-                outUti = outUti,
-                windowSec = rowWindow,
-            )
+            rows[portKey] =
+                CliPortRow(
+                    port = portKey,
+                    phy = phy,
+                    protocol = protocol,
+                    inUti = inUti,
+                    outUti = outUti,
+                    windowSec = rowWindow,
+                )
         }
         return BriefResult(rows, windows)
     }
@@ -248,9 +272,12 @@ internal object SwitchPortCliParser {
 
     private fun parseHeaderColumns(header: String): BriefColumns {
         val tokens = header.split(Regex("\\s+")).map { it.lowercase() }
-        fun idx(vararg names: String): Int? = tokens.indexOfFirst { t ->
-            names.any { n -> t == n || t.startsWith(n) }
-        }.takeIf { it >= 0 }
+
+        fun idx(vararg names: String): Int? =
+            tokens
+                .indexOfFirst { t ->
+                    names.any { n -> t == n || t.startsWith(n) }
+                }.takeIf { it >= 0 }
         val phy = idx("phy") ?: 1
         val protocol = idx("protocol") ?: 2
         val inUti = idx("inuti", "inutil") ?: 3
@@ -289,8 +316,12 @@ internal object SwitchPortCliParser {
 
     private fun findWindowSeconds(line: String): Int? {
         val lower = line.lowercase()
-        val mentions = lower.contains("last") || lower.contains("window") ||
-            lower.contains("period") || line.contains("统计窗口") || line.contains("采样窗口")
+        val mentions =
+            lower.contains("last") ||
+                lower.contains("window") ||
+                lower.contains("period") ||
+                line.contains("统计窗口") ||
+                line.contains("采样窗口")
         if (!mentions) return null
         val m = WINDOW_VALUE.find(line) ?: return null
         val n = m.groupValues[1].toIntOrNull() ?: return null
@@ -327,8 +358,7 @@ internal object SwitchPortCliParser {
  * 端口匹配键：保留 VRP 拆分口的 `:1` / `:2` 后缀，只剥离输出里的速率标注（如 `(200GE)`）。
  * 拓扑端口名与设备 brief 行都用同一个键匹配，避免 `400GE1/0/1:1(200GE)` 被误截成 `400GE1/0/1`。
  */
-internal fun normalizeSwitchPortKey(port: String): String =
-    port.trim().replace(SWITCH_PORT_SPEED_SUFFIX, "")
+internal fun normalizeSwitchPortKey(port: String): String = port.trim().replace(SWITCH_PORT_SPEED_SUFFIX, "")
 
 private val SWITCH_PORT_SPEED_SUFFIX = Regex("""\(\d+(?:\.\d+)?\s*[A-Za-z/]*\)$""", RegexOption.IGNORE_CASE)
 
@@ -357,7 +387,11 @@ internal object SwitchLoadStatusRules {
         if (success == null) {
             return if (input.lastErrorCode == null) SwitchLoadStatus.PENDING else SwitchLoadStatus.UNAVAILABLE
         }
-        val ageMs = java.time.Duration.between(success.takenAt, now).toMillis().coerceAtLeast(0)
+        val ageMs =
+            java.time.Duration
+                .between(success.takenAt, now)
+                .toMillis()
+                .coerceAtLeast(0)
         if (input.lastErrorCode != null) {
             return if (ageMs <= staleRetentionMs) SwitchLoadStatus.STALE else SwitchLoadStatus.UNAVAILABLE
         }
@@ -445,84 +479,103 @@ internal object SwitchPortLoadViewBuilder {
         val allSwitches = index.switches
         for (sw in allSwitches) {
             val input = inputs[sw.nodeId] ?: SwitchViewInput(null, null, false, false)
-            val status = SwitchLoadStatusRules.compute(
-                SwitchLoadStatusInput(input.lastSuccess, input.lastErrorCode, input.bindingInvalid),
-                now, freshnessMs, staleRetentionMs,
-            )
+            val status =
+                SwitchLoadStatusRules.compute(
+                    SwitchLoadStatusInput(input.lastSuccess, input.lastErrorCode, input.bindingInvalid),
+                    now,
+                    freshnessMs,
+                    staleRetentionMs,
+                )
             counts.merge(status, 1, Int::plus)
-            val usable = (status == SwitchLoadStatus.FRESH || status == SwitchLoadStatus.STALE) &&
-                input.lastSuccess != null
+            val usable =
+                (status == SwitchLoadStatus.FRESH || status == SwitchLoadStatus.STALE) &&
+                    input.lastSuccess != null
             val parsed = if (usable) input.lastSuccess!!.parsed else null
             val topologyPorts = index.switchPortsBySwitch[sw.nodeId] ?: emptyList()
-            val ports = topologyPorts.map { tp ->
-                val row = parsed?.rows?.get(tp.portId)
-                    ?: parsed?.rows?.get(normalizeSwitchPortKey(tp.portId))
-                SwitchPortRowView(
-                    port = tp.portId,
-                    phy = row?.phy,
-                    protocol = row?.protocol,
-                    inUti = row?.inUti,
-                    outUti = row?.outUti,
-                    windowSec = row?.windowSec ?: if (usable) parsed?.globalWindowSec else null,
-                )
-            }
+            val ports =
+                topologyPorts.map { tp ->
+                    val row =
+                        parsed?.rows?.get(tp.portId)
+                            ?: parsed?.rows?.get(normalizeSwitchPortKey(tp.portId))
+                    SwitchPortRowView(
+                        port = tp.portId,
+                        phy = row?.phy,
+                        protocol = row?.protocol,
+                        inUti = row?.inUti,
+                        outUti = row?.outUti,
+                        windowSec = row?.windowSec ?: if (usable) parsed?.globalWindowSec else null,
+                    )
+                }
             val switchWindow = if (usable) modeWindow(ports.map { it.windowSec }) else null
-            val errorCode = when (status) {
-                SwitchLoadStatus.FRESH -> null
-                SwitchLoadStatus.PENDING -> null
-                SwitchLoadStatus.STALE -> input.lastErrorCode
-                SwitchLoadStatus.UNAVAILABLE ->
-                    input.lastErrorCode ?: if (input.lastSuccess != null) "stale_expired" else null
-            }
-            switches += SwitchLoadSwitchView(
-                switchId = sw.nodeId,
-                kind = sw.kind.name,
-                groupId = sw.groupId,
-                status = status,
-                refreshing = input.refreshing,
-                takenAt = input.lastSuccess?.takenAt,
-                errorCode = errorCode,
-                windowSec = switchWindow,
-                windowStandard = null,
-                ports = ports,
-            )
+            val errorCode =
+                when (status) {
+                    SwitchLoadStatus.FRESH -> null
+                    SwitchLoadStatus.PENDING -> null
+                    SwitchLoadStatus.STALE -> input.lastErrorCode
+                    SwitchLoadStatus.UNAVAILABLE ->
+                        input.lastErrorCode ?: if (input.lastSuccess != null) "stale_expired" else null
+                }
+            switches +=
+                SwitchLoadSwitchView(
+                    switchId = sw.nodeId,
+                    kind = sw.kind.name,
+                    groupId = sw.groupId,
+                    status = status,
+                    refreshing = input.refreshing,
+                    takenAt = input.lastSuccess?.takenAt,
+                    errorCode = errorCode,
+                    windowSec = switchWindow,
+                    windowStandard = null,
+                    ports = ports,
+                )
         }
         // 全局标准 = 全体当前拓扑交换机已知有效窗口的众数（一机一票，并列取最小，未知不投票）。
         val viewWindow = modeWindow(switches.map { it.windowSec })
-        val finalSwitches = switches.map { sw ->
-            sw.copy(
-                windowStandard = if (sw.windowSec == null || viewWindow == null) null else sw.windowSec == viewWindow,
-            )
-        }
+        val finalSwitches =
+            switches.map { sw ->
+                sw.copy(
+                    windowStandard =
+                        if (sw.windowSec == null ||
+                            viewWindow == null
+                        ) {
+                            null
+                        } else {
+                            sw.windowSec == viewWindow
+                        },
+                )
+            }
         val eligible = allSwitches.size
-        val coverage = SwitchLoadCoverage(
-            eligible = eligible,
-            fresh = counts[SwitchLoadStatus.FRESH] ?: 0,
-            stale = counts[SwitchLoadStatus.STALE] ?: 0,
-            unavailable = counts[SwitchLoadStatus.UNAVAILABLE] ?: 0,
-            pending = counts[SwitchLoadStatus.PENDING] ?: 0,
-        )
+        val coverage =
+            SwitchLoadCoverage(
+                eligible = eligible,
+                fresh = counts[SwitchLoadStatus.FRESH] ?: 0,
+                stale = counts[SwitchLoadStatus.STALE] ?: 0,
+                unavailable = counts[SwitchLoadStatus.UNAVAILABLE] ?: 0,
+                pending = counts[SwitchLoadStatus.PENDING] ?: 0,
+            )
         val anyUsable = coverage.fresh + coverage.stale > 0
         val allFresh = eligible > 0 && coverage.fresh == eligible
-        val state = when {
-            eligible == 0 -> "READY"
-            allFresh -> "READY"
-            anyUsable -> "PARTIAL"
-            coverage.pending == eligible -> "LOADING"
-            coverage.unavailable > 0 -> "UNAVAILABLE"
-            else -> "UNAVAILABLE"
-        }
-        val links = index.links.mapNotNull { link ->
-            val aRole = index.nodeRoleById[link.aNodeId] ?: NodeRole.UNKNOWN
-            val bRole = index.nodeRoleById[link.bNodeId] ?: NodeRole.UNKNOWN
-            val aIsSwitch = aRole == NodeRole.LEAF || aRole == NodeRole.SPINE
-            val bIsSwitch = bRole == NodeRole.LEAF || bRole == NodeRole.SPINE
-            if (!aIsSwitch && !bIsSwitch) return@mapNotNull null
-            SwitchLoadLinkView(
-                a = SwitchLoadEndpointView(link.aNodeId, aRole.name, link.aPortId),
-                b = SwitchLoadEndpointView(link.bNodeId, bRole.name, link.bPortId),
-            )
-        }
+        val state =
+            when {
+                eligible == 0 -> "READY"
+                allFresh -> "READY"
+                anyUsable -> "PARTIAL"
+                coverage.pending == eligible -> "LOADING"
+                coverage.unavailable > 0 -> "UNAVAILABLE"
+                else -> "UNAVAILABLE"
+            }
+        val links =
+            index.links.mapNotNull { link ->
+                val aRole = index.nodeRoleById[link.aNodeId] ?: NodeRole.UNKNOWN
+                val bRole = index.nodeRoleById[link.bNodeId] ?: NodeRole.UNKNOWN
+                val aIsSwitch = aRole == NodeRole.LEAF || aRole == NodeRole.SPINE
+                val bIsSwitch = bRole == NodeRole.LEAF || bRole == NodeRole.SPINE
+                if (!aIsSwitch && !bIsSwitch) return@mapNotNull null
+                SwitchLoadLinkView(
+                    a = SwitchLoadEndpointView(link.aNodeId, aRole.name, link.aPortId),
+                    b = SwitchLoadEndpointView(link.bNodeId, bRole.name, link.bPortId),
+                )
+            }
         return SwitchLoadView(
             state = state,
             revision = topology.revision,
@@ -538,66 +591,71 @@ internal object SwitchPortLoadViewBuilder {
         )
     }
 
-    fun render(view: SwitchLoadView): String = buildString {
-        append('{')
-        append("\"state\":").append(WebResponse.quote(view.state)).append(',')
-        append("\"revision\":").append(view.revision).append(',')
-        append("\"snapshotSeq\":").append(view.snapshotSeq).append(',')
-        append("\"generatedAt\":").append(WebResponse.quote(view.generatedAt.toString())).append(',')
-        append("\"pollIntervalSec\":").append(view.pollIntervalSec).append(',')
-        append("\"standardWindowSec\":").append(view.standardWindowSec?.toString() ?: "null").append(',')
-        append("\"windowSec\":").append(view.windowSec?.toString() ?: "null").append(',')
-        append("\"windowStandard\":").append(view.windowStandard?.toString() ?: "null").append(',')
-        append("\"coverage\":{")
-        append("\"eligible\":").append(view.coverage.eligible).append(',')
-        append("\"fresh\":").append(view.coverage.fresh).append(',')
-        append("\"stale\":").append(view.coverage.stale).append(',')
-        append("\"unavailable\":").append(view.coverage.unavailable).append(',')
-        append("\"pending\":").append(view.coverage.pending).append('}')
-        append(",\"switches\":[")
-        view.switches.forEachIndexed { i, sw ->
-            if (i > 0) append(',')
-            append("{\"switchId\":").append(WebResponse.quote(sw.switchId))
-            append(",\"kind\":").append(WebResponse.quote(sw.kind))
-            append(",\"groupId\":").append(WebResponse.quote(sw.groupId))
-            append(",\"status\":").append(WebResponse.quote(sw.status.name))
-            append(",\"refreshing\":").append(sw.refreshing)
-            append(",\"takenAt\":").append(sw.takenAt?.let { WebResponse.quote(it.toString()) } ?: "null")
-            append(",\"errorCode\":").append(sw.errorCode?.let { WebResponse.quote(it) } ?: "null")
-            append(",\"windowSec\":").append(sw.windowSec?.toString() ?: "null")
-            append(",\"windowStandard\":").append(sw.windowStandard?.toString() ?: "null")
-            append(",\"ports\":[")
-            sw.ports.forEachIndexed { pi, p ->
-                if (pi > 0) append(',')
-                append("{\"port\":").append(WebResponse.quote(p.port))
-                append(",\"phy\":").append(p.phy?.let { WebResponse.quote(it) } ?: "null")
-                append(",\"protocol\":").append(p.protocol?.let { WebResponse.quote(it) } ?: "null")
-                append(",\"inUti\":").append(p.inUti?.let { numText(it) } ?: "null")
-                append(",\"outUti\":").append(p.outUti?.let { numText(it) } ?: "null")
-                append(",\"windowSec\":").append(p.windowSec?.toString() ?: "null")
-                append('}')
+    fun render(view: SwitchLoadView): String =
+        buildString {
+            append('{')
+            append("\"state\":").append(WebResponse.quote(view.state)).append(',')
+            append("\"revision\":").append(view.revision).append(',')
+            append("\"snapshotSeq\":").append(view.snapshotSeq).append(',')
+            append("\"generatedAt\":").append(WebResponse.quote(view.generatedAt.toString())).append(',')
+            append("\"pollIntervalSec\":").append(view.pollIntervalSec).append(',')
+            append("\"standardWindowSec\":").append(view.standardWindowSec?.toString() ?: "null").append(',')
+            append("\"windowSec\":").append(view.windowSec?.toString() ?: "null").append(',')
+            append("\"windowStandard\":").append(view.windowStandard?.toString() ?: "null").append(',')
+            append("\"coverage\":{")
+            append("\"eligible\":").append(view.coverage.eligible).append(',')
+            append("\"fresh\":").append(view.coverage.fresh).append(',')
+            append("\"stale\":").append(view.coverage.stale).append(',')
+            append("\"unavailable\":").append(view.coverage.unavailable).append(',')
+            append("\"pending\":").append(view.coverage.pending).append('}')
+            append(",\"switches\":[")
+            view.switches.forEachIndexed { i, sw ->
+                if (i > 0) append(',')
+                append("{\"switchId\":").append(WebResponse.quote(sw.switchId))
+                append(",\"kind\":").append(WebResponse.quote(sw.kind))
+                append(",\"groupId\":").append(WebResponse.quote(sw.groupId))
+                append(",\"status\":").append(WebResponse.quote(sw.status.name))
+                append(",\"refreshing\":").append(sw.refreshing)
+                append(",\"takenAt\":").append(sw.takenAt?.let { WebResponse.quote(it.toString()) } ?: "null")
+                append(",\"errorCode\":").append(sw.errorCode?.let { WebResponse.quote(it) } ?: "null")
+                append(",\"windowSec\":").append(sw.windowSec?.toString() ?: "null")
+                append(",\"windowStandard\":").append(sw.windowStandard?.toString() ?: "null")
+                append(",\"ports\":[")
+                sw.ports.forEachIndexed { pi, p ->
+                    if (pi > 0) append(',')
+                    append("{\"port\":").append(WebResponse.quote(p.port))
+                    append(",\"phy\":").append(p.phy?.let { WebResponse.quote(it) } ?: "null")
+                    append(",\"protocol\":").append(p.protocol?.let { WebResponse.quote(it) } ?: "null")
+                    append(",\"inUti\":").append(p.inUti?.let { numText(it) } ?: "null")
+                    append(",\"outUti\":").append(p.outUti?.let { numText(it) } ?: "null")
+                    append(",\"windowSec\":").append(p.windowSec?.toString() ?: "null")
+                    append('}')
+                }
+                append("]}")
+            }
+            append("],\"links\":[")
+            view.links.forEachIndexed { i, l ->
+                if (i > 0) append(',')
+                append("{\"a\":{")
+                append("\"nodeId\":").append(WebResponse.quote(l.a.nodeId))
+                append(",\"role\":").append(WebResponse.quote(l.a.role))
+                append(",\"port\":").append(WebResponse.quote(l.a.port))
+                append("},\"b\":{")
+                append("\"nodeId\":").append(WebResponse.quote(l.b.nodeId))
+                append(",\"role\":").append(WebResponse.quote(l.b.role))
+                append(",\"port\":").append(WebResponse.quote(l.b.port))
+                append("}}")
             }
             append("]}")
         }
-        append("],\"links\":[")
-        view.links.forEachIndexed { i, l ->
-            if (i > 0) append(',')
-            append("{\"a\":{")
-            append("\"nodeId\":").append(WebResponse.quote(l.a.nodeId))
-            append(",\"role\":").append(WebResponse.quote(l.a.role))
-            append(",\"port\":").append(WebResponse.quote(l.a.port))
-            append("},\"b\":{")
-            append("\"nodeId\":").append(WebResponse.quote(l.b.nodeId))
-            append(",\"role\":").append(WebResponse.quote(l.b.role))
-            append(",\"port\":").append(WebResponse.quote(l.b.port))
-            append("}}")
-        }
-        append("]}")
-    }
 
     private fun numText(value: Double): String {
         if (!value.isFinite()) return "null"
-        val text = java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+        val text =
+            java.math.BigDecimal
+                .valueOf(value)
+                .stripTrailingZeros()
+                .toPlainString()
         return if (text == "-0") "0" else text
     }
 }

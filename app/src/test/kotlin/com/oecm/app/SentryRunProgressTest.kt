@@ -27,7 +27,6 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 class SentryRunProgressTest {
-
     // ========================================================================
     // ① 基本形态：settled / total / notTestable
     // ========================================================================
@@ -35,10 +34,11 @@ class SentryRunProgressTest {
     @Test
     @DisplayName("★ 3 个口里 1 个已离开 TESTING ⇒ settled=1 total=3 notTestable=0（TESTING 属于待完成）")
     fun countsSettledAndTotal() {
-        val p = SentryProgressEstimator.compute(
-            statesByPort = mapOf("P1" to "NORMAL", "P2" to "TESTING", "P3" to "TESTING"),
-            elapsedMs = 3_000,
-        )
+        val p =
+            SentryProgressEstimator.compute(
+                statesByPort = mapOf("P1" to "NORMAL", "P2" to "TESTING", "P3" to "TESTING"),
+                elapsedMs = 3_000,
+            )
         assertEquals(1, p.settled, p.toString())
         assertEquals(3, p.total, "TESTING 的 2 个口仍是待完成，不能被算成已完成：$p")
         assertEquals(0, p.notTestable)
@@ -49,15 +49,17 @@ class SentryRunProgressTest {
     @Test
     @DisplayName("★★ OXC_EXIST / UNKNOWN 计入 notTestable 且**不进分母**（否则进度永远走不满）")
     fun notTestablePortsAreExcludedFromDenominator() {
-        val p = SentryProgressEstimator.compute(
-            statesByPort = mapOf(
-                "P1" to "NORMAL",
-                "P2" to "TESTING",
-                "P3" to "OXC_EXIST", // 织构占用：写 NORMAL 都不生效，本轮根本测不了
-                "P4" to "UNKNOWN", // 读不到
-            ),
-            elapsedMs = 2_000,
-        )
+        val p =
+            SentryProgressEstimator.compute(
+                statesByPort =
+                    mapOf(
+                        "P1" to "NORMAL",
+                        "P2" to "TESTING",
+                        "P3" to "OXC_EXIST", // 织构占用：写 NORMAL 都不生效，本轮根本测不了
+                        "P4" to "UNKNOWN", // 读不到
+                    ),
+                elapsedMs = 2_000,
+            )
         assertEquals(2, p.notTestable, "两类都算不可测：$p")
         assertEquals(2, p.total, "分母只算可测口（4 个里 2 个不可测 ⇒ 分母 2）：$p")
         assertEquals(1, p.settled, "已落定的 1 个口：$p")
@@ -71,20 +73,23 @@ class SentryRunProgressTest {
     @Test
     @DisplayName("★★ settled 单调：观测回退（口又读出 TESTING）时保留较大的值，进度条不许倒着走")
     fun settledIsMonotonic() {
-        val first = SentryProgressEstimator.compute(
-            mapOf("P1" to "NORMAL", "P2" to "NORMAL", "P3" to "TESTING"),
-            elapsedMs = 2_400,
-        )
+        val first =
+            SentryProgressEstimator.compute(
+                mapOf("P1" to "NORMAL", "P2" to "NORMAL", "P3" to "TESTING"),
+                elapsedMs = 2_400,
+            )
         assertEquals(2, first.settled)
 
         // 下一轮：P2 读出 TESTING（抖动/迟到报文），P3 落定
-        val second = SentryProgressEstimator.compute(
-            mapOf("P1" to "NORMAL", "P2" to "TESTING", "P3" to "NORMAL"),
-            elapsedMs = 3_600,
-            previous = first,
-        )
+        val second =
+            SentryProgressEstimator.compute(
+                mapOf("P1" to "NORMAL", "P2" to "TESTING", "P3" to "NORMAL"),
+                elapsedMs = 3_600,
+                previous = first,
+            )
         assertEquals(
-            2, second.settled,
+            2,
+            second.settled,
             "观测虽然只数出 2 个（P1/P3），但上一轮已经报过 2 个 ⇒ 不得回退到 1：$second",
         )
         assertTrue(second.settled >= first.settled, "单调是硬约束：$first → $second")
@@ -97,14 +102,16 @@ class SentryRunProgressTest {
     @Test
     @DisplayName("★ settled==0 ⇒ 用真机实测 1.2s/口给初值（remaining × 1200）")
     fun etaUsesMeasuredPerPortConstantWhenNothingSettled() {
-        val p = SentryProgressEstimator.compute(
-            statesByPort = (1..10).associate { "P$it" to "TESTING" },
-            elapsedMs = 5_000, // 已经过了 5s 但一个都没落定：不能用 5000/0 外推
-        )
+        val p =
+            SentryProgressEstimator.compute(
+                statesByPort = (1..10).associate { "P$it" to "TESTING" },
+                elapsedMs = 5_000, // 已经过了 5s 但一个都没落定：不能用 5000/0 外推
+            )
         assertEquals(0, p.settled)
         assertEquals(10, p.total)
         assertEquals(
-            10 * SentryProgressEstimator.PER_PORT_MS, p.etaMs,
+            10 * SentryProgressEstimator.PER_PORT_MS,
+            p.etaMs,
             "退化分支必须用常量 1.2s/口（真机实测），而不是除零或给 0：$p",
         )
         assertEquals(1_200L, SentryProgressEstimator.PER_PORT_MS, "常量本身就是真机依据，改它要同步注释")
@@ -113,10 +120,11 @@ class SentryRunProgressTest {
     @Test
     @DisplayName("★ settled>0 ⇒ 用**本轮**实测速率外推：remaining × (elapsed / settled)")
     fun etaUsesMeasuredRateOnceSomethingSettled() {
-        val p = SentryProgressEstimator.compute(
-            statesByPort = mapOf("P1" to "NORMAL", "P2" to "NORMAL", "P3" to "TESTING", "P4" to "TESTING"),
-            elapsedMs = 2_400, // 2 个口用了 2.4s ⇒ 1.2s/口（与常量巧合一致，但来源是实测）
-        )
+        val p =
+            SentryProgressEstimator.compute(
+                statesByPort = mapOf("P1" to "NORMAL", "P2" to "NORMAL", "P3" to "TESTING", "P4" to "TESTING"),
+                elapsedMs = 2_400, // 2 个口用了 2.4s ⇒ 1.2s/口（与常量巧合一致，但来源是实测）
+            )
         assertEquals(2, p.settled)
         assertEquals(4, p.total)
         assertEquals(2 * 1_200L, p.etaMs, "剩余 2 个口 × 实测 1.2s = 2400ms：$p")
@@ -140,7 +148,7 @@ class SentryRunProgressTest {
         for (i in 1 until etas.size) {
             assertTrue(
                 etas[i] <= etas[i - 1],
-                "ETA 必须单调不增（第 $i 步 ${etas[i - 1]}ms → ${etas[i]}ms；全部=${etas}）",
+                "ETA 必须单调不增（第 $i 步 ${etas[i - 1]}ms → ${etas[i]}ms；全部=$etas）",
             )
         }
     }
@@ -152,18 +160,20 @@ class SentryRunProgressTest {
     @Test
     @DisplayName("★ 全部落定 ⇒ complete=true、remaining=0、etaMs=0；全是不可测口 ⇒ total=0 也算完成")
     fun completeStatesHaveNoEta() {
-        val done = SentryProgressEstimator.compute(
-            mapOf("P1" to "NORMAL", "P2" to "FAILED"),
-            elapsedMs = 2_400,
-        )
+        val done =
+            SentryProgressEstimator.compute(
+                mapOf("P1" to "NORMAL", "P2" to "FAILED"),
+                elapsedMs = 2_400,
+            )
         assertTrue(done.complete, done.toString())
         assertEquals(0, done.remaining)
         assertEquals(0L, done.etaMs, "已经完成就不该再有 ETA：$done")
 
-        val allNotTestable = SentryProgressEstimator.compute(
-            mapOf("P1" to "OXC_EXIST", "P2" to "UNKNOWN"),
-            elapsedMs = 1_000,
-        )
+        val allNotTestable =
+            SentryProgressEstimator.compute(
+                mapOf("P1" to "OXC_EXIST", "P2" to "UNKNOWN"),
+                elapsedMs = 1_000,
+            )
         assertEquals(0, allNotTestable.total, "没有可测口 ⇒ 分母为 0（不是 2）：$allNotTestable")
         assertEquals(2, allNotTestable.notTestable)
         assertTrue(allNotTestable.complete, "没有待完成的口就是完成：$allNotTestable")
@@ -177,12 +187,14 @@ class SentryRunProgressTest {
     @Test
     @DisplayName("★★ 文案带「约」且不含实现细节（类名/字段名/配置键），分钟粒度足够")
     fun sentenceSaysAboutAndNoImplementationDetail() {
-        val p = SentryProgressEstimator.compute(
-            statesByPort = (1..272).associate { i ->
-                "P$i" to if (i <= 120) "NORMAL" else "TESTING"
-            },
-            elapsedMs = 152 * 1_200L, // 120 个口用了 ~3 分钟
-        )
+        val p =
+            SentryProgressEstimator.compute(
+                statesByPort =
+                    (1..272).associate { i ->
+                        "P$i" to if (i <= 120) "NORMAL" else "TESTING"
+                    },
+                elapsedMs = 152 * 1_200L, // 120 个口用了 ~3 分钟
+            )
         val text = p.sentence()
         assertTrue(text.contains("已完成 120/272"), text)
         assertTrue(text.contains("约"), "ETA 是估算，文案必须写「约」：$text")

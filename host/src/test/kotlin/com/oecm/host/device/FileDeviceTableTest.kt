@@ -28,11 +28,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class FileDeviceTableTest {
-
     private fun open(dir: Path) = FileDeviceTable.open(dir.resolve("oecm-devices"))
 
-    private fun add(store: FileDeviceTable, id: String, host: String = "10.1.2.9", fp: String? = null) =
-        store.create(id, host, 830, fp, createdBy = "operator")
+    private fun add(
+        store: FileDeviceTable,
+        id: String,
+        host: String = "10.1.2.9",
+        fp: String? = null,
+    ) = store.create(id, host, 830, fp, createdBy = "operator")
 
     // ========================================================================
     // 一、基本语义
@@ -40,7 +43,9 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★ 加设备 ⇒ 落盘（0600）且**重启后还在**（重新打开同一个目录就能看到）")
-    fun `create persists and survives reopen`(@TempDir dir: Path) {
+    fun `create persists and survives reopen`(
+        @TempDir dir: Path,
+    ) {
         val store = open(dir)
         val res = add(store, "PORT9", fp = "SHA256:abc")
         assertTrue(res is DeviceCreateResult.Created, "$res")
@@ -65,7 +70,9 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★ 没有锚 ⇒ PENDING_TRUST（信任未确认）；setFingerprint 可确认、也可撤销")
-    fun `fingerprint confirm and revoke`(@TempDir dir: Path) {
+    fun `fingerprint confirm and revoke`(
+        @TempDir dir: Path,
+    ) {
         val store = open(dir)
         add(store, "PORT9")
         assertFalse(store.get("PORT9")!!.trustConfirmed, "没有锚 ⇒ 未确认（PENDING_TRUST）")
@@ -81,7 +88,9 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★ 删设备 ⇒ 文件没了、表里也没了；不存在 ⇒ false（不假装成功）")
-    fun `delete removes the file`(@TempDir dir: Path) {
+    fun `delete removes the file`(
+        @TempDir dir: Path,
+    ) {
         val store = open(dir)
         add(store, "PORT9")
         assertTrue(store.delete("PORT9"))
@@ -92,7 +101,9 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★ id 形状非法 ⇒ 拒绝，且**报错不回显可疑 id 的原文**")
-    fun `illegal id is rejected`(@TempDir dir: Path) {
+    fun `illegal id is rejected`(
+        @TempDir dir: Path,
+    ) {
         val store = open(dir)
         for (bad in listOf("../escape", "a/b", "a b", "", "x".repeat(33), "设备")) {
             assertThrows(IllegalArgumentException::class.java, { add(store, bad) }, "id 应被拒：$bad")
@@ -108,13 +119,16 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★★ 独占创建：文件已存在 ⇒ Exists（**确定性构造，不靠 sleep**）")
-    fun `existing file means Exists`(@TempDir dir: Path) {
+    fun `existing file means Exists`(
+        @TempDir dir: Path,
+    ) {
         val store = open(dir)
         assertTrue(add(store, "PORT9") is DeviceCreateResult.Created)
         val again = add(store, "PORT9", host = "10.9.9.9")
         assertTrue(again is DeviceCreateResult.Exists, "重复加必须是 Exists：$again")
         assertEquals(
-            "10.1.2.9", (again as DeviceCreateResult.Exists).existing.host,
+            "10.1.2.9",
+            (again as DeviceCreateResult.Exists).existing.host,
             "要回**现有那条**（创建者/时间/地址），而不是静默覆盖",
         )
         assertEquals("10.1.2.9", store.get("PORT9")!!.host, "后写的**不**能赢")
@@ -122,20 +136,23 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★★ 真并发：8 个线程同时加同一台 ⇒ 不变量是「恰好一个 Created」")
-    fun `concurrent create has exactly one winner`(@TempDir dir: Path) {
+    fun `concurrent create has exactly one winner`(
+        @TempDir dir: Path,
+    ) {
         val store = open(dir)
         val latch = CountDownLatch(1)
         val created = AtomicInteger(0)
         val existed = AtomicInteger(0)
-        val threads = (1..8).map { i ->
-            Thread {
-                latch.await()
-                when (store.create("PORT9", "10.1.2.$i", 830, null, "op-$i")) {
-                    is DeviceCreateResult.Created -> created.incrementAndGet()
-                    is DeviceCreateResult.Exists -> existed.incrementAndGet()
-                }
-            }.also { it.start() }
-        }
+        val threads =
+            (1..8).map { i ->
+                Thread {
+                    latch.await()
+                    when (store.create("PORT9", "10.1.2.$i", 830, null, "op-$i")) {
+                        is DeviceCreateResult.Created -> created.incrementAndGet()
+                        is DeviceCreateResult.Exists -> existed.incrementAndGet()
+                    }
+                }.also { it.start() }
+            }
         latch.countDown()
         threads.forEach { it.join(TimeUnit.SECONDS.toMillis(30)) }
 
@@ -146,7 +163,9 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★ 别人建的设备（本进程未加载）⇒ 也能正确回 Exists 并读回那条")
-    fun `foreign file is reported as Exists`(@TempDir dir: Path) {
+    fun `foreign file is reported as Exists`(
+        @TempDir dir: Path,
+    ) {
         val other = open(dir)
         add(other, "PORT9", host = "10.7.7.7")
         // 另一个"进程"（另一个 store 实例）来加同一个 id
@@ -164,7 +183,9 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★ 表文件里出现凭据形状的键 ⇒ **拒绝加载**（口令不许借设备表绕进 §9.2）")
-    fun `credential shaped key is rejected`(@TempDir dir: Path) {
+    fun `credential shaped key is rejected`(
+        @TempDir dir: Path,
+    ) {
         val dir0 = dir.resolve("oecm-devices")
         Files.createDirectories(dir0)
         val f = dir0.resolve("BAD.properties")
@@ -176,7 +197,9 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★ 表文件里出现未知键（白名单之外）⇒ 拒绝（表的形状是我们定的）")
-    fun `unknown key is rejected`(@TempDir dir: Path) {
+    fun `unknown key is rejected`(
+        @TempDir dir: Path,
+    ) {
         val dir0 = dir.resolve("oecm-devices")
         Files.createDirectories(dir0)
         val f = dir0.resolve("ODD.properties")
@@ -187,7 +210,9 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★ 表文件权限不是 0600 ⇒ 加载**失败**（响亮：不许「我以为是私有的」）")
-    fun `loose permission fails loud`(@TempDir dir: Path) {
+    fun `loose permission fails loud`(
+        @TempDir dir: Path,
+    ) {
         val dir0 = dir.resolve("oecm-devices")
         Files.createDirectories(dir0)
         val f = dir0.resolve("OPEN.properties")
@@ -202,7 +227,9 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★ 目录权限 0700（新建时直接建成，不是「先建后 chmod」）")
-    fun `directory is 0700`(@TempDir dir: Path) {
+    fun `directory is 0700`(
+        @TempDir dir: Path,
+    ) {
         open(dir)
         val d = dir.resolve("oecm-devices")
         assertEquals(
@@ -214,15 +241,19 @@ class FileDeviceTableTest {
 
     @Test
     @DisplayName("★ 渲染出来的表项里**没有**凭据字段（结构性：列一遍键）")
-    fun `rendered entry has no credential field`(@TempDir dir: Path) {
+    fun `rendered entry has no credential field`(
+        @TempDir dir: Path,
+    ) {
         val store = open(dir)
         add(store, "PORT9", fp = "SHA256:abc")
         val text = Files.readString(dir.resolve("oecm-devices").resolve("PORT9.properties"), StandardCharsets.UTF_8)
-        val keys = text.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains('=') }
-            .map { it.substringBefore('=') }
-            .toList()
+        val keys =
+            text
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains('=') }
+                .map { it.substringBefore('=') }
+                .toList()
         assertEquals(
             // ★ t80：厂商/型号已删 ⇒ 表项形状就是这些（键序 == 白名单，见 CredentialFieldLint）
             // ★ t80：厂商/型号删了；`source` 也删了（设备只有一个来源 ⇒ 它不携带信息）

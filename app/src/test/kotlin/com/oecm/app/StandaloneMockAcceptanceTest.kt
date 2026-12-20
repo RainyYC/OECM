@@ -40,7 +40,6 @@ import java.nio.file.Path
 @DisplayName("★ 独立假设备：serve --check（不加 --mock）→ 真报告 + 真实指纹信任锚")
 @Timeout(300)
 class StandaloneMockAcceptanceTest {
-
     private val dir: Path = CheckFixtures.tempDir("oecm-standalone-")
     private var device: MockDeviceHandle? = null
 
@@ -63,20 +62,24 @@ class StandaloneMockAcceptanceTest {
         username: String = "mockuser",
         password: String = "mockpass",
     ): MockDeviceHandle {
-        val d = startMockDevice(
-            MockScenarios.of(scenario).config(
-                port = port,
-                username = username,
-                password = password,
-                hostKeyPath = dir.resolve(keyFile),
-            ),
-        )
+        val d =
+            startMockDevice(
+                MockScenarios.of(scenario).config(
+                    port = port,
+                    username = username,
+                    password = password,
+                    hostKeyPath = dir.resolve(keyFile),
+                ),
+            )
         device = d
         return d
     }
 
     /** 完全按真机配的档案（**信任锚 = 对端指纹**；凭据走环境变量注入，与 README 的配方一致）。 */
-    private fun writeDeviceConfig(fingerprint: String, port: Int): Path {
+    private fun writeDeviceConfig(
+        fingerprint: String,
+        port: Int,
+    ): Path {
         val plugins = dir.resolve("plugins")
         CheckFixtures.installAllPlugins(plugins)
         val checksYaml = CheckFixtures.writeChecksYaml(dir)
@@ -91,38 +94,51 @@ class StandaloneMockAcceptanceTest {
             java.nio.file.StandardOpenOption.CREATE,
             java.nio.file.StandardOpenOption.TRUNCATE_EXISTING,
         )
-        Files.setPosixFilePermissions(credentialsFile, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
-        val lines = listOf(
-            "oecm.plugins.dir=" + plugins.asPropsValue(),
-            "oecm.checks.config=" + checksYaml.asPropsValue(),
+        Files.setPosixFilePermissions(
+            credentialsFile,
+            java.nio.file.attribute.PosixFilePermissions
+                .fromString("rw-------"),
         )
+        val lines =
+            listOf(
+                "oecm.plugins.dir=" + plugins.asPropsValue(),
+                "oecm.checks.config=" + checksYaml.asPropsValue(),
+            )
         Files.write(cfg, (lines.joinToString("\n") + "\n").toByteArray())
         return cfg
     }
 
-    private fun credentialsEnv(): Map<String, String> = mapOf(
-        "OECM_DEVICE_MOCK1_USERNAME" to "mockuser",
-        "OECM_DEVICE_MOCK1_PASSWORD" to "mockpass",
-    )
+    private fun credentialsEnv(): Map<String, String> =
+        mapOf(
+            "OECM_DEVICE_MOCK1_USERNAME" to "mockuser",
+            "OECM_DEVICE_MOCK1_PASSWORD" to "mockpass",
+        )
 
-    private data class Run(val code: Int, val out: String, val err: String)
+    private data class Run(
+        val code: Int,
+        val out: String,
+        val err: String,
+    )
 
     private fun serveCheck(cfg: Path): Run {
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
-        val code = AppMain.run(
-            // ★ 注意：**没有 --mock**
-            arrayOf("--config=${cfg.asPropsValue()}", "serve", "--check=MOCK1", "--wait-millis=0"),
-            env = credentialsEnv(),
-            out = { lines += it },
-            err = { errors += it },
-        )
+        val code =
+            AppMain.run(
+                // ★ 注意：**没有 --mock**
+                arrayOf("--config=${cfg.asPropsValue()}", "serve", "--check=MOCK1", "--wait-millis=0"),
+                env = credentialsEnv(),
+                out = { lines += it },
+                err = { errors += it },
+            )
         return Run(code, lines.joinToString("\n"), errors.joinToString("\n"))
     }
 
     /** 报告里某个检查项那一节（从 `[id]` 行到下一个 `[` 行）。 */
-    private fun block(text: String, id: String): String =
-        text.substringAfter("[$id] ", "").substringBefore("\n[")
+    private fun block(
+        text: String,
+        id: String,
+    ): String = text.substringAfter("[$id] ", "").substringBefore("\n[")
 
     // ========================================================================
 

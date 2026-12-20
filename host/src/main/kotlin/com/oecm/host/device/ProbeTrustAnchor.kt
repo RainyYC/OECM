@@ -24,8 +24,9 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 
 /** 取指纹用的空信任库（一次建好，之后只读）。 */
-class ProbeTrustAnchor private constructor(private val path: Path) {
-
+class ProbeTrustAnchor private constructor(
+    private val path: Path,
+) {
     companion object {
         /** 文件名（放在设备表目录里，与设备表同处 0700 目录）。 */
         const val FILE_NAME: String = "probe-known_hosts"
@@ -35,12 +36,18 @@ class ProbeTrustAnchor private constructor(private val path: Path) {
          *
          * ⚠️ **不往已知主机里写任何东西**（写入等于"悄悄信任"，那正是 TOFU 的形态，P9 明令禁止）。
          */
-        fun open(dir: Path, log: Log = Logs.logger("device.probe")): ProbeTrustAnchor {
+        fun open(
+            dir: Path,
+            log: Log = Logs.logger("device.probe"),
+        ): ProbeTrustAnchor {
             val file = dir.resolve(FILE_NAME)
             if (!Files.exists(file)) {
                 runCatching {
                     if (!Files.exists(dir)) Files.createDirectories(dir)
-                    Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                    Files.createFile(
+                        file,
+                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+                    )
                 }.onFailure { log.warn("取指纹用的空信任库建不起来（会退化成「只报连不上」）：$it") }
             }
             return ProbeTrustAnchor(file)

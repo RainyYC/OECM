@@ -19,7 +19,9 @@
 package com.oecm.host.web
 
 /** API 能力。⚠️ wire 名一旦发布不得改名（面板与运维文档都在用）。 */
-enum class ApiCapability(val wire: String) {
+enum class ApiCapability(
+    val wire: String,
+) {
     /** 读报告：`GET /api/inspection-report`。 */
     INSPECTION_READ("inspection.read"),
 
@@ -72,24 +74,25 @@ enum class ApiCapability(val wire: String) {
     ;
 
     companion object {
-
         /**
          * **来源上限**：令牌能力的天花板。⚠️ 不可配置 —— 见文件头。
          *
          * `agent` 刻意**不含** [INSPECTION_TRIGGER] 与 [APPROVAL_DECIDE]：
          * Agent 只能"申请"，打设备与批准都必须由人做（§2.1/§2.2 与 §3.3）。
          */
-        fun ceilingOf(source: CallerSource): Set<ApiCapability> = when (source) {
-            CallerSource.HUMAN -> entries.toSet()
-            // ★ Agent 只能"申请"：写类（manage / credential.write）与批准（approval.decide）
-            //   一律不在它的上限里 —— "每次要单次审批"因此是**能力上不可达**，不是流程约定。
-            CallerSource.AGENT -> setOf(
-                INSPECTION_READ,
-                INSPECTION_REQUEST,
-                DEVICE_READ,
-                DEVICE_REQUEST,
-            )
-        }
+        fun ceilingOf(source: CallerSource): Set<ApiCapability> =
+            when (source) {
+                CallerSource.HUMAN -> entries.toSet()
+                // ★ Agent 只能"申请"：写类（manage / credential.write）与批准（approval.decide）
+                //   一律不在它的上限里 —— "每次要单次审批"因此是**能力上不可达**，不是流程约定。
+                CallerSource.AGENT ->
+                    setOf(
+                        INSPECTION_READ,
+                        INSPECTION_REQUEST,
+                        DEVICE_READ,
+                        DEVICE_REQUEST,
+                    )
+            }
 
         /**
          * 解析 wire 名。
@@ -97,7 +100,6 @@ enum class ApiCapability(val wire: String) {
          * @return null = **无法识别**。调用方（令牌文件解析）必须据此**启动失败**：
          *         拼错的能力名会让"我以为收窄了/放开了"**静默不生效**。
          */
-        fun fromWire(text: String): ApiCapability? =
-            entries.firstOrNull { it.wire == text.trim() }
+        fun fromWire(text: String): ApiCapability? = entries.firstOrNull { it.wire == text.trim() }
     }
 }

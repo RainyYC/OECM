@@ -28,7 +28,6 @@ import org.junit.jupiter.api.Test
  * ⚠️ 本组断言需要 A 的实现，未落地时跳过。
  */
 class CrossClassificationTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -38,8 +37,7 @@ class CrossClassificationTest {
         return p!!
     }
 
-    private fun links(fixture: String) =
-        parser().parseCrossLinks(Fixtures.read(fixture)).value
+    private fun links(fixture: String) = parser().parseCrossLinks(Fixtures.read(fixture)).value
 
     // ========================================================================
     // Idle：两种形态
@@ -54,7 +52,8 @@ class CrossClassificationTest {
             "links 容器存在但没有 link -> 应得空列表，实际=$parsed",
         )
         assertEquals(
-            CrossVerdict.Idle, CrossClassifier.classify("PORT-1-1-1", parsed),
+            CrossVerdict.Idle,
+            CrossClassifier.classify("PORT-1-1-1", parsed),
             "无任何 link -> 口是空闲的 -> Idle（套用无光判据）",
         )
     }
@@ -68,7 +67,8 @@ class CrossClassificationTest {
             "links 容器整个缺席 -> 应得空列表（整条 link 缺席 = 无交叉，§4.5），实际=$parsed",
         )
         assertEquals(
-            CrossVerdict.Idle, CrossClassifier.classify("PORT-1-1-1", parsed),
+            CrossVerdict.Idle,
+            CrossClassifier.classify("PORT-1-1-1", parsed),
             "容器缺席与容器为空【必须】同归 Idle。若这里报 Unknown/异常，" +
                 "真实设备在 links=0 时省略容器就会导致误报数据缺失",
         )
@@ -108,11 +108,13 @@ class CrossClassificationTest {
         assertEquals(6.0, link.srcDstAbsoluteAttenDbm!!, Tolerance.DBM, "交叉衰减同为 0.1dBm -> 6.0 dBm")
 
         assertEquals(
-            CrossVerdict.ActiveCross, CrossClassifier.classify("PORT-1-1-255", parsed),
+            CrossVerdict.ActiveCross,
+            CrossClassifier.classify("PORT-1-1-255", parsed),
             "TWO_WAY 双端 UP -> 应激活方向均 UP -> 跳过无光判据",
         )
         assertEquals(
-            CrossVerdict.ActiveCross, CrossClassifier.classify("PORT-1-1-256", parsed),
+            CrossVerdict.ActiveCross,
+            CrossClassifier.classify("PORT-1-1-256", parsed),
             "对端同理",
         )
     }
@@ -126,12 +128,15 @@ class CrossClassificationTest {
 
         // 光功率确实是"无光"
         assertEquals(
-            -60.0, components.opticalPorts["PORT-1-1-256"]!!.inputPower!!.instant, Tolerance.DBM,
+            -60.0,
+            components.opticalPorts["PORT-1-1-256"]!!.inputPower!!.instant,
+            Tolerance.DBM,
             "该口光功率确为 -60.0",
         )
         // 但交叉裁决是活跃 -> 判据层据此跳过无光判据
         assertEquals(
-            CrossVerdict.ActiveCross, CrossClassifier.classify("PORT-1-1-256", cross),
+            CrossVerdict.ActiveCross,
+            CrossClassifier.classify("PORT-1-1-256", cross),
             "★ 交叉 state=LINK_UP 与光功率 -60.0 同时成立是【正常】的（§4.5）。" +
                 "若实现拿光功率推断交叉状态、或拿交叉状态覆盖光功率，此处会红",
         )
@@ -146,7 +151,8 @@ class CrossClassificationTest {
         assertEquals(CrossMode.ONE_WAY, link.crossMode)
         assertEquals(LinkState.LINK_UP, link.srcDstState, "正向 UP")
         assertEquals(
-            LinkState.LINK_DOWN, link.dstSrcState,
+            LinkState.LINK_DOWN,
+            link.dstSrcState,
             "★ 返向 DOWN 必须被【如实解析】为 LINK_DOWN（不得被吞成 null）——" +
                 "因为它是真实回读值，只是【语义上属设计正常态】",
         )
@@ -154,7 +160,8 @@ class CrossClassificationTest {
         // src 端：负责正向 = UP -> 活跃
         val srcVerdict = CrossClassifier.classify("PORT-1-1-254", parsed)
         assertEquals(
-            CrossVerdict.ActiveCross, srcVerdict,
+            CrossVerdict.ActiveCross,
+            srcVerdict,
             "★ ONE_WAY 的 src 端，应激活方向 src→dst=UP -> ActiveCross",
         )
         assertFalse(
@@ -260,7 +267,8 @@ class CrossClassificationTest {
         assertEquals(LinkState.LINK_UP, link.srcDstState, "state 叶不得因 cross-mode 缺失而被跳过")
         assertEquals(LinkState.LINK_UP, link.dstSrcState)
         assertEquals(
-            CrossVerdict.ActiveCross, CrossClassifier.classify("PORT-1-1-254", parsed),
+            CrossVerdict.ActiveCross,
+            CrossClassifier.classify("PORT-1-1-254", parsed),
             "cross-mode 缺失时判据层按 TWO_WAY 兜底（YANG default），两方向均 UP -> ActiveCross",
         )
     }
@@ -294,7 +302,8 @@ class CrossClassificationTest {
         )
         // 而 200 自身无故障
         assertEquals(
-            CrossVerdict.ActiveCross, CrossClassifier.classify("PORT-1-1-200", parsed),
+            CrossVerdict.ActiveCross,
+            CrossClassifier.classify("PORT-1-1-200", parsed),
             "link#1 前向 UP，200 自身无故障",
         )
     }

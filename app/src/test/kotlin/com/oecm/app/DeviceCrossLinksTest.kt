@@ -57,7 +57,6 @@ import java.time.ZoneOffset
 
 @Timeout(180)
 class DeviceCrossLinksTest {
-
     @AfterEach
     fun cleanup() {
         // 凭据库是**进程级单例**（§9.2 的唯一收口点）⇒ 用例之间必须清掉，否则串味。
@@ -69,7 +68,8 @@ class DeviceCrossLinksTest {
     // ========================================================================
 
     /** 与样例设备同形的 links 响应（字段齐全，2 条）。 */
-    private val twoLinksXml: String = """
+    private val twoLinksXml: String =
+        """
 <data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
   <links xmlns="urn:huawei:params:xml:ns:yang:oxc-cross">
     <link>
@@ -92,7 +92,7 @@ class DeviceCrossLinksTest {
     </link>
   </links>
 </data>
-    """.trimIndent()
+        """.trimIndent()
 
     /** 设备明确回答"没有交叉"：RPC 成功、但没有 links 容器（§4.5 已实测闭合）。 */
     private val noLinksXml: String =
@@ -120,7 +120,9 @@ class DeviceCrossLinksTest {
         }
     }
 
-    private inner class Fixture(dir: Path) {
+    private inner class Fixture(
+        dir: Path,
+    ) {
         val devices: FileDeviceTable = FileDeviceTable.open(dir.resolve("devices"))
         val catalog = DeviceCatalog(devices)
         val audit = InMemoryAuditLog()
@@ -128,12 +130,14 @@ class DeviceCrossLinksTest {
         /** 注入时钟：`takenAt` 必须可断言（实现里不得硬编码 `Instant.now()`）。 */
         val clock: Clock = Clock.fixed(Instant.parse("2026-10-21T09:00:00Z"), ZoneOffset.UTC)
 
-        val config: AppConfig = AppConfigLoader.load(
-            configPath = dir.resolve("app.properties").also {
-                Files.writeString(it, "oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}\n")
-            },
-            env = emptyMap(),
-        )
+        val config: AppConfig =
+            AppConfigLoader.load(
+                configPath =
+                    dir.resolve("app.properties").also {
+                        Files.writeString(it, "oecm.plugins.dir=${dir.resolve("plugins").asPropsValue()}\n")
+                    },
+                env = emptyMap(),
+            )
 
         /** 建过几次传输（= 碰过几次设备；0 是 403/400/404/409 那几条路的**硬要求**）。 */
         var transportBuilds: Int = 0
@@ -150,7 +154,10 @@ class DeviceCrossLinksTest {
         /** 本路由的读数上限（生产默认 30s；用例传小值以验证超时那条路）。 */
         var readTimeoutMillis: Long = DeviceCrossLinksRoutes.DEFAULT_READ_TIMEOUT_MS
 
-        fun addDevice(id: String, fingerprint: String? = "SHA256:aaaa") {
+        fun addDevice(
+            id: String,
+            fingerprint: String? = "SHA256:aaaa",
+        ) {
             devices.create(id, "127.0.0.1", 830, fingerprint, "operator")
         }
 
@@ -164,37 +171,41 @@ class DeviceCrossLinksTest {
             queryId: String?,
             capabilities: Set<ApiCapability> = ApiCapability.ceilingOf(CallerSource.HUMAN),
             source: CallerSource = CallerSource.HUMAN,
-        ): WebResponse = DeviceCrossLinksRoutes.handle(
-            request = WebRequest(
-                method = "GET",
-                path = DeviceCrossLinksRoutes.PATH_DEVICE_CROSS_LINKS,
-                query = queryId?.let { mapOf(DeviceCrossLinksRoutes.QUERY_ID to it) }.orEmpty(),
-                caller = AuthenticatedCaller(userId = "operator", source = source, capabilities = capabilities),
-            ),
-            config = config,
-            catalog = catalog,
-            env = emptyMap(),
-            clock = clock,
-            audit = audit,
-            transportFactory = { _, _, _ ->
-                transportBuilds++
-                val transport = CountingTransport(
-                    reply = { reply?.invoke() ?: error("模拟：设备连不上") },
-                    stallMillis = stallMillis,
-                )
-                lastTransport = transport
-                transport
-            },
-            readTimeoutMillis = readTimeoutMillis,
-        )
+        ): WebResponse =
+            DeviceCrossLinksRoutes.handle(
+                request =
+                    WebRequest(
+                        method = "GET",
+                        path = DeviceCrossLinksRoutes.PATH_DEVICE_CROSS_LINKS,
+                        query = queryId?.let { mapOf(DeviceCrossLinksRoutes.QUERY_ID to it) }.orEmpty(),
+                        caller = AuthenticatedCaller(userId = "operator", source = source, capabilities = capabilities),
+                    ),
+                config = config,
+                catalog = catalog,
+                env = emptyMap(),
+                clock = clock,
+                audit = audit,
+                transportFactory = { _, _, _ ->
+                    transportBuilds++
+                    val transport =
+                        CountingTransport(
+                            reply = { reply?.invoke() ?: error("模拟：设备连不上") },
+                            stallMillis = stallMillis,
+                        )
+                    lastTransport = transport
+                    transport
+                },
+                readTimeoutMillis = readTimeoutMillis,
+            )
 
         fun actionRecords() = audit.snapshot().filter { it.action == DeviceCrossLinksRoutes.ACTION_READ }
     }
 
-    private fun fixture(dir: Path): Fixture = Fixture(dir).also {
-        it.addDevice("DEV-1")
-        it.addCredential("DEV-1")
-    }
+    private fun fixture(dir: Path): Fixture =
+        Fixture(dir).also {
+            it.addDevice("DEV-1")
+            it.addCredential("DEV-1")
+        }
 
     // ========================================================================
     // ① 正常路径：只给后端字段（整段逐字比较 = 多一个推导字段就红）
@@ -202,7 +213,9 @@ class DeviceCrossLinksTest {
 
     @Test
     @DisplayName("★★ 200：整段 JSON 就是后端字段（设备/读数时刻/条数/两条 link 的全部字段/缺失叶）")
-    fun happyPathCarriesOnlyBackendFields(@TempDir dir: Path) {
+    fun happyPathCarriesOnlyBackendFields(
+        @TempDir dir: Path,
+    ) {
         fixture(dir).let { f ->
             val res = f.request("DEV-1")
 
@@ -238,7 +251,9 @@ class DeviceCrossLinksTest {
 
     @Test
     @DisplayName("★ 设备回答'没有交叉' ⇒ 200 + count:0（这是**事实**，不是 404、不是错误）")
-    fun noCrossLinksIsNeutralEmpty(@TempDir dir: Path) {
+    fun noCrossLinksIsNeutralEmpty(
+        @TempDir dir: Path,
+    ) {
         fixture(dir).let { f ->
             f.reply = { Reply(noLinksXml) }
             val res = f.request("DEV-1")
@@ -258,7 +273,9 @@ class DeviceCrossLinksTest {
 
     @Test
     @DisplayName("★★ 取数失败 ⇒ 502 + cross_links_unavailable；**不得** 200 + 空表")
-    fun unavailableIsErrorNotEmptyList(@TempDir dir: Path) {
+    fun unavailableIsErrorNotEmptyList(
+        @TempDir dir: Path,
+    ) {
         fixture(dir).let { f ->
             // 建连/取数失败：engine 会把它包成 CrossLinksUnavailableException（同一条语义）
             f.reply = { error("模拟：设备连不上") }
@@ -279,13 +296,15 @@ class DeviceCrossLinksTest {
             assertEquals(1, f.lastTransport!!.closed, "失败路径同样必须关闭会话")
             // 审计：失败也留痕，且 result 能区分
             val rec = f.actionRecords().single()
-            assertEquals("failed:unavailable", rec.result, "审计结果必须区分失败类别：${rec}")
+            assertEquals("failed:unavailable", rec.result, "审计结果必须区分失败类别：$rec")
         }
     }
 
     @Test
     @DisplayName("★★ 读数超时 ⇒ 立刻 502（不占住 HTTP 工作线程到传输层的 300s 空闲超时）")
-    fun readTimeoutIsPromptAndNotAnEmptyList(@TempDir dir: Path) {
+    fun readTimeoutIsPromptAndNotAnEmptyList(
+        @TempDir dir: Path,
+    ) {
         fixture(dir).let { f ->
             // 设备"卡住"：一次 RPC 拖 5 秒，而本路由的上限是 100ms。
             f.stallMillis = 5_000
@@ -298,7 +317,8 @@ class DeviceCrossLinksTest {
             assertEquals(502, res.status, "超时也是'取不到'：${res.body}")
             assertTrue(res.body.contains("\"error\":\"cross_links_unavailable\""), res.body)
             assertEquals(
-                true, res.body.contains("\"reason\":\"timeout\""),
+                true,
+                res.body.contains("\"reason\":\"timeout\""),
                 "超时理由要看得见（与'设备拒绝'区分开）：${res.body}",
             )
             assertFalse(res.body.contains("\"links\":["), "超时同样不许给空数组：${res.body}")
@@ -314,7 +334,9 @@ class DeviceCrossLinksTest {
 
     @Test
     @DisplayName("★ 能力：没有 device.read ⇒ 403（且**一次设备都不碰**）")
-    fun missingCapabilityIs403WithoutTouchingDevice(@TempDir dir: Path) {
+    fun missingCapabilityIs403WithoutTouchingDevice(
+        @TempDir dir: Path,
+    ) {
         fixture(dir).let { f ->
             val res = f.request("DEV-1", capabilities = setOf(ApiCapability.INSPECTION_READ))
 
@@ -328,7 +350,9 @@ class DeviceCrossLinksTest {
 
     @Test
     @DisplayName("★ 未知设备 ⇒ 404 no_device（不泄露存在性，且零会话）")
-    fun unknownDeviceIs404(@TempDir dir: Path) {
+    fun unknownDeviceIs404(
+        @TempDir dir: Path,
+    ) {
         fixture(dir).let { f ->
             val res = f.request("nope")
 
@@ -341,7 +365,9 @@ class DeviceCrossLinksTest {
 
     @Test
     @DisplayName("★ 信任锚未确认 ⇒ 409 trust_not_confirmed（不是 404，且零会话）")
-    fun pendingTrustIs409(@TempDir dir: Path) {
+    fun pendingTrustIs409(
+        @TempDir dir: Path,
+    ) {
         fixture(dir).let { f ->
             f.addDevice("PENDING", fingerprint = null) // 没有锚 ⇒ 拒连（P9：动态设备没有 TOFU）
             f.addCredential("PENDING")
@@ -356,7 +382,9 @@ class DeviceCrossLinksTest {
 
     @Test
     @DisplayName("★ 缺 id / id 含控制字符 ⇒ 400（不碰设备，也不进动作审计）")
-    fun badQueryIs400(@TempDir dir: Path) {
+    fun badQueryIs400(
+        @TempDir dir: Path,
+    ) {
         fixture(dir).let { f ->
             val missing = f.request(null)
             assertEquals(400, missing.status, missing.body)
@@ -378,7 +406,9 @@ class DeviceCrossLinksTest {
 
     @Test
     @DisplayName("★★ 审计：成功时恰好一条 device.cross_links.read（带设备/条数，不抄交叉内容）")
-    fun auditCarriesDeviceAndCountOnly(@TempDir dir: Path) {
+    fun auditCarriesDeviceAndCountOnly(
+        @TempDir dir: Path,
+    ) {
         fixture(dir).let { f ->
             assertEquals(200, f.request("DEV-1").status)
 
@@ -403,7 +433,9 @@ class DeviceCrossLinksTest {
 
     @Test
     @DisplayName("★★★ 真实装配：人/Agent 令牌都能读（面板走 Agent 令牌）；未知设备 404")
-    fun assembledRouteServesARealDevice(@TempDir dir: Path) {
+    fun assembledRouteServesARealDevice(
+        @TempDir dir: Path,
+    ) {
         startMockDevice(
             MockScenarios.of("sample").config(
                 port = 0,
@@ -414,77 +446,96 @@ class DeviceCrossLinksTest {
         ).use { mock ->
             // ★ 设备进**设备表**（唯一来源）+ 凭据进凭据库 —— 数据从它该来的地方进来。
             DeviceFixtures.seedWithCredential(
-                dir, "MOCK1",
-                host = "127.0.0.1", port = mock.port,
-                username = "mockuser", password = "mockpass",
+                dir,
+                "MOCK1",
+                host = "127.0.0.1",
+                port = mock.port,
+                username = "mockuser",
+                password = "mockpass",
                 fingerprint = mock.hostKeyFingerprint,
             )
-            val cfg = CheckFixtures.writeConfig(
-                dir,
-                CheckFixtures.writeChecksYaml(dir),
-                listOf(
-                    "oecm.web.enabled=true",
-                    "oecm.web.port=0",
-                    "oecm.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue(),
-                ),
-            )
+            val cfg =
+                CheckFixtures.writeConfig(
+                    dir,
+                    CheckFixtures.writeChecksYaml(dir),
+                    listOf(
+                        "oecm.web.enabled=true",
+                        "oecm.web.port=0",
+                        "oecm.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue(),
+                    ),
+                )
             val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
 
-            AppRuntime.assemble(
-                config,
-                AssemblyOverrides(startWatcher = false, discoverPlugins = false, env = emptyMap()),
-            ).use { runtime ->
-                val port = requireNotNull(runtime.webApi) { "HTTP 面应已启用" }.port
-                val human = tokenOf(runtime.config.web.authFile, "human")
-                val agent = tokenOf(runtime.config.web.authFile, "agent")
+            AppRuntime
+                .assemble(
+                    config,
+                    AssemblyOverrides(startWatcher = false, discoverPlugins = false, env = emptyMap()),
+                ).use { runtime ->
+                    val port = requireNotNull(runtime.webApi) { "HTTP 面应已启用" }.port
+                    val human = tokenOf(runtime.config.web.authFile, "human")
+                    val agent = tokenOf(runtime.config.web.authFile, "agent")
 
-                // ① 人令牌：拿到真实的交叉表（sample 场景：2 条 TWO_WAY，衰减 60.0/10 = 6.0 dBm）
-                val res = get(port, "${DeviceCrossLinksRoutes.PATH_DEVICE_CROSS_LINKS}?id=MOCK1", human)
-                assertEquals(200, res.statusCode(), res.body())
-                assertTrue(res.body().contains("\"device\":\"MOCK1\""), res.body())
-                assertTrue(res.body().contains("\"count\":2"), "sample 场景有 2 条交叉：${res.body()}")
-                assertTrue(res.body().contains("\"srcPort\":\"PORT-1-1-255\""), res.body())
-                assertTrue(res.body().contains("\"dstPort\":\"PORT-1-1-256\""), res.body())
-                assertTrue(res.body().contains("\"crossMode\":\"TWO_WAY\""), res.body())
-                assertTrue(
-                    res.body().contains("\"srcDstAbsoluteAttenDbm\":6.0"),
-                    "0.1dBm → dBm 必须已归一（60.0 是 0.1dBm 单位）：${res.body()}",
-                )
-                assertTrue(res.body().contains("\"takenAt\":"), "必须带读数时刻：${res.body()}")
+                    // ① 人令牌：拿到真实的交叉表（sample 场景：2 条 TWO_WAY，衰减 60.0/10 = 6.0 dBm）
+                    val res = get(port, "${DeviceCrossLinksRoutes.PATH_DEVICE_CROSS_LINKS}?id=MOCK1", human)
+                    assertEquals(200, res.statusCode(), res.body())
+                    assertTrue(res.body().contains("\"device\":\"MOCK1\""), res.body())
+                    assertTrue(res.body().contains("\"count\":2"), "sample 场景有 2 条交叉：${res.body()}")
+                    assertTrue(res.body().contains("\"srcPort\":\"PORT-1-1-255\""), res.body())
+                    assertTrue(res.body().contains("\"dstPort\":\"PORT-1-1-256\""), res.body())
+                    assertTrue(res.body().contains("\"crossMode\":\"TWO_WAY\""), res.body())
+                    assertTrue(
+                        res.body().contains("\"srcDstAbsoluteAttenDbm\":6.0"),
+                        "0.1dBm → dBm 必须已归一（60.0 是 0.1dBm 单位）：${res.body()}",
+                    )
+                    assertTrue(res.body().contains("\"takenAt\":"), "必须带读数时刻：${res.body()}")
 
-                // ② Agent 令牌：面板的 DSH 插件用的就是它 ⇒ 必须能读（device.read 在 agent 上限里）
-                val byAgent = get(port, "${DeviceCrossLinksRoutes.PATH_DEVICE_CROSS_LINKS}?id=MOCK1", agent)
-                assertEquals(200, byAgent.statusCode(), "Agent 必须能读交叉数据（面板用它）：${byAgent.body()}")
+                    // ② Agent 令牌：面板的 DSH 插件用的就是它 ⇒ 必须能读（device.read 在 agent 上限里）
+                    val byAgent = get(port, "${DeviceCrossLinksRoutes.PATH_DEVICE_CROSS_LINKS}?id=MOCK1", agent)
+                    assertEquals(200, byAgent.statusCode(), "Agent 必须能读交叉数据（面板用它）：${byAgent.body()}")
 
-                // ③ 未知设备：404（真装配下也不是 500）
-                val unknown = get(port, "${DeviceCrossLinksRoutes.PATH_DEVICE_CROSS_LINKS}?id=NOPE", human)
-                assertEquals(404, unknown.statusCode(), unknown.body())
-                assertTrue(unknown.body().contains("\"error\":\"no_device\""), unknown.body())
+                    // ③ 未知设备：404（真装配下也不是 500）
+                    val unknown = get(port, "${DeviceCrossLinksRoutes.PATH_DEVICE_CROSS_LINKS}?id=NOPE", human)
+                    assertEquals(404, unknown.statusCode(), unknown.body())
+                    assertTrue(unknown.body().contains("\"error\":\"no_device\""), unknown.body())
 
-                // ④ 审计真的接到了 runtime 的审计出口（不是只接到单元测试的 sink）：
-                //    ★ 三条请求对应**三条**动作审计（读一次就记一条；未知设备那条是 failed）。
-                val reads = runtime.audit.snapshot().filter { it.action == DeviceCrossLinksRoutes.ACTION_READ }
-                assertEquals(
-                    listOf("ok", "ok", "failed:no_device"), reads.map { it.result },
-                    "每次请求恰好一条动作审计（成功两条 + 未知设备一条）：$reads",
-                )
-                assertEquals(listOf("MOCK1", "MOCK1", "NOPE"), reads.map { it.detail["device"] })
-                assertEquals("2", reads.first().detail["links"], "成功那条必须带条数：${reads.first().detail}")
-            }
+                    // ④ 审计真的接到了 runtime 的审计出口（不是只接到单元测试的 sink）：
+                    //    ★ 三条请求对应**三条**动作审计（读一次就记一条；未知设备那条是 failed）。
+                    val reads = runtime.audit.snapshot().filter { it.action == DeviceCrossLinksRoutes.ACTION_READ }
+                    assertEquals(
+                        listOf("ok", "ok", "failed:no_device"),
+                        reads.map { it.result },
+                        "每次请求恰好一条动作审计（成功两条 + 未知设备一条）：$reads",
+                    )
+                    assertEquals(listOf("MOCK1", "MOCK1", "NOPE"), reads.map { it.detail["device"] })
+                    assertEquals("2", reads.first().detail["links"], "成功那条必须带条数：${reads.first().detail}")
+                }
         }
     }
 
     // ------------------------------------------------------------------ 夹具
 
-    private fun get(port: Int, path: String, token: String): HttpResponse<String> = HttpClient.newHttpClient().send(
-        HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
-            .header("Authorization", "Bearer $token").GET().build(),
-        HttpResponse.BodyHandlers.ofString(),
-    )
+    private fun get(
+        port: Int,
+        path: String,
+        token: String,
+    ): HttpResponse<String> =
+        HttpClient.newHttpClient().send(
+            HttpRequest
+                .newBuilder(URI("http://127.0.0.1:$port$path"))
+                .header("Authorization", "Bearer $token")
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
 
     /** 从令牌文件里取某来源的令牌（运维/面板就是这么取用的）。 */
-    private fun tokenOf(authFile: Path, source: String): String =
-        Files.readAllLines(authFile)
+    private fun tokenOf(
+        authFile: Path,
+        source: String,
+    ): String =
+        Files
+            .readAllLines(authFile)
             .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith(source) }
-            .trim().split(Regex("\\s+"))[0]
+            .trim()
+            .split(Regex("\\s+"))[0]
 }

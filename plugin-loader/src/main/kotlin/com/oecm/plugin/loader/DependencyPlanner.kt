@@ -102,7 +102,6 @@ data class PlanningResult(
  * 而纯函数的断言最容易做到变异验证（改坏必红）。
  */
 object DependencyPlanner {
-
     /**
      * 对一组节点做拓扑排序并判定阻塞。
      *
@@ -152,7 +151,7 @@ object DependencyPlanner {
                     if (external == null) {
                         // ⚠️ 文案必须点出"缺哪个能力哪个版本"（task 验收要求），
                         //    因为运维拿到 BLOCKED 后唯一的动作就是"去找这个能力的插件"。
-                        missing += "无插件提供能力 ${req}（被插件 ${node.id} 依赖）"
+                        missing += "无插件提供能力 $req（被插件 ${node.id} 依赖）"
                     } else if (!req.isSatisfiedBy(external.capability)) {
                         // ⚠️⚠️ 【与"无人提供"分开措辞是本分支存在的全部理由】
                         //    有提供方但主版本不满足，运维要做的是**升级/返工**，
@@ -161,14 +160,14 @@ object DependencyPlanner {
                         //    与 PluginLoader.unsatisfiedRequirements 的措辞保持一致
                         //    （那是同一个判断的另一处落点，两处都不得退化成含糊说法）。
                         missing += "能力 ${req.name} 的提供方（插件 ${external.pluginId}）版本为 " +
-                            "${external.capability.version}，不满足 ${node.id} 要求的 ${req}"
+                            "${external.capability.version}，不满足 ${node.id} 要求的 $req"
                     }
                     // 满足 → 没有入边：提供方已在跑，不存在"谁先启动"的排序问题。
                     return@forEach
                 }
                 if (providerId == node.id) {
                     // 自依赖：声明了自己提供的能力。这是环的最简形式，单独报。
-                    missing += "插件 ${node.id} 依赖自己提供的能力 ${req}"
+                    missing += "插件 ${node.id} 依赖自己提供的能力 $req"
                     edges.getValue(node.id).add(node.id)
                     return@forEach
                 }
@@ -179,18 +178,20 @@ object DependencyPlanner {
                     //    静默使用会让"1.x 的消费方跑在 2.0.0 的提供方上"，
                     //    而这类错误在运行期表现为难以归因的行为异常。
                     missing += "能力 ${req.name} 的提供方（插件 $providerId）版本为 " +
-                        "${providedCap.version}，不满足 ${node.id} 要求的 ${req}"
+                        "${providedCap.version}，不满足 ${node.id} 要求的 $req"
                     edges.getValue(node.id).add(providerId)
                     return@forEach
                 }
                 edges.getValue(node.id).add(providerId)
             }
             if (missing.isNotEmpty()) {
-                missingBlocks[node.id] = PlanBlock(
-                    id = node.id,
-                    reason = "依赖不满足（可自愈：等提供方装上并启动后自动重试）：" +
-                        missing.joinToString("；"),
-                )
+                missingBlocks[node.id] =
+                    PlanBlock(
+                        id = node.id,
+                        reason =
+                            "依赖不满足（可自愈：等提供方装上并启动后自动重试）：" +
+                                missing.joinToString("；"),
+                    )
             }
         }
 
@@ -201,13 +202,15 @@ object DependencyPlanner {
             val members = scc.sorted()
             members.forEach { id ->
                 val others = members.filter { it != id }
-                cycleBlocks[id] = PlanBlock(
-                    id = id,
-                    reason = "依赖成环（拓扑无解）：环上成员 = ${members.joinToString(" → ")}；" +
-                        "环依赖必须由人工打破（撤掉其中一个插件，或改用不依赖对方的版本），" +
-                        "加载器不会强行按某个顺序启动环上节点——那会让启动结果依赖偶然的遍历顺序。",
-                    blockedBy = others,
-                )
+                cycleBlocks[id] =
+                    PlanBlock(
+                        id = id,
+                        reason =
+                            "依赖成环（拓扑无解）：环上成员 = ${members.joinToString(" → ")}；" +
+                                "环依赖必须由人工打破（撤掉其中一个插件，或改用不依赖对方的版本），" +
+                                "加载器不会强行按某个顺序启动环上节点——那会让启动结果依赖偶然的遍历顺序。",
+                        blockedBy = others,
+                    )
             }
         }
 
@@ -247,11 +250,13 @@ object DependencyPlanner {
         // 会让插件"消失"，比报错难查得多）。
         val leftovers = sortable - order.map { it.id }.toSet()
         leftovers.sorted().forEach { id ->
-            cycleBlocks[id] = PlanBlock(
-                id = id,
-                reason = "内部错误：节点 $id 未出现在拓扑序中（既无环也未缺依赖）。" +
-                    "这是加载器的缺陷，请上报；该插件被标记为 BLOCKED 以免静默丢失。",
-            )
+            cycleBlocks[id] =
+                PlanBlock(
+                    id = id,
+                    reason =
+                        "内部错误：节点 $id 未出现在拓扑序中（既无环也未缺依赖）。" +
+                            "这是加载器的缺陷，请上报；该插件被标记为 BLOCKED 以免静默丢失。",
+                )
         }
 
         return PlanningResult(
@@ -261,8 +266,7 @@ object DependencyPlanner {
     }
 
     /** 阻塞判定：某节点在被阻塞时，谁"拴住"了它（用于卸载/重载的依赖方列举）。 */
-    fun blockedByReason(result: PlanningResult): Map<String, PlanBlock> =
-        result.blocked.associateBy { it.id }
+    fun blockedByReason(result: PlanningResult): Map<String, PlanBlock> = result.blocked.associateBy { it.id }
 
     /**
      * 求出依赖图中的全部**环**（Tarjan 强连通分量，迭代实现）。
@@ -274,7 +278,10 @@ object DependencyPlanner {
      *
      * @return 每个非平凡 SCC 的成员列表（含自环的单点 SCC）。
      */
-    private fun findCycles(ids: List<String>, edges: Map<String, Set<String>>): List<List<String>> {
+    private fun findCycles(
+        ids: List<String>,
+        edges: Map<String, Set<String>>,
+    ): List<List<String>> {
         val index = HashMap<String, Int>()
         val low = HashMap<String, Int>()
         val onStack = HashSet<String>()
@@ -287,7 +294,10 @@ object DependencyPlanner {
             if (root in index) return@forEach
 
             // 迭代式 DFS：显式栈保存 (节点, 待处理邻居迭代器)
-            data class Frame(val node: String, val neighbors: Iterator<String>)
+            data class Frame(
+                val node: String,
+                val neighbors: Iterator<String>,
+            )
             val dfs = ArrayList<Frame>()
 
             fun visit(start: String) {

@@ -60,7 +60,6 @@ import com.oecm.host.web.WebServer
 import com.oecm.southbound.model.CheckStatus
 
 object DeviceOverviewRoutes {
-
     /** `GET`：设备总览（只读汇总）。 */
     const val PATH_DEVICE_OVERVIEW: String = "/api/devices/overview"
 
@@ -74,10 +73,11 @@ object DeviceOverviewRoutes {
      *    这里自动多一个字段（`StatusConsumerNetTest` 会因此把本文件列入消费者清单，
      *    逼人来看一眼"新增的状态该怎么计数/怎么显示"）。
      */
-    private val STATUS_KEY: Map<CheckStatus, String> = CheckStatus.entries.associateWith { s ->
-        val parts = s.name.lowercase().split('_')
-        parts.first() + parts.drop(1).joinToString("") { p -> p.replaceFirstChar { c -> c.uppercaseChar() } }
-    }
+    private val STATUS_KEY: Map<CheckStatus, String> =
+        CheckStatus.entries.associateWith { s ->
+            val parts = s.name.lowercase().split('_')
+            parts.first() + parts.drop(1).joinToString("") { p -> p.replaceFirstChar { c -> c.uppercaseChar() } }
+        }
 
     internal fun register(
         server: WebServer,
@@ -115,26 +115,32 @@ object DeviceOverviewRoutes {
         val devices = store.list()
         val trustConfirmed = devices.count { it.trustConfirmed }
 
-        val devicesBlock = InspectionTriggerRoutes.jsonObject(
-            "total" to devices.size.toString(),
-            "trustConfirmed" to trustConfirmed.toString(),
-            "trustPending" to (devices.size - trustConfirmed).toString(),
-            "credentialPresent" to devices.count { credentials.has(it.id) }.toString(),
-            "credentialMissing" to devices.count { !credentials.has(it.id) }.toString(),
-        )
+        val devicesBlock =
+            InspectionTriggerRoutes.jsonObject(
+                "total" to devices.size.toString(),
+                "trustConfirmed" to trustConfirmed.toString(),
+                "trustPending" to (devices.size - trustConfirmed).toString(),
+                "credentialPresent" to devices.count { credentials.has(it.id) }.toString(),
+                "credentialMissing" to devices.count { !credentials.has(it.id) }.toString(),
+            )
 
-        val body = InspectionTriggerRoutes.jsonRaw(
-            "devices" to devicesBlock,
-            "inspection" to inspectionBlock(devices.map { it.id }, caps, reportHub),
-            "approvals" to approvalsBlock(caps, pendingRequests),
-        )
+        val body =
+            InspectionTriggerRoutes.jsonRaw(
+                "devices" to devicesBlock,
+                "inspection" to inspectionBlock(devices.map { it.id }, caps, reportHub),
+                "approvals" to approvalsBlock(caps, pendingRequests),
+            )
         return WebResponse.json(body)
     }
 
     /**
      * 巡检汇总。没有 `inspection.read` ⇒ `available=false`（**不返回 0**，理由见文件头）。
      */
-    private fun inspectionBlock(deviceIds: List<String>, caps: Set<ApiCapability>, hub: ReportHub): String {
+    private fun inspectionBlock(
+        deviceIds: List<String>,
+        caps: Set<ApiCapability>,
+        hub: ReportHub,
+    ): String {
         if (ApiCapability.INSPECTION_READ !in caps) {
             return InspectionTriggerRoutes.jsonObject(
                 "available" to "false",
@@ -167,7 +173,10 @@ object DeviceOverviewRoutes {
     private fun quote(n: Int): String = WebResponse.quote(n.toString())
 
     /** 一台设备一行：它**最近一份**报告的原始计数。 */
-    private fun row(id: String, stored: ReportHub.Stored): String {
+    private fun row(
+        id: String,
+        stored: ReportHub.Stored,
+    ): String {
         val counts = countOf(stored.report)
         val total = counts.values.sum()
         return InspectionTriggerRoutes.jsonRaw(
@@ -175,9 +184,13 @@ object DeviceOverviewRoutes {
             "receivedAt" to WebResponse.quote(stored.receivedAt.toString()),
             "startedAt" to WebResponse.quote(stored.report.startedAt.toString()),
             "results" to quote(total),
-            "counts" to InspectionTriggerRoutes.jsonObject(
-                *CheckStatus.entries.map { s -> STATUS_KEY.getValue(s) to (counts[s] ?: 0).toString() }.toTypedArray(),
-            ),
+            "counts" to
+                InspectionTriggerRoutes.jsonObject(
+                    *CheckStatus.entries
+                        .map { s ->
+                            STATUS_KEY.getValue(s) to (counts[s] ?: 0).toString()
+                        }.toTypedArray(),
+                ),
             "notRun" to quote(stored.report.notRun.size),
         )
     }
@@ -198,7 +211,10 @@ object DeviceOverviewRoutes {
      *
      * ⚠️ 申请**能不能被批准**由后端在动作那一刻判定；这里只报"有几条在等"。
      */
-    private fun approvalsBlock(caps: Set<ApiCapability>, pendingRequests: () -> Int): String {
+    private fun approvalsBlock(
+        caps: Set<ApiCapability>,
+        pendingRequests: () -> Int,
+    ): String {
         if (ApiCapability.APPROVAL_DECIDE !in caps) {
             return InspectionTriggerRoutes.jsonObject(
                 "available" to "false",

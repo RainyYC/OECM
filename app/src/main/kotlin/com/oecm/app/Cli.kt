@@ -17,7 +17,6 @@ import java.nio.file.Path
 
 /** 启动层支持的命令。刻意保持最小集合（不做 Web、不做交互式 shell）。 */
 sealed interface Command {
-
     /** `plugins list` —— 列出已发现/已装载插件与状态（含 BLOCKED/DISABLED 的原因与来源 jar）。 */
     data object PluginsList : Command
 
@@ -28,10 +27,14 @@ sealed interface Command {
      *    FILE_SHARE_DELETE），"拷进目录"这条路在 Windows 上可能根本走不通；
      *    而且它没有回执。这条命令给出明确的结果与退出码。
      */
-    data class PluginsInstall(val jar: Path) : Command
+    data class PluginsInstall(
+        val jar: Path,
+    ) : Command
 
     /** `plugins unload <id>` —— 卸载（§6.3 时序在加载器内完成）。 */
-    data class PluginsUnload(val id: String) : Command
+    data class PluginsUnload(
+        val id: String,
+    ) : Command
 
     /**
      * `plugins reload <id> [<新 jar>]` —— 重载；不传新 jar 则由加载器重读原路径。
@@ -39,7 +42,10 @@ sealed interface Command {
      * 这是"Windows 上换插件版本"的正解：先卸（关 ClassLoader）再指向新 jar 装载，
      * 而不是在进程外去覆盖一个被占用的文件。
      */
-    data class PluginsReload(val id: String, val jar: Path? = null) : Command
+    data class PluginsReload(
+        val id: String,
+        val jar: Path? = null,
+    ) : Command
 
     /**
      * `check run <设备id>` —— 真机路径的巡检：档案 → 准入 → 三次全量取数 → 跑计划内的 11 项（§2 的 12 项去掉产品方不做的 #12）→ 报告。
@@ -48,7 +54,10 @@ sealed interface Command {
      * @param mockDevice 演示用：进程内起 mock 设备并把档案地址指过去。
      *        ⚠️ 仅开发/验收；它会同时把信任锚换成显式逃生口（mock 的主机密钥每次都变）。
      */
-    data class CheckRun(val deviceId: String, val mockDevice: Boolean = false) : Command
+    data class CheckRun(
+        val deviceId: String,
+        val mockDevice: Boolean = false,
+    ) : Command
 
     /** `demo` —— 无设备端到端：进程内起 mock 设备，用真实传输层跑到报告。 */
     data object Demo : Command
@@ -82,10 +91,15 @@ sealed interface Command {
      * @param path 以 `/` 开头的本机路径（`/api/devices`）
      * @param json true = 原样打印服务端 JSON；false = 人读摘要
      */
-    data class Api(val path: String, val json: Boolean = false) : Command
+    data class Api(
+        val path: String,
+        val json: Boolean = false,
+    ) : Command
 
     /** `devices list` —— `api /api/devices` 的便捷别名（人读摘要；`--json` 原样）。 */
-    data class DevicesList(val json: Boolean = false) : Command
+    data class DevicesList(
+        val json: Boolean = false,
+    ) : Command
 
     /** `help` —— 用法。 */
     data object Help : Command
@@ -93,20 +107,25 @@ sealed interface Command {
 
 /** 一次调用：要么一个命令（附带解析出的全局选项），要么用法/错误。 */
 sealed interface Invocation {
-
     /** @param configPath `--config=<path>` 指定的配置文件；null = 用默认查找规则。 */
-    data class Run(val command: Command, val configPath: Path?) : Invocation
+    data class Run(
+        val command: Command,
+        val configPath: Path?,
+    ) : Invocation
 
     /** 主动请求用法（`help` / `--help`）：退出码 0。 */
-    data class Usage(val text: String) : Invocation
+    data class Usage(
+        val text: String,
+    ) : Invocation
 
     /** 参数非法：退出码 2，并把用法打出来（运维不该去翻文档才知道怎么敲）。 */
-    data class Invalid(val message: String) : Invocation
+    data class Invalid(
+        val message: String,
+    ) : Invocation
 }
 
 /** 命令行解析（纯函数，可单测）。 */
 object Cli {
-
     fun usage(): String =
         """
         OECM 启动层 —— 装配核心五项并启动（不含业务逻辑）
@@ -156,7 +175,10 @@ object Cli {
     /**
      * @param env 环境变量视图（注入以便测试；生产传 `System.getenv()`）。
      */
-    fun parse(args: List<String>, env: Map<String, String> = emptyMap()): Invocation {
+    fun parse(
+        args: List<String>,
+        env: Map<String, String> = emptyMap(),
+    ): Invocation {
         val rest = ArrayList<String>()
         var configPath: Path? = env["OECM_CONFIG"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
 
@@ -165,8 +187,9 @@ object Cli {
             val a = args[i]
             when {
                 a == "--config" -> {
-                    val v = args.getOrNull(i + 1)
-                        ?: return Invocation.Invalid("--config 需要一个文件路径")
+                    val v =
+                        args.getOrNull(i + 1)
+                            ?: return Invocation.Invalid("--config 需要一个文件路径")
                     configPath = Path.of(v)
                     i += 2
                 }
@@ -186,84 +209,90 @@ object Cli {
             }
         }
 
-        val command = when (rest.firstOrNull()) {
-            null -> Command.Serve()
-            "help" -> Command.Help
-            "serve" -> {
-                val extra = rest.drop(1)
-                val waitRaw = extra.firstOrNull { it.startsWith("--wait-millis=") }
-                val wait: Long? = if (waitRaw == null) {
-                    null
-                } else {
-                    waitRaw.substringAfter('=').toLongOrNull()
-                        ?: return Invocation.Invalid("--wait-millis 需要一个整数（原样收到：$waitRaw）")
+        val command =
+            when (rest.firstOrNull()) {
+                null -> Command.Serve()
+                "help" -> Command.Help
+                "serve" -> {
+                    val extra = rest.drop(1)
+                    val waitRaw = extra.firstOrNull { it.startsWith("--wait-millis=") }
+                    val wait: Long? =
+                        if (waitRaw == null) {
+                            null
+                        } else {
+                            waitRaw.substringAfter('=').toLongOrNull()
+                                ?: return Invocation.Invalid("--wait-millis 需要一个整数（原样收到：$waitRaw）")
+                        }
+                    if (wait != null && wait < 0) return Invocation.Invalid("--wait-millis 不得为负：$wait")
+                    val checkRaw = extra.firstOrNull { it.startsWith("--check=") }
+                    val checkDeviceId = checkRaw?.substringAfter('=')?.trim()?.takeIf { it.isNotEmpty() }
+                    if (checkRaw != null && checkDeviceId == null) {
+                        return Invocation.Invalid("--check 需要一个设备 id（档案里的 id）：原样收到 '$checkRaw'")
+                    }
+                    val mock = extra.any { it == "--mock" }
+                    if (mock && checkDeviceId == null) {
+                        return Invocation.Invalid(
+                            "--mock 只在给了 --check 时才有意义（serve 本身不访问设备）。" +
+                                "若要演示巡检路径，请用：serve --check=<设备id> --mock",
+                        )
+                    }
+                    val unknown =
+                        extra.firstOrNull {
+                            !it.startsWith("--wait-millis=") && !it.startsWith("--check=") && it != "--mock"
+                        }
+                    if (unknown != null) return Invocation.Invalid("serve 不认识参数：$unknown")
+                    Command.Serve(wait, checkDeviceId, mock)
                 }
-                if (wait != null && wait < 0) return Invocation.Invalid("--wait-millis 不得为负：$wait")
-                val checkRaw = extra.firstOrNull { it.startsWith("--check=") }
-                val checkDeviceId = checkRaw?.substringAfter('=')?.trim()?.takeIf { it.isNotEmpty() }
-                if (checkRaw != null && checkDeviceId == null) {
-                    return Invocation.Invalid("--check 需要一个设备 id（档案里的 id）：原样收到 '$checkRaw'")
+                "plugins" -> parsePlugins(rest.drop(1)) ?: return Invocation.Invalid(pluginsUsageError(rest.drop(1)))
+                "check" -> parseCheck(rest.drop(1)) ?: return Invocation.Invalid(checkUsageError(rest.drop(1)))
+                "demo" -> {
+                    val extra = rest.drop(1)
+                    if (extra.isNotEmpty()) return Invocation.Invalid("demo 不接受参数：$extra")
+                    Command.Demo
                 }
-                val mock = extra.any { it == "--mock" }
-                if (mock && checkDeviceId == null) {
-                    return Invocation.Invalid(
-                        "--mock 只在给了 --check 时才有意义（serve 本身不访问设备）。" +
-                            "若要演示巡检路径，请用：serve --check=<设备id> --mock",
-                    )
+                "config" -> {
+                    if (rest.drop(1).firstOrNull() != "show") {
+                        return Invocation.Invalid("config 只支持子命令 show")
+                    }
+                    Command.ConfigShow
                 }
-                val unknown = extra.firstOrNull {
-                    !it.startsWith("--wait-millis=") && !it.startsWith("--check=") && it != "--mock"
-                }
-                if (unknown != null) return Invocation.Invalid("serve 不认识参数：$unknown")
-                Command.Serve(wait, checkDeviceId, mock)
+                "api" -> parseApi(rest.drop(1)) ?: return Invocation.Invalid(apiUsageError(rest.drop(1)))
+                "devices" -> parseDevices(rest.drop(1)) ?: return Invocation.Invalid(devicesUsageError(rest.drop(1)))
+                // ⚠️ 把"看起来像全局选项"的东西写到子命令**前面**是最常见的写反
+                //    （`oecm --json api /api/devices`）：提示要直接说清该写到哪，
+                //    而不是甩一句"未知命令：--json"。
+                else -> return Invocation.Invalid(
+                    if (rest.first().startsWith("-")) {
+                        "全局选项只有 --config=<文件> 与 --help（原样收到：${rest.first()}）。" +
+                            "子命令自己的选项要写在子命令之后，例如：" +
+                            "oecm api /api/devices --json、oecm --config=app.properties api /api/devices"
+                    } else {
+                        "未知命令：${rest.first()}"
+                    },
+                )
             }
-            "plugins" -> parsePlugins(rest.drop(1)) ?: return Invocation.Invalid(pluginsUsageError(rest.drop(1)))
-            "check" -> parseCheck(rest.drop(1)) ?: return Invocation.Invalid(checkUsageError(rest.drop(1)))
-            "demo" -> {
-                val extra = rest.drop(1)
-                if (extra.isNotEmpty()) return Invocation.Invalid("demo 不接受参数：$extra")
-                Command.Demo
-            }
-            "config" -> {
-                if (rest.drop(1).firstOrNull() != "show") {
-                    return Invocation.Invalid("config 只支持子命令 show")
-                }
-                Command.ConfigShow
-            }
-            "api" -> parseApi(rest.drop(1)) ?: return Invocation.Invalid(apiUsageError(rest.drop(1)))
-            "devices" -> parseDevices(rest.drop(1)) ?: return Invocation.Invalid(devicesUsageError(rest.drop(1)))
-            // ⚠️ 把"看起来像全局选项"的东西写到子命令**前面**是最常见的写反
-            //    （`oecm --json api /api/devices`）：提示要直接说清该写到哪，
-            //    而不是甩一句"未知命令：--json"。
-            else -> return Invocation.Invalid(
-                if (rest.first().startsWith("-")) {
-                    "全局选项只有 --config=<文件> 与 --help（原样收到：${rest.first()}）。" +
-                        "子命令自己的选项要写在子命令之后，例如：" +
-                        "oecm api /api/devices --json、oecm --config=app.properties api /api/devices"
-                } else {
-                    "未知命令：${rest.first()}"
-                },
-            )
-        }
         return Invocation.Run(command, configPath)
     }
 
     /** `plugins` 的子命令解析。返回 null 表示参数不合法（调用方给具体提示 + 用法）。 */
-    private fun parsePlugins(args: List<String>): Command? = when (args.firstOrNull()) {
-        "list" -> if (args.size == 1) Command.PluginsList else null
-        "install" -> if (args.size == 2) Command.PluginsInstall(Path.of(args[1])) else null
-        "unload" -> if (args.size == 2) {
-            args[1].takeIf { it.isNotBlank() }?.let { Command.PluginsUnload(it) }
-        } else {
-            null
-        }
-        "reload" -> when (args.size) {
-            2 -> Command.PluginsReload(args[1])
-            3 -> Command.PluginsReload(args[1], Path.of(args[2]))
+    private fun parsePlugins(args: List<String>): Command? =
+        when (args.firstOrNull()) {
+            "list" -> if (args.size == 1) Command.PluginsList else null
+            "install" -> if (args.size == 2) Command.PluginsInstall(Path.of(args[1])) else null
+            "unload" ->
+                if (args.size == 2) {
+                    args[1].takeIf { it.isNotBlank() }?.let { Command.PluginsUnload(it) }
+                } else {
+                    null
+                }
+            "reload" ->
+                when (args.size) {
+                    2 -> Command.PluginsReload(args[1])
+                    3 -> Command.PluginsReload(args[1], Path.of(args[2]))
+                    else -> null
+                }
             else -> null
         }
-        else -> null
-    }
 
     /**
      * `api <path> [--json]` 的解析。
@@ -294,24 +323,27 @@ object Cli {
 
     /** `api` 的具体提示（把"只读"这件事说在前面）。 */
     private fun apiUsageError(args: List<String>): String {
-        val writeFlag = args.firstOrNull {
-            it.startsWith("--method") || it.startsWith("--data") || it.startsWith("-X")
-        }
+        val writeFlag =
+            args.firstOrNull {
+                it.startsWith("--method") || it.startsWith("--data") || it.startsWith("-X")
+            }
         if (writeFlag != null) {
             return "api 是只读命令：不接受 $writeFlag（本命令只会发 GET）。" +
                 "要改设备请走审批线（见 docs/API-接口文档.md 的写路径章节），不要用本命令。"
         }
-        val path = args.firstOrNull { !it.startsWith("--") }
-            ?: return "api 需要一个路径：oecm api /api/devices [--json]"
+        val path =
+            args.firstOrNull { !it.startsWith("--") }
+                ?: return "api 需要一个路径：oecm api /api/devices [--json]"
         ApiQueryCommand.validatePath(path)?.let { return "api 的路径不合法：$it" }
         return "api 只接受 <path> [--json]（原样收到：${args.joinToString(" ")}）"
     }
 
-    private fun devicesUsageError(args: List<String>): String = when {
-        args.isEmpty() -> "devices 需要子命令：devices list [--json]"
-        args.first() != "list" -> "devices 只支持子命令 list（原样收到：${args.first()}）"
-        else -> "devices list 只接受 --json（原样收到：${args.drop(1).joinToString(" ")}）"
-    }
+    private fun devicesUsageError(args: List<String>): String =
+        when {
+            args.isEmpty() -> "devices 需要子命令：devices list [--json]"
+            args.first() != "list" -> "devices 只支持子命令 list（原样收到：${args.first()}）"
+            else -> "devices list 只接受 --json（原样收到：${args.drop(1).joinToString(" ")}）"
+        }
 
     /** `check` 的子命令解析。 */
     private fun parseCheck(args: List<String>): Command? {
@@ -327,19 +359,22 @@ object Cli {
     }
 
     /** 参数不合法时给出**具体**的提示，而不是笼统一句"用法错误"。 */
-    private fun checkUsageError(args: List<String>): String = when {
-        args.isEmpty() -> "check 需要子命令：check run <设备id> [--mock]"
-        args.first() != "run" -> "check 只支持子命令 run（原样收到：${args.first()}）"
-        else -> "check run 需要一个设备 id（档案里的 id），可选 --mock；" +
-            "原样收到：${args.drop(1)}"
-    }
+    private fun checkUsageError(args: List<String>): String =
+        when {
+            args.isEmpty() -> "check 需要子命令：check run <设备id> [--mock]"
+            args.first() != "run" -> "check 只支持子命令 run（原样收到：${args.first()}）"
+            else ->
+                "check run 需要一个设备 id（档案里的 id），可选 --mock；" +
+                    "原样收到：${args.drop(1)}"
+        }
 
-    private fun pluginsUsageError(args: List<String>): String = when (args.firstOrNull()) {
-        null -> "plugins 需要子命令：list / install <jar> / unload <id> / reload <id> [<jar>]"
-        "list" -> "plugins list 不接受多余参数：${args.drop(1)}"
-        "install" -> "plugins install 需要一个 jar 路径（原样收到：${args.drop(1)}）"
-        "unload" -> "plugins unload 需要一个插件 id（原样收到：${args.drop(1)}）"
-        "reload" -> "plugins reload 需要一个插件 id，可选一个新 jar（原样收到：${args.drop(1)}）"
-        else -> "未知的 plugins 子命令：${args.first()}（支持 list / install / unload / reload）"
-    }
+    private fun pluginsUsageError(args: List<String>): String =
+        when (args.firstOrNull()) {
+            null -> "plugins 需要子命令：list / install <jar> / unload <id> / reload <id> [<jar>]"
+            "list" -> "plugins list 不接受多余参数：${args.drop(1)}"
+            "install" -> "plugins install 需要一个 jar 路径（原样收到：${args.drop(1)}）"
+            "unload" -> "plugins unload 需要一个插件 id（原样收到：${args.drop(1)}）"
+            "reload" -> "plugins reload 需要一个插件 id，可选一个新 jar（原样收到：${args.drop(1)}）"
+            else -> "未知的 plugins 子命令：${args.first()}（支持 list / install / unload / reload）"
+        }
 }

@@ -26,7 +26,6 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 class CheckConfigValidationTest {
-
     private fun read(node: Map<String, Any?>): CheckConfig = CheckConfigReader.read(node)
 
     private fun rejection(node: Map<String, Any?>): CheckConfigException =
@@ -65,17 +64,19 @@ class CheckConfigValidationTest {
     @Test
     @DisplayName("§15 红线 5 角色判定来自配置：精确名单优先于正则，且未知口返回 null（不猜）")
     fun roleResolutionComesFromConfig() {
-        val cfg = read(
-            Cfg.check3(
-                // 外层 where 与角色规则必须自洽（否则 §14.4-4 会先拒——那由另一条用例覆盖）
-                whereRoles = listOf("BUSINESS", "SR1"),
-                withOverrides = false,
-                roleRules = listOf(
-                    mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-.*$"),
-                    mapOf("role" to "SR1", "ports" to listOf("PORT-1-1-SR1")),
+        val cfg =
+            read(
+                Cfg.check3(
+                    // 外层 where 与角色规则必须自洽（否则 §14.4-4 会先拒——那由另一条用例覆盖）
+                    whereRoles = listOf("BUSINESS", "SR1"),
+                    withOverrides = false,
+                    roleRules =
+                        listOf(
+                            mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-.*$"),
+                            mapOf("role" to "SR1", "ports" to listOf("PORT-1-1-SR1")),
+                        ),
                 ),
-            ),
-        )
+            )
         assertEquals(PortRole.SR1, cfg.roleOf("PORT-1-1-SR1"), "精确名单优先于正则（两者都命中时）")
         assertEquals(PortRole.BUSINESS, cfg.roleOf("PORT-1-1-7"), "正则命中的端口")
         assertEquals(null, cfg.roleOf("PORT-1-11-ST1"), "没有任何规则命中 → null，不得猜")
@@ -140,9 +141,10 @@ class CheckConfigValidationTest {
     @Test
     @DisplayName("§14.4-5 role_overrides 的规则缺判据/阈值 → 拒绝（不能只校验基础 rule）")
     fun overrideRuleWithoutThresholdIsRejected() {
-        val ex = rejection(
-            Cfg.check3(overrideValueDbm = null, includeDefaults = false, defaultsPowerNoLight = null),
-        )
+        val ex =
+            rejection(
+                Cfg.check3(overrideValueDbm = null, includeDefaults = false, defaultsPowerNoLight = null),
+            )
         assertTrue(ex.message!!.contains("role_overrides"), "必须指出是 override 里的问题：${ex.message}")
     }
 
@@ -198,15 +200,17 @@ class CheckConfigValidationTest {
     @DisplayName("§14.4-4 ★ where 声明的角色必须能被 role_rules 产生，否则整组端口静默不被检查")
     fun whereRoleWithNoProducingRuleIsRejected() {
         // where 要查 MONT，但角色表里没有 MONT 规则 → 该组端口永远不会被判定
-        val ex = rejection(
-            Cfg.check3(
-                whereRoles = listOf("BUSINESS", "MONT"),
-                overrideRoles = listOf("MONT"),
-                roleRules = listOf(
-                    mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-[0-9]+$"),
+        val ex =
+            rejection(
+                Cfg.check3(
+                    whereRoles = listOf("BUSINESS", "MONT"),
+                    overrideRoles = listOf("MONT"),
+                    roleRules =
+                        listOf(
+                            mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-[0-9]+$"),
+                        ),
                 ),
-            ),
-        )
+            )
         assertTrue(ex.message!!.contains("MONT"), ex.message!!)
         assertTrue(ex.message!!.contains("静默失效"), "应说明这是 §14.4-4 点名的失效：${ex.message}")
     }
@@ -234,9 +238,10 @@ class CheckConfigValidationTest {
     @Test
     @DisplayName("一条什么都不匹配的角色规则（既无 ports 也无 name_regex）→ 拒绝")
     fun roleRuleWithoutMatcherIsRejected() {
-        val ex = rejection(
-            Cfg.check3(roleRules = listOf(mapOf("role" to "BUSINESS"))),
-        )
+        val ex =
+            rejection(
+                Cfg.check3(roleRules = listOf(mapOf("role" to "BUSINESS"))),
+            )
         assertTrue(ex.message!!.contains(CheckConfigKeys.NAME_REGEX), ex.message!!)
         assertTrue(ex.message!!.contains("静默失效"), ex.message!!)
     }
@@ -244,18 +249,20 @@ class CheckConfigValidationTest {
     @Test
     @DisplayName("同一角色多条规则 → 拒绝（否则'哪条生效'取决于声明顺序）")
     fun duplicateRoleRulesAreRejected() {
-        val ex = rejection(
-            Cfg.check3(
-                roleRules = listOf(
-                    mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-[0-9]+$"),
-                    mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-B[0-9]+$"),
-                    mapOf("role" to "SR1", "ports" to listOf("PORT-1-1-SR1")),
-                    mapOf("role" to "SR2", "ports" to listOf("PORT-1-1-SR2")),
-                    mapOf("role" to "MONT", "ports" to listOf("PORT-1-1-MONT")),
-                    mapOf("role" to "MONR", "ports" to listOf("PORT-1-1-MONR")),
+        val ex =
+            rejection(
+                Cfg.check3(
+                    roleRules =
+                        listOf(
+                            mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-[0-9]+$"),
+                            mapOf("role" to "BUSINESS", "name_regex" to "^PORT-1-1-B[0-9]+$"),
+                            mapOf("role" to "SR1", "ports" to listOf("PORT-1-1-SR1")),
+                            mapOf("role" to "SR2", "ports" to listOf("PORT-1-1-SR2")),
+                            mapOf("role" to "MONT", "ports" to listOf("PORT-1-1-MONT")),
+                            mapOf("role" to "MONR", "ports" to listOf("PORT-1-1-MONR")),
+                        ),
                 ),
-            ),
-        )
+            )
         assertTrue(ex.message!!.contains("BUSINESS"), ex.message!!)
         assertTrue(ex.message!!.contains("合并为一条"), ex.message!!)
     }
@@ -263,18 +270,21 @@ class CheckConfigValidationTest {
     @Test
     @DisplayName("非法正则 / 空端口名 → 拒绝")
     fun malformedRoleRuleIsRejected() {
-        val badRegex = rejection(
-            Cfg.check3(roleRules = listOf(mapOf("role" to "BUSINESS", "name_regex" to "[unclosed"))),
-        )
+        val badRegex =
+            rejection(
+                Cfg.check3(roleRules = listOf(mapOf("role" to "BUSINESS", "name_regex" to "[unclosed"))),
+            )
         assertTrue(badRegex.message!!.contains("正则"), badRegex.message!!)
 
-        val blankPort = rejection(
-            Cfg.check3(
-                roleRules = listOf(
-                    mapOf("role" to "BUSINESS", "ports" to listOf("  ")),
+        val blankPort =
+            rejection(
+                Cfg.check3(
+                    roleRules =
+                        listOf(
+                            mapOf("role" to "BUSINESS", "ports" to listOf("  ")),
+                        ),
                 ),
-            ),
-        )
+            )
         assertTrue(blankPort.message!!.contains("空字符串"), blankPort.message!!)
     }
 

@@ -29,7 +29,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
 class NetconfProtocolTest {
-
     private val base = NS_NETCONF_BASE
 
     private fun getRpc(): String = """<rpc xmlns="$base"><get/></rpc>"""
@@ -67,14 +66,21 @@ class NetconfProtocolTest {
             //    **不保证**设备处理完了客户端的 hello ⇒ 裸读 `single()` 会偶发 NoSuchElementException。
             val sentHello = device.awaitHellos(1).single()
             // ★ 关键断言：不通告 1.1，对端就永远不切分块 → 分块路径一行都不执行。
-            assertTrue(sentHello.contains(NetconfFraming.CAP_BASE_11),
-                "客户端 hello 必须通告 base:1.1，否则分块 framing 永远不会被执行：$sentHello")
-            assertTrue(sentHello.contains(NetconfFraming.CAP_BASE_10),
-                "同时通告 1.0 以兼容只支持 1.0 的设备")
+            assertTrue(
+                sentHello.contains(NetconfFraming.CAP_BASE_11),
+                "客户端 hello 必须通告 base:1.1，否则分块 framing 永远不会被执行：$sentHello",
+            )
+            assertTrue(
+                sentHello.contains(NetconfFraming.CAP_BASE_10),
+                "同时通告 1.0 以兼容只支持 1.0 的设备",
+            )
             // hello 阶段的形态：设备**用 EOM 解码器**解出了我们的 hello（它在切分块之前），
             // 故 `receivedHellos` 非空本身就证明 hello 是用 `]]>]]>` 发的。
-            assertEquals(1, device.awaitHellos(1).size,
-                "hello 必须以 EOM（]]>]]>）收尾，而不是分块——RFC6242 §3.3")
+            assertEquals(
+                1,
+                device.awaitHellos(1).size,
+                "hello 必须以 EOM（]]>]]>）收尾，而不是分块——RFC6242 §3.3",
+            )
         }
     }
 
@@ -82,8 +88,11 @@ class NetconfProtocolTest {
     fun `双方都支持 1 1 时协商为分块 framing 且分块路径真的被执行`() {
         val device = ScriptedNetconfDevice(supportsChunked = true)
         withSession(device) { protocol ->
-            assertEquals(NetconfFraming.CHUNKED, protocol.framing,
-                "双方都通告 base:1.1 时必须切到分块 framing")
+            assertEquals(
+                NetconfFraming.CHUNKED,
+                protocol.framing,
+                "双方都通告 base:1.1 时必须切到分块 framing",
+            )
 
             // ★ "分块路径确实被走到过"的证据：设备侧也切到了分块解码器，
             //   并且它**解出了**我们的 RPC。若客户端仍用 EOM 编码，
@@ -93,8 +102,11 @@ class NetconfProtocolTest {
             //      改成确定性等待：等到"设备已确定 framing"这个事件，或明确超时失败。
             assertEquals(NetconfFraming.CHUNKED, device.awaitHelloNegotiated())
             val reply = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
-            assertEquals(1, device.receivedRpcs.size,
-                "设备用分块解码器收到了 RPC —— 证明客户端真的用了分块编码")
+            assertEquals(
+                1,
+                device.receivedRpcs.size,
+                "设备用分块解码器收到了 RPC —— 证明客户端真的用了分块编码",
+            )
             assertEquals("get", device.receivedRpcs.single().operation)
             assertTrue(reply.xml.contains("<ok/>"))
         }
@@ -103,13 +115,15 @@ class NetconfProtocolTest {
     @Test
     fun `对端只支持 1 0 时降级为 EOM framing 也照样能收发`() {
         // ⚠️ 真机未必支持 1.1。只测 1.1 分支 = 把现场失败留给运维。
-        val device = ScriptedNetconfDevice(
-            capabilities = listOf(
-                "urn:ietf:params:netconf:base:1.0",
-                "urn:ietf:params:netconf:capability:candidate:1.0",
-            ),
-            supportsChunked = false,
-        )
+        val device =
+            ScriptedNetconfDevice(
+                capabilities =
+                    listOf(
+                        "urn:ietf:params:netconf:base:1.0",
+                        "urn:ietf:params:netconf:capability:candidate:1.0",
+                    ),
+                supportsChunked = false,
+            )
         withSession(device) { protocol ->
             assertEquals(NetconfFraming.EOM, protocol.framing, "对端不支持 1.1 → 必须退回 ]]>]]>")
             assertEquals(NetconfFraming.EOM, device.awaitHelloNegotiated())
@@ -137,13 +151,15 @@ class NetconfProtocolTest {
         // 对端在我方等待 RPC 回复期间，主动推一条通知（无 message-id）。
         // ⚠️ 严格说：我方 hello **没有通告** notification ⇒ 合规设备不会这么干；
         //    但**哪怕它是不合规的，我们也不能把它的内容当成自己的回复**。
-        val notification = """<notification xmlns="$base"><eventTime>2026-01-01T00:00:00Z</eventTime>""" +
-            """<event><alarm>PORT-1-1-1 DOWN</alarm></event></notification>"""
+        val notification =
+            """<notification xmlns="$base"><eventTime>2026-01-01T00:00:00Z</eventTime>""" +
+                """<event><alarm>PORT-1-1-1 DOWN</alarm></event></notification>"""
         val device = ScriptedNetconfDevice(responder = { _ -> notification })
         withSession(device) { protocol ->
-            val e = assertThrows(NetconfProtocolException::class.java) {
-                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
-            }
+            val e =
+                assertThrows(NetconfProtocolException::class.java) {
+                    protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+                }
             val m = e.message!!
             // ① 说清"缺什么"与"依据是什么"
             assertTrue(m.contains("没有 message-id"), m)
@@ -168,9 +184,10 @@ class NetconfProtocolTest {
         val badReply = """<rpc-reply xmlns="$base"><ok/></rpc-reply>"""
         val device = ScriptedNetconfDevice(responder = { _ -> badReply })
         withSession(device) { protocol ->
-            val e = assertThrows(NetconfProtocolException::class.java) {
-                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
-            }
+            val e =
+                assertThrows(NetconfProtocolException::class.java) {
+                    protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+                }
             assertTrue(e.message!!.contains("没有 message-id"), e.message!!)
             assertTrue(
                 e.message!!.contains("违反 RFC 6241 §4.1"),
@@ -181,9 +198,10 @@ class NetconfProtocolTest {
 
     @Test
     fun `★ 反向对照：带匹配 message-id 的合法回复仍然成功（没改坏）`() {
-        val device = ScriptedNetconfDevice(responder = { rpc ->
-            ScriptedNetconfDevice.dataReply(rpc.messageId, "<components/>")
-        })
+        val device =
+            ScriptedNetconfDevice(responder = { rpc ->
+                ScriptedNetconfDevice.dataReply(rpc.messageId, "<components/>")
+            })
         withSession(device) { protocol ->
             val r = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             assertTrue(r.xml.contains("<components/>"))
@@ -193,13 +211,15 @@ class NetconfProtocolTest {
 
     @Test
     fun `★ 反向对照：message-id 不匹配仍然报错（既没放宽也没收紧）`() {
-        val device = ScriptedNetconfDevice(responder = { _ ->
-            """<rpc-reply xmlns="$base" message-id="99"><ok/></rpc-reply>"""
-        })
+        val device =
+            ScriptedNetconfDevice(responder = { _ ->
+                """<rpc-reply xmlns="$base" message-id="99"><ok/></rpc-reply>"""
+            })
         withSession(device) { protocol ->
-            val e = assertThrows(NetconfProtocolException::class.java) {
-                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
-            }
+            val e =
+                assertThrows(NetconfProtocolException::class.java) {
+                    protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+                }
             assertTrue(e.message!!.contains("不一致"), e.message!!)
             assertTrue(e.message!!.contains("99"), e.message!!)
             assertFalse(
@@ -221,12 +241,18 @@ class NetconfProtocolTest {
     // ========================================================================
 
     /** 按脚本分块吐出字节的输入流；数据吐完后**阻塞**（像真实连接），不返回 0 以免读线程空转。 */
-    private class ChunkedInput(private val chunks: List<ByteArray>) : InputStream() {
+    private class ChunkedInput(
+        private val chunks: List<ByteArray>,
+    ) : InputStream() {
         private var idx = 0
         private var pos = 0
         private val finished = CountDownLatch(1)
 
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
+        override fun read(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ): Int {
             if (idx >= chunks.size) {
                 finished.await() // 数据发完就等着，直到测试收尾 close()
                 return -1
@@ -235,12 +261,18 @@ class NetconfProtocolTest {
             val n = minOf(len, c.size - pos)
             System.arraycopy(c, pos, b, off, n)
             pos += n
-            if (pos == c.size) { idx++; pos = 0 }
+            if (pos == c.size) {
+                idx++
+                pos = 0
+            }
             return n
         }
 
         override fun read(): Int = throw UnsupportedOperationException("批读只用 read(b,off,len)")
-        override fun close() { finished.countDown() }
+
+        override fun close() {
+            finished.countDown()
+        }
     }
 
     /**
@@ -252,14 +284,21 @@ class NetconfProtocolTest {
      */
     private class GatedInput : InputStream() {
         private val queue = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+
         /** 收尾哨兵：用**元素**唤醒阻塞中的 read，而不是让 read 轮询"是否该结束"。 */
         private val eof = ByteArray(0)
         private var cur: ByteArray? = null
         private var pos = 0
 
-        fun push(bytes: ByteArray) { queue.put(bytes.copyOf()) }
+        fun push(bytes: ByteArray) {
+            queue.put(bytes.copyOf())
+        }
 
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
+        override fun read(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ): Int {
             while (true) {
                 val c = cur
                 if (c != null && pos < c.size) {
@@ -276,35 +315,58 @@ class NetconfProtocolTest {
         }
 
         override fun read(): Int = throw UnsupportedOperationException("批读只用 read(b,off,len)")
-        override fun close() { queue.put(eof) }
+
+        override fun close() {
+            queue.put(eof)
+        }
     }
 
     /** 只收集写出的字节（hello/RPC 我们不看，但要有个真实的输出流）。 */
     private class SinkOutput : OutputStream() {
         val written = java.io.ByteArrayOutputStream()
-        override fun write(b: Int) { written.write(b) }
-        override fun write(b: ByteArray, off: Int, len: Int) { written.write(b, off, len) }
+
+        override fun write(b: Int) {
+            written.write(b)
+        }
+
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) {
+            written.write(b, off, len)
+        }
     }
 
     /** 计数解码器：用来证明"正常路径下交棒不产生任何多余的 feed"。 */
-    private class CountingDecoder(private val delegate: MessageFramingDecoder) : MessageFramingDecoder {
+    private class CountingDecoder(
+        private val delegate: MessageFramingDecoder,
+    ) : MessageFramingDecoder {
         val feedCalls = AtomicInteger()
         val fedBytes = AtomicInteger()
-        override fun feed(bytes: ByteArray, offset: Int, length: Int) {
+
+        override fun feed(
+            bytes: ByteArray,
+            offset: Int,
+            length: Int,
+        ) {
             feedCalls.incrementAndGet()
             fedBytes.addAndGet(length)
             delegate.feed(bytes, offset, length)
         }
+
         override fun pollMessageBytes(): ByteArray? = delegate.pollMessageBytes()
+
         override fun drainPending(): ByteArray = delegate.drainPending()
     }
 
-    private fun deviceHello11(sessionId: Int = 77): ByteArray = EomFraming.encode(
-        """<hello xmlns="$base"><capabilities>""" +
-            """<capability>${NetconfFraming.CAP_BASE_10}</capability>""" +
-            """<capability>${NetconfFraming.CAP_BASE_11}</capability>""" +
-            """</capabilities><session-id>$sessionId</session-id></hello>""",
-    )
+    private fun deviceHello11(sessionId: Int = 77): ByteArray =
+        EomFraming.encode(
+            """<hello xmlns="$base"><capabilities>""" +
+                """<capability>${NetconfFraming.CAP_BASE_10}</capability>""" +
+                """<capability>${NetconfFraming.CAP_BASE_11}</capability>""" +
+                """</capabilities><session-id>$sessionId</session-id></hello>""",
+        )
 
     @Test
     fun `★★ 产品侧：对端把 hello 与随后的分块字节放在同一次 read 里时不得丢掉它们`() {
@@ -314,7 +376,8 @@ class NetconfProtocolTest {
         val reply = """<rpc-reply xmlns="$base" message-id="1"><data><components/></data></rpc-reply>"""
         val framed = Rfc6242Framing.encodeMessage(reply, Rfc6242Framing.DEFAULT_CHUNK_BYTES)
         val cut = framed.size / 2
-        val input = ChunkedInput(listOf(deviceHello11() + framed.copyOfRange(0, cut), framed.copyOfRange(cut, framed.size)))
+        val input =
+            ChunkedInput(listOf(deviceHello11() + framed.copyOfRange(0, cut), framed.copyOfRange(cut, framed.size)))
         val protocol = NetconfSessionProtocol(input, SinkOutput())
         try {
             protocol.open(2_000)
@@ -356,9 +419,10 @@ class NetconfProtocolTest {
         val made = java.util.Collections.synchronizedList(mutableListOf<CountingDecoder>())
         val input = GatedInput()
         input.push(deviceHello11()) // 先只给 hello：交棒时**没有**任何残留字节
-        val protocol = NetconfSessionProtocol(input, SinkOutput()) { f ->
-            CountingDecoder(f.newDecoder()).also { made.add(it) }
-        }
+        val protocol =
+            NetconfSessionProtocol(input, SinkOutput()) { f ->
+                CountingDecoder(f.newDecoder()).also { made.add(it) }
+            }
         try {
             protocol.open(2_000)
             // 交棒刚刚发生（open 返回）：此刻分块解码器**不该**收到任何 feed
@@ -390,9 +454,10 @@ class NetconfProtocolTest {
                     """</capabilities><session-id>78</session-id></hello>""",
             ),
         )
-        val protocol = NetconfSessionProtocol(input, SinkOutput()) { f ->
-            CountingDecoder(f.newDecoder()).also { made.add(it) }
-        }
+        val protocol =
+            NetconfSessionProtocol(input, SinkOutput()) { f ->
+                CountingDecoder(f.newDecoder()).also { made.add(it) }
+            }
         try {
             protocol.open(2_000)
             assertEquals(NetconfFraming.EOM, protocol.framing)
@@ -422,10 +487,11 @@ class NetconfProtocolTest {
         val gate = CountDownLatch(1)
         val device = ScriptedNetconfDevice(supportsChunked = true, beforeFirstReadGate = gate)
 
-        val hello = """<hello xmlns="$base"><capabilities>""" +
-            """<capability>${NetconfFraming.CAP_BASE_10}</capability>""" +
-            """<capability>${NetconfFraming.CAP_BASE_11}</capability>""" +
-            """</capabilities></hello>"""
+        val hello =
+            """<hello xmlns="$base"><capabilities>""" +
+                """<capability>${NetconfFraming.CAP_BASE_10}</capability>""" +
+                """<capability>${NetconfFraming.CAP_BASE_11}</capability>""" +
+                """</capabilities></hello>"""
         val rpc = """<rpc xmlns="$base" message-id="1"><get/></rpc>"""
         device.clientOutput.write(EomFraming.encode(hello))
         // 连发的第二条：分块编码（客户端按协商结果发，但设备此刻还没开始读）
@@ -503,9 +569,10 @@ class NetconfProtocolTest {
                 "设备被挡在 hello 之前，裸读必须是 null —— 否则本用例的前提不成立",
             )
             // 于是旧写法（无同步直接断言）在这段窗口里**必然**失败，且失败形态与 CI 一致：
-            val oldWay = assertThrows(AssertionError::class.java) {
-                assertEquals(NetconfFraming.CHUNKED, device.negotiatedFraming) // ← 修前的那一行
-            }
+            val oldWay =
+                assertThrows(AssertionError::class.java) {
+                    assertEquals(NetconfFraming.CHUNKED, device.negotiatedFraming) // ← 修前的那一行
+                }
             assertTrue(
                 oldWay.message!!.contains("null"),
                 "旧写法的失败信息必须就是 CI 上那条（expected CHUNKED but was null）：${oldWay.message}",
@@ -531,9 +598,10 @@ class NetconfProtocolTest {
         val gate = CountDownLatch(1)
         val device = ScriptedNetconfDevice(supportsChunked = true, helloHandlingGate = gate)
         withSession(device) { _ ->
-            val e = assertThrows(AssertionError::class.java) {
-                device.awaitHelloNegotiated(200)
-            }
+            val e =
+                assertThrows(AssertionError::class.java) {
+                    device.awaitHelloNegotiated(200)
+                }
             assertTrue(e.message!!.contains("未在 200ms 内"), "要有明确的超时说明：${e.message}")
             assertTrue(
                 e.message!!.contains("不要") && e.message!!.contains("轮询"),
@@ -548,7 +616,8 @@ class NetconfProtocolTest {
         val device = ScriptedNetconfDevice(helloHasSessionId = false)
         val protocol = NetconfSessionProtocol(device.clientInput, device.clientOutput)
         try {
-            val e = assertThrows(NetconfProtocolException::class.java) { protocol.open(TestBudget.WALL_CLOCK_TOLERANCE_MS) }
+            val e =
+                assertThrows(NetconfProtocolException::class.java) { protocol.open(TestBudget.WALL_CLOCK_TOLERANCE_MS) }
             assertTrue(e.message!!.contains("session-id"), "错误要指出缺什么：${e.message}")
         } finally {
             protocol.close()
@@ -569,8 +638,11 @@ class NetconfProtocolTest {
             protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
 
             assertEquals(3, protocol.lastRpcMessageId, "§9.1 的审计要能取到最近一次 message-id")
-            assertEquals(listOf(1, 2, 3), device.receivedRpcs.map { it.messageId },
-                "设备看到的 message-id 必须严格递增且从 1 开始")
+            assertEquals(
+                listOf(1, 2, 3),
+                device.receivedRpcs.map { it.messageId },
+                "设备看到的 message-id 必须严格递增且从 1 开始",
+            )
         }
     }
 
@@ -579,23 +651,28 @@ class NetconfProtocolTest {
         val device = ScriptedNetconfDevice()
         withSession(device) { protocol ->
             val reply = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
-            assertEquals(protocol.lastRpcMessageId, NetconfMessages.extractMessageId(reply.xml),
-                "§9.1：who 里的 RPC message-id 有两条取法（传输层属性 / 回复 XML），两者必须一致")
+            assertEquals(
+                protocol.lastRpcMessageId,
+                NetconfMessages.extractMessageId(reply.xml),
+                "§9.1：who 里的 RPC message-id 有两条取法（传输层属性 / 回复 XML），两者必须一致",
+            )
         }
     }
 
     @Test
     fun `回复的 message-id 与请求不一致时报协议错误——不得把别人的回复当成功`() {
-        val device = ScriptedNetconfDevice(
-            responder = { rpc ->
-                // 故意回一个错的 message-id（模拟迟到回复 / 会话串扰）
-                ScriptedNetconfDevice.dataReply((rpc.messageId ?: 1) + 100, "<components/>")
-            },
-        )
+        val device =
+            ScriptedNetconfDevice(
+                responder = { rpc ->
+                    // 故意回一个错的 message-id（模拟迟到回复 / 会话串扰）
+                    ScriptedNetconfDevice.dataReply((rpc.messageId ?: 1) + 100, "<components/>")
+                },
+            )
         withSession(device) { protocol ->
-            val e = assertThrows(NetconfProtocolException::class.java) {
-                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
-            }
+            val e =
+                assertThrows(NetconfProtocolException::class.java) {
+                    protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+                }
             assertTrue(e.message!!.contains("message-id"), e.message!!)
         }
     }
@@ -606,14 +683,15 @@ class NetconfProtocolTest {
 
     @Test
     fun `★ 成功的 get 回复没有 ok 元素也必须判成功并原样返回数据`() {
-        val device = ScriptedNetconfDevice(
-            responder = { rpc ->
-                ScriptedNetconfDevice.dataReply(
-                    rpc.messageId,
-                    "<components><component><name>PORT-1-1-1</name></component></components>",
-                )
-            },
-        )
+        val device =
+            ScriptedNetconfDevice(
+                responder = { rpc ->
+                    ScriptedNetconfDevice.dataReply(
+                        rpc.messageId,
+                        "<components><component><name>PORT-1-1-1</name></component></components>",
+                    )
+                },
+            )
         withSession(device) { protocol ->
             val reply = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             assertFalse(reply.xml.contains("<ok/>"), "前提：成功的 get 回复本来就没有 <ok/>")
@@ -623,19 +701,21 @@ class NetconfProtocolTest {
 
     @Test
     fun `设备回 rpc-error 时抛异常并带上 message-id 与设备原因`() {
-        val device = ScriptedNetconfDevice(
-            responder = { rpc ->
-                ScriptedNetconfDevice.errorReply(
-                    rpc.messageId,
-                    "operation-failed",
-                    "The request requires a resource that already is in use",
-                )
-            },
-        )
+        val device =
+            ScriptedNetconfDevice(
+                responder = { rpc ->
+                    ScriptedNetconfDevice.errorReply(
+                        rpc.messageId,
+                        "operation-failed",
+                        "The request requires a resource that already is in use",
+                    )
+                },
+            )
         withSession(device) { protocol ->
-            val e = assertThrows(NetconfRpcErrorException::class.java) {
-                protocol.rpc(editConfigRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
-            }
+            val e =
+                assertThrows(NetconfRpcErrorException::class.java) {
+                    protocol.rpc(editConfigRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+                }
             assertEquals(1, e.messageId)
             assertTrue(e.message!!.contains("already is in use"), "设备原因必须原样透出：${e.message}")
             assertEquals("operation-failed", e.errors.single().errorTag)
@@ -663,8 +743,10 @@ class NetconfProtocolTest {
             protocol.rpc(commitConfirmedRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             val sent = device.receivedRpcs.single().xml
             assertTrue(sent.contains("<confirmed/>"), "§4.6 实测：必须空 <confirmed/>：$sent")
-            assertFalse(sent.contains("<confirmed>true</confirmed>"),
-                "写 true 会报 Invalid empty value length 4")
+            assertFalse(
+                sent.contains("<confirmed>true</confirmed>"),
+                "写 true 会报 Invalid empty value length 4",
+            )
             assertEquals("commit", device.receivedRpcs.single().operation)
         }
     }
@@ -675,8 +757,10 @@ class NetconfProtocolTest {
         withSession(device) { protocol ->
             protocol.rpc(editConfigRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             val sent = device.receivedRpcs.single().xml
-            assertTrue(sent.contains("<target><candidate/></target>"),
-                "§4.6：禁止直接写 running：$sent")
+            assertTrue(
+                sent.contains("<target><candidate/></target>"),
+                "§4.6：禁止直接写 running：$sent",
+            )
             assertFalse(sent.contains("<running/>"))
         }
     }
@@ -688,9 +772,10 @@ class NetconfProtocolTest {
     @Test
     fun `含中文的回复经分块 framing 也能完整还原`() {
         val data = "<ports><port><name>端口一</name><power>-60.0</power></port></ports>"
-        val device = ScriptedNetconfDevice(responder = { rpc ->
-            ScriptedNetconfDevice.dataReply(rpc.messageId, data)
-        })
+        val device =
+            ScriptedNetconfDevice(responder = { rpc ->
+                ScriptedNetconfDevice.dataReply(rpc.messageId, data)
+            })
         withSession(device) { protocol ->
             val reply = protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
             assertTrue(reply.xml.contains("端口一"), "多字节内容必须完整：${reply.xml}")
@@ -705,10 +790,11 @@ class NetconfProtocolTest {
     fun `设备不回时抛出超时异常——而不是一直挂着`() {
         val device = ScriptedNetconfDevice(responder = { _ -> null })
         withSession(device) { protocol ->
-            val e = assertThrows(NetconfTimeoutException::class.java) {
-                // ⚠️ 这条用例的判据**就是**"超时会发生"，故用短超时（见 TestBudget）。
-                protocol.rpc(getRpc(), TestBudget.TIMEOUT_IS_THE_CRITERION_MS)
-            }
+            val e =
+                assertThrows(NetconfTimeoutException::class.java) {
+                    // ⚠️ 这条用例的判据**就是**"超时会发生"，故用短超时（见 TestBudget）。
+                    protocol.rpc(getRpc(), TestBudget.TIMEOUT_IS_THE_CRITERION_MS)
+                }
             assertTrue(e.message!!.contains("超时"), e.message!!)
         }
     }
@@ -720,9 +806,10 @@ class NetconfProtocolTest {
         protocol.open(TestBudget.WALL_CLOCK_TOLERANCE_MS)
         try {
             device.close()
-            val e = assertThrows(NetconfTransportException::class.java) {
-                protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
-            }
+            val e =
+                assertThrows(NetconfTransportException::class.java) {
+                    protocol.rpc(getRpc(), TestBudget.WALL_CLOCK_TOLERANCE_MS)
+                }
             assertTrue(e.message!!.contains("关闭") || e.message!!.contains("失败"), e.message!!)
         } finally {
             protocol.close()

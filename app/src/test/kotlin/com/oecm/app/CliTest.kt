@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test
  *    这类错误不会抛异常，只会让运维"敲了命令但跑的不是那个东西"。
  */
 class CliTest {
-
     @Test
     @DisplayName("无参数 = serve（默认命令）；显式 serve 可带有限等待")
     fun `默认命令与 serve`() {
@@ -54,23 +53,27 @@ class CliTest {
     @DisplayName("--config 两种写法都认；环境变量 OECM_CONFIG 是默认值")
     fun `配置文件路径来源`() {
         assertEquals(
-            java.nio.file.Path.of("/etc/oecm.properties"),
+            java.nio.file.Path
+                .of("/etc/oecm.properties"),
             assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("--config=/etc/oecm.properties"))).configPath,
         )
         assertEquals(
-            java.nio.file.Path.of("/etc/a.properties"),
+            java.nio.file.Path
+                .of("/etc/a.properties"),
             assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("--config", "/etc/a.properties"))).configPath,
         )
         // 环境变量提供默认值，命令行可覆盖它
         assertEquals(
-            java.nio.file.Path.of("/env.properties"),
+            java.nio.file.Path
+                .of("/env.properties"),
             assertInstanceOf(
                 Invocation.Run::class.java,
                 Cli.parse(listOf("plugins", "list"), mapOf("OECM_CONFIG" to "/env.properties")),
             ).configPath,
         )
         assertEquals(
-            java.nio.file.Path.of("/cli.properties"),
+            java.nio.file.Path
+                .of("/cli.properties"),
             assertInstanceOf(
                 Invocation.Run::class.java,
                 Cli.parse(
@@ -85,7 +88,10 @@ class CliTest {
     @DisplayName("★ 插件运维命令的解析：install/unload/reload（含 reload 的可选新 jar）")
     fun `插件运维命令解析`() {
         assertEquals(
-            Command.PluginsInstall(java.nio.file.Path.of("/tmp/a.jar")),
+            Command.PluginsInstall(
+                java.nio.file.Path
+                    .of("/tmp/a.jar"),
+            ),
             assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("plugins", "install", "/tmp/a.jar"))).command,
         )
         assertEquals(
@@ -98,7 +104,11 @@ class CliTest {
             assertInstanceOf(Invocation.Run::class.java, Cli.parse(listOf("plugins", "reload", "plugin-x"))).command,
         )
         assertEquals(
-            Command.PluginsReload("plugin-x", java.nio.file.Path.of("/tmp/new.jar")),
+            Command.PluginsReload(
+                "plugin-x",
+                java.nio.file.Path
+                    .of("/tmp/new.jar"),
+            ),
             assertInstanceOf(
                 Invocation.Run::class.java,
                 Cli.parse(listOf("plugins", "reload", "plugin-x", "/tmp/new.jar")),
@@ -109,17 +119,18 @@ class CliTest {
     @Test
     @DisplayName("★ 插件运维命令的**参数错误**：缺 jar / 缺 id / 多余参数 / 未知子命令 —— 一律拒绝（交给上层给用法与退出码 2）")
     fun `插件运维命令参数错误`() {
-        val bad = listOf(
-            listOf("plugins"),
-            listOf("plugins", "install"),
-            listOf("plugins", "install", "/tmp/a.jar", "extra"),
-            listOf("plugins", "unload"),
-            listOf("plugins", "unload", "  "),
-            listOf("plugins", "unload", "id", "extra"),
-            listOf("plugins", "reload"),
-            listOf("plugins", "reload", "id", "a.jar", "extra"),
-            listOf("plugins", "remove", "id"),
-        )
+        val bad =
+            listOf(
+                listOf("plugins"),
+                listOf("plugins", "install"),
+                listOf("plugins", "install", "/tmp/a.jar", "extra"),
+                listOf("plugins", "unload"),
+                listOf("plugins", "unload", "  "),
+                listOf("plugins", "unload", "id", "extra"),
+                listOf("plugins", "reload"),
+                listOf("plugins", "reload", "id", "a.jar", "extra"),
+                listOf("plugins", "remove", "id"),
+            )
         for (args in bad) {
             val inv = Cli.parse(args)
             assertInstanceOf(Invocation.Invalid::class.java, inv, "这些参数应当被拒：$args")
@@ -132,27 +143,31 @@ class CliTest {
         }
         // 用法里必须写明退出码 4 的含义（否则运维不知道"被拒"和"参数错"的区别）
         val usage = Cli.usage()
-        assertTrue(usage.contains("plugins install") && usage.contains("plugins unload") && usage.contains("plugins reload"), usage)
+        assertTrue(
+            usage.contains("plugins install") && usage.contains("plugins unload") && usage.contains("plugins reload"),
+            usage,
+        )
         assertTrue(usage.contains("4  插件操作被拒"), usage)
     }
 
     @Test
     @DisplayName("非法写法一律拒绝（未知命令/未知选项/缺值/负数/多余参数），且不接受静默降级")
     fun `非法输入被拒绝`() {
-        val bad = listOf(
-            listOf("bogus"),
-            listOf("--nope"),
-            listOf("--config"),
-            listOf("plugins"),
-            listOf("plugins", "rm"),
-            listOf("plugins", "list", "extra"),
-            listOf("config"),
-            listOf("demo", "extra"),
-            listOf("serve", "--wait-millis"),
-            listOf("serve", "--wait-millis=abc"),
-            listOf("serve", "--wait-millis=-1"),
-            listOf("serve", "--other=1"),
-        )
+        val bad =
+            listOf(
+                listOf("bogus"),
+                listOf("--nope"),
+                listOf("--config"),
+                listOf("plugins"),
+                listOf("plugins", "rm"),
+                listOf("plugins", "list", "extra"),
+                listOf("config"),
+                listOf("demo", "extra"),
+                listOf("serve", "--wait-millis"),
+                listOf("serve", "--wait-millis=abc"),
+                listOf("serve", "--wait-millis=-1"),
+                listOf("serve", "--other=1"),
+            )
         for (args in bad) {
             assertInstanceOf(Invocation.Invalid::class.java, Cli.parse(args), "这些参数应当被拒：$args")
         }

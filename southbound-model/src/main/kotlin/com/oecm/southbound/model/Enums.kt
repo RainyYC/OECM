@@ -13,14 +13,14 @@ package com.oecm.southbound.model
 // 取值见 §1.2 板卡表；OTHER 为未识别值兜底（§11 B2：全集未知）。
 // ============================================================================
 enum class ComponentType {
-    OCS,                // OCS-1-1 / OCS-1-11
-    CONTROLLER_CARD,    // MCU-1-71 / MCU-1-72
-    FAN,                // FAN-1-94..97
-    POWER_SUPPLY,       // PSU-1-110 / PSU-1-113
-    PORT,               // PORT-1-1-* 等 284 个光口
-    CHASSIS,            // CHASSIS-1
+    OCS, // OCS-1-1 / OCS-1-11
+    CONTROLLER_CARD, // MCU-1-71 / MCU-1-72
+    FAN, // FAN-1-94..97
+    POWER_SUPPLY, // PSU-1-110 / PSU-1-113
+    PORT, // PORT-1-1-* 等 284 个光口
+    CHASSIS, // CHASSIS-1
     SOFTWARE_MANAGER,
-    OTHER,              // 未识别 → 不得崩溃；全集未知（§11 B2）
+    OTHER, // 未识别 → 不得崩溃；全集未知（§11 B2）
     ;
 
     companion object {
@@ -39,7 +39,12 @@ enum class ComponentType {
 //    但全集未知 → 解析器必须容忍未识别值（返回 null 而非崩溃）。
 // ============================================================================
 enum class OperStatus {
-    ACTIVE, STANDBY, DISABLED, FAILED, UNKNOWN;
+    ACTIVE,
+    STANDBY,
+    DISABLED,
+    FAILED,
+    UNKNOWN,
+    ;
 
     companion object {
         fun fromYang(raw: String?): OperStatus? {
@@ -54,7 +59,9 @@ enum class OperStatus {
 // 管理状态（§13.2 Component.adminState）
 // ============================================================================
 enum class AdminState {
-    ENABLED, DISABLED;
+    ENABLED,
+    DISABLED,
+    ;
 
     companion object {
         fun fromYang(raw: String?): AdminState? {
@@ -75,7 +82,9 @@ enum class AdminState {
 //    本类型【只】用于 sentry-config，不含 both。
 // ============================================================================
 enum class SentryDirection {
-    IN, OUT;
+    IN,
+    OUT,
+    ;
 
     companion object {
         fun fromYang(raw: String?): SentryDirection? {
@@ -119,7 +128,9 @@ enum class SentryState {
     FAULT,
 
     /** 取值不在本枚举内（解析层同时把它记进 missingPaths，供上层按"未识别"处置）。 */
-    UNKNOWN;
+    UNKNOWN,
+
+    ;
 
     companion object {
         fun fromYang(raw: String?): SentryState? {
@@ -140,12 +151,17 @@ enum class SentryState {
 //    本枚举【不参与】任何 UP/DOWN 交叉判定。
 // ============================================================================
 enum class PortLinkState {
-    LINK_UP, LINK_DOWN;
+    LINK_UP,
+    LINK_DOWN,
+    ;
 
     companion object {
         fun fromYang(raw: String?): PortLinkState? =
-            if (raw.isNullOrBlank()) null
-            else entries.firstOrNull { it.name == raw.trim().uppercase() }
+            if (raw.isNullOrBlank()) {
+                null
+            } else {
+                entries.firstOrNull { it.name == raw.trim().uppercase() }
+            }
     }
 }
 
@@ -157,12 +173,17 @@ enum class PortLinkState {
 //    → 数据模型中 crossMode 为可空；标注"以台账为准"。
 // ============================================================================
 enum class CrossMode {
-    ONE_WAY, TWO_WAY;
+    ONE_WAY,
+    TWO_WAY,
+    ;
 
     companion object {
         fun fromYang(raw: String?): CrossMode? =
-            if (raw.isNullOrBlank()) null
-            else entries.firstOrNull { it.name == raw.trim().uppercase() }
+            if (raw.isNullOrBlank()) {
+                null
+            } else {
+                entries.firstOrNull { it.name == raw.trim().uppercase() }
+            }
     }
 }
 
@@ -175,11 +196,16 @@ enum class CrossMode {
 //    - "读不到" = 未知，【禁止】解析成 DOWN 或 UP
 // ============================================================================
 enum class LinkState {
-    LINK_UP, LINK_DOWN;
+    LINK_UP,
+    LINK_DOWN,
+    ;
 
     companion object {
         fun fromYang(raw: String?): LinkState? =
-            if (raw.isNullOrBlank()) null
-            else entries.firstOrNull { it.name == raw.trim().uppercase() }
+            if (raw.isNullOrBlank()) {
+                null
+            } else {
+                entries.firstOrNull { it.name == raw.trim().uppercase() }
+            }
     }
 }

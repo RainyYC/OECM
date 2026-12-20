@@ -2,9 +2,9 @@ package com.oecm.app
 
 import com.oecm.plugin.PluginState
 import com.oecm.plugin.loader.PluginLoader
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -26,7 +26,6 @@ import java.nio.file.Path
  *    mock 掉加载器就等于只测了自己写的分支。
  */
 class PluginsOpsTest {
-
     @TempDir
     lateinit var tmp: Path
 
@@ -190,12 +189,20 @@ class PluginsOpsTest {
     fun `unload 被依赖的插件必须列出阻塞方`() {
         val l = newLoader()
         // 提供方与消费方：消费方 requires 提供方的能力 ⇒ 提供方被依赖
-        val provider = TestPluginJars.build(
-            tmp, "stub-provider.jar", id = "stub-provider", provides = listOf("stub-cap@1.0.0"),
-        )
-        val consumer = TestPluginJars.build(
-            tmp, "stub-consumer.jar", id = "stub-consumer", requires = listOf("stub-cap@1.x"),
-        )
+        val provider =
+            TestPluginJars.build(
+                tmp,
+                "stub-provider.jar",
+                id = "stub-provider",
+                provides = listOf("stub-cap@1.0.0"),
+            )
+        val consumer =
+            TestPluginJars.build(
+                tmp,
+                "stub-consumer.jar",
+                id = "stub-consumer",
+                requires = listOf("stub-cap@1.x"),
+            )
         assertEquals(PluginsOps.EXIT_OK, PluginsOps.install(l, provider).exitCode)
         assertEquals(PluginsOps.EXIT_OK, PluginsOps.install(l, consumer).exitCode)
         val providerStateBefore = l.status("stub-provider")!!.state

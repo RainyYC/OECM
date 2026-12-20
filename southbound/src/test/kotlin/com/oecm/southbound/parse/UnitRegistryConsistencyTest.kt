@@ -20,32 +20,34 @@ import org.junit.jupiter.api.Test
  * 模型侧无法反向引用 LeafPaths。
  */
 class UnitRegistryConsistencyTest {
-
     /** 全部已建模的 0.1dBm 叶（须 ÷10）。取自 LeafPaths 的实际常量。 */
-    private val modeledTenthDbm = mapOf(
-        "config/thresholds/high-threshold-val" to LeafPaths.THRESHOLD_HIGH,
-        "config/thresholds/low-threshold-val" to LeafPaths.THRESHOLD_LOW,
-        "optical-port/state/infiber-absolute-atten" to LeafPaths.INFIBER_ABSOLUTE_ATTEN,
-        "optical-port/state/infiber-relative-atten" to LeafPaths.INFIBER_RELATIVE_ATTEN,
-        "optical-port/state/outfiber-absolute-atten" to LeafPaths.OUTFIBER_ABSOLUTE_ATTEN,
-        "optical-port/state/outfiber-relative-atten" to LeafPaths.OUTFIBER_RELATIVE_ATTEN,
-        "links/link/src-dst-absolute-atten" to LeafPaths.LINK_SRC_DST_ABS_ATTEN,
-        "links/link/src-dst-relative-atten" to LeafPaths.LINK_SRC_DST_REL_ATTEN,
-        "links/link/dst-src-absolute-atten" to LeafPaths.LINK_DST_SRC_ABS_ATTEN,
-        "links/link/dst-src-relative-atten" to LeafPaths.LINK_DST_SRC_REL_ATTEN,
-    )
+    private val modeledTenthDbm =
+        mapOf(
+            "config/thresholds/high-threshold-val" to LeafPaths.THRESHOLD_HIGH,
+            "config/thresholds/low-threshold-val" to LeafPaths.THRESHOLD_LOW,
+            "optical-port/state/infiber-absolute-atten" to LeafPaths.INFIBER_ABSOLUTE_ATTEN,
+            "optical-port/state/infiber-relative-atten" to LeafPaths.INFIBER_RELATIVE_ATTEN,
+            "optical-port/state/outfiber-absolute-atten" to LeafPaths.OUTFIBER_ABSOLUTE_ATTEN,
+            "optical-port/state/outfiber-relative-atten" to LeafPaths.OUTFIBER_RELATIVE_ATTEN,
+            "links/link/src-dst-absolute-atten" to LeafPaths.LINK_SRC_DST_ABS_ATTEN,
+            "links/link/src-dst-relative-atten" to LeafPaths.LINK_SRC_DST_REL_ATTEN,
+            "links/link/dst-src-absolute-atten" to LeafPaths.LINK_DST_SRC_ABS_ATTEN,
+            "links/link/dst-src-relative-atten" to LeafPaths.LINK_DST_SRC_REL_ATTEN,
+        )
 
     /** 全部已建模的 dBm 直读叶（不缩放）。 */
-    private val modeledDbmDirect = mapOf(
-        "optical-port/state/input-power" to LeafPaths.INPUT_POWER,
-        "optical-port/state/output-power" to LeafPaths.OUTPUT_POWER,
-    )
+    private val modeledDbmDirect =
+        mapOf(
+            "optical-port/state/input-power" to LeafPaths.INPUT_POWER,
+            "optical-port/state/output-power" to LeafPaths.OUTPUT_POWER,
+        )
 
     /** 全部已建模的非 dBm 度量（不缩放）。 */
-    private val modeledNonDbm = mapOf(
-        "state/temperature/instant" to LeafPaths.STATE_TEMPERATURE,
-        "transceiver/state/laser-bias-current" to LeafPaths.LASER_BIAS_CURRENT,
-    )
+    private val modeledNonDbm =
+        mapOf(
+            "state/temperature/instant" to LeafPaths.STATE_TEMPERATURE,
+            "transceiver/state/laser-bias-current" to LeafPaths.LASER_BIAS_CURRENT,
+        )
 
     @Test
     @DisplayName("★ 单位清单的每个路径都必须与 LeafPaths 常量逐字一致")

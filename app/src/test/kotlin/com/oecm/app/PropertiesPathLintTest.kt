@@ -33,10 +33,8 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.name
-import kotlin.streams.asSequence
 
 class PropertiesPathLintTest {
-
     /** 从当前目录上溯找到仓库根（含 settings.gradle.kts 的那一层）。 */
     private fun repoRoot(): Path {
         var p: Path? = Path.of("").toAbsolutePath()
@@ -72,7 +70,8 @@ class PropertiesPathLintTest {
         }
         srcDirs.forEach { src ->
             Files.newDirectoryStream(src).use { ds ->
-                ds.filter { Files.isDirectory(it) && (it.name == "test" || it.name == "loaderTest") }
+                ds
+                    .filter { Files.isDirectory(it) && (it.name == "test" || it.name == "loaderTest") }
                     .forEach { d -> out.add(d) }
             }
         }
@@ -139,7 +138,8 @@ class PropertiesPathLintTest {
         val pathish = Regex("""(resolve\(|Path\.of\(|toAbsolutePath|toString\(\)|asFile|getAbsolutePath)""")
 
         fun offendersOf(line: String): List<String> =
-            Regex("""\$\{([^}]*)\}""").findAll(line)
+            Regex("""\$\{([^}]*)\}""")
+                .findAll(line)
                 .map { it.groupValues[1] }
                 .filter { keyLike.containsMatchIn(line) && pathish.containsMatchIn(it) && !it.contains("asPropsValue") }
                 .toList()
@@ -149,7 +149,9 @@ class PropertiesPathLintTest {
             "裸路径样本没有被判据抓到——本测试失去意义",
         )
         assertTrue(
-            offendersOf("""appendLine("oecm.audit.path=${'$'}{tmp.resolve("audit.jsonl").asPropsValue()}")""").isEmpty(),
+            offendersOf(
+                """appendLine("oecm.audit.path=${'$'}{tmp.resolve("audit.jsonl").asPropsValue()}")""",
+            ).isEmpty(),
             "合规写法被误报——判据过宽，会把对的代码判成错的",
         )
         assertTrue(

@@ -28,7 +28,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class CapabilityRegistryTest {
-
     /** 测试用能力接口（注册表对类型是**泛化**的：不关心它是不是 plugin-api 里的接口）。 */
     private interface FakeCapability
 
@@ -38,14 +37,20 @@ class CapabilityRegistryTest {
     /** 只实现插件基接口的提供方 ⇒ 任何类型查询都命中不了（"谎报 provides"的形态）。 */
     private class LiarProvider : Plugin {
         override val descriptor = com.oecm.plugin.PluginDescriptor(id = "liar", spiVersion = "1.0.0")
+
         override fun onLoad(context: com.oecm.plugin.CoreContext) = Unit
+
         override fun onStart() = Unit
+
         override fun onStop() = Unit
+
         override fun onUnload() = Unit
     }
 
-    private fun cap(name: String = "cross-management", version: String = "1.0.0") =
-        Capability(name, version)
+    private fun cap(
+        name: String = "cross-management",
+        version: String = "1.0.0",
+    ) = Capability(name, version)
 
     // ========================================================================
     // 一、三条一组：无提供方 / 匹配 / 不匹配
@@ -135,9 +140,10 @@ class CapabilityRegistryTest {
 
         // ⚠️ 若按"类型名 → 注册项"建索引，后注册的会静默顶掉先注册的，
         //    这里就会返回一个**碰运气挑中的**提供方（类注释里论证过的失效模式）。
-        val e = assertThrows(AmbiguousCapabilityQueryException::class.java) {
-            registry.lookupByType(FakeCapability::class.java)
-        }
+        val e =
+            assertThrows(AmbiguousCapabilityQueryException::class.java) {
+                registry.lookupByType(FakeCapability::class.java)
+            }
         assertTrue(e.message!!.contains("cap-a") && e.message!!.contains("cap-b"), e.message!!)
     }
 }

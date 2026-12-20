@@ -34,8 +34,10 @@ import org.jetbrains.exposed.sql.transactions.transaction
 import java.nio.file.Files
 import java.nio.file.Path
 
-class SqliteStore private constructor(val db: Database, val path: Path) {
-
+class SqliteStore private constructor(
+    val db: Database,
+    val path: Path,
+) {
     /** 变化记录（追加型）。 */
     val changes: ChangeLog by lazy { ChangeLog(db) }
 
@@ -58,22 +60,24 @@ class SqliteStore private constructor(val db: Database, val path: Path) {
     fun <T> tx(block: () -> T): T = transaction(db) { block() }
 
     /** 当前 schema 版本（迁移测试用）。 */
-    fun schemaVersion(): Int = transaction(db) {
-        SchemaVersion.selectAll().map { it[SchemaVersion.version] }.maxOrNull() ?: 0
-    }
+    fun schemaVersion(): Int =
+        transaction(db) {
+            SchemaVersion.selectAll().map { it[SchemaVersion.version] }.maxOrNull() ?: 0
+        }
 
     companion object {
         const val SCHEMA_VERSION: Int = 3
 
         fun open(path: Path?): SqliteStore {
-            val url = if (path == null) {
-                // ⚠️ 内存库必须**常驻连接**，否则最后一个连接关闭时库就没了
-                //    ⇒ 用 shared cache + 一条 keep-alive 连接（见 HOLD_OPEN）。
-                "jdbc:sqlite:file:oecm?mode=memory&cache=shared&journal_mode=WAL&busy_timeout=5000&foreign_keys=on"
-            } else {
-                Files.createDirectories(path.toAbsolutePath().parent)
-                "jdbc:sqlite:${path.toAbsolutePath()}?journal_mode=WAL&busy_timeout=5000&synchronous=NORMAL&foreign_keys=on"
-            }
+            val url =
+                if (path == null) {
+                    // ⚠️ 内存库必须**常驻连接**，否则最后一个连接关闭时库就没了
+                    //    ⇒ 用 shared cache + 一条 keep-alive 连接（见 HOLD_OPEN）。
+                    "jdbc:sqlite:file:oecm?mode=memory&cache=shared&journal_mode=WAL&busy_timeout=5000&foreign_keys=on"
+                } else {
+                    Files.createDirectories(path.toAbsolutePath().parent)
+                    "jdbc:sqlite:${path.toAbsolutePath()}?journal_mode=WAL&busy_timeout=5000&synchronous=NORMAL&foreign_keys=on"
+                }
             val db = Database.connect(url, driver = "org.sqlite.JDBC")
             val store = SqliteStore(db, path ?: Path.of(":memory:"))
             if (path == null) {

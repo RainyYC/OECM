@@ -51,7 +51,6 @@ import java.nio.file.Path
 import java.util.Comparator
 
 class MarkerWhitelistScanTest {
-
     /** 一条被允许的字面量：**精确**到 路径 + 行号 + 字面量片段（没有通配，没有子串放行）。 */
     private data class Allowed(
         val path: String,
@@ -68,45 +67,62 @@ class MarkerWhitelistScanTest {
      */
     private val expectedWhitelistSize = 6
 
-    private val whitelist: List<Allowed> = listOf(
-        Allowed(
-            "engine/src/main/kotlin/com/oecm/engine/DisplayText.kt", 55, "\"\"\"\\*\\*\"\"\"",
-            Allowed.Category.JUDGE_DEFINITION,
-            "判据自身的定义：这个字面量就是 MARKER_PATTERN 的第一段（粗体分支），删了就没判据了",
-        ),
-        Allowed(
-            "engine/src/main/kotlin/com/oecm/engine/DisplayText.kt", 56, "\"\"\"|(?<![A-Za-z0-9_*])",
-            Allowed.Category.JUDGE_DEFINITION,
-            "判据自身的定义：成对强调分支（它必须能描述「什么样的星号算强调」，故自身含星号）",
-        ),
-        Allowed(
-            "engine/src/main/kotlin/com/oecm/engine/DisplayText.kt", 57, "\"\"\"|`\"\"\"",
-            Allowed.Category.JUDGE_DEFINITION,
-            "判据自身的定义：行内代码（反引号）分支——删了就没判据了",
-        ),
-        Allowed(
-            "mock-device/src/main/kotlin/com/oecm/mockdevice/NetconfXml.kt", 75, "\"^<\\\\?xml[^>]*",
-            Allowed.Category.REGEX_LITERAL,
-            "正则字面量（去掉 XML 声明前缀）：`[^>]*` 与 `\\s*` 两个量词被看成「成对强调」；" +
-                "它是解析器的输入，不是给人看的文本",
-        ),
-        Allowed(
-            "session/src/main/kotlin/com/oecm/session/NetconfXml.kt", 214, "\"\"\"<([A-Za-z][A-Za-z0-9\\-_.]*)\\s+",
-            Allowed.Category.REGEX_LITERAL,
-            "正则字面量（找 nc:operation=\"delete\" 的元素）：同上。⚠️ session 不在本笔写范围内，但这不是漏点、是判据的假阳性",
-        ),
-        Allowed(
-            "southbound/src/main/kotlin/com/oecm/southbound/transport/netconf/NetconfMessages.kt", 140, "\"\"\"message-id\\s*=",
-            Allowed.Category.REGEX_LITERAL,
-            "正则字面量（抽 message-id 属性）：同上",
-        ),
-    )
+    private val whitelist: List<Allowed> =
+        listOf(
+            Allowed(
+                "engine/src/main/kotlin/com/oecm/engine/DisplayText.kt",
+                55,
+                "\"\"\"\\*\\*\"\"\"",
+                Allowed.Category.JUDGE_DEFINITION,
+                "判据自身的定义：这个字面量就是 MARKER_PATTERN 的第一段（粗体分支），删了就没判据了",
+            ),
+            Allowed(
+                "engine/src/main/kotlin/com/oecm/engine/DisplayText.kt",
+                56,
+                "\"\"\"|(?<![A-Za-z0-9_*])",
+                Allowed.Category.JUDGE_DEFINITION,
+                "判据自身的定义：成对强调分支（它必须能描述「什么样的星号算强调」，故自身含星号）",
+            ),
+            Allowed(
+                "engine/src/main/kotlin/com/oecm/engine/DisplayText.kt",
+                57,
+                "\"\"\"|`\"\"\"",
+                Allowed.Category.JUDGE_DEFINITION,
+                "判据自身的定义：行内代码（反引号）分支——删了就没判据了",
+            ),
+            Allowed(
+                "mock-device/src/main/kotlin/com/oecm/mockdevice/NetconfXml.kt",
+                73,
+                "\"^<\\\\?xml[^>]*",
+                Allowed.Category.REGEX_LITERAL,
+                "正则字面量（去掉 XML 声明前缀）：`[^>]*` 与 `\\s*` 两个量词被看成「成对强调」；" +
+                    "它是解析器的输入，不是给人看的文本",
+            ),
+            Allowed(
+                "session/src/main/kotlin/com/oecm/session/NetconfXml.kt",
+                228,
+                "\"\"\"<([A-Za-z][A-Za-z0-9\\-_.]*)\\s+",
+                Allowed.Category.REGEX_LITERAL,
+                "正则字面量（找 nc:operation=\"delete\" 的元素）：同上。⚠️ session 不在本笔写范围内，但这不是漏点、是判据的假阳性",
+            ),
+            Allowed(
+                "southbound/src/main/kotlin/com/oecm/southbound/transport/netconf/NetconfMessages.kt",
+                149,
+                "\"\"\"message-id\\s*=",
+                Allowed.Category.REGEX_LITERAL,
+                "正则字面量（抽 message-id 属性）：同上",
+            ),
+        )
 
     // ========================================================================
     // 一、扫描
     // ========================================================================
 
-    private data class Finding(val path: String, val line: Int, val literal: String)
+    private data class Finding(
+        val path: String,
+        val line: Int,
+        val literal: String,
+    )
 
     @Test
     @DisplayName("★★ 全仓 main 源：带记号的字面量必须全被白名单解释（多一条少一条都红）")
@@ -135,11 +151,17 @@ class MarkerWhitelistScanTest {
         assertTrue(literals >= 1000, "扫到的字面量太少（$literals）——扫描逻辑失效会让本测试恒绿")
 
         val matched = HashSet<Allowed>()
-        val unexplained = findings.filter { f ->
-            val hit = whitelist.firstOrNull { it.path == f.path && it.line == f.line && f.literal.trimStart().startsWith(it.literalStart) }
-            if (hit != null) matched += hit
-            hit == null
-        }
+        val unexplained =
+            findings.filter { f ->
+                val hit =
+                    whitelist.firstOrNull {
+                        it.path == f.path &&
+                            it.line == f.line &&
+                            f.literal.trimStart().startsWith(it.literalStart)
+                    }
+                if (hit != null) matched += hit
+                hit == null
+            }
         assertTrue(
             unexplained.isEmpty(),
             "main 源里出现**未被白名单解释**的记号（要么清掉它，要么按类别+理由加条目并同步 expectedWhitelistSize）：\n" +
@@ -221,7 +243,8 @@ class MarkerWhitelistScanTest {
      */
     private fun looksJustified(a: Allowed): Boolean =
         (a.category == Allowed.Category.JUDGE_DEFINITION && a.path.endsWith("engine/DisplayText.kt")) ||
-            a.literalStart.contains("\\") || a.literalStart.contains("[")
+            a.literalStart.contains("\\") ||
+            a.literalStart.contains("[")
 
     @Test
     @DisplayName("★★ 白名单**不是**变绿工具：条目必须经得起类别重新推导（中文展示文本塞不进来）")
@@ -254,25 +277,34 @@ class MarkerWhitelistScanTest {
         val copies = ArrayList<String>()
         // ⚠️ 同一个病：这里原来也是 Files.walk(root)（会把 .worktrees/<别的分支> 的测试源
         //    当成"本仓库的副本"去比对判据）⇒ 一并改用**跟踪清单**（t56）
-        TrackedSources.trackedKtSources(root, "/src/test/")
+        TrackedSources
+            .trackedKtSources(root, "/src/test/")
             // ⚠️ 跳过本文件：它自己含搜索用的字面串（否则会拿"搜索代码"去比对判据）
             .filter { !it.toString().endsWith("MarkerWhitelistScanTest.kt") }
             .forEach { f ->
                 val text = Files.readString(f)
-                val at = text.indexOf("val MARKER_PATTERN: Regex = Regex(")
+                val at = text.indexOf("val MARKER_PATTERN: Regex =")
                 if (at < 0) return@forEach
                 copies += root.relativize(f).toString().replace('\\', '/')
                 // 只取该定义里的**三引号字符串内容**并拼起来 = 判据原文
                 val block = text.substring(at).substringBefore("RegexOption.MULTILINE")
-                val body = Regex("""\"\"\"([\s\S]*?)\"\"\"""").findAll(block)
-                    .map { it.groupValues[1] }.joinToString("")
+                val body =
+                    Regex("""\"\"\"([\s\S]*?)\"\"\"""")
+                        .findAll(block)
+                        .map { it.groupValues[1] }
+                        .joinToString("")
                 assertTrue(body.isNotEmpty(), "$f 里没能抽出判据原文（抽取逻辑失效会让本测试恒绿）")
-                fun normalise(src: String): String = src
-                    .replace("\\t", "T").replace("\\n", "N")
-                    .replace("\t", "T").replace("\n", "N")
-                    .filterNot { it.isWhitespace() }
+
+                fun normalise(src: String): String =
+                    src
+                        .replace("\\t", "T")
+                        .replace("\\n", "N")
+                        .replace("\t", "T")
+                        .replace("\n", "N")
+                        .filterNot { it.isWhitespace() }
                 assertEquals(
-                    normalise(canonical), normalise(body),
+                    normalise(canonical),
+                    normalise(body),
                     "$f 的判据副本与 engine 的权威判据不一致——两处会悄悄分叉，必须同步",
                 )
             }
@@ -322,8 +354,14 @@ class MarkerWhitelistScanTest {
         while (i < n) {
             val c = source[i]
             when {
-                c == '\n' -> { line++; i++ }
-                source.startsWith("//", i) -> { val j = source.indexOf('\n', i); i = if (j < 0) n else j }
+                c == '\n' -> {
+                    line++
+                    i++
+                }
+                source.startsWith("//", i) -> {
+                    val j = source.indexOf('\n', i)
+                    i = if (j < 0) n else j
+                }
                 source.startsWith("/*", i) -> {
                     val j = source.indexOf("*/", i + 2)
                     val end = if (j < 0) n else j + 2
@@ -340,7 +378,10 @@ class MarkerWhitelistScanTest {
                 c == '"' -> {
                     var j = i + 1
                     while (j < n) {
-                        if (source[j] == '\\') { j += 2; continue }
+                        if (source[j] == '\\') {
+                            j += 2
+                            continue
+                        }
                         if (source[j] == '"' || source[j] == '\n') break
                         j++
                     }

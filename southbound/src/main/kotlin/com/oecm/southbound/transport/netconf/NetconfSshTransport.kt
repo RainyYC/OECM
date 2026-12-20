@@ -77,9 +77,8 @@
 package com.oecm.southbound.transport.netconf
 
 import com.oecm.southbound.transport.NetconfTransport
-import com.oecm.southbound.transport.RpcTrace
-import com.oecm.southbound.transport.Rpc
 import com.oecm.southbound.transport.Reply
+import com.oecm.southbound.transport.Rpc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -91,12 +90,10 @@ class NetconfSshTransport internal constructor(
     private val config: NetconfConnectConfig,
     private val channelFactory: NetconfChannelFactory,
 ) : NetconfTransport {
-
     /** 生产装配入口：用 MINA SSHD 建连。 */
     constructor(config: NetconfConnectConfig) : this(config, SshNetconfChannelFactory(config))
 
     override val protocol: String get() = PROTOCOL
-
 
     // ========================================================================
     // 会话状态
@@ -150,17 +147,18 @@ class NetconfSshTransport internal constructor(
      * 一次会话内**严格串行**：§4.6 实测多会话并发写会触发设备 21001899，
      * 故同一传输实例上的 RPC 用互斥锁排队，不并发使用同一条 subsystem 通道。
      */
-    override suspend fun rpc(request: Rpc): Reply = withContext(Dispatchers.IO) {
-        check(!closed.get()) { "传输已关闭：$PROTOCOL@${config.host}:${config.port}" }
-        mutex.withLock {
-            // ⚠️⚠️ **拿到锁之后必须再查一次**：上面的检查发生在等锁之前，
-            //    而这个协程可能在锁外等了几秒；期间 close() 完全可能已经执行完。
-            //    少了这一行，症状是"服务已关闭/设备已删除，却仍有新 SSH 连接出现"——
-            //    ensureSession() 会老老实实再建一条（2026-11-02 审计发现）。
-            check(!closed.get()) { "传输已关闭（等待锁期间被关闭）：$PROTOCOL@${config.host}:${config.port}" }
-            rpcLocked(request)
+    override suspend fun rpc(request: Rpc): Reply =
+        withContext(Dispatchers.IO) {
+            check(!closed.get()) { "传输已关闭：$PROTOCOL@${config.host}:${config.port}" }
+            mutex.withLock {
+                // ⚠️⚠️ **拿到锁之后必须再查一次**：上面的检查发生在等锁之前，
+                //    而这个协程可能在锁外等了几秒；期间 close() 完全可能已经执行完。
+                //    少了这一行，症状是"服务已关闭/设备已删除，却仍有新 SSH 连接出现"——
+                //    ensureSession() 会老老实实再建一条（2026-11-02 审计发现）。
+                check(!closed.get()) { "传输已关闭（等待锁期间被关闭）：$PROTOCOL@${config.host}:${config.port}" }
+                rpcLocked(request)
+            }
         }
-    }
 
     private fun rpcLocked(request: Rpc): Reply {
         // ⚠️ 判据是"明确只读的白名单"，不是"看起来不像写"的黑名单：
@@ -171,12 +169,13 @@ class NetconfSshTransport internal constructor(
         var connectAttempts = 0
 
         while (true) {
-            val s = try {
-                ensureSession()
-            } catch (e: NetconfConnectException) {
-                // 建连不改设备状态 → 可以重试。
-                if (connectAttempts++ < MAX_CONNECT_RETRIES) continue else throw e
-            }
+            val s =
+                try {
+                    ensureSession()
+                } catch (e: NetconfConnectException) {
+                    // 建连不改设备状态 → 可以重试。
+                    if (connectAttempts++ < MAX_CONNECT_RETRIES) continue else throw e
+                }
 
             try {
                 // ★ 原始报文的打点在**协议层**（`NetconfSessionProtocol.rpc`）：
@@ -225,7 +224,8 @@ class NetconfSshTransport internal constructor(
             runCatching { channel.close() }
             // hello 阶段的问题多半是"对端不是 NETCONF"→ 归为建连失败更利于上层分流。
             throw NetconfConnectException(
-                "NETCONF hello 交换失败（${config.host}:${config.port}）：${t.message}", t,
+                "NETCONF hello 交换失败（${config.host}:${config.port}）：${t.message}",
+                t,
             )
         }
         val s = Session(channel, protocol)
@@ -296,10 +296,8 @@ class NetconfSshTransport internal constructor(
  *    §4.6 的写路径要"预演/回滚/确认"配合，重放会破坏它的语义。
  */
 internal object NetconfRpcKind {
-
     /** 明确只读、可安全重试的操作。 */
     private val READ_ONLY_OPERATIONS = setOf("get", "get-config")
 
-    fun isReadOnly(rpcXml: String): Boolean =
-        NetconfMessages.operationName(rpcXml) in READ_ONLY_OPERATIONS
+    fun isReadOnly(rpcXml: String): Boolean = NetconfMessages.operationName(rpcXml) in READ_ONLY_OPERATIONS
 }

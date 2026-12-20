@@ -18,11 +18,9 @@ import org.junit.jupiter.api.Test
  *      - 判严了 → 补丁版升级就被拒绝，热插拔的收益被吃掉
  */
 class CapabilityTest {
-
     @Nested
     @DisplayName("Version 解析")
     inner class VersionParsing {
-
         @Test
         fun `parses major minor patch`() {
             val v = Version.parse("1.2.3")
@@ -53,7 +51,6 @@ class CapabilityTest {
     @Nested
     @DisplayName("Capability 构造与解析")
     inner class CapabilityConstruction {
-
         @Test
         fun `rejects blank name and malformed version`() {
             assertThrows { Capability("", "1.0.0") }
@@ -83,7 +80,6 @@ class CapabilityTest {
     @Nested
     @DisplayName("版本兼容语义（最要紧的一组）")
     inner class CompatibilitySemantics {
-
         @Test
         @DisplayName("★ 主版本相同即满足：1.x 的消费方接受 1.0.0 / 1.9.9")
         fun `same major is satisfied`() {
@@ -119,8 +115,14 @@ class CapabilityTest {
 
         @Test
         fun `parseOrNull handles both x-suffix and full version`() {
-            assertEquals(CapabilityRequirement("cross-management", 1), CapabilityRequirement.parseOrNull("cross-management@1.x"))
-            assertEquals(CapabilityRequirement("cross-management", 1), CapabilityRequirement.parseOrNull("cross-management@1.2.3"))
+            assertEquals(
+                CapabilityRequirement("cross-management", 1),
+                CapabilityRequirement.parseOrNull("cross-management@1.x"),
+            )
+            assertEquals(
+                CapabilityRequirement("cross-management", 1),
+                CapabilityRequirement.parseOrNull("cross-management@1.2.3"),
+            )
             assertNull(CapabilityRequirement.parseOrNull("cross-management@x"))
             assertNull(CapabilityRequirement.parseOrNull("no-at"))
         }
@@ -129,7 +131,6 @@ class CapabilityTest {
     @Nested
     @DisplayName("PluginDescriptor 校验")
     inner class DescriptorValidation {
-
         @Test
         fun `rejects blank id and malformed spiVersion`() {
             assertThrows { PluginDescriptor("", "1.0.0") }
@@ -143,32 +144,35 @@ class CapabilityTest {
                 PluginDescriptor(
                     id = "dup-provides",
                     spiVersion = "1.0.0",
-                    provides = listOf(
-                        Capability("cross-management", "1.0.0"),
-                        Capability("cross-management", "2.0.0"),
-                    ),
+                    provides =
+                        listOf(
+                            Capability("cross-management", "1.0.0"),
+                            Capability("cross-management", "2.0.0"),
+                        ),
                 )
             }
             assertThrows {
                 PluginDescriptor(
                     id = "dup-requires",
                     spiVersion = "1.0.0",
-                    requires = listOf(
-                        CapabilityRequirement("cross-management", 1),
-                        CapabilityRequirement("cross-management", 2),
-                    ),
+                    requires =
+                        listOf(
+                            CapabilityRequirement("cross-management", 1),
+                            CapabilityRequirement("cross-management", 2),
+                        ),
                 )
             }
         }
 
         @Test
         fun `accepts multiple distinct capabilities`() {
-            val d = PluginDescriptor(
-                id = "multi",
-                spiVersion = "1.0.0",
-                provides = listOf(Capability("cross-management", "1.0.0"), Capability("switch-access", "1.0.0")),
-                requires = listOf(CapabilityRequirement("device-driver", 1)),
-            )
+            val d =
+                PluginDescriptor(
+                    id = "multi",
+                    spiVersion = "1.0.0",
+                    provides = listOf(Capability("cross-management", "1.0.0"), Capability("switch-access", "1.0.0")),
+                    requires = listOf(CapabilityRequirement("device-driver", 1)),
+                )
             assertEquals(2, d.provides.size)
             assertEquals(1, d.requires.size)
         }
@@ -177,7 +181,6 @@ class CapabilityTest {
     @Nested
     @DisplayName("PluginStatus 必须带原因")
     inner class StatusRequiresReason {
-
         @Test
         @DisplayName("★ BLOCKED / DISABLED 必须附原因 —— 否则运维分不清'该等'还是'该修'")
         fun `blocked and disabled require a reason`() {
@@ -213,7 +216,6 @@ class CapabilityTest {
  *    如果哪天有人把 `getExistingCross` 挪进 `DeviceDriver`，这里的断言会红。
  */
 class SpiContractTest {
-
     /**
      * 取方法名（去掉 Kotlin 对 suspend 函数加的后缀）。
      *
@@ -268,7 +270,11 @@ class SpiContractTest {
                 )
             }
             assertFalse(
-                credentialWords.any { m.returnType.name.lowercase().contains(it) },
+                credentialWords.any {
+                    m.returnType.name
+                        .lowercase()
+                        .contains(it)
+                },
                 "DeviceDriver.$simpleName 不得返回凭据",
             )
         }
@@ -277,12 +283,13 @@ class SpiContractTest {
     @Test
     @DisplayName("★ CoreContext 不得暴露裸 Executor —— 泄漏防线在 API 层面（§6.3）")
     fun `core context exposes no raw executor`() {
-        val forbidden = setOf(
-            "java.util.concurrent.ExecutorService",
-            "java.util.concurrent.ScheduledExecutorService",
-            "java.util.concurrent.Executor",
-            "java.util.concurrent.ThreadPoolExecutor",
-        )
+        val forbidden =
+            setOf(
+                "java.util.concurrent.ExecutorService",
+                "java.util.concurrent.ScheduledExecutorService",
+                "java.util.concurrent.Executor",
+                "java.util.concurrent.ThreadPoolExecutor",
+            )
         for (m in CoreContext::class.java.declaredMethods) {
             assertFalse(
                 m.returnType.name in forbidden,
@@ -299,7 +306,7 @@ class SpiContractTest {
         for (n in names) {
             assertFalse(
                 n.contains("rpc") || n.contains("send") || n.contains("transport") || n.contains("execute"),
-                "CheckContext.${n} 疑似提供了发 RPC 的能力。" +
+                "CheckContext.$n 疑似提供了发 RPC 的能力。" +
                     "§15 红线 1：检查项不得自行发起 NETCONF 请求，一次全量 get 由核心注入",
             )
         }
@@ -322,27 +329,39 @@ class SpiContractTest {
         // ⚠️ 这才是 §6.2「插件【结构上】不得持有连接与凭据」的可验证形式。
         //    签名关键词检查可以被改名绕过；"类型不存在"绕不过去 ——
         //    插件作者最多只能退化成 String，而裸 String 出现在签名里是可审查的。
-        val pluginApiClasses = listOf(
-            Plugin::class.java, CoreContext::class.java, AuditSink::class.java,
-            PluginConfig::class.java, ManagedExecutor::class.java,
-            DeviceDriver::class.java, CheckItem::class.java, SouthboundProvider::class.java,
-            CrossService::class.java, SwitchService::class.java,
-            CrossService::class.java, DeviceDriver::class.java,
-        ).map { it.name }.toSet()
+        val pluginApiClasses =
+            listOf(
+                Plugin::class.java,
+                CoreContext::class.java,
+                AuditSink::class.java,
+                PluginConfig::class.java,
+                ManagedExecutor::class.java,
+                DeviceDriver::class.java,
+                CheckItem::class.java,
+                SouthboundProvider::class.java,
+                CrossService::class.java,
+                SwitchService::class.java,
+                CrossService::class.java,
+                DeviceDriver::class.java,
+            ).map { it.name }.toSet()
 
         // 断言：这些接口的任何方法签名里，都不出现名字像凭据/连接的类型
         for (cls in pluginApiClasses.map { Class.forName(it) }) {
-            val sigTypes = buildList {
-                for (m in cls.declaredMethods) {
-                    addAll(m.parameterTypes.map { it.name })
-                    add(m.returnType.name)
+            val sigTypes =
+                buildList {
+                    for (m in cls.declaredMethods) {
+                        addAll(m.parameterTypes.map { it.name })
+                        add(m.returnType.name)
+                    }
                 }
-            }
-            val suspicious = sigTypes.filter { t ->
-                val n = t.lowercase()
-                credentialWords.any { n.contains(it) } ||
-                    n.endsWith(".connection") || n.endsWith(".session") || n.endsWith(".socket")
-            }
+            val suspicious =
+                sigTypes.filter { t ->
+                    val n = t.lowercase()
+                    credentialWords.any { n.contains(it) } ||
+                        n.endsWith(".connection") ||
+                        n.endsWith(".session") ||
+                        n.endsWith(".socket")
+                }
             assertTrue(
                 suspicious.isEmpty(),
                 "${cls.simpleName} 的签名里出现疑似凭据/连接类型：$suspicious。" +
@@ -358,7 +377,7 @@ class SpiContractTest {
         val props = cls.declaredFields.map { it.name.lowercase() }
         assertTrue(
             props.isNotEmpty(),
-            "DeviceRef 应有字段，实际=${props}",
+            "DeviceRef 应有字段，实际=$props",
         )
         // 只有 opaqueId 这类标识；不得出现 ip / host / address / user / password
         for (bad in listOf("ip", "host", "address", "user", "password", "credential")) {
@@ -377,7 +396,10 @@ class SpiContractTest {
         //    而 §6.3 的原话是"真正泄漏的是线程与监听器，不是类本身"——
         //    WatchService 与 Session 各自持线程/连接，正是最容易泄漏的两类。
         //    故这里把"三类齐全"钉成契约，防止将来重构时又少一类。
-        val methods = CoreContext::class.java.declaredMethods.map { it.name.substringBefore('-') }.toSet()
+        val methods =
+            CoreContext::class.java.declaredMethods
+                .map { it.name.substringBefore('-') }
+                .toSet()
         assertTrue(methods.contains("newExecutor"), "缺受管 executor 工厂，实际方法=$methods")
         assertTrue(methods.contains("newWatchService"), "缺受管 WatchService 工厂（§6.3），实际方法=$methods")
         assertTrue(methods.contains("acquireSession"), "缺受管会话工厂（§6.3），实际方法=$methods")
@@ -396,21 +418,23 @@ class SpiContractTest {
     fun `managed resources do not leak raw primitives`() {
         // 这些底层类型一旦出现在受管资源的公开签名里，插件就能拿到并自行控制生命周期，
         // onStop 时的强制回收就失效了。
-        val forbidden = setOf(
-            "java.util.concurrent.ExecutorService",
-            "java.util.concurrent.ScheduledExecutorService",
-            "java.util.concurrent.Executor",
-            "java.nio.file.WatchService",
-            "java.net.Socket",
-            "java.nio.channels.Channel",
-        )
-        val toCheck = listOf(
-            ManagedExecutor::class.java,
-            ManagedWatchService::class.java,
-            ManagedSession::class.java,
-            ManagedTask::class.java,
-            ManagedWatch::class.java,
-        )
+        val forbidden =
+            setOf(
+                "java.util.concurrent.ExecutorService",
+                "java.util.concurrent.ScheduledExecutorService",
+                "java.util.concurrent.Executor",
+                "java.nio.file.WatchService",
+                "java.net.Socket",
+                "java.nio.channels.Channel",
+            )
+        val toCheck =
+            listOf(
+                ManagedExecutor::class.java,
+                ManagedWatchService::class.java,
+                ManagedSession::class.java,
+                ManagedTask::class.java,
+                ManagedWatch::class.java,
+            )
         for (cls in toCheck) {
             for (m in cls.declaredMethods) {
                 assertFalse(

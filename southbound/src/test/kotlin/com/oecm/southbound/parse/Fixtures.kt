@@ -22,7 +22,6 @@ import javax.xml.parsers.DocumentBuilderFactory
  *    必须能被测试与人工双向核对；硬编码在 .kt 里会让样本脱离 resources 目录。
  */
 object Fixtures {
-
     private const val ROOT = "fixtures"
 
     /** fixtures 的磁盘位置（供诊断输出用，不影响读取路径）。 */
@@ -31,11 +30,12 @@ object Fixtures {
     /** 读取 classpath 下的样本原文。 */
     fun read(relative: String): String {
         val path = "$ROOT/$relative"
-        val stream = Fixtures::class.java.classLoader.getResourceAsStream(path)
-            ?: error(
-                "找不到 fixture：$path —— 检查是否位于 southbound/src/test/resources/$ROOT/ 下，" +
-                    "且已随 testResources 打包（当前磁盘目录：${fixturesDir.toAbsolutePath()}）",
-            )
+        val stream =
+            Fixtures::class.java.classLoader.getResourceAsStream(path)
+                ?: error(
+                    "找不到 fixture：$path —— 检查是否位于 southbound/src/test/resources/$ROOT/ 下，" +
+                        "且已随 testResources 打包（当前磁盘目录：${fixturesDir.toAbsolutePath()}）",
+                )
         return stream.use { it.readBytes().toString(Charsets.UTF_8) }
     }
 
@@ -102,35 +102,61 @@ object Fixtures {
     const val RPC_PARTIAL_NAMELESS = "rpc/partial-nameless-components.xml"
 
     /** §5.5 七类 fixtures 的全集，供「清单齐备性」测试遍历。 */
-    val ALL: List<String> = listOf(
-        // 1 单位反例
-        PORT_1_1_256,
-        // 2 阈值归一化（含真探针）
-        PORT_1_1_1, PORT_1_1_2_SEPARATOR,
-        // 3 端口角色变体
-        PORT_1_1_SR1, PORT_1_1_MONT, PORT_1_1_MONR,
-        // 4 交叉三分类
-        CROSS_EMPTY_CONTAINER, CROSS_LINKS_ABSENT, CROSS_TWO_WAY_BOTH_UP,
-        CROSS_ONE_WAY_REVERSE_DOWN, CROSS_TWO_WAY_SRC_DST_DOWN,
-        CROSS_TWO_WAY_SRC_DST_ABSENT, CROSS_MODE_ABSENT, CROSS_MULTI_LINK_SAME_PORT,
-        // 5 告警
-        ALARMS_EMPTY, ALARMS_NONEMPTY,
-        // 6 RPC 错误（malformed 刻意畸形，单独处理，不进本清单）
-        RPC_GET_NO_OK, RPC_EDIT_CONFIG_OK, RPC_ERROR,
-        // 7 缺失语义正反向
-        MISSING_INPUT_POWER, PRESENT_MINUS_60,
-        // 附：ST1 光源口 + 单板 + 全量响应
-        PORT_1_11_ST1, BOARD_OCS_1_1, FULL_COMPONENTS,
-        // P0：命名空间隔离 + thresholds 位置回归
-        WRONG_NAMESPACE, SAME_LOCAL_NAME_TWO_NS, BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT,
-        // P1：未知枚举分岔 + 结构异常（良构 XML，但语义/结构不符 §3 模型）
-        UNKNOWN_ENUMS, RPC_NO_COMPONENTS_ROOT, RPC_ALL_NAMELESS, RPC_PARTIAL_NAMELESS,
-        // 第 4 个数据源 topologies：现场形态 / 远端判定的两个方向 / 命名空间隔离 / 结构异常
-        TOPOLOGY_LIVE_SHAPE, TOPOLOGY_REMOTE_FILLED, TOPOLOGY_REMOTE_PORT_ID_ZERO_BUT_KNOWN,
-        TOPOLOGY_ABSENT, TOPOLOGY_CONTAINER_EMPTY, TOPOLOGY_WRONG_NAMESPACE,
-        TOPOLOGY_SWITCH_PORT_ABSENT, TOPOLOGY_ALL_KEYLESS, TOPOLOGY_PARTIAL_KEYLESS,
-        TOPOLOGY_UNRECOGNIZED_UINT,
-    )
+    val ALL: List<String> =
+        listOf(
+            // 1 单位反例
+            PORT_1_1_256,
+            // 2 阈值归一化（含真探针）
+            PORT_1_1_1,
+            PORT_1_1_2_SEPARATOR,
+            // 3 端口角色变体
+            PORT_1_1_SR1,
+            PORT_1_1_MONT,
+            PORT_1_1_MONR,
+            // 4 交叉三分类
+            CROSS_EMPTY_CONTAINER,
+            CROSS_LINKS_ABSENT,
+            CROSS_TWO_WAY_BOTH_UP,
+            CROSS_ONE_WAY_REVERSE_DOWN,
+            CROSS_TWO_WAY_SRC_DST_DOWN,
+            CROSS_TWO_WAY_SRC_DST_ABSENT,
+            CROSS_MODE_ABSENT,
+            CROSS_MULTI_LINK_SAME_PORT,
+            // 5 告警
+            ALARMS_EMPTY,
+            ALARMS_NONEMPTY,
+            // 6 RPC 错误（malformed 刻意畸形，单独处理，不进本清单）
+            RPC_GET_NO_OK,
+            RPC_EDIT_CONFIG_OK,
+            RPC_ERROR,
+            // 7 缺失语义正反向
+            MISSING_INPUT_POWER,
+            PRESENT_MINUS_60,
+            // 附：ST1 光源口 + 单板 + 全量响应
+            PORT_1_11_ST1,
+            BOARD_OCS_1_1,
+            FULL_COMPONENTS,
+            // P0：命名空间隔离 + thresholds 位置回归
+            WRONG_NAMESPACE,
+            SAME_LOCAL_NAME_TWO_NS,
+            BOARD_WITH_THRESHOLDS_NO_OPTICAL_PORT,
+            // P1：未知枚举分岔 + 结构异常（良构 XML，但语义/结构不符 §3 模型）
+            UNKNOWN_ENUMS,
+            RPC_NO_COMPONENTS_ROOT,
+            RPC_ALL_NAMELESS,
+            RPC_PARTIAL_NAMELESS,
+            // 第 4 个数据源 topologies：现场形态 / 远端判定的两个方向 / 命名空间隔离 / 结构异常
+            TOPOLOGY_LIVE_SHAPE,
+            TOPOLOGY_REMOTE_FILLED,
+            TOPOLOGY_REMOTE_PORT_ID_ZERO_BUT_KNOWN,
+            TOPOLOGY_ABSENT,
+            TOPOLOGY_CONTAINER_EMPTY,
+            TOPOLOGY_WRONG_NAMESPACE,
+            TOPOLOGY_SWITCH_PORT_ABSENT,
+            TOPOLOGY_ALL_KEYLESS,
+            TOPOLOGY_PARTIAL_KEYLESS,
+            TOPOLOGY_UNRECOGNIZED_UINT,
+        )
 }
 
 /**
@@ -141,7 +167,6 @@ object Fixtures {
  *    Gradle 会如实报告为 skipped，不会伪装成 passed。
  */
 object ParserFactory {
-
     private const val PKG = "com.oecm.southbound.parse"
 
     /** 定位并实例化 [NetconfXmlParser] 的唯一实现。找不到返回 null。 */
@@ -150,20 +175,23 @@ object ParserFactory {
     /** 诊断信息：为什么没找到实现（供跳过消息输出）。 */
     fun diagnosis(): String = probe().exceptionOrNull()?.message ?: "（无诊断信息）"
 
-    private fun probe(): Result<NetconfXmlParser> = runCatching {
-        val impls = findImplementations()
-        when (impls.size) {
-            0 -> error(
-                "classpath 上没有任何 NetconfXmlParser 实现。" +
-                    "若 A 尚未提交解析器，这是【预期状态】——本组断言会跳过（skipped），不是失败。",
-            )
-            1 -> instantiate(impls.single())
-            else -> error(
-                "classpath 上有多个 NetconfXmlParser 实现：${impls.map { it.name }}。" +
-                    "断言无法确定被测对象，必须先消除歧义。",
-            )
+    private fun probe(): Result<NetconfXmlParser> =
+        runCatching {
+            val impls = findImplementations()
+            when (impls.size) {
+                0 ->
+                    error(
+                        "classpath 上没有任何 NetconfXmlParser 实现。" +
+                            "若 A 尚未提交解析器，这是【预期状态】——本组断言会跳过（skipped），不是失败。",
+                    )
+                1 -> instantiate(impls.single())
+                else ->
+                    error(
+                        "classpath 上有多个 NetconfXmlParser 实现：${impls.map { it.name }}。" +
+                            "断言无法确定被测对象，必须先消除歧义。",
+                    )
+            }
         }
-    }
 
     /** 扫描实现类所在包下的全部已加载/可加载类，挑出接口的实现。 */
     private fun findImplementations(): List<Class<*>> {
@@ -172,7 +200,8 @@ object ParserFactory {
             cls != NetconfXmlParser::class.java &&
                 NetconfXmlParser::class.java.isAssignableFrom(cls) &&
                 !cls.isInterface &&
-                !java.lang.reflect.Modifier.isAbstract(cls.modifiers)
+                !java.lang.reflect.Modifier
+                    .isAbstract(cls.modifiers)
         }
     }
 
@@ -190,14 +219,18 @@ object ParserFactory {
      */
     private fun scanPackageClasses(pkg: String): List<Class<*>> {
         val resourcePath = pkg.replace('.', '/')
-        val urls = ParserFactory::class.java.classLoader.getResources(resourcePath).toList()
+        val urls =
+            ParserFactory::class.java.classLoader
+                .getResources(resourcePath)
+                .toList()
         val result = mutableListOf<Class<*>>()
         for (url in urls) {
             if (url.protocol != "file") continue
             val dir = Paths.get(url.toURI())
             if (!Files.isDirectory(dir)) continue
             Files.list(dir).use { entries ->
-                entries.filter { it.fileName.toString().endsWith(".class") }
+                entries
+                    .filter { it.fileName.toString().endsWith(".class") }
                     .forEach { file ->
                         val simple = file.fileName.toString().removeSuffix(".class")
                         // 跳过匿名/内部类（$ 分隔），它们不会被当作解析器实现
@@ -220,7 +253,6 @@ object ParserFactory {
  * 走 BigDecimal.movePointLeft(1)，理由见 §5.5 与 UnitNormalizationTest 的注释。
  */
 object DbmNormalizer {
-
     /** 原始 0.1dBm 文本 → dBm 的 BigDecimal（精确，不经过 Double）。 */
     fun toDbm(raw: String): BigDecimal = BigDecimal(raw.trim()).movePointLeft(1)
 
@@ -239,7 +271,6 @@ object DbmNormalizer {
 
 /** 断言辅助：Double 容差。 */
 object Tolerance {
-
     /**
      * dBm 比较容差。
      *
@@ -272,9 +303,12 @@ object LeafPath {
 
 /** 测试用 XML 工具：只做「读原文 + 取叶文本」，不参与被测语义。 */
 object XmlProbe {
-
     /** 按命名空间 + 局部名取第一个匹配叶的文本。找不到返回 null。 */
-    fun leafText(xml: String, namespace: String, localName: String): String? {
+    fun leafText(
+        xml: String,
+        namespace: String,
+        localName: String,
+    ): String? {
         val doc = parse(xml)
         val nodes = doc.getElementsByTagNameNS(namespace, localName)
         return if (nodes.length == 0) null else nodes.item(0).textContent.trim()
@@ -288,18 +322,23 @@ object XmlProbe {
      *    命中的可能是注释而非真实标记 —— 断言会为错误的理由变绿或变红。
      *    （本文件的注释就曾让「不含 <ok/>」与「不含 <links」两条断言误判。）
      */
-    fun stripComments(xml: String): String =
-        xml.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
+    fun stripComments(xml: String): String = xml.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
 
     /** 取全部匹配叶的文本。 */
-    fun leafTexts(xml: String, namespace: String, localName: String): List<String> {
+    fun leafTexts(
+        xml: String,
+        namespace: String,
+        localName: String,
+    ): List<String> {
         val doc = parse(xml)
         val nodes = doc.getElementsByTagNameNS(namespace, localName)
         return (0 until nodes.length).map { nodes.item(it).textContent.trim() }
     }
 
     private fun parse(xml: String) =
-        DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        DocumentBuilderFactory
+            .newInstance()
+            .apply { isNamespaceAware = true }
             .newDocumentBuilder()
             .parse(xml.byteInputStream(Charsets.UTF_8))
 }

@@ -63,7 +63,6 @@ import com.oecm.plugin.CheckItem
 
 /** 巡检计划表（§2 里**本仓做**的那些项；#12 已被产品移出，见文件头）。 */
 internal object CheckPlan {
-
     /**
      * 一项检查的元信息。
      *
@@ -71,7 +70,11 @@ internal object CheckPlan {
      * @param name §2 表格里的检查项名（原文，不改写）
      * @param writePath 是否写路径（§2 的 #8/#9）。写路径默认关闭，见文件头约束 2。
      */
-    data class Spec(val id: String, val name: String, val writePath: Boolean = false) {
+    data class Spec(
+        val id: String,
+        val name: String,
+        val writePath: Boolean = false,
+    ) {
         /** 默认是否启用 = 非写路径（§2 的 #8/#9 默认 disabled）。 */
         val enabledByDefault: Boolean get() = !writePath
     }
@@ -83,27 +86,28 @@ internal object CheckPlan {
      * ⚠️ 名字不叫 TWELVE：§2 有 12 项，但计划只有 11 项——名字若还叫"十二"，
      *    下一个人会拿它当"§2 全集"，而"少了一项"这件事就又被藏起来了。
      */
-    val PLANNED: List<Spec> = listOf(
-        Spec("1", "单板配置/逻辑板 ×6板型 / 10 个组件实例"),
-        Spec("2", "单板工作状态 ×6板型 / 10 个组件实例"),
-        Spec("3", "TKP1OM256 输入光功率"),
-        Spec("4", "TKP1OM256 输出光功率"),
-        Spec("5", "TKP1OMC 激光器开关"),
-        Spec("6", "TKP1OMC 输出光功率"),
-        // ⚠️ #7 自 t22 起有实现（黑名单可配置；清单外告警判 PASS，见 AlarmCheckItem）。
-        Spec("7", "当前告警"),
-        // ⚠️ #8 自 t21 起**不再自己下发**：它报告"巡检前置那次下发"的结果
-        //    （成功 PASS / 失败 FAIL / 未下发按原因分派）。故它不再是"写路径类、默认关"——
-        //    示例配置里 `enabled: true`，它就会跑；`writePath` 标记保留（它依赖写动作，
-        //    没有写权限时结论是 SKIPPED_ROLE，同样是"跑过"）。
-        Spec("8", "哨兵下发结果", writePath = true),
-        Spec("9", "哨兵检测状态", writePath = true),
-        Spec("10", "哨兵/MON 灭灯"),
-        Spec("11", "TKP1OMC 光口使用"),
-        // ⚠️ 这里**故意没有** #12：产品裁决"不做"（见文件头）。
-        //    不要"顺手补上"——那会让报告多出一条永远 NO_IMPLEMENTATION 的项，
-        //    而读者会据此以为"以后会补"。反向断言在 CheckRunTest。
-    )
+    val PLANNED: List<Spec> =
+        listOf(
+            Spec("1", "单板配置/逻辑板 ×6板型 / 10 个组件实例"),
+            Spec("2", "单板工作状态 ×6板型 / 10 个组件实例"),
+            Spec("3", "TKP1OM256 输入光功率"),
+            Spec("4", "TKP1OM256 输出光功率"),
+            Spec("5", "TKP1OMC 激光器开关"),
+            Spec("6", "TKP1OMC 输出光功率"),
+            // ⚠️ #7 自 t22 起有实现（黑名单可配置；清单外告警判 PASS，见 AlarmCheckItem）。
+            Spec("7", "当前告警"),
+            // ⚠️ #8 自 t21 起**不再自己下发**：它报告"巡检前置那次下发"的结果
+            //    （成功 PASS / 失败 FAIL / 未下发按原因分派）。故它不再是"写路径类、默认关"——
+            //    示例配置里 `enabled: true`，它就会跑；`writePath` 标记保留（它依赖写动作，
+            //    没有写权限时结论是 SKIPPED_ROLE，同样是"跑过"）。
+            Spec("8", "哨兵下发结果", writePath = true),
+            Spec("9", "哨兵检测状态", writePath = true),
+            Spec("10", "哨兵/MON 灭灯"),
+            Spec("11", "TKP1OMC 光口使用"),
+            // ⚠️ 这里**故意没有** #12：产品裁决"不做"（见文件头）。
+            //    不要"顺手补上"——那会让报告多出一条永远 NO_IMPLEMENTATION 的项，
+            //    而读者会据此以为"以后会补"。反向断言在 CheckRunTest。
+        )
 
     /** §14.3 的 check 级开关（宿主把它解析进模型；本层是**唯一**读它的地方）。 */
     const val KEY_ENABLED: String = "enabled"
@@ -154,19 +158,20 @@ internal object CheckPlan {
                 //    对它们提要求只会让运维为了"让命令能跑"去编一份没用的配置。
                 missing += spec.id
             }
-            runs += if (item == null) {
-                // ⚠️ 缺席项**显式登记**（不是不放）：否则报告会"看起来全绿"。
-                //    它永远不会被执行，故这里的 config 只是占位——给一个显式的
-                //    "该 check 在配置里没有节"的视图，而不是空 Map 假装有配置。
-                unimplementedCheck(spec.id, view ?: AbsentCheckConfigView(spec.id), enabled = enabled)
-            } else {
-                CheckRun(
-                    checkId = spec.id,
-                    item = item,
-                    config = view ?: AbsentCheckConfigView(spec.id),
-                    enabled = enabled,
-                )
-            }
+            runs +=
+                if (item == null) {
+                    // ⚠️ 缺席项**显式登记**（不是不放）：否则报告会"看起来全绿"。
+                    //    它永远不会被执行，故这里的 config 只是占位——给一个显式的
+                    //    "该 check 在配置里没有节"的视图，而不是空 Map 假装有配置。
+                    unimplementedCheck(spec.id, view ?: AbsentCheckConfigView(spec.id), enabled = enabled)
+                } else {
+                    CheckRun(
+                        checkId = spec.id,
+                        item = item,
+                        config = view ?: AbsentCheckConfigView(spec.id),
+                        enabled = enabled,
+                    )
+                }
         }
         return PlanResult(runs, missing)
     }
@@ -181,9 +186,13 @@ internal object CheckPlan {
  * 故它的 [get] 一律返回 null —— **绝不**返回"看起来像配置的空值"：
  * 后者若被某条路径读到，会让插件"读到缺省值"却以为读到了配置。
  */
-internal class AbsentCheckConfigView(private val checkId: String) : CheckConfigView {
+internal class AbsentCheckConfigView(
+    private val checkId: String,
+) : CheckConfigView {
     override fun get(key: String): String? = null
+
     override fun getList(key: String): List<String> = emptyList()
+
     override fun raw(): Map<String, Any?> = emptyMap()
 
     override fun toString(): String = "AbsentCheckConfigView(check=$checkId，§14 里没有这一节)"

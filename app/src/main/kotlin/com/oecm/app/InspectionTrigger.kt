@@ -33,27 +33,29 @@
  */
 package com.oecm.app
 
-import com.oecm.engine.SnapshotStep
 import com.oecm.host.audit.Actor
-import com.oecm.host.device.DeviceProfile
-import com.oecm.host.security.DeviceCredential
-import com.oecm.southbound.transport.NetconfTransport
-import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import com.oecm.host.audit.AuditRecord
 import com.oecm.host.audit.Subject
+import com.oecm.host.device.DeviceProfile
 import com.oecm.host.schedule.Job
 import com.oecm.host.schedule.JobState
+import com.oecm.host.security.DeviceCredential
 import com.oecm.host.web.AuthenticatedCaller
 import com.oecm.southbound.model.DeviceRef
+import com.oecm.southbound.transport.NetconfTransport
+import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /** 一次触发请求的结局（HTTP 层据此选状态码）。 */
 internal sealed interface TriggerResult {
-
     /** 已受理（任务在后台跑）。 */
-    data class Accepted(val deviceId: String, val jobId: String, val startedAt: Instant) : TriggerResult
+    data class Accepted(
+        val deviceId: String,
+        val jobId: String,
+        val startedAt: Instant,
+    ) : TriggerResult
 
     /** 该设备**正在跑**（同设备同时只允许一次）⇒ 409。 */
     data class Busy(
@@ -64,12 +66,14 @@ internal sealed interface TriggerResult {
     ) : TriggerResult
 
     /** 距上次触发**太近**（最短间隔未到）⇒ 429。 */
-    data class TooSoon(val deviceId: String, val retryAfterMillis: Long) : TriggerResult
+    data class TooSoon(
+        val deviceId: String,
+        val retryAfterMillis: Long,
+    ) : TriggerResult
 }
 
 /** 可轮询的状态：**失败也有明确结果**（"提交了但永远不知道结果"是不允许的）。 */
 internal sealed interface TriggerStatus {
-
     data class Running(
         val deviceId: String,
         val jobId: String,
@@ -116,8 +120,7 @@ internal class InspectionTrigger(
      * ⚠️ 留成参数只为**可确定性测试**：409（在飞）要求"第一次真的还在跑"，
      *    429（间隔）要求"第一次立刻结束"——两者都不能靠 sleep 去碰运气。
      *    生产路径永远用默认值 ⇒ 闸口不会被替换掉。
-     */
-    /**
+     *
      * 取数传输的构造覆盖（测试用；null = 用生产默认）。
      *
      * ⚠️ 留成参数只为**可确定性测试**：要证明"进度真的跟着那 4 步走"，
@@ -133,7 +136,6 @@ internal class InspectionTrigger(
      */
     pipelineOverride: ((AuthenticatedCaller, String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome)? = null,
 ) {
-
     /** 每台设备最近一次巡检的**真进度**（读进度路由从这里读）。 */
     val progress = InspectionProgressStore()
 
@@ -146,7 +148,14 @@ internal class InspectionTrigger(
     private val pipeline: (AuthenticatedCaller, String, (String) -> Unit, (String) -> Unit) -> InspectionOutcome =
         pipelineOverride ?: { caller, id, out, err ->
             InspectionRunner.inspect(
-                config, runtimeProvider(), id, false, env, out, err, clock,
+                config,
+                runtimeProvider(),
+                id,
+                false,
+                env,
+                out,
+                err,
+                clock,
                 // ★ 运行期目录：否则「刚加的设备」在这条真执行路径上看不见
                 catalog = runtimeProvider().deviceCatalog,
                 // ★★ 真进度：每一步取数的开始/完成/失败都落在进度库上
@@ -199,20 +208,21 @@ internal class InspectionTrigger(
      * ⚠️ 与 [trigger] 之间存在一个极小的 TOCTOU 窗口（precheck 之后、claim 之前别人抢了位）
      *    —— 那个极窄窗口里票会被烧掉，且**留审计**。契约里从不把限流当安全边界。
      */
-    fun precheck(deviceId: String): TriggerResult? = synchronized(lock) {
-        val running = inFlight[deviceId]
-        if (running != null) {
-            return@synchronized TriggerResult.Busy(deviceId, running.jobId, running.by, running.startedAt)
-        }
-        val last = lastAcceptedAt[deviceId]
-        if (last != null && minIntervalMillis > 0) {
-            val elapsed = Instant.now(clock).toEpochMilli() - last.toEpochMilli()
-            if (elapsed < minIntervalMillis) {
-                return@synchronized TriggerResult.TooSoon(deviceId, minIntervalMillis - elapsed)
+    fun precheck(deviceId: String): TriggerResult? =
+        synchronized(lock) {
+            val running = inFlight[deviceId]
+            if (running != null) {
+                return@synchronized TriggerResult.Busy(deviceId, running.jobId, running.by, running.startedAt)
             }
+            val last = lastAcceptedAt[deviceId]
+            if (last != null && minIntervalMillis > 0) {
+                val elapsed = Instant.now(clock).toEpochMilli() - last.toEpochMilli()
+                if (elapsed < minIntervalMillis) {
+                    return@synchronized TriggerResult.TooSoon(deviceId, minIntervalMillis - elapsed)
+                }
+            }
+            null
         }
-        null
-    }
 
     /**
      * 触发一次巡检。
@@ -231,30 +241,40 @@ internal class InspectionTrigger(
         val by = "${caller.subjectId}(${caller.source.wire})"
         val now = Instant.now(clock)
 
-        val decision: TriggerResult = synchronized(lock) {
-            val running = inFlight[deviceId]
-            if (running != null) {
-                return@synchronized TriggerResult.Busy(deviceId, running.jobId, running.by, running.startedAt)
-            }
-            val last = lastAcceptedAt[deviceId]
-            if (last != null && minIntervalMillis > 0) {
-                val elapsed = now.toEpochMilli() - last.toEpochMilli()
-                if (elapsed < minIntervalMillis) {
-                    return@synchronized TriggerResult.TooSoon(deviceId, minIntervalMillis - elapsed)
+        val decision: TriggerResult =
+            synchronized(lock) {
+                val running = inFlight[deviceId]
+                if (running != null) {
+                    return@synchronized TriggerResult.Busy(deviceId, running.jobId, running.by, running.startedAt)
                 }
+                val last = lastAcceptedAt[deviceId]
+                if (last != null && minIntervalMillis > 0) {
+                    val elapsed = now.toEpochMilli() - last.toEpochMilli()
+                    if (elapsed < minIntervalMillis) {
+                        return@synchronized TriggerResult.TooSoon(deviceId, minIntervalMillis - elapsed)
+                    }
+                }
+                lastAcceptedAt[deviceId] = now
+                // 先占坑再提交：提交是异步的，若先提交再记账，另一个线程可能插到中间看到"没人跑"。
+                val placeholder =
+                    Flight(
+                        jobId = "(提交中)",
+                        by = by,
+                        startedAt = now,
+                        reasonLength = reasonLength,
+                        approvalRef = approvalRef,
+                    )
+                inFlight[deviceId] = placeholder
+                statuses[deviceId] = TriggerStatus.Running(deviceId, "(提交中)", by, now)
+                TriggerResult.Accepted(deviceId, "(提交中)", now)
             }
-            lastAcceptedAt[deviceId] = now
-            // 先占坑再提交：提交是异步的，若先提交再记账，另一个线程可能插到中间看到"没人跑"。
-            val placeholder = Flight(jobId = "(提交中)", by = by, startedAt = now, reasonLength = reasonLength, approvalRef = approvalRef)
-            inFlight[deviceId] = placeholder
-            statuses[deviceId] = TriggerStatus.Running(deviceId, "(提交中)", by, now)
-            TriggerResult.Accepted(deviceId, "(提交中)", now)
-        }
 
         // 被拒绝的两种情形：留痕（refused 也要进审计，见 §9.1 与 t53 的纪律）
         if (decision is TriggerResult.Busy) {
             audit(
-                caller, "busy", approvalRef,
+                caller,
+                "busy",
+                approvalRef,
                 "device" to deviceId,
                 "jobId" to decision.jobId,
                 "by" to decision.by,
@@ -264,7 +284,9 @@ internal class InspectionTrigger(
         }
         if (decision is TriggerResult.TooSoon) {
             audit(
-                caller, "too_soon", approvalRef,
+                caller,
+                "too_soon",
+                approvalRef,
                 "device" to deviceId,
                 "retryAfterMillis" to decision.retryAfterMillis.toString(),
                 "minIntervalMillis" to minIntervalMillis.toString(),
@@ -279,41 +301,46 @@ internal class InspectionTrigger(
         //    上面的 `(提交中)` 是**先占坑后提交**（防并发插入），所以提交失败时
         //    必须把坑清掉：否则这台设备此后一直 `Busy`，直到进程重启。
         //    症状极难查——接口说"有巡检在跑"，而实际什么都没跑。
-        val job: Job = try {
-            runtimeProvider().scheduler.submit(
-                device = DeviceRef(deviceId),
-                actor = actor,
-                label = "inspection:$deviceId",
-            ) {
-                runOnce(deviceId, caller, now, reasonLength, approvalRef)
-            }
-        } catch (t: Throwable) {
-            if (t is kotlinx.coroutines.CancellationException) throw t
-            synchronized(lock) {
-                // 只清**属于本次请求**的占位：并发下别人可能已经接手这台设备。
-                val cur = inFlight[deviceId]
-                if (cur != null && cur.jobId == accepted.jobId) {
-                    inFlight.remove(deviceId)
-                    statuses.remove(deviceId)
+        val job: Job =
+            try {
+                runtimeProvider().scheduler.submit(
+                    device = DeviceRef(deviceId),
+                    actor = actor,
+                    label = "inspection:$deviceId",
+                ) {
+                    runOnce(deviceId, caller, now, reasonLength, approvalRef)
                 }
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                synchronized(lock) {
+                    // 只清**属于本次请求**的占位：并发下别人可能已经接手这台设备。
+                    val cur = inFlight[deviceId]
+                    if (cur != null && cur.jobId == accepted.jobId) {
+                        inFlight.remove(deviceId)
+                        statuses.remove(deviceId)
+                    }
+                }
+                // 失败也要留痕（§9.1）：否则"点了巡检但没跑"在审计里是一片空白。
+                audit(
+                    caller,
+                    "submit_failed",
+                    approvalRef,
+                    "device" to deviceId,
+                    "error" to (t.javaClass.simpleName + ": " + t.message),
+                    "reasonLength" to reasonLength.toString(),
+                )
+                // 进度也要回到"没在跑"：否则面板会显示一条永远不动的进度。
+                progress.clear(deviceId)
+                return TriggerResult.Busy(deviceId, accepted.jobId, by, now)
             }
-            // 失败也要留痕（§9.1）：否则"点了巡检但没跑"在审计里是一片空白。
-            audit(
-                caller, "submit_failed", approvalRef,
-                "device" to deviceId,
-                "error" to (t.javaClass.simpleName + ": " + t.message),
-                "reasonLength" to reasonLength.toString(),
-            )
-            // 进度也要回到"没在跑"：否则面板会显示一条永远不动的进度。
-            progress.clear(deviceId)
-            return TriggerResult.Busy(deviceId, accepted.jobId, by, now)
-        }
         synchronized(lock) {
             inFlight[deviceId] = Flight(job.id, by, now, reasonLength, approvalRef)
             statuses[deviceId] = TriggerStatus.Running(deviceId, job.id, by, now)
         }
         audit(
-            caller, "accepted", approvalRef,
+            caller,
+            "accepted",
+            approvalRef,
             "device" to deviceId,
             "jobId" to job.id,
             "reasonLength" to reasonLength.toString(),
@@ -335,7 +362,9 @@ internal class InspectionTrigger(
     ) {
         audit(
             // ⚠️ approvalRef 显式给 null：这条是**路由侧**的 404 留痕，不属于任何一次批准执行。
-            caller, "refused", null,
+            caller,
+            "refused",
+            null,
             "device" to deviceId,
             "reason" to reason,
             "reasonLength" to reasonLength.toString(),
@@ -373,7 +402,13 @@ internal class InspectionTrigger(
             when (outcome) {
                 is InspectionOutcome.Reported -> {
                     ok = true
-                    val fails = outcome.report.reports.sumOf { r -> r.results.count { it.status == com.oecm.southbound.model.CheckStatus.FAIL } }
+                    val fails =
+                        outcome.report.reports.sumOf { r ->
+                            r.results.count {
+                                it.status ==
+                                    com.oecm.southbound.model.CheckStatus.FAIL
+                            }
+                        }
                     message = "巡检完成：${outcome.report.reports.size} 项结论，其中 FAIL=$fails"
                 }
                 is InspectionOutcome.Stalled -> {
@@ -408,7 +443,16 @@ internal class InspectionTrigger(
             failedStep = failedStep,
             message = message,
         )
-        statuses[deviceId] = TriggerStatus.Finished(deviceId, jobId, caller.subjectId + "(" + caller.source.wire + ")", startedAt, finishedAt, ok, message)
+        statuses[deviceId] =
+            TriggerStatus.Finished(
+                deviceId,
+                jobId,
+                caller.subjectId + "(" + caller.source.wire + ")",
+                startedAt,
+                finishedAt,
+                ok,
+                message,
+            )
         synchronized(lock) {
             // ⚠️ 只清**自己那次**：否则"两次触发先后完成"会互相清掉对方的账。
             if (inFlight[deviceId]?.jobId == jobId) inFlight.remove(deviceId)
@@ -447,14 +491,14 @@ internal class InspectionTrigger(
                 actor = Actor(Subject.User(caller.userId)),
                 action = "inspection.trigger",
                 result = result,
-                detail = buildMap {
-                    put("source", caller.source.wire)
-                    put("subject", caller.subjectId)
-                    if (approvalRef != null) put("approval_ref", approvalRef)
-                    detail.forEach { (k, v) -> put(k, v) }
-                },
+                detail =
+                    buildMap {
+                        put("source", caller.source.wire)
+                        put("subject", caller.subjectId)
+                        if (approvalRef != null) put("approval_ref", approvalRef)
+                        detail.forEach { (k, v) -> put(k, v) }
+                    },
             ),
         )
     }
-
 }

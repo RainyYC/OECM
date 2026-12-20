@@ -55,7 +55,6 @@ data class SentryRunProgress(
     val notTestable: Int,
     val etaMs: Long,
 ) {
-
     /** 还有几个可测口没落定。 */
     val remaining: Int get() = (total - settled).coerceAtLeast(0)
 
@@ -68,10 +67,11 @@ data class SentryRunProgress(
      * ⚠️ 必须带"约"：ETA 是我们按 1.2s/口外推的**估算**，不是设备给的剩余时间。
      *    写成"还需 3 分 12 秒"就是在给一个我们并不拥有的精度。
      */
-    fun sentence(): String = when {
-        complete -> "已完成 $settled/$total"
-        else -> "已完成 $settled/$total（约还需 ${humanDuration(etaMs)}）"
-    }
+    fun sentence(): String =
+        when {
+            complete -> "已完成 $settled/$total"
+            else -> "已完成 $settled/$total（约还需 ${humanDuration(etaMs)}）"
+        }
 
     /** 只有可测口、且都没落定时的极端形态（进度条刚起步）。 */
     companion object {
@@ -95,7 +95,6 @@ data class SentryRunProgress(
 
 /** 进度估算规则（**纯函数**：只吃"逐口状态 + 已耗时"，不发 IO，便于单测）。 */
 object SentryProgressEstimator {
-
     /**
      * 真机每口实测耗时（毫秒）——**退化分支**用的初值。
      *
@@ -128,9 +127,10 @@ object SentryProgressEstimator {
         elapsedMs: Long,
         previous: SentryRunProgress? = null,
     ): SentryRunProgress {
-        val states = statesByPort.values.map { wire ->
-            SentryState.entries.firstOrNull { it.name == wire } ?: SentryState.UNKNOWN
-        }
+        val states =
+            statesByPort.values.map { wire ->
+                SentryState.entries.firstOrNull { it.name == wire } ?: SentryState.UNKNOWN
+            }
         val notTestable = states.count { it in NOT_TESTABLE }
         val total = statesByPort.size - notTestable
         val settledRaw = states.count { it != SentryState.TESTING && it !in NOT_TESTABLE }
@@ -139,13 +139,14 @@ object SentryProgressEstimator {
         val settled = maxOf(settledRaw, previous?.settled ?: 0)
 
         val remaining = (total - settled).coerceAtLeast(0)
-        val etaMs = when {
-            remaining == 0L.toInt() -> 0L
-            // 还没有口落定 ⇒ 用真机实测的每口耗时给初值（无从外推）
-            settled <= 0 -> remaining * PER_PORT_MS
-            // 有口落定 ⇒ 用本轮实测速率：平均每落定一个口花了多久
-            else -> remaining * (elapsedMs / settled).coerceAtLeast(1)
-        }
+        val etaMs =
+            when {
+                remaining == 0L.toInt() -> 0L
+                // 还没有口落定 ⇒ 用真机实测的每口耗时给初值（无从外推）
+                settled <= 0 -> remaining * PER_PORT_MS
+                // 有口落定 ⇒ 用本轮实测速率：平均每落定一个口花了多久
+                else -> remaining * (elapsedMs / settled).coerceAtLeast(1)
+            }
         return SentryRunProgress(
             settled = settled,
             // 分母不得小于已完成（否则读成 "272/120" 那种荒谬形态）

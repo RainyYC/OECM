@@ -51,21 +51,30 @@ import com.oecm.southbound.transport.netconf.NetconfHostKeyException
  *    而"没验证就不许写"这条**必须**在没有设备的情况下也验得了。
  */
 internal fun interface CredentialValidator {
-    fun validate(device: DeviceRecord, username: String, password: String): ValidationResult
+    fun validate(
+        device: DeviceRecord,
+        username: String,
+        password: String,
+    ): ValidationResult
 }
 
 /** 验证的结局。**只有** [Success] 才允许把凭据写进凭据库。 */
 internal sealed interface ValidationResult {
     data object Success : ValidationResult
 
-    data class Failed(val kind: Kind) : ValidationResult
+    data class Failed(
+        val kind: Kind,
+    ) : ValidationResult
 
     /**
      * @param code 给 HTTP 面的**稳定机器可读**错误码（见 `WebResponse.error` 的说明：
      *   错误体只带 code + 一句人话，不带异常消息/堆栈 ⇒ 分类必须落在 code 上，
      *   否则界面只能显示一句无差别的"失败"，用户就无从知道该改口令还是该查网络）。
      */
-    enum class Kind(val code: String, val message: String) {
+    enum class Kind(
+        val code: String,
+        val message: String,
+    ) {
         NO_ANCHOR(
             "credential_no_trust_anchor",
             "这台设备还没有确认过信任锚 ⇒ 不能把口令发出去（否则等于递给「自称是它」的任何人）。" +
@@ -108,14 +117,18 @@ internal sealed interface ValidationResult {
  *    也不设更长：界面上的一个按钮卡 20s 已经是在考验人的耐心了（他会以为它坏了并重复点）。
  */
 internal object RealCredentialValidator : CredentialValidator {
-
     /** 每一步设备等待的上限；四步之和见类 KDoc（必须 ≤ 代理侧 20s）。 */
     private const val TIMEOUT_MILLIS: Long = 5_000
 
-    override fun validate(device: DeviceRecord, username: String, password: String): ValidationResult {
+    override fun validate(
+        device: DeviceRecord,
+        username: String,
+        password: String,
+    ): ValidationResult {
         // ★ 先看锚：**没有锚就一个字节都不发**（连 TCP 都不连）—— 见文件头的理由。
-        val anchor = device.fingerprint?.takeIf { it.isNotBlank() }
-            ?: return ValidationResult.Failed(ValidationResult.Kind.NO_ANCHOR)
+        val anchor =
+            device.fingerprint?.takeIf { it.isNotBlank() }
+                ?: return ValidationResult.Failed(ValidationResult.Kind.NO_ANCHOR)
         return try {
             NetconfCredentialProbe.authenticate(
                 NetconfConnectConfig(

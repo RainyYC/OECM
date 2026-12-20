@@ -44,7 +44,6 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
 
 class ScheduleAuditFailureDeliveryTest {
-
     private val actor = Actor(Subject.System("schedule-audit-failure-test"))
 
     /**
@@ -53,7 +52,9 @@ class ScheduleAuditFailureDeliveryTest {
      * ⚠️ 这不是"苛刻的替身"：磁盘满 / 权限变化 / IO 错都会是这个形态，
      *    而 §6.3 的回收**不该**因此变成静默挂起。
      */
-    private class FailingAfter(private val ok: Int) : AuditLog {
+    private class FailingAfter(
+        private val ok: Int,
+    ) : AuditLog {
         private val calls = AtomicInteger(0)
         private val delegate = InMemoryAuditLog()
         val seen: Int get() = calls.get()
@@ -64,40 +65,43 @@ class ScheduleAuditFailureDeliveryTest {
         }
 
         override fun snapshot(): List<AuditRecord> = delegate.snapshot()
+
         override val size: Int get() = delegate.size
+
         override fun verifyIntegrity() = delegate.verifyIntegrity()
     }
 
     @Test
     @DisplayName("★★ 审计在回收途中开始失败 ⇒ 任务仍必须被交付终态（不得静默挂起）")
-    fun `回收不得因审计失败而静默挂起`() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        // 提交 3 条（submitted×3）+ j1 迁移 RUNNING×1 = 4 次正常；之后（回收途中的迁移）开始失败。
-        val audit = FailingAfter(ok = 4)
-        val scheduler = JobScheduler(scope, maxConcurrent = 4, audit = audit)
-        try {
-            val device = DeviceRef("oxc-audit-fail")
-            val gate = CompletableDeferred<Unit>()
-            val j1 = scheduler.submit(device, actor, "holding") { gate.await() }
-            awaitState(j1, JobState.RUNNING, 5_000)
-            val j2 = scheduler.submit(device, actor, "queued-1") { }
-            val j3 = scheduler.submit(device, actor, "queued-2") { }
-            assertTrue(audit.seen >= 4, "夹具前提：回收之前审计是好的（实际 ${audit.seen} 次）")
+    fun `回收不得因审计失败而静默挂起`() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            // 提交 3 条（submitted×3）+ j1 迁移 RUNNING×1 = 4 次正常；之后（回收途中的迁移）开始失败。
+            val audit = FailingAfter(ok = 4)
+            val scheduler = JobScheduler(scope, maxConcurrent = 4, audit = audit)
+            try {
+                val device = DeviceRef("oxc-audit-fail")
+                val gate = CompletableDeferred<Unit>()
+                val j1 = scheduler.submit(device, actor, "holding") { gate.await() }
+                awaitState(j1, JobState.RUNNING, 5_000)
+                val j2 = scheduler.submit(device, actor, "queued-1") { }
+                val j3 = scheduler.submit(device, actor, "queued-2") { }
+                assertTrue(audit.seen >= 4, "夹具前提：回收之前审计是好的（实际 ${audit.seen} 次）")
 
-            scheduler.shutdown()
+                scheduler.shutdown()
 
-            listOf("j1（执行中）" to j1, "j2（排队）" to j2, "j3（排队）" to j3).forEach { (name, job) ->
-                // ★ 有界等待 + **明确失败**：拿不到就报"状态/结果通道"三件事，而不是静默挂住。
-                val delivered = withTimeoutOrNull(2_000) { scheduler.await(job) }
-                assertTrue(
-                    delivered is JobResult.Cancelled,
-                    "$name 未被交付终态：交付=$delivered，state=${job.state}，" +
-                        "completion.isCompleted=${job.completion.isCompleted}（§6.3：回收必须可观测，" +
-                        "不得静默挂起；审计已调用 ${audit.seen} 次）",
-                )
+                listOf("j1（执行中）" to j1, "j2（排队）" to j2, "j3（排队）" to j3).forEach { (name, job) ->
+                    // ★ 有界等待 + **明确失败**：拿不到就报"状态/结果通道"三件事，而不是静默挂住。
+                    val delivered = withTimeoutOrNull(2_000) { scheduler.await(job) }
+                    assertTrue(
+                        delivered is JobResult.Cancelled,
+                        "$name 未被交付终态：交付=$delivered，state=${job.state}，" +
+                            "completion.isCompleted=${job.completion.isCompleted}（§6.3：回收必须可观测，" +
+                            "不得静默挂起；审计已调用 ${audit.seen} 次）",
+                    )
+                }
+            } finally {
+                scope.cancel()
             }
-        } finally {
-            scope.cancel()
         }
-    }
 }

@@ -132,16 +132,22 @@ class AuditRecord(
      *    审计记录应当"生来就定"，改 detail 的唯一正当用途是**脱敏**，
      *    而脱敏只会让信息变少、不会变多。
      */
-    fun withDetail(newDetail: Map<String, String>): AuditRecord =
-        AuditRecord(seq, at, actor, action, result, newDetail)
+    fun withDetail(newDetail: Map<String, String>): AuditRecord = AuditRecord(seq, at, actor, action, result, newDetail)
 
     /** 生成一份只改序号的记录（[AuditLog] 分配序号时用）。 */
     fun withSeq(newSeq: Long): AuditRecord = AuditRecord(newSeq, at, actor, action, result, detail)
 
     override fun equals(other: Any?): Boolean =
-        this === other || (other is AuditRecord &&
-            seq == other.seq && at == other.at && actor == other.actor &&
-            action == other.action && result == other.result && detail == other.detail)
+        this === other ||
+            (
+                other is AuditRecord &&
+                    seq == other.seq &&
+                    at == other.at &&
+                    actor == other.actor &&
+                    action == other.action &&
+                    result == other.result &&
+                    detail == other.detail
+            )
 
     override fun hashCode(): Int {
         var h = seq.hashCode()

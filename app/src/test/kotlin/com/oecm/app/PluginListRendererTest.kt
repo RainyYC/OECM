@@ -20,7 +20,6 @@ import java.nio.file.Path
  *    且**必须带原因**——只打一个状态名等于把排查成本推回给运维。
  */
 class PluginListRendererTest {
-
     private val dir = Path.of("/opt/oecm/plugins")
 
     @Test
@@ -36,15 +35,16 @@ class PluginListRendererTest {
     @Test
     @DisplayName("★ 三种状态的汇总计数与逐行明细；BLOCKED/DISABLED 必须带原因")
     fun `状态与原因`() {
-        val statuses = listOf(
-            PluginStatus("demo.checkitem", PluginState.STARTED),
-            PluginStatus(
-                "cross.consumer",
-                PluginState.BLOCKED,
-                "requires capability 'cross-management@1.x'：当前没有提供方",
-            ),
-            PluginStatus("bad.jar", PluginState.DISABLED, "spiVersion 不兼容：声明 2.0.0，核心 1.0.0"),
-        )
+        val statuses =
+            listOf(
+                PluginStatus("demo.checkitem", PluginState.STARTED),
+                PluginStatus(
+                    "cross.consumer",
+                    PluginState.BLOCKED,
+                    "requires capability 'cross-management@1.x'：当前没有提供方",
+                ),
+                PluginStatus("bad.jar", PluginState.DISABLED, "spiVersion 不兼容：声明 2.0.0，核心 1.0.0"),
+            )
         val text = PluginListRenderer.render(statuses, dir)
 
         assertTrue(text.contains("total=3"), text)
@@ -60,7 +60,12 @@ class PluginListRendererTest {
         assertTrue(text.lines().any { it.startsWith("STARTED") && it.trimEnd().endsWith("-") }, text)
 
         // 逐行明细可被脚本解析：状态/ID/原因 三段
-        val rows = text.lines().filter { it.startsWith("STARTED") || it.startsWith("BLOCKED") || it.startsWith("DISABLED") }
+        val rows =
+            text.lines().filter {
+                it.startsWith("STARTED") ||
+                    it.startsWith("BLOCKED") ||
+                    it.startsWith("DISABLED")
+            }
         assertEquals(3, rows.size, text)
         println(text)
     }
@@ -68,10 +73,11 @@ class PluginListRendererTest {
     @Test
     @DisplayName("列宽按内容对齐（同一状态的不同长度 ID 不漏行）；输出稳定可复现")
     fun `列对齐与稳定性`() {
-        val statuses = listOf(
-            PluginStatus("a", PluginState.STARTED),
-            PluginStatus("a-very-long-plugin-id", PluginState.BLOCKED, "缺少 x@1.x"),
-        )
+        val statuses =
+            listOf(
+                PluginStatus("a", PluginState.STARTED),
+                PluginStatus("a-very-long-plugin-id", PluginState.BLOCKED, "缺少 x@1.x"),
+            )
         val once = PluginListRenderer.render(statuses, dir)
         val twice = PluginListRenderer.render(statuses.reversed(), dir)
         assertEquals(once, twice, "排序后输出必须逐字符稳定（否则脚本没法比对）")
@@ -97,12 +103,13 @@ class PluginListRendererTest {
             "CAPABILITIES （空：没有任何插件成功注册能力）",
             PluginListRenderer.renderCapabilities(emptyList()),
         )
-        val text = PluginListRenderer.renderCapabilities(
-            listOf(
-                CapabilityRegistration(Capability("cross-management", "1.0.0"), "plugin.cross", provider = Any()),
-                CapabilityRegistration(Capability("checkitem", "1.2.0"), "plugin.checkitem", provider = Any()),
-            ),
-        )
+        val text =
+            PluginListRenderer.renderCapabilities(
+                listOf(
+                    CapabilityRegistration(Capability("cross-management", "1.0.0"), "plugin.cross", provider = Any()),
+                    CapabilityRegistration(Capability("checkitem", "1.2.0"), "plugin.checkitem", provider = Any()),
+                ),
+            )
         assertTrue(text.startsWith("CAPABILITIES total=2"), text)
         assertTrue(text.contains("cross-management"), text)
         assertTrue(text.contains("plugin.cross"), text)

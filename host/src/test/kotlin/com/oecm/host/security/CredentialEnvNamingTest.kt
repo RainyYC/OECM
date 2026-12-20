@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Test
  *    每个用例后必须复位，否则污染其它测试类（SecurityTest 用的是同一个对象）。
  */
 class CredentialEnvNamingTest {
-
     @AfterEach
     fun reset() = CredentialStore.resetForTest()
 
@@ -39,13 +38,14 @@ class CredentialEnvNamingTest {
     @Test
     @DisplayName("命名约定：OECM_DEVICE_<HOST 归一化>_USERNAME/_PASSWORD，且注入即进凭据存储")
     fun `环境变量命名约定`() {
-        val cred = CredentialStore.fromEnvironment(
-            "10.1.0.1",
-            envOf(
-                "OECM_DEVICE_10_1_0_1_USERNAME" to "netops",
-                "OECM_DEVICE_10_1_0_1_PASSWORD" to "s3cret",
-            ),
-        )
+        val cred =
+            CredentialStore.fromEnvironment(
+                "10.1.0.1",
+                envOf(
+                    "OECM_DEVICE_10_1_0_1_USERNAME" to "netops",
+                    "OECM_DEVICE_10_1_0_1_PASSWORD" to "s3cret",
+                ),
+            )
         assertNotNull(cred, "按约定命名的环境变量必须能被读到")
         assertEquals("10.1.0.1", cred!!.host)
         assertEquals("netops", cred.username)
@@ -58,23 +58,25 @@ class CredentialEnvNamingTest {
     @Test
     @DisplayName("host 归一化：大写 + 点/冒号/连字符一律转下划线（主机名与 IP 同一套规则）")
     fun `host 归一化规则`() {
-        val cred = CredentialStore.fromEnvironment(
-            "oxc-1.lab",
-            envOf(
-                "OECM_DEVICE_OXC_1_LAB_USERNAME" to "u",
-                "OECM_DEVICE_OXC_1_LAB_PASSWORD" to "p",
-            ),
-        )
+        val cred =
+            CredentialStore.fromEnvironment(
+                "oxc-1.lab",
+                envOf(
+                    "OECM_DEVICE_OXC_1_LAB_USERNAME" to "u",
+                    "OECM_DEVICE_OXC_1_LAB_PASSWORD" to "p",
+                ),
+            )
         assertNotNull(cred, "大写 + . / - 转下划线后的名字必须命中原变量")
         assertEquals("oxc-1.lab", cred!!.host, "host 本身保持原样（只有环境变量键被归一化）")
 
-        val colon = CredentialStore.fromEnvironment(
-            "fd:00",
-            envOf(
-                "OECM_DEVICE_FD_00_USERNAME" to "u2",
-                "OECM_DEVICE_FD_00_PASSWORD" to "p2",
-            ),
-        )
+        val colon =
+            CredentialStore.fromEnvironment(
+                "fd:00",
+                envOf(
+                    "OECM_DEVICE_FD_00_USERNAME" to "u2",
+                    "OECM_DEVICE_FD_00_PASSWORD" to "p2",
+                ),
+            )
         assertNotNull(colon, "冒号也必须被替换（否则 ':' 不是合法的环境变量名字符）")
     }
 
@@ -105,10 +107,11 @@ class CredentialEnvNamingTest {
         // ⚠️ 这条断言记录的是**缺陷现状**，不是期望行为（见 CredentialStore.fromEnvironment
         //    的"已知限制"）。它存在的价值：一旦命名约定被改成可逆/可区分的形态，
         //    这条断言会失败，从而逼着改动者同步更新文档、配置示例与运维说明。
-        val env = envOf(
-            "OECM_DEVICE_10_1_0_1_USERNAME" to "netops",
-            "OECM_DEVICE_10_1_0_1_PASSWORD" to "s3cret",
-        )
+        val env =
+            envOf(
+                "OECM_DEVICE_10_1_0_1_USERNAME" to "netops",
+                "OECM_DEVICE_10_1_0_1_PASSWORD" to "s3cret",
+            )
         val dotted = CredentialStore.fromEnvironment("10.1.0.1", env)
         val dashed = CredentialStore.fromEnvironment("10-1-0-1", env)
 

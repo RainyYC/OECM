@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<baseline version="1.0">
+    <file name="build.gradle.kts">
+        <error line="94" column="22" source="standard:multiline-expression-wrapping" />
+        <error line="94" column="31" source="standard:chain-method-continuation" />
+        <error line="96" column="24" source="standard:chain-method-continuation" />
+        <error line="136" column="11" source="standard:chain-method-continuation" />
+    </file>
+</baseline>

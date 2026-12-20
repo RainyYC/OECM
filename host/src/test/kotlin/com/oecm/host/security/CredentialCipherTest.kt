@@ -13,9 +13,10 @@ import java.nio.file.Path
  * 凭据加密的网：这些性质**必须是构造性的**，不能靠"我用了 AES"这句话。
  */
 class CredentialCipherTest {
-
-    private fun ring(id: String = "v1", seed: Byte = 7): CredentialKeyring =
-        CredentialKeyring(mapOf(id to ByteArray(32) { seed }), id)
+    private fun ring(
+        id: String = "v1",
+        seed: Byte = 7,
+    ): CredentialKeyring = CredentialKeyring(mapOf(id to ByteArray(32) { seed }), id)
 
     @Test
     @DisplayName("★ 往返：加密再解密得到原文")
@@ -74,21 +75,38 @@ class CredentialCipherTest {
  *    字符串拼接会得到 `[C@1a2b3c`（看起来"存成功"，连设备却认证失败）。
  */
 class SqliteCredentialVaultTest {
-
     @Test
     @DisplayName("★★ 重开库：用户名与口令逐字还原（不是 [C@hash）")
-    fun roundTripRememberedCredential(@TempDir dir: Path) {
+    fun roundTripRememberedCredential(
+        @TempDir dir: Path,
+    ) {
         val keyring = CredentialKeyring(mapOf("v1" to ByteArray(32) { 3 }), "v1")
-        val store = com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))
-        store.devices.insert(com.oecm.host.store.DeviceRow("DEV1", "127.0.0.1", 830, null, 1, 1L, "t"))
-        SqliteCredentialVault.lockedForTest(store, keyring)
-            .put("DEV1", "mockuser", com.oecm.host.security.Secret.of("mockpass".toCharArray()))
+        val store =
+            com.oecm.host.store.SqliteStore
+                .open(dir.resolve("oecm.db"))
+        store.devices.insert(
+            com.oecm.host.store
+                .DeviceRow("DEV1", "127.0.0.1", 830, null, 1, 1L, "t"),
+        )
+        SqliteCredentialVault
+            .lockedForTest(store, keyring)
+            .put(
+                "DEV1",
+                "mockuser",
+                com.oecm.host.security.Secret
+                    .of("mockpass".toCharArray()),
+            )
 
         // 重开一个 store（模拟进程重启）
-        val reopened = com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))
+        val reopened =
+            com.oecm.host.store.SqliteStore
+                .open(dir.resolve("oecm.db"))
         SqliteCredentialVault.lockedForTest(reopened, keyring)
-        val got = com.oecm.host.security.CredentialStore.get("DEV1")
-        org.junit.jupiter.api.Assertions.assertEquals("mockuser", got?.username)
+        val got =
+            com.oecm.host.security.CredentialStore
+                .get("DEV1")
+        org.junit.jupiter.api.Assertions
+            .assertEquals("mockuser", got?.username)
         org.junit.jupiter.api.Assertions.assertEquals(
             "mockpass",
             got?.password?.revealForSessionUse()?.concatToString(),

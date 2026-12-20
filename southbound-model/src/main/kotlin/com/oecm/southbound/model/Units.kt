@@ -44,35 +44,36 @@ enum class UnitClass {
  *    而不是靠字段名或经验推断。
  */
 object UnitRegistry {
-
     /** a) dBm 直读，不缩放。 */
-    val dBmDirect: Set<String> = setOf(
-        "optical-port/state/input-power",
-        "optical-port/state/output-power",
-        "optical-port/state/input-power/instant",
-        "optical-port/state/output-power/instant",
-        "optical-port/state/input-power/min",
-        "optical-port/state/output-power/min",
-        "optical-port/state/input-power/max",
-        "optical-port/state/output-power/max",
-    )
+    val dBmDirect: Set<String> =
+        setOf(
+            "optical-port/state/input-power",
+            "optical-port/state/output-power",
+            "optical-port/state/input-power/instant",
+            "optical-port/state/output-power/instant",
+            "optical-port/state/input-power/min",
+            "optical-port/state/output-power/min",
+            "optical-port/state/input-power/max",
+            "optical-port/state/output-power/max",
+        )
 
     /** b) YANG `Dbm` 类型 = 0.1dBm，必须 ÷10（BigDecimal.movePointLeft(1)）。 */
-    val tenthDbm: Set<String> = setOf(
-        "config/thresholds/high-threshold-val",
-        "config/thresholds/low-threshold-val",
-        "optical-port/state/infiber-absolute-atten",
-        "optical-port/state/infiber-relative-atten",
-        "optical-port/state/outfiber-absolute-atten",
-        "optical-port/state/outfiber-relative-atten",
-        // 交叉衰减叶：§4.5 真机样本值 60.0。若按 dBm 直读即 60 dBm，
-        // 比光通信功率量级高约十个数量级、物理上不可能（同 §1.4-6 对 134.0 的论证），
-        // 故归 0.1dBm。⚠️ 未经真机比对，但论证与 thresholds 同源且成立。
-        "links/link/src-dst-absolute-atten",
-        "links/link/src-dst-relative-atten",
-        "links/link/dst-src-absolute-atten",
-        "links/link/dst-src-relative-atten",
-    )
+    val tenthDbm: Set<String> =
+        setOf(
+            "config/thresholds/high-threshold-val",
+            "config/thresholds/low-threshold-val",
+            "optical-port/state/infiber-absolute-atten",
+            "optical-port/state/infiber-relative-atten",
+            "optical-port/state/outfiber-absolute-atten",
+            "optical-port/state/outfiber-relative-atten",
+            // 交叉衰减叶：§4.5 真机样本值 60.0。若按 dBm 直读即 60 dBm，
+            // 比光通信功率量级高约十个数量级、物理上不可能（同 §1.4-6 对 134.0 的论证），
+            // 故归 0.1dBm。⚠️ 未经真机比对，但论证与 thresholds 同源且成立。
+            "links/link/src-dst-absolute-atten",
+            "links/link/src-dst-relative-atten",
+            "links/link/dst-src-absolute-atten",
+            "links/link/dst-src-relative-atten",
+        )
 
     /**
      * c) 非 dBm、不缩放。
@@ -81,10 +82,11 @@ object UnitRegistry {
      *    例：`laserBiasCurrentMa` 判据是「> 0 = LASER open」。5.3 mA 误缩为 0.53 仍 > 0，
      *    任何判据都判不出来 —— 只能靠精确值断言钉死（已由 fixtures 覆盖）。
      */
-    val nonDbm: Map<String, String> = mapOf(
-        "state/temperature/instant" to "摄氏度(℃)，字段名 temperatureC",
-        "transceiver/state/laser-bias-current" to "毫安(mA)，字段名 laserBiasCurrentMa",
-    )
+    val nonDbm: Map<String, String> =
+        mapOf(
+            "state/temperature/instant" to "摄氏度(℃)，字段名 temperatureC",
+            "transceiver/state/laser-bias-current" to "毫安(mA)，字段名 laserBiasCurrentMa",
+        )
 
     /**
      * 判断某叶路径是否属于 0.1dBm（需 ÷10）。

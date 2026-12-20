@@ -19,8 +19,6 @@
 package com.oecm.plugin
 
 import java.time.Duration
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -105,12 +103,15 @@ interface ManagedResource : AutoCloseable {
  *    生命周期完全由核心掌握。
  */
 interface ManagedExecutor : ManagedResource {
-
     /** 提交一个任务。返回可取消句柄。 */
     fun submit(task: Runnable): ManagedTask
 
     /** 固定间隔周期任务。 */
-    fun scheduleAtFixedRate(initialDelay: Duration, period: Duration, task: Runnable): ManagedTask
+    fun scheduleAtFixedRate(
+        initialDelay: Duration,
+        period: Duration,
+        task: Runnable,
+    ): ManagedTask
 
     companion object {
         const val KIND = "executor"
@@ -141,13 +142,15 @@ interface ManagedTask : ManagedResource {
  *    只给"注册"与"取事件"两个入口。理由同 [ManagedExecutor]。
  */
 interface ManagedWatchService : ManagedResource {
-
     /**
      * 注册一个目录，返回可取消的监听句柄。
      *
      * @param kinds 感兴趣的事件类型（创建/修改/删除）。
      */
-    fun register(dir: java.nio.file.Path, vararg kinds: java.nio.file.WatchEvent.Kind<*>): ManagedWatch
+    fun register(
+        dir: java.nio.file.Path,
+        vararg kinds: java.nio.file.WatchEvent.Kind<*>,
+    ): ManagedWatch
 
     companion object {
         const val KIND = "watch-service"
@@ -179,7 +182,6 @@ interface ManagedWatch : ManagedResource {
  *    同进程代码无法被阻止访问内存；真正的防线在进程外（§9.2/§9.7/§9.8）。
  */
 interface ManagedSession : ManagedResource {
-
     /** 本会话对应的设备（不透明引用）。 */
     val device: com.oecm.southbound.model.DeviceRef
 
@@ -212,7 +214,12 @@ interface ManagedSession : ManagedResource {
  */
 interface PluginConfig {
     fun get(key: String): String?
-    fun getOrDefault(key: String, default: String): String
+
+    fun getOrDefault(
+        key: String,
+        default: String,
+    ): String
+
     fun keys(): Set<String>
 }
 
@@ -259,7 +266,6 @@ interface PluginConfig {
  *    一句话：**接口负责"不递刀"，§9 负责"递了刀也伤不了人"。两者防的不是同一件事，都不能省。**
  */
 interface CoreContext {
-
     /** 本插件的描述符（只读）。 */
     val descriptor: PluginDescriptor
 
@@ -363,7 +369,6 @@ data class AuditEvent(
  *    **不得**在此之后留下任何指向插件的引用（含线程、监听器、静态注册）。
  */
 interface Plugin {
-
     /** 插件描述符（§6.2）。生命周期内应保持稳定。 */
     val descriptor: PluginDescriptor
 
@@ -388,6 +393,7 @@ interface Plugin {
  */
 internal class IdempotentGuard {
     private val closed = AtomicBoolean(false)
+
     fun runOnce(block: () -> Unit): Boolean {
         if (!closed.compareAndSet(false, true)) return false
         block()

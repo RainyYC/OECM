@@ -54,7 +54,6 @@ import java.time.Instant
 
 /** 原始报文旁路（见文件头的三条约束）。 */
 object RpcTrace {
-
     /** 报文方向：OUT = 我们发出去的；IN = 设备回来的。 */
     enum class Direction { OUT, IN }
 

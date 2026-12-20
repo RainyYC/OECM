@@ -23,19 +23,14 @@ import com.oecm.plugin.CrossService
 data class FakePluginSpec(
     /** 目录名 / jar 基础名。 */
     val name: String,
-
     /** 期望的描述符 id。 */
     val id: String,
-
     /** 期望的 spiVersion。 */
     val spiVersion: String,
-
     /** 期望提供的能力。 */
     val provides: List<Capability> = emptyList(),
-
     /** 期望依赖的能力。 */
     val requires: List<CapabilityRequirement> = emptyList(),
-
     /**
      * 刻意的坏法；好插件为 null。
      *
@@ -43,7 +38,6 @@ data class FakePluginSpec(
      *    不允许两处各自定义（那正是本表要防的问题）。
      */
     val broken: BrokenKind? = null,
-
     /** 本插件在测试里扮演的角色，供失败消息与文档使用。 */
     val role: String,
 ) {
@@ -62,7 +56,6 @@ data class FakePluginSpec(
  *    那么测试期望的顺序与目录顺序不同时才会暴露出来。
  */
 object FakePluginSpecs {
-
     // ── 依赖链的能力名（与 Java 源码里的常量一致；这里给出 Kotlin 侧可引用的副本）──
 
     const val CHAIN_A_ID = "fake-chain-a"
@@ -84,108 +77,110 @@ object FakePluginSpecs {
      *    不写字符串字面量：写死的话，契约改名时假插件会"自己和自己一致"地
      *    继续通过，而真实插件早已不满足——这正是要防的那类静默失效。
      */
-    val ALL: List<FakePluginSpec> = listOf(
-        FakePluginSpec(
-            name = "fake-simple",
-            id = "fake-simple",
-            spiVersion = "1.0.0",
-            role = "最小插件：无能力无依赖，用来单独验证四个生命周期回调的顺序",
-        ),
-        FakePluginSpec(
-            name = "fake-provider",
-            id = "fake-provider",
-            spiVersion = "1.0.0",
-            provides = listOf(CrossService.capability),
-            role = "能力提供方：cross-management@1.0.0",
-        ),
-        FakePluginSpec(
-            name = "fake-consumer",
-            id = "fake-consumer",
-            spiVersion = "1.0.0",
-            requires = listOf(CapabilityRequirement(CrossService.CAPABILITY_NAME, 1)),
-            role = "依赖方：requires cross-management@1.x，应与 provider 一起启动",
-        ),
-        FakePluginSpec(
-            name = "fake-consumer-v2",
-            id = "fake-consumer-v2",
-            spiVersion = "1.0.0",
-            // ⚠️ 字面量 2 是刻意的：本插件的全部意义就是要求一个不存在的版本。
-            //    从常量推导会让它随契约一起变成 1.x，于是测试永远等不到 BLOCKED，
-            //    而且不会有人发现——名字与事实不符的载体是最坏的一类。
-            requires = listOf(CapabilityRequirement(CrossService.CAPABILITY_NAME, 2)),
-            role = "版本不匹配：requires cross-management@2.x → 期望 BLOCKED（不是 DISABLED）",
-        ),
-        FakePluginSpec(
-            name = "fake-incompatible-spi",
-            id = "fake-incompatible-spi",
-            spiVersion = "2.0.0",
-            role = "spiVersion 不兼容：期望 DISABLED（不是 BLOCKED），且无 requires 作为托词",
-        ),
-        FakePluginSpec(
-            name = "fake-broken-descriptor",
-            id = "", // 空 id —— 刻意非法
-            spiVersion = "1.0.0",
-            broken = BrokenKind.DESCRIPTOR,
-            role = "描述符非法：实例化成功、读描述符时抛异常 → 期望 DISABLED",
-        ),
-        FakePluginSpec(
-            name = "fake-broken-class",
-            id = "fake-broken-class",
-            spiVersion = "1.0.0",
-            broken = BrokenKind.CLASS,
-            role = "编译期就失败（引用不存在的类）→ jar 里没有实现类 → 期望 DISABLED",
-        ),
-        FakePluginSpec(
-            name = "fake-broken-linkage",
-            id = "fake-broken-linkage",
-            spiVersion = "1.0.0",
-            broken = BrokenKind.LINKAGE,
-            role = "编译期有桩、运行期无桩 → NoClassDefFoundError（Error 家族）→ 期望 DISABLED",
-        ),
-        FakePluginSpec(
-            name = "fake-broken-init",
-            id = "fake-broken-init",
-            spiVersion = "1.0.0",
-            broken = BrokenKind.STATIC_INIT,
-            role = "静态初始化失败 → ExceptionInInitializerError（Error 家族）→ 期望 DISABLED",
-        ),
-        FakePluginSpec(
-            name = "fake-resource-leaker",
-            id = "fake-resource-leaker",
-            spiVersion = "1.0.0",
-            role = "泄漏防线载体：onStart 申请 2 个受管 executor + 周期任务，" +
-                "onStop 后心跳必须停（证明核心强制回收，而不是靠插件自觉）",
-        ),
-        FakePluginSpec(
-            name = "fake-chain-a",
-            id = CHAIN_A_ID,
-            spiVersion = "1.0.0",
-            requires = listOf(CapabilityRequirement(CHAIN_B_CAPABILITY, 1)),
-            role = "依赖链头：只依赖 B。只放 A 时必须 BLOCKED；放了 B/C 后应自愈为 STARTED",
-        ),
-        FakePluginSpec(
-            name = "fake-chain-b",
-            id = CHAIN_B_ID,
-            spiVersion = "1.0.0",
-            provides = listOf(chainBCapability),
-            requires = listOf(CapabilityRequirement(CHAIN_C_CAPABILITY, 1)),
-            role = "链中段：既提供又依赖 —— 卸载不变量的关键角色",
-        ),
-        FakePluginSpec(
-            name = "fake-chain-c",
-            id = CHAIN_C_ID,
-            spiVersion = "1.0.0",
-            provides = listOf(chainCCapability),
-            role = "链尾：不依赖任何东西，拓扑序里最先启动；b/a 在时卸载它必须 BLOCKED",
-        ),
-        FakePluginSpec(
-            name = "fake-two-providers",
-            id = "fake-two-providers",
-            spiVersion = "1.0.0",
-            provides = listOf(CrossService.capability),
-            role = "与 fake-provider 提供同名同版本能力 → 注册表必须拒绝歧义，且核心不倒",
-        ),
-    )
+    val ALL: List<FakePluginSpec> =
+        listOf(
+            FakePluginSpec(
+                name = "fake-simple",
+                id = "fake-simple",
+                spiVersion = "1.0.0",
+                role = "最小插件：无能力无依赖，用来单独验证四个生命周期回调的顺序",
+            ),
+            FakePluginSpec(
+                name = "fake-provider",
+                id = "fake-provider",
+                spiVersion = "1.0.0",
+                provides = listOf(CrossService.capability),
+                role = "能力提供方：cross-management@1.0.0",
+            ),
+            FakePluginSpec(
+                name = "fake-consumer",
+                id = "fake-consumer",
+                spiVersion = "1.0.0",
+                requires = listOf(CapabilityRequirement(CrossService.CAPABILITY_NAME, 1)),
+                role = "依赖方：requires cross-management@1.x，应与 provider 一起启动",
+            ),
+            FakePluginSpec(
+                name = "fake-consumer-v2",
+                id = "fake-consumer-v2",
+                spiVersion = "1.0.0",
+                // ⚠️ 字面量 2 是刻意的：本插件的全部意义就是要求一个不存在的版本。
+                //    从常量推导会让它随契约一起变成 1.x，于是测试永远等不到 BLOCKED，
+                //    而且不会有人发现——名字与事实不符的载体是最坏的一类。
+                requires = listOf(CapabilityRequirement(CrossService.CAPABILITY_NAME, 2)),
+                role = "版本不匹配：requires cross-management@2.x → 期望 BLOCKED（不是 DISABLED）",
+            ),
+            FakePluginSpec(
+                name = "fake-incompatible-spi",
+                id = "fake-incompatible-spi",
+                spiVersion = "2.0.0",
+                role = "spiVersion 不兼容：期望 DISABLED（不是 BLOCKED），且无 requires 作为托词",
+            ),
+            FakePluginSpec(
+                name = "fake-broken-descriptor",
+                id = "", // 空 id —— 刻意非法
+                spiVersion = "1.0.0",
+                broken = BrokenKind.DESCRIPTOR,
+                role = "描述符非法：实例化成功、读描述符时抛异常 → 期望 DISABLED",
+            ),
+            FakePluginSpec(
+                name = "fake-broken-class",
+                id = "fake-broken-class",
+                spiVersion = "1.0.0",
+                broken = BrokenKind.CLASS,
+                role = "编译期就失败（引用不存在的类）→ jar 里没有实现类 → 期望 DISABLED",
+            ),
+            FakePluginSpec(
+                name = "fake-broken-linkage",
+                id = "fake-broken-linkage",
+                spiVersion = "1.0.0",
+                broken = BrokenKind.LINKAGE,
+                role = "编译期有桩、运行期无桩 → NoClassDefFoundError（Error 家族）→ 期望 DISABLED",
+            ),
+            FakePluginSpec(
+                name = "fake-broken-init",
+                id = "fake-broken-init",
+                spiVersion = "1.0.0",
+                broken = BrokenKind.STATIC_INIT,
+                role = "静态初始化失败 → ExceptionInInitializerError（Error 家族）→ 期望 DISABLED",
+            ),
+            FakePluginSpec(
+                name = "fake-resource-leaker",
+                id = "fake-resource-leaker",
+                spiVersion = "1.0.0",
+                role =
+                    "泄漏防线载体：onStart 申请 2 个受管 executor + 周期任务，" +
+                        "onStop 后心跳必须停（证明核心强制回收，而不是靠插件自觉）",
+            ),
+            FakePluginSpec(
+                name = "fake-chain-a",
+                id = CHAIN_A_ID,
+                spiVersion = "1.0.0",
+                requires = listOf(CapabilityRequirement(CHAIN_B_CAPABILITY, 1)),
+                role = "依赖链头：只依赖 B。只放 A 时必须 BLOCKED；放了 B/C 后应自愈为 STARTED",
+            ),
+            FakePluginSpec(
+                name = "fake-chain-b",
+                id = CHAIN_B_ID,
+                spiVersion = "1.0.0",
+                provides = listOf(chainBCapability),
+                requires = listOf(CapabilityRequirement(CHAIN_C_CAPABILITY, 1)),
+                role = "链中段：既提供又依赖 —— 卸载不变量的关键角色",
+            ),
+            FakePluginSpec(
+                name = "fake-chain-c",
+                id = CHAIN_C_ID,
+                spiVersion = "1.0.0",
+                provides = listOf(chainCCapability),
+                role = "链尾：不依赖任何东西，拓扑序里最先启动；b/a 在时卸载它必须 BLOCKED",
+            ),
+            FakePluginSpec(
+                name = "fake-two-providers",
+                id = "fake-two-providers",
+                spiVersion = "1.0.0",
+                provides = listOf(CrossService.capability),
+                role = "与 fake-provider 提供同名同版本能力 → 注册表必须拒绝歧义，且核心不倒",
+            ),
+        )
 
     private val byName: Map<String, FakePluginSpec> = ALL.associateBy { it.name }
 

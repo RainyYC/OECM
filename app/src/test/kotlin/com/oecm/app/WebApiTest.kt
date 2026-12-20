@@ -19,15 +19,12 @@
  */
 package com.oecm.app
 
-import com.oecm.engine.CheckEngineImpl
 import com.oecm.engine.InspectionReport
-import com.oecm.plugin.Report
 import com.oecm.host.web.HttpApiServer
 import com.oecm.host.web.WebServerStartupException
+import com.oecm.plugin.Report
 import com.oecm.southbound.model.CheckResult
 import com.oecm.southbound.model.CheckStatus
-import com.oecm.southbound.model.DeviceRef as SouthboundDeviceRef
-import com.oecm.southbound.model.DeviceSnapshot
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -49,67 +46,86 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
+import com.oecm.southbound.model.DeviceRef as SouthboundDeviceRef
 
 @Timeout(60)
 class WebApiTest {
-
     // ========================================================================
     // 夹具
     // ========================================================================
 
-    private fun properties(@TempDir dir: Path, webLines: List<String> = emptyList()): Path {
+    private fun properties(
+        @TempDir dir: Path,
+        webLines: List<String> = emptyList(),
+    ): Path {
         val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }
         val cfg = dir.resolve("app.properties")
         Files.writeString(
             cfg,
-            (listOf(
-                // ⚠️ 路径一律走 asPropsValue()：`Properties.load` 会把 `\` 当转义吃掉，
-                //    Windows 上文件会落到错误位置且**不报错**（有专门的扫描测试盯这条，
-                //    见 PropertiesPathLintTest）。
-                "oecm.plugins.dir=${plugins.asPropsValue()}",
-            ) + webLines).joinToString("\n") + "\n",
+            (
+                listOf(
+                    // ⚠️ 路径一律走 asPropsValue()：`Properties.load` 会把 `\` 当转义吃掉，
+                    //    Windows 上文件会落到错误位置且**不报错**（有专门的扫描测试盯这条，
+                    //    见 PropertiesPathLintTest）。
+                    "oecm.plugins.dir=${plugins.asPropsValue()}",
+                ) + webLines
+            ).joinToString("\n") + "\n",
         )
         return cfg
     }
 
     /** 装一个开了 HTTP 面的 runtime（`port = 0`）。同时给出"会话工厂被调了几次"的计数。 */
-    private fun assembleWithWeb(dir: Path, extra: List<String> = emptyList()): Pair<AppRuntime, AtomicInteger> {
-        val cfg = properties(
-            dir,
-            listOf(
-                "oecm.web.enabled=true",
-                "oecm.web.port=0",
-                "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
-            ) + extra,
-        )
+    private fun assembleWithWeb(
+        dir: Path,
+        extra: List<String> = emptyList(),
+    ): Pair<AppRuntime, AtomicInteger> {
+        val cfg =
+            properties(
+                dir,
+                listOf(
+                    "oecm.web.enabled=true",
+                    "oecm.web.port=0",
+                    "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
+                ) + extra,
+            )
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
         val sessions = AtomicInteger(0)
-        val runtime = AppRuntime.assemble(
-            config,
-            AssemblyOverrides(
-                startWatcher = false,
-                env = emptyMap(),
-                // ⚠️ 计数替身：只读路由**不得**触碰会话（它没有触发巡检的能力）。
-                sessionFactory = { device ->
-                    sessions.incrementAndGet()
-                    error("只读路由不得建会话（device=$device）")
-                },
-            ),
-        )
+        val runtime =
+            AppRuntime.assemble(
+                config,
+                AssemblyOverrides(
+                    startWatcher = false,
+                    env = emptyMap(),
+                    // ⚠️ 计数替身：只读路由**不得**触碰会话（它没有触发巡检的能力）。
+                    sessionFactory = { device ->
+                        sessions.incrementAndGet()
+                        error("只读路由不得建会话（device=$device）")
+                    },
+                ),
+            )
         return runtime to sessions
     }
 
-    private fun get(port: Int, path: String, token: String? = null): HttpResponse<String> {
+    private fun get(
+        port: Int,
+        path: String,
+        token: String? = null,
+    ): HttpResponse<String> {
         val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).GET()
         token?.let { builder.header("Authorization", "Bearer $it") }
         return HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofString())
     }
 
     /** 从生成的令牌文件里取第一条"人"令牌（运维就是这么做的）。 */
-    private fun tokenOf(authFile: Path, source: String): String =
-        Files.readAllLines(authFile)
+    private fun tokenOf(
+        authFile: Path,
+        source: String,
+    ): String =
+        Files
+            .readAllLines(authFile)
             .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith(source) }
-            .trim().split(Regex("\\s+"))[0]
+            .trim()
+            .split(Regex("\\s+"))[0]
 
     /**
      * 预写一份 **4 列**令牌文件：一条被收窄到只剩 `inspection.request` 的人令牌 + 一条普通令牌。
@@ -136,20 +152,35 @@ class WebApiTest {
     /** 把文本转成"出现在 JSON 字符串里的形态"（用于断言包含关系，与 host 的 quote 规则一致）。 */
     private fun esc(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"")
 
-    private fun report(device: String = "OXC-1"): InspectionReport = InspectionReport(
-        device = SouthboundDeviceRef(device),
-        startedAt = Instant.parse("2024-06-01T00:00:00Z"),
-        reports = listOf(
-            Report(
-                checkId = "3",
-                results = listOf(
-                    CheckResult("3", "PORT-1-1-1", CheckStatus.PASS, expected = "> -60.0 dBm", actual = "6.0 dBm"),
-                    CheckResult("3", "PORT-1-1-9", CheckStatus.FAIL, expected = "← 有拓扑登记", actual = "无拓扑登记"),
+    private fun report(device: String = "OXC-1"): InspectionReport =
+        InspectionReport(
+            device = SouthboundDeviceRef(device),
+            startedAt = Instant.parse("2024-06-01T00:00:00Z"),
+            reports =
+                listOf(
+                    Report(
+                        checkId = "3",
+                        results =
+                            listOf(
+                                CheckResult(
+                                    "3",
+                                    "PORT-1-1-1",
+                                    CheckStatus.PASS,
+                                    expected = "> -60.0 dBm",
+                                    actual = "6.0 dBm",
+                                ),
+                                CheckResult(
+                                    "3",
+                                    "PORT-1-1-9",
+                                    CheckStatus.FAIL,
+                                    expected = "← 有拓扑登记",
+                                    actual = "无拓扑登记",
+                                ),
+                            ),
+                    ),
                 ),
-            ),
-        ),
-        notRun = listOf(InspectionReport.NotRun("8", InspectionReport.NotRunReason.DISABLED_BY_CONFIG, "写路径未启用")),
-    )
+            notRun = listOf(InspectionReport.NotRun("8", InspectionReport.NotRunReason.DISABLED_BY_CONFIG, "写路径未启用")),
+        )
 
     // ========================================================================
     // 一、装配：默认关闭 / 打开后可用 / 只读
@@ -157,7 +188,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★ 默认**关闭**：不打开就不占端口（否则每次装配都可能撞端口）")
-    fun disabledByDefault(@TempDir dir: Path) {
+    fun disabledByDefault(
+        @TempDir dir: Path,
+    ) {
         val config = AppConfigLoader.load(configPath = properties(dir), env = emptyMap())
 
         assertFalse(config.web.enabled, "默认必须是关闭")
@@ -173,7 +206,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★ 打开后：只绑回环、路由就位；无令牌 → 401（鉴权真的接上了）")
-    fun enabledServerIsLoopbackAndAuthenticated(@TempDir dir: Path) {
+    fun enabledServerIsLoopbackAndAuthenticated(
+        @TempDir dir: Path,
+    ) {
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
             val web = runtime.webApi
@@ -193,7 +228,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★★ 没跑过巡检 → 404（且**零会话**）：只读路由不得替调用方触发设备取数")
-    fun noReportYields404AndNeverTouchesDevices(@TempDir dir: Path) {
+    fun noReportYields404AndNeverTouchesDevices(
+        @TempDir dir: Path,
+    ) {
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
             val token = tokenOf(runtime.config.web.authFile, "human")
@@ -211,7 +248,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★★ 报告入内存后：200 + JSON 含设备/结论/未跑项，且仍然零会话")
-    fun publishedReportIsServedAsJson(@TempDir dir: Path) {
+    fun publishedReportIsServedAsJson(
+        @TempDir dir: Path,
+    ) {
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
             // 模拟一次 `check run` 的产出（本测试只关心"存进去之后能不能读出来"）
@@ -296,7 +335,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★ 按设备取报告：`?device=` 命中/未命中分别是 200 与 404（且提示已知设备）")
-    fun reportByDevice(@TempDir dir: Path) {
+    fun reportByDevice(
+        @TempDir dir: Path,
+    ) {
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
             runtime.reportHub.put(report("OXC-1"))
@@ -323,7 +364,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★ `?id=` 命中：200，body 里的设备就是请求的那台（不是碰巧最近一份）")
-    fun reportByIdReturnsRequestedDeviceEvenIfAnotherIsNewer(@TempDir dir: Path) {
+    fun reportByIdReturnsRequestedDeviceEvenIfAnotherIsNewer(
+        @TempDir dir: Path,
+    ) {
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
             runtime.reportHub.put(report("OXC-A"))
@@ -353,7 +396,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★ `?id=` 设备没有报告 ⇒ 404 + **既有的** `no_report` code（不新造错误码）")
-    fun reportByIdWithNoStoredReportIs404NoReport(@TempDir dir: Path) {
+    fun reportByIdWithNoStoredReportIs404NoReport(
+        @TempDir dir: Path,
+    ) {
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
             runtime.reportHub.put(report("OXC-1"))
@@ -374,7 +419,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★ 不带 `?id=` ⇒ 仍是最近收到的那份（既有行为逐字不变，防静默回归）")
-    fun reportWithoutIdStillServesLatestReport(@TempDir dir: Path) {
+    fun reportWithoutIdStillServesLatestReport(
+        @TempDir dir: Path,
+    ) {
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
             runtime.reportHub.put(report("OXC-A"))
@@ -407,7 +454,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★ `?id=` 也要求 inspection.read：缺能力 ⇒ 与既有路由**逐字相同**的 403")
-    fun reportByIdRequiresTheSameCapability(@TempDir dir: Path) {
+    fun reportByIdRequiresTheSameCapability(
+        @TempDir dir: Path,
+    ) {
         writeNarrowedAuthFile(dir)
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
@@ -438,7 +487,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★★ 两台设备各自的报告：`?id=` 各取各的（这就是本次改动的目的）")
-    fun twoDevicesGetTheirOwnReports(@TempDir dir: Path) {
+    fun twoDevicesGetTheirOwnReports(
+        @TempDir dir: Path,
+    ) {
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
             val first = report("OXC-A")
@@ -464,9 +515,12 @@ class WebApiTest {
             assertEquals(0, sessions.get())
         }
     }
+
     @Test
     @DisplayName("★ 幂等：同一请求打两次结果一致（只读路由不得有副作用）")
-    fun routeIsIdempotent(@TempDir dir: Path) {
+    fun routeIsIdempotent(
+        @TempDir dir: Path,
+    ) {
         val (runtime, sessions) = assembleWithWeb(dir)
         runtime.use {
             runtime.reportHub.put(report())
@@ -477,9 +531,11 @@ class WebApiTest {
             val second = get(port, WebApiRoutes.PATH_INSPECTION_REPORT, token)
 
             assertEquals(200, first.statusCode())
-            assertEquals(first.body().replace("\"receivedAt\":\"[^\"]*\"".toRegex(), "\"receivedAt\":\"X\""),
+            assertEquals(
+                first.body().replace("\"receivedAt\":\"[^\"]*\"".toRegex(), "\"receivedAt\":\"X\""),
                 second.body().replace("\"receivedAt\":\"[^\"]*\"".toRegex(), "\"receivedAt\":\"X\""),
-                "两次响应除接收时刻外必须一致（幂等）")
+                "两次响应除接收时刻外必须一致（幂等）",
+            )
             assertEquals(0, sessions.get())
         }
     }
@@ -490,35 +546,42 @@ class WebApiTest {
 
     @Test
     @DisplayName("★ 端口被占用 ⇒ assemble 抛（不换端口、不返回'看起来装好了'的 runtime）")
-    fun portInUseFailsAssembly(@TempDir dir: Path) {
+    fun portInUseFailsAssembly(
+        @TempDir dir: Path,
+    ) {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { occupied ->
-            val cfg = properties(
-                dir,
-                listOf(
-                    "oecm.web.enabled=true",
-                    "oecm.web.port=${occupied.localPort}",
-                    "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
-                ),
-            )
+            val cfg =
+                properties(
+                    dir,
+                    listOf(
+                        "oecm.web.enabled=true",
+                        "oecm.web.port=${occupied.localPort}",
+                        "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
+                    ),
+                )
             val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
 
-            val thrown = assertThrows(WebServerStartupException::class.java) {
-                AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = emptyMap()))
-            }
+            val thrown =
+                assertThrows(WebServerStartupException::class.java) {
+                    AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = emptyMap()))
+                }
             assertTrue(thrown.message!!.contains("无法绑定"), thrown.message!!)
         }
     }
 
     @Test
     @DisplayName("★ 令牌文件：首次装配生成 0600 两条（人/Agent），且**只在文件里**（日志不回显）")
-    fun tokenFileIsGeneratedWithStrictPermissions(@TempDir dir: Path) {
+    fun tokenFileIsGeneratedWithStrictPermissions(
+        @TempDir dir: Path,
+    ) {
         val (runtime, _) = assembleWithWeb(dir)
         runtime.use {
             val authFile = runtime.config.web.authFile
             assertTrue(Files.exists(authFile), "首次装配必须生成令牌文件")
             assertEquals(
                 "rw-------",
-                java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(authFile)),
+                java.nio.file.attribute.PosixFilePermissions
+                    .toString(Files.getPosixFilePermissions(authFile)),
                 "令牌文件必须是 0600",
             )
             val human = tokenOf(authFile, "human")
@@ -537,17 +600,21 @@ class WebApiTest {
 
     @Test
     @DisplayName("★ 配置校验：端口越界 / 布尔值含糊 ⇒ 配置期报错（不拖到绑定那一刻）")
-    fun configValidation(@TempDir dir: Path) {
+    fun configValidation(
+        @TempDir dir: Path,
+    ) {
         val badPort = properties(dir, listOf("oecm.web.enabled=true", "oecm.web.port=70000"))
-        val portError = assertThrows(ConfigException::class.java) {
-            AppConfigLoader.load(configPath = badPort, env = emptyMap())
-        }
+        val portError =
+            assertThrows(ConfigException::class.java) {
+                AppConfigLoader.load(configPath = badPort, env = emptyMap())
+            }
         assertTrue(portError.message!!.contains("65535"), portError.message!!)
 
         val badBool = properties(dir, listOf("oecm.web.enabled=yes"))
-        val boolError = assertThrows(ConfigException::class.java) {
-            AppConfigLoader.load(configPath = badBool, env = emptyMap())
-        }
+        val boolError =
+            assertThrows(ConfigException::class.java) {
+                AppConfigLoader.load(configPath = badBool, env = emptyMap())
+            }
         assertTrue(boolError.message!!.contains("true/false"), boolError.message!!)
     }
 
@@ -557,7 +624,9 @@ class WebApiTest {
 
     @Test
     @DisplayName("★★ 只读路径仍然拒绝一切写方法（POST/PUT/DELETE/PATCH 全部 405）")
-    fun noWriteRoutesAreRegistered(@TempDir dir: Path) {
+    fun noWriteRoutesAreRegistered(
+        @TempDir dir: Path,
+    ) {
         // ⚠️⚠️ 这条验收**变过**（t64 触发路径落地），不是被删掉：
         //   原来那句结论是"装配出来的面里**不存在任何写路径**"——那在 t64 之前是对的，
         //   因为当时根本没有写路由（用户裁定"Agent 可写但每次需审批"，而审批链尚未落地）。
@@ -574,14 +643,17 @@ class WebApiTest {
             val client = HttpClient.newHttpClient()
 
             for (method in listOf("POST", "PUT", "DELETE", "PATCH")) {
-                val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port${WebApiRoutes.PATH_INSPECTION_REPORT}"))
-                    .header("Authorization", "Bearer $token")
-                val req = when (method) {
-                    "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString("{}")).build()
-                    "PUT" -> builder.PUT(HttpRequest.BodyPublishers.ofString("{}")).build()
-                    "DELETE" -> builder.DELETE().build()
-                    else -> builder.method("PATCH", HttpRequest.BodyPublishers.ofString("{}")).build()
-                }
+                val builder =
+                    HttpRequest
+                        .newBuilder(URI("http://127.0.0.1:$port${WebApiRoutes.PATH_INSPECTION_REPORT}"))
+                        .header("Authorization", "Bearer $token")
+                val req =
+                    when (method) {
+                        "POST" -> builder.POST(HttpRequest.BodyPublishers.ofString("{}")).build()
+                        "PUT" -> builder.PUT(HttpRequest.BodyPublishers.ofString("{}")).build()
+                        "DELETE" -> builder.DELETE().build()
+                        else -> builder.method("PATCH", HttpRequest.BodyPublishers.ofString("{}")).build()
+                    }
                 val res = client.send(req, HttpResponse.BodyHandlers.ofString())
                 assertEquals(405, res.statusCode(), "$method 不得被接受（本笔只有只读路由）")
             }
@@ -590,11 +662,13 @@ class WebApiTest {
             // ★ 正向证据：触发路由**确已注册**（人令牌不是 405）——
             //   证明上面的 405 不是「路由全都没注册」造成的，
             //   而 agent 令牌在它上面是 403（能力维度），两者一起才构成"只有这一条写路由"。
-            val trigger = HttpRequest.newBuilder(
-                URI("http://127.0.0.1:$port${InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS}"),
-            ).header("Authorization", "Bearer $token")
-                .POST(HttpRequest.BodyPublishers.ofString("""{"device":"whatever"}"""))
-                .build()
+            val trigger =
+                HttpRequest
+                    .newBuilder(
+                        URI("http://127.0.0.1:$port${InspectionTriggerRoutes.PATH_INSPECTION_TRIGGERS}"),
+                    ).header("Authorization", "Bearer $token")
+                    .POST(HttpRequest.BodyPublishers.ofString("""{"device":"whatever"}"""))
+                    .build()
             val triggerRes = client.send(trigger, HttpResponse.BodyHandlers.ofString())
             assertTrue(
                 triggerRes.statusCode() != 405,
@@ -617,8 +691,19 @@ class WebApiTest {
         hub.put(older)
         hub.put(newer)
 
-        assertEquals("B", hub.latest()!!.report.device.opaqueId, "最近一次按收到顺序，与报告自己的时刻无关")
-        assertEquals("A", hub.byDevice("A")!!.report.device.opaqueId)
+        assertEquals(
+            "B",
+            hub
+                .latest()!!
+                .report.device.opaqueId,
+            "最近一次按收到顺序，与报告自己的时刻无关",
+        )
+        assertEquals(
+            "A",
+            hub
+                .byDevice("A")!!
+                .report.device.opaqueId,
+        )
         assertEquals(2, hub.deviceCount())
         assertEquals(listOf("A", "B"), hub.deviceIds())
     }
@@ -634,14 +719,16 @@ class WebApiTest {
     @Test
     @DisplayName("JSON 渲染：null 落成 JSON 的 null（不是空串），且转义正确")
     fun jsonRenderingEscapesAndKeepsNulls() {
-        val stored = ReportHub.Stored(
-            report().copy(
-                reports = listOf(
-                    Report("3", listOf(CheckResult("3", "PORT\"X\\1\n", CheckStatus.DATA_MISSING))),
+        val stored =
+            ReportHub.Stored(
+                report().copy(
+                    reports =
+                        listOf(
+                            Report("3", listOf(CheckResult("3", "PORT\"X\\1\n", CheckStatus.DATA_MISSING))),
+                        ),
                 ),
-            ),
-            Instant.parse("2024-06-01T00:00:01Z"),
-        )
+                Instant.parse("2024-06-01T00:00:01Z"),
+            )
         val json = WebApiRoutes.renderReportJson(stored)
 
         assertTrue(json.contains("\"expected\":null"), "null 必须是 JSON null：$json")

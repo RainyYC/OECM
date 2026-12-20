@@ -56,7 +56,6 @@ import com.oecm.plugin.Plugin
 import com.oecm.plugin.PluginDescriptor
 import com.oecm.plugin.PluginState
 import com.oecm.plugin.PluginStatus
-import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -78,7 +77,6 @@ class PluginLoader(
     private val services: CoreServices = CoreServices(),
     private val coreSpiVersion: String = SpiVersion.CURRENT,
 ) {
-
     /** 能力注册表（§6.2 核心第 1 项）。对外只读用途见 [registry]。 */
     val registry: CapabilityRegistry = CapabilityRegistry()
 
@@ -245,15 +243,16 @@ class PluginLoader(
         }
 
         // ---- 探查（不加载类；不兼容在此被拒，插件代码零执行）----
-        val probe = try {
-            PluginArtifacts.probe(jarPath, coreSpiVersion)
-        } catch (e: Exception) {
-            // 探查内部的意外异常：按"该 jar 有问题"处理，不拖垮其它插件。
-            // ⚠️ 只 catch Exception：探查内部的 LinkageError 已在 PluginArtifacts 里
-            //    分类处理并转成 Failed；若这里还有 Error 冒出来，说明是加载器缺陷。
-            val id = jarPath.fileName.toString().removeSuffix(".jar")
-            return recordDisabled(id, jarPath, "探查插件时异常：${e.javaClass.name}: ${e.message}")
-        }
+        val probe =
+            try {
+                PluginArtifacts.probe(jarPath, coreSpiVersion)
+            } catch (e: Exception) {
+                // 探查内部的意外异常：按"该 jar 有问题"处理，不拖垮其它插件。
+                // ⚠️ 只 catch Exception：探查内部的 LinkageError 已在 PluginArtifacts 里
+                //    分类处理并转成 Failed；若这里还有 Error 冒出来，说明是加载器缺陷。
+                val id = jarPath.fileName.toString().removeSuffix(".jar")
+                return recordDisabled(id, jarPath, "探查插件时异常：${e.javaClass.name}: ${e.message}")
+            }
 
         when (probe) {
             is ProbeOutcome.Failed -> return recordDisabled(probe.id, jarPath, probe.reason)
@@ -277,7 +276,8 @@ class PluginLoader(
                 //    而不是让后者静默覆盖前者"）。故新来的那个被拒。
                 records[id]?.let { incumbent ->
                     return recordDisabled(
-                        id, jarPath,
+                        id,
+                        jarPath,
                         "插件 id 与已装插件冲突：$id 已由 ${incumbent.jarPath.fileName} 提供" +
                             "（状态 ${incumbent.state}）。同一 id 只允许一个 jar；" +
                             "请改用不同的 id 或先卸载已装的那个。",
@@ -290,22 +290,25 @@ class PluginLoader(
                 //    删除/覆盖运行中的 jar（Java 的 JarFile 不带 FILE_SHARE_DELETE），
                 //    于是"运维丢个新 jar 即完成升级"这条硬需求在 Windows 上不成立。
                 //    详见 PluginJarCache 的文件头。
-                val loadedCopy = try {
-                    jarCache.copyOf(jarPath, id)
-                } catch (e: Exception) {
-                    // 复制失败 = 装不上；**不**回退去直接开原件（那会把缺陷重新引进来）。
-                    return recordDisabled(
-                        id, jarPath,
-                        "无法创建加载副本（原件未被改动）：${e.javaClass.simpleName}: ${e.message}",
-                    )
-                }
+                val loadedCopy =
+                    try {
+                        jarCache.copyOf(jarPath, id)
+                    } catch (e: Exception) {
+                        // 复制失败 = 装不上；**不**回退去直接开原件（那会把缺陷重新引进来）。
+                        return recordDisabled(
+                            id,
+                            jarPath,
+                            "无法创建加载副本（原件未被改动）：${e.javaClass.simpleName}: ${e.message}",
+                        )
+                    }
 
-                val rec = PluginRecord(
-                    id = id,
-                    jarPath = jarPath,
-                    loadedJarPath = loadedCopy,
-                    descriptor = probe.descriptor,
-                )
+                val rec =
+                    PluginRecord(
+                        id = id,
+                        jarPath = jarPath,
+                        loadedJarPath = loadedCopy,
+                        descriptor = probe.descriptor,
+                    )
                 rec.state = PluginState.DISCOVERED
                 records[id] = rec
                 jarToId[jarPath] = id
@@ -322,15 +325,16 @@ class PluginLoader(
      *    把依赖校验放在**唯一**一处（[tryStartLocked]）是刻意的：
      *    任何"显式启动可以跳过校验"的例外都会立刻变成绕过路径。
      */
-    fun start(id: String): PluginOutcome = synchronized(lock) {
-        val rec = records[id] ?: return NotFound(id, "未装载插件：$id")
-        if (rec.state == PluginState.STARTED) return Ok(rec.status)
-        if (rec.state == PluginState.DISABLED) {
-            return Rejected(rec.status)
+    fun start(id: String): PluginOutcome =
+        synchronized(lock) {
+            val rec = records[id] ?: return NotFound(id, "未装载插件：$id")
+            if (rec.state == PluginState.STARTED) return Ok(rec.status)
+            if (rec.state == PluginState.DISABLED) {
+                return Rejected(rec.status)
+            }
+            reconcileLocked()
+            return records[id]?.let { Ok(it.status) } ?: NotFound(id, "未装载插件：$id")
         }
-        reconcileLocked()
-        return records[id]?.let { Ok(it.status) } ?: NotFound(id, "未装载插件：$id")
-    }
 
     // ========================================================================
     // 调和：按拓扑序启动
@@ -348,16 +352,19 @@ class PluginLoader(
         //    依赖具备即启动，直到没有新的可启动者。
         //    不做循环的话，三层依赖链 A→B→C 只会起来 A 与 B（若 C 的排序靠后）。
         while (true) {
-            val candidates = records.values
-                .filter { it.state == PluginState.DISCOVERED || it.state == PluginState.BLOCKED }
+            val candidates =
+                records.values
+                    .filter { it.state == PluginState.DISCOVERED || it.state == PluginState.BLOCKED }
             if (candidates.isEmpty()) break
 
-            val nodes = candidates.map { rec ->
-                // descriptor 为 null 说明是探查阶段就失败的记录，其状态已是 DISABLED，
-                // 不会出现在 candidates 里；这里兜底跳过而不是抛异常。
-                val d = rec.descriptor ?: return@map null
-                PlanNode(rec.id, rec.jarPath, d.provides, d.requires)
-            }.filterNotNull()
+            val nodes =
+                candidates
+                    .map { rec ->
+                        // descriptor 为 null 说明是探查阶段就失败的记录，其状态已是 DISABLED，
+                        // 不会出现在 candidates 里；这里兜底跳过而不是抛异常。
+                        val d = rec.descriptor ?: return@map null
+                        PlanNode(rec.id, rec.jarPath, d.provides, d.requires)
+                    }.filterNotNull()
 
             // ⚠️⚠️ 【候选集之外还必须喂"已启动提供方"】
             //    candidates 只含 DISCOVERED / BLOCKED 的插件，而已在跑（STARTED）的提供方
@@ -367,9 +374,10 @@ class PluginLoader(
             //      2. **诊断缺失**：有提供方但主版本不满足时，原因退化成"无插件提供能力"，
             //         而运维据此会去找一个根本不缺的插件。
             //    两者都是"候选集 ≠ 全部事实"造成的，故事实必须显式喂给规划器。
-            val startedProviders = registry.snapshot().associate {
-                it.capability.name to ExternalProvider(it.pluginId, it.capability)
-            }
+            val startedProviders =
+                registry.snapshot().associate {
+                    it.capability.name to ExternalProvider(it.pluginId, it.capability)
+                }
 
             val plan = DependencyPlanner.plan(nodes, startedProviders)
             var progressed = false
@@ -500,23 +508,25 @@ class PluginLoader(
             setDisabledLocked(rec, "内部错误：缺少加载副本（不从 plugins/ 直接加载原件）")
             return "no-copy"
         }
-        val cl = try {
-            PluginArtifacts.openClassLoader(jarForLoading)
-        } catch (e: Exception) {
-            setDisabledLocked(rec, "无法建立类加载器：${e.javaClass.name}: ${e.message}")
-            return "classloader"
-        }
+        val cl =
+            try {
+                PluginArtifacts.openClassLoader(jarForLoading)
+            } catch (e: Exception) {
+                setDisabledLocked(rec, "无法建立类加载器：${e.javaClass.name}: ${e.message}")
+                return "classloader"
+            }
         rec.classLoader = cl
 
-        val instance = try {
-            PluginArtifacts.instantiate(cl, rec.descriptor?.id, rec.jarName)
-        } catch (e: PluginArtifactException) {
-            setDisabledLocked(rec, e.message ?: "实例化失败", stopAndClean = true)
-            return "instantiate"
-        } catch (e: LinkageError) {
-            setDisabledLocked(rec, "实例化时类加载失败：${e.javaClass.name}: ${e.message}", stopAndClean = true)
-            return "instantiate-linkage"
-        }
+        val instance =
+            try {
+                PluginArtifacts.instantiate(cl, rec.descriptor?.id, rec.jarName)
+            } catch (e: PluginArtifactException) {
+                setDisabledLocked(rec, e.message ?: "实例化失败", stopAndClean = true)
+                return "instantiate"
+            } catch (e: LinkageError) {
+                setDisabledLocked(rec, "实例化时类加载失败：${e.javaClass.name}: ${e.message}", stopAndClean = true)
+                return "instantiate-linkage"
+            }
 
         rec.instance = instance
 
@@ -524,12 +534,13 @@ class PluginLoader(
         // ⚠️ 以**实例**为准并重新校验 spiVersion：清单是缓存，运行时才是事实。
         //    若这里放过不一致，就会出现"清单说兼容、实际编译针对 2.0.0"的插件跑起来，
         //    而它随时可能在某个方法调用上抛 AbstractMethodError。
-        val actual = try {
-            instance.descriptor
-        } catch (e: LinkageError) {
-            setDisabledLocked(rec, "读取 descriptor 时类加载失败：${e.javaClass.name}: ${e.message}", true)
-            return "descriptor"
-        }
+        val actual =
+            try {
+                instance.descriptor
+            } catch (e: LinkageError) {
+                setDisabledLocked(rec, "读取 descriptor 时类加载失败：${e.javaClass.name}: ${e.message}", true)
+                return "descriptor"
+            }
 
         val incompat = SpiVersion.incompatibilityReasonFor(actual.spiVersion, coreSpiVersion)
         if (incompat != null) {
@@ -547,14 +558,15 @@ class PluginLoader(
         }
         rec.descriptor = actual
 
-        val ctx = PluginContext(
-            descriptor = actual,
-            pluginId = rec.id,
-            registry = registry,
-            table = resourceTable,
-            services = services,
-            satisfiedRequires = satisfiedRequires(actual.requires, registry),
-        )
+        val ctx =
+            PluginContext(
+                descriptor = actual,
+                pluginId = rec.id,
+                registry = registry,
+                table = resourceTable,
+                services = services,
+                satisfiedRequires = satisfiedRequires(actual.requires, registry),
+            )
         rec.context = ctx
 
         try {
@@ -596,27 +608,28 @@ class PluginLoader(
      *       "当前可用的能力"，一个已停止的提供方不满足它。若不摘，
      *       消费方会拿到一个**已停止插件**的实现，调用它得到的行为未定义。
      */
-    fun stop(id: String): PluginOutcome = synchronized(lock) {
-        val rec = records[id] ?: return NotFound(id, "未装载插件：$id")
-        if (rec.state == PluginState.STOPPED || rec.state == PluginState.UNLOADED) {
-            return Ok(rec.status)
-        }
-        if (rec.state == PluginState.DISABLED) return Rejected(rec.status)
-        if (rec.state == PluginState.BLOCKED || rec.state == PluginState.DISCOVERED) {
-            // 从未启动，无需依赖校验（它没有任何被依赖的能力在注册表里）。
-            rec.state = PluginState.STOPPED
-            return Ok(rec.status)
-        }
+    fun stop(id: String): PluginOutcome =
+        synchronized(lock) {
+            val rec = records[id] ?: return NotFound(id, "未装载插件：$id")
+            if (rec.state == PluginState.STOPPED || rec.state == PluginState.UNLOADED) {
+                return Ok(rec.status)
+            }
+            if (rec.state == PluginState.DISABLED) return Rejected(rec.status)
+            if (rec.state == PluginState.BLOCKED || rec.state == PluginState.DISCOVERED) {
+                // 从未启动，无需依赖校验（它没有任何被依赖的能力在注册表里）。
+                rec.state = PluginState.STOPPED
+                return Ok(rec.status)
+            }
 
-        // ⚠️ 只有**真的**有活着的依赖方时才拒绝（见 blockedDependentsLocked 的注释）。
-        val dependents = blockedDependentsLocked(id)
-        val live = dependents.filter { it.isLiveBlocker }
-        if (live.isNotEmpty()) {
-            return blocked(id, unloadBlockReason(id, live), live)
+            // ⚠️ 只有**真的**有活着的依赖方时才拒绝（见 blockedDependentsLocked 的注释）。
+            val dependents = blockedDependentsLocked(id)
+            val live = dependents.filter { it.isLiveBlocker }
+            if (live.isNotEmpty()) {
+                return blocked(id, unloadBlockReason(id, live), live)
+            }
+            stopLocked(rec)
+            Ok(rec.status)
         }
-        stopLocked(rec)
-        Ok(rec.status)
-    }
 
     /**
      * 卸载一个插件：STOPPED → UNLOADED，并在最后关闭类加载器。
@@ -626,40 +639,41 @@ class PluginLoader(
      * 完整时序（§6.3 定稿）：
      *   onStop → 取消该插件任务/关闭其经核心申请的资源 → onUnload → 关 URLClassLoader
      */
-    fun unload(id: String): PluginOutcome = synchronized(lock) {
-        val rec = records[id] ?: return NotFound(id, "未装载插件：$id")
+    fun unload(id: String): PluginOutcome =
+        synchronized(lock) {
+            val rec = records[id] ?: return NotFound(id, "未装载插件：$id")
 
-        if (rec.state == PluginState.UNLOADED) return Ok(rec.status)
+            if (rec.state == PluginState.UNLOADED) return Ok(rec.status)
 
-        // ---- ★ 依赖校验：被依赖者不得先于其后继卸载 ----
-        // ⚠️ 只把**活着的**依赖方（LOADED / STARTED）算作阻塞。
-        //    未启动的声明依赖方不阻塞——否则会造成死锁：卸载 A 要求先卸 B，
-        //    而 B 正因缺能力 BLOCKED 着，两者就都卸不掉了。见 blockedDependentsLocked。
-        val dependents = blockedDependentsLocked(id)
-        val live = dependents.filter { it.isLiveBlocker }
-        if (live.isNotEmpty()) {
-            // 状态**保持原样**（不改成 BLOCKED）：卸载被拒是"操作被拒"，
-            // 不是"插件进入了新状态"。若把状态改成 BLOCKED，一个正在 STARTED
-            // 服务的插件会因为一次被拒的卸载请求而被误标为"依赖不满足"。
-            return blocked(id, unloadBlockReason(id, live), live)
+            // ---- ★ 依赖校验：被依赖者不得先于其后继卸载 ----
+            // ⚠️ 只把**活着的**依赖方（LOADED / STARTED）算作阻塞。
+            //    未启动的声明依赖方不阻塞——否则会造成死锁：卸载 A 要求先卸 B，
+            //    而 B 正因缺能力 BLOCKED 着，两者就都卸不掉了。见 blockedDependentsLocked。
+            val dependents = blockedDependentsLocked(id)
+            val live = dependents.filter { it.isLiveBlocker }
+            if (live.isNotEmpty()) {
+                // 状态**保持原样**（不改成 BLOCKED）：卸载被拒是"操作被拒"，
+                // 不是"插件进入了新状态"。若把状态改成 BLOCKED，一个正在 STARTED
+                // 服务的插件会因为一次被拒的卸载请求而被误标为"依赖不满足"。
+                return blocked(id, unloadBlockReason(id, live), live)
+            }
+
+            // ⚠️ DISABLED 的坏 jar 也必须能卸掉。它没有 contex/instance，
+            //    但可能持有 ClassLoader（load 中途失败时开的）——必须关，
+            //    否则 jar 文件句柄一直被占，运维修好文件也无法覆盖。
+            if (rec.state != PluginState.DISABLED) {
+                stopLocked(rec)
+            } else {
+                // DISABLED 路径：状态里可能残留 instance/CL（如 onStart 抛异常后被停用）。
+                // 仍走同一套清理，保证 ClassLoader 一定被关。
+                cleanupAfterStopLocked(rec)
+            }
+            rec.state = PluginState.UNLOADED
+            records.remove(id)
+            jarToId.remove(rec.jarPath, id)
+            markCall(id, "UNLOADED")
+            Ok(rec.status)
         }
-
-        // ⚠️ DISABLED 的坏 jar 也必须能卸掉。它没有 contex/instance，
-        //    但可能持有 ClassLoader（load 中途失败时开的）——必须关，
-        //    否则 jar 文件句柄一直被占，运维修好文件也无法覆盖。
-        if (rec.state != PluginState.DISABLED) {
-            stopLocked(rec)
-        } else {
-            // DISABLED 路径：状态里可能残留 instance/CL（如 onStart 抛异常后被停用）。
-            // 仍走同一套清理，保证 ClassLoader 一定被关。
-            cleanupAfterStopLocked(rec)
-        }
-        rec.state = PluginState.UNLOADED
-        records.remove(id)
-        jarToId.remove(rec.jarPath, id)
-        markCall(id, "UNLOADED")
-        Ok(rec.status)
-    }
 
     /**
      * 重载（替换 jar 升级）。
@@ -686,51 +700,56 @@ class PluginLoader(
      *        内容已被替换）。就地重载要求先关 ClassLoader 才能读到新内容——
      *        本方法先卸后装，天然满足。
      */
-    fun reload(id: String, replacementJar: Path? = null): PluginOutcome = synchronized(lock) {
-        val rec = records[id] ?: return NotFound(id, "未装载插件：$id")
+    fun reload(
+        id: String,
+        replacementJar: Path? = null,
+    ): PluginOutcome =
+        synchronized(lock) {
+            val rec = records[id] ?: return NotFound(id, "未装载插件：$id")
 
-        // ---- 1) 与 unload 完全相同的依赖校验 ----
-        // ⚠️ 复用**同一个** blockedDependentsLocked + isLiveBlocker 判定，
-        //    不另写一份。两份判定迟早会分叉，而分叉的那天就是后门出现的那天。
-        val dependents = blockedDependentsLocked(id)
-        val live = dependents.filter { it.isLiveBlocker }
-        if (live.isNotEmpty()) {
-            return blocked(
-                id,
-                "重载被拒（与卸载走完全相同的校验，§6.2：不因" +
-                    "'只是升级'而放宽依赖检查）：" + unloadBlockReason(id, live),
-                live,
-            )
+            // ---- 1) 与 unload 完全相同的依赖校验 ----
+            // ⚠️ 复用**同一个** blockedDependentsLocked + isLiveBlocker 判定，
+            //    不另写一份。两份判定迟早会分叉，而分叉的那天就是后门出现的那天。
+            val dependents = blockedDependentsLocked(id)
+            val live = dependents.filter { it.isLiveBlocker }
+            if (live.isNotEmpty()) {
+                return blocked(
+                    id,
+                    "重载被拒（与卸载走完全相同的校验，§6.2：不因" +
+                        "'只是升级'而放宽依赖检查）：" + unloadBlockReason(id, live),
+                    live,
+                )
+            }
+
+            val targetJar = replacementJar ?: rec.jarPath
+            val wasStarted = rec.state == PluginState.STARTED
+
+            // ---- 2) 卸载旧的 ----
+            unloadLocked(id)
+
+            // ---- 3) 装载新的 ----
+            val installOutcome = installLocked(targetJar)
+            if (installOutcome is Rejected || installOutcome is NotFound) {
+                // 新 jar 有问题：旧插件已卸载。状态必须**保留**在册，
+                // 否则运维会看到"插件消失了"而不是"D 插件坏了 + 原因"。
+                val reason =
+                    "重载失败：新 jar（${targetJar.fileName}）无法装载——" +
+                        "${installOutcome.status.reason ?: "未知原因"}；旧插件已卸载，当前该插件不可用。"
+                val failed = PluginRecord(id = id, jarPath = targetJar)
+                failed.state = PluginState.DISABLED
+                failed.reason = reason
+                records[id] = failed
+                jarToId[targetJar] = id
+                return Rejected(failed.status)
+            }
+
+            // 装载成功 → 若原先在跑，则按依赖重新启动（依赖在步骤 1 校验过，
+            // 期间持有全局锁，故不会发生变化）。
+            if (wasStarted) {
+                reconcileLocked()
+            }
+            return records[id]?.let { Ok(it.status) } ?: NotFound(id, "重载后未装载：$id")
         }
-
-        val targetJar = replacementJar ?: rec.jarPath
-        val wasStarted = rec.state == PluginState.STARTED
-
-        // ---- 2) 卸载旧的 ----
-        unloadLocked(id)
-
-        // ---- 3) 装载新的 ----
-        val installOutcome = installLocked(targetJar)
-        if (installOutcome is Rejected || installOutcome is NotFound) {
-            // 新 jar 有问题：旧插件已卸载。状态必须**保留**在册，
-            // 否则运维会看到"插件消失了"而不是"D 插件坏了 + 原因"。
-            val reason = "重载失败：新 jar（${targetJar.fileName}）无法装载——" +
-                "${installOutcome.status.reason ?: "未知原因"}；旧插件已卸载，当前该插件不可用。"
-            val failed = PluginRecord(id = id, jarPath = targetJar)
-            failed.state = PluginState.DISABLED
-            failed.reason = reason
-            records[id] = failed
-            jarToId[targetJar] = id
-            return Rejected(failed.status)
-        }
-
-        // 装载成功 → 若原先在跑，则按依赖重新启动（依赖在步骤 1 校验过，
-        // 期间持有全局锁，故不会发生变化）。
-        if (wasStarted) {
-            reconcileLocked()
-        }
-        return records[id]?.let { Ok(it.status) } ?: NotFound(id, "重载后未装载：$id")
-    }
 
     /** 卸载的内部版本（假定调用方已持有锁且已通过依赖校验）。 */
     private fun unloadLocked(id: String) {
@@ -797,11 +816,13 @@ class PluginLoader(
                 markCall(rec.id, "onUnload")
                 instance.onUnload()
             } catch (e: Exception) {
-                rec.reason = listOfNotNull(rec.reason, "onUnload 抛出异常：${e.javaClass.name}: ${e.message}")
-                    .joinToString("；")
+                rec.reason =
+                    listOfNotNull(rec.reason, "onUnload 抛出异常：${e.javaClass.name}: ${e.message}")
+                        .joinToString("；")
             } catch (e: LinkageError) {
-                rec.reason = listOfNotNull(rec.reason, "onUnload 触发类加载错误：${e.javaClass.name}")
-                    .joinToString("；")
+                rec.reason =
+                    listOfNotNull(rec.reason, "onUnload 触发类加载错误：${e.javaClass.name}")
+                        .joinToString("；")
             }
         }
 
@@ -868,7 +889,8 @@ class PluginLoader(
         records.values.sortedBy { it.id }.forEach { other ->
             if (other.id == targetId) return@forEach
             val requires = other.descriptor?.requires ?: return@forEach
-            requires.filter { req -> provided.any { req.isSatisfiedBy(it) } }
+            requires
+                .filter { req -> provided.any { req.isSatisfiedBy(it) } }
                 .forEach { req ->
                     // ⚠️ 未启动的声明依赖方也**返回**（运维需要看到依赖拓扑），
                     //    是否真的阻塞由 DependentRef.isLiveBlocker 判定。
@@ -879,7 +901,7 @@ class PluginLoader(
         return result
     }
 
-    /**
+    /*
      * 是否存在**真正阻塞**的依赖方（LOADED / STARTED）。
      *
      * ⚠️ 判据已收进 [DependentRef.isLiveBlocker]，此处不再另设一个函数——
@@ -887,7 +909,10 @@ class PluginLoader(
      */
 
     /** 卸载/重载被拒时的人可读原因（必须列出依赖方，§6.2 明文要求）。 */
-    private fun unloadBlockReason(targetId: String, dependents: List<DependentRef>): String {
+    private fun unloadBlockReason(
+        targetId: String,
+        dependents: List<DependentRef>,
+    ): String {
         val detail = dependents.joinToString("、") { "${it.pluginId}（依赖 ${it.capability}，状态 ${it.state}）" }
         return "被依赖的插件不允许先于其后继卸载（§6.2）：插件 $targetId 正被以下插件依赖：$detail。" +
             "请先卸载这些依赖方，或接受它们停机；" +
@@ -902,11 +927,11 @@ class PluginLoader(
             when {
                 reg == null ->
                     // 注意措辞：必须能回答"缺哪个能力哪个版本"（task 验收要求）。
-                    result.add("无已启动的插件提供能力 ${req}（需要 ${req.name} 主版本 ${req.major}）")
+                    result.add("无已启动的插件提供能力 $req（需要 ${req.name} 主版本 ${req.major}）")
                 !req.isSatisfiedBy(reg.capability) ->
                     result.add(
                         "能力 ${req.name} 的提供方（插件 ${reg.pluginId}）版本为 ${reg.capability.version}，" +
-                            "不满足 ${req}（需要主版本 ${req.major}）",
+                            "不满足 $req（需要主版本 ${req.major}）",
                     )
             }
         }
@@ -934,7 +959,11 @@ class PluginLoader(
     // 状态设置（带清理）
     // ========================================================================
 
-    private fun setBlockedLocked(rec: PluginRecord, reason: String, blockedBy: List<String>) {
+    private fun setBlockedLocked(
+        rec: PluginRecord,
+        reason: String,
+        blockedBy: List<String>,
+    ) {
         val suffix = if (blockedBy.isEmpty()) "" else "（被依赖方：${blockedBy.joinToString("、")}）"
         rec.state = PluginState.BLOCKED
         rec.reason = reason + suffix
@@ -948,7 +977,11 @@ class PluginLoader(
      *    路径也走一遍 onStop（对一个从未 onLoad 的实例调 onStop 是错的，
      *    plugin-api 的契约把它限定为"onStart 未成功"的情形）。
      */
-    private fun setDisabledLocked(rec: PluginRecord, reason: String, stopAndClean: Boolean = false) {
+    private fun setDisabledLocked(
+        rec: PluginRecord,
+        reason: String,
+        stopAndClean: Boolean = false,
+    ) {
         if (stopAndClean) {
             cleanupAfterStopLocked(rec)
         }
@@ -958,7 +991,11 @@ class PluginLoader(
     }
 
     /** 记录一个 DISABLED 的坏 jar（探查阶段就失败，连 PluginRecord 都还没建）。 */
-    private fun recordDisabled(id: String, jarPath: Path, reason: String): Rejected {
+    private fun recordDisabled(
+        id: String,
+        jarPath: Path,
+        reason: String,
+    ): Rejected {
         // ⚠️⚠️ 【绝不用一个 DISABLED 记录覆盖另一个路径上的在册记录】
         //    records 的键是插件 id，而"两个不同 jar 声称同一个 id"是本方法最危险的调用点：
         //    后一个 jar 被拒是**正确**的，但把它写进 records[id] 会把**正在跑的那个插件**
@@ -991,14 +1028,18 @@ class PluginLoader(
     private fun listJars(): List<Path> {
         if (!Files.isDirectory(pluginsDir)) return emptyList()
         return Files.list(pluginsDir).use { stream ->
-            stream.filter { Files.isRegularFile(it) }
+            stream
+                .filter { Files.isRegularFile(it) }
                 .filter { it.fileName.toString().endsWith(".jar") }
                 .sorted()
                 .toList()
         }
     }
 
-    private fun markCall(pluginId: String, callback: String) {
+    private fun markCall(
+        pluginId: String,
+        callback: String,
+    ) {
         lifecycleLog.add(LifecycleCall(pluginId, callback, clockNanos.incrementAndGet()))
     }
 

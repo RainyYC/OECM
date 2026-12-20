@@ -97,8 +97,13 @@ jobs:
           [ "$GOT" = "$WANT" ] || { echo "::error::PATH 上的 gradle 是 ${GOT:-空}，期望 $WANT —— gradlew 会静默回退到它"; exit 1; }
 
       # ----------------------------------------------------------------------
-      # 1) 构建 + 全量测试
+      # 1) 代码风格检查 + 构建 + 全量测试
       # ----------------------------------------------------------------------
+      # 先显式跑 ktlintCheck：风格问题在编译/测试前快速失败，不浪费构建时间。
+      # 规则在根 .editorconfig，覆盖所有 Kotlin 模块的主代码与测试代码。
+      - name: ★ Kotlin 代码风格检查（ktlint）
+        run: ./gradlew ktlintCheck --console=plain
+
       - name: 构建 + 全量测试
         run: ./gradlew build --console=plain
 

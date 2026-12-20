@@ -23,7 +23,6 @@ import java.nio.file.Path
  *     因为 `CheckConfigReader.read(raw)` 直接按这些键取
  */
 class ChecksConfigYamlTest {
-
     /** JUnit 的 assertNotNull 返回 void，这里要"断言 + 取值"一步到位。 */
     private fun <T : Any> nn(value: T?): T {
         assertNotNull(value)
@@ -31,7 +30,8 @@ class ChecksConfigYamlTest {
     }
 
     /** 一份"最小但合法"的配置：够校验器通过，且含插件依赖的两个键。 */
-    private val minimal = """
+    private val minimal =
+        """
         version: 1
         defaults:
           power_no_light_dbm: -60.0
@@ -53,7 +53,7 @@ class ChecksConfigYamlTest {
               - { role: BUSINESS, name_regex: "^PORT-1-1-(B?[0-9]{1,3})${'$'}" }
               - { role: SR1, ports: [PORT-1-1-SR1] }
             not_applicable_ports: [PORT-1-11-MONT, PORT-1-11-MONR]
-    """.trimIndent()
+        """.trimIndent()
 
     // ======================================================================
     // 解析
@@ -79,37 +79,51 @@ class ChecksConfigYamlTest {
         assertEquals(-60.0, c.rule?.valueDbm)
         assertEquals(true, c.crossAware)
         assertEquals(listOf("SR1"), c.roleOverrides?.single()?.portRole)
-        assertEquals("not_equals", c.roleOverrides?.single()?.rule?.kind)
+        assertEquals(
+            "not_equals",
+            c.roleOverrides
+                ?.single()
+                ?.rule
+                ?.kind,
+        )
     }
 
     @Test
     @DisplayName("id 不加引号（`id: 3`）也能解析——文档与 DOC-EXCHANGE 两种写法都出现过")
     fun `id 不加引号`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: 3
-                subject: port
-                metric: optical_port.state.input_power.instant
-                rule: { kind: equals_when_idle, value_dbm: -60.0 }
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: 3
+                    subject: port
+                    metric: optical_port.state.input_power.instant
+                    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+                """.trimIndent(),
+            )
         assertTrue(parsed.ok, parsed.describe())
-        assertEquals("3", parsed.config!!.checks.single().id)
+        assertEquals(
+            "3",
+            parsed.config!!
+                .checks
+                .single()
+                .id,
+        )
     }
 
     @Test
     @DisplayName("★ §14.4 语义错由**既有校验器**报出（解析器不重复实现规则）：kind 不在闭集")
     fun `语义错误走既有校验器`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                metric: optical_port.state.input_power.instant
-                rule: { kind: 我编的kind, value_dbm: -60.0 }
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    metric: optical_port.state.input_power.instant
+                    rule: { kind: 我编的kind, value_dbm: -60.0 }
+                """.trimIndent(),
+            )
 
         assertFalse(parsed.ok, parsed.describe())
         assertNull(parsed.config, "有错时不得给出半成品配置")
@@ -122,16 +136,17 @@ class ChecksConfigYamlTest {
     @Test
     @DisplayName("★ §14.4-4：port_role 闭集外的角色名（SR / MON）必须报错，不得静默通过")
     fun `角色闭集校验接通`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                where: { port_role: [SR, MON] }
-                metric: optical_port.state.input_power.instant
-                rule: { kind: equals_when_idle, value_dbm: -60.0 }
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    where: { port_role: [SR, MON] }
+                    metric: optical_port.state.input_power.instant
+                    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+                """.trimIndent(),
+            )
         assertFalse(parsed.ok)
         assertTrue(parsed.errors.any { it.field.contains("port_role") }, parsed.describe())
     }
@@ -145,7 +160,13 @@ class ChecksConfigYamlTest {
         assertNull(parsed.config)
         assertEquals("(yaml)", parsed.errors.single().checkId)
         assertEquals("syntax", parsed.errors.single().field)
-        assertTrue(parsed.errors.single().message.contains("broken.yaml"), parsed.errors.single().message)
+        assertTrue(
+            parsed.errors
+                .single()
+                .message
+                .contains("broken.yaml"),
+            parsed.errors.single().message,
+        )
     }
 
     @Test
@@ -162,21 +183,28 @@ class ChecksConfigYamlTest {
         val notList = ChecksConfigYaml.parse("checks: {id: \"1\"}\n")
         assertFalse(notList.ok)
         assertEquals("checks", notList.errors.single().field)
-        assertTrue(notList.errors.single().message.contains("列表"), notList.errors.single().message)
+        assertTrue(
+            notList.errors
+                .single()
+                .message
+                .contains("列表"),
+            notList.errors.single().message,
+        )
     }
 
     @Test
     @DisplayName("类型错（value_dbm 写成字符串）⇒ 报在 rule.value_dbm 上，并点明 dBm 量纲（§14.4-1）")
     fun `类型错误`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                metric: optical_port.state.input_power.instant
-                rule: { kind: equals_when_idle, value_dbm: "-60 dBm" }
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    metric: optical_port.state.input_power.instant
+                    rule: { kind: equals_when_idle, value_dbm: "-60 dBm" }
+                """.trimIndent(),
+            )
         assertFalse(parsed.ok)
         val err = parsed.errors.single()
         assertEquals("rule.value_dbm", err.field)
@@ -185,7 +213,9 @@ class ChecksConfigYamlTest {
 
     @Test
     @DisplayName("parseFile：读不到文件 ⇒ 机读错误（而不是抛 IOException 穿透到启动层）")
-    fun `读不到文件`(@org.junit.jupiter.api.io.TempDir tmp: Path) {
+    fun `读不到文件`(
+        @org.junit.jupiter.api.io.TempDir tmp: Path,
+    ) {
         val parsed = ChecksConfigYaml.parseFile(tmp.resolve("nope.yaml"))
         assertFalse(parsed.ok)
         assertEquals("(file)", parsed.errors.single().checkId)
@@ -228,16 +258,17 @@ class ChecksConfigYamlTest {
     @Test
     @DisplayName("★ 未知键既不丢弃也不拦路：值原样保留（改配置笔误不会静默消失）")
     fun `未知键有声音但不拦路`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                metric: optical_port.state.input_power.instant
-                rule: { kind: equals_when_idle, value_dbm: -60.0 }
-                拼错的键: 1
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    metric: optical_port.state.input_power.instant
+                    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+                    拼错的键: 1
+                """.trimIndent(),
+            )
         assertTrue(parsed.ok, "未知键不该让启动失败（schema 还在演进）")
         assertTrue(parsed.warnings.any { it.contains("拼错的键") }, parsed.warnings.toString())
         assertEquals("1", parsed.document!!.viewFor("3")!!.raw()["拼错的键"])
@@ -273,18 +304,19 @@ class ChecksConfigYamlTest {
     @Test
     @DisplayName("★ defaults 的合并语义：check 自己的同名键优先（局部配置不被全局覆盖）")
     fun `defaults 合并优先级`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            defaults:
-              power_no_light_dbm: -60.0
-            checks:
-              - id: "3"
-                subject: port
-                metric: m
-                rule: { kind: equals_when_idle, value_dbm: -55.0 }
-                defaults: { power_no_light_dbm: -55.0 }
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                defaults:
+                  power_no_light_dbm: -60.0
+                checks:
+                  - id: "3"
+                    subject: port
+                    metric: m
+                    rule: { kind: equals_when_idle, value_dbm: -55.0 }
+                    defaults: { power_no_light_dbm: -55.0 }
+                """.trimIndent(),
+            )
         assertTrue(parsed.ok, parsed.describe())
         val raw = parsed.document!!.viewFor("3")!!.raw()
         val defaults = assertInstanceOf(Map::class.java, raw["defaults"]) as Map<*, *>
@@ -294,18 +326,19 @@ class ChecksConfigYamlTest {
     @Test
     @DisplayName("★ 键状态四态可区分：Absent（没配）与 ExplicitNull（刻意留空，如 §14.3 的 value: null）")
     fun `键状态可区分`() {
-        val parsed = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                where: { port_role: [BUSINESS] }
-                metric: optical_port.state.input_power.instant
-                rule: { kind: equals_when_idle, value_dbm: -60.0 }
-                role_rules:
-                not_applicable_ports: [PORT-1-11-MONT]
-            """.trimIndent(),
-        )
+        val parsed =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    where: { port_role: [BUSINESS] }
+                    metric: optical_port.state.input_power.instant
+                    rule: { kind: equals_when_idle, value_dbm: -60.0 }
+                    role_rules:
+                    not_applicable_ports: [PORT-1-11-MONT]
+                """.trimIndent(),
+            )
         assertTrue(parsed.ok, parsed.describe())
         val view = parsed.document!!.viewFor("3")!!
 
@@ -375,15 +408,16 @@ class ChecksConfigYamlTest {
         // ⚠️ `checks: []` 是**合法**的（空配置），不能拿它当"拒绝"的例子
         assertTrue(ChecksConfigYaml.parse("checks: []\n").ok, "空 checks 应当通过（没有检查项不是错误）")
 
-        val bad = ChecksConfigYaml.parse(
-            """
-            checks:
-              - id: "3"
-                subject: port
-                metric: m
-                rule: { kind: 不存在的kind }
-            """.trimIndent(),
-        )
+        val bad =
+            ChecksConfigYaml.parse(
+                """
+                checks:
+                  - id: "3"
+                    subject: port
+                    metric: m
+                    rule: { kind: 不存在的kind }
+                """.trimIndent(),
+            )
         assertFalse(bad.ok)
         assertTrue(bad.describe().contains("拒绝"), bad.describe())
     }
@@ -410,7 +444,11 @@ class ChecksConfigYamlTest {
         }
 
         // ★ 默认值节真的被并入（插件按 raw["defaults"] 取缺省阈值）
-        val defaults = assertInstanceOf(Map::class.java, parsed.document!!.viewFor("3")!!.raw()["defaults"]) as Map<*, *>
+        val defaults =
+            assertInstanceOf(
+                Map::class.java,
+                parsed.document!!.viewFor("3")!!.raw()["defaults"],
+            ) as Map<*, *>
         assertEquals("-60.0", defaults["power_no_light_dbm"])
         assertEquals("600", defaults["convergence_delay_sec"])
 
@@ -418,8 +456,10 @@ class ChecksConfigYamlTest {
         val blacklist = parsed.document!!.viewFor("7")!!.getList("rule.blacklist")
         assertTrue(blacklist.size >= 30, "检查项 7 的黑名单应当原样读出来，实际 ${blacklist.size} 项")
         assertTrue(blacklist.contains("R_LOS"), blacklist.toString())
-        println("§14.3 真实样例：${parsed.config!!.checks.size} 项检查、黑名单 ${blacklist.size} 项、"
-            + "警告 ${parsed.warnings.size} 条")
+        println(
+            "§14.3 真实样例：${parsed.config!!.checks.size} 项检查、黑名单 ${blacklist.size} 项、" +
+                "警告 ${parsed.warnings.size} 条",
+        )
     }
 
     /** 从 goal-V2.2.md 抽出 §14.3 的第一个 `version:` 开头的 yaml 代码块。 */
@@ -427,11 +467,12 @@ class ChecksConfigYamlTest {
         val doc = Path.of("../goal-V2.2.md")
         assertTrue(Files.isRegularFile(doc), "找不到 goal-V2.2.md（测试工作目录应为本模块目录）：${doc.toAbsolutePath()}")
         val text = Files.readString(doc)
-        val blocks = Regex("`{3}yaml\n(.*?)`{3}", RegexOption.DOT_MATCHES_ALL)
-            .findAll(text)
-            .map { it.groupValues[1] }
-            .filter { it.trimStart().startsWith("version:") }
-            .toList()
+        val blocks =
+            Regex("`{3}yaml\n(.*?)`{3}", RegexOption.DOT_MATCHES_ALL)
+                .findAll(text)
+                .map { it.groupValues[1] }
+                .filter { it.trimStart().startsWith("version:") }
+                .toList()
         assertTrue(blocks.isNotEmpty(), "goal-V2.2.md 里应当有 §14.3 的 yaml 样例")
         return blocks.first()
     }

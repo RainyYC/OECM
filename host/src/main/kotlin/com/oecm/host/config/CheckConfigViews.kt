@@ -41,12 +41,15 @@ import com.oecm.plugin.CheckConfigView
  * 一个配置槽位的**四种**状态（见文件头：为什么 `String?` 不够）。
  */
 sealed interface ConfigValue {
-
     /** 键在，值是标量。 */
-    data class Scalar(val text: String) : ConfigValue
+    data class Scalar(
+        val text: String,
+    ) : ConfigValue
 
     /** 键在，值是列表（元素已转为字符串）。 */
-    data class Sequence(val items: List<String>) : ConfigValue
+    data class Sequence(
+        val items: List<String>,
+    ) : ConfigValue
 
     /** 键在，值**显式**为 null（如 `value: null`）。 */
     data object ExplicitNull : ConfigValue
@@ -68,7 +71,6 @@ class YamlCheckConfigView internal constructor(
     val checkId: String,
     internal val node: Map<String, Any?>,
 ) : CheckConfigView {
-
     /** 被问过的键（插入序，去重）——供"阈值只来自配置"的可检查性（§15 红线 4）。 */
     private val accessed = LinkedHashSet<String>()
 
@@ -106,19 +108,21 @@ class YamlCheckConfigView internal constructor(
     /** 键是否存在（**与值为 null 区分**：这正是 [slot] 存在的理由）。 */
     fun has(key: String): Boolean = slot(key) !is ConfigValue.Absent
 
-    override fun get(key: String): String? = when (val v = slot(key)) {
-        is ConfigValue.Scalar -> v.text
-        is ConfigValue.Sequence -> v.items.firstOrNull()
-        // ⚠️ 刻意保持接口语义：ExplicitNull 与 Absent 在这里都是 null（接口无法区分），
-        //    要区分的调用方请用 [slot]。
-        ConfigValue.ExplicitNull, ConfigValue.Absent -> null
-    }
+    override fun get(key: String): String? =
+        when (val v = slot(key)) {
+            is ConfigValue.Scalar -> v.text
+            is ConfigValue.Sequence -> v.items.firstOrNull()
+            // ⚠️ 刻意保持接口语义：ExplicitNull 与 Absent 在这里都是 null（接口无法区分），
+            //    要区分的调用方请用 [slot]。
+            ConfigValue.ExplicitNull, ConfigValue.Absent -> null
+        }
 
-    override fun getList(key: String): List<String> = when (val v = slot(key)) {
-        is ConfigValue.Sequence -> v.items
-        is ConfigValue.Scalar -> listOf(v.text)
-        ConfigValue.ExplicitNull, ConfigValue.Absent -> emptyList()
-    }
+    override fun getList(key: String): List<String> =
+        when (val v = slot(key)) {
+            is ConfigValue.Sequence -> v.items
+            is ConfigValue.Scalar -> listOf(v.text)
+            ConfigValue.ExplicitNull, ConfigValue.Absent -> emptyList()
+        }
 
     /**
      * 该检查项配置节的**原始形态**。
@@ -131,12 +135,13 @@ class YamlCheckConfigView internal constructor(
      */
     override fun raw(): Map<String, Any?> = node
 
-    private fun classify(value: Any?): ConfigValue = when (value) {
-        null -> ConfigValue.ExplicitNull
-        is Map<*, *> -> ConfigValue.Scalar(value.toString()) // 嵌套节不是标量：给个可读形态
-        is List<*> -> ConfigValue.Sequence(value.map { it?.toString() ?: "" })
-        else -> ConfigValue.Scalar(value.toString())
-    }
+    private fun classify(value: Any?): ConfigValue =
+        when (value) {
+            null -> ConfigValue.ExplicitNull
+            is Map<*, *> -> ConfigValue.Scalar(value.toString()) // 嵌套节不是标量：给个可读形态
+            is List<*> -> ConfigValue.Sequence(value.map { it?.toString() ?: "" })
+            else -> ConfigValue.Scalar(value.toString())
+        }
 
     override fun toString(): String = "YamlCheckConfigView($checkId, keys=${declaredKeys().sorted()})"
 }

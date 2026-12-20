@@ -56,7 +56,6 @@ class CheckEngineImpl(
     private val loader: SnapshotLoader,
     private val clock: Clock = Clock.systemUTC(),
 ) : CheckEngine {
-
     override suspend fun inspect(
         device: DeviceRef,
         checks: List<CheckRun>,
@@ -75,17 +74,19 @@ class CheckEngineImpl(
         //      在传了钩子时明确报错，而不是**悄悄跳过**写动作（那会产出一份"看起来正常"的
         //      报告，而实际上巡检里该做的那次写根本没做）。
         var sentry: com.oecm.plugin.SentryObservation? = null
-        val snapshot = if (afterComponents == null) {
-            loader.load(device)
-        } else {
-            val staged = loader as? StagedSnapshotLoader
-                ?: throw IllegalStateException(
-                    "本次巡检要求在取数中途执行动作（afterComponents），但快照来源 " +
-                        "${loader::class.simpleName} 不支持分段取数（未实现 StagedSnapshotLoader）。" +
-                        "处置：用 NetconfSnapshotLoader（生产路径），或不要传 afterComponents。",
-                )
-            staged.load(device, afterComponents = { partial -> sentry = afterComponents.invoke(partial) })
-        }
+        val snapshot =
+            if (afterComponents == null) {
+                loader.load(device)
+            } else {
+                val staged =
+                    loader as? StagedSnapshotLoader
+                        ?: throw IllegalStateException(
+                            "本次巡检要求在取数中途执行动作（afterComponents），但快照来源 " +
+                                "${loader::class.simpleName} 不支持分段取数（未实现 StagedSnapshotLoader）。" +
+                                "处置：用 NetconfSnapshotLoader（生产路径），或不要传 afterComponents。",
+                        )
+                staged.load(device, afterComponents = { partial -> sentry = afterComponents.invoke(partial) })
+            }
 
         return conclude(device = device, snapshot = snapshot, checks = checks, sentry = sentry, startedAt = startedAt)
     }
@@ -101,13 +102,14 @@ class CheckEngineImpl(
         snapshot: DeviceSnapshot,
         checks: List<CheckRun>,
         sentry: com.oecm.plugin.SentryObservation?,
-    ): InspectionReport = conclude(
-        device = device,
-        snapshot = snapshot,
-        checks = checks,
-        sentry = sentry,
-        startedAt = Instant.now(clock),
-    )
+    ): InspectionReport =
+        conclude(
+            device = device,
+            snapshot = snapshot,
+            checks = checks,
+            sentry = sentry,
+            startedAt = Instant.now(clock),
+        )
 
     private suspend fun conclude(
         device: DeviceRef,
@@ -121,56 +123,67 @@ class CheckEngineImpl(
 
         for (check in checks) {
             when {
-                !check.enabled -> notRun += InspectionReport.NotRun(
-                    checkId = check.checkId,
-                    reason = InspectionReport.NotRunReason.DISABLED_BY_CONFIG,
-                    detail = "配置里本项 enabled=false（§2 的 #8/#9 默认如此：写路径尚未启用）。" +
-                        "这与'没实现'不同：配置入口在，只是运维选择不开。",
-                )
+                !check.enabled ->
+                    notRun +=
+                        InspectionReport.NotRun(
+                            checkId = check.checkId,
+                            reason = InspectionReport.NotRunReason.DISABLED_BY_CONFIG,
+                            detail =
+                                "配置里本项 enabled=false（§2 的 #8/#9 默认如此：写路径尚未启用）。" +
+                                    "这与'没实现'不同：配置入口在，只是运维选择不开。",
+                        )
 
-                check.item is UnimplementedCheckItem -> notRun += InspectionReport.NotRun(
-                    checkId = check.checkId,
-                    reason = InspectionReport.NotRunReason.NO_IMPLEMENTATION,
-                    detail = "没有任何插件提供检查项 ${check.checkId}（装配层用 unimplementedCheck(...) 登记的计划项）。" +
-                        "处置：补一个提供该能力的插件；在此之前本项无结论可给。",
-                )
+                check.item is UnimplementedCheckItem ->
+                    notRun +=
+                        InspectionReport.NotRun(
+                            checkId = check.checkId,
+                            reason = InspectionReport.NotRunReason.NO_IMPLEMENTATION,
+                            detail =
+                                "没有任何插件提供检查项 ${check.checkId}（装配层用 unimplementedCheck(...) 登记的计划项）。" +
+                                    "处置：补一个提供该能力的插件；在此之前本项无结论可给。",
+                        )
 
                 else -> {
                     val world = EngineCheckContext(snapshot, check.config, clock, sentry)
-                    val report = try {
-                        check.item.run(world)
-                    } catch (c: CancellationException) {
-                        // ⚠️ 取消不是"这一项失败"：它必须向上传播。
-                        //    吞掉会让整体取消看起来被正常处理（结构化并发被破坏，shutdown 可能挂住）。
-                        throw c
-                    } catch (e: CheckNotImplementedException) {
-                        // "没有实现"不得被误报成"执行失败"：前者处置是补插件，后者是查缺陷。
-                        notRun += InspectionReport.NotRun(
-                            checkId = check.checkId,
-                            reason = InspectionReport.NotRunReason.NO_IMPLEMENTATION,
-                            detail = "检查项自报未实现：${e.message}",
-                        )
-                        continue
-                    } catch (e: Throwable) {
-                        // ★ 失败隔离：一项失败只影响它自己，整轮巡检继续。
-                        notRun += InspectionReport.NotRun(
-                            checkId = check.checkId,
-                            reason = InspectionReport.NotRunReason.FAILED,
-                            // ⚠️ detail 必须带异常类型 + 消息：只写"失败了"等于让运维从零开始查。
-                            detail = "检查项执行时抛出 ${e::class.qualifiedName}: ${e.message ?: "（无消息）"}",
-                        )
-                        continue
-                    }
+                    val report =
+                        try {
+                            check.item.run(world)
+                        } catch (c: CancellationException) {
+                            // ⚠️ 取消不是"这一项失败"：它必须向上传播。
+                            //    吞掉会让整体取消看起来被正常处理（结构化并发被破坏，shutdown 可能挂住）。
+                            throw c
+                        } catch (e: CheckNotImplementedException) {
+                            // "没有实现"不得被误报成"执行失败"：前者处置是补插件，后者是查缺陷。
+                            notRun +=
+                                InspectionReport.NotRun(
+                                    checkId = check.checkId,
+                                    reason = InspectionReport.NotRunReason.NO_IMPLEMENTATION,
+                                    detail = "检查项自报未实现：${e.message}",
+                                )
+                            continue
+                        } catch (e: Throwable) {
+                            // ★ 失败隔离：一项失败只影响它自己，整轮巡检继续。
+                            notRun +=
+                                InspectionReport.NotRun(
+                                    checkId = check.checkId,
+                                    reason = InspectionReport.NotRunReason.FAILED,
+                                    // ⚠️ detail 必须带异常类型 + 消息：只写"失败了"等于让运维从零开始查。
+                                    detail = "检查项执行时抛出 ${e::class.qualifiedName}: ${e.message ?: "（无消息）"}",
+                                )
+                            continue
+                        }
 
                     if (report.results.isEmpty()) {
                         // 见文件头 ④：运行了但一条结果都没有 → 检查项在表达"本设备不适用"。
-                        notRun += InspectionReport.NotRun(
-                            checkId = check.checkId,
-                            reason = InspectionReport.NotRunReason.SKIPPED_BY_ITEM,
-                            detail = "检查项已执行但本次产出 0 条结果 —— 按其取数范围判定'本设备不适用'" +
-                                "（§15 红线 3 意义上的显式跳过，不是失败）。" +
-                                "若这不是预期，通常是该检查项的 where/角色配置在本设备上零命中。",
-                        )
+                        notRun +=
+                            InspectionReport.NotRun(
+                                checkId = check.checkId,
+                                reason = InspectionReport.NotRunReason.SKIPPED_BY_ITEM,
+                                detail =
+                                    "检查项已执行但本次产出 0 条结果 —— 按其取数范围判定'本设备不适用'" +
+                                        "（§15 红线 3 意义上的显式跳过，不是失败）。" +
+                                        "若这不是预期，通常是该检查项的 where/角色配置在本设备上零命中。",
+                            )
                     } else {
                         reports += report
                     }
@@ -223,7 +236,6 @@ class UnimplementedCheckItem(
     /** §2 的编号（与本条目的 `checkId` 一致）。 */
     override val id: String,
 ) : CheckItem {
-
     /**
      * 本项永不执行，故这个值没有实际作用。
      * 取一个很大的值而不是零，是为了让"它不会被调度"这件事在类型上也不必解释
@@ -235,21 +247,26 @@ class UnimplementedCheckItem(
      * 占位描述符：仅为满足 [CheckItem] 的接口（它继承 [com.oecm.plugin.Plugin]）。
      * ⚠️ 它**不是**一个真插件，永远不会被 plugin-loader 注册。
      */
-    override val descriptor: PluginDescriptor = PluginDescriptor(
-        id = DESCRIPTOR_ID,
-        spiVersion = SPI_VERSION,
-    )
+    override val descriptor: PluginDescriptor =
+        PluginDescriptor(
+            id = DESCRIPTOR_ID,
+            spiVersion = SPI_VERSION,
+        )
 
     override fun onLoad(ctx: CoreContext) = Unit
+
     override fun onStart() = Unit
+
     override fun onStop() = Unit
+
     override fun onUnload() = Unit
 
-    override suspend fun run(ctx: CheckContext): Report = throw CheckNotImplementedException(
-        "检查项 $id 没有任何插件提供实现（占位项不执行）。" +
-            "引擎会在调用 run 之前把它归入 notRun/NO_IMPLEMENTATION；" +
-            "若你看到这条异常，说明调用绕过了引擎的判定。",
-    )
+    override suspend fun run(ctx: CheckContext): Report =
+        throw CheckNotImplementedException(
+            "检查项 $id 没有任何插件提供实现（占位项不执行）。" +
+                "引擎会在调用 run 之前把它归入 notRun/NO_IMPLEMENTATION；" +
+                "若你看到这条异常，说明调用绕过了引擎的判定。",
+        )
 
     companion object {
         const val DESCRIPTOR_ID: String = "engine.unimplemented-check"
@@ -267,7 +284,9 @@ class UnimplementedCheckItem(
  *    这条映射的理由：把"没有实现"误报成"执行失败"会让运维去查一个不存在的缺陷，
  *    而两者的处置（补插件 vs 查缺陷）完全不同。
  */
-class CheckNotImplementedException(message: String) : RuntimeException(message)
+class CheckNotImplementedException(
+    message: String,
+) : RuntimeException(message)
 
 /**
  * 登记一个"计划里有、但没有插件提供"的检查项。
@@ -280,9 +299,10 @@ fun unimplementedCheck(
     checkId: String,
     config: CheckConfigView,
     enabled: Boolean = true,
-): CheckRun = CheckRun(
-    checkId = checkId,
-    item = UnimplementedCheckItem(checkId),
-    config = config,
-    enabled = enabled,
-)
+): CheckRun =
+    CheckRun(
+        checkId = checkId,
+        item = UnimplementedCheckItem(checkId),
+        config = config,
+        enabled = enabled,
+    )

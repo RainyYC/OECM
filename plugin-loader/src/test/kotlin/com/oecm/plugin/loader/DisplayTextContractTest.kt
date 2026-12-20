@@ -15,8 +15,8 @@
  */
 package com.oecm.plugin.loader
 
-import com.oecm.plugin.loader.test.JavaPluginPackager
 import com.oecm.plugin.PluginState
+import com.oecm.plugin.loader.test.JavaPluginPackager
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -26,10 +26,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class DisplayTextContractTest {
-
     @Test
     @DisplayName("★★ 卸载被依赖的插件：Blocked 的原因（含「没有绕过路径」那句）是纯文本")
-    fun `blocked unload reason is plain text`(@TempDir dir: Path) {
+    fun `blocked unload reason is plain text`(
+        @TempDir dir: Path,
+    ) {
         val catalog = JavaPluginPackager.buildAll(outDir = dir.resolve("built"))
         val plugins = dir.resolve("plugins")
         // fake-consumer requires fake-provider 的能力 ⇒ 先卸提供方会被依赖方阻塞
@@ -39,7 +40,8 @@ class DisplayTextContractTest {
         try {
             loader.discoverAndStart()
             assertEquals(
-                listOf("fake-consumer", "fake-provider"), loader.loadedIds(),
+                listOf("fake-consumer", "fake-provider"),
+                loader.loadedIds(),
                 "两个假插件都应装载：${loader.statuses()}",
             )
 
@@ -61,7 +63,9 @@ class DisplayTextContractTest {
 
     @Test
     @DisplayName("★ 依赖不满足（BLOCKED）与坏 jar（Rejected）的原因都是纯文本")
-    fun `unmet dependency and rejected reasons are plain text`(@TempDir dir: Path) {
+    fun `unmet dependency and rejected reasons are plain text`(
+        @TempDir dir: Path,
+    ) {
         val catalog = JavaPluginPackager.buildAll(outDir = dir.resolve("built"))
         val plugins = dir.resolve("plugins")
         // 只放消费方：它的 requires 没人满足 ⇒ 装载后应 BLOCKED 并写明缺什么

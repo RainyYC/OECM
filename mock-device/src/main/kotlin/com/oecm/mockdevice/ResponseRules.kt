@@ -33,8 +33,9 @@
  */
 package com.oecm.mockdevice
 
-internal class ResponseRules(private val responses: Map<String, String>) {
-
+internal class ResponseRules(
+    private val responses: Map<String, String>,
+) {
     /** 命中的规则。 */
     data class Match(
         /** 命中的 key（诊断用）。 */
@@ -52,28 +53,34 @@ internal class ResponseRules(private val responses: Map<String, String>) {
      * @param operation `<rpc>` 下第一个元素的 localName（解析失败时为 null）
      * @param filterXml `<filter>` 的子节点原文（无 filter 时为 null）
      */
-    fun match(rpcXml: String, operation: String?, filterXml: String?): Match? {
+    fun match(
+        rpcXml: String,
+        operation: String?,
+        filterXml: String?,
+    ): Match? {
         for ((key, value) in responses) {
             val (kind, text) = parse(key)
-            val hit = when (kind) {
-                Kind.RAW, Kind.CONTAINS -> rpcXml.contains(text)
-                Kind.EXACT -> rpcXml.trim() == text.trim()
-                Kind.TAG -> operation != null && operation == text.trim()
-                Kind.FILTER -> filterXml != null && normalizeFilter(filterXml).contains(text)
-            }
+            val hit =
+                when (kind) {
+                    Kind.RAW, Kind.CONTAINS -> rpcXml.contains(text)
+                    Kind.EXACT -> rpcXml.trim() == text.trim()
+                    Kind.TAG -> operation != null && operation == text.trim()
+                    Kind.FILTER -> filterXml != null && normalizeFilter(filterXml).contains(text)
+                }
             if (hit) return Match(key, value, kind == Kind.RAW)
         }
         return null
     }
 
     private fun parse(key: String): Pair<Kind, String> {
-        val prefixes = listOf(
-            "raw:" to Kind.RAW,
-            "exact:" to Kind.EXACT,
-            "tag:" to Kind.TAG,
-            "filter:" to Kind.FILTER,
-            "contains:" to Kind.CONTAINS,
-        )
+        val prefixes =
+            listOf(
+                "raw:" to Kind.RAW,
+                "exact:" to Kind.EXACT,
+                "tag:" to Kind.TAG,
+                "filter:" to Kind.FILTER,
+                "contains:" to Kind.CONTAINS,
+            )
         for ((prefix, kind) in prefixes) {
             if (key.startsWith(prefix)) return kind to key.removePrefix(prefix)
         }
@@ -88,8 +95,7 @@ internal class ResponseRules(private val responses: Map<String, String>) {
      * 于是配置里写 `filter:<components/>` 会匹配不上——而这恰恰是最自然的写法。
      * 这里只做匹配用的文本归一化，不改变报文本身。
      */
-    private fun normalizeFilter(xml: String): String =
-        xml.replace(Regex("""\s+xmlns(:\w+)?="[^"]*""""), "")
+    private fun normalizeFilter(xml: String): String = xml.replace(Regex("""\s+xmlns(:\w+)?="[^"]*""""), "")
 
     companion object {
         /**

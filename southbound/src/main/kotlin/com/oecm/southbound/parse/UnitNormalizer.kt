@@ -50,7 +50,6 @@ import java.math.BigDecimal
  * 调用方拿到 null 后应记入 missingPaths，而不是当成 0 或 -60.0。
  */
 internal object UnitNormalizer {
-
     /** 0.1dBm 的缩放位数：÷10 即小数点左移 1 位。 */
     private const val TENTH_DBM_SHIFT = 1
 

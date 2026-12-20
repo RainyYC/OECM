@@ -24,7 +24,6 @@ import com.oecm.southbound.model.CheckStatus
 import com.oecm.southbound.model.DeviceRef
 import com.oecm.southbound.model.DeviceSnapshot
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -32,16 +31,16 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 
 class SentryStartCheckTest {
-
     /** 只有一台设备的空快照：本项**不读快照**（判据只看本轮下发结果）。 */
-    private fun deviceSnapshot(): DeviceSnapshot = DeviceSnapshot(
-        deviceRef = DeviceRef("DEV-1"),
-        takenAt = Instant.parse("2026-10-26T09:00:00Z"),
-        components = emptyList(),
-        opticalPorts = emptyMap(),
-        crossLinks = emptyList(),
-        alarms = emptyList(),
-    )
+    private fun deviceSnapshot(): DeviceSnapshot =
+        DeviceSnapshot(
+            deviceRef = DeviceRef("DEV-1"),
+            takenAt = Instant.parse("2026-10-26T09:00:00Z"),
+            components = emptyList(),
+            opticalPorts = emptyMap(),
+            crossLinks = emptyList(),
+            alarms = emptyList(),
+        )
 
     /** 用**记录视图**跑一次（同时守 configKeys 与纯文本两条契约）。 */
     private fun judge(observed: SentryObservation?): com.oecm.southbound.model.CheckResult =
@@ -59,15 +58,16 @@ class SentryStartCheckTest {
     @Test
     @DisplayName("★ ran ⇒ PASS：actual 写清「下发成功：N 个口 · 终态 X · 轮询 p 次 · t ms」")
     fun ranPasses() {
-        val r = judge(
-            SentryObservation(
-                state = SentryObservation.STATE_RAN,
-                ports = 272,
-                statesByPort = mapOf("PORT-1-1-1" to "NORMAL", "PORT-1-1-2" to "NORMAL"),
-                polls = 4,
-                elapsedMs = 1644,
-            ),
-        )
+        val r =
+            judge(
+                SentryObservation(
+                    state = SentryObservation.STATE_RAN,
+                    ports = 272,
+                    statesByPort = mapOf("PORT-1-1-1" to "NORMAL", "PORT-1-1-2" to "NORMAL"),
+                    polls = 4,
+                    elapsedMs = 1644,
+                ),
+            )
         assertEquals(CheckStatus.PASS, r.status, r.toString())
         assertEquals("8", r.checkId)
         assertTrue(r.actual!!.contains("下发成功"), r.actual)
@@ -84,17 +84,18 @@ class SentryStartCheckTest {
     @Test
     @DisplayName("★ ran 但轮询超时（终态未落定）⇒ 仍是 PASS，但必须写明未落定")
     fun ranTimedOutStillPassesWithWarning() {
-        val r = judge(
-            SentryObservation(
-                state = SentryObservation.STATE_RAN,
-                ports = 3,
-                statesByPort = emptyMap(),
-                polls = 12,
-                elapsedMs = 30000,
-                // ⚠️ t24：timedOut → stalled（语义变了：不是"预算到点"，而是"心跳超时、放弃等待"）
-                stalled = true,
-            ),
-        )
+        val r =
+            judge(
+                SentryObservation(
+                    state = SentryObservation.STATE_RAN,
+                    ports = 3,
+                    statesByPort = emptyMap(),
+                    polls = 12,
+                    elapsedMs = 30000,
+                    // ⚠️ t24：timedOut → stalled（语义变了：不是"预算到点"，而是"心跳超时、放弃等待"）
+                    stalled = true,
+                ),
+            )
         assertEquals(CheckStatus.PASS, r.status, "下发本身成功了 ⇒ PASS（超时是收敛问题，不是失败）")
         assertTrue(r.detail!!.contains("判卡死"), "卡死必须写在 detail 里（不是含糊的'超时'）：${r.detail}")
         assertTrue(r.actual!!.contains("未落定"), "actual 也要能看出没落定：${r.actual}")

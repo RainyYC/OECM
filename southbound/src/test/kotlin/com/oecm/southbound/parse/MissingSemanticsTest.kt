@@ -43,7 +43,6 @@ import org.junit.jupiter.api.Test
  * ⚠️ 本组断言需要 A 的实现，未落地时跳过。
  */
 class MissingSemanticsTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -113,7 +112,9 @@ class MissingSemanticsTest {
                 "若为 null，检查项 3 永远判不出无光异常",
         )
         assertEquals(
-            -60.0, input!!.instant, Tolerance.DBM,
+            -60.0,
+            input!!.instant,
+            Tolerance.DBM,
             "-60.0 必须原样保留（-60.0 可被二进制浮点精确表示，无需容差，此处仍给容差以防出口转换）",
         )
         assertEquals(-60.0, input.min!!, Tolerance.DBM)
@@ -260,7 +261,8 @@ class MissingSemanticsTest {
         for (key in result.missingPaths) {
             val roundtrip = MissingPathKey.parseOrNull(key.value)
             assertEquals(
-                key, roundtrip,
+                key,
+                roundtrip,
                 "键 ${key.value} 不符合 componentName|leafPath 格式（无法往返解析）。" +
                     "任何手写拼串都会在这里露出来",
             )

@@ -65,12 +65,13 @@ object OutputPowerSpec {
      * ⚠️ `whereGaps`：§14.3 的 where 可写 board_model，但 §13.2 没有"端口 → 所属板卡"的关联
      *    （见 [ConfigCommon.BOARD_MODEL_GAP]）——指名到键地拒绝，而不是静默忽略。
      */
-    val PROFILE: CheckConfigProfile = CheckConfigProfile(
-        label = "检查项 4",
-        allowedKinds = listOf(RuleKind.EQUALS_WHEN_IDLE),
-        allowCrossAware = true,
-        whereGaps = mapOf("board_model" to ConfigCommon.BOARD_MODEL_GAP),
-    )
+    val PROFILE: CheckConfigProfile =
+        CheckConfigProfile(
+            label = "检查项 4",
+            allowedKinds = listOf(RuleKind.EQUALS_WHEN_IDLE),
+            allowCrossAware = true,
+            whereGaps = mapOf("board_model" to ConfigCommon.BOARD_MODEL_GAP),
+        )
 }
 
 /**
@@ -79,15 +80,6 @@ object OutputPowerSpec {
  * 只实现 [evaluate]；生命周期由 [BaseCheckItemPlugin] 统一保证（§6.3）。
  */
 class OutputPowerCheckItem : BaseCheckItemPlugin() {
-
-    /**
-     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
-     *
-     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
-     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
-     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
-     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
-     */
     /**
      * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
@@ -98,11 +90,20 @@ class OutputPowerCheckItem : BaseCheckItemPlugin() {
      */
     override val ruleKinds: Set<String> = setOf("equals_when_idle")
 
-    override val configKeys: Set<String> = setOf(
-        "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
-        "not_applicable_ports", // 设计上就没有该叶的口（落 SKIPPED_ROLE）
-        "missing_data_policy", // 叶缺失时的处置策略
-    )
+    /**
+     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
+     *
+     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
+     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
+     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
+     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
+     */
+    override val configKeys: Set<String> =
+        setOf(
+            "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
+            "not_applicable_ports", // 设计上就没有该叶的口（落 SKIPPED_ROLE）
+            "missing_data_policy", // 叶缺失时的处置策略
+        )
 
     override val spec: CheckItemPluginSpec get() = OutputPowerSpec.PLUGIN
 

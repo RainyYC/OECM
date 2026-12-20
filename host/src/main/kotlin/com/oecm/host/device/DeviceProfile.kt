@@ -96,26 +96,30 @@ data class DeviceProfile(
  *    两条都经过 [CredentialStore]，故"口令只在一处、且在进程内存里"这条不变量成立。
  */
 sealed interface CredentialRef {
-
     /** 在凭据库里按 [storeKey] 取（默认就是设备地址）。 */
-    data class Store(val storeKey: String) : CredentialRef {
+    data class Store(
+        val storeKey: String,
+    ) : CredentialRef {
         init {
             require(storeKey.isNotBlank()) { "凭据引用的 storeKey 不得为空" }
         }
     }
 
     /** 按 [CredentialStore.fromEnvironment] 的命名约定从环境变量取。 */
-    data class Env(val host: String) : CredentialRef {
+    data class Env(
+        val host: String,
+    ) : CredentialRef {
         init {
             require(host.isNotBlank()) { "凭据引用的 host 不得为空" }
         }
     }
 
     /** 供错误消息/审计显示——**不得**包含任何口令或端口等细节。 */
-    fun describe(): String = when (this) {
-        is Store -> "credential-store:$storeKey"
-        is Env -> "env:OECM_DEVICE_<host>_USERNAME/_PASSWORD($host)"
-    }
+    fun describe(): String =
+        when (this) {
+            is Store -> "credential-store:$storeKey"
+            is Env -> "env:OECM_DEVICE_<host>_USERNAME/_PASSWORD($host)"
+        }
 }
 
 /**
@@ -126,7 +130,6 @@ sealed interface CredentialRef {
  *    运维会去查网络、查凭据、查防火墙，而真正的原因可能是白名单少写一行。
  */
 sealed interface ConnectDecision {
-
     /** 允许建连：调用方拿到地址、凭据与信任锚就能建链（本类不建链，§6.2 的分工）。 */
     data class Allowed(
         val profile: DeviceProfile,
@@ -155,7 +158,6 @@ enum class RefusalReason {
     /** 档案里没有这个 id。 */
     UNKNOWN_DEVICE,
 
-
     /** ★ 未配置对端主机密钥信任锚 ⇒ 拒绝建连（t12 语义，不退回"不校验"）。 */
     HOST_KEY_UNCONFIGURED,
 
@@ -172,7 +174,6 @@ enum class RefusalReason {
 class DeviceRegistry private constructor(
     private val profiles: Map<String, DeviceProfile>,
 ) {
-
     /** 在册设备 id（排序后，便于输出与对照）。 */
     val ids: List<String> get() = profiles.keys.sorted()
 
@@ -192,35 +193,43 @@ class DeviceRegistry private constructor(
      *
      * @param env 凭据环境（测试注入用；生产走 [System.getenv]）。
      */
-    fun decide(id: String, env: (String) -> String? = System::getenv): ConnectDecision {
-        val profile = profiles[id]
-            ?: return ConnectDecision.Refused(
-                id = id,
-                reason = RefusalReason.UNKNOWN_DEVICE,
-                detail = "档案里没有设备 $id。当前在册：${ids.ifEmpty { listOf("（无）") }.joinToString("、")}",
-                fixHint = "先在设备档案里登记这台（id/host/凭据引用/信任锚/厂商/型号），再用它的 id 接入。",
-            )
+    fun decide(
+        id: String,
+        env: (String) -> String? = System::getenv,
+    ): ConnectDecision {
+        val profile =
+            profiles[id]
+                ?: return ConnectDecision.Refused(
+                    id = id,
+                    reason = RefusalReason.UNKNOWN_DEVICE,
+                    detail = "档案里没有设备 $id。当前在册：${ids.ifEmpty { listOf("（无）") }.joinToString("、")}",
+                    fixHint = "先在设备档案里登记这台（id/host/凭据引用/信任锚/厂商/型号），再用它的 id 接入。",
+                )
 
         // ---- 信任锚（t12：未配置即拒连）----
-        val hostKey = profile.hostKey ?: return ConnectDecision.Refused(
-            id = id,
-            reason = RefusalReason.HOST_KEY_UNCONFIGURED,
-            detail = "设备 ${profile.id}（${profile.host}:${profile.port}）的档案里没有对端主机密钥策略。",
-            // ⚠️ 纯文本契约（DisplayText）：这里**不得**出现 markdown 记号（`**` 之类）——
-            //    本仓有一条用例盯着 detail/fixHint 的纯文本性，它抓到过这一处。
-            fixHint = "在档案里给出三者之一：known_hosts（推荐）、指纹白名单、TOFU。" +
-                "⚠️ 不会退回「不校验对端」：§9.2 的最小权限账号拦不住中间人，" +
-                "而 §9.7 的白名单已经删除（t74）——对端身份现在只由这一条把关。",
-        )
+        val hostKey =
+            profile.hostKey ?: return ConnectDecision.Refused(
+                id = id,
+                reason = RefusalReason.HOST_KEY_UNCONFIGURED,
+                detail = "设备 ${profile.id}（${profile.host}:${profile.port}）的档案里没有对端主机密钥策略。",
+                // ⚠️ 纯文本契约（DisplayText）：这里**不得**出现 markdown 记号（`**` 之类）——
+                //    本仓有一条用例盯着 detail/fixHint 的纯文本性，它抓到过这一处。
+                fixHint =
+                    "在档案里给出三者之一：known_hosts（推荐）、指纹白名单、TOFU。" +
+                        "⚠️ 不会退回「不校验对端」：§9.2 的最小权限账号拦不住中间人，" +
+                        "而 §9.7 的白名单已经删除（t74）——对端身份现在只由这一条把关。",
+            )
 
         // ---- 凭据（§9.2：只从 CredentialStore 取）----
-        val credential = resolveCredential(profile.credential, env) ?: return ConnectDecision.Refused(
-            id = id,
-            reason = RefusalReason.CREDENTIAL_UNAVAILABLE,
-            detail = "设备 ${profile.id} 的凭据取不到（引用：${profile.credential.describe()}）。",
-            fixHint = "把凭据注入进程（环境变量或凭据库），不要写进配置文件（§9.2）。" +
-                "环境变量命名见 CredentialStore.fromEnvironment 的说明。",
-        )
+        val credential =
+            resolveCredential(profile.credential, env) ?: return ConnectDecision.Refused(
+                id = id,
+                reason = RefusalReason.CREDENTIAL_UNAVAILABLE,
+                detail = "设备 ${profile.id} 的凭据取不到（引用：${profile.credential.describe()}）。",
+                fixHint =
+                    "把凭据注入进程（环境变量或凭据库），不要写进配置文件（§9.2）。" +
+                        "环境变量命名见 CredentialStore.fromEnvironment 的说明。",
+            )
 
         return ConnectDecision.Allowed(profile = profile, credential = credential, hostKey = hostKey)
     }
@@ -231,10 +240,14 @@ class DeviceRegistry private constructor(
      * ⚠️ `Store` 分支在库里没有时**不**退回环境变量：两条通路都得逞会让"凭据从哪来"
      *    变得不可审计（同一条引用在两次运行里可能取了两个不同的口令）。
      */
-    private fun resolveCredential(ref: CredentialRef, env: (String) -> String?): DeviceCredential? = when (ref) {
-        is CredentialRef.Store -> CredentialStore.get(ref.storeKey)
-        is CredentialRef.Env -> CredentialStore.get(ref.host) ?: CredentialStore.fromEnvironment(ref.host, env)
-    }
+    private fun resolveCredential(
+        ref: CredentialRef,
+        env: (String) -> String?,
+    ): DeviceCredential? =
+        when (ref) {
+            is CredentialRef.Store -> CredentialStore.get(ref.storeKey)
+            is CredentialRef.Env -> CredentialStore.get(ref.host) ?: CredentialStore.fromEnvironment(ref.host, env)
+        }
 
     companion object {
         /**
@@ -245,7 +258,12 @@ class DeviceRegistry private constructor(
          *    在事故复盘时是灾难。
          */
         fun of(profiles: List<DeviceProfile>): DeviceRegistry {
-            val duplicated = profiles.groupingBy { it.id }.eachCount().filterValues { it > 1 }.keys
+            val duplicated =
+                profiles
+                    .groupingBy { it.id }
+                    .eachCount()
+                    .filterValues { it > 1 }
+                    .keys
             require(duplicated.isEmpty()) {
                 "设备档案 id 重复：${duplicated.sorted()}。一个 id 只能有一份档案（单一事实来源）。"
             }

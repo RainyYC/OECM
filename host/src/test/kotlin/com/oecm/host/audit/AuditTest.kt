@@ -3,7 +3,6 @@ package com.oecm.host.audit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -25,7 +24,6 @@ import java.util.concurrent.TimeUnit
  * 同时不提供任何保护。下面每条断言都注明了它**能抓住哪种具体的错误实现**。
  */
 class AuditTest {
-
     private fun record(
         subject: Subject,
         action: String = "test.action",
@@ -69,11 +67,12 @@ class AuditTest {
         val log = InMemoryAuditLog()
 
         // 这三种正是 §9.1 原设计会丢失主体的场景：没有会话、没有 message-id
-        val jobs = listOf(
-            record(Subject.System("scheduled-cross-job"), action = "cross.add"),
-            record(Subject.Plugin("discovery", "round-42"), action = "cross.delete"),
-            record(Subject.System("sentry-sweep"), action = "sentry.start"),
-        )
+        val jobs =
+            listOf(
+                record(Subject.System("scheduled-cross-job"), action = "cross.add"),
+                record(Subject.Plugin("discovery", "round-42"), action = "cross.delete"),
+                record(Subject.System("sentry-sweep"), action = "sentry.start"),
+            )
         jobs.forEach { log.append(it) }
 
         val all = log.snapshot()
@@ -184,9 +183,15 @@ class AuditTest {
         // AuditRecord 的字段全 val —— 反射确认没有 setter（防"加了 var 就破坏 append-only"）
         for (f in AuditRecord::class.java.declaredFields) {
             // ⚠️ 跳过编译器生成/静态字段（Companion、$stable 等），它们与不可变性无关
-            if (f.isSynthetic || java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+            if (f.isSynthetic ||
+                java.lang.reflect.Modifier
+                    .isStatic(f.modifiers)
+            ) {
+                continue
+            }
             assertTrue(
-                java.lang.reflect.Modifier.isFinal(f.modifiers),
+                java.lang.reflect.Modifier
+                    .isFinal(f.modifiers),
                 "AuditRecord 的字段 ${f.name} 不是 final —— append-only 会因此退化为口头约定",
             )
         }
@@ -379,14 +384,16 @@ class AuditTest {
     @Test
     @DisplayName("JSON Lines 编解码往返：含换行/引号/中文的 detail 不破坏行结构")
     fun `codec round trips tricky content`() {
-        val r = record(
-            Subject.Plugin("p", "j"),
-            detail = mapOf(
-                "note" to "含\"引号\"与\n换行\t制表",
-                "中文" to "设备 OCS-1-1",
-                "back\\slash" to "a\\b",
-            ),
-        )
+        val r =
+            record(
+                Subject.Plugin("p", "j"),
+                detail =
+                    mapOf(
+                        "note" to "含\"引号\"与\n换行\t制表",
+                        "中文" to "设备 OCS-1-1",
+                        "back\\slash" to "a\\b",
+                    ),
+            )
         val line = AuditCodec.encodeLine(r, AuditCodec.GENESIS)
 
         // ★ JSON Lines 的核心约束：一条记录必须是一行。

@@ -33,7 +33,10 @@ package com.oecm.southbound.transport.netconf
 import java.nio.file.Path
 
 /** 建连失败：TCP/SSH 握手、认证、subsystem 打开任一环节失败。 */
-class NetconfConnectException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class NetconfConnectException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /**
  * ⚠️⚠️ 对端主机密钥**已经核对通过**，但它拒绝了这个用户名/口令。
@@ -53,7 +56,10 @@ class NetconfConnectException(message: String, cause: Throwable? = null) : Excep
  *
  * ⚠️ 消息里**不得**出现口令（也不得出现口令的散列）：它会被写进审计与界面。
  */
-class NetconfAuthException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class NetconfAuthException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /**
  * ⚠️⚠️ 对端主机密钥未通过校验——**与"连不上/超时/认证失败"是不同的事件**。
@@ -85,9 +91,9 @@ class NetconfHostKeyException(
     val policyDescription: String,
     cause: Throwable? = null,
 ) : Exception(
-    hostKeyMessage(host, port, reason, fingerprint, knownHostsLine, trustStore, policyDescription),
-    cause,
-)
+        hostKeyMessage(host, port, reason, fingerprint, knownHostsLine, trustStore, policyDescription),
+        cause,
+    )
 
 /**
  * 构造 [NetconfHostKeyException] 的可读信息。
@@ -106,23 +112,29 @@ private fun hostKeyMessage(
     knownHostsLine: String,
     trustStore: Path?,
     policyDescription: String,
-): String = buildString {
-    append("⚠️ 对端主机密钥校验失败（不是超时，也不是认证失败）：$host:$port\n")
-    append("  原因：$reason\n")
-    append("  对端出示的指纹：$fingerprint\n")
-    append("  策略：$policyDescription\n")
-    append("  处置（任选其一）：\n")
-    append("    1) 先与设备控制台/交付单核对指纹；确认无误后把下面这一行追加到 ")
-    append(trustStore ?: "known_hosts")
-    append("：\n       $knownHostsLine\n")
-    append("    2) 或改用 HostKeyPolicy.Fingerprints(setOf(\"$fingerprint\"))\n")
-    append("    3) 或改用 HostKeyPolicy.TrustOnFirstUse(<路径>)\n")
-    append("  ⚠️ 若指纹与预期不符：不要写进信任库——先按中间人袭击处置（查路由/网关/设备）。\n")
-    append("  仅开发/测试：HostKeyPolicy.InsecureAcceptAnyHostKey（不校验对端身份，会打 WARN）")
-}
+): String =
+    buildString {
+        append("⚠️ 对端主机密钥校验失败（不是超时，也不是认证失败）：$host:$port\n")
+        append("  原因：$reason\n")
+        append("  对端出示的指纹：$fingerprint\n")
+        append("  策略：$policyDescription\n")
+        append("  处置（任选其一）：\n")
+        append("    1) 先与设备控制台/交付单核对指纹；确认无误后把下面这一行追加到 ")
+        append(trustStore ?: "known_hosts")
+        append("：\n       $knownHostsLine\n")
+        append("    2) 或改用 HostKeyPolicy.Fingerprints(setOf(\"$fingerprint\"))\n")
+        append("    3) 或改用 HostKeyPolicy.TrustOnFirstUse(<路径>)\n")
+        append("  ⚠️ 若指纹与预期不符：不要写进信任库——先按中间人袭击处置（查路由/网关/设备）。\n")
+        append("  仅开发/测试：HostKeyPolicy.InsecureAcceptAnyHostKey（不校验对端身份，会打 WARN）")
+    }
 
 /** 连接层故障：已建连但读写失败、或设备关闭了会话。 */
-class NetconfTransportException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class NetconfTransportException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /** 等待设备回复超时（**结果未知**：设备可能已经执行了这条 RPC）。 */
-class NetconfTimeoutException(message: String) : Exception(message)
+class NetconfTimeoutException(
+    message: String,
+) : Exception(message)

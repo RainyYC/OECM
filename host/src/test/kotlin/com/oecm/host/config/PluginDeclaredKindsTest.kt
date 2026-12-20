@@ -13,24 +13,19 @@
  */
 package com.oecm.host.config
 
-import com.oecm.plugin.CheckConfigView
 import com.oecm.plugin.CheckContext
 import com.oecm.plugin.CheckItem
 import com.oecm.plugin.CoreContext
 import com.oecm.plugin.PluginDescriptor
 import com.oecm.plugin.Report
-import com.oecm.southbound.model.DeviceSnapshot
-import com.oecm.southbound.model.DeviceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.time.Duration
-import java.time.Instant
 
 class PluginDeclaredKindsTest {
-
     /** 只声明 kind 的假检查项（测试不需要它真的会跑）。 */
     private class FakeItem(
         override val id: String,
@@ -38,15 +33,24 @@ class PluginDeclaredKindsTest {
     ) : CheckItem {
         override val interval: Duration = Duration.ofMinutes(5)
         override val descriptor: PluginDescriptor = PluginDescriptor("fake-$id", "1.0.0")
+
         override fun onLoad(ctx: CoreContext) = Unit
+
         override fun onStart() = Unit
+
         override fun onStop() = Unit
+
         override fun onUnload() = Unit
+
         override suspend fun run(ctx: CheckContext): Report = Report(id, emptyList())
     }
 
     /** 一份最小 YAML：一项，kind 由参数给。 */
-    private fun yaml(kind: String, extra: String = ""): String = """
+    private fun yaml(
+        kind: String,
+        extra: String = "",
+    ): String =
+        """
         version: 1
         checks:
           - id: "3"
@@ -56,17 +60,18 @@ class PluginDeclaredKindsTest {
             metric: components.optical-port.state.input-power.instant
             rule: { kind: $kind, value_dbm: -60.0 }
             $extra
-    """.trimIndent()
+        """.trimIndent()
 
     @Test
     @DisplayName("declaredKindsOf：从检查项实例收集 checkId → kind 集（接线方直接用）")
     fun `declaredKindsOf collects per check`() {
-        val map = ChecksConfigYaml.declaredKindsOf(
-            listOf(
-                FakeItem("3", setOf("power_by_fiber_presence", "not_equals")),
-                FakeItem("11", setOf("present_in_topologies")),
-            ),
-        )
+        val map =
+            ChecksConfigYaml.declaredKindsOf(
+                listOf(
+                    FakeItem("3", setOf("power_by_fiber_presence", "not_equals")),
+                    FakeItem("11", setOf("present_in_topologies")),
+                ),
+            )
         assertEquals(setOf("power_by_fiber_presence", "not_equals"), map["3"])
         assertEquals(setOf("present_in_topologies"), map["11"])
     }
@@ -108,7 +113,8 @@ class PluginDeclaredKindsTest {
     @Test
     @DisplayName("★ 回归：检查项 2 早先实现的 `in_whitelist` 声明后可用（此前永远走不到）")
     fun `in_whitelist becomes reachable`() {
-        val body = """
+        val body =
+            """
             version: 1
             checks:
               - id: "2"
@@ -117,7 +123,7 @@ class PluginDeclaredKindsTest {
                 subject: board
                 metric: components.state.oper-status
                 rule: { kind: in_whitelist }
-        """.trimIndent()
+            """.trimIndent()
         assertFalse(ChecksConfigYaml.parse(body).ok, "未声明时该被拒（这就是那个既有缺陷）")
         val declared = ChecksConfigYaml.declaredKindsOf(listOf(FakeItem("2", setOf("equals", "in_whitelist"))))
         assertTrue(ChecksConfigYaml.parse(body, declaredPluginKinds = declared).ok, "声明后必须可用")

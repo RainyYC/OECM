@@ -60,8 +60,10 @@ data class DeviceCredential(
         require(username.isNotBlank()) { "凭据的 username 不得为空" }
     }
 
-    /** ⚠️ toString 必须覆盖：默认 data class 的 toString 会把 password 的... 其实不会， */
-    /**    因为 Secret.toString 已是 [REDACTED]。但 username/host 仍会显示——这是有意的。 */
+    /**
+     * ⚠️ toString 必须覆盖：默认 data class 的 toString 会把 password 的... 其实不会，
+     *    因为 Secret.toString 已是 [REDACTED]。但 username/host 仍会显示——这是有意的。
+     */
     override fun toString(): String = "DeviceCredential(host=$host, user=$username, password=$password)"
 }
 
@@ -76,7 +78,6 @@ data class DeviceCredential(
  *    这正是 §9.2 想要的性质——凭据的生命周期不该超过进程。
  */
 object CredentialStore {
-
     private val lock = Any()
     private val byHost = LinkedHashMap<String, DeviceCredential>()
 
@@ -116,7 +117,10 @@ object CredentialStore {
      *         —— 不报错也不降级为"空口令"："该设备没配凭据"是合法状态，
      *         白名单与发现流程会处理它。
      */
-    fun fromEnvironment(host: String, env: (String) -> String? = System::getenv): DeviceCredential? {
+    fun fromEnvironment(
+        host: String,
+        env: (String) -> String? = System::getenv,
+    ): DeviceCredential? {
         val key = envKey(host)
         val user = env(key + "_USERNAME") ?: return null
         val pass = env(key + "_PASSWORD") ?: return null
@@ -130,18 +134,21 @@ object CredentialStore {
      *                 **provider 内部如何取凭据不是本模块的事**——
      *                 它可以读 Vault、读 KMS、读文件 secret，本模块只接收结果。
      */
-    fun fromProvider(host: String, provider: () -> DeviceCredential?): DeviceCredential? =
-        provider()?.let { store(it.copy(host = host)) }
+    fun fromProvider(
+        host: String,
+        provider: () -> DeviceCredential?,
+    ): DeviceCredential? = provider()?.let { store(it.copy(host = host)) }
 
     /** 直接登记一条凭据（测试 / 启动装配用）。 */
-    fun store(cred: DeviceCredential): DeviceCredential = synchronized(lock) {
-        // ★ 登记密码到 Redactor：这是"按值抹除"生效的前提。
-        //   登记必须发生在凭据进入本存储**之前**——否则在 store 与 register 之间
-        //   有一个窗口，密码已在内存但未登记，此时任何日志都会漏。
-        Redactor.registerSecret(cred.password)
-        byHost[cred.host] = cred
-        cred
-    }
+    fun store(cred: DeviceCredential): DeviceCredential =
+        synchronized(lock) {
+            // ★ 登记密码到 Redactor：这是"按值抹除"生效的前提。
+            //   登记必须发生在凭据进入本存储**之前**——否则在 store 与 register 之间
+            //   有一个窗口，密码已在内存但未登记，此时任何日志都会漏。
+            Redactor.registerSecret(cred.password)
+            byHost[cred.host] = cred
+            cred
+        }
 
     /** 取一台设备的凭据。无则 null（让调用方走"无凭据"路径，不在这里抛异常）。 */
     fun get(host: String): DeviceCredential? = synchronized(lock) { byHost[host] }
@@ -149,12 +156,6 @@ object CredentialStore {
     /** 已登记的设备数（运维 / 测试用）。 */
     val size: Int get() = synchronized(lock) { byHost.size }
 
-    /**
-     * 清空并擦除全部凭据。
-     *
-     * ⚠️ 调用时机：进程关闭前。擦除密码的 char[] 是"缩短暴露窗口"的一部分
-     *    （见 Secret.kt 的说明），不是安全边界。
-     */
     /**
      * 忘掉一条（**删设备即删凭据**时用，t74）。
      *
@@ -164,16 +165,24 @@ object CredentialStore {
      *
      * @return 是否本来就有
      */
-    fun forget(host: String): Boolean = synchronized(lock) {
-        val existed = byHost.remove(host) != null
-        existed
-    }
+    fun forget(host: String): Boolean =
+        synchronized(lock) {
+            val existed = byHost.remove(host) != null
+            existed
+        }
 
-    fun clear() = synchronized(lock) {
-        byHost.values.forEach { it.password.zeroize() }
-        byHost.clear()
-        Redactor.unregisterAll()
-    }
+    /**
+     * 清空并擦除全部凭据。
+     *
+     * ⚠️ 调用时机：进程关闭前。擦除密码的 char[] 是"缩短暴露窗口"的一部分
+     *    （见 Secret.kt 的说明），不是安全边界。
+     */
+    fun clear() =
+        synchronized(lock) {
+            byHost.values.forEach { it.password.zeroize() }
+            byHost.clear()
+            Redactor.unregisterAll()
+        }
 
     /**
      * 环境变量键的派生（见 [fromEnvironment] 的"已知限制"：本映射**不是单射**）。
@@ -182,7 +191,12 @@ object CredentialStore {
      * 测试通过 [fromEnvironment] 的 [env] 注入来钉住它，而不是绕过对象状态直接调它。
      */
     private fun envKey(host: String): String =
-        "OECM_DEVICE_" + host.uppercase().replace('.', '_').replace(':', '_').replace('-', '_')
+        "OECM_DEVICE_" +
+            host
+                .uppercase()
+                .replace('.', '_')
+                .replace(':', '_')
+                .replace('-', '_')
 }
 
 /**

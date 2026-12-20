@@ -20,8 +20,10 @@ import com.oecm.plugin.PluginConfig
 import java.time.Duration
 
 /** 配置加载失败。**启动即报错**，不带着半份配置跑（§14.4 的同一条原则）。 */
-class SessionConfigException(message: String, cause: Throwable? = null) :
-    IllegalArgumentException(message, cause)
+class SessionConfigException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalArgumentException(message, cause)
 
 /**
  * 把外部配置（[PluginConfig] 或纯 `Map`）解析成 [SessionConfig]。
@@ -32,7 +34,6 @@ class SessionConfigException(message: String, cause: Throwable? = null) :
  *    本模块无权对它们提要求）
  */
 object SessionConfigLoader {
-
     /** 允许的时间写法，错误信息里原样列出（避免调用方猜）。 */
     private val DURATION_FORMS = "PT10M（ISO-8601）或 10m / 30s / 500ms / 2h / 1d"
 
@@ -55,36 +56,43 @@ object SessionConfigLoader {
             throw SessionConfigException(
                 "未知的会话配置键：${unknown.sorted()}。" +
                     "受支持的键：${SessionConfigKeys.ALL.sorted()} —— " +
-                    "拼错的键不会报『参数无效』，只会静默回落默认值，故这里直接拒绝"
+                    "拼错的键不会报『参数无效』，只会静默回落默认值，故这里直接拒绝",
             )
         }
 
-        val idle = ours[SessionConfigKeys.IDLE_TIMEOUT]?.let {
-            duration(SessionConfigKeys.IDLE_TIMEOUT, it)
-        } ?: SessionConfig.DEFAULT.idleTimeout
-        val probe = ours[SessionConfigKeys.HEALTH_PROBE_INTERVAL]?.let {
-            duration(SessionConfigKeys.HEALTH_PROBE_INTERVAL, it)
-        }
+        val idle =
+            ours[SessionConfigKeys.IDLE_TIMEOUT]?.let {
+                duration(SessionConfigKeys.IDLE_TIMEOUT, it)
+            } ?: SessionConfig.DEFAULT.idleTimeout
+        val probe =
+            ours[SessionConfigKeys.HEALTH_PROBE_INTERVAL]?.let {
+                duration(SessionConfigKeys.HEALTH_PROBE_INTERVAL, it)
+            }
 
         return try {
             SessionConfig(
                 idleTimeout = idle,
-                maxConcurrent = ours[SessionConfigKeys.MAX_CONCURRENT]?.let {
-                    positiveInt(SessionConfigKeys.MAX_CONCURRENT, it)
-                } ?: SessionConfig.DEFAULT.maxConcurrent,
-                connectTimeout = ours[SessionConfigKeys.CONNECT_TIMEOUT]?.let {
-                    duration(SessionConfigKeys.CONNECT_TIMEOUT, it)
-                } ?: SessionConfig.DEFAULT.connectTimeout,
-                confirmedTimeout = ours[SessionConfigKeys.CONFIRMED_TIMEOUT]?.let {
-                    duration(SessionConfigKeys.CONFIRMED_TIMEOUT, it)
-                } ?: SessionConfig.DEFAULT.confirmedTimeout,
-                requestTimeout = ours[SessionConfigKeys.REQUEST_TIMEOUT]?.let {
-                    duration(SessionConfigKeys.REQUEST_TIMEOUT, it)
-                } ?: SessionConfig.DEFAULT.requestTimeout,
+                maxConcurrent =
+                    ours[SessionConfigKeys.MAX_CONCURRENT]?.let {
+                        positiveInt(SessionConfigKeys.MAX_CONCURRENT, it)
+                    } ?: SessionConfig.DEFAULT.maxConcurrent,
+                connectTimeout =
+                    ours[SessionConfigKeys.CONNECT_TIMEOUT]?.let {
+                        duration(SessionConfigKeys.CONNECT_TIMEOUT, it)
+                    } ?: SessionConfig.DEFAULT.connectTimeout,
+                confirmedTimeout =
+                    ours[SessionConfigKeys.CONFIRMED_TIMEOUT]?.let {
+                        duration(SessionConfigKeys.CONFIRMED_TIMEOUT, it)
+                    } ?: SessionConfig.DEFAULT.confirmedTimeout,
+                requestTimeout =
+                    ours[SessionConfigKeys.REQUEST_TIMEOUT]?.let {
+                        duration(SessionConfigKeys.REQUEST_TIMEOUT, it)
+                    } ?: SessionConfig.DEFAULT.requestTimeout,
                 healthProbeInterval = probe,
-                confirmStrategy = ours[SessionConfigKeys.CONFIRM_STRATEGY]?.let {
-                    confirmStrategy(SessionConfigKeys.CONFIRM_STRATEGY, it)
-                } ?: SessionConfig.DEFAULT.confirmStrategy,
+                confirmStrategy =
+                    ours[SessionConfigKeys.CONFIRM_STRATEGY]?.let {
+                        confirmStrategy(SessionConfigKeys.CONFIRM_STRATEGY, it)
+                    } ?: SessionConfig.DEFAULT.confirmStrategy,
             )
         } catch (e: IllegalArgumentException) {
             // 单值合法但组合非法（如巡检间隔 > 空闲阈值）：把键名带上，
@@ -94,7 +102,10 @@ object SessionConfigLoader {
     }
 
     /** 解析时长。支持 ISO-8601 与 `10m` / `30s` / `500ms` / `2h` / `1d` 简写。 */
-    fun duration(key: String, raw: String): Duration {
+    fun duration(
+        key: String,
+        raw: String,
+    ): Duration {
         val text = raw.trim()
         if (text.isEmpty()) throw SessionConfigException("$key 的值不得为空")
         // 纯数字是**故意**拒绝的：`10` 到底是秒还是分钟无人能确定，
@@ -103,17 +114,19 @@ object SessionConfigLoader {
             throw SessionConfigException("$key=$text 缺少单位：$text 是秒还是分钟无从确定；请写成 $DURATION_FORMS")
         }
         SHORTHAND.matchEntire(text)?.let { m ->
-            val n = m.groupValues[1].toLongOrNull()
-                ?: throw SessionConfigException("$key=$raw 数值超出范围")
+            val n =
+                m.groupValues[1].toLongOrNull()
+                    ?: throw SessionConfigException("$key=$raw 数值超出范围")
             val unit = m.groupValues[2].lowercase()
-            val millis = when (unit) {
-                "ms" -> n
-                "s" -> n * 1000
-                "m" -> n * 60_000
-                "h" -> n * 3_600_000
-                "d" -> n * 86_400_000
-                else -> throw SessionConfigException("$key=$raw 不支持的单位 '$unit'；请写成 $DURATION_FORMS")
-            }
+            val millis =
+                when (unit) {
+                    "ms" -> n
+                    "s" -> n * 1000
+                    "m" -> n * 60_000
+                    "h" -> n * 3_600_000
+                    "d" -> n * 86_400_000
+                    else -> throw SessionConfigException("$key=$raw 不支持的单位 '$unit'；请写成 $DURATION_FORMS")
+                }
             return Duration.ofMillis(millis)
         }
         return try {
@@ -124,19 +137,26 @@ object SessionConfigLoader {
     }
 
     /** 解析确认策略。 */
-    fun confirmStrategy(key: String, raw: String): ConfirmStrategy =
+    fun confirmStrategy(
+        key: String,
+        raw: String,
+    ): ConfirmStrategy =
         when (raw.trim().lowercase().replace('_', '-')) {
             "empty-commit" -> ConfirmStrategy.EMPTY_COMMIT
             "await-auto-rollback" -> ConfirmStrategy.AWAIT_AUTO_ROLLBACK
             else -> throw SessionConfigException(
                 "$key=$raw 不是已知策略；可选：" +
-                    ConfirmStrategy.entries.joinToString(" / ") { it.name.lowercase().replace('_', '-') }
+                    ConfirmStrategy.entries.joinToString(" / ") { it.name.lowercase().replace('_', '-') },
             )
         }
 
-    private fun positiveInt(key: String, raw: String): Int {
-        val v = raw.trim().toIntOrNull()
-            ?: throw SessionConfigException("$key=$raw 不是整数")
+    private fun positiveInt(
+        key: String,
+        raw: String,
+    ): Int {
+        val v =
+            raw.trim().toIntOrNull()
+                ?: throw SessionConfigException("$key=$raw 不是整数")
         if (v <= 0) throw SessionConfigException("$key=$raw 必须为正整数")
         return v
     }

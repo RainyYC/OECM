@@ -49,7 +49,6 @@ import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 
 class InspectionSentryPreludeTest {
-
     @AfterEach
     fun cleanup() {
         runCatching { CredentialStore.clear() }
@@ -60,7 +59,9 @@ class InspectionSentryPreludeTest {
     // 快照用 get-components-full 等 —— 两拨报文的 label 天然不重叠）
     // ========================================================================
 
-    private class Script(private val samples: SampleSet) {
+    private class Script(
+        private val samples: SampleSet,
+    ) {
         /** `<edit-config>` 的结局：正常回 ok，或抛设备侧 rpc-error。 */
         var editFails: (() -> NetconfRpcErrorException)? = null
 
@@ -72,27 +73,28 @@ class InspectionSentryPreludeTest {
 
         private var sentryPolls = 0
 
-        fun answer(rpc: Rpc): Reply = when (rpc.label) {
-            "edit-config-candidate" -> {
-                editFails?.let { throw it() }
-                ok()
+        fun answer(rpc: Rpc): Reply =
+            when (rpc.label) {
+                "edit-config-candidate" -> {
+                    editFails?.let { throw it() }
+                    ok()
+                }
+
+                "commit-confirmed", "commit" -> ok()
+
+                "get-subtree" -> {
+                    val state = sentryStates.getOrElse(sentryPolls) { "NORMAL" }
+                    sentryPolls++
+                    Reply(sentryPollXml(state))
+                }
+
+                "get-components-full" -> Reply(componentsXml)
+                "get-cross-links" -> Reply(samples.getCrossLinksReply)
+                "get-topologies" -> Reply(samples.getTopologiesReply)
+                "get-alarms" -> Reply(samples.getAlarmsReply)
+
+                else -> error("测试替身没料到的 RPC（label=${rpc.label}）：${rpc.xml.take(120)}")
             }
-
-            "commit-confirmed", "commit" -> ok()
-
-            "get-subtree" -> {
-                val state = sentryStates.getOrElse(sentryPolls) { "NORMAL" }
-                sentryPolls++
-                Reply(sentryPollXml(state))
-            }
-
-            "get-components-full" -> Reply(componentsXml)
-            "get-cross-links" -> Reply(samples.getCrossLinksReply)
-            "get-topologies" -> Reply(samples.getTopologiesReply)
-            "get-alarms" -> Reply(samples.getAlarmsReply)
-
-            else -> error("测试替身没料到的 RPC（label=${rpc.label}）：${rpc.xml.take(120)}")
-        }
 
         private fun ok() = Reply("""<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><ok/></rpc-reply>""")
 
@@ -103,8 +105,12 @@ class InspectionSentryPreludeTest {
          *    只回一个口时，其余 271 个口会被判成"读不到"（UNKNOWN），
          *    于是终态汇总变成 UNKNOWN —— 那是**测试替身的错**，不是实现的错。
          */
-        private fun sentryPollXml(state: String): String = samples.getComponentsReply
-            .replace("<dir>out</dir><sentry-state>NORMAL</sentry-state>", "<dir>out</dir><sentry-state>$state</sentry-state>")
+        private fun sentryPollXml(state: String): String =
+            samples.getComponentsReply
+                .replace(
+                    "<dir>out</dir><sentry-state>NORMAL</sentry-state>",
+                    "<dir>out</dir><sentry-state>$state</sentry-state>",
+                )
     }
 
     private class FakeTransport(
@@ -131,7 +137,8 @@ class InspectionSentryPreludeTest {
     }
 
     private fun inUse(): NetconfRpcErrorException {
-        val xml = """
+        val xml =
+            """
 <rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
   <rpc-error>
     <error-type>protocol</error-type>
@@ -141,22 +148,31 @@ class InspectionSentryPreludeTest {
     <error-message xml:lang="en">The request requires a resource that already is in use</error-message>
   </rpc-error>
 </rpc-reply>
-        """.trimIndent()
+            """.trimIndent()
         return NetconfRpcErrorException(
             messageId = 1,
-            errors = listOf(
-                NetconfRpcError("protocol", "in-use", "error", "The request requires a resource that already is in use", null),
-            ),
+            errors =
+                listOf(
+                    NetconfRpcError(
+                        "protocol",
+                        "in-use",
+                        "error",
+                        "The request requires a resource that already is in use",
+                        null,
+                    ),
+                ),
             replyXml = xml,
         )
     }
 
-    private fun rejected(): NetconfRpcErrorException = NetconfRpcErrorException(
-        messageId = 1,
-        errors = listOf(NetconfRpcError("application", "operation-failed", "error", "operation failed", null)),
-        replyXml = """<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><rpc-error>""" +
-            """<error-tag>operation-failed</error-tag></rpc-error></rpc-reply>""",
-    )
+    private fun rejected(): NetconfRpcErrorException =
+        NetconfRpcErrorException(
+            messageId = 1,
+            errors = listOf(NetconfRpcError("application", "operation-failed", "error", "operation failed", null)),
+            replyXml =
+                """<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><rpc-error>""" +
+                    """<error-tag>operation-failed</error-tag></rpc-error></rpc-reply>""",
+        )
 
     // ========================================================================
     // 夹具
@@ -185,26 +201,40 @@ class InspectionSentryPreludeTest {
             val plugins = dir.resolve("plugins").also { Files.createDirectories(it) }
             CheckFixtures.installAllPlugins(plugins)
             // 设备：有信任锚 + 有凭据（准入闸要过）。传输是假的，故 host/port 不参与连接。
-            DeviceFixtures.seedWithCredential(dir, "DEV-1", host = "10.1.2.3", port = 830, fingerprint = "SHA256:anchor")
-            val checksYaml = CheckFixtures.writeChecksYaml(dir) { text ->
-                // 只有 #9 的用例才把它打开（默认 enabled: false 是产品口径）
-                if (enableCheck9) text.replace(
-                    "  - id: \"9\"\n    name: 哨兵检测状态\n    enabled: false\n",
-                    "  - id: \"9\"\n    name: 哨兵检测状态\n    enabled: true\n",
-                ) else text
-            }
+            DeviceFixtures.seedWithCredential(
+                dir,
+                "DEV-1",
+                host = "10.1.2.3",
+                port = 830,
+                fingerprint = "SHA256:anchor",
+            )
+            val checksYaml =
+                CheckFixtures.writeChecksYaml(dir) { text ->
+                    // 只有 #9 的用例才把它打开（默认 enabled: false 是产品口径）
+                    if (enableCheck9) {
+                        text.replace(
+                            "  - id: \"9\"\n    name: 哨兵检测状态\n    enabled: false\n",
+                            "  - id: \"9\"\n    name: 哨兵检测状态\n    enabled: true\n",
+                        )
+                    } else {
+                        text
+                    }
+                }
             val cfg = dir.resolve("app.properties")
             Files.writeString(
                 cfg,
-                (listOf(
-                    "oecm.plugins.dir=${plugins.asPropsValue()}",
-                    "oecm.checks.config=${checksYaml.asPropsValue()}",
-                ) + extraKeys).joinToString("\n") + "\n",
+                (
+                    listOf(
+                        "oecm.plugins.dir=${plugins.asPropsValue()}",
+                        "oecm.checks.config=${checksYaml.asPropsValue()}",
+                    ) + extraKeys
+                ).joinToString("\n") + "\n",
             )
-            runtime = AppRuntime.assemble(
-                AppConfigLoader.load(configPath = cfg, env = emptyMap()),
-                AssemblyOverrides(startWatcher = false, discoverPlugins = true, env = emptyMap(), clock = clock),
-            )
+            runtime =
+                AppRuntime.assemble(
+                    AppConfigLoader.load(configPath = cfg, env = emptyMap()),
+                    AssemblyOverrides(startWatcher = false, discoverPlugins = true, env = emptyMap(), clock = clock),
+                )
         }
 
         /**
@@ -237,26 +267,27 @@ class InspectionSentryPreludeTest {
             return outcome
         }
 
-        private fun inspectRaw(caller: AuthenticatedCaller?): InspectionOutcome = InspectionRunner.inspect(
-            config = runtime.config,
-            runtime = runtime,
-            deviceId = "DEV-1",
-            useMockDevice = false,
-            env = emptyMap(),
-            out = { outLines += it },
-            err = { errLines += it },
-            clock = clock,
-            transportFactory = { _, _, _ ->
-                FakeTransport(script, transports.size, events).also { transports += it }
-            },
-            catalog = runtime.deviceCatalog,
-            caller = caller,
-            // ★ 与 InspectionTrigger 的接法**同一份**：哨兵开始/结束都落进进度库
-            onSentryStart = { progress.sentryStarted("DEV-1", Instant.now(clock)) },
-            onSentry = { r -> progress.sentryFinished("DEV-1", Instant.now(clock), SentryProgress.of(r)) },
-            // ★ 检测进行中的进度（第二根进度条）：与 InspectionTrigger 同一份接线
-            onSentryProgress = { pr -> progress.sentryProgress("DEV-1", Instant.now(clock), pr) },
-        )
+        private fun inspectRaw(caller: AuthenticatedCaller?): InspectionOutcome =
+            InspectionRunner.inspect(
+                config = runtime.config,
+                runtime = runtime,
+                deviceId = "DEV-1",
+                useMockDevice = false,
+                env = emptyMap(),
+                out = { outLines += it },
+                err = { errLines += it },
+                clock = clock,
+                transportFactory = { _, _, _ ->
+                    FakeTransport(script, transports.size, events).also { transports += it }
+                },
+                catalog = runtime.deviceCatalog,
+                caller = caller,
+                // ★ 与 InspectionTrigger 的接法**同一份**：哨兵开始/结束都落进进度库
+                onSentryStart = { progress.sentryStarted("DEV-1", Instant.now(clock)) },
+                onSentry = { r -> progress.sentryFinished("DEV-1", Instant.now(clock), SentryProgress.of(r)) },
+                // ★ 检测进行中的进度（第二根进度条）：与 InspectionTrigger 同一份接线
+                onSentryProgress = { pr -> progress.sentryProgress("DEV-1", Instant.now(clock), pr) },
+            )
 
         fun sentryProgress(): SentryProgress? = progress.get("DEV-1")?.sentry
 
@@ -266,13 +297,15 @@ class InspectionSentryPreludeTest {
 
         fun sentryAudit() = runtime.audit.snapshot().filter { it.action == InspectionSentry.ACTION }
 
-        fun labelCounts(): Map<String, Int> = transports
-            .flatMap { it.rpcs }
-            .groupingBy { it.label }
-            .eachCount()
+        fun labelCounts(): Map<String, Int> =
+            transports
+                .flatMap { it.rpcs }
+                .groupingBy { it.label }
+                .eachCount()
     }
 
     private fun human() = AuthenticatedCaller("alice", CallerSource.HUMAN, ApiCapability.ceilingOf(CallerSource.HUMAN))
+
     private fun agent() = AuthenticatedCaller("bot", CallerSource.AGENT, ApiCapability.ceilingOf(CallerSource.AGENT))
 
     /** 建夹具（参数必须在装配前给到，故走构造函数）。 */
@@ -288,14 +321,22 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ t19 顺序：components（读）→ 哨兵（写）→ links/topologies/alarms；口清单来自本轮 components")
-    fun componentsThenSentryThenRest(@TempDir dir: Path) {
+    fun componentsThenSentryThenRest(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir).let { f ->
             // ⚠️ 刻意**不** seedSnapshot：口清单必须来自本轮 components（旧快照在这里是空的）
             val outcome = f.inspect(human())
             assertTrue(outcome is InspectionOutcome.Reported, "巡检应产出报告：$outcome\n${f.errLines.joinToString("\n")}")
 
             // ---- 两条传输：取快照那条（已取完 components）+ 哨兵那条（短会话）----
-            assertEquals(2, f.transports.size, "快照一条会话 + 哨兵一条会话；实际 ${f.transports.map { t -> t.rpcs.map { it.label } }}")
+            assertEquals(
+                2,
+                f.transports.size,
+                "快照一条会话 + 哨兵一条会话；实际 ${f.transports.map { t ->
+                    t.rpcs.map { it.label }
+                }}",
+            )
             val snapshot = f.transports[0]
             val sentry = f.transports[1]
 
@@ -325,16 +366,17 @@ class InspectionSentryPreludeTest {
 
             // ---- 口清单来自**本轮** components：触发报文里的口 = 本轮解析出的能力口 ----
             val parsed = NetconfXmlParserImpl().parseComponents(f.samples.getComponentsReply)
-            val expectedPorts = SentryPorts.capablePorts(
-                DeviceSnapshot(
-                    deviceRef = DeviceRef("DEV-1"),
-                    takenAt = Instant.now(f.clock),
-                    components = parsed.components,
-                    opticalPorts = parsed.opticalPorts,
-                    crossLinks = emptyList(),
-                    alarms = emptyList(),
-                ),
-            )
+            val expectedPorts =
+                SentryPorts.capablePorts(
+                    DeviceSnapshot(
+                        deviceRef = DeviceRef("DEV-1"),
+                        takenAt = Instant.now(f.clock),
+                        components = parsed.components,
+                        opticalPorts = parsed.opticalPorts,
+                        crossLinks = emptyList(),
+                        alarms = emptyList(),
+                    ),
+                )
             assertTrue(expectedPorts.isNotEmpty(), "夹具前提：本轮 components 里应有能力口")
             val edit = sentry.rpcs[0].xml
             expectedPorts.forEach { port ->
@@ -356,8 +398,14 @@ class InspectionSentryPreludeTest {
 
             // ---- 触发报文形态：candidate + 逐层命名空间 + START ----
             assertTrue(edit.contains("<target><candidate/></target>"), "只许写 candidate：$edit")
-            assertTrue(edit.contains("""<optical-port xmlns="http://openconfig.net/yang/transport-line-common">"""), edit)
-            assertTrue(edit.contains("""<sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">"""), edit)
+            assertTrue(
+                edit.contains("""<optical-port xmlns="http://openconfig.net/yang/transport-line-common">"""),
+                edit,
+            )
+            assertTrue(
+                edit.contains("""<sentry-config xmlns="urn:huawei:params:xml:ns:yang:dc-oxc-interface">"""),
+                edit,
+            )
             assertTrue(edit.contains("<sentry-state>START</sentry-state>"), edit)
 
             // ---- 审计：一条 device.sentry.start，标了 triggeredBy=inspection ----
@@ -379,7 +427,9 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ [t19] 口清单只来自本轮 components（旧快照里的口**不**参与）")
-    fun portListComesFromThisRoundComponentsOnly(@TempDir dir: Path) {
+    fun portListComesFromThisRoundComponentsOnly(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir).let { f ->
             // 往缓存里塞一份"**另一个**口"的快照：若实现还在用旧快照定口清单，这里会露馅
             f.seedSnapshot(
@@ -387,13 +437,21 @@ class InspectionSentryPreludeTest {
             )
             assertTrue(f.inspect(human()) is InspectionOutcome.Reported)
 
-            val edit = f.transports[1].rpcs.first { it.label == "edit-config-candidate" }.xml
+            val edit =
+                f.transports[1]
+                    .rpcs
+                    .first { it.label == "edit-config-candidate" }
+                    .xml
             assertFalse(
                 edit.contains("PORT-OLD-9-9-9"),
                 "★ 旧快照里的口**不得**被写：本轮的 components 才是口清单的唯一来源：$edit",
             )
             assertFalse(
-                f.transports[0].rpcs.first().xml.contains("PORT-OLD"),
+                f.transports[0]
+                    .rpcs
+                    .first()
+                    .xml
+                    .contains("PORT-OLD"),
                 "快照会话的 components 报文来自设备本轮回复（不是缓存）",
             )
         }
@@ -405,7 +463,9 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ 关（oecm.sentry.startOnInspection=false）⇒ 零哨兵 RPC，行为与没有该功能时一字不差")
-    fun switchOffMeansZeroSentryRpcs(@TempDir dir: Path) {
+    fun switchOffMeansZeroSentryRpcs(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir, extraKeys = listOf("oecm.sentry.startOnInspection=false")).let { f ->
             f.seedSnapshot()
 
@@ -432,7 +492,9 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ [t19] 进程启动后的第一轮也会真的触发哨兵：no_snapshot 这个跳过原因已不存在")
-    fun firstRoundTriggersInsteadOfSkipping(@TempDir dir: Path) {
+    fun firstRoundTriggersInsteadOfSkipping(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir).let { f ->
             // 故意不 seedSnapshot()：旧设计在这里会跳过哨兵（no_snapshot）
             val outcome = f.inspect(human())
@@ -440,13 +502,15 @@ class InspectionSentryPreludeTest {
 
             // ★ 反向断言：`no_snapshot` 这个原因**不存在**了（不是"恰好没走到"）
             assertEquals(
-                InspectionSentry.Skip.entries.map { it.wire }.sorted(),
+                InspectionSentry.Skip.entries
+                    .map { it.wire }
+                    .sorted(),
                 listOf("disabled", "in_use", "no_capability", "no_sentry_ports"),
                 "跳过原因闭集里不许再有 no_snapshot（口清单已改为来自本轮 components）",
             )
             val rec = f.sentryAudit().single()
-            assertNotEquals("skipped:no_snapshot", rec.result, "不许再出现 no_snapshot：${rec}")
-            assertEquals("ok", rec.result, "第一轮就该真的写下去：${rec}")
+            assertNotEquals("skipped:no_snapshot", rec.result, "不许再出现 no_snapshot：$rec")
+            assertEquals("ok", rec.result, "第一轮就该真的写下去：$rec")
             assertTrue(
                 f.outLines.none { it.contains("还没有历史快照") },
                 "文案里也不许再出现'没有历史快照'：${f.outLines}",
@@ -457,12 +521,14 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★ [t19] 本轮 components 里**没有任何带 sentry-config 的口** ⇒ 记 no_sentry_ports（该设备可能没有哨兵能力）")
-    fun noSentryPortsInThisRoundSkips(@TempDir dir: Path) {
+    fun noSentryPortsInThisRoundSkips(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir).let { f ->
             // 本轮设备回的 components 是空的（合法回复，只是没有任何口）
             f.script.componentsXml =
                 """<rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">""" +
-                    """<data><components xmlns="http://openconfig.net/yang/platform"/></data></rpc-reply>"""
+                """<data><components xmlns="http://openconfig.net/yang/platform"/></data></rpc-reply>"""
 
             val outcome = f.inspect(human())
             assertTrue(outcome is InspectionOutcome.Reported)
@@ -481,7 +547,9 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ 调用方只有 inspection.* 能力（Agent 上限）⇒ 跳过并记 no_capability；绝不替审批去写")
-    fun noWriteCapabilitySkips(@TempDir dir: Path) {
+    fun noWriteCapabilitySkips(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir).let { f ->
             val bot = agent()
             assertFalse(
@@ -507,13 +575,19 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ in-use（上一轮还在跑）⇒ 记 skipped:in_use 且不等它；巡检照出报告，#9 读到 TESTING 就落 PENDING_CONVERGENCE")
-    fun inUseDoesNotFailTheInspectionAndCheck9TellsTheTruth(@TempDir dir: Path) {
+    fun inUseDoesNotFailTheInspectionAndCheck9TellsTheTruth(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir, enableCheck9 = true).let { f ->
             f.seedSnapshot()
             f.script.editFails = { inUse() }
             // 快照里所有口都还在 TESTING（上一轮哨兵没落定）⇒ #9 必须如实落 PENDING_CONVERGENCE
-            f.script.componentsXml = f.samples.getComponentsReply
-                .replace("<dir>out</dir><sentry-state>NORMAL</sentry-state>", "<dir>out</dir><sentry-state>TESTING</sentry-state>")
+            f.script.componentsXml =
+                f.samples.getComponentsReply
+                    .replace(
+                        "<dir>out</dir><sentry-state>NORMAL</sentry-state>",
+                        "<dir>out</dir><sentry-state>TESTING</sentry-state>",
+                    )
 
             val outcome = f.inspect(human())
             assertTrue(outcome is InspectionOutcome.Reported, "★ 哨兵 in-use 不得让整轮巡检失败：$outcome")
@@ -525,7 +599,8 @@ class InspectionSentryPreludeTest {
             // ⚠️ t19：快照会话（transports[0]）现在**先**取 components，故哨兵是第二条传输。
             val sentrySession = f.transports.first { t -> t.rpcs.any { it.label == "edit-config-candidate" } }
             assertEquals(
-                listOf("edit-config-candidate"), sentrySession.rpcs.map { it.label },
+                listOf("edit-config-candidate"),
+                sentrySession.rpcs.map { it.label },
                 "in-use 之后不许继续下发",
             )
 
@@ -537,7 +612,8 @@ class InspectionSentryPreludeTest {
             assertTrue(judged.isNotEmpty(), "#9 应当对范围内的口给出结论：${nine.results.size}")
             judged.forEach { r ->
                 assertEquals(
-                    CheckStatus.PENDING_CONVERGENCE, r.status,
+                    CheckStatus.PENDING_CONVERGENCE,
+                    r.status,
                     "${r.subject} 在快照里仍是 TESTING ⇒ #9 只能说「测试进行中」：${r.detail}",
                 )
             }
@@ -551,7 +627,9 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ 设备拒绝（operation-failed）⇒ 记 failed:device_rejected；巡检仍产出报告（不因前置失败而整轮失败）")
-    fun deviceRejectionDoesNotFailTheInspection(@TempDir dir: Path) {
+    fun deviceRejectionDoesNotFailTheInspection(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir).let { f ->
             f.script.editFails = { rejected() }
 
@@ -569,7 +647,9 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★ 命令行触发（caller=null）也要跑前置哨兵：运维本地 shell 不存在令牌能力那层")
-    fun cliTriggerAlsoStartsSentry(@TempDir dir: Path) {
+    fun cliTriggerAlsoStartsSentry(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir).let { f ->
 
             val outcome = f.inspect(caller = null)
@@ -586,7 +666,9 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ [t19] #9 的结果带结构化来源：本轮触发后轮询 ⇒ source=post_trigger；没触犯 ⇒ source=snapshot")
-    fun checkNineCarriesStructuredSource(@TempDir dir: Path) {
+    fun checkNineCarriesStructuredSource(
+        @TempDir dir: Path,
+    ) {
         // ① human（有写权限）⇒ 本轮真的触发 ⇒ #9 的每条判定都标 post_trigger
         fixtureOf(dir, enableCheck9 = true).let { f ->
             assertTrue(f.inspect(human()) is InspectionOutcome.Reported)
@@ -632,12 +714,15 @@ class InspectionSentryPreludeTest {
         val root = repoRoot()
         // ① 规则的**唯一实现处**：全 app main 只有这一份在过滤 sentryConfig。
         //    （换句话：谁想再写一份"能力口"的过滤，这条会立刻红。）
-        val ruleSites = TrackedSources.trackedKtSources(root, "/src/main/kotlin/")
-            .filter { root.relativize(it).toString().startsWith("app") }
-            .filter { Files.readString(it).contains("sentryConfig.isNotEmpty()") }
-            .map { root.relativize(it).toString().replace('\\', '/') }
+        val ruleSites =
+            TrackedSources
+                .trackedKtSources(root, "/src/main/kotlin/")
+                .filter { root.relativize(it).toString().startsWith("app") }
+                .filter { Files.readString(it).contains("sentryConfig.isNotEmpty()") }
+                .map { root.relativize(it).toString().replace('\\', '/') }
         assertEquals(
-            listOf("app/src/main/kotlin/com/oecm/app/SnapshotCache.kt"), ruleSites,
+            listOf("app/src/main/kotlin/com/oecm/app/SnapshotCache.kt"),
+            ruleSites,
             "「sentryConfig 非空即哨兵能力口」这条规则只允许写在 SnapshotCache.kt（SentryPorts.capablePorts）；" +
                 "出现在别处就是第二份实现（分叉的开始）。实测=$ruleSites",
         )
@@ -694,20 +779,24 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ 进度：有快照 ⇒ sentry.state=ran，带 ports 个数/终态/轮询次数/耗时；分母 = 5 且成功收敛满格")
-    fun progressCarriesRanResult(@TempDir dir: Path) {
+    fun progressCarriesRanResult(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir).let { f ->
             // ⚠️ t19：口数来自**本轮** components（故意不 seedSnapshot）
             val parsed = NetconfXmlParserImpl().parseComponents(f.samples.getComponentsReply)
-            val expectedPorts = SentryPorts.capablePorts(
-                DeviceSnapshot(
-                    deviceRef = DeviceRef("DEV-1"),
-                    takenAt = Instant.now(f.clock),
-                    components = parsed.components,
-                    opticalPorts = parsed.opticalPorts,
-                    crossLinks = emptyList(),
-                    alarms = emptyList(),
-                ),
-            ).size
+            val expectedPorts =
+                SentryPorts
+                    .capablePorts(
+                        DeviceSnapshot(
+                            deviceRef = DeviceRef("DEV-1"),
+                            takenAt = Instant.now(f.clock),
+                            components = parsed.components,
+                            opticalPorts = parsed.opticalPorts,
+                            crossLinks = emptyList(),
+                            alarms = emptyList(),
+                        ),
+                    ).size
 
             assertTrue(f.inspect(human()) is InspectionOutcome.Reported)
 
@@ -749,7 +838,9 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ 进度：第一轮（无历史快照）也是 sentry.state=ran；不再有 no_snapshot 这个原因")
-    fun progressFirstRoundIsRan(@TempDir dir: Path) {
+    fun progressFirstRoundIsRan(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir).let { f ->
             assertTrue(f.inspect(human()) is InspectionOutcome.Reported)
 
@@ -767,7 +858,9 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★ 进度：无 device.manage ⇒ skipped/no_capability；开关关 ⇒ skipped/disabled 且零哨兵 RPC")
-    fun progressCarriesNoCapabilityAndDisabled(@TempDir dir: Path) {
+    fun progressCarriesNoCapabilityAndDisabled(
+        @TempDir dir: Path,
+    ) {
         fixtureOf(dir).let { f ->
             assertTrue(f.inspect(agent()) is InspectionOutcome.Reported)
             assertEquals(SentryProgress.State.SKIPPED, f.sentryProgress()?.state)
@@ -785,40 +878,49 @@ class InspectionSentryPreludeTest {
 
     @Test
     @DisplayName("★★ 触发消息里带同一句话（面板/审计只看得到 message）：含“本轮哨兵”与后果")
-    fun triggerMessageCarriesSentrySentence(@TempDir dir: Path) {
+    fun triggerMessageCarriesSentrySentence(
+        @TempDir dir: Path,
+    ) {
         val f = fixtureOf(dir)
         try {
             // ⚠️ 用 `pipelineOverride` 跑**同一份** `InspectionRunner.inspect`（只是把传输换成替身）：
             //    生产默认的那条 pipeline 做的就是这件事（同样的 onSentryStart/onSentry 接线）。
             //    直接让默认 pipeline 去连 10.1.2.3 会卡在 SSH 超时上，测不到消息。
             lateinit var trigger: InspectionTrigger
-            trigger = InspectionTrigger(
-                config = f.runtime.config,
-                runtimeProvider = { f.runtime },
-                env = emptyMap(),
-                minIntervalOverride = 0,
-                clock = f.clock,
-            ) { caller, id, out, err ->
-                InspectionRunner.inspect(
+            trigger =
+                InspectionTrigger(
                     config = f.runtime.config,
-                    runtime = f.runtime,
-                    deviceId = id,
-                    useMockDevice = false,
+                    runtimeProvider = { f.runtime },
                     env = emptyMap(),
-                    out = out,
-                    err = err,
+                    minIntervalOverride = 0,
                     clock = f.clock,
-                    transportFactory = { _, _, _ -> FakeTransport(f.script).also { f.transports += it } },
-                    catalog = f.runtime.deviceCatalog,
-                    caller = caller,
-                    onSentryStart = { trigger.progress.sentryStarted(id, Instant.now(f.clock)) },
-                    onSentry = { r -> trigger.progress.sentryFinished(id, Instant.now(f.clock), SentryProgress.of(r)) },
-                )
-            }
+                ) { caller, id, out, err ->
+                    InspectionRunner.inspect(
+                        config = f.runtime.config,
+                        runtime = f.runtime,
+                        deviceId = id,
+                        useMockDevice = false,
+                        env = emptyMap(),
+                        out = out,
+                        err = err,
+                        clock = f.clock,
+                        transportFactory = { _, _, _ -> FakeTransport(f.script).also { f.transports += it } },
+                        catalog = f.runtime.deviceCatalog,
+                        caller = caller,
+                        onSentryStart = { trigger.progress.sentryStarted(id, Instant.now(f.clock)) },
+                        onSentry = { r ->
+                            trigger.progress.sentryFinished(id, Instant.now(f.clock), SentryProgress.of(r))
+                        },
+                    )
+                }
             val human2 = AuthenticatedCaller("alice", CallerSource.HUMAN, ApiCapability.ceilingOf(CallerSource.HUMAN))
             assertTrue(trigger.trigger("DEV-1", human2) is TriggerResult.Accepted)
 
-            val deadline = System.nanoTime() + java.time.Duration.ofSeconds(30).toNanos()
+            val deadline =
+                System.nanoTime() +
+                    java.time.Duration
+                        .ofSeconds(30)
+                        .toNanos()
             var status: TriggerStatus? = null
             while (System.nanoTime() < deadline) {
                 status = trigger.status("DEV-1")
@@ -849,21 +951,25 @@ class InspectionSentryPreludeTest {
     fun sentryPortsComeFromSnapshotOnly() {
         val samples = SampleSet.fromClasspath()
         val parsed = NetconfXmlParserImpl().parseComponents(samples.getComponentsReply)
-        val snapshot = DeviceSnapshot(
-            deviceRef = DeviceRef("DEV-1"),
-            takenAt = Instant.now(),
-            components = parsed.components,
-            opticalPorts = parsed.opticalPorts,
-            crossLinks = emptyList(),
-            alarms = emptyList(),
-        )
+        val snapshot =
+            DeviceSnapshot(
+                deviceRef = DeviceRef("DEV-1"),
+                takenAt = Instant.now(),
+                components = parsed.components,
+                opticalPorts = parsed.opticalPorts,
+                crossLinks = emptyList(),
+                alarms = emptyList(),
+            )
         val ports = SentryPorts.capablePorts(snapshot)
 
         assertTrue(ports.isNotEmpty(), "样本里应当有带 sentry-config 的口")
         assertEquals(ports.sorted(), ports, "排序必须稳定（审计/日志里顺序不随设备返回顺序漂移）")
         ports.forEach { name ->
             assertTrue(
-                snapshot.opticalPorts.getValue(name).sentryConfig.isNotEmpty(),
+                snapshot.opticalPorts
+                    .getValue(name)
+                    .sentryConfig
+                    .isNotEmpty(),
                 "$name 的 sentryConfig 为空 ⇒ 不许进清单（盲发会撞 unknown-element）",
             )
         }

@@ -174,7 +174,11 @@ private const val RESERVED_AUDIT_PREFIX: String = "subject."
  * @param origin 事件来源标记（如生命周期阶段），由加载器给出。
  * @return 主体字段已由核心写入的新事件（不修改入参）。
  */
-fun subjectivizeAudit(event: AuditEvent, pluginId: String, origin: String? = null): AuditEvent {
+fun subjectivizeAudit(
+    event: AuditEvent,
+    pluginId: String,
+    origin: String? = null,
+): AuditEvent {
     val detail = LinkedHashMap<String, String>()
     // 先剔除插件自填的伪主体字段，再写核心值——顺序不能反。
     // ⚠️ 申报键 [AUDIT_CLAIM_JOB] 不在剔除之列（它正是插件表达作业的合法通道），
@@ -200,7 +204,6 @@ fun subjectivizeAudit(event: AuditEvent, pluginId: String, origin: String? = nul
     return event.copy(detail = detail)
 }
 
-
 /**
  * 交给某个插件的审计出口：只转发 + 钉死身份。
  *
@@ -211,7 +214,6 @@ internal class ScopedAuditSink(
     private val delegate: AuditSink,
     private val pluginId: String,
 ) : AuditSink {
-
     override fun append(event: AuditEvent) {
         delegate.append(subjectivizeAudit(event, pluginId))
     }
@@ -233,7 +235,6 @@ internal class NamespacedPluginConfig(
     private val source: PluginConfigSource,
     private val pluginId: String,
 ) : PluginConfig {
-
     private val prefix: String = "plugin.$pluginId."
 
     /** 短键 → 全局键。插件只能表达短键，故无法越界。 */
@@ -241,11 +242,16 @@ internal class NamespacedPluginConfig(
 
     override fun get(key: String): String? = source.raw()[keyOf(key)]
 
-    override fun getOrDefault(key: String, default: String): String = get(key) ?: default
+    override fun getOrDefault(
+        key: String,
+        default: String,
+    ): String = get(key) ?: default
 
     override fun keys(): Set<String> {
         val p = prefix
-        return source.raw().keys
+        return source
+            .raw()
+            .keys
             .filter { it.startsWith(p) }
             .map { it.substring(p.length) }
             .toSet()
@@ -270,7 +276,6 @@ internal class PluginContext(
     private val services: CoreServices,
     @Volatile private var satisfiedRequires: Map<String, Capability> = emptyMap(),
 ) : CoreContext {
-
     override val config: PluginConfig = NamespacedPluginConfig(services.configSource, pluginId)
 
     override val audit: AuditSink = ScopedAuditSink(services.audit, pluginId)
@@ -282,12 +287,13 @@ internal class PluginContext(
      *    而"卸载 A 影响了 B"是正确性问题，性质完全不同。
      */
     override fun newExecutor(name: String): ManagedExecutor {
-        val exec = ManagedExecutorImpl(
-            pluginId = pluginId,
-            name = name,
-            table = table,
-            threadNamePrefix = "oecm-plugin-$pluginId",
-        )
+        val exec =
+            ManagedExecutorImpl(
+                pluginId = pluginId,
+                name = name,
+                table = table,
+                threadNamePrefix = "oecm-plugin-$pluginId",
+            )
         table.register(pluginId, ManagedExecutor.KIND, exec, leaf = false)
         return exec
     }
@@ -305,7 +311,10 @@ internal class PluginContext(
      *    因为 §9.6 要求同一设备复用同一底层会话——于是多个插件可能拿到**同一对象**。
      *    若第一个卸载者直接关掉它，第二个插件手里的会话就死了，而它完全无辜。
      */
-    override suspend fun acquireSession(dev: DeviceRef, purpose: String): ManagedSession {
+    override suspend fun acquireSession(
+        dev: DeviceRef,
+        purpose: String,
+    ): ManagedSession {
         val session = services.sessionProvider.acquire(dev, purpose)
         table.acquireSessionLease(session.sessionId)
         table.register(pluginId, ManagedSession.KIND, session, leaf = false)
@@ -315,11 +324,12 @@ internal class PluginContext(
             AuditEvent(
                 action = "session.acquire",
                 result = "ok",
-                detail = mapOf(
-                    "device" to dev.opaqueId,
-                    "purpose" to purpose,
-                    "sessionId" to session.sessionId,
-                ),
+                detail =
+                    mapOf(
+                        "device" to dev.opaqueId,
+                        "purpose" to purpose,
+                        "sessionId" to session.sessionId,
+                    ),
             ),
         )
         return session
@@ -350,10 +360,12 @@ internal class PluginContext(
 internal fun satisfiedRequires(
     requires: List<CapabilityRequirement>,
     registry: CapabilityRegistry,
-): Map<String, Capability> = requires.mapNotNull { req ->
-    val reg = registry.lookup(req.name) ?: return@mapNotNull null
-    // ⚠️ 必须用 isSatisfiedBy（主版本语义）而不是"名字相同就算满足"。
-    //    后者会让 requires cross-management@1.x 被 2.0.0 的提供方满足，
-    //    而 §6.2 明说主版本变更意味着不兼容变更。
-    if (req.isSatisfiedBy(reg.capability)) req.name to reg.capability else null
-}.toMap()
+): Map<String, Capability> =
+    requires
+        .mapNotNull { req ->
+            val reg = registry.lookup(req.name) ?: return@mapNotNull null
+            // ⚠️ 必须用 isSatisfiedBy（主版本语义）而不是"名字相同就算满足"。
+            //    后者会让 requires cross-management@1.x 被 2.0.0 的提供方满足，
+            //    而 §6.2 明说主版本变更意味着不兼容变更。
+            if (req.isSatisfiedBy(reg.capability)) req.name to reg.capability else null
+        }.toMap()

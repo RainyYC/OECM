@@ -24,8 +24,9 @@ package com.oecm.southbound.model
  * ⚠️ 这是本阶段最危险的失效模式：两种错法都不会抛异常，只会静默给出相反结论。
  */
 @JvmInline
-value class MissingPathKey private constructor(val value: String) {
-
+value class MissingPathKey private constructor(
+    val value: String,
+) {
     override fun toString(): String = value
 
     companion object {
@@ -33,7 +34,10 @@ value class MissingPathKey private constructor(val value: String) {
         const val SEPARATOR: Char = '|'
 
         /** 唯一合法的构造入口。 */
-        fun of(componentName: String, leafPath: String): MissingPathKey {
+        fun of(
+            componentName: String,
+            leafPath: String,
+        ): MissingPathKey {
             require(componentName.isNotBlank()) { "componentName 不得为空" }
             require(leafPath.isNotBlank()) { "leafPath 不得为空" }
             require(!componentName.contains(SEPARATOR)) {

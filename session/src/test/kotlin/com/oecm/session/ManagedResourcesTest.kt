@@ -28,7 +28,6 @@ import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 
 class ManagedResourcesTest {
-
     // ========================================================================
     // 归属与回收
     // ========================================================================
@@ -126,7 +125,7 @@ class ManagedResourcesTest {
         registry.reclaimAll("plugin-A")
         assertTrue(registry.isReclaimed("plugin-A"))
 
-        registry.forget("plugin-A")   // reload：插件重新装载
+        registry.forget("plugin-A") // reload：插件重新装载
         assertFalse(registry.isReclaimed("plugin-A"))
         assertTrue(registry.register("plugin-A", ManagedExecutorImpl("plugin-A", "e2", registry)))
     }
@@ -136,10 +135,12 @@ class ManagedResourcesTest {
     fun oneFailingResourceDoesNotAbortReclaim() {
         val registry = ManagedResourceRegistry()
         val good = ManagedExecutorImpl("plugin-A", "good", registry)
-        val bad = object : com.oecm.plugin.ManagedResource {
-            override val resourceKind: String get() = "bad"
-            override fun closeManaged() = throw RuntimeException("模拟：关闭失败")
-        }
+        val bad =
+            object : com.oecm.plugin.ManagedResource {
+                override val resourceKind: String get() = "bad"
+
+                override fun closeManaged() = throw RuntimeException("模拟：关闭失败")
+            }
         val alsoGood = ManagedExecutorImpl("plugin-A", "alsoGood", registry)
         registry.register("plugin-A", bad)
         assertEquals(3, registry.sizeOf("plugin-A"))
@@ -165,16 +166,20 @@ class ManagedResourcesTest {
         val registry = ManagedResourceRegistry()
         val exec = ManagedExecutorImpl("plugin-A", "exec", registry)
 
-        val exposed = ManagedExecutorImpl::class.java.methods
-            .map { it.returnType.name }
-            .filter { it.contains("Executor") || it.contains("Thread") }
+        val exposed =
+            ManagedExecutorImpl::class.java.methods
+                .map { it.returnType.name }
+                .filter { it.contains("Executor") || it.contains("Thread") }
 
         assertTrue(
             exposed.isEmpty(),
             "ManagedExecutor 的公开方法不得返回 ExecutorService/Thread 等可被 wrap 的类型，实际=$exposed",
         )
         // 公开方法只应有提交入口与生命周期，不应有 shutdown/wait 之类
-        val names = ManagedExecutorImpl::class.java.methods.map { it.name }.toSet()
+        val names =
+            ManagedExecutorImpl::class.java.methods
+                .map { it.name }
+                .toSet()
         assertFalse(names.contains("shutdown"), "不得暴露 shutdown —— 生命周期由核心掌握")
         assertFalse(names.contains("shutdownNow"))
         assertTrue(names.contains("submit") || names.contains("scheduleAtFixedRate"))
@@ -221,65 +226,67 @@ class ManagedResourcesTest {
 
     @Test
     @DisplayName("§6.3 受管会话租约：onStop 回收后租约失效，且底层会话不被误关")
-    fun sessionLeaseIsReclaimedWithoutClosingUnderlyingSession() = kotlinx.coroutines.runBlocking {
-        val fake = fakeDevice("OXC-A")
-        val host = FakeDeviceHost(mapOf(fake.device to fake))
-        val arbiter = SessionArbiter(host.factory, SessionConfig.DEFAULT)
-        val registry = ManagedResourceRegistry()
-        val channel = WriteChannel(arbiter, InMemoryWriteAuditSink())
-        val sessions = ManagedSessionFactory(arbiter, registry, channel)
+    fun sessionLeaseIsReclaimedWithoutClosingUnderlyingSession() =
+        kotlinx.coroutines.runBlocking {
+            val fake = fakeDevice("OXC-A")
+            val host = FakeDeviceHost(mapOf(fake.device to fake))
+            val arbiter = SessionArbiter(host.factory, SessionConfig.DEFAULT)
+            val registry = ManagedResourceRegistry()
+            val channel = WriteChannel(arbiter, InMemoryWriteAuditSink())
+            val sessions = ManagedSessionFactory(arbiter, registry, channel)
 
-        val lease = sessions.acquire("plugin-A", fake.device, "巡检")
-        // 通过租约做一次真实读，确认租约可用
-        lease.rpc(com.oecm.plugin.Rpc(xml = "<rpc><get-config><source><running/></source></get-config></rpc>"))
-        val underlying = arbiter.currentSessionForTest(fake.device)
-        assertTrue(underlying!!.isOpen)
-        assertEquals(1, registry.sizeOf("plugin-A"))
+            val lease = sessions.acquire("plugin-A", fake.device, "巡检")
+            // 通过租约做一次真实读，确认租约可用
+            lease.rpc(com.oecm.plugin.Rpc(xml = "<rpc><get-config><source><running/></source></get-config></rpc>"))
+            val underlying = arbiter.currentSessionForTest(fake.device)
+            assertTrue(underlying!!.isOpen)
+            assertEquals(1, registry.sizeOf("plugin-A"))
 
-        registry.reclaimAll("plugin-A")
+            registry.reclaimAll("plugin-A")
 
-        assertEquals(0, registry.sizeOf("plugin-A"), "租约必须随插件卸载被回收")
-        assertFalse((lease as ManagedSessionFacade).isActive, "回收后租约必须失效")
+            assertEquals(0, registry.sizeOf("plugin-A"), "租约必须随插件卸载被回收")
+            assertFalse((lease as ManagedSessionFacade).isActive, "回收后租约必须失效")
 
-        // ⚠️ 关键：底层会话不得被关闭 —— 它可能正被其它插件共用
-        //    （"每设备单会话"的含义正是如此）。关它等于插件 A 的卸载
-        //    打断了插件 B 的工作，且这个错误不会报错。
-        assertTrue(underlying.isOpen, "回收租约不得关闭底层会话（其它插件可能正在共用）")
+            // ⚠️ 关键：底层会话不得被关闭 —— 它可能正被其它插件共用
+            //    （"每设备单会话"的含义正是如此）。关它等于插件 A 的卸载
+            //    打断了插件 B 的工作，且这个错误不会报错。
+            assertTrue(underlying.isOpen, "回收租约不得关闭底层会话（其它插件可能正在共用）")
 
-        // 回收后经该租约下发必须失败，而不是静默重建一个新会话
-        try {
-            lease.rpc(com.oecm.plugin.Rpc(xml = "<rpc><get-config/></rpc>"))
-            throw AssertionError("已回收的租约不得继续下发 RPC（§6.3 泄漏防线）")
-        } catch (e: DirectWriteForbiddenException) {
-            // 期望
+            // 回收后经该租约下发必须失败，而不是静默重建一个新会话
+            try {
+                lease.rpc(com.oecm.plugin.Rpc(xml = "<rpc><get-config/></rpc>"))
+                throw AssertionError("已回收的租约不得继续下发 RPC（§6.3 泄漏防线）")
+            } catch (e: DirectWriteForbiddenException) {
+                // 期望
+            }
+            arbiter.close()
         }
-        arbiter.close()
-    }
 
     @Test
     @DisplayName("§6.3 同一设备的多个插件租约互不影响：一个被回收，另一个仍可用")
-    fun onePluginLeaseDoesNotAffectAnother() = kotlinx.coroutines.runBlocking {
-        val fake = fakeDevice("OXC-A")
-        val host = FakeDeviceHost(mapOf(fake.device to fake))
-        val arbiter = SessionArbiter(host.factory, SessionConfig.DEFAULT)
-        val registry = ManagedResourceRegistry()
-        val channel = WriteChannel(arbiter, InMemoryWriteAuditSink())
-        val sessions = ManagedSessionFactory(arbiter, registry, channel)
+    fun onePluginLeaseDoesNotAffectAnother() =
+        kotlinx.coroutines.runBlocking {
+            val fake = fakeDevice("OXC-A")
+            val host = FakeDeviceHost(mapOf(fake.device to fake))
+            val arbiter = SessionArbiter(host.factory, SessionConfig.DEFAULT)
+            val registry = ManagedResourceRegistry()
+            val channel = WriteChannel(arbiter, InMemoryWriteAuditSink())
+            val sessions = ManagedSessionFactory(arbiter, registry, channel)
 
-        val a = sessions.acquire("plugin-A", fake.device, "用途A")
-        val b = sessions.acquire("plugin-B", fake.device, "用途B")
-        assertEquals(1, registry.sizeOf("plugin-A"))
-        assertEquals(1, registry.sizeOf("plugin-B"))
+            val a = sessions.acquire("plugin-A", fake.device, "用途A")
+            val b = sessions.acquire("plugin-B", fake.device, "用途B")
+            assertEquals(1, registry.sizeOf("plugin-A"))
+            assertEquals(1, registry.sizeOf("plugin-B"))
 
-        registry.reclaimAll("plugin-A")
+            registry.reclaimAll("plugin-A")
 
-        assertFalse((a as ManagedSessionFacade).isActive)
-        assertTrue((b as ManagedSessionFacade).isActive, "B 的租约不得被 A 的卸载牵连")
-        // 两个门面共享同一底层会话（§9.6 每设备单会话复用）
-        b.rpc(com.oecm.plugin.Rpc(xml = "<rpc><get-config><source><running/></source></get-config></rpc>"))
-        assertEquals(1, host.openCountOf(fake.device), "两个插件共用同一设备的同一会话")
-        arbiter.close()
-    }
+            assertFalse((a as ManagedSessionFacade).isActive)
+            assertTrue((b as ManagedSessionFacade).isActive, "B 的租约不得被 A 的卸载牵连")
+            // 两个门面共享同一底层会话（§9.6 每设备单会话复用）
+            b.rpc(com.oecm.plugin.Rpc(xml = "<rpc><get-config><source><running/></source></get-config></rpc>"))
+            assertEquals(1, host.openCountOf(fake.device), "两个插件共用同一设备的同一会话")
+            arbiter.close()
+        }
 
     // ========================================================================
     // 坑 4 回归：执行器必须【自登记】
@@ -312,13 +319,12 @@ class ManagedResourcesTest {
  * 独立成类：验的是"关闭后提交不得泄漏登记"，与归属/回收的组织方式无关。
  */
 class ManagedExecutorClosedSubmitTest {
-
     @Test
     @DisplayName("★★ 关闭后再提交：句柄必须被注销（否则 liveCount 逐次增长）")
     fun submitAfterCloseDoesNotLeak() {
         val registry = ManagedResourceRegistry()
         val exec = ManagedExecutorImpl("plugin-Z", "exec-z", registry)
-        exec.closeManaged()                       // 先关
+        exec.closeManaged() // 先关
         val before = registry.liveCount
         repeat(50) {
             val t = exec.submit(Runnable { })
@@ -326,7 +332,8 @@ class ManagedExecutorClosedSubmitTest {
             t.cancel()
         }
         assertEquals(
-            before, registry.liveCount,
+            before,
+            registry.liveCount,
             "关闭后提交不得留下永远登记的句柄：before=" + before + " after=" + registry.liveCount,
         )
     }

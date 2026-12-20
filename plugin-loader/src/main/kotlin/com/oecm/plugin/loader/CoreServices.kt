@@ -53,13 +53,15 @@ import java.time.Clock
  *      实现方若自己也做引用计数，两者可叠加（加载器只会更晚关，不会更早关）。
  */
 interface SessionProvider {
-
     /**
      * 取得（或复用）某设备的受管会话。
      *
      * @param purpose 用途描述，进审计与日志（§9.1 的 who 需要能看出"谁在打这台设备"）。
      */
-    suspend fun acquire(dev: DeviceRef, purpose: String): ManagedSession
+    suspend fun acquire(
+        dev: DeviceRef,
+        purpose: String,
+    ): ManagedSession
 }
 
 /**
@@ -68,7 +70,10 @@ interface SessionProvider {
  * 理由见文件头：会返回"能编译但什么也做不了"的空会话才是最坏的结果。
  */
 object UnavailableSessionProvider : SessionProvider {
-    override suspend fun acquire(dev: DeviceRef, purpose: String): ManagedSession =
+    override suspend fun acquire(
+        dev: DeviceRef,
+        purpose: String,
+    ): ManagedSession =
         throw IllegalStateException(
             "本进程未装配会话模块（§6.2 核心第 4 项），插件无法申请设备会话。" +
                 "这是装配错误而非运行时故障：请在构造 PluginLoader 时注入 SessionProvider " +
@@ -86,7 +91,6 @@ object UnavailableSessionProvider : SessionProvider {
  *   是为了让"隔离"这件事**只有一个实现点**——只有一个点，才只有一个地方会写错。
  */
 fun interface PluginConfigSource {
-
     /** 返回全部配置项（扁平、带完整前缀）。实现方无需理解命名空间。 */
     fun raw(): Map<String, String>
 
@@ -107,7 +111,6 @@ fun interface PluginConfigSource {
  *      所以"插件不可读审计"这条依然成立。
  */
 class InMemoryAuditSink : AuditSink {
-
     private val events = ArrayList<AuditEvent>()
     private val lock = Any()
 

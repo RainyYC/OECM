@@ -55,7 +55,6 @@ import com.oecm.southbound.model.CheckStatus
 
 /** 只读路由的注册与 JSON 渲染。 */
 object WebApiRoutes {
-
     /** 巡检报告（只读、幂等）。 */
     const val PATH_INSPECTION_REPORT: String = "/api/inspection-report"
 
@@ -96,15 +95,19 @@ object WebApiRoutes {
                 // 与触发路由同一形状的 403（能力不足是**对外可见**的代价，不回显令牌）。
                 return@register WebResponse(
                     403,
-                    """{"error":"missing_capability","message":"该令牌没有 ${capability.wire} 能力","required":${WebResponse.quote(capability.wire)},"source":${WebResponse.quote(request.caller.source.wire)}}""",
+                    """{"error":"missing_capability","message":"该令牌没有 ${capability.wire} 能力","required":${WebResponse.quote(
+                        capability.wire,
+                    )},"source":${WebResponse.quote(request.caller.source.wire)}}""",
                 )
             }
             // `id` 是契约名；`device` 是旧别名（见常量 KDoc）。空串按"没给"处理 ⇒ 落回最近一份。
-            val requestedDevice = request.query[QUERY_ID]?.trim()?.takeIf { it.isNotEmpty() }
-                ?: request.query[QUERY_DEVICE]?.trim()?.takeIf { it.isNotEmpty() }
+            val requestedDevice =
+                request.query[QUERY_ID]?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: request.query[QUERY_DEVICE]?.trim()?.takeIf { it.isNotEmpty() }
             if (requestedDevice != null) {
-                val stored = hub.byDevice(requestedDevice)
-                    ?: return@register missing(requestedDevice, hub)
+                val stored =
+                    hub.byDevice(requestedDevice)
+                        ?: return@register missing(requestedDevice, hub)
                 return@register WebResponse.json(renderReportJson(stored))
             }
             val stored = hub.latest() ?: return@register missing(null, hub)
@@ -128,13 +131,17 @@ object WebApiRoutes {
      *   一份设备表，那会让只读面多一个数据源，也把"哪些设备存在"泄露给任何持
      *   `inspection.read` 的令牌。故两者响应相同，提示里列出已知设备 id，让调用方自己核对。
      */
-    private fun missing(requestedDevice: String?, hub: ReportHub): WebResponse {
+    private fun missing(
+        requestedDevice: String?,
+        hub: ReportHub,
+    ): WebResponse {
         val known = hub.deviceIds()
-        val hint = if (known.isEmpty()) {
-            "本次启动以来还没有跑过巡检（报告只在内存里，重启后需要重新跑一次）。"
-        } else {
-            "已知设备：${known.joinToString("、")}。"
-        }
+        val hint =
+            if (known.isEmpty()) {
+                "本次启动以来还没有跑过巡检（报告只在内存里，重启后需要重新跑一次）。"
+            } else {
+                "已知设备：${known.joinToString("、")}。"
+            }
         val what = requestedDevice?.let { "设备 $it 还没有报告" } ?: "还没有任何巡检报告"
         return WebResponse.error(
             404,
@@ -153,7 +160,10 @@ object WebApiRoutes {
      * ⚠️ 给"实时结论"用：它要知道**这份结论基于哪一刻的数据**（`basedOn`）。
      *    用参数而不是事后拼字符串：那会让"JSON 是否合法"取决于拼接点，且极易漏逗号。
      */
-    internal fun renderReportJson(stored: ReportHub.Stored, extras: Map<String, String>): String {
+    internal fun renderReportJson(
+        stored: ReportHub.Stored,
+        extras: Map<String, String>,
+    ): String {
         val report = stored.report
         // ⚠️ 用**具名常量**比较，不用字符串 "FAIL"（t55）：字符串比较会在改名时静默失配，
         //    也会让"这个汇总依赖哪些状态"这件事变得不可搜索。
@@ -216,8 +226,7 @@ object WebApiRoutes {
      * ⚠️ 唯一来源 = [CheckPlan.PLANNED]（见文件头）。查不到 ⇒ `null`：
      *    宁可让前端显示"检查项 <id>"，也不要在这里拼一个看起来很正式的名字。
      */
-    internal fun nameOfCheck(checkId: String): String? =
-        CheckPlan.PLANNED.firstOrNull { it.id == checkId }?.name
+    internal fun nameOfCheck(checkId: String): String? = CheckPlan.PLANNED.firstOrNull { it.id == checkId }?.name
 
     /** `null` 必须落成 JSON 的 `null`（不是空串：两者在消费侧含义相反）。 */
     private fun quote(value: String?): String = if (value == null) "null" else WebResponse.quote(value)

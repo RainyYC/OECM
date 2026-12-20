@@ -54,15 +54,6 @@ import java.time.Duration
  *    且失败形态是"装了但没反应"——`PluginWiringTest` 用 ServiceLoader 直接钉住这一点。
  */
 class InputPowerCheckItem : CheckItem {
-
-    /**
-     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
-     *
-     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
-     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
-     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
-     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
-     */
     /**
      * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
@@ -75,11 +66,20 @@ class InputPowerCheckItem : CheckItem {
      */
     override val ruleKinds: Set<String> = setOf("power_by_fiber_presence", "not_equals")
 
-    override val configKeys: Set<String> = setOf(
-        "role_rules", // 端口 → 角色的判定规则（§15 红线 5，缺了本项拒绝运行；R11 待裁决）
-        "not_applicable_ports", // 设计上就没有 input 叶的口（1-11 板 MONT/MONR，落 SKIPPED_ROLE）
-        "missing_data_policy", // 叶缺失时的处置策略
-    )
+    /**
+     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
+     *
+     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
+     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
+     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
+     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
+     */
+    override val configKeys: Set<String> =
+        setOf(
+            "role_rules", // 端口 → 角色的判定规则（§15 红线 5，缺了本项拒绝运行；R11 待裁决）
+            "not_applicable_ports", // 设计上就没有 input 叶的口（1-11 板 MONT/MONR，落 SKIPPED_ROLE）
+            "missing_data_policy", // 叶缺失时的处置策略
+        )
 
     override val id: String = CheckItemSpec.CHECK_ID
 
@@ -135,19 +135,21 @@ class InputPowerCheckItem : CheckItem {
     }
 
     override fun onStart() {
-        val ctx = context ?: throw IllegalStateException(
-            "onStart 早于 onLoad（插件=${descriptor.id}）：生命周期回调顺序由加载器保证，此处显式失败而非静默降级",
-        )
+        val ctx =
+            context ?: throw IllegalStateException(
+                "onStart 早于 onLoad（插件=${descriptor.id}）：生命周期回调顺序由加载器保证，此处显式失败而非静默降级",
+            )
         lifecycle = Lifecycle.STARTED
         ctx.audit.append(
             AuditEvent(
                 action = CheckItemSpec.AUDIT_ACTION_START,
                 result = "ok",
-                detail = mapOf(
-                    "checkId" to id,
-                    "intervalSeconds" to interval.seconds.toString(),
-                    "intervalFromConfig" to (intervalOverride != null).toString(),
-                ),
+                detail =
+                    mapOf(
+                        "checkId" to id,
+                        "intervalSeconds" to interval.seconds.toString(),
+                        "intervalFromConfig" to (intervalOverride != null).toString(),
+                    ),
             ),
         )
     }
@@ -195,9 +197,10 @@ class InputPowerCheckItem : CheckItem {
 
         // 候选端口全集 → 逐口判定。**不做任何逐口请求**（§2 filter 策略 2）：
         // 所有取值都来自同一个 snapshot。
-        val results = InputPowerJudge.portUniverse(snapshot).map { port ->
-            InputPowerJudge.judge(port = port, config = config, snapshot = snapshot, index = index)
-        }
+        val results =
+            InputPowerJudge.portUniverse(snapshot).map { port ->
+                InputPowerJudge.judge(port = port, config = config, snapshot = snapshot, index = index)
+            }
 
         return Report(checkId = id, results = results)
     }

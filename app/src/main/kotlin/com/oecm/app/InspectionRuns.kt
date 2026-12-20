@@ -46,9 +46,7 @@
  */
 package com.oecm.app
 
-import com.oecm.engine.CheckRun
 import com.oecm.engine.SnapshotStep
-import com.oecm.host.config.ChecksConfigYaml
 import com.oecm.host.device.DeviceProfile
 import com.oecm.host.security.DeviceCredential
 import com.oecm.host.web.AuthenticatedCaller
@@ -61,17 +59,18 @@ import com.oecm.southbound.model.DeviceSnapshot
 import com.oecm.southbound.model.MissingPathKey
 import com.oecm.southbound.model.MissingPaths
 import com.oecm.southbound.model.OpticalPort
-import com.oecm.southbound.model.SentryDirection
 import com.oecm.southbound.model.TopologyEntry
 import com.oecm.southbound.transport.NetconfTransport
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import java.security.MessageDigest
 import java.time.Clock
-import java.time.Duration
 import java.time.Instant
 
 /** 分步巡检的 6 个步骤（前 5 步的 wire 名与 [InspectionPhase] 逐字一致）。 */
-internal enum class RunStep(val wire: String, val phase: InspectionPhase?) {
+internal enum class RunStep(
+    val wire: String,
+    val phase: InspectionPhase?,
+) {
     COMPONENTS("components", InspectionPhase.COMPONENTS),
     SENTRY("sentry", InspectionPhase.SENTRY),
     LINKS("links", InspectionPhase.CROSS_LINKS),
@@ -81,11 +80,12 @@ internal enum class RunStep(val wire: String, val phase: InspectionPhase?) {
 
     /** 需要先完成哪些步骤（顺序即语义，见文件头）。 */
     val prerequisites: List<RunStep>
-        get() = when (this) {
-            COMPONENTS -> emptyList()
-            SENTRY -> listOf(COMPONENTS)
-            LINKS, TOPOLOGIES, ALARMS -> emptyList()
-        }
+        get() =
+            when (this) {
+                COMPONENTS -> emptyList()
+                SENTRY -> listOf(COMPONENTS)
+                LINKS, TOPOLOGIES, ALARMS -> emptyList()
+            }
 
     companion object {
         fun ofWire(raw: String): RunStep? = entries.firstOrNull { it.wire == raw.trim().lowercase() }
@@ -93,7 +93,9 @@ internal enum class RunStep(val wire: String, val phase: InspectionPhase?) {
 }
 
 /** 一步的结局。 */
-internal enum class StepState(val wire: String) {
+internal enum class StepState(
+    val wire: String,
+) {
     DONE("done"),
     FAILED("failed"),
 
@@ -137,27 +139,43 @@ internal data class InspectionRun(
     val reportId: String? = null,
 ) {
     fun stateOf(step: RunStep): StepState = steps[step]?.state ?: StepState.PENDING
+
     fun doneSteps(): List<RunStep> = RunStep.entries.filter { stateOf(it) == StepState.DONE }
+
     fun doneWires(): List<String> = doneSteps().map { it.wire }
 }
 
 /** 一步执行的结果（供路由渲染）。 */
 internal sealed interface StepOutcome {
-    data class Ok(val run: InspectionRun, val step: RunStep) : StepOutcome
-    data class Failed(val run: InspectionRun, val step: RunStep, val code: String, val message: String) : StepOutcome
-    data class PrerequisiteMissing(val missing: List<RunStep>) : StepOutcome
+    data class Ok(
+        val run: InspectionRun,
+        val step: RunStep,
+    ) : StepOutcome
+
+    data class Failed(
+        val run: InspectionRun,
+        val step: RunStep,
+        val code: String,
+        val message: String,
+    ) : StepOutcome
+
+    data class PrerequisiteMissing(
+        val missing: List<RunStep>,
+    ) : StepOutcome
 
     /**
      * 这台设备**还没取过**这一步需要的数据（C 批次：唯一该拒绝的情形）。
      *
      * @param missing 缺哪几类（按 kind 名给，便于上层直接说人话）
      */
-    data class MissingData(val missing: List<String>) : StepOutcome
+    data class MissingData(
+        val missing: List<String>,
+    ) : StepOutcome
+
     data object RunNotFound : StepOutcome
 }
 
 internal object Canonical {
-
     private const val SEP: Char = '\u0001'
     private const val NULL: String = "\u0000null"
 
@@ -170,28 +188,43 @@ internal object Canonical {
 
     fun text(v: Any?): String = v?.toString() ?: NULL
 
-    fun <T> sorted(items: Collection<T>, render: (T) -> String): String =
-        items.map(render).sorted().joinToString(SEP.toString())
+    fun <T> sorted(
+        items: Collection<T>,
+        render: (T) -> String,
+    ): String = items.map(render).sorted().joinToString(SEP.toString())
 
     /** 缺失路径（`组件名|叶路径` 的 value class）：排序后连接。 */
     fun missing(paths: MissingPaths): String = sorted(paths) { it.value }
 
     /** 组件（**含**功率/阈值/板型码等全部字段——conclude 的输入要全量）。 */
-    fun component(c: Component): String = listOf(
-        c.name, text(c.description), text(c.type), text(c.operStatus), text(c.adminState),
-    ).joinToString("|")
+    fun component(c: Component): String =
+        listOf(
+            c.name,
+            text(c.description),
+            text(c.type),
+            text(c.operStatus),
+            text(c.adminState),
+        ).joinToString("|")
 
     /** 光口（含功率/阈值/链路状态/哨兵配置）。 */
-    fun opticalPort(p: OpticalPort): String = listOf(
-        p.ownerComponent,
-        text(p.inputPower?.instant), text(p.outputPower?.instant), text(p.linkState),
-        sorted(p.thresholds) { "${it.thresholdType}=${text(it.highDbm)}=${text(it.lowDbm)}" },
-        sorted(p.sentryConfig) { "${it.dir.name}=${it.sentryState.name}" },
-    ).joinToString("|")
+    fun opticalPort(p: OpticalPort): String =
+        listOf(
+            p.ownerComponent,
+            text(p.inputPower?.instant),
+            text(p.outputPower?.instant),
+            text(p.linkState),
+            sorted(p.thresholds) { "${it.thresholdType}=${text(it.highDbm)}=${text(it.lowDbm)}" },
+            sorted(p.sentryConfig) { "${it.dir.name}=${it.sentryState.name}" },
+        ).joinToString("|")
 
-    fun crossLink(l: CrossLink): String = listOf(
-        l.srcPort, l.dstPort, text(l.crossMode), text(l.srcDstState), text(l.dstSrcState),
-    ).joinToString("|")
+    fun crossLink(l: CrossLink): String =
+        listOf(
+            l.srcPort,
+            l.dstPort,
+            text(l.crossMode),
+            text(l.srcDstState),
+            text(l.dstSrcState),
+        ).joinToString("|")
 
     fun topology(t: TopologyEntry): String = listOf(t.oxcPort, text(t.remote?.toString())).joinToString("|")
 
@@ -203,11 +236,14 @@ internal object Canonical {
      * ⚠️ 功率/阈值/其余组件的变化**不影响**哨兵要写什么 ⇒ 不进投影。
      *    这正是"重跑 components 但只改功率 ⇒ 不清 sentry"的依据。
      */
-    fun sentryProjection(snapshot: DeviceSnapshot): String = sorted(snapshot.opticalPorts.entries) { (name, p) ->
-        val cfg = p.sentryConfig.sortedBy { it.dir.name }
-            .joinToString(",") { "${it.dir.name}=${it.sentryState.name}" }
-        "$name|$cfg"
-    }
+    fun sentryProjection(snapshot: DeviceSnapshot): String =
+        sorted(snapshot.opticalPorts.entries) { (name, p) ->
+            val cfg =
+                p.sentryConfig
+                    .sortedBy { it.dir.name }
+                    .joinToString(",") { "${it.dir.name}=${it.sentryState.name}" }
+            "$name|$cfg"
+        }
 
     /**
      * **conclude 步的输入投影**：components 全量 + links + topologies + alarms + sentry 逐口终态。
@@ -216,26 +252,31 @@ internal object Canonical {
      *    它们的输入合起来就是这份快照的几乎每个字段。按"某一项其实不看功率"去裁剪，
      *    迟早会漏掉真正被看的那一项。
      */
-    fun concludeProjection(snapshot: DeviceSnapshot, sentry: SentryObservation?): String = buildString {
-        append("components=").append(sorted(snapshot.components) { component(it) })
-        // 光口按名字排序（opticalPorts 是 Map：遍历顺序不稳定 ⇒ 必须显式排）
-        append(SEP).append("ports=").append(sorted(snapshot.opticalPorts.entries) { "${it.key}|${opticalPort(it.value)}" })
-        append(SEP).append("links=").append(sorted(snapshot.crossLinks) { crossLink(it) })
-        append(SEP).append("topologies=").append(sorted(snapshot.topologies) { topology(it) })
-        append(SEP).append("alarms=").append(sorted(snapshot.alarms) { alarm(it) })
-        append(SEP).append("missing=").append(missing(snapshot.missingPaths))
-        append(SEP).append("sentry=").append(
-            if (sentry == null) {
-                NULL
-            } else {
-                // 逐口终态排序后连接（Map 顺序同样不稳定）
-                sentry.state + "|" + text(sentry.reason) + "|" +
-                    sorted(sentry.statesByPort.entries) { "${it.key}=${it.value}" }
-            },
-        )
-    }
+    fun concludeProjection(
+        snapshot: DeviceSnapshot,
+        sentry: SentryObservation?,
+    ): String =
+        buildString {
+            append("components=").append(sorted(snapshot.components) { component(it) })
+            // 光口按名字排序（opticalPorts 是 Map：遍历顺序不稳定 ⇒ 必须显式排）
+            append(
+                SEP,
+            ).append("ports=").append(sorted(snapshot.opticalPorts.entries) { "${it.key}|${opticalPort(it.value)}" })
+            append(SEP).append("links=").append(sorted(snapshot.crossLinks) { crossLink(it) })
+            append(SEP).append("topologies=").append(sorted(snapshot.topologies) { topology(it) })
+            append(SEP).append("alarms=").append(sorted(snapshot.alarms) { alarm(it) })
+            append(SEP).append("missing=").append(missing(snapshot.missingPaths))
+            append(SEP).append("sentry=").append(
+                if (sentry == null) {
+                    NULL
+                } else {
+                    // 逐口终态排序后连接（Map 顺序同样不稳定）
+                    sentry.state + "|" + text(sentry.reason) + "|" +
+                        sorted(sentry.statesByPort.entries) { "${it.key}=${it.value}" }
+                },
+            )
+        }
 }
-
 
 /**
  * 一步一步地执行（把取数/写/判定接到既有实现上）。
@@ -256,7 +297,6 @@ internal class InspectionRunSteps(
         CheckRunCommand.buildTransport(p, c, h)
     },
 ) {
-
     /**
      * **无会话**执行一步：直接作用在这台设备的**当前数据**上。
      *
@@ -270,73 +310,94 @@ internal class InspectionRunSteps(
         step: RunStep,
         caller: AuthenticatedCaller?,
     ): StepOutcome {
-        val have = runtime.deviceData.readAll(device).map { it.kind }.toSet()
-        val needed: List<String> = when (step) {
-            RunStep.COMPONENTS, RunStep.LINKS, RunStep.TOPOLOGIES, RunStep.ALARMS -> emptyList()
-            RunStep.SENTRY -> listOf(DeviceDataStore.Kind.COMPONENTS)
-        }
+        val have =
+            runtime.deviceData
+                .readAll(device)
+                .map { it.kind }
+                .toSet()
+        val needed: List<String> =
+            when (step) {
+                RunStep.COMPONENTS, RunStep.LINKS, RunStep.TOPOLOGIES, RunStep.ALARMS -> emptyList()
+                RunStep.SENTRY -> listOf(DeviceDataStore.Kind.COMPONENTS)
+            }
         val missing = needed.filterNot { it in have }
         if (missing.isNotEmpty()) return StepOutcome.MissingData(missing)
 
         // 合成一个"只为跑这一步"的 run：步骤状态取自当前数据，快照用它自己的（conclude 会用重建体）
-        val steps = buildMap {
-            if (DeviceDataStore.Kind.COMPONENTS in have) put(RunStep.COMPONENTS, StepRecord(RunStep.COMPONENTS, StepState.DONE))
-            if (DeviceDataStore.Kind.LINKS in have) put(RunStep.LINKS, StepRecord(RunStep.LINKS, StepState.DONE))
-            if (DeviceDataStore.Kind.TOPOLOGIES in have) put(RunStep.TOPOLOGIES, StepRecord(RunStep.TOPOLOGIES, StepState.DONE))
-            if (DeviceDataStore.Kind.ALARMS in have) put(RunStep.ALARMS, StepRecord(RunStep.ALARMS, StepState.DONE))
-            if (DeviceDataStore.Kind.SENTRY in have) put(RunStep.SENTRY, StepRecord(RunStep.SENTRY, StepState.DONE))
-        }
-        val synthetic = InspectionRun(
-            device = device,
-            snapshot = emptySnapshot(device),
-            steps = steps,
-            createdAt = clock.instant(),
-            lastTouchedAt = clock.instant(),
-        )
+        val steps =
+            buildMap {
+                if (DeviceDataStore.Kind.COMPONENTS in
+                    have
+                ) {
+                    put(RunStep.COMPONENTS, StepRecord(RunStep.COMPONENTS, StepState.DONE))
+                }
+                if (DeviceDataStore.Kind.LINKS in have) put(RunStep.LINKS, StepRecord(RunStep.LINKS, StepState.DONE))
+                if (DeviceDataStore.Kind.TOPOLOGIES in
+                    have
+                ) {
+                    put(RunStep.TOPOLOGIES, StepRecord(RunStep.TOPOLOGIES, StepState.DONE))
+                }
+                if (DeviceDataStore.Kind.ALARMS in have) put(RunStep.ALARMS, StepRecord(RunStep.ALARMS, StepState.DONE))
+                if (DeviceDataStore.Kind.SENTRY in have) put(RunStep.SENTRY, StepRecord(RunStep.SENTRY, StepState.DONE))
+            }
+        val synthetic =
+            InspectionRun(
+                device = device,
+                snapshot = emptySnapshot(device),
+                steps = steps,
+                createdAt = clock.instant(),
+                lastTouchedAt = clock.instant(),
+            )
         return runStep(synthetic, step, caller)
     }
 
-    private fun emptySnapshot(device: String): DeviceSnapshot = DeviceSnapshot(
-        deviceRef = DeviceRef(device),
-        takenAt = clock.instant(),
-        components = emptyList(),
-        opticalPorts = emptyMap(),
-        crossLinks = emptyList(),
-        alarms = emptyList(),
-        topologies = emptyList(),
-        missingPaths = emptySet(),
-    )
+    private fun emptySnapshot(device: String): DeviceSnapshot =
+        DeviceSnapshot(
+            deviceRef = DeviceRef(device),
+            takenAt = clock.instant(),
+            components = emptyList(),
+            opticalPorts = emptyMap(),
+            crossLinks = emptyList(),
+            alarms = emptyList(),
+            topologies = emptyList(),
+            missingPaths = emptySet(),
+        )
 
     /** 执行一步（同步；调用方保证这不是并发触发的同一会话——store 里没有跨线程执行同一 run 的入口）。 */
-    suspend fun runStep(run: InspectionRun, step: RunStep, caller: AuthenticatedCaller?): StepOutcome {
+    suspend fun runStep(
+        run: InspectionRun,
+        step: RunStep,
+        caller: AuthenticatedCaller?,
+    ): StepOutcome {
         // ---- ① 前置（当前有没有完成记录）----
         val missing = step.prerequisites.filter { run.stateOf(it) != StepState.DONE }
         if (missing.isNotEmpty()) return StepOutcome.PrerequisiteMissing(missing)
 
         // ---- ② 准入闸口（与整轮巡检同一份：档案 + 凭据 + 信任锚，不另判一套）----
         val pre = InspectionPreflight.check(config, run.device, env, runtime.deviceCatalog)
-        val allowed = when (pre) {
-            is PreflightResult.Ok -> pre.allowed
-            is PreflightResult.UnknownDevice ->
-                return StepOutcome.Failed(run, step, "unknown_device", "设备不在纳管名单里（或档案里没有这台设备）")
-            is PreflightResult.NotTrusted ->
-                return StepOutcome.Failed(run, step, "trust_not_confirmed", "设备的信任锚还没确认：先取指纹并人工核对")
-        }
+        val allowed =
+            when (pre) {
+                is PreflightResult.Ok -> pre.allowed
+                is PreflightResult.UnknownDevice ->
+                    return StepOutcome.Failed(run, step, "unknown_device", "设备不在纳管名单里（或档案里没有这台设备）")
+                is PreflightResult.NotTrusted ->
+                    return StepOutcome.Failed(run, step, "trust_not_confirmed", "设备的信任锚还没确认：先取指纹并人工核对")
+            }
 
         val startedNanos = System.nanoTime()
-        val outcome: StepOutcome = when (step) {
-            RunStep.SENTRY -> sentry(run, step, allowed, caller, startedNanos)
-            else -> data(run, step, allowed, startedNanos)
-        }
+        val outcome: StepOutcome =
+            when (step) {
+                RunStep.SENTRY -> sentry(run, step, allowed, caller, startedNanos)
+                else -> data(run, step, allowed, startedNanos)
+            }
         return outcome
     }
 
-
     // ------------------------------------------------------------------ 当前数据（C 批次）
 
-    /** 把这一步取到的数据写成"设备当前数据"，并记一条变化记录（与写库同事务）。 */
     // ------------------------------------------------------------------ 取数步
 
+    /** 把这一步取到的数据写成"设备当前数据"，并记一条变化记录（与写库同事务）。 */
     private suspend fun data(
         run: InspectionRun,
         step: RunStep,
@@ -346,69 +407,95 @@ internal class InspectionRunSteps(
         val snapshotStep = step.toSnapshotStep()
         val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
         // ★ 原文：`device_data` 存**可重建**的表示（类型化模型没法原样落库，原文 + 解析器可以）
-        val rawXml = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        val loaded = try {
-            kotlinx.coroutines.runBlocking {
-                com.oecm.engine.NetconfSnapshotLoader(
-                    { transport },
-                    onStepReply = { _, xml -> rawXml.set(xml) },
-                    clock = clock,
-                ).loadStep(DeviceRef(run.device), snapshotStep)
+        val rawXml =
+            java.util.concurrent.atomic
+                .AtomicReference<String?>(null)
+        val loaded =
+            try {
+                kotlinx.coroutines.runBlocking {
+                    com.oecm.engine
+                        .NetconfSnapshotLoader(
+                            { transport },
+                            onStepReply = { _, xml -> rawXml.set(xml) },
+                            clock = clock,
+                        ).loadStep(DeviceRef(run.device), snapshotStep)
+                }
+            } catch (e: com.oecm.engine.SnapshotUnavailableException) {
+                // ⚠️ 一步取不到 ≠ 会话作废：记下来，其余步骤照跑（文件头：失败要被记住、可重试）。
+                return StepOutcome.Failed(
+                    run.copy(
+                        steps =
+                            run.steps + (
+                                step to
+                                    StepRecord(
+                                        step = step,
+                                        state = StepState.FAILED,
+                                        durationMs = elapsedMs(startedNanos),
+                                        code = "step_failed",
+                                        // 2026-11：**原样**转出引擎的消息，不再套"这一步取不到：…（步骤 xxx）"。
+                                        //   · 前缀"这一步取不到"是废话：失败的步骤本身就在 `step` 字段里，
+                                        //     面板那一行也写着"✗ 失败"；
+                                        //   · 后缀"（步骤 xxx）"与 `step` 字段、与面板的行标题**三处重复**；
+                                        //   · 套壳还把消息推长到 400+ 字，把"连接被拒绝"这个唯一有用的信息埋掉。
+                                        //   压缩成人话由**展示侧**负责（面板 `humanStepError`），后端只给事实。
+                                        message = e.message ?: "取不到这一步的数据",
+                                    )
+                            ),
+                    ),
+                    step,
+                    "step_failed",
+                    e.message ?: "取不到这一步的数据",
+                )
+            } finally {
+                runCatching { transport.close() }
             }
-        } catch (e: com.oecm.engine.SnapshotUnavailableException) {
-            // ⚠️ 一步取不到 ≠ 会话作废：记下来，其余步骤照跑（文件头：失败要被记住、可重试）。
-            return StepOutcome.Failed(run.copy(steps = run.steps + (step to StepRecord(
-                step = step, state = StepState.FAILED,
-                durationMs = elapsedMs(startedNanos),
-                code = "step_failed",
-                // 2026-11：**原样**转出引擎的消息，不再套"这一步取不到：…（步骤 xxx）"。
-                //   · 前缀"这一步取不到"是废话：失败的步骤本身就在 `step` 字段里，
-                //     面板那一行也写着"✗ 失败"；
-                //   · 后缀"（步骤 xxx）"与 `step` 字段、与面板的行标题**三处重复**；
-                //   · 套壳还把消息推长到 400+ 字，把"连接被拒绝"这个唯一有用的信息埋掉。
-                //   压缩成人话由**展示侧**负责（面板 `humanStepError`），后端只给事实。
-                message = e.message ?: "取不到这一步的数据",
-            ))), step, "step_failed", e.message ?: "取不到这一步的数据")
-        } finally {
-            runCatching { transport.close() }
-        }
 
         val missingAfter = replaceMissing(run.stepMissing, step, loaded.missingPaths)
         val unionMissing = missingAfter.values.fold(emptySet<MissingPathKey>()) { acc, m -> acc + m }
-        val (merged, summary) = when (loaded) {
-            is com.oecm.engine.LoadedStep.Components -> {
-                val merged = run.snapshot.copy(
-                    components = loaded.components,
-                    opticalPorts = loaded.opticalPorts,
-                    missingPaths = unionMissing,
-                )
-                merged to listOf("ports" to loaded.opticalPorts.size.toString(), "components" to loaded.components.size.toString())
+        val (merged, summary) =
+            when (loaded) {
+                is com.oecm.engine.LoadedStep.Components -> {
+                    val merged =
+                        run.snapshot.copy(
+                            components = loaded.components,
+                            opticalPorts = loaded.opticalPorts,
+                            missingPaths = unionMissing,
+                        )
+                    merged to
+                        listOf(
+                            "ports" to loaded.opticalPorts.size.toString(),
+                            "components" to loaded.components.size.toString(),
+                        )
+                }
+                is com.oecm.engine.LoadedStep.CrossLinks ->
+                    run.snapshot.copy(
+                        crossLinks = loaded.links,
+                        missingPaths = unionMissing,
+                    ) to listOf("crossLinks" to loaded.links.size.toString())
+                is com.oecm.engine.LoadedStep.Topologies ->
+                    run.snapshot.copy(
+                        topologies = loaded.entries,
+                        missingPaths = unionMissing,
+                    ) to listOf("entries" to loaded.entries.size.toString())
+                is com.oecm.engine.LoadedStep.Alarms ->
+                    run.snapshot.copy(
+                        alarms = loaded.alarms,
+                        missingPaths = unionMissing,
+                    ) to listOf("active" to loaded.alarms.size.toString())
             }
-            is com.oecm.engine.LoadedStep.CrossLinks -> run.snapshot.copy(
-                crossLinks = loaded.links,
-                missingPaths = unionMissing,
-            ) to listOf("crossLinks" to loaded.links.size.toString())
-            is com.oecm.engine.LoadedStep.Topologies -> run.snapshot.copy(
-                topologies = loaded.entries,
-                missingPaths = unionMissing,
-            ) to listOf("entries" to loaded.entries.size.toString())
-            is com.oecm.engine.LoadedStep.Alarms -> run.snapshot.copy(
-                alarms = loaded.alarms,
-                missingPaths = unionMissing,
-            ) to listOf("active" to loaded.alarms.size.toString())
-        }
         CurrentDataWriter.write(
             deviceData = runtime.deviceData,
             device = run.device,
-            kind = step.let {
-                when (it) {
-                    RunStep.COMPONENTS -> DeviceDataStore.Kind.COMPONENTS
-                    RunStep.LINKS -> DeviceDataStore.Kind.LINKS
-                    RunStep.TOPOLOGIES -> DeviceDataStore.Kind.TOPOLOGIES
-                    RunStep.ALARMS -> DeviceDataStore.Kind.ALARMS
-                    RunStep.SENTRY -> DeviceDataStore.Kind.SENTRY
-                }
-            },
+            kind =
+                step.let {
+                    when (it) {
+                        RunStep.COMPONENTS -> DeviceDataStore.Kind.COMPONENTS
+                        RunStep.LINKS -> DeviceDataStore.Kind.LINKS
+                        RunStep.TOPOLOGIES -> DeviceDataStore.Kind.TOPOLOGIES
+                        RunStep.ALARMS -> DeviceDataStore.Kind.ALARMS
+                        RunStep.SENTRY -> DeviceDataStore.Kind.SENTRY
+                    }
+                },
             snapshot = merged,
             rawXml = rawXml.get(),
             actor = "api",
@@ -429,37 +516,44 @@ internal class InspectionRunSteps(
         // ⚠️ 口清单只来自**本会话**已攒到的 components（前置已保证它完成过）。
         val ports = SentryPorts.capablePorts(run.snapshot)
         val lines = StringBuilder()
-        val result = kotlinx.coroutines.runBlocking {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                InspectionSentry.run(
-                    config = config,
-                    runtime = runtime,
-                    deviceId = run.device,
-                    caller = caller,
-                    allowed = allowed,
-                    capablePorts = ports,
-                    clock = clock,
-                    transportFactory = transportFactory,
-                    onLine = { lines.appendLine(it) },
-                )
+        val result =
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    InspectionSentry.run(
+                        config = config,
+                        runtime = runtime,
+                        deviceId = run.device,
+                        caller = caller,
+                        allowed = allowed,
+                        capablePorts = ports,
+                        clock = clock,
+                        transportFactory = transportFactory,
+                        onLine = { lines.appendLine(it) },
+                    )
+                }
             }
-        }
         val observation = InspectionSentry.observationOf(result)
-        val summary = when (result) {
-            is InspectionSentry.Result.Started -> listOf(
-                "state" to SentryProgress.State.RAN.wire,
-                "ports" to result.ports.toString(),
-                "terminalState" to result.terminalState,
-                "polls" to result.polls.toString(),
-                "elapsedMs" to result.elapsedMs.toString(),
-            )
-            is InspectionSentry.Result.Skipped -> listOf(
-                "state" to SentryProgress.State.SKIPPED.wire, "reason" to result.skip.wire,
-            )
-            is InspectionSentry.Result.Failed -> listOf(
-                "state" to SentryProgress.State.FAILED.wire, "reason" to result.reason,
-            )
-        }
+        val summary =
+            when (result) {
+                is InspectionSentry.Result.Started ->
+                    listOf(
+                        "state" to SentryProgress.State.RAN.wire,
+                        "ports" to result.ports.toString(),
+                        "terminalState" to result.terminalState,
+                        "polls" to result.polls.toString(),
+                        "elapsedMs" to result.elapsedMs.toString(),
+                    )
+                is InspectionSentry.Result.Skipped ->
+                    listOf(
+                        "state" to SentryProgress.State.SKIPPED.wire,
+                        "reason" to result.skip.wire,
+                    )
+                is InspectionSentry.Result.Failed ->
+                    listOf(
+                        "state" to SentryProgress.State.FAILED.wire,
+                        "reason" to result.reason,
+                    )
+            }
         // ★ 观察值落库：状态接口与结论视图都靠它知道"② 跑过没有、结果如何"
         CurrentDataWriter.writeSentry(runtime.deviceData, run.device, observation, actor = "api")
         val failed = result is InspectionSentry.Result.Failed
@@ -470,11 +564,12 @@ internal class InspectionRunSteps(
             summary = summary,
             startedNanos = startedNanos,
             sentry = observation,
-            failure = if (failed) {
-                "step_failed" to (lines.toString().trim().ifEmpty { "哨兵下发失败" })
-            } else {
-                null
-            },
+            failure =
+                if (failed) {
+                    "step_failed" to (lines.toString().trim().ifEmpty { "哨兵下发失败" })
+                } else {
+                    null
+                },
         )
     }
 
@@ -497,17 +592,18 @@ internal class InspectionRunSteps(
         sentry: SentryObservation? = null,
         reportId: String? = null,
         failure: Pair<String, String>? = null,
-    ): StepOutcome = RunLedger.commit(
-        run = run,
-        step = step,
-        merged = merged,
-        summary = summary,
-        durationMs = elapsedMs(startedNanos),
-        now = Instant.now(clock),
-        sentry = sentry,
-        reportId = reportId,
-        failure = failure,
-    )
+    ): StepOutcome =
+        RunLedger.commit(
+            run = run,
+            step = step,
+            merged = merged,
+            summary = summary,
+            durationMs = elapsedMs(startedNanos),
+            now = Instant.now(clock),
+            sentry = sentry,
+            reportId = reportId,
+            failure = failure,
+        )
 
     private fun elapsedMs(startedNanos: Long): Long = (System.nanoTime() - startedNanos) / 1_000_000
 
@@ -517,8 +613,11 @@ internal class InspectionRunSteps(
      * ⚠️ 不是并集：重跑某步后，这一步上次的缺失必须消失（否则会永远挂着一条"读不到"）。
      *    做法：会话里按步保存，合并时取全部步的并集。
      */
-    private fun replaceMissing(perStep: Map<RunStep, MissingPaths>, step: RunStep, fresh: MissingPaths): Map<RunStep, MissingPaths> =
-        perStep + (step to fresh)
+    private fun replaceMissing(
+        perStep: Map<RunStep, MissingPaths>,
+        step: RunStep,
+        fresh: MissingPaths,
+    ): Map<RunStep, MissingPaths> = perStep + (step to fresh)
 }
 
 /**
@@ -528,27 +627,30 @@ internal class InspectionRunSteps(
  *    [InspectionSentry.Result]（巡检自己触发的哨兵），这条路吃的是"观察值"。
  *    两处字段完全对齐（state/reason/ports/polls/elapsedMs），不会出现两套措辞。
  */
-internal fun observationToProgress(o: SentryObservation): SentryProgress = SentryProgress(
-    state = when (o.state) {
-        SentryObservation.STATE_RAN -> SentryProgress.State.RAN
-        SentryObservation.STATE_FAILED -> SentryProgress.State.FAILED
-        else -> SentryProgress.State.SKIPPED
-    },
-    reason = o.reason,
-    ports = o.ports,
-    polls = o.polls,
-    elapsedMs = o.elapsedMs,
-    stalled = o.stalled,
-)
+internal fun observationToProgress(o: SentryObservation): SentryProgress =
+    SentryProgress(
+        state =
+            when (o.state) {
+                SentryObservation.STATE_RAN -> SentryProgress.State.RAN
+                SentryObservation.STATE_FAILED -> SentryProgress.State.FAILED
+                else -> SentryProgress.State.SKIPPED
+            },
+        reason = o.reason,
+        ports = o.ports,
+        polls = o.polls,
+        elapsedMs = o.elapsedMs,
+        stalled = o.stalled,
+    )
 
 /** 这一步对应的取数步（`sentry`/`conclude` 不是取数步）。 */
-internal fun RunStep.toSnapshotStep(): SnapshotStep = when (this) {
-    RunStep.COMPONENTS -> SnapshotStep.COMPONENTS
-    RunStep.LINKS -> SnapshotStep.CROSS_LINKS
-    RunStep.TOPOLOGIES -> SnapshotStep.TOPOLOGIES
-    RunStep.ALARMS -> SnapshotStep.ALARMS
-    RunStep.SENTRY -> error("$wire 不是取数步（见 RunStep.toSnapshotStep 的调用点）")
-}
+internal fun RunStep.toSnapshotStep(): SnapshotStep =
+    when (this) {
+        RunStep.COMPONENTS -> SnapshotStep.COMPONENTS
+        RunStep.LINKS -> SnapshotStep.CROSS_LINKS
+        RunStep.TOPOLOGIES -> SnapshotStep.TOPOLOGIES
+        RunStep.ALARMS -> SnapshotStep.ALARMS
+        RunStep.SENTRY -> error("$wire 不是取数步（见 RunStep.toSnapshotStep 的调用点）")
+    }
 
 /**
  * 分步会话的**记账**（纯函数：不取数、不连设备、不碰 runtime）。
@@ -557,7 +659,6 @@ internal fun RunStep.toSnapshotStep(): SnapshotStep = when (this) {
  *    把它塞在执行器里（需要传输层）会让这条最重要的规则只能靠"真跑一台设备"来验证。
  */
 internal object RunLedger {
-
     fun commit(
         run: InspectionRun,
         step: RunStep,
@@ -574,27 +675,36 @@ internal object RunLedger {
         // ⚠️ 先留一份**旧的**本步记录：下游投影摘要是记在**上游**（本步）的记录里的，
         //    下面写新记录之后就拿不到旧值了 —— 这正是"重跑后比不出来"的最容易写错的地方。
         val previousRecord = run.steps[step]
-        var next = run.copy(
-            snapshot = newSnapshot,
-            sentry = newSentry,
-            reportId = reportId ?: run.reportId,
-        )
-        next = next.copy(
-            steps = next.steps + (step to StepRecord(
-                step = step,
-                state = if (failure == null) StepState.DONE else StepState.FAILED,
-                durationMs = durationMs,
-                code = failure?.first,
-                message = failure?.second,
-                summary = summary,
-                // ★ 只记**本步自己**的输入投影（= 本步结果所依据的那份数据）。
-                //    ⚠️ 原来记的是"各下游在当前快照下的投影"，而那一刻下游数据往往**还没采**
-                //    （例如 components 跑完时 links 还是空）⇒ 等下游采到数据后，
-                //    重跑上游会拿"空 vs 有"去比，把**并未受影响**的 conclude 清掉。
-                //    证据与修法见本文件 commit() 里的比较逻辑。
-                inputDigests = mapOf(DIGEST_SELF to Canonical.digest(projectionOf(step, newSnapshot, newSentry))),
-            )),
-        )
+        var next =
+            run.copy(
+                snapshot = newSnapshot,
+                sentry = newSentry,
+                reportId = reportId ?: run.reportId,
+            )
+        next =
+            next.copy(
+                steps =
+                    next.steps + (
+                        step to
+                            StepRecord(
+                                step = step,
+                                state = if (failure == null) StepState.DONE else StepState.FAILED,
+                                durationMs = durationMs,
+                                code = failure?.first,
+                                message = failure?.second,
+                                summary = summary,
+                                // ★ 只记**本步自己**的输入投影（= 本步结果所依据的那份数据）。
+                                //    ⚠️ 原来记的是"各下游在当前快照下的投影"，而那一刻下游数据往往**还没采**
+                                //    （例如 components 跑完时 links 还是空）⇒ 等下游采到数据后，
+                                //    重跑上游会拿"空 vs 有"去比，把**并未受影响**的 conclude 清掉。
+                                //    证据与修法见本文件 commit() 里的比较逻辑。
+                                inputDigests =
+                                    mapOf(
+                                        DIGEST_SELF to Canonical.digest(projectionOf(step, newSnapshot, newSentry)),
+                                    ),
+                            )
+                    ),
+            )
 
         // ⚠️ 这里**不再"清下游"**：新模型里没有会话状态，步骤之间没有"已完成的连锁"。
         //    数据步只覆盖当前数据；"结论是否可信"由 `inspection_outcomes.at` 与各类
@@ -610,7 +720,11 @@ internal object RunLedger {
     private const val DIGEST_SELF = "self"
 
     /** 某下游步骤的**输入投影**（只有这些数据变了才需要清它）。 */
-    private fun projectionOf(down: RunStep, snapshot: DeviceSnapshot, sentry: SentryObservation?): String =
+    private fun projectionOf(
+        down: RunStep,
+        snapshot: DeviceSnapshot,
+        sentry: SentryObservation?,
+    ): String =
         when (down) {
             RunStep.SENTRY -> Canonical.sentryProjection(snapshot)
             // 其余取数步没有"上游数据"意义上的输入（它们直接读设备）

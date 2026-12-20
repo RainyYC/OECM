@@ -20,7 +20,6 @@ import com.oecm.southbound.model.TopologyEntry
 import java.time.Instant
 
 internal object UsageFx {
-
     /** §3 的角色表（用于"可选按角色收窄"的用例）。 */
     val ROLE_TABLE: List<Map<String, Any?>> = OutPowerFx.ROLE_TABLE
 
@@ -32,12 +31,18 @@ internal object UsageFx {
         (1..256).map { port("PORT-1-1-$it") } +
             (1..16).map { port("PORT-1-1-B$it") } +
             listOf(
-                port("PORT-1-1-SR1"), port("PORT-1-1-SR2"),
-                port("PORT-1-1-MONT"), port("PORT-1-1-MONR"),
-                port("PORT-1-11-MONT"), port("PORT-1-11-MONR"),
-                port("PORT-1-11-ST1"), port("PORT-1-11-ST2"),
-                port("PORT-1-11-ST3"), port("PORT-1-11-ST4"),
-                port("PORT-1-71-NM"), port("PORT-1-72-NM"),
+                port("PORT-1-1-SR1"),
+                port("PORT-1-1-SR2"),
+                port("PORT-1-1-MONT"),
+                port("PORT-1-1-MONR"),
+                port("PORT-1-11-MONT"),
+                port("PORT-1-11-MONR"),
+                port("PORT-1-11-ST1"),
+                port("PORT-1-11-ST2"),
+                port("PORT-1-11-ST3"),
+                port("PORT-1-11-ST4"),
+                port("PORT-1-71-NM"),
+                port("PORT-1-72-NM"),
             )
 
     /**
@@ -49,16 +54,17 @@ internal object UsageFx {
         components: List<Component>,
         links: List<CrossLink> = emptyList(),
         fiber: List<String> = emptyList(),
-    ): DeviceSnapshot = DeviceSnapshot(
-        deviceRef = DeviceRef("OXC-1"),
-        takenAt = Instant.parse("2026-01-01T00:00:00Z"),
-        components = components,
-        opticalPorts = emptyMap(),
-        crossLinks = links,
-        topologies = fiber.map { TopologyEntry(oxcPort = it) },
-        alarms = emptyList(),
-        missingPaths = emptySet(),
-    )
+    ): DeviceSnapshot =
+        DeviceSnapshot(
+            deviceRef = DeviceRef("OXC-1"),
+            takenAt = Instant.parse("2026-01-01T00:00:00Z"),
+            components = components,
+            opticalPorts = emptyMap(),
+            crossLinks = links,
+            topologies = fiber.map { TopologyEntry(oxcPort = it) },
+            alarms = emptyList(),
+            missingPaths = emptySet(),
+        )
 }
 
 /**
@@ -73,10 +79,9 @@ internal object UsageFx {
  *    写 `"observe"` = 旧缺省（空口也报观测值）；写 `"fail"` = 严格模式（空口 ⇒ FAIL）。
  */
 internal object CfgUsage {
-
     @Suppress("LongParameterList")
     fun check11(
-        whenUnused: String? = null,   // null = 不写该键 = 缺省口径（只检查已在用的口）
+        whenUnused: String? = null, // null = 不写该键 = 缺省口径（只检查已在用的口）
         kind: String = "present_in_topologies",
         scopeRoles: List<String>? = null,
         roleRules: List<Map<String, Any?>>? = null,
@@ -102,6 +107,9 @@ internal object CfgUsage {
     }
 }
 
-internal fun runPortUsage(snapshot: DeviceSnapshot, config: Map<String, Any?>): List<CheckResult> =
+internal fun runPortUsage(
+    snapshot: DeviceSnapshot,
+    config: Map<String, Any?>,
+): List<CheckResult> =
     // 展示文本契约的守卫由 runItem 统一挂（见 FixturesBoards.kt）
     runItem(PortUsageCheckItem(), snapshot, config)

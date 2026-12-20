@@ -18,7 +18,6 @@ package com.oecm.mockdevice
 import org.w3c.dom.Element
 
 internal object EditMerge {
-
     /** 合并失败（转成 rpc-error）。 */
     data class Failure(
         val errorTag: String,
@@ -34,8 +33,11 @@ internal object EditMerge {
      * @param defaultOperation `<default-operation>`（merge / replace / none），缺省 merge。
      * @return 失败时返回 [Failure]；成功返回 null。
      */
-    fun apply(target: Element, config: Element, defaultOperation: String = DEFAULT_OPERATION): Failure? =
-        applyChildren(target, config, defaultOperation)
+    fun apply(
+        target: Element,
+        config: Element,
+        defaultOperation: String = DEFAULT_OPERATION,
+    ): Failure? = applyChildren(target, config, defaultOperation)
 
     /** `config` 子树里是否含"删除类"操作（§4.6：pending confirmed 期间禁止 delete）。 */
     fun containsDelete(config: Element): Boolean {
@@ -44,7 +46,11 @@ internal object EditMerge {
         return NetconfXml.childElements(config).any { containsDelete(it) }
     }
 
-    private fun applyChildren(target: Element, editParent: Element, defaultOperation: String): Failure? {
+    private fun applyChildren(
+        target: Element,
+        editParent: Element,
+        defaultOperation: String,
+    ): Failure? {
         for (edit in NetconfXml.childElements(editParent)) {
             val op = NetconfXml.operationOf(edit) ?: defaultOperation
             val byName = NetconfXml.childrenNamed(target, NetconfXml.name(edit))
@@ -60,14 +66,22 @@ internal object EditMerge {
 
                 "create" -> {
                     if (existing.isNotEmpty()) {
-                        return Failure("data-exists", "Data already exists for the requested node", NetconfXml.name(edit))
+                        return Failure(
+                            "data-exists",
+                            "Data already exists for the requested node",
+                            NetconfXml.name(edit),
+                        )
                     }
                     target.appendChild(NetconfXml.copyOf(target.ownerDocument, edit))
                 }
 
                 "delete" -> {
                     if (existing.isEmpty()) {
-                        return Failure("data-missing", "Data does not exist for the requested node", NetconfXml.name(edit))
+                        return Failure(
+                            "data-missing",
+                            "Data does not exist for the requested node",
+                            NetconfXml.name(edit),
+                        )
                     }
                     existing.forEach { target.removeChild(it) }
                 }
@@ -99,16 +113,24 @@ internal object EditMerge {
      * 边界（有意为之，文档化）：真机会按 YANG 校验键的存在与类型，mock 不校验；
      * 因此 mock 上"少了键的编辑"可能被当成新建，而真机会报 missing-element。
      */
-    private fun instancesMatching(edit: Element, byName: List<Element>): List<Element> {
-        val key = NetconfXml.childElements(edit).firstOrNull { NetconfXml.childElements(it).isEmpty() }
-            ?: return byName
+    private fun instancesMatching(
+        edit: Element,
+        byName: List<Element>,
+    ): List<Element> {
+        val key =
+            NetconfXml.childElements(edit).firstOrNull { NetconfXml.childElements(it).isEmpty() }
+                ?: return byName
         val keyName = NetconfXml.name(key)
         val withKey = byName.filter { NetconfXml.firstChild(it, keyName) != null }
         if (withKey.isEmpty()) return byName
         return withKey.filter { NetconfXml.firstChild(it, keyName)!!.textContent == key.textContent }
     }
 
-    private fun mergeLike(target: Element, edit: Element, existing: List<Element>): Failure? {
+    private fun mergeLike(
+        target: Element,
+        edit: Element,
+        existing: List<Element>,
+    ): Failure? {
         if (existing.isEmpty()) {
             target.appendChild(stripOperation(target.ownerDocument, edit))
             return null
@@ -124,17 +146,26 @@ internal object EditMerge {
         return applyChildren(node, edit, DEFAULT_OPERATION)
     }
 
-    private fun copyAttributes(target: Element, from: Element) {
+    private fun copyAttributes(
+        target: Element,
+        from: Element,
+    ) {
         val attrs = from.attributes
         for (i in 0 until attrs.length) {
             val a = attrs.item(i)
             if (a.localName == "operation" && a.namespaceURI == NetconfXml.BASE_NS) continue
-            if (a.namespaceURI == null) target.setAttribute(a.nodeName, a.nodeValue)
-            else target.setAttributeNS(a.namespaceURI, a.nodeName, a.nodeValue)
+            if (a.namespaceURI == null) {
+                target.setAttribute(a.nodeName, a.nodeValue)
+            } else {
+                target.setAttributeNS(a.namespaceURI, a.nodeName, a.nodeValue)
+            }
         }
     }
 
-    private fun stripOperation(doc: org.w3c.dom.Document, edit: Element): Element {
+    private fun stripOperation(
+        doc: org.w3c.dom.Document,
+        edit: Element,
+    ): Element {
         val copy = NetconfXml.copyOf(doc, edit)
         stripOperationInPlace(copy)
         return copy

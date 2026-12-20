@@ -29,7 +29,6 @@ import org.junit.jupiter.api.Test
 import org.w3c.dom.Element
 
 class ScenariosTest {
-
     private val realField = MockScenarios.of("real-field")
 
     /**
@@ -38,11 +37,17 @@ class ScenariosTest {
      * ⚠️ 只能按 `<component>` 的**第一个** `<name>` 取：一个组件里 `<name>` 出现 3 次以上
      *    （component/config/state，外加每个 property 一次），按 `<name>` 直接数会数成 3 倍。
      */
-    private fun namesOf(xml: String): List<String> = Regex("<component>\\s*<name>([^<]+)</name>")
-        .findAll(xml).map { it.groupValues[1] }.toList()
+    private fun namesOf(xml: String): List<String> =
+        Regex("<component>\\s*<name>([^<]+)</name>")
+            .findAll(xml)
+            .map { it.groupValues[1] }
+            .toList()
 
     /** 某个组件块里 `<input-power>` 的 instant 值（子串匹配会把 output-power 的 -60.0 也捞进来）。 */
-    private fun inputPowerOf(components: String, port: String): String? {
+    private fun inputPowerOf(
+        components: String,
+        port: String,
+    ): String? {
         val at = components.indexOf("<component>")
         var start = -1
         var cursor = 0
@@ -128,8 +133,11 @@ class ScenariosTest {
         assertEquals(126, litBusiness.size, "内网核查：126 个业务口带光")
 
         // 拓扑登记的口
-        val registered = Regex("<oxc-port>([^<]+)</oxc-port>").findAll(topologies)
-            .map { it.groupValues[1] }.toList()
+        val registered =
+            Regex("<oxc-port>([^<]+)</oxc-port>")
+                .findAll(topologies)
+                .map { it.groupValues[1] }
+                .toList()
         assertEquals(126, registered.size, "内网核查：topologies = 126 条")
 
         // ★ 重合：两个集合完全相同（这是"治 126 条误报"的全部依据）
@@ -156,8 +164,9 @@ class ScenariosTest {
             assertFalse(topologies.contains("<oxc-port>$port</oxc-port>"), "$port **不该**在拓扑登记里")
         }
         // 于是"带光 130 = 126 业务 + 4 哨兵"成立
-        val litCount = RealFieldData.businessPorts().count { RealFieldData.inputPowerOf(it) != "-60.0" } +
-            RealFieldData.ALWAYS_LIT.size
+        val litCount =
+            RealFieldData.businessPorts().count { RealFieldData.inputPowerOf(it) != "-60.0" } +
+                RealFieldData.ALWAYS_LIT.size
         assertEquals(130, litCount, "内网核查：带光口 130 = 126 业务 + 4 哨兵/监控")
     }
 
@@ -217,14 +226,18 @@ class ScenariosTest {
         val healthy = MockScenarios.of("healthy").reply(DataRoot.COMPONENTS)
         // ① FAN-1-96 的板型码按台账（checks-sample.yaml）修平
         assertTrue(healthy.contains("<name>FAN-1-96</name>"))
-        val fan = healthy.substring(healthy.indexOf("<name>FAN-1-96</name>"))
-            .substringBefore("</component>")
+        val fan =
+            healthy
+                .substring(healthy.indexOf("<name>FAN-1-96</name>"))
+                .substringBefore("</component>")
         assertTrue(fan.contains("<description>P1FAN</description>"), "应修成台账登记值：$fan")
         // ② 灭灯故障修平
         assertFalse(healthy.contains("<value>true</value>"), "healthy 里不该还有 property=true 的故障")
         // ③ 1-1-3 的 property 补上
-        val p3 = healthy.substring(healthy.indexOf("<name>PORT-1-1-3</name>"))
-            .substringBefore("</component>")
+        val p3 =
+            healthy
+                .substring(healthy.indexOf("<name>PORT-1-1-3</name>"))
+                .substringBefore("</component>")
         assertTrue(p3.contains("rx-port-fault") && p3.contains("tx-port-fault"), "1-1-3 应补齐 property")
         // ⑤ 台账点名却未返回的组件补上
         assertTrue(healthy.contains("<name>PSU-1-115</name>"), "应补上台账点名的 PSU-1-115")
@@ -235,8 +248,11 @@ class ScenariosTest {
     fun `healthy has no loss of signal facts`() {
         val healthy = MockScenarios.of("healthy")
         val components = healthy.reply(DataRoot.COMPONENTS)
-        val registered = Regex("<oxc-port>([^<]+)</oxc-port>")
-            .findAll(healthy.reply(DataRoot.TOPOLOGIES)).map { it.groupValues[1] }.toList()
+        val registered =
+            Regex("<oxc-port>([^<]+)</oxc-port>")
+                .findAll(healthy.reply(DataRoot.TOPOLOGIES))
+                .map { it.groupValues[1] }
+                .toList()
         assertTrue(registered.isNotEmpty())
         // ⚠️ 跳过**悬空登记**（拓扑登记了、设备上却没有这个组件）：sample 里的 `PORT-9-9-9`
         //    就是这种故意留的形态，它没有光叶是应该的（它连组件都不是）。
@@ -273,9 +289,14 @@ class ScenariosTest {
      * ⚠️ 这是一个**显式清单**，不是"从数据里推导出来的"：判据要的正是"业务口每口恒两条"，
      *    而"哪些口算业务口"若也从同一份数据推，断言就变成同义反复（数据少写一个口也照样绿）。
      */
-    private val sampleBusinessPorts = listOf(
-        "PORT-1-1-1", "PORT-1-1-2", "PORT-1-1-3", "PORT-1-1-255", "PORT-1-1-256",
-    )
+    private val sampleBusinessPorts =
+        listOf(
+            "PORT-1-1-1",
+            "PORT-1-1-2",
+            "PORT-1-1-3",
+            "PORT-1-1-255",
+            "PORT-1-1-256",
+        )
 
     @Test
     @DisplayName("★★ sample / healthy：业务口每口 in/out 两条 sentry-config，取值全 NORMAL")
@@ -283,7 +304,14 @@ class ScenariosTest {
         listOf("sample", "healthy").forEach { name ->
             val xml = MockScenarios.of(name).reply(DataRoot.COMPONENTS)
             SentryShape.assertBusinessSentryShape(name, xml, sampleBusinessPorts)
-            val states = SentryShape.componentsByName(xml).values.flatMap { SentryShape.sentriesOf(it) }.map { it.state }.toSet()
+            val states =
+                SentryShape
+                    .componentsByName(
+                        xml,
+                    ).values
+                    .flatMap { SentryShape.sentriesOf(it) }
+                    .map { it.state }
+                    .toSet()
             assertEquals(setOf("NORMAL"), states, "$name 的 sentry-state 应全为 NORMAL（sample 不演示过渡态）")
         }
     }
@@ -293,7 +321,14 @@ class ScenariosTest {
     fun `real field business ports carry in out sentry entries`() {
         val xml = realField.reply(DataRoot.COMPONENTS)
         SentryShape.assertBusinessSentryShape("real-field", xml, RealFieldData.businessPorts())
-        val states = SentryShape.componentsByName(xml).values.flatMap { SentryShape.sentriesOf(it) }.map { it.state }.toSet()
+        val states =
+            SentryShape
+                .componentsByName(
+                    xml,
+                ).values
+                .flatMap { SentryShape.sentriesOf(it) }
+                .map { it.state }
+                .toSet()
         assertEquals(setOf("NORMAL"), states, "real-field 的 sentry-state 应全为 NORMAL")
     }
 
@@ -307,7 +342,8 @@ class ScenariosTest {
         val comps = SentryShape.componentsByName(xml)
         val oxc = comps.filterValues { c -> SentryShape.sentriesOf(c).any { it.state == "OXC_EXIST" } }.keys
         assertEquals(
-            setOf("PORT-1-1-255", "PORT-1-1-256"), oxc,
+            setOf("PORT-1-1-255", "PORT-1-1-256"),
+            oxc,
             "OXC_EXIST 只该出现在 sample 那条 TWO_WAY 交叉的两端（§4.7：被交叉波及的口）",
         )
         // 状态是"每口"的事实：一个口的 in/out 两条必须同为 OXC_EXIST，不能只改一条
@@ -318,7 +354,11 @@ class ScenariosTest {
                 "$port 的 in/out 两条都应是 OXC_EXIST",
             )
         }
-        val states = comps.values.flatMap { SentryShape.sentriesOf(it) }.map { it.state }.toSet()
+        val states =
+            comps.values
+                .flatMap { SentryShape.sentriesOf(it) }
+                .map { it.state }
+                .toSet()
         assertEquals(setOf("NORMAL", "OXC_EXIST"), states, "取值域应恰是 §八 假定 3 的两种")
 
         // ★ 与 sample 的差异**只有**那 4 处状态（不是另造一份数据 ⇒ 两份不会分叉）

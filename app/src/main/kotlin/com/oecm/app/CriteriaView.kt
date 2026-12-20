@@ -34,11 +34,14 @@ import com.oecm.engine.CheckRun
 import com.oecm.engine.InspectionReport
 
 internal object CriteriaView {
-
     /** 判据里"值得摊开"的取值键（§14.1 的取值字段 + 各检查项的补充键）。 */
-    private val VALUE_KEYS = listOf(
-        "value", "value_dbm", "values", "when_unused",
-    )
+    private val VALUE_KEYS =
+        listOf(
+            "value",
+            "value_dbm",
+            "values",
+            "when_unused",
+        )
 
     /** 报告里"逐项判据来源"的小节标题（测试按它定位这一段）。 */
     const val TITLE: String = "=== 本次判据来源（逐项，只列跑过的项）==="
@@ -49,7 +52,10 @@ internal object CriteriaView {
      * @param report 引擎产出的报告（用它的 [InspectionReport.reports] 决定"哪些项真跑了"）
      * @param runs 计划里的执行项（提供每项拿到的 [com.oecm.plugin.CheckConfigView]）
      */
-    fun render(report: InspectionReport, runs: List<CheckRun>): List<String> {
+    fun render(
+        report: InspectionReport,
+        runs: List<CheckRun>,
+    ): List<String> {
         val byId = runs.associateBy { it.checkId }
         return buildList {
             add(TITLE)
@@ -80,7 +86,8 @@ internal object CriteriaView {
                 rule[key]?.let { v -> ruleText += "$key=${renderValue(v)}" }
             }
             // §14.1 之外的键：原样列出（不解释），读者据此知道该项有插件侧补充键
-            rule.keys.map { it.toString() }
+            rule.keys
+                .map { it.toString() }
                 .filterNot { it == "kind" || it in VALUE_KEYS }
                 .sorted()
                 .forEach { key -> ruleText += "$key=${renderValue(rule[key])}" }
@@ -92,11 +99,12 @@ internal object CriteriaView {
         (raw["metric"] as? String)?.let { parts += "metric=$it" }
 
         val where = raw["where"] as? Map<*, *>
-        parts += if (where.isNullOrEmpty()) {
-            "范围=不限定"
-        } else {
-            "范围=" + where.entries.joinToString("；") { (k, v) -> "$k=${renderValue(v)}" }
-        }
+        parts +=
+            if (where.isNullOrEmpty()) {
+                "范围=不限定"
+            } else {
+                "范围=" + where.entries.joinToString("；") { (k, v) -> "$k=${renderValue(v)}" }
+            }
 
         if (raw.containsKey("cross_aware")) parts += "cross_aware=${raw["cross_aware"]}"
         (raw["role_overrides"] as? List<*>)?.let { parts += "role_overrides=${it.size} 条" }
@@ -117,18 +125,20 @@ internal object CriteriaView {
      *    `present_in_topologies` 是新扩展（名字里没有"光功率/使用"这类常识线索），
      *    `equals_when_idle` 的"空闲"曾被真机证据证伪（不注一句容易被读成"交叉里的空闲"）。
      */
-    private fun kindGloss(kind: String): String = when (kind) {
-        "power_by_fiber_presence" -> "（在布纤登记中 ⇒ 期望有光；不在 ⇒ 期望无光）"
-        "present_in_topologies" -> "（是否在布纤登记中；缺省仅报告观测值）"
-        "equals_when_idle" -> "（空闲 ⇒ 期望无光）"
-        else -> ""
-    }
+    private fun kindGloss(kind: String): String =
+        when (kind) {
+            "power_by_fiber_presence" -> "（在布纤登记中 ⇒ 期望有光；不在 ⇒ 期望无光）"
+            "present_in_topologies" -> "（是否在布纤登记中；缺省仅报告观测值）"
+            "equals_when_idle" -> "（空闲 ⇒ 期望无光）"
+            else -> ""
+        }
 
     /** 集合用 `[a, b]`，标量原样；**不做单位换算、不做数值格式化**（避免"看起来处理过"）。 */
-    private fun renderValue(v: Any?): String = when (v) {
-        null -> "null"
-        is List<*> -> v.joinToString(", ", "[", "]") { renderValue(it) }
-        is Map<*, *> -> v.entries.joinToString(", ", "{", "}") { (k, value) -> "$k=${renderValue(value)}" }
-        else -> v.toString()
-    }
+    private fun renderValue(v: Any?): String =
+        when (v) {
+            null -> "null"
+            is List<*> -> v.joinToString(", ", "[", "]") { renderValue(it) }
+            is Map<*, *> -> v.entries.joinToString(", ", "{", "}") { (k, value) -> "$k=${renderValue(value)}" }
+            else -> v.toString()
+        }
 }

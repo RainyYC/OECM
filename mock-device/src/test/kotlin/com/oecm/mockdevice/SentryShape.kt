@@ -24,7 +24,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.w3c.dom.Element
 
 internal object SentryShape {
-
     /** §八 假定 3：目前只见过的两种 `sentry-state`。 */
     val STATES: Set<String> = setOf("NORMAL", "OXC_EXIST")
 
@@ -73,22 +72,29 @@ internal object SentryShape {
      *   · 命名空间是 dc-oxc-interface；
      *   · 带 sentry-config 的口**恰好**是业务口（SR/MON/ST/网管口没有，§1.3 的角色事实）。
      */
-    fun assertBusinessSentryShape(scenario: String, xml: String, businessPorts: List<String>) {
+    fun assertBusinessSentryShape(
+        scenario: String,
+        xml: String,
+        businessPorts: List<String>,
+    ) {
         val comps = componentsByName(xml)
         businessPorts.forEach { port ->
             val comp = comps[port] ?: error("$scenario 里没有业务口 $port")
             val sentries = sentriesOf(comp)
             assertEquals(
-                2, sentries.size,
+                2,
+                sentries.size,
                 "$scenario/$port：业务口恒有 in/out 两条 sentry-config（§八 假定 1），实际 ${sentries.size}",
             )
             assertEquals(
-                setOf("in", "out"), sentries.map { it.dir }.toSet(),
+                setOf("in", "out"),
+                sentries.map { it.dir }.toSet(),
                 "$scenario/$port 的 dir 应恰是 {in,out}，实际 ${sentries.map { it.dir }}",
             )
             sentries.forEach { s ->
                 assertEquals(
-                    listOf("dir", "sentry-state"), s.childNames,
+                    listOf("dir", "sentry-state"),
+                    s.childNames,
                     "$scenario/$port：sentry-state 必须与 key 叶 dir 同级（§八 假定 2），实际子元素 ${s.childNames}",
                 )
                 assertTrue(s.state in STATES, "$scenario/$port 的 sentry-state 越界：${s.state}")

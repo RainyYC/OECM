@@ -44,8 +44,9 @@ import java.time.Clock
 import java.time.Instant
 
 /** 内存里的报告存放点。线程安全（HTTP 线程与巡检线程会同时碰它）。 */
-class ReportHub(private val clock: Clock = Clock.systemUTC()) {
-
+class ReportHub(
+    private val clock: Clock = Clock.systemUTC(),
+) {
     /**
      * 一份已收到的报告 + 它**被收到的时刻**（不是报告自己的 startedAt，见文件头）。
      *
@@ -65,7 +66,10 @@ class ReportHub(private val clock: Clock = Clock.systemUTC()) {
     private var latest: Stored? = null
 
     /** 存入一份报告（连同这一轮前置哨兵的结局）；返回存入的条目。 */
-    fun put(report: InspectionReport, sentry: SentryProgress? = null): Stored {
+    fun put(
+        report: InspectionReport,
+        sentry: SentryProgress? = null,
+    ): Stored {
         val stored = Stored(report, Instant.now(clock), sentry)
         synchronized(lock) {
             byDevice[report.device.opaqueId] = stored

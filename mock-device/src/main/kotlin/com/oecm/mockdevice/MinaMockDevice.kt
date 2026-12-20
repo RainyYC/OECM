@@ -22,7 +22,6 @@ import org.apache.sshd.server.auth.password.PasswordAuthenticator
 import org.apache.sshd.server.auth.pubkey.PublickeyAuthenticator
 import org.apache.sshd.server.channel.ChannelSession
 import org.apache.sshd.server.command.Command
-import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
 import org.apache.sshd.server.subsystem.SubsystemFactory
 import java.io.IOException
 import java.io.InputStream
@@ -34,8 +33,9 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-internal class MinaMockDevice(private val config: MockDeviceConfig) : MockDeviceHandle {
-
+internal class MinaMockDevice(
+    private val config: MockDeviceConfig,
+) : MockDeviceHandle {
     private val sshd: SshServer = SshServer.setUpDefaultServer()
 
     /** 收到的 RPC 原文（跨会话共享，按到达顺序）。 */
@@ -53,15 +53,17 @@ internal class MinaMockDevice(private val config: MockDeviceConfig) : MockDevice
     /** 主机密钥（在 [start] 时加载/生成；指纹与路径都从这里对外报出）。 */
     private lateinit var hostKey: HostKey.Loaded
 
-    private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "mock-device-timer").apply { isDaemon = true }
-    }
+    private val timer: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "mock-device-timer").apply { isDaemon = true }
+        }
 
-    private val rollbackScheduler = RollbackScheduler { seconds, action ->
-        val future = timer.schedule(Runnable { action() }, seconds, TimeUnit.SECONDS)
-        val cancel: () -> Unit = { future.cancel(false) }
-        cancel
-    }
+    private val rollbackScheduler =
+        RollbackScheduler { seconds, action ->
+            val future = timer.schedule(Runnable { action() }, seconds, TimeUnit.SECONDS)
+            val cancel: () -> Unit = { future.cancel(false) }
+            cancel
+        }
 
     override val host: String get() = HOST
 
@@ -102,16 +104,18 @@ internal class MinaMockDevice(private val config: MockDeviceConfig) : MockDevice
         // ⚠️ 落盘是"客户端能配出真实信任锚"的前提，见 HostKey 的文件头。
         hostKey = HostKey.loadOrCreate(config.hostKeyPath)
         sshd.keyPairProvider = hostKey.provider
-        sshd.passwordAuthenticator = PasswordAuthenticator { user, pass, _ ->
-            passwordAttempts.incrementAndGet()
-            user == config.username && pass == config.password
-        }
+        sshd.passwordAuthenticator =
+            PasswordAuthenticator { user, pass, _ ->
+                passwordAttempts.incrementAndGet()
+                user == config.username && pass == config.password
+            }
         // 只认口令：公钥路径对 mock 没有价值，关掉可减少"意外连上"的路径。
         // ⚠️ 仍然**计数**：OECM 侧的"只用口令认证"这条性质，唯一的证据就是这里恒为 0。
-        sshd.publickeyAuthenticator = PublickeyAuthenticator { _, _, _ ->
-            pubkeyAttempts.incrementAndGet()
-            false
-        }
+        sshd.publickeyAuthenticator =
+            PublickeyAuthenticator { _, _, _ ->
+                pubkeyAttempts.incrementAndGet()
+                false
+            }
         sshd.subsystemFactories = listOf(NetconfSubsystemFactory(this))
         sshd.shellFactory = null // 只提供 netconf subsystem，不给 shell/exec
         sshd.commandFactory = null
@@ -148,7 +152,6 @@ internal class MinaMockDevice(private val config: MockDeviceConfig) : MockDevice
 internal class NetconfSubsystemFactory(
     private val device: MinaMockDevice,
 ) : SubsystemFactory {
-
     override fun getName(): String = SUBSYSTEM_NAME
 
     override fun createSubsystem(channel: ChannelSession): Command = NetconfSubsystem(device, channel)
@@ -169,7 +172,6 @@ internal class NetconfSubsystem(
     private val device: MinaMockDevice,
     private val channel: ChannelSession,
 ) : Command {
-
     private var input: InputStream? = null
     private var output: OutputStream? = null
     private var exitCallback: ExitCallback? = null
@@ -195,13 +197,17 @@ internal class NetconfSubsystem(
         exitCallback = callback
     }
 
-    override fun start(channel: ChannelSession, env: Environment) {
+    override fun start(
+        channel: ChannelSession,
+        env: Environment,
+    ) {
         running = true
         val protocol = device.newSession()
-        worker = Thread({ serve(protocol) }, "mock-device-netconf").apply {
-            isDaemon = true
-            start()
-        }
+        worker =
+            Thread({ serve(protocol) }, "mock-device-netconf").apply {
+                isDaemon = true
+                start()
+            }
     }
 
     override fun destroy(channel: ChannelSession) {
@@ -223,11 +229,12 @@ internal class NetconfSubsystem(
             write(outS, protocol.hello(), chunked = false)
 
             while (running) {
-                val n = try {
-                    inS.read(buf)
-                } catch (e: IOException) {
-                    break
-                }
+                val n =
+                    try {
+                        inS.read(buf)
+                    } catch (e: IOException) {
+                        break
+                    }
                 if (n < 0) break
                 if (n == 0) continue
 
@@ -283,7 +290,11 @@ internal class NetconfSubsystem(
         return !outcome.closeChannel
     }
 
-    private fun write(outS: OutputStream, reply: String, chunked: Boolean) {
+    private fun write(
+        outS: OutputStream,
+        reply: String,
+        chunked: Boolean,
+    ) {
         val bytes = reply.toByteArray(StandardCharsets.UTF_8)
         if (chunked) {
             ChunkedFraming.write(bytes, outS)

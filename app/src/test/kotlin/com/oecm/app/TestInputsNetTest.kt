@@ -39,7 +39,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class TestInputsNetTest {
-
     private fun repoRoot(): Path {
         var p: Path? = Path.of("").toAbsolutePath()
         while (p != null) {
@@ -65,8 +64,10 @@ class TestInputsNetTest {
 
     /** 构建脚本里所有 `inputs.file(...)` / `inputs.files(...)` 的**实参文本**（只看代码）。 */
     private fun declaredInputArgs(script: String): List<String> =
-        Regex("""inputs\.(?:file|files)\(([^)]*)\)""").findAll(codeOnly(script))
-            .map { it.groupValues[1].trim() }.toList()
+        Regex("""inputs\.(?:file|files)\(([^)]*)\)""")
+            .findAll(codeOnly(script))
+            .map { it.groupValues[1].trim() }
+            .toList()
 
     /**
      * 脚本里 `val <名字> = …file("<路径字面量>")…` 的映射。
@@ -75,11 +76,15 @@ class TestInputsNetTest {
      * 所以判据必须先解析出"这个变量指向哪条路径"，否则会得出"没声明"的错误结论。
      */
     private fun valToLiteral(script: String): Map<String, String> =
-        Regex("""val\s+(\w+)\s*=[^\n]*?file\(\"([^\"]+)\"\)""").findAll(codeOnly(script))
+        Regex("""val\s+(\w+)\s*=[^\n]*?file\(\"([^\"]+)\"\)""")
+            .findAll(codeOnly(script))
             .associate { it.groupValues[1] to it.groupValues[2] }
 
     /** 脚本里是否把"路径字面量 [literal]"声明成了输入（支持"声明引用变量"的写法）。 */
-    private fun inputsContainPath(script: String, literal: String): Boolean {
+    private fun inputsContainPath(
+        script: String,
+        literal: String,
+    ): Boolean {
         val vals = valToLiteral(script)
         return declaredInputArgs(script).any { arg ->
             arg.contains("\"$literal\"") || vals.any { (name, path) -> path == literal && arg.contains(name) }
@@ -199,9 +204,10 @@ class TestInputsNetTest {
         assertTrue(inputsContainPath(script, jsPath), "前提：删之前声明是在的")
 
         // 模拟变异：删掉那两行声明（正是工具做的那种变异）
-        val mutated = script
-            .replace("""    inputs.file(panelClientJs).withPropertyName("panelClientJs")""", "")
-            .replace("""    inputs.files(trackedSources).withPropertyName("repoTrackedSources")""", "")
+        val mutated =
+            script
+                .replace("""    inputs.file(panelClientJs).withPropertyName("panelClientJs")""", "")
+                .replace("""    inputs.files(trackedSources).withPropertyName("repoTrackedSources")""", "")
         assertFalse(
             mutated == script,
             "自检失败：没能在脚本文本里找到那两行声明 —— 判据的匹配方式已经与脚本脱节，" +

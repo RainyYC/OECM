@@ -30,18 +30,17 @@ package com.oecm.app
 
 import com.oecm.engine.CheckEngineImpl
 import com.oecm.engine.CheckRun
+import com.oecm.engine.InspectionReport
 import com.oecm.engine.NetconfSnapshotLoader
 import com.oecm.host.config.ChecksConfigYaml
 import com.oecm.plugin.SentryObservation
 import com.oecm.southbound.model.CheckStatus
 import com.oecm.southbound.model.DeviceRef
 import com.oecm.southbound.model.DeviceSnapshot
-import com.oecm.engine.InspectionReport
 import java.time.Clock
 import java.time.Instant
 
 internal object InspectionConclusion {
-
     /** 一次实时结论（或"为什么给不出"）。 */
     sealed interface Outcome {
         data class Ok(
@@ -59,13 +58,19 @@ internal object InspectionConclusion {
         }
 
         /** 某几类数据从没取过（唯一该拒绝的情形）。 */
-        data class MissingData(val kinds: List<String>) : Outcome
+        data class MissingData(
+            val kinds: List<String>,
+        ) : Outcome
 
         /** 判据配置缺失/不合法。 */
-        data class BadConfig(val message: String) : Outcome
+        data class BadConfig(
+            val message: String,
+        ) : Outcome
 
         /** 判定过程抛异常。 */
-        data class Failed(val message: String) : Outcome
+        data class Failed(
+            val message: String,
+        ) : Outcome
     }
 
     /**
@@ -83,12 +88,13 @@ internal object InspectionConclusion {
         sentry: SentryObservation? = null,
     ): Outcome {
         val data = runtime.deviceData
-        val kinds = listOf(
-            DeviceDataStore.Kind.COMPONENTS,
-            DeviceDataStore.Kind.LINKS,
-            DeviceDataStore.Kind.TOPOLOGIES,
-            DeviceDataStore.Kind.ALARMS,
-        )
+        val kinds =
+            listOf(
+                DeviceDataStore.Kind.COMPONENTS,
+                DeviceDataStore.Kind.LINKS,
+                DeviceDataStore.Kind.TOPOLOGIES,
+                DeviceDataStore.Kind.ALARMS,
+            )
         // ★ 有**任意一类**数据就出结论：缺的那几类标灰（用户要"采集后能看到采了什么"）。
         //    一类都没有 ⇒ 才拒绝（这时确实无可显示）。
         val rebuilt = data.rebuildPartial(device) ?: return Outcome.MissingData(kinds)
@@ -98,10 +104,12 @@ internal object InspectionConclusion {
         // ★ 本轮哨兵的观察值（可能没有）：有它 #8/#9 才判"这次跑过的结果"，没有就是设备遗留值
         val sentryObs = readSentryObservation(data, device)
 
-        val checksPath = config.checksConfigPath
-            ?: return Outcome.BadConfig("没有配置判据文件（§14）：请给出 ${ConfigKeys.CHECKS_CONFIG}=<checks.yaml>")
-        val allRuns: List<CheckRun> = buildRuns(runtime, checksPath)
-            ?: return Outcome.BadConfig("判据配置不合法：$checksPath（详见服务端日志）")
+        val checksPath =
+            config.checksConfigPath
+                ?: return Outcome.BadConfig("没有配置判据文件（§14）：请给出 ${ConfigKeys.CHECKS_CONFIG}=<checks.yaml>")
+        val allRuns: List<CheckRun> =
+            buildRuns(runtime, checksPath)
+                ?: return Outcome.BadConfig("判据配置不合法：$checksPath（详见服务端日志）")
 
         // ★ 缺哪类数据 ⇒ **依赖它的检查项不跑**，记成"还没采集"。
         //   ⚠️ 绝不能拿空数据去跑：拿空告警列表跑"黑名单里不能有 X"，结论必然是 PASS ——
@@ -109,24 +117,34 @@ internal object InspectionConclusion {
         val (runnable, blocked) = allRuns.partition { run -> neededKindsOf(run).none { it in missing } }
         val runs: List<CheckRun> = runnable
 
-        val computed = try {
-            kotlinx.coroutines.runBlocking {
-                CheckEngineImpl(NetconfSnapshotLoader({ error("结论只是视图，不取数") }, clock = clock), clock)
-                    .conclude(device = DeviceRef(device), snapshot = snapshot, checks = runs, sentry = sentry ?: sentryObs)
+        val computed =
+            try {
+                kotlinx.coroutines.runBlocking {
+                    CheckEngineImpl(NetconfSnapshotLoader({ error("结论只是视图，不取数") }, clock = clock), clock)
+                        .conclude(
+                            device = DeviceRef(device),
+                            snapshot = snapshot,
+                            checks = runs,
+                            sentry =
+                                sentry ?: sentryObs,
+                        )
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                return Outcome.Failed("判定执行失败：${e.javaClass.simpleName}: ${e.message}")
             }
-        } catch (e: Throwable) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            return Outcome.Failed("判定执行失败：${e.javaClass.simpleName}: ${e.message}")
-        }
 
         // 被"缺数据"挡下的检查项：如实列进 notRun（面板按"缺失"呈现，不是绿色通过）
-        val skipped = blocked.map { run ->
-            InspectionReport.NotRun(
-                checkId = run.checkId,
-                reason = InspectionReport.NotRunReason.DATA_NOT_COLLECTED,
-                detail = "判断这一项需要的${neededKindsOf(run).filter { it in missing }.joinToString("、") { kindLabel(it) }}还没采集",
-            )
-        }
+        val skipped =
+            blocked.map { run ->
+                InspectionReport.NotRun(
+                    checkId = run.checkId,
+                    reason = InspectionReport.NotRunReason.DATA_NOT_COLLECTED,
+                    detail = "判断这一项需要的${neededKindsOf(
+                        run,
+                    ).filter { it in missing }.joinToString("、") { kindLabel(it) }}还没采集",
+                )
+            }
         val report = computed.copy(notRun = computed.notRun + skipped)
 
         val pass = report.reports.sumOf { r -> r.results.count { it.status == CheckStatus.PASS } }
@@ -153,9 +171,15 @@ internal object InspectionConclusion {
      */
     private fun neededKindsOf(run: CheckRun): List<String> {
         val needed = LinkedHashSet<String>()
-        val metric = run.config.get("metric")?.trim().orEmpty()
+        val metric =
+            run.config
+                .get("metric")
+                ?.trim()
+                .orEmpty()
         when {
-            metric.startsWith("components") || metric.startsWith("optical_port") -> needed += DeviceDataStore.Kind.COMPONENTS
+            metric.startsWith("components") || metric.startsWith("optical_port") ->
+                needed +=
+                    DeviceDataStore.Kind.COMPONENTS
             metric.startsWith("system.alarms") -> needed += DeviceDataStore.Kind.ALARMS
             metric.startsWith("topologies") -> needed += DeviceDataStore.Kind.TOPOLOGIES
             metric.startsWith("links") || metric.startsWith("cross") -> needed += DeviceDataStore.Kind.LINKS
@@ -169,24 +193,29 @@ internal object InspectionConclusion {
         // `cross_aware: true` = 本项要用交叉成员判断"空闲"（§2/§13.3）
         // ⚠️ YAML 里可能给布尔，也可能给字符串（`cross_aware: "true"`）——两种都认
         val crossAware = run.config.raw()["cross_aware"]
-        val crossAwareOn = crossAware == true || (crossAware as? String)?.trim()?.equals("true", ignoreCase = true) == true
+        val crossAwareOn =
+            crossAware == true || (crossAware as? String)?.trim()?.equals("true", ignoreCase = true) == true
         if (crossAwareOn) needed += DeviceDataStore.Kind.LINKS
         return needed.toList()
     }
 
     /** 从 `device_data` 里读回哨兵观察值（没有 ⇒ null）。 */
-    private fun readSentryObservation(data: DeviceDataStore, device: String): SentryObservation? {
+    private fun readSentryObservation(
+        data: DeviceDataStore,
+        device: String,
+    ): SentryObservation? {
         val slice = data.read(device, DeviceDataStore.Kind.SENTRY) ?: return null
         return CurrentDataWriter.readSentry(slice.payload.toString(Charsets.UTF_8))
     }
 
-    private fun kindLabel(kind: String): String = when (kind) {
-        DeviceDataStore.Kind.COMPONENTS -> "组件数据"
-        DeviceDataStore.Kind.LINKS -> "交叉链路数据"
-        DeviceDataStore.Kind.TOPOLOGIES -> "拓扑登记数据"
-        DeviceDataStore.Kind.ALARMS -> "当前告警数据"
-        else -> kind
-    }
+    private fun kindLabel(kind: String): String =
+        when (kind) {
+            DeviceDataStore.Kind.COMPONENTS -> "组件数据"
+            DeviceDataStore.Kind.LINKS -> "交叉链路数据"
+            DeviceDataStore.Kind.TOPOLOGIES -> "拓扑登记数据"
+            DeviceDataStore.Kind.ALARMS -> "当前告警数据"
+            else -> kind
+        }
 
     /** 判定变化 ⇒ 追加一条结论记录（回答"结论什么时候变过"）。 */
     private fun recordIfChanged(
@@ -213,8 +242,10 @@ internal object InspectionConclusion {
                     notRun = report.notRun.size,
                     verdict = verdict,
                     rulesDigest = "sha256:" + Canonical.digest(basedOn.keys.sorted().joinToString(",")),
-                    inputsDigest = basedOn.entries.sortedBy { it.key }
-                        .joinToString(",") { "${it.key}@${it.value}" },
+                    inputsDigest =
+                        basedOn.entries
+                            .sortedBy { it.key }
+                            .joinToString(",") { "${it.key}@${it.value}" },
                     actor = "view",
                     reason = null,
                 ),
@@ -230,13 +261,17 @@ internal object InspectionConclusion {
      *    `checksWithResults=0 / notRun=11` 的**空报告**，而且不报错。
      *    与 `InspectionRunner` 那一处（`.associateBy { it.id }`）必须同口径。
      */
-    private fun buildRuns(runtime: AppRuntime, checksPath: java.nio.file.Path): List<CheckRun>? {
+    private fun buildRuns(
+        runtime: AppRuntime,
+        checksPath: java.nio.file.Path,
+    ): List<CheckRun>? {
         val available = AppMain.checkItemsOf(runtime).associateBy { it.id }
-        val parsed = ChecksConfigYaml.parseFile(
-            checksPath,
-            declaredPluginKeys = ChecksConfigYaml.declaredKeysOf(available.values),
-            declaredPluginKinds = ChecksConfigYaml.declaredKindsOf(available.values),
-        )
+        val parsed =
+            ChecksConfigYaml.parseFile(
+                checksPath,
+                declaredPluginKeys = ChecksConfigYaml.declaredKeysOf(available.values),
+                declaredPluginKinds = ChecksConfigYaml.declaredKindsOf(available.values),
+            )
         if (!parsed.ok) return null
         val document = parsed.document ?: return null
         val plan = CheckPlan.build(available = available, configFor = { document.viewFor(it) })

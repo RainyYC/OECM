@@ -33,15 +33,14 @@
  */
 package com.oecm.app
 
-import com.oecm.host.security.DeviceCredential
 import com.oecm.host.device.DeviceProfile
+import com.oecm.host.security.DeviceCredential
 import com.oecm.southbound.transport.NetconfTransport
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import java.time.Clock
 
 /** `serve` 的启动阶段（跑 `--check` 那一次）。 */
 internal object ServeCommand {
-
     /**
      * 若给了 `--check`，跑一次巡检并把报告留在 [AppRuntime.reportHub]。
      *
@@ -69,17 +68,18 @@ internal object ServeCommand {
 
         // ⚠️ 走的是与 `check run` **同一条**路径（准入判定/配置校验/计划/传输/引擎都在 [CheckRunCommand.inspect] 里）：
         //    自己再拼一遍会在某次改动后分叉，而分叉的症状是"某个入口绕过了准入判定"。
-        val outcome = CheckRunCommand.inspect(
-            config = config,
-            runtime = runtime,
-            deviceId = deviceId,
-            useMockDevice = cmd.mockDevice,
-            env = env,
-            out = out,
-            err = err,
-            clock = clock,
-            transportFactory = transportFactory,
-        )
+        val outcome =
+            CheckRunCommand.inspect(
+                config = config,
+                runtime = runtime,
+                deviceId = deviceId,
+                useMockDevice = cmd.mockDevice,
+                env = env,
+                out = out,
+                err = err,
+                clock = clock,
+                transportFactory = transportFactory,
+            )
 
         return when (outcome) {
             is InspectionOutcome.Stalled -> {

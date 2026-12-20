@@ -23,7 +23,6 @@ import java.math.BigDecimal
  * ⚠️ 本组断言【需要 A 的实现】。A 未落地时整组跳过（skipped），不报失败。
  */
 class UnitNormalizationTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -33,7 +32,10 @@ class UnitNormalizationTest {
         return p!!
     }
 
-    private fun parsePort(fixture: String, component: String): OpticalPort {
+    private fun parsePort(
+        fixture: String,
+        component: String,
+    ): OpticalPort {
         val result = parser().parseComponents(Fixtures.read(fixture))
         val port = result.opticalPorts[component]
         assertNotNull(port, "应解析出 $component 的光口，实际 key 集合=${result.opticalPorts.keys}")
@@ -47,7 +49,6 @@ class UnitNormalizationTest {
     @Nested
     @DisplayName("阈值归一化：0.1dBm -> dBm（§5.5 第 2 类）")
     inner class ThresholdNormalization {
-
         @Test
         @DisplayName("PORT-1-1-1 的 134.0/0.0(0.1dBm) 必须归一化为 13.4/0.0 dBm —— 不是 134 dBm")
         fun `named sample normalizes to 13 point 4`() {
@@ -60,11 +61,15 @@ class UnitNormalizationTest {
             //    "某个特定 double" 上。容差 1e-9 既放过浮点表示误差，
             //    又能抓住"忘了归一化"（偏差 120.6）与"归一化了两次"（偏差 12.06）。
             assertEquals(
-                13.4, alm!!.highDbm!!, Tolerance.DBM,
+                13.4,
+                alm!!.highDbm!!,
+                Tolerance.DBM,
                 "POWER_ALM high 必须是 13.4 dBm。若得到 134.0，是把 0.1dBm 当 dBm 直读了",
             )
             assertEquals(
-                0.0, alm.lowDbm!!, Tolerance.DBM,
+                0.0,
+                alm.lowDbm!!,
+                Tolerance.DBM,
                 "POWER_ALM low 必须是 0.0 dBm",
             )
 
@@ -88,7 +93,8 @@ class UnitNormalizationTest {
             // 真正的 API 级约束由 separatorSampleCatchesDoubleDivisionPath 承担。
             val expected = DbmNormalizer.toDbmDouble("134.0")
             assertEquals(
-                BigDecimal(expected), BigDecimal(alm.highDbm!!),
+                BigDecimal(expected),
+                BigDecimal(alm.highDbm!!),
                 "归一化结果必须与 BigDecimal(原文).movePointLeft(1) 逐位一致",
             )
         }
@@ -103,12 +109,14 @@ class UnitNormalizationTest {
             val canonical = DbmNormalizer.toDbmDouble("134.6")
             val naive = DbmNormalizer.naiveDoubleDivision("134.6")
             assertNotEquals(
-                canonical, naive,
+                canonical,
+                naive,
                 "本样本的前提：两条路径必须产出不同的 double，否则它抓不到错实现",
             )
 
             assertEquals(
-                BigDecimal(canonical), BigDecimal(alm.highDbm!!),
+                BigDecimal(canonical),
+                BigDecimal(alm.highDbm!!),
                 "134.6 -> 13.46 必须是【精确】的 BigDecimal 结果。若得到 13.459999999999999，" +
                     "说明实现先转了 Double 再除 —— 这正是文档 §5.5 那条断言想抓、但用 134.0 抓不到的错误。" +
                     "（134.0 是 10 的整数倍，两条路径产出逐位相同的 double）",
@@ -117,7 +125,8 @@ class UnitNormalizationTest {
             // 负值分离器：-60.6 -> 精确的 -6.06；Double 路径给 -6.0600000000000005
             val low = alm.lowDbm!!
             assertEquals(
-                BigDecimal(DbmNormalizer.toDbmDouble("-60.6")), BigDecimal(low),
+                BigDecimal(DbmNormalizer.toDbmDouble("-60.6")),
+                BigDecimal(low),
                 "-60.6 -> -6.06 必须是精确结果，不得带 Double 除法误差",
             )
             assertTrue(
@@ -150,7 +159,6 @@ class UnitNormalizationTest {
     @Nested
     @DisplayName("单位反例：功率 vs 衰减（§5.5 第 1 类 / §1.4-6）")
     inner class InverseSample {
-
         @Test
         @DisplayName("★ PORT-1-1-256：input-power=-60.0(dBm) 与 atten=60.0(0.1dBm) 数值相等但【不可通用】")
         fun `inverseSamplePinpointsTwoDistinctEntryPoints`() {
@@ -160,14 +168,18 @@ class UnitNormalizationTest {
             val input = port.inputPower
             assertNotNull(input, "input-power 叶存在，应解析出 OpticalPower（值为 -60.0 也是真实值）")
             assertEquals(
-                -60.0, input!!.instant, Tolerance.DBM,
+                -60.0,
+                input!!.instant,
+                Tolerance.DBM,
                 "input-power 是 dBm，必须原样保留 -60.0。若得到 -6.0，说明对它误做了 /10 —— " +
                     "「无光」被抬到有光量级，检查项 3 会漏报全部无光口",
             )
 
             // ---- 路径 B：衰减，单位【0.1dBm】，【必须】归一化 ----
             assertEquals(
-                6.0, port.infiberAbsoluteAttenDbm!!, Tolerance.DBM,
+                6.0,
+                port.infiberAbsoluteAttenDbm!!,
+                Tolerance.DBM,
                 "infiber-absolute-atten 是 0.1dBm，60.0 必须归一化为 6.0 dBm",
             )
             assertEquals(6.0, port.infiberRelativeAttenDbm!!, Tolerance.DBM)
@@ -179,7 +191,9 @@ class UnitNormalizationTest {
             // 原始文本里两个数字都是 60.0（这是快照巧合），但解析后必须分道扬镳：
             //   功率 -60.0（未归一化） vs 衰减 6.0（归一化了）
             assertNotEquals(
-                input.instant, port.infiberAbsoluteAttenDbm!!, Tolerance.DBM,
+                input.instant,
+                port.infiberAbsoluteAttenDbm!!,
+                Tolerance.DBM,
                 "同一响应内 input-power(-60.0 dBm) 与 infiber-absolute-atten(6.0 dBm) " +
                     "是【不同物理量】，解析后【必须】不同。两者相等说明实现用了一个共用的解析入口 —— " +
                     "这正是 §1.4-6 禁止的「统一 parseDecimal 后比较」",
@@ -188,7 +202,9 @@ class UnitNormalizationTest {
             // 这条断言的价值在于：任何"两条路径被合并"的错法都会让比值塌成 -1 或 +1，
             // 而只有"各走各的路径"才会得到 -10。它同时锁定【符号】与【量级】。
             assertEquals(
-                -10.0, input.instant / port.infiberAbsoluteAttenDbm!!, Tolerance.DBM,
+                -10.0,
+                input.instant / port.infiberAbsoluteAttenDbm!!,
+                Tolerance.DBM,
                 "比值必须是 -10（功率未归一化 -60.0 ÷ 衰减已归一化 6.0）。" +
                     "若对 input 也做了 /10、或对 atten 漏了 /10、或两者取了同一个解析入口，" +
                     "比值都会塌成 -1 或 +1 —— 这正是「两条路径互不通用」的可判定形式",
@@ -203,12 +219,16 @@ class UnitNormalizationTest {
 
             // 正确语义：-60.0 dBm 就是"无光"（§1.4-6 的物理下界形态）
             assertEquals(
-                -60.0, input, Tolerance.DBM,
+                -60.0,
+                input,
+                Tolerance.DBM,
                 "「无光」的表示就是 -60.0 dBm 这个【真实测量值】，不是 null、不是缺失",
             )
             // 错误实现会得到 -6.0，它会让检查项 3 认为"有光"从而漏报
             assertNotEquals(
-                -6.0, input, Tolerance.DBM,
+                -6.0,
+                input,
+                Tolerance.DBM,
                 "-6.0 是 /10 误用后的错误值。它会让无光口被判为有光，检查项 3 静默漏报",
             )
         }
@@ -221,7 +241,9 @@ class UnitNormalizationTest {
             assertEquals(6.0, port.inputPower!!.instant, Tolerance.DBM, "input-power 是 dBm，6.0 原样保留")
             assertEquals(-60.0, port.outputPower!!.instant, Tolerance.DBM, "output-power 同理不归一化")
             assertEquals(
-                6.0, port.infiberAbsoluteAttenDbm!!, Tolerance.DBM,
+                6.0,
+                port.infiberAbsoluteAttenDbm!!,
+                Tolerance.DBM,
                 "衰减叶同为 6.0 dBm —— 与 input-power 的 6.0 数值相同、单位路径不同，" +
                     "再次印证「数值相等属快照巧合」",
             )
@@ -240,7 +262,9 @@ class UnitNormalizationTest {
         assertNotNull(board, "应解析出 OCS-1-1 组件")
 
         assertEquals(
-            65.5, board!!.temperatureC!!, Tolerance.CELSIUS,
+            65.5,
+            board!!.temperatureC!!,
+            Tolerance.CELSIUS,
             "温度单位是摄氏度，必须原样保留 65.5。它是模型中唯一非 dBm 的度量（§13.2），" +
                 "若误入归一化路径会变成 6.55",
         )
@@ -252,7 +276,8 @@ class UnitNormalizationTest {
     fun `interval nanos preserved`() {
         val port = parsePort(Fixtures.PORT_1_1_1, "PORT-1-1-1")
         assertEquals(
-            900_000_000_000L, port.inputPower!!.intervalNanos,
+            900_000_000_000L,
+            port.inputPower!!.intervalNanos,
             "interval 单位纳秒（900s = 15min），不得被当作 dBm 归一化或被换算成秒",
         )
     }

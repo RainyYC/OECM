@@ -24,7 +24,6 @@ import com.oecm.engine.CrossLinksUnavailableException
 import com.oecm.host.device.DeviceProfile
 import com.oecm.host.security.CredentialStore
 import com.oecm.host.security.DeviceCredential
-import com.oecm.host.security.Secret
 import com.oecm.plugin.Reply
 import com.oecm.plugin.Rpc
 import com.oecm.southbound.transport.NetconfTransport
@@ -43,7 +42,6 @@ import java.nio.file.Path
 
 @Timeout(120)
 class ServeCheckTest {
-
     private val tempDirs = ArrayList<Path>()
 
     @AfterEach
@@ -62,22 +60,28 @@ class ServeCheckTest {
      *    测试一跑就会在源码树里落一份令牌文件（已实测踩到）。令牌文件是凭据，
      *    它的位置必须由用例指定到临时目录。
      */
-    private fun assembleWorld(dir: Path, extraConfig: List<String> = emptyList()): AppRuntime {
+    private fun assembleWorld(
+        dir: Path,
+        extraConfig: List<String> = emptyList(),
+    ): AppRuntime {
         CheckFixtures.storeMockCredential()
         CheckFixtures.installAllPlugins(dir.resolve("plugins"))
         val webEnabled = extraConfig.any { it.startsWith("oecm.web.enabled=") }
-        val extra = if (webEnabled && extraConfig.none { it.startsWith("oecm.web.authFile=") }) {
-            extraConfig + ("oecm.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue())
-        } else {
-            extraConfig
-        }
+        val extra =
+            if (webEnabled && extraConfig.none { it.startsWith("oecm.web.authFile=") }) {
+                extraConfig + ("oecm.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue())
+            } else {
+                extraConfig
+            }
         val cfg = CheckFixtures.writeConfig(dir, CheckFixtures.writeChecksYaml(dir), extra)
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
         return AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = emptyMap()))
     }
 
-    private fun serve(checkDeviceId: String? = null, mock: Boolean = false) =
-        Command.Serve(waitMillis = null, checkDeviceId = checkDeviceId, mockDevice = mock)
+    private fun serve(
+        checkDeviceId: String? = null,
+        mock: Boolean = false,
+    ) = Command.Serve(waitMillis = null, checkDeviceId = checkDeviceId, mockDevice = mock)
 
     // ========================================================================
     // 一、给了 --check：报告留在内存里（缺口本身）
@@ -93,10 +97,15 @@ class ServeCheckTest {
         runtime.use {
             assertNull(runtime.reportHub.latest(), "前提：装配完还没有任何报告")
 
-            val stop = ServeCommand.startupCheckIfRequested(
-                runtime.config, runtime, serve(checkDeviceId = "PORT1", mock = true),
-                env = emptyMap(), out = { lines += it }, err = { errors += it },
-            )
+            val stop =
+                ServeCommand.startupCheckIfRequested(
+                    runtime.config,
+                    runtime,
+                    serve(checkDeviceId = "PORT1", mock = true),
+                    env = emptyMap(),
+                    out = { lines += it },
+                    err = { errors += it },
+                )
 
             assertNull(stop, "巡检产出了报告 ⇒ serve 应继续常驻（返回 null），实际=$stop\n${errors.joinToString("\n")}")
             val stored = runtime.reportHub.latest()
@@ -107,7 +116,8 @@ class ServeCheckTest {
             // 计划内每一项都要有交代（有结论或写明为什么没跑）——只断言"非空"会漏掉整轮空报告
             val accounted = report.reports.map { it.checkId } + report.notRun.map { it.checkId }
             assertEquals(
-                CheckPlan.PLANNED.map { it.id }.sorted(), accounted.sorted(),
+                CheckPlan.PLANNED.map { it.id }.sorted(),
+                accounted.sorted(),
                 "报告必须对**计划内**的项逐项交代（#12 已按产品裁决移出计划，不该再出现在这里）：" +
                     "结论=${stored.report.reports.map { it.checkId }} " +
                     "未跑=${stored.report.notRun.map { it.checkId to it.reason }}",
@@ -126,10 +136,15 @@ class ServeCheckTest {
         val runtime = assembleWorld(dir)
         val lines = ArrayList<String>()
         runtime.use {
-            val stop = ServeCommand.startupCheckIfRequested(
-                runtime.config, runtime, serve(checkDeviceId = "PORT1", mock = true),
-                env = emptyMap(), out = { lines += it }, err = { _ -> },
-            )
+            val stop =
+                ServeCommand.startupCheckIfRequested(
+                    runtime.config,
+                    runtime,
+                    serve(checkDeviceId = "PORT1", mock = true),
+                    env = emptyMap(),
+                    out = { lines += it },
+                    err = { _ -> },
+                )
 
             val report = runtime.reportHub.latest()!!.report
             assertTrue(
@@ -159,26 +174,32 @@ class ServeCheckTest {
         CheckFixtures.installAllPlugins(dir.resolve("plugins"))
         val cfg = CheckFixtures.writeConfig(dir, CheckFixtures.writeChecksYaml(dir))
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
-        AppRuntime.assemble(
-            config,
-            AssemblyOverrides(
-                startWatcher = false,
-                env = emptyMap(),
-                sessionFactory = { _ ->
-                    sessions++
-                    error("不给 --check 时不得建立任何设备会话")
-                },
-            ),
-        ).use { runtime ->
-            val stop = ServeCommand.startupCheckIfRequested(
-                runtime.config, runtime, serve(checkDeviceId = null),
-                env = emptyMap(), out = { _ -> }, err = { _ -> },
-            )
+        AppRuntime
+            .assemble(
+                config,
+                AssemblyOverrides(
+                    startWatcher = false,
+                    env = emptyMap(),
+                    sessionFactory = { _ ->
+                        sessions++
+                        error("不给 --check 时不得建立任何设备会话")
+                    },
+                ),
+            ).use { runtime ->
+                val stop =
+                    ServeCommand.startupCheckIfRequested(
+                        runtime.config,
+                        runtime,
+                        serve(checkDeviceId = null),
+                        env = emptyMap(),
+                        out = { _ -> },
+                        err = { _ -> },
+                    )
 
-            assertNull(stop, "没给 --check ⇒ 什么都不做（返回 null，继续常驻）")
-            assertNull(runtime.reportHub.latest(), "没跑巡检 ⇒ 不得凭空有报告")
-            assertEquals(0, sessions, "不给 --check 时不得建立任何设备会话：实际 $sessions 次")
-        }
+                assertNull(stop, "没给 --check ⇒ 什么都不做（返回 null，继续常驻）")
+                assertNull(runtime.reportHub.latest(), "没跑巡检 ⇒ 不得凭空有报告")
+                assertEquals(0, sessions, "不给 --check 时不得建立任何设备会话：实际 $sessions 次")
+            }
     }
 
     // ========================================================================
@@ -192,10 +213,15 @@ class ServeCheckTest {
         val runtime = assembleWorld(dir)
         val errors = ArrayList<String>()
         runtime.use {
-            val stop = ServeCommand.startupCheckIfRequested(
-                runtime.config, runtime, serve(checkDeviceId = "NOPE", mock = true),
-                env = emptyMap(), out = { _ -> }, err = { errors += it },
-            )
+            val stop =
+                ServeCommand.startupCheckIfRequested(
+                    runtime.config,
+                    runtime,
+                    serve(checkDeviceId = "NOPE", mock = true),
+                    env = emptyMap(),
+                    out = { _ -> },
+                    err = { errors += it },
+                )
 
             assertEquals(AppMain.EXIT_CONFIG_ERROR, stop, "没跑成 ⇒ 必须退出，且用既有退出码")
             assertTrue(errors.joinToString("\n").contains("没有 'NOPE'"), errors.joinToString("\n"))
@@ -214,19 +240,26 @@ class ServeCheckTest {
         val runtime = assembleWorld(dir)
         val errors = ArrayList<String>()
         runtime.use {
-            val stop = ServeCommand.startupCheckIfRequested(
-                runtime.config, runtime, serve(checkDeviceId = "PORT1", mock = true),
-                env = emptyMap(), out = { _ -> }, err = { errors += it },
-                // 传输替身：任何一次 RPC 都失败 ⇒ 引擎按"这一步取不到"拒绝产出快照
-                transportFactory = { _: DeviceProfile, _: DeviceCredential, _: HostKeyPolicy ->
-                    object : NetconfTransport {
-                        override val protocol: String = "always-fails"
-                        override suspend fun rpc(request: Rpc): Reply =
-                            throw CrossLinksUnavailableException("测试构造：取不到交叉数据")
-                        override fun close() = Unit
-                    }
-                },
-            )
+            val stop =
+                ServeCommand.startupCheckIfRequested(
+                    runtime.config,
+                    runtime,
+                    serve(checkDeviceId = "PORT1", mock = true),
+                    env = emptyMap(),
+                    out = { _ -> },
+                    err = { errors += it },
+                    // 传输替身：任何一次 RPC 都失败 ⇒ 引擎按"这一步取不到"拒绝产出快照
+                    transportFactory = { _: DeviceProfile, _: DeviceCredential, _: HostKeyPolicy ->
+                        object : NetconfTransport {
+                            override val protocol: String = "always-fails"
+
+                            override suspend fun rpc(request: Rpc): Reply =
+                                throw CrossLinksUnavailableException("测试构造：取不到交叉数据")
+
+                            override fun close() = Unit
+                        }
+                    },
+                )
 
             assertEquals(CheckRunCommand.EXIT_SNAPSHOT_UNAVAILABLE, stop, "取不到快照 ⇒ 退出码 7")
             assertNull(runtime.reportHub.latest(), "没产出报告就不能往 hub 里放东西")
@@ -250,11 +283,19 @@ class ServeCheckTest {
         AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = emptyMap())).use { runtime ->
             val errors = ArrayList<String>()
             var sessions = 0
-            val stop = ServeCommand.startupCheckIfRequested(
-                runtime.config, runtime, serve(checkDeviceId = "PORT2", mock = false),
-                env = emptyMap(), out = { _ -> }, err = { errors += it },
-                transportFactory = { _, _, _ -> sessions++; error("被拒的设备不得建立会话") },
-            )
+            val stop =
+                ServeCommand.startupCheckIfRequested(
+                    runtime.config,
+                    runtime,
+                    serve(checkDeviceId = "PORT2", mock = false),
+                    env = emptyMap(),
+                    out = { _ -> },
+                    err = { errors += it },
+                    transportFactory = { _, _, _ ->
+                        sessions++
+                        error("被拒的设备不得建立会话")
+                    },
+                )
 
             assertEquals(CheckRunCommand.EXIT_DEVICE_REFUSED, stop, "被拒接入 ⇒ 退出码 5")
             assertEquals(0, sessions, "被拒接入时不得建立任何传输/会话")

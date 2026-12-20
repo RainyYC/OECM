@@ -8,6 +8,7 @@
 // ============================================================================
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.ktlint) apply false
 }
 
 allprojects {
@@ -23,6 +24,29 @@ allprojects {
 //    看起来像"测试没写对"，实际是引擎没选对。故在根脚本统一设定，避免各模块漏配。
 // ============================================================================
 subprojects {
+    // ------------------------------------------------------------------------
+    // ktlint：统一代码风格检查（规则配置见根 .editorconfig）
+    // 只挂到声明了 Kotlin/JVM 插件的子项目：根项目没有 Kotlin 源码，不扫描；
+    // 各模块的 main / test / 自定义 source set（如 loaderTest）由插件自动发现。
+    // 版本来自 gradle/libs.versions.toml；filter 显式排除派生工作树与打包产物。
+    // ------------------------------------------------------------------------
+    pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+        apply(plugin = "org.jlleitschuh.gradle.ktlint")
+        extensions.configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
+            version.set(libs.versions.ktlint.engine.get())
+            outputToConsole.set(true)
+            ignoreFailures.set(false)
+            filter {
+                exclude("**/.worktrees/**")
+                exclude("**/.bundle-out/**")
+                exclude("**/build/**")
+                exclude("**/.gradle/**")
+                exclude("**/.gradle-home/**")
+                exclude("**/node_modules/**")
+            }
+        }
+    }
+
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
         testLogging {

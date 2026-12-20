@@ -20,16 +20,16 @@ package com.oecm.host
 import org.junit.jupiter.api.Assertions.assertTrue
 
 internal object PlainText {
-
     /** 与 engine 的 `DisplayText.MARKER_PATTERN` 同定义（由 app 的扫描测试钉住一致性）。 */
-    val MARKER_PATTERN: Regex = Regex(
-        """\*\*""" +
-            """|(?<![A-Za-z0-9_*])\*(?![ \t*])[^*\n]{1,80}?(?<![ \t])\*(?!\*)""" +
-            """|`""" +
-            """|\[[^\]\n]{1,80}\]\([^)\n]{1,200}\)""" +
-            """|^[ \t]{0,3}#{1,6}[ \t]""",
-        RegexOption.MULTILINE,
-    )
+    val MARKER_PATTERN: Regex =
+        Regex(
+            """\*\*""" +
+                """|(?<![A-Za-z0-9_*])\*(?![ \t*])[^*\n]{1,80}?(?<![ \t])\*(?!\*)""" +
+                """|`""" +
+                """|\[[^\]\n]{1,80}\]\([^)\n]{1,200}\)""" +
+                """|^[ \t]{0,3}#{1,6}[ \t]""",
+            RegexOption.MULTILINE,
+        )
 
     /**
      * 脱敏掩码：连续 3 个以上星号（[Redactor] 的 `***`）。
@@ -44,25 +44,32 @@ internal object PlainText {
     /** [text] 里出现的记号（空列表 = 干净）。**脱敏掩码不算**。 */
     fun violations(text: String): List<String> {
         val masks = MASK_PATTERN.findAll(text).map { it.range }.toList()
-        return MARKER_PATTERN.findAll(text)
+        return MARKER_PATTERN
+            .findAll(text)
             .filterNot { m -> masks.any { m.range.first >= it.first && m.range.last <= it.last } }
             .map { it.value }
             .toList()
     }
 
-
     /** 断言一段面向运维的文本干净（失败时把**记号所在的上下文**打出来，便于定位）。 */
-    fun assertPlain(where: String, text: String) {
+    fun assertPlain(
+        where: String,
+        text: String,
+    ) {
         val bad = violations(text)
-        val context = bad.take(3).joinToString(" / ") { marker ->
-            val at = text.indexOf(marker)
-            text.substring((at - 40).coerceAtLeast(0), (at + 40).coerceAtMost(text.length))
-        }
+        val context =
+            bad.take(3).joinToString(" / ") { marker ->
+                val at = text.indexOf(marker)
+                text.substring((at - 40).coerceAtLeast(0), (at + 40).coerceAtMost(text.length))
+            }
         assertTrue(bad.isEmpty(), "$where：含 markdown 记号（契约=纯文本）⇒ $bad\n上下文：$context")
     }
 
     /** 逐行断言（横幅是一行行发出去的，逐行报错更好定位）。 */
-    fun assertPlainLines(where: String, lines: List<String>) {
+    fun assertPlainLines(
+        where: String,
+        lines: List<String>,
+    ) {
         lines.forEachIndexed { i, line -> assertPlain("$where 第 ${i + 1} 行", line) }
     }
 }

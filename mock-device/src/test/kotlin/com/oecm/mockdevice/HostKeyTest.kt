@@ -30,7 +30,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class HostKeyTest {
-
     private fun tempKeyPath(): Path =
         Files.createTempDirectory("oecm-hostkey-").resolve("nested").resolve("hostkey.ser")
 
@@ -67,7 +66,12 @@ class HostKeyTest {
             "指纹形态必须与 OpenSSH/客户端一致，实际=${loaded.fingerprint}",
         )
         // base64 体（去掉前缀与填充后）应当有内容
-        assertTrue(loaded.fingerprint.removePrefix("SHA256:").trimEnd('=').length >= 40)
+        assertTrue(
+            loaded.fingerprint
+                .removePrefix("SHA256:")
+                .trimEnd('=')
+                .length >= 40,
+        )
     }
 
     @Test

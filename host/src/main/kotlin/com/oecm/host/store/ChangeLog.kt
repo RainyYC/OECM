@@ -9,17 +9,17 @@
  */
 package com.oecm.host.store
 
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.greaterEq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.upsert
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.greaterEq
 
 data class ChangeRecord(
     val device: String,
@@ -38,7 +38,13 @@ data class ChangeRecord(
     val generation: Int = 1,
 ) {
     enum class Outcome { OK, PARTIAL, FAILED }
-    data class FieldChange(val key: String, val field: String, val before: String, val after: String)
+
+    data class FieldChange(
+        val key: String,
+        val field: String,
+        val before: String,
+        val after: String,
+    )
 
     val countAdded: Int get() = added.size
     val countRemoved: Int get() = removed.size
@@ -51,67 +57,86 @@ data class ChangeRecord(
             (if (truncated) " truncated=true" else "")
 }
 
-class ChangeLog(private val db: Database) {
+class ChangeLog(
+    private val db: Database,
+) {
+    fun append(record: ChangeRecord): Long =
+        transaction(db) {
+            DataChanges.insert {
+                it[deviceId] = record.device
+                it[generation] = record.generation
+                it[at] = record.at
+                it[step] = record.step
+                it[attemptId] = record.attemptId
+                it[actor] = record.actor
+                it[outcome] = record.outcome.name
+                it[kind] = record.kind
+                it[beforeDigest] = record.beforeDigest
+                it[afterDigest] = record.afterDigest
+                it[added] = encodeList(record.added)
+                it[removed] = encodeList(record.removed)
+                it[changed] = encodeChanges(record.changed)
+                it[nAdded] = record.countAdded
+                it[nRemoved] = record.countRemoved
+                it[nChanged] = record.countChanged
+                it[truncated] = if (record.truncated) 1 else 0
+            } get DataChanges.id
+        }
 
-    fun append(record: ChangeRecord): Long = transaction(db) {
-        DataChanges.insert {
-            it[deviceId] = record.device
-            it[generation] = record.generation
-            it[at] = record.at
-            it[step] = record.step
-            it[attemptId] = record.attemptId
-            it[actor] = record.actor
-            it[outcome] = record.outcome.name
-            it[kind] = record.kind
-            it[beforeDigest] = record.beforeDigest
-            it[afterDigest] = record.afterDigest
-            it[added] = encodeList(record.added)
-            it[removed] = encodeList(record.removed)
-            it[changed] = encodeChanges(record.changed)
-            it[nAdded] = record.countAdded
-            it[nRemoved] = record.countRemoved
-            it[nChanged] = record.countChanged
-            it[truncated] = if (record.truncated) 1 else 0
-        } get DataChanges.id
-    }
+    fun recent(
+        device: String,
+        limit: Int = 50,
+    ): List<ChangeRecord> =
+        transaction(db) {
+            DataChanges
+                .selectAll()
+                .where { DataChanges.deviceId eq device }
+                .orderBy(DataChanges.at to SortOrder.DESC)
+                .limit(limit)
+                .map { it.toRecord() }
+        }
 
-    fun recent(device: String, limit: Int = 50): List<ChangeRecord> = transaction(db) {
-        DataChanges.selectAll()
-            .where { DataChanges.deviceId eq device }
-            .orderBy(DataChanges.at to SortOrder.DESC)
-            .limit(limit)
-            .map { it.toRecord() }
-    }
+    fun since(
+        device: String,
+        sinceMillis: Long,
+    ): List<ChangeRecord> =
+        transaction(db) {
+            DataChanges
+                .selectAll()
+                .where { DataChanges.deviceId eq device and (DataChanges.at greaterEq sinceMillis) }
+                .orderBy(DataChanges.at to SortOrder.ASC)
+                .map { it.toRecord() }
+        }
 
-    fun since(device: String, sinceMillis: Long): List<ChangeRecord> = transaction(db) {
-        DataChanges.selectAll()
-            .where { DataChanges.deviceId eq device and (DataChanges.at greaterEq sinceMillis) }
-            .orderBy(DataChanges.at to SortOrder.ASC)
-            .map { it.toRecord() }
-    }
+    fun countFor(device: String): Int =
+        transaction(db) {
+            DataChanges
+                .selectAll()
+                .where { DataChanges.deviceId eq device }
+                .count()
+                .toInt()
+        }
 
-    fun countFor(device: String): Int = transaction(db) {
-        DataChanges.selectAll().where { DataChanges.deviceId eq device }.count().toInt()
-    }
-
-    private fun ResultRow.toRecord() = ChangeRecord(
-        device = this[DataChanges.deviceId],
-        at = this[DataChanges.at],
-        step = this[DataChanges.step],
-        attemptId = this[DataChanges.attemptId],
-        actor = this[DataChanges.actor],
-        outcome = ChangeRecord.Outcome.valueOf(this[DataChanges.outcome]),
-        kind = this[DataChanges.kind],
-        beforeDigest = this[DataChanges.beforeDigest],
-        afterDigest = this[DataChanges.afterDigest],
-        added = decodeList(this[DataChanges.added]),
-        removed = decodeList(this[DataChanges.removed]),
-        changed = decodeChanges(this[DataChanges.changed]),
-        truncated = this[DataChanges.truncated] != 0,
-        generation = this[DataChanges.generation],
-    )
+    private fun ResultRow.toRecord() =
+        ChangeRecord(
+            device = this[DataChanges.deviceId],
+            at = this[DataChanges.at],
+            step = this[DataChanges.step],
+            attemptId = this[DataChanges.attemptId],
+            actor = this[DataChanges.actor],
+            outcome = ChangeRecord.Outcome.valueOf(this[DataChanges.outcome]),
+            kind = this[DataChanges.kind],
+            beforeDigest = this[DataChanges.beforeDigest],
+            afterDigest = this[DataChanges.afterDigest],
+            added = decodeList(this[DataChanges.added]),
+            removed = decodeList(this[DataChanges.removed]),
+            changed = decodeChanges(this[DataChanges.changed]),
+            truncated = this[DataChanges.truncated] != 0,
+            generation = this[DataChanges.generation],
+        )
 
     private fun encodeList(items: List<String>): String = items.joinToString(SEP)
+
     private fun decodeList(raw: String): List<String> = if (raw.isEmpty()) emptyList() else raw.split(SEP)
 
     private fun encodeChanges(items: List<ChangeRecord.FieldChange>): String =
@@ -144,9 +169,13 @@ data class DeviceDataRow(
     val partial: Boolean,
 ) {
     override fun equals(other: Any?): Boolean =
-        other is DeviceDataRow && device == other.device && kind == other.kind &&
-            payload.contentEquals(other.payload) && fetchedAt == other.fetchedAt &&
-            digest == other.digest && partial == other.partial
+        other is DeviceDataRow &&
+            device == other.device &&
+            kind == other.kind &&
+            payload.contentEquals(other.payload) &&
+            fetchedAt == other.fetchedAt &&
+            digest == other.digest &&
+            partial == other.partial
 
     override fun hashCode(): Int {
         var r = device.hashCode()
@@ -159,8 +188,9 @@ data class DeviceDataRow(
     }
 }
 
-class DeviceDataTable(private val db: Database) {
-
+class DeviceDataTable(
+    private val db: Database,
+) {
     fun upsert(row: DeviceDataRow) {
         transaction(db) {
             DeviceData.upsert {
@@ -174,34 +204,47 @@ class DeviceDataTable(private val db: Database) {
         }
     }
 
-    fun read(device: String, kind: String): DeviceDataRow? = transaction(db) {
-        DeviceData.selectAll()
-            .where { DeviceData.deviceId eq device and (DeviceData.kind eq kind) }
-            .map { it.toRow() }
-            .singleOrNull()
-    }
+    fun read(
+        device: String,
+        kind: String,
+    ): DeviceDataRow? =
+        transaction(db) {
+            DeviceData
+                .selectAll()
+                .where { DeviceData.deviceId eq device and (DeviceData.kind eq kind) }
+                .map { it.toRow() }
+                .singleOrNull()
+        }
 
-    fun readAll(device: String): List<DeviceDataRow> = transaction(db) {
-        DeviceData.selectAll()
-            .where { DeviceData.deviceId eq device }
-            .orderBy(DeviceData.kind to SortOrder.ASC)
-            .map { it.toRow() }
-    }
+    fun readAll(device: String): List<DeviceDataRow> =
+        transaction(db) {
+            DeviceData
+                .selectAll()
+                .where { DeviceData.deviceId eq device }
+                .orderBy(DeviceData.kind to SortOrder.ASC)
+                .map { it.toRow() }
+        }
 
-    fun delete(device: String, kind: String): Int = transaction(db) {
-        DeviceData.deleteWhere { DeviceData.deviceId eq device and (DeviceData.kind eq kind) }
-    }
+    fun delete(
+        device: String,
+        kind: String,
+    ): Int =
+        transaction(db) {
+            DeviceData.deleteWhere { DeviceData.deviceId eq device and (DeviceData.kind eq kind) }
+        }
 
-    fun delete(device: String): Int = transaction(db) {
-        DeviceData.deleteWhere { DeviceData.deviceId eq device }
-    }
+    fun delete(device: String): Int =
+        transaction(db) {
+            DeviceData.deleteWhere { DeviceData.deviceId eq device }
+        }
 
-    private fun ResultRow.toRow() = DeviceDataRow(
-        device = this[DeviceData.deviceId],
-        kind = this[DeviceData.kind],
-        payload = this[DeviceData.payload],
-        fetchedAt = this[DeviceData.fetchedAt],
-        digest = this[DeviceData.digest],
-        partial = this[DeviceData.partial] != 0,
-    )
+    private fun ResultRow.toRow() =
+        DeviceDataRow(
+            device = this[DeviceData.deviceId],
+            kind = this[DeviceData.kind],
+            payload = this[DeviceData.payload],
+            fetchedAt = this[DeviceData.fetchedAt],
+            digest = this[DeviceData.digest],
+            partial = this[DeviceData.partial] != 0,
+        )
 }

@@ -33,7 +33,6 @@ import java.io.PrintStream
 import java.time.Instant
 
 class RpcLoggingTest {
-
     /**
      * 配置解析的锚点。
      *
@@ -50,22 +49,34 @@ class RpcLoggingTest {
         Logs.installStderrLevel(Level.INFO)
     }
 
-    private fun config(level: LogLevel, maxBytes: Int = 0): AppConfig = AppConfig(
-        pluginsDir = java.nio.file.Path.of("plugins"),
-        auditPath = null,
-        maxConcurrent = 1,
-        deviceCapacity = 1,
-        logLevel = level,
-        logRawMaxBytes = maxBytes,
-        sessionRaw = emptyMap(),
-        pluginRaw = emptyMap(),
-        demo = DemoConfig(),
-        hostKey = HostKeyConfig(),
-        storeDb = java.nio.file.Path.of("oecm.db"),
-        devicesDir = java.nio.file.Path.of("devices"),
-        credentialsFile = java.nio.file.Path.of("creds.tsv"),
-        source = "test",
-    )
+    private fun config(
+        level: LogLevel,
+        maxBytes: Int = 0,
+    ): AppConfig =
+        AppConfig(
+            pluginsDir =
+                java.nio.file.Path
+                    .of("plugins"),
+            auditPath = null,
+            maxConcurrent = 1,
+            deviceCapacity = 1,
+            logLevel = level,
+            logRawMaxBytes = maxBytes,
+            sessionRaw = emptyMap(),
+            pluginRaw = emptyMap(),
+            demo = DemoConfig(),
+            hostKey = HostKeyConfig(),
+            storeDb =
+                java.nio.file.Path
+                    .of("oecm.db"),
+            devicesDir =
+                java.nio.file.Path
+                    .of("devices"),
+            credentialsFile =
+                java.nio.file.Path
+                    .of("creds.tsv"),
+            source = "test",
+        )
 
     private fun event(
         direction: RpcTrace.Direction,
@@ -105,13 +116,16 @@ class RpcLoggingTest {
     @DisplayName("★★ DEBUG ⇒ 一次往返打出两行（→/←），msg-id/bytes/elapsed 齐全，XML 原样")
     fun debugLevelEmitsBothLines() {
         val cfg = config(LogLevel.DEBUG)
-        val text = captureStderr {
-            assertTrue(RpcLogging.install(cfg), "DEBUG 时应当挂上钩子")
-            val sink = RpcTrace.sink
-            assertTrue(sink != null, "DEBUG 时必须挂 sink")
-            sink!!.invoke(event(RpcTrace.Direction.OUT, "<rpc message-id=\"7\"><get/></rpc>"))
-            sink.invoke(event(RpcTrace.Direction.IN, "<rpc-reply message-id=\"7\"><ok/></rpc-reply>", elapsedMs = 42))
-        }
+        val text =
+            captureStderr {
+                assertTrue(RpcLogging.install(cfg), "DEBUG 时应当挂上钩子")
+                val sink = RpcTrace.sink
+                assertTrue(sink != null, "DEBUG 时必须挂 sink")
+                sink!!.invoke(event(RpcTrace.Direction.OUT, "<rpc message-id=\"7\"><get/></rpc>"))
+                sink.invoke(
+                    event(RpcTrace.Direction.IN, "<rpc-reply message-id=\"7\"><ok/></rpc-reply>", elapsedMs = 42),
+                )
+            }
         assertTrue(text.contains("→ peer=127.10.0.14:8300 msg-id=7 bytes="), "OUT 行形状：$text")
         assertTrue(text.contains("← peer=127.10.0.14:8300 msg-id=7 bytes="), "IN 行形状：$text")
         assertTrue(text.contains("elapsed=42ms"), "IN 行必须带 elapsed：$text")
@@ -122,12 +136,13 @@ class RpcLoggingTest {
     @Test
     @DisplayName("★★ INFO ⇒ 零条 rpc 日志（钉住『级别真的生效』，不是写死输出）")
     fun infoLevelEmitsNothing() {
-        val text = captureStderr {
-            assertFalse(RpcLogging.install(config(LogLevel.INFO)), "非 DEBUG 不该挂钩子")
-            assertNull(RpcTrace.sink, "非 DEBUG 时 sink 必须保持 null（运行期零开销）")
-            // 即便有人硬塞（模拟"别处漏挂"），后端也应当按级别拦掉
-            Logs.logger("rpc").debug("不该出现的一行")
-        }
+        val text =
+            captureStderr {
+                assertFalse(RpcLogging.install(config(LogLevel.INFO)), "非 DEBUG 不该挂钩子")
+                assertNull(RpcTrace.sink, "非 DEBUG 时 sink 必须保持 null（运行期零开销）")
+                // 即便有人硬塞（模拟"别处漏挂"），后端也应当按级别拦掉
+                Logs.logger("rpc").debug("不该出现的一行")
+            }
         assertFalse(text.contains("→ peer="), "INFO 级别不该有任何报文行：$text")
         assertFalse(text.contains("不该出现的一行"), "INFO 级别的 debug 必须被后端过滤掉：$text")
     }
@@ -151,12 +166,13 @@ class RpcLoggingTest {
     @Test
     @DisplayName("★★ 非法 oecm.log.level ⇒ 配置失败，错误信息含合法取值（不静默退回 INFO）")
     fun invalidLevelFailsFast() {
-        val e = assertThrows(ConfigException::class.java) {
-            AppConfigLoader.load(
-                propertiesText = "oecm.plugins.dir=plugins\noecm.log.level=VERBOSE\n",
-                baseDir = tmp,
-            )
-        }
+        val e =
+            assertThrows(ConfigException::class.java) {
+                AppConfigLoader.load(
+                    propertiesText = "oecm.plugins.dir=plugins\noecm.log.level=VERBOSE\n",
+                    baseDir = tmp,
+                )
+            }
         val msg = e.message.orEmpty()
         assertTrue(msg.contains("oecm.log.level"), "要说清是哪个键：$msg")
         assertTrue(msg.contains("ERROR|WARN|INFO|DEBUG"), "要列出合法取值：$msg")
@@ -167,25 +183,28 @@ class RpcLoggingTest {
     @DisplayName("★ 合法级别四种都能解析；maxBytes 负数 ⇒ 配置失败")
     fun levelAndMaxBytesParsing() {
         listOf("ERROR", "WARN", "INFO", "DEBUG", "debug").forEach { raw ->
-            val cfg = AppConfigLoader.load(
-                propertiesText = "oecm.plugins.dir=plugins\noecm.log.level=$raw\n",
-                baseDir = tmp,
-            )
+            val cfg =
+                AppConfigLoader.load(
+                    propertiesText = "oecm.plugins.dir=plugins\noecm.log.level=$raw\n",
+                    baseDir = tmp,
+                )
             assertEquals(raw.uppercase(), cfg.logLevel.name, "大小写不敏感：$raw")
         }
-        val defaulted = AppConfigLoader.load(
-            propertiesText = "oecm.plugins.dir=plugins\n",
-            baseDir = tmp,
-        )
+        val defaulted =
+            AppConfigLoader.load(
+                propertiesText = "oecm.plugins.dir=plugins\n",
+                baseDir = tmp,
+            )
         assertEquals(LogLevel.INFO, defaulted.logLevel, "缺省必须是 INFO")
         assertEquals(0, defaulted.logRawMaxBytes, "缺省必须 0 = 不截断（产品裁决，不许擅自改成 64KB）")
 
-        val bad = assertThrows(ConfigException::class.java) {
-            AppConfigLoader.load(
-                propertiesText = "oecm.plugins.dir=plugins\noecm.log.raw.maxBytes=-1\n",
-                baseDir = tmp,
-            )
-        }
+        val bad =
+            assertThrows(ConfigException::class.java) {
+                AppConfigLoader.load(
+                    propertiesText = "oecm.plugins.dir=plugins\noecm.log.raw.maxBytes=-1\n",
+                    baseDir = tmp,
+                )
+            }
         assertTrue(bad.message.orEmpty().contains("oecm.log.raw.maxBytes"), bad.message.orEmpty())
     }
 
@@ -198,10 +217,11 @@ class RpcLoggingTest {
     fun truncationKeepsOriginalSize() {
         val big = "<rpc-reply>" + "x".repeat(500) + "</rpc-reply>"
         val cfg = config(LogLevel.DEBUG, maxBytes = 100)
-        val text = captureStderr {
-            RpcLogging.install(cfg)
-            RpcTrace.sink!!.invoke(event(RpcTrace.Direction.IN, big))
-        }
+        val text =
+            captureStderr {
+                RpcLogging.install(cfg)
+                RpcTrace.sink!!.invoke(event(RpcTrace.Direction.IN, big))
+            }
         val originalBytes = big.toByteArray(Charsets.UTF_8).size
         assertTrue(text.contains("原始 $originalBytes 字节"), "必须写原始字节数：${text.takeLast(200)}")
         assertTrue(text.contains("已截断到 100"), "必须写截断后的上限：${text.takeLast(200)}")
@@ -223,12 +243,17 @@ class RpcLoggingTest {
     @Test
     @DisplayName("★ 失败事件在日志里带 error=（运维要能一眼看出设备没回）")
     fun failureEventCarriesError() {
-        val text = captureStderr {
-            RpcLogging.install(config(LogLevel.DEBUG))
-            RpcTrace.sink!!.invoke(
-                event(RpcTrace.Direction.OUT, "<rpc message-id=\"7\"><get/></rpc>", error = "IllegalStateException: 连接断了"),
-            )
-        }
+        val text =
+            captureStderr {
+                RpcLogging.install(config(LogLevel.DEBUG))
+                RpcTrace.sink!!.invoke(
+                    event(
+                        RpcTrace.Direction.OUT,
+                        "<rpc message-id=\"7\"><get/></rpc>",
+                        error = "IllegalStateException: 连接断了",
+                    ),
+                )
+            }
         assertTrue(text.contains("error=IllegalStateException: 连接断了"), "失败要写在那一行里：$text")
         assertFalse(text.contains("← "), "失败时不该有 IN 行（没有回复就是没有回复）：$text")
     }
@@ -240,24 +265,34 @@ class RpcLoggingTest {
         //    必须把 runBlocking 放在 lambda **里面**（写成 `fun x() = runBlocking { captureStderr { … } }`
         //    会让 suspend 调用出现在非 suspend 的 lambda 体里，编译期就报
         //    "Suspension functions can only be called within coroutine body"）。
-        val text = captureStderr {
-        kotlinx.coroutines.runBlocking {
-            RpcLogging.install(config(LogLevel.DEBUG))
-            val fakeTransport = object : com.oecm.southbound.transport.NetconfTransport {
-                override val protocol: String = "fake"
-                override suspend fun rpc(request: com.oecm.southbound.transport.Rpc) =
-                    com.oecm.southbound.transport.Reply(xml = "<rpc-reply message-id=\"1\"><ok/></rpc-reply>")
-                override fun close() = Unit
+        val text =
+            captureStderr {
+                kotlinx.coroutines.runBlocking {
+                    RpcLogging.install(config(LogLevel.DEBUG))
+                    val fakeTransport =
+                        object : com.oecm.southbound.transport.NetconfTransport {
+                            override val protocol: String = "fake"
+
+                            override suspend fun rpc(request: com.oecm.southbound.transport.Rpc) =
+                                com.oecm.southbound.transport
+                                    .Reply(xml = "<rpc-reply message-id=\"1\"><ok/></rpc-reply>")
+
+                            override fun close() = Unit
+                        }
+                    val session =
+                        com.oecm.session.TransportNetconfSession(
+                            com.oecm.southbound.model
+                                .DeviceRef("OXC-9"),
+                            fakeTransport,
+                            java.time.Clock.fixed(Instant.parse("2026-10-28T08:00:00Z"), java.time.ZoneOffset.UTC),
+                        )
+                    session.rpc(
+                        com.oecm.southbound.transport
+                            .Rpc(xml = "<rpc message-id=\"1\"><get/></rpc>", label = "components"),
+                    )
+                    session.close()
+                }
             }
-            val session = com.oecm.session.TransportNetconfSession(
-                com.oecm.southbound.model.DeviceRef("OXC-9"),
-                fakeTransport,
-                java.time.Clock.fixed(Instant.parse("2026-10-28T08:00:00Z"), java.time.ZoneOffset.UTC),
-            )
-            session.rpc(com.oecm.southbound.transport.Rpc(xml = "<rpc message-id=\"1\"><get/></rpc>", label = "components"))
-            session.close()
-        }
-        }
         // ⚠️ 这条用例钉的是**钩子的位置**：
         //    · 若有人把钩子挪回会话层（t32 之前的样子），这里就会冒出两条 —— 立刻红；
         //    · 而"真实传输层有报文"由 southbound 的 `RpcTraceTest.读路径` 守住。
@@ -270,9 +305,17 @@ class RpcLoggingTest {
     @DisplayName("★★ MINA SSHD 的 slf4j 仍是 NOP（本次不许动它；否则 DEBUG 会淹没日志）")
     fun minaSlf4jStaysNop() {
         // ⚠️ 测试的 cwd 是模块目录（app/），源文件在 app/src/... 下 —— 用模块相对路径。
-        val src = java.nio.file.Path.of("src/main/kotlin/org/slf4j/impl/StaticLoggerBinder.kt")
-        assertTrue(java.nio.file.Files.isRegularFile(src), "找不到 $src —— 本断言的前提消失了")
-        val text = java.nio.file.Files.readString(src, Charsets.UTF_8)
+        val src =
+            java.nio.file.Path
+                .of("src/main/kotlin/org/slf4j/impl/StaticLoggerBinder.kt")
+        assertTrue(
+            java.nio.file.Files
+                .isRegularFile(src),
+            "找不到 $src —— 本断言的前提消失了",
+        )
+        val text =
+            java.nio.file.Files
+                .readString(src, Charsets.UTF_8)
         assertTrue(
             text.contains("NOPLoggerFactory"),
             "StaticLoggerBinder 必须仍然返回 NOPLoggerFactory（MINA 的日志刻意全关）：${text.take(400)}",

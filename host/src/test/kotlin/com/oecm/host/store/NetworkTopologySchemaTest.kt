@@ -12,10 +12,11 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 
 class NetworkTopologySchemaTest {
-
     @Test
     @DisplayName("节点/边随拓扑事务整体替换；默认参数仍兼容旧三表调用")
-    fun replaceNodesAndLinksAtomically(@TempDir dir: Path) {
+    fun replaceNodesAndLinksAtomically(
+        @TempDir dir: Path,
+    ) {
         val db = dir.resolve("oecm.db")
         val store = SqliteStore.open(db)
         assertEquals(3, store.schemaVersion())
@@ -24,19 +25,27 @@ class NetworkTopologySchemaTest {
             meta,
             listOf(NetworkOxcRow("192.0.2.10", 272)),
             emptyList(),
-            nodes = listOf(
-                NetworkTopologyNodeRow("192.0.2.10", "OXC", null),
-                NetworkTopologyNodeRow("192.0.2.21", "LEAF", "1"),
-                NetworkTopologyNodeRow("192.0.2.50", "SERVER", null),
-            ),
-            links = listOf(
-                NetworkTopologyLinkRow("192.0.2.21", "400GE1/0/1:1", "192.0.2.50", "eth0"),
-                NetworkTopologyLinkRow("192.0.2.10", "Shelf0-1-P1OM256-1(R01/T01)", "192.0.2.21", "400GE1/0/2:1"),
-            ),
+            nodes =
+                listOf(
+                    NetworkTopologyNodeRow("192.0.2.10", "OXC", null),
+                    NetworkTopologyNodeRow("192.0.2.21", "LEAF", "1"),
+                    NetworkTopologyNodeRow("192.0.2.50", "SERVER", null),
+                ),
+            links =
+                listOf(
+                    NetworkTopologyLinkRow("192.0.2.21", "400GE1/0/1:1", "192.0.2.50", "eth0"),
+                    NetworkTopologyLinkRow("192.0.2.10", "Shelf0-1-P1OM256-1(R01/T01)", "192.0.2.21", "400GE1/0/2:1"),
+                ),
         )
         assertEquals(3, store.networkTopology.nodes().size)
         assertEquals(2, store.networkTopology.links().size)
-        assertTrue(store.networkTopology.nodes().any { it.nodeId == "192.0.2.21" && it.role == "LEAF" && it.groupId == "1" })
+        assertTrue(
+            store.networkTopology.nodes().any {
+                it.nodeId == "192.0.2.21" &&
+                    it.role == "LEAF" &&
+                    it.groupId == "1"
+            },
+        )
 
         // 旧调用（不传 nodes/links）仍可编译运行，并清空旧节点/边。
         store.networkTopology.replace(
@@ -58,7 +67,9 @@ class NetworkTopologySchemaTest {
 
     @Test
     @DisplayName("重新打开数据库后完整节点/边仍可读")
-    fun reopenKeepsFullTopology(@TempDir dir: Path) {
+    fun reopenKeepsFullTopology(
+        @TempDir dir: Path,
+    ) {
         val db = dir.resolve("oecm.db")
         val store = SqliteStore.open(db)
         store.networkTopology.replace(

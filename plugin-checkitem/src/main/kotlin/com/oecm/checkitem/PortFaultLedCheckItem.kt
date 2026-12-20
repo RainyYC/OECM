@@ -69,7 +69,10 @@ internal sealed interface LedReading {
     val name: String
 
     /** property 存在且值可读。 */
-    data class Value(override val name: String, val raw: String) : LedReading
+    data class Value(
+        override val name: String,
+        val raw: String,
+    ) : LedReading
 
     /**
      * property 缺失（整条 property 不在响应里，或值读不到）。
@@ -77,7 +80,11 @@ internal sealed interface LedReading {
      * @param leafPath 该 property 在 missingPaths 里的叶路径（与解析器约定一致）
      * @param recorded 解析器是否把它记进了 missingPaths（未记 = 上游不一致，值得在 detail 里点出）
      */
-    data class Absent(override val name: String, val leafPath: String, val recorded: Boolean) : LedReading
+    data class Absent(
+        override val name: String,
+        val leafPath: String,
+        val recorded: Boolean,
+    ) : LedReading
 
     companion object {
         /**
@@ -113,7 +120,6 @@ data class FaultLedConfig(
 
 /** 检查项 10 的配置读取与校验（§14.4「启动即校验，失败即拒绝启动」）。 */
 object PortFaultLedReader {
-
     fun read(view: CheckConfigView): FaultLedConfig = read(view.raw())
 
     fun read(raw: Map<String, Any?>): FaultLedConfig {
@@ -125,17 +131,20 @@ object PortFaultLedReader {
             supported = setOf(PortFaultLedKeys.PORT_ROLE),
             itemScopeText = "检查项 10 是端口粒度（§14.2 subject=port），只支持 where.port_role。",
         )
-        val scopeRoles = where?.get(PortFaultLedKeys.PORT_ROLE)
-            ?.let { ConfigCommon.parseRoleList(it, "${PortFaultLedKeys.WHERE}.${PortFaultLedKeys.PORT_ROLE}") }
-            ?.toSet()
-            ?: emptySet()
+        val scopeRoles =
+            where
+                ?.get(PortFaultLedKeys.PORT_ROLE)
+                ?.let { ConfigCommon.parseRoleList(it, "${PortFaultLedKeys.WHERE}.${PortFaultLedKeys.PORT_ROLE}") }
+                ?.toSet()
+                ?: emptySet()
 
         // ---- rule：本项只实现 all_false（§14.1）----
-        val ruleNode = raw[CheckConfigKeys.RULE].asMapOrNull()
-            ?: throw CheckConfigException(
-                "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
-                    "检查项 10 的形态是 {kind: ${PortFaultLedKeys.KIND_ALL_FALSE}}。",
-            )
+        val ruleNode =
+            raw[CheckConfigKeys.RULE].asMapOrNull()
+                ?: throw CheckConfigException(
+                    "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
+                        "检查项 10 的形态是 {kind: ${PortFaultLedKeys.KIND_ALL_FALSE}}。",
+                )
         val kindRaw = ruleNode[CheckConfigKeys.KIND].asStringOrNull()?.trim().orEmpty()
         if (kindRaw != PortFaultLedKeys.KIND_ALL_FALSE) {
             throw CheckConfigException(
@@ -148,14 +157,15 @@ object PortFaultLedReader {
 
         // ---- properties：灭灯 property 的精确名（§2 原文点名两个）----
         val propertiesNode = raw[PortFaultLedKeys.PROPERTIES]
-        val faultProperties = when (propertiesNode) {
-            null -> throw CheckConfigException(
-                "缺少 ${PortFaultLedKeys.PROPERTIES}：灭灯判据的数据源（§2：rx-port-fault / tx-port-fault）" +
-                    "只能来自配置。本实现【没有】代码内的属性名清单——写死它会让「设备将来多加一个 " +
-                    "fault 类 property」时无法纳入检查，而报告里看不出少了什么。",
-            )
-            else -> propertiesNode.asStringListOrNull(PortFaultLedKeys.PROPERTIES).orEmpty()
-        }
+        val faultProperties =
+            when (propertiesNode) {
+                null -> throw CheckConfigException(
+                    "缺少 ${PortFaultLedKeys.PROPERTIES}：灭灯判据的数据源（§2：rx-port-fault / tx-port-fault）" +
+                        "只能来自配置。本实现【没有】代码内的属性名清单——写死它会让「设备将来多加一个 " +
+                        "fault 类 property」时无法纳入检查，而报告里看不出少了什么。",
+                )
+                else -> propertiesNode.asStringListOrNull(PortFaultLedKeys.PROPERTIES).orEmpty()
+            }
         if (faultProperties.isEmpty()) {
             throw CheckConfigException(
                 "${PortFaultLedKeys.PROPERTIES} 不得为空：没有任何 property 的判据等于「什么都不查」，" +
@@ -163,7 +173,7 @@ object PortFaultLedReader {
             )
         }
         if (faultProperties.size != faultProperties.distinct().size) {
-            throw CheckConfigException("${PortFaultLedKeys.PROPERTIES} 出现重复项：${faultProperties}")
+            throw CheckConfigException("${PortFaultLedKeys.PROPERTIES} 出现重复项：$faultProperties")
         }
 
         // ---- role_rules（角色判定的唯一来源）----
@@ -173,10 +183,11 @@ object PortFaultLedReader {
         return FaultLedConfig(
             scopeRoles = scopeRoles,
             roleRules = roleRules,
-            notApplicablePorts = ConfigCommon.parseNotApplicablePorts(
-                raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
-                CheckConfigKeys.NOT_APPLICABLE_PORTS,
-            ),
+            notApplicablePorts =
+                ConfigCommon.parseNotApplicablePorts(
+                    raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
+                    CheckConfigKeys.NOT_APPLICABLE_PORTS,
+                ),
             faultProperties = faultProperties,
             missingDataPolicy = ConfigCommon.parseMissingDataPolicy(raw, defaults),
         )
@@ -187,7 +198,6 @@ object PortFaultLedReader {
 
 /** 检查项 10 的判定（纯函数：只读快照与已校验配置）。 */
 object PortFaultLedJudge {
-
     const val CHECK_ID: String = PortFaultLedSpec.CHECK_ID
 
     /**
@@ -200,48 +210,62 @@ object PortFaultLedJudge {
      */
     const val PORT_NAME_PREFIX: String = "PORT-"
 
-    fun universe(snapshot: DeviceSnapshot, config: FaultLedConfig): List<String> =
-        (snapshot.components.map { it.name }.filter { it.startsWith(PORT_NAME_PREFIX) } +
-            config.roleRules.flatMap { it.exactPorts })
-            .distinct()
+    fun universe(
+        snapshot: DeviceSnapshot,
+        config: FaultLedConfig,
+    ): List<String> =
+        (
+            snapshot.components.map { it.name }.filter { it.startsWith(PORT_NAME_PREFIX) } +
+                config.roleRules.flatMap { it.exactPorts }
+        ).distinct()
             .sorted()
 
-    fun run(snapshot: DeviceSnapshot, config: FaultLedConfig): List<CheckResult> =
-        universe(snapshot, config).map { judge(it, snapshot, config) }
+    fun run(
+        snapshot: DeviceSnapshot,
+        config: FaultLedConfig,
+    ): List<CheckResult> = universe(snapshot, config).map { judge(it, snapshot, config) }
 
-    fun judge(port: String, snapshot: DeviceSnapshot, config: FaultLedConfig): CheckResult {
+    fun judge(
+        port: String,
+        snapshot: DeviceSnapshot,
+        config: FaultLedConfig,
+    ): CheckResult {
         // ---- 1. 配置声明"本项对该口不适用" ----
         if (port in config.notApplicablePorts) {
             return CheckResult(
                 checkId = CHECK_ID,
                 subject = port,
                 status = CheckStatus.SKIPPED_ROLE,
-                detail = "配置声明本检查项对该口不适用（${CheckConfigKeys.NOT_APPLICABLE_PORTS}）。" +
-                    "§2 点名的典型是网管口 PORT-1-71/72-NM（§1.3：无 rx/tx-port-fault property）——" +
-                    "它们不属于本项范围，故【不得】因为没有 property 而报 FAIL。",
+                detail =
+                    "配置声明本检查项对该口不适用（${CheckConfigKeys.NOT_APPLICABLE_PORTS}）。" +
+                        "§2 点名的典型是网管口 PORT-1-71/72-NM（§1.3：无 rx/tx-port-fault property）——" +
+                        "它们不属于本项范围，故【不得】因为没有 property 而报 FAIL。",
             )
         }
 
         // ---- 2. 角色判定不了 / 不在范围 ----
-        val role = config.roleOf(port)
-            ?: return CheckResult(
-                checkId = CHECK_ID,
-                subject = port,
-                status = CheckStatus.SKIPPED_ROLE,
-                detail = "没有任何 ${CheckConfigKeys.ROLE_RULES} 能判定该口的角色。" +
-                    "按 §15 红线 5，代码不得按名字前缀猜角色，故本项对它不作判定。" +
-                    "⚠️ 网管口（PORT-1-71/72-NM）走的就是这一档：它们没有灭灯 property，" +
-                    "§2 明确它们不属本项范围——不要为了「让它们有角色」而给 §15 闭集加 MGMT" +
-                    "（那会制造「零命中的合法值」这类静默失效）。请补配置或确认它确实不在范围内",
-            )
+        val role =
+            config.roleOf(port)
+                ?: return CheckResult(
+                    checkId = CHECK_ID,
+                    subject = port,
+                    status = CheckStatus.SKIPPED_ROLE,
+                    detail =
+                        "没有任何 ${CheckConfigKeys.ROLE_RULES} 能判定该口的角色。" +
+                            "按 §15 红线 5，代码不得按名字前缀猜角色，故本项对它不作判定。" +
+                            "⚠️ 网管口（PORT-1-71/72-NM）走的就是这一档：它们没有灭灯 property，" +
+                            "§2 明确它们不属本项范围——不要为了「让它们有角色」而给 §15 闭集加 MGMT" +
+                            "（那会制造「零命中的合法值」这类静默失效）。请补配置或确认它确实不在范围内",
+                )
 
         if (config.scopeRoles.isNotEmpty() && role !in config.scopeRoles) {
             return CheckResult(
                 checkId = CHECK_ID,
                 subject = port,
                 status = CheckStatus.SKIPPED_ROLE,
-                detail = "角色 ${role.wireName} 不在本检查项的 where.port_role=[${config.scopeText}] 内" +
-                    "（§2 检查项 10 的范围是 272 个业务口；监控/哨兵/光源口不在其中）",
+                detail =
+                    "角色 ${role.wireName} 不在本检查项的 where.port_role=[${config.scopeText}] 内" +
+                        "（§2 检查项 10 的范围是 272 个业务口；监控/哨兵/光源口不在其中）",
             )
         }
 
@@ -249,13 +273,16 @@ object PortFaultLedJudge {
         //    否则 role_rules 里那些本机并不存在、且不在本项范围内的口（如监控/哨兵/光源口）
         //    会落 DATA_MISSING —— 那是"本项该查但没读到"，而事实是"本项按配置不查它"。
         //    两者混淆会让报告里凭空多出一批缺失项（§15 红线 3 要的是**准确的**跳过原因）。
-        val component = snapshot.component(port)
-            ?: return ConfigCommon.applyMissingPolicy(
-                config.missingDataPolicy, CHECK_ID, port,
-                "配置通过 ${CheckConfigKeys.ROLE_RULES} 点名了该口（角色=${role.wireName}，" +
-                    "且该角色在本项 where.port_role=[${config.scopeText}] 内），" +
-                    "但本次快照里没有这个组件。按 §13.1「节点不存在 = 未知」落缺失处置，而不是判 FAIL",
-            )
+        val component =
+            snapshot.component(port)
+                ?: return ConfigCommon.applyMissingPolicy(
+                    config.missingDataPolicy,
+                    CHECK_ID,
+                    port,
+                    "配置通过 ${CheckConfigKeys.ROLE_RULES} 点名了该口（角色=${role.wireName}，" +
+                        "且该角色在本项 where.port_role=[${config.scopeText}] 内），" +
+                        "但本次快照里没有这个组件。按 §13.1「节点不存在 = 未知」落缺失处置，而不是判 FAIL",
+                )
 
         // ---- 3. 逐 property 取值（**只读 components.properties，不读交叉**）----
         val readings = config.faultProperties.map { read(it, component, snapshot, port) }
@@ -269,8 +296,9 @@ object PortFaultLedJudge {
                 status = CheckStatus.FAIL,
                 expected = expectedText(config),
                 actual = summary,
-                detail = "灭灯 property 报 true → 该口灭灯（角色=${role.wireName}）。" +
-                    "⚠️ 灭灯 ≠ 交叉 DOWN：本项不读交叉链表，两套独立检测不得互为代理（§2 / §13.3）",
+                detail =
+                    "灭灯 property 报 true → 该口灭灯（角色=${role.wireName}）。" +
+                        "⚠️ 灭灯 ≠ 交叉 DOWN：本项不读交叉链表，两套独立检测不得互为代理（§2 / §13.3）",
             )
         }
 
@@ -282,21 +310,25 @@ object PortFaultLedJudge {
                 status = CheckStatus.FAIL,
                 expected = expectedText(config),
                 actual = summary,
-                detail = "取值既不是 true 也不是 false（${unknownToken.map { "${it.name}='${(it as LedReading.Value).raw}'" }}）" +
-                    "→ 无法按 §2 判据（全部 == false）判定。" +
-                    "⚠️ 【不得】把未知取值猜成 false（§13.1-2 的同类立场：读不到/看不懂 ≠ 无故障）。" +
-                    "若设备确实用别的布尔字面量，应先把它写进模型/解析层，再改本项判据",
+                detail =
+                    "取值既不是 true 也不是 false（${unknownToken.map { "${it.name}='${(it as LedReading.Value).raw}'" }}）" +
+                        "→ 无法按 §2 判据（全部 == false）判定。" +
+                        "⚠️ 【不得】把未知取值猜成 false（§13.1-2 的同类立场：读不到/看不懂 ≠ 无故障）。" +
+                        "若设备确实用别的布尔字面量，应先把它写进模型/解析层，再改本项判据",
             )
         }
 
         val absent = readings.filterIsInstance<LedReading.Absent>()
         if (absent.isNotEmpty()) {
-            val absentText = absent.joinToString("；") {
-                val recorded = if (it.recorded) "已记入 missingPaths" else "但未记入 missingPaths"
-                "${it.name}（叶 ${it.leafPath}，$recorded）"
-            }
+            val absentText =
+                absent.joinToString("；") {
+                    val recorded = if (it.recorded) "已记入 missingPaths" else "但未记入 missingPaths"
+                    "${it.name}（叶 ${it.leafPath}，$recorded）"
+                }
             return ConfigCommon.applyMissingPolicy(
-                config.missingDataPolicy, CHECK_ID, port,
+                config.missingDataPolicy,
+                CHECK_ID,
+                port,
                 "数据缺失：$absentText。" +
                     "⚠️ 缺失【不得】当作 false（§13.1-2：节点不存在与「值是 false」是两回事——" +
                     "前者是没读到，后者是真实的「灭灯测量值」）。当前处置=missing_data_policy=" +
@@ -310,9 +342,10 @@ object PortFaultLedJudge {
             status = CheckStatus.PASS,
             expected = expectedText(config),
             actual = summary,
-            detail = "全部灭灯 property == false（角色=${role.wireName}；判据 kind=${PortFaultLedKeys.KIND_ALL_FALSE}，" +
-                "property 名与角色规则来自配置）。" +
-                "⚠️ 灭灯 ≠ 交叉 DOWN：本项不读交叉链表，两处结论不得互相推导（§2 / §13.3）",
+            detail =
+                "全部灭灯 property == false（角色=${role.wireName}；判据 kind=${PortFaultLedKeys.KIND_ALL_FALSE}，" +
+                    "property 名与角色规则来自配置）。" +
+                    "⚠️ 灭灯 ≠ 交叉 DOWN：本项不读交叉链表，两处结论不得互相推导（§2 / §13.3）",
         )
     }
 
@@ -320,12 +353,18 @@ object PortFaultLedJudge {
     private fun expectedText(config: FaultLedConfig): String =
         "all(${config.faultProperties.joinToString(", ")}) == false"
 
-    private fun rawOf(reading: LedReading): String = when (reading) {
-        is LedReading.Value -> reading.raw
-        is LedReading.Absent -> "(未返回)"
-    }
+    private fun rawOf(reading: LedReading): String =
+        when (reading) {
+            is LedReading.Value -> reading.raw
+            is LedReading.Absent -> "(未返回)"
+        }
 
-    private fun read(name: String, component: Component, snapshot: DeviceSnapshot, port: String): LedReading {
+    private fun read(
+        name: String,
+        component: Component,
+        snapshot: DeviceSnapshot,
+        port: String,
+    ): LedReading {
         val raw = component.properties[name]
         if (raw != null) return LedReading.Value(name, raw)
         val leaf = LedReading.leafPathOf(name)
@@ -350,15 +389,6 @@ object PortFaultLedJudge {
  * 只实现 [evaluate]；生命周期由 [BaseCheckItemPlugin] 统一保证（§6.3）。
  */
 class PortFaultLedCheckItem : BaseCheckItemPlugin() {
-
-    /**
-     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
-     *
-     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
-     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
-     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
-     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
-     */
     /**
      * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
@@ -369,12 +399,21 @@ class PortFaultLedCheckItem : BaseCheckItemPlugin() {
      */
     override val ruleKinds: Set<String> = setOf("all_false")
 
-    override val configKeys: Set<String> = setOf(
-        "properties", // 要检查的 YANG property 名（如 rx_port_fault / tx_port_fault）
-        "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
-        "not_applicable_ports", // 网管口等不适用此判据的口（落 SKIPPED_ROLE）
-        "missing_data_policy", // 叶缺失时的处置策略
-    )
+    /**
+     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
+     *
+     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
+     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
+     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
+     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
+     */
+    override val configKeys: Set<String> =
+        setOf(
+            "properties", // 要检查的 YANG property 名（如 rx_port_fault / tx_port_fault）
+            "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
+            "not_applicable_ports", // 网管口等不适用此判据的口（落 SKIPPED_ROLE）
+            "missing_data_policy", // 叶缺失时的处置策略
+        )
 
     override val spec: CheckItemPluginSpec get() = PortFaultLedSpec.PLUGIN
 

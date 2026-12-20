@@ -66,19 +66,23 @@ import java.util.jar.JarOutputStream
  *    坏插件的坏有时表现为【迭代中抛出】，有时表现为【迭代正常但描述符不可读】。
  *    只收集一种，会让另一类失败以「列表是空的」这种无信息形式出现。
  */
-private class LoadOutcome(val plugins: List<Plugin>, val errors: List<Throwable>) {
-    fun describe(): String = buildString {
-        append("实例 ").append(plugins.size).append(" 个")
-        if (plugins.isNotEmpty()) {
-            append("（")
-            append(plugins.joinToString { runCatching { it.descriptor.id }.getOrElse { "<描述符不可读>" } })
-            append("）")
+private class LoadOutcome(
+    val plugins: List<Plugin>,
+    val errors: List<Throwable>,
+) {
+    fun describe(): String =
+        buildString {
+            append("实例 ").append(plugins.size).append(" 个")
+            if (plugins.isNotEmpty()) {
+                append("（")
+                append(plugins.joinToString { runCatching { it.descriptor.id }.getOrElse { "<描述符不可读>" } })
+                append("）")
+            }
+            if (errors.isNotEmpty()) {
+                append("；错误 ").append(errors.size).append(" 个：")
+                append(errors.joinToString { "${it.javaClass.simpleName}(${it.message?.take(160)})" })
+            }
         }
-        if (errors.isNotEmpty()) {
-            append("；错误 ").append(errors.size).append(" 个：")
-            append(errors.joinToString { "${it.javaClass.simpleName}(${it.message?.take(160)})" })
-        }
-    }
 }
 
 /**
@@ -102,12 +106,13 @@ private fun loadFromJar(jar: Path): LoadOutcome {
     //    且一个元素抛错不能导致放弃其余元素——真实加载器也必须是这个行为。
     val it = ServiceLoader.load(Plugin::class.java, loader).iterator()
     while (true) {
-        val hasNext = try {
-            it.hasNext()
-        } catch (t: Throwable) {
-            errors += t
-            break // hasNext 抛错后迭代器状态不可再用
-        }
+        val hasNext =
+            try {
+                it.hasNext()
+            } catch (t: Throwable) {
+                errors += t
+                break // hasNext 抛错后迭代器状态不可再用
+            }
         if (!hasNext) break
         try {
             plugins += it.next()
@@ -131,7 +136,6 @@ private fun loadFromJar(jar: Path): LoadOutcome {
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation::class)
 class SelfCheckTest {
-
     /** 打包一次，全类复用。jar 内容不可变，复用是安全的。 */
     private val catalog: FakePluginCatalog = JavaPluginPackager.buildAll(outDir = JavaPluginPackager.outputDir())
 
@@ -170,7 +174,10 @@ class SelfCheckTest {
      *    共享目录里的东西是"只读、全类共用、在任何一个 loader 打开它之前就构建完毕"的；
      *    可变产物一旦混进去，就重新引入"测试之间共享固定路径产物"这个根因。
      */
-    private fun assertNotInSharedDir(p: Path, what: String): Path {
+    private fun assertNotInSharedDir(
+        p: Path,
+        what: String,
+    ): Path {
         val shared = JavaPluginPackager.outputDir().toAbsolutePath().normalize()
         val target = p.toAbsolutePath().normalize()
         assertFalse(
@@ -190,12 +197,13 @@ class SelfCheckTest {
         // 负向对照：拿一个**确实在共享目录里**的产物来试，必须被判红。
         // ⚠️ 没有这条对照，assertNotInSharedDir 无法区分"落点对了"与"我判据写错了"。
         val inShared = catalog.all.first().jar
-        val failed = try {
-            assertNotInSharedDir(inShared, "catalog 的 jar（本来就在共享目录里）")
-            false
-        } catch (e: AssertionError) {
-            true
-        }
+        val failed =
+            try {
+                assertNotInSharedDir(inShared, "catalog 的 jar（本来就在共享目录里）")
+                false
+            } catch (e: AssertionError) {
+                true
+            }
         assertTrue(failed, "落点断言对共享目录里的产物没有判红——本类失去防线")
         assertNotInSharedDir(mutableOut.resolve("probe.jar"), "mutableOut 里的产物") // 反向：不得误报
     }
@@ -246,7 +254,8 @@ class SelfCheckTest {
                     "而那个失败与加载器的正确性无关。jar 内容：" + jarEntries(p.jar),
             )
             assertEquals(
-                listOf(p.implClass), declared,
+                listOf(p.implClass),
+                declared,
                 p.name + " 的 services 声明与源码推导出的实现类不一致",
             )
         }
@@ -283,9 +292,10 @@ class SelfCheckTest {
     fun jarsDoNotLeakHostClasses() {
         for (p in catalog.all) {
             val entries = jarEntries(p.jar)
-            val apiLeak = entries.filter {
-                it.startsWith("com/oecm/plugin/") && !it.startsWith("com/oecm/plugin/fake/")
-            }
+            val apiLeak =
+                entries.filter {
+                    it.startsWith("com/oecm/plugin/") && !it.startsWith("com/oecm/plugin/fake/")
+                }
             assertTrue(
                 apiLeak.isEmpty(),
                 p.name + " 的 jar 里混进了 plugin-api 的类：" + apiLeak +
@@ -329,9 +339,14 @@ class SelfCheckTest {
     @DisplayName("META-INF/MANIFEST.MF 是第一个条目（否则 getManifest 返回 null）")
     fun manifestIsFirstEntry() {
         for (p in catalog.all) {
-            val first = JarFile(p.jar.toFile()).use { jf ->
-                jf.entries().asSequence().firstOrNull()?.name
-            }
+            val first =
+                JarFile(p.jar.toFile()).use { jf ->
+                    jf
+                        .entries()
+                        .asSequence()
+                        .firstOrNull()
+                        ?.name
+                }
             assertEquals("META-INF/MANIFEST.MF", first, p.name + " 的 jar 首个条目不是清单")
             assertNotNull(
                 JarFile(p.jar.toFile()).use { it.manifest },
@@ -350,7 +365,8 @@ class SelfCheckTest {
         for (spec in FakePluginSpecs.healthy) {
             val outcome = loadFromJar(catalog[spec.name].jar)
             assertEquals(
-                1, outcome.plugins.size,
+                1,
+                outcome.plugins.size,
                 spec.name + " 期望被发现 1 个实现，实际 " + outcome.describe() +
                     "。这会让加载器的所有测试结论不可信。",
             )
@@ -365,7 +381,8 @@ class SelfCheckTest {
             val d = loadFromJar(catalog[spec.name].jar).plugins.single().descriptor
             assertEquals(spec.id, d.id, spec.name + " 的描述符 id 不符")
             assertEquals(
-                spec.spiVersion, d.spiVersion,
+                spec.spiVersion,
+                d.spiVersion,
                 spec.name + " 的 spiVersion 不符——加载器的兼容性判定基于它",
             )
         }
@@ -377,7 +394,8 @@ class SelfCheckTest {
         for (spec in FakePluginSpecs.healthy) {
             val d = loadFromJar(catalog[spec.name].jar).plugins.single().descriptor
             assertEquals(
-                spec.provides, d.provides,
+                spec.provides,
+                d.provides,
                 spec.name + " 的 provides 不符。期望表是唯一事实源——" +
                     "此处不符意味着载体被改过而期望表没跟上（或反之）",
             )
@@ -455,7 +473,8 @@ class SelfCheckTest {
         val one = loadFromJar(catalog["fake-provider"].jar).plugins.single().descriptor
         val two = loadFromJar(catalog["fake-two-providers"].jar).plugins.single().descriptor
         assertEquals(
-            one.provides.single(), two.provides.single(),
+            one.provides.single(),
+            two.provides.single(),
             "fake-two-providers 与 fake-provider 的 provides 必须完全相同（同名同版本），" +
                 "否则「注册表拒绝歧义」缺少素材",
         )
@@ -490,7 +509,8 @@ class SelfCheckTest {
         )
         assertTrue(
             p.diagnostics.any {
-                it.contains("NowhereToBeFound") || it.contains("找不到符号") ||
+                it.contains("NowhereToBeFound") ||
+                    it.contains("找不到符号") ||
                     it.contains("cannot find symbol")
             },
             "javac 报了错，但不是「找不到符号」——坏法变了，加载器测试的前提也随之改变。" +
@@ -529,13 +549,15 @@ class SelfCheckTest {
         //    若两者混为一种失败，加载器给出的 reason 就分不出该修哪里。
         val outcome = loadFromJar(catalog["fake-broken-descriptor"].jar)
         assertEquals(
-            1, outcome.plugins.size,
+            1,
+            outcome.plugins.size,
             "fake-broken-descriptor 应当能实例化（描述符是惰性构造的）：" + outcome.describe(),
         )
         val plugin = outcome.plugins.single()
-        val thrown = assertThrows(Throwable::class.java) {
-            plugin.descriptor // 刻意访问：期望抛
-        }
+        val thrown =
+            assertThrows(Throwable::class.java) {
+                plugin.descriptor // 刻意访问：期望抛
+            }
         assertTrue(
             thrown is IllegalArgumentException,
             "期望 IllegalArgumentException（PluginDescriptor 的 init 校验），" +
@@ -615,7 +637,8 @@ class SelfCheckTest {
         for (spec in FakePluginSpecs.healthy) {
             val outcome = loadFromJar(catalog[spec.name].jar)
             assertEquals(
-                1, outcome.plugins.size,
+                1,
+                outcome.plugins.size,
                 "坏插件存在的情况下，" + spec.name + " 仍必须能被发现：" + outcome.describe(),
             )
         }
@@ -650,10 +673,11 @@ class SelfCheckTest {
         // 目的：证明「坏插件必须失败」这条断言有区分力——
         // 拿一个【本来是好】的 jar，只改声明，它就应当失败。
         // 若它仍然成功或静默返回空，说明失败检测本身有问题。
-        val misdeclared = assertNotInSharedDir(
-            JavaPluginPackager.misDeclaredVariant("fake-simple", mutableOut),
-            "misDeclaredVariant 的产物",
-        )
+        val misdeclared =
+            assertNotInSharedDir(
+                JavaPluginPackager.misDeclaredVariant("fake-simple", mutableOut),
+                "misDeclaredVariant 的产物",
+            )
         val outcome = loadFromJar(misdeclared)
         assertTrue(
             outcome.plugins.isEmpty(),
@@ -672,12 +696,13 @@ class SelfCheckTest {
         // 好 jar → 1 个实例且无错；改坏的 jar → 0 个实例且有错。
         // 两边结论相反，说明断言真的在区分，而不是恒真或恒假。
         val good = loadFromJar(catalog["fake-simple"].jar)
-        val bad = loadFromJar(
-            assertNotInSharedDir(
-                JavaPluginPackager.misDeclaredVariant("fake-simple", mutableOut),
-                "misDeclaredVariant 的产物",
-            ),
-        )
+        val bad =
+            loadFromJar(
+                assertNotInSharedDir(
+                    JavaPluginPackager.misDeclaredVariant("fake-simple", mutableOut),
+                    "misDeclaredVariant 的产物",
+                ),
+            )
         assertEquals(1, good.plugins.size, "好 jar 应当被发现：" + good.describe())
         assertEquals(0, bad.plugins.size, "改坏的 jar 不该被发现：" + bad.describe())
         assertTrue(good.errors.isEmpty(), "好 jar 不该有错误：" + good.describe())
@@ -790,10 +815,11 @@ class SelfCheckTest {
     fun buildTagDistinguishesVariants() {
         // 只改文件名不足以区分新旧 jar：字节码相同时观测到的行为完全一样。
         // 构建标记让代码内容可辨识，从而「reload 后换了新 jar」成为可断言的事实。
-        val v2 = assertNotInSharedDir(
-            JavaPluginPackager.variantOf("fake-simple", "v2-selftest", mutableOut),
-            "variantOf 的产物",
-        )
+        val v2 =
+            assertNotInSharedDir(
+                JavaPluginPackager.variantOf("fake-simple", "v2-selftest", mutableOut),
+                "variantOf 的产物",
+            )
         assertTrue(Files.exists(v2))
         val tag1 = invokeString(loadFromJar(catalog["fake-simple"].jar).plugins.single(), "fakeBuildTag")
         val tag2 = invokeString(loadFromJar(v2).plugins.single(), "fakeBuildTag")
@@ -817,14 +843,16 @@ class SelfCheckTest {
         val catalogJar = catalog["fake-simple"].jar
         val before = Files.readAllBytes(catalogJar)
 
-        val v2 = assertNotInSharedDir(
-            JavaPluginPackager.variantOf("fake-simple", "v2-overwrite-guard", mutableOut),
-            "variantOf 的产物",
-        )
-        val v3 = assertNotInSharedDir(
-            JavaPluginPackager.variantOf("fake-simple", "v3-overwrite-guard", mutableOut),
-            "variantOf 的产物",
-        )
+        val v2 =
+            assertNotInSharedDir(
+                JavaPluginPackager.variantOf("fake-simple", "v2-overwrite-guard", mutableOut),
+                "variantOf 的产物",
+            )
+        val v3 =
+            assertNotInSharedDir(
+                JavaPluginPackager.variantOf("fake-simple", "v3-overwrite-guard", mutableOut),
+                "variantOf 的产物",
+            )
 
         assertTrue(Files.exists(v2) && Files.exists(v3), "变体 jar 未产出：$v2 / $v3")
         assertTrue(
@@ -858,18 +886,30 @@ class SelfCheckTest {
 /** 列出 jar 内的全部条目名（失败消息里用，一眼看出 jar 是不是空的）。 */
 private fun jarEntries(jar: Path): List<String> =
     JarFile(jar.toFile()).use { jf ->
-        jf.entries().asSequence().filter { !it.isDirectory }.map { it.name }.sorted().toList()
+        jf
+            .entries()
+            .asSequence()
+            .filter { !it.isDirectory }
+            .map { it.name }
+            .sorted()
+            .toList()
     }
 
 /** 反射调用返回 List<String> 的无参方法。 */
 @Suppress("UNCHECKED_CAST")
-private fun invokeList(target: Any, method: String): List<String> {
+private fun invokeList(
+    target: Any,
+    method: String,
+): List<String> {
     val m = target.javaClass.getMethod(method)
     return (m.invoke(target) as List<Any?>).map { it.toString() }
 }
 
 /** 反射调用返回 String 的无参方法。 */
-private fun invokeString(target: Any, method: String): String {
+private fun invokeString(
+    target: Any,
+    method: String,
+): String {
     val m = target.javaClass.getMethod(method)
     return m.invoke(target)?.toString() ?: "<null>"
 }
@@ -882,19 +922,27 @@ private fun invokeString(target: Any, method: String): String {
  *    那样即使 loader 写错，自检也会绿，反而掩盖问题。
  *    故 newExecutor 直接抛：真跑到那一步说明自检的用法错了。
  */
-private class DummyCoreContext(private val plugin: Plugin) : CoreContext {
-
+private class DummyCoreContext(
+    private val plugin: Plugin,
+) : CoreContext {
     override val descriptor: PluginDescriptor get() = plugin.descriptor
 
-    override val config: PluginConfig = object : PluginConfig {
-        override fun get(key: String): String? = null
-        override fun getOrDefault(key: String, default: String): String = default
-        override fun keys(): Set<String> = emptySet()
-    }
+    override val config: PluginConfig =
+        object : PluginConfig {
+            override fun get(key: String): String? = null
 
-    override val audit: AuditSink = object : AuditSink {
-        override fun append(event: AuditEvent) = Unit
-    }
+            override fun getOrDefault(
+                key: String,
+                default: String,
+            ): String = default
+
+            override fun keys(): Set<String> = emptySet()
+        }
+
+    override val audit: AuditSink =
+        object : AuditSink {
+            override fun append(event: AuditEvent) = Unit
+        }
 
     override fun newExecutor(name: String): ManagedExecutor =
         error("自检不使用受管资源——验证受管资源回收是 loader 测试的范围，见 FAKE-PLUGINS.md")
@@ -904,11 +952,12 @@ private class DummyCoreContext(private val plugin: Plugin) : CoreContext {
     //    （plugin-api 补齐 §6.3 三类受管资源）上加的，而本分支分叉较早，
     //    当时 CoreContext 只有 newExecutor。合并后才暴露为编译错误。
     //    自检不需要这两类资源，故与 newExecutor 同样直接 error。
-    override fun newWatchService(name: String): ManagedWatchService =
-        error("自检不使用受管 WatchService——同 newExecutor")
+    override fun newWatchService(name: String): ManagedWatchService = error("自检不使用受管 WatchService——同 newExecutor")
 
-    override suspend fun acquireSession(dev: DeviceRef, purpose: String): ManagedSession =
-        error("自检不访问设备——会话的建立、复用与串行化由核心 session 模块负责")
+    override suspend fun acquireSession(
+        dev: DeviceRef,
+        purpose: String,
+    ): ManagedSession = error("自检不访问设备——会话的建立、复用与串行化由核心 session 模块负责")
 
     override fun <T : Any> capabilities(capability: Class<T>): T? = null
 

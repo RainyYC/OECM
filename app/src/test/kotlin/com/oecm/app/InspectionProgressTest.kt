@@ -21,13 +21,13 @@ package com.oecm.app
 
 import com.oecm.engine.SnapshotStep
 import com.oecm.host.device.DeviceProfile
-import com.oecm.host.security.DeviceCredential
 import com.oecm.host.schedule.JobState
+import com.oecm.host.security.DeviceCredential
 import com.oecm.host.web.AuthenticatedCaller
 import com.oecm.host.web.CallerSource
 import com.oecm.southbound.transport.NetconfTransport
-import com.oecm.southbound.transport.Rpc
 import com.oecm.southbound.transport.Reply
+import com.oecm.southbound.transport.Rpc
 import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -45,7 +45,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class InspectionProgressTest {
-
     private val human = AuthenticatedCaller("alice", CallerSource.HUMAN)
 
     // ========================================================================
@@ -65,7 +64,6 @@ class InspectionProgressTest {
         private val entered: CountDownLatch,
         private val rpcCount: AtomicInteger = AtomicInteger(0),
     ) : NetconfTransport {
-
         override val protocol: String = "gated-fake"
 
         override suspend fun rpc(request: Rpc): Reply {
@@ -88,21 +86,27 @@ class InspectionProgressTest {
             /** 四步取数的 label（与 `ProgressReportingTransport` 认的那组同源）。 */
             val SNAPSHOT_LABELS: Set<String> =
                 com.oecm.engine.SnapshotStep.entries
-                    .map { com.oecm.engine.InspectionFilters.of(it).label }
-                    .toSet()
+                    .map {
+                        com.oecm.engine.InspectionFilters
+                            .of(it)
+                            .label
+                    }.toSet()
         }
     }
 
-    private fun gatedFactory(transport: GatedTransport): (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport =
-        { _, _, _ -> transport }
+    private fun gatedFactory(
+        transport: GatedTransport,
+    ): (DeviceProfile, DeviceCredential, HostKeyPolicy) -> NetconfTransport = { _, _, _ -> transport }
 
     /** 把 `checks-sample.yaml` 落到临时目录（复制，不另写一份）。 */
     private fun writeChecksYaml(dir: Path): Path {
         val out = dir.resolve("checks.yaml")
-        val text = requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
-            "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
-        }.readText()
-        java.nio.file.Files.writeString(out, text)
+        val text =
+            requireNotNull(javaClass.getResource("/checks-sample.yaml")) {
+                "缺少 app/src/main/resources/checks-sample.yaml（§14 示例配置）"
+            }.readText()
+        java.nio.file.Files
+            .writeString(out, text)
         return out
     }
 
@@ -113,15 +117,23 @@ class InspectionProgressTest {
      *    ⇒ 4 步取数一次都不发生，进度用例就变成"测了个空"。
      *    这正是本条用例要防的"看起来在测、其实什么都没测"。
      */
-    private fun assembleForRealRun(dir: Path, deviceFingerprint: String): AppRuntime {
-        val plugins = dir.resolve("plugins").also { java.nio.file.Files.createDirectories(it) }
+    private fun assembleForRealRun(
+        dir: Path,
+        deviceFingerprint: String,
+    ): AppRuntime {
+        val plugins =
+            dir.resolve("plugins").also {
+                java.nio.file.Files
+                    .createDirectories(it)
+            }
         CheckFixtures.installAllPlugins(plugins)
         return assemble(
             dir,
-            extra = listOf(
-                "oecm.plugins.dir=${plugins.asPropsValue()}",
-                "oecm.checks.config=${writeChecksYaml(dir).asPropsValue()}",
-            ),
+            extra =
+                listOf(
+                    "oecm.plugins.dir=${plugins.asPropsValue()}",
+                    "oecm.checks.config=${writeChecksYaml(dir).asPropsValue()}",
+                ),
             deviceFingerprint = deviceFingerprint,
         )
     }
@@ -139,23 +151,29 @@ class InspectionProgressTest {
          */
         deviceFingerprint: String? = null,
     ): AppRuntime {
-        val plugins = dir.resolve("plugins").also { java.nio.file.Files.createDirectories(it) }
+        val plugins =
+            dir.resolve("plugins").also {
+                java.nio.file.Files
+                    .createDirectories(it)
+            }
         val cfg = dir.resolve("app.properties")
         java.nio.file.Files.writeString(
             cfg,
-            (listOf(
-                "oecm.plugins.dir=${plugins.asPropsValue()}",
-                // ⚠️ t84：原来这里有 `oecm.device.hostKey.tofu=true`（旧名，且**设备根本不看它**）。
-                //    设备锚只认设备表 ⇒ 这行已无作用（旧名现在还会**响亮失败**），故删。
-                // ★ 设备只有一个来源：**设备表**（`oecm.devices.dir` 指向的目录，一台一个文件）。
-                //   ⚠️ 这里原来写的是 `devices.managed.*`（配置里的设备档案）——
-                //      那条路径已被 t80 整个删除，且"遗留键 ⇒ 响亮失败"会当场把它抓住
-                //      （这正是合并后才暴露的那 4 条红）。夹具统一走 t80 抽的 [DeviceFixtures]。
-                "oecm.devices.dir=${DeviceFixtures.devicesDir(dir).asPropsValue()}",
-                "oecm.web.enabled=true",
-                "oecm.web.port=0",
-                "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
-            ) + extra).joinToString("\n") + "\n",
+            (
+                listOf(
+                    "oecm.plugins.dir=${plugins.asPropsValue()}",
+                    // ⚠️ t84：原来这里有 `oecm.device.hostKey.tofu=true`（旧名，且**设备根本不看它**）。
+                    //    设备锚只认设备表 ⇒ 这行已无作用（旧名现在还会**响亮失败**），故删。
+                    // ★ 设备只有一个来源：**设备表**（`oecm.devices.dir` 指向的目录，一台一个文件）。
+                    //   ⚠️ 这里原来写的是 `devices.managed.*`（配置里的设备档案）——
+                    //      那条路径已被 t80 整个删除，且"遗留键 ⇒ 响亮失败"会当场把它抓住
+                    //      （这正是合并后才暴露的那 4 条红）。夹具统一走 t80 抽的 [DeviceFixtures]。
+                    "oecm.devices.dir=${DeviceFixtures.devicesDir(dir).asPropsValue()}",
+                    "oecm.web.enabled=true",
+                    "oecm.web.port=0",
+                    "oecm.web.authFile=${dir.resolve("api-auth.tsv").asPropsValue()}",
+                ) + extra
+            ).joinToString("\n") + "\n",
         )
         // ⚠️ 必须在**装配之前**把设备种进表：`AppConfig` 的 `devices` 是**读目录**得来的。
         //    账号用进程内 mock 设备自己的（mockuser/mockpass）：真跑用例的取数打到 mock 上。
@@ -194,14 +212,15 @@ class InspectionProgressTest {
     private fun triggerOf(
         runtime: AppRuntime,
         transport: NetconfTransport,
-    ): InspectionTrigger = InspectionTrigger(
-        config = runtime.config,
-        runtimeProvider = { runtime },
-        env = emptyMap(),
-        minIntervalOverride = 0,
-        clock = Clock.systemUTC(),
-        transportFactoryOverride = { _, _, _ -> transport },
-    )
+    ): InspectionTrigger =
+        InspectionTrigger(
+            config = runtime.config,
+            runtimeProvider = { runtime },
+            env = emptyMap(),
+            minIntervalOverride = 0,
+            clock = Clock.systemUTC(),
+            transportFactoryOverride = { _, _, _ -> transport },
+        )
 
     /** 有界等待：等到进度满足条件（**事件驱动**，不是"睡够就行"）。 */
     private fun awaitProgress(
@@ -233,7 +252,9 @@ class InspectionProgressTest {
     @Timeout(120)
     @DisplayName("★★ 进度真的跟着那 4 步走：门闩放行前 1/4，放行后前进，最终收敛 4/4")
     fun `progress really advances with the four steps`() {
-        val dir = java.nio.file.Files.createTempDirectory("oecm-progress-")
+        val dir =
+            java.nio.file.Files
+                .createTempDirectory("oecm-progress-")
         val mock = startSampleMock()
         val runtime = assembleForRealRun(dir, mock.hostKeyFingerprint)
         val gate = CountDownLatch(1)
@@ -242,26 +263,28 @@ class InspectionProgressTest {
         //   于是"卡在第 2 步"是真的卡在那次 RPC 上，不是时间上的巧合。
         //   ⚠️ 只替换**传输**（不替换整条管线）：这样 `onStep` 上报走的仍是生产那条路
         //      （管线里的 hook），进度进的是 trigger 自己的进度库 —— 与线上同一个形态。
-        val trigger = InspectionTrigger(
-            config = runtime.config,
-            runtimeProvider = { runtime },
-            env = emptyMap(),
-            minIntervalOverride = 0,
-            clock = Clock.systemUTC(),
-            transportFactoryOverride = { profile, credential, _ ->
-                GatedTransport(
-                    delegate = CheckRunCommand.buildTransport(
-                        profile.copy(host = mock.host, port = mock.port),
-                        credential,
-                        // ★ 用**设备表里记的那个指纹**（不放开校验）：夹具与真机同形
-                        HostKeyPolicy.Fingerprints(setOf(mock.hostKeyFingerprint)),
-                    ),
-                    gateAtCall = 2,
-                    gate = gate,
-                    entered = entered,
-                )
-            },
-        )
+        val trigger =
+            InspectionTrigger(
+                config = runtime.config,
+                runtimeProvider = { runtime },
+                env = emptyMap(),
+                minIntervalOverride = 0,
+                clock = Clock.systemUTC(),
+                transportFactoryOverride = { profile, credential, _ ->
+                    GatedTransport(
+                        delegate =
+                            CheckRunCommand.buildTransport(
+                                profile.copy(host = mock.host, port = mock.port),
+                                credential,
+                                // ★ 用**设备表里记的那个指纹**（不放开校验）：夹具与真机同形
+                                HostKeyPolicy.Fingerprints(setOf(mock.hostKeyFingerprint)),
+                            ),
+                        gateAtCall = 2,
+                        gate = gate,
+                        entered = entered,
+                    )
+                },
+            )
         try {
             val result = trigger.trigger("managed", human)
             assertTrue(result is TriggerResult.Accepted, "夹具前提：首次触发应被受理：$result")
@@ -279,7 +302,8 @@ class InspectionProgressTest {
             // 哨兵那一步的结果必须已经落库（面板据此解释 #9 的结论是不是本轮的）
             // ⚠️ t19：mock 设备有哨兵能力口 + human 有写权限 ⇒ 本轮第一轮就真的跑（不是 skipped）
             assertEquals(
-                SentryProgress.State.RAN, before.sentry?.state,
+                SentryProgress.State.RAN,
+                before.sentry?.state,
                 "第一轮也必须真的触发哨兵（口清单来自本轮 components）：$before",
             )
             assertNull(before.finishedAt, "还没结束：$before")
@@ -307,7 +331,9 @@ class InspectionProgressTest {
     @Test
     @Timeout(120)
     @DisplayName("★ 反向对照：没在跑时读进度 ⇒ 明确「没有在跑」，不是停在 0% 的假进度条")
-    fun `no_running_inspection_is_explicit`(@TempDir dir: Path) {
+    fun `no_running_inspection_is_explicit`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val transport = GatedTransport(gateAtCall = 1, gate = CountDownLatch(0), entered = CountDownLatch(0))
         val trigger = triggerOf(runtime, transport)
@@ -335,34 +361,40 @@ class InspectionProgressTest {
     @Test
     @Timeout(120)
     @DisplayName("★ 第 3 步（topologies）失败 ⇒ 进度停在它上面、说清是哪一步，不给「99% 卡住」")
-    fun `failure stops at the failing step`(@TempDir dir: Path) {
+    fun `failure stops at the failing step`(
+        @TempDir dir: Path,
+    ) {
         val mock = startSampleMock()
         val runtime = assembleForRealRun(dir, mock.hostKeyFingerprint)
         // 第 3 次取数抛异常 ⇒ 引擎的 SnapshotUnavailableException(step=TOPOLOGIES)
-        val trigger = InspectionTrigger(
-            config = runtime.config,
-            runtimeProvider = { runtime },
-            env = emptyMap(),
-            minIntervalOverride = 0,
-            clock = Clock.systemUTC(),
-            transportFactoryOverride = { profile, credential, _ ->
-                object : NetconfTransport {
-                    private val n = AtomicInteger(0)
-                    private val real = CheckRunCommand.buildTransport(
-                        profile.copy(host = mock.host, port = mock.port),
-                        credential,
-                        HostKeyPolicy.Fingerprints(setOf(mock.hostKeyFingerprint)),
-                    )
-                    override val protocol: String get() = real.protocol
-                    // 第 3 次取数抛 ⇒ 引擎转成 SnapshotUnavailableException(step=TOPOLOGIES)
-                    override suspend fun rpc(request: Rpc): Reply {
-                        if (n.incrementAndGet() == 3) throw IllegalStateException("topologies 取不到")
-                        return real.rpc(request)
+        val trigger =
+            InspectionTrigger(
+                config = runtime.config,
+                runtimeProvider = { runtime },
+                env = emptyMap(),
+                minIntervalOverride = 0,
+                clock = Clock.systemUTC(),
+                transportFactoryOverride = { profile, credential, _ ->
+                    object : NetconfTransport {
+                        private val n = AtomicInteger(0)
+                        private val real =
+                            CheckRunCommand.buildTransport(
+                                profile.copy(host = mock.host, port = mock.port),
+                                credential,
+                                HostKeyPolicy.Fingerprints(setOf(mock.hostKeyFingerprint)),
+                            )
+                        override val protocol: String get() = real.protocol
+
+                        // 第 3 次取数抛 ⇒ 引擎转成 SnapshotUnavailableException(step=TOPOLOGIES)
+                        override suspend fun rpc(request: Rpc): Reply {
+                            if (n.incrementAndGet() == 3) throw IllegalStateException("topologies 取不到")
+                            return real.rpc(request)
+                        }
+
+                        override fun close() = real.close()
                     }
-                    override fun close() = real.close()
-                }
-            },
-        )
+                },
+            )
         try {
             trigger.trigger("managed", human)
             val progress = awaitProgress(trigger, "managed", "终态") { it.terminal }
@@ -373,7 +405,8 @@ class InspectionProgressTest {
             // ⚠️ 分母含哨兵那一步（本夹具无历史快照 ⇒ 哨兵跳过但**算走过**）：
             //    分子 = 哨兵 1 + 前两步取数 2 = 3，失败的第 3 步取数**不计入**。
             assertEquals(
-                3, progress.doneSteps,
+                3,
+                progress.doneSteps,
                 "分子应停在**失败那一步之前**（哨兵 + 前两步取数成功、第三步失败）：$progress",
             )
             assertNotNull(progress.message, "要有人话原因：$progress")
@@ -394,7 +427,9 @@ class InspectionProgressTest {
     @Test
     @Timeout(120)
     @DisplayName("★ 路由：没在跑 ⇒ 404 no_progress（**不是**停在 0% 的假进度条）；有进度 ⇒ 200 + 逐字形状")
-    fun `progress route is pure read and explicit about nothing running`(@TempDir dir: Path) {
+    fun `progress route is pure read and explicit about nothing running`(
+        @TempDir dir: Path,
+    ) {
         val runtime = assemble(dir)
         val port = runtime.webApi!!.port
         val human = tokenOf(runtime.config.web.authFile, "human")
@@ -417,11 +452,17 @@ class InspectionProgressTest {
             trigger.progress.step("managed", SnapshotStep.COMPONENTS, StepPhase.FINISHED, java.time.Instant.now())
             // ⚠️ 路由只能在 `start()` **之前**注册 ⇒ 这里另起一个服务端来验形状
             //    （runtime 那个面已经启动，不能再往上挂路由 —— 那正是 register 的 fail-closed 纪律）
-            val server = com.oecm.host.web.HttpApiServer(
-                requestedPort = 0,
-                verifier = com.oecm.host.web.ApiTokenFile.loadOrCreate(runtime.config.web.authFile).verifier(),
-                audit = com.oecm.host.web.ApiAccessAudit(runtime.audit, Clock.systemUTC()),
-            )
+            val server =
+                com.oecm.host.web.HttpApiServer(
+                    requestedPort = 0,
+                    verifier =
+                        com.oecm.host.web.ApiTokenFile
+                            .loadOrCreate(runtime.config.web.authFile)
+                            .verifier(),
+                    audit =
+                        com.oecm.host.web
+                            .ApiAccessAudit(runtime.audit, Clock.systemUTC()),
+                )
             InspectionProgressRoutes.register(server, trigger)
             val port2 = server.start()
             try {
@@ -443,16 +484,29 @@ class InspectionProgressTest {
         }
     }
 
-    private fun tokenOf(authFile: Path, source: String): String =
-        java.nio.file.Files.readAllLines(authFile)
+    private fun tokenOf(
+        authFile: Path,
+        source: String,
+    ): String =
+        java.nio.file.Files
+            .readAllLines(authFile)
             .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith(source) }
-            .trim().split(Regex("\\s+"))[0]
+            .trim()
+            .split(Regex("\\s+"))[0]
 
-    private fun get(port: Int, path: String, token: String): java.net.http.HttpResponse<String> =
+    private fun get(
+        port: Int,
+        path: String,
+        token: String,
+    ): java.net.http.HttpResponse<String> =
         java.net.http.HttpClient.newHttpClient().send(
-            java.net.http.HttpRequest.newBuilder(java.net.URI("http://127.0.0.1:$port$path"))
-                .header("Authorization", "Bearer $token").GET().build(),
-            java.net.http.HttpResponse.BodyHandlers.ofString(),
+            java.net.http.HttpRequest
+                .newBuilder(java.net.URI("http://127.0.0.1:$port$path"))
+                .header("Authorization", "Bearer $token")
+                .GET()
+                .build(),
+            java.net.http.HttpResponse.BodyHandlers
+                .ofString(),
         )
 
     // ========================================================================
@@ -494,20 +548,29 @@ class InspectionProgressTest {
         val t0 = java.time.Instant.parse("2026-10-12T10:00:00Z")
         store.begin("dev", t0)
         val counting = AtomicInteger(0)
-        val reporting = ProgressReportingTransport(
-            object : NetconfTransport {
-                override val protocol: String = "x"
-                override suspend fun rpc(request: Rpc): Reply =
-                    Reply(xml = "<rpc-reply/>", elapsedMillis = 1)
-                override fun close() = Unit
-            },
-            onStep = { _, _ -> counting.incrementAndGet() },
-        )
+        val reporting =
+            ProgressReportingTransport(
+                object : NetconfTransport {
+                    override val protocol: String = "x"
+
+                    override suspend fun rpc(request: Rpc): Reply = Reply(xml = "<rpc-reply/>", elapsedMillis = 1)
+
+                    override fun close() = Unit
+                },
+                onStep = { _, _ -> counting.incrementAndGet() },
+            )
 
         kotlinx.coroutines.runBlocking {
             reporting.rpc(Rpc("<rpc/>", "not-a-snapshot-step"))
             assertEquals(0, counting.get(), "非取数步的 RPC 不得产生进度事件")
-            reporting.rpc(Rpc("<rpc/>", com.oecm.engine.InspectionFilters.of(SnapshotStep.ALARMS).label))
+            reporting.rpc(
+                Rpc(
+                    "<rpc/>",
+                    com.oecm.engine.InspectionFilters
+                        .of(SnapshotStep.ALARMS)
+                        .label,
+                ),
+            )
             assertEquals(2, counting.get(), "取数步的一次 RPC 产生 STARTED + FINISHED 两个事件")
         }
     }
@@ -516,25 +579,37 @@ class InspectionProgressTest {
     @DisplayName("★★ 单条 RPC 超过阈值 ⇒ 判卡死并抛出（取数步没有中间进度，只能按墙钟兜底）")
     fun `slow rpc is judged stalled`() {
         var nanos = 0L
-        val reporting = ProgressReportingTransport(
-            delegate = object : NetconfTransport {
-                override val protocol: String = "x"
-                override suspend fun rpc(request: Rpc): Reply {
-                    // 模拟"这条 RPC 花了 91 秒才回来"
-                    nanos += 91_000L * 1_000_000
-                    return Reply(xml = "<rpc-reply/>", elapsedMillis = 91_000)
+        val reporting =
+            ProgressReportingTransport(
+                delegate =
+                    object : NetconfTransport {
+                        override val protocol: String = "x"
+
+                        override suspend fun rpc(request: Rpc): Reply {
+                            // 模拟"这条 RPC 花了 91 秒才回来"
+                            nanos += 91_000L * 1_000_000
+                            return Reply(xml = "<rpc-reply/>", elapsedMillis = 91_000)
+                        }
+
+                        override fun close() = Unit
+                    },
+                onStep = { _, _ -> },
+                stallTimeoutRpcMs = 90_000,
+                nowNanos = { nanos },
+            )
+        val ex =
+            org.junit.jupiter.api.assertThrows<InspectionStalledException> {
+                kotlinx.coroutines.runBlocking {
+                    reporting.rpc(
+                        Rpc(
+                            "<rpc/>",
+                            com.oecm.engine.InspectionFilters
+                                .of(SnapshotStep.COMPONENTS)
+                                .label,
+                        ),
+                    )
                 }
-                override fun close() = Unit
-            },
-            onStep = { _, _ -> },
-            stallTimeoutRpcMs = 90_000,
-            nowNanos = { nanos },
-        )
-        val ex = org.junit.jupiter.api.assertThrows<InspectionStalledException> {
-            kotlinx.coroutines.runBlocking {
-                reporting.rpc(Rpc("<rpc/>", com.oecm.engine.InspectionFilters.of(SnapshotStep.COMPONENTS).label))
             }
-        }
         // 消息必须具体到能定位：哪一步、哪条 RPC、耗时、阈值，以及"设备侧可能仍在处理"
         assertTrue(ex.message!!.contains("components"), ex.message)
         assertTrue(ex.message!!.contains("91000ms"), ex.message)
@@ -548,7 +623,12 @@ class InspectionProgressTest {
     fun `step names come from the engine enum`() {
         val expected = listOf("components", "links", "topologies", "alarms")
         assertEquals(expected, SnapshotStep.entries.map { it.wire }, "步名/顺序必须与引擎一致")
-        val labels = SnapshotStep.entries.map { com.oecm.engine.InspectionFilters.of(it).label }
+        val labels =
+            SnapshotStep.entries.map {
+                com.oecm.engine.InspectionFilters
+                    .of(it)
+                    .label
+            }
         assertEquals(labels.size, labels.toSet().size, "4 步的 RPC 标签必须互不相同（否则进度会串步）")
         assertEquals(SnapshotStep.entries.size, 4, "取数步今天是 4；若数据源变化，取数步数自动跟着变")
 

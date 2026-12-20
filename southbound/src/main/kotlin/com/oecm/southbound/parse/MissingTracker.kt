@@ -35,7 +35,6 @@ import com.oecm.southbound.model.MissingPaths
  * 非线程安全——按次使用（每次 parseXxx 新建一个），不跨调用共享（契约约束 2：无状态）。
  */
 internal class MissingTracker {
-
     private val keys = LinkedHashSet<MissingPathKey>()
 
     /**
@@ -50,7 +49,10 @@ internal class MissingTracker {
      *    这类"连主体都定位不到"的缺失无法表达为合法键，只能放弃记录；
      *    如实放弃好过用假键污染集合（假键会让检查项的 DATA_MISSING 定位到不存在的对象）。
      */
-    fun record(componentName: String?, leafPath: String) {
+    fun record(
+        componentName: String?,
+        leafPath: String,
+    ) {
         val comp = componentName?.trim().orEmpty()
         if (comp.isEmpty()) return
         if (leafPath.isBlank()) return

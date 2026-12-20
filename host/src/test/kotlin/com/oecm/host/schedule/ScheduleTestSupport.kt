@@ -6,11 +6,15 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 
 /** 一次设备操作的执行区间（纳秒，取自 System.nanoTime，只用于两两比较）。 */
-data class DeviceSpan(val device: String, val jobId: String, val startNanos: Long, val endNanos: Long) {
+data class DeviceSpan(
+    val device: String,
+    val jobId: String,
+    val startNanos: Long,
+    val endNanos: Long,
+) {
     val durationNanos: Long get() = endNanos - startNanos
 
-    fun overlapsWith(other: DeviceSpan): Boolean =
-        startNanos < other.endNanos && other.startNanos < endNanos
+    fun overlapsWith(other: DeviceSpan): Boolean = startNanos < other.endNanos && other.startNanos < endNanos
 }
 
 /**
@@ -59,7 +63,10 @@ class FakeOxc(
 
     fun rejections(): List<String> = rejected.toList()
 
-    suspend fun execute(jobId: String, body: suspend () -> Unit) {
+    suspend fun execute(
+        jobId: String,
+        body: suspend () -> Unit,
+    ) {
         val now = inFlight.incrementAndGet()
         highWaterMark.accumulateAndGet(now) { a, b -> maxOf(a, b) }
         if (enforceSerial && now > 1) {
@@ -85,15 +92,20 @@ class FakeOxc(
  *    这里超时即失败，并把**实际停在哪个状态**写进消息 ——
  *    排查"没有按预期推进"时，最需要的信息就是它停在哪一步。
  */
-suspend fun awaitState(job: Job, expected: JobState, timeoutMillis: Long = 5_000) {
-    val reached = withTimeoutOrNull(timeoutMillis) {
-        while (job.state != expected) {
-            // 已到终态却还不是期望状态 → 不必等满超时，立刻失败并说明。
-            if (job.state.isTerminal) return@withTimeoutOrNull false
-            delay(2)
+suspend fun awaitState(
+    job: Job,
+    expected: JobState,
+    timeoutMillis: Long = 5_000,
+) {
+    val reached =
+        withTimeoutOrNull(timeoutMillis) {
+            while (job.state != expected) {
+                // 已到终态却还不是期望状态 → 不必等满超时，立刻失败并说明。
+                if (job.state.isTerminal) return@withTimeoutOrNull false
+                delay(2)
+            }
+            true
         }
-        true
-    }
     check(reached == true) {
         "$timeoutMillis ms 内未观察到任务 ${job.id} 进入 $expected（实际 ${job.state}，error=${job.error}）"
     }
@@ -111,11 +123,16 @@ suspend fun awaitState(job: Job, expected: JobState, timeoutMillis: Long = 5_000
  *   - 若实现把不同设备也串起来：第一个任务等超时 → 抛错 → 该任务 FAILED → 断言失败。
  * 即"并行性"是被**构造出来**的，不是靠 sleep 撞运气撞出来的。
  */
-suspend fun awaitInFlight(inFlight: AtomicInteger, target: Int, timeoutMillis: Long = 3000) {
-    val met = withTimeoutOrNull(timeoutMillis) {
-        while (inFlight.get() < target) delay(2)
-        true
-    }
+suspend fun awaitInFlight(
+    inFlight: AtomicInteger,
+    target: Int,
+    timeoutMillis: Long = 3000,
+) {
+    val met =
+        withTimeoutOrNull(timeoutMillis) {
+            while (inFlight.get() < target) delay(2)
+            true
+        }
     // ⚠️ 用普通异常而非 TimeoutCancellationException：
     //    后者属 CancellationException，会被 JobScheduler 记为 CANCELLED（协作式取消语义），
     //    并且会冒泡杀掉该设备的队列 worker —— 排查"并行没发生"时那是个误导性的现象。

@@ -69,7 +69,6 @@ data class DependentRef(
  * 见文件头注释：四个变体对应四种必须区分的结局。
  */
 sealed interface PluginOutcome {
-
     /** 操作后该插件的状态（总是非空，NotFound 时给 UNLOADED + 原因）。 */
     val status: PluginStatus
 
@@ -80,7 +79,9 @@ sealed interface PluginOutcome {
 }
 
 /** 成功。 */
-data class Ok(override val status: PluginStatus) : PluginOutcome
+data class Ok(
+    override val status: PluginStatus,
+) : PluginOutcome
 
 /**
  * 被阻塞：依赖不满足（装载时），或被依赖方阻塞（卸载/重载/停止时）。
@@ -100,21 +101,34 @@ data class Blocked(
  * ⚠️ 与 [Blocked] 的分界是本类型存在的全部理由：
  *    Blocked = 等一等可能就好了；Rejected = 等一万年也不会好，得有人去修。
  */
-data class Rejected(override val status: PluginStatus) : PluginOutcome
+data class Rejected(
+    override val status: PluginStatus,
+) : PluginOutcome
 
 /** 没有这个插件（id 不存在）。 */
-data class NotFound(val rawId: String, val reason: String) : PluginOutcome {
+data class NotFound(
+    val rawId: String,
+    val reason: String,
+) : PluginOutcome {
     override val status: PluginStatus get() = PluginStatus(rawId, PluginState.UNLOADED, reason)
 }
 
 /** 便捷构造：Rejected + DISABLED，原因必填（由 PluginStatus 强制）。 */
-internal fun rejected(id: String, reason: String): Rejected =
-    Rejected(PluginStatus(id, PluginState.DISABLED, reason))
+internal fun rejected(
+    id: String,
+    reason: String,
+): Rejected = Rejected(PluginStatus(id, PluginState.DISABLED, reason))
 
 /** 便捷构造：Blocked + BLOCKED，原因必填（由 PluginStatus 强制）。 */
-internal fun blocked(id: String, reason: String, dependents: List<DependentRef> = emptyList()): Blocked =
-    Blocked(PluginStatus(id, PluginState.BLOCKED, reason), dependents)
+internal fun blocked(
+    id: String,
+    reason: String,
+    dependents: List<DependentRef> = emptyList(),
+): Blocked = Blocked(PluginStatus(id, PluginState.BLOCKED, reason), dependents)
 
 /** 便捷构造：Ok + 指定状态。 */
-internal fun ok(id: String, state: PluginState, reason: String? = null): Ok =
-    Ok(PluginStatus(id, state, reason))
+internal fun ok(
+    id: String,
+    state: PluginState,
+    reason: String? = null,
+): Ok = Ok(PluginStatus(id, state, reason))

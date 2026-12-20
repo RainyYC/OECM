@@ -27,7 +27,6 @@ import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.deleteAll
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.select
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
 
@@ -121,60 +120,66 @@ data class NetworkTopologyLinkRow(
     val bPortId: String,
 )
 
-class NetworkTopologyDao(private val db: Database) {
+class NetworkTopologyDao(
+    private val db: Database,
+) {
+    fun meta(): NetworkTopologyMetaRow? =
+        transaction(db) {
+            NetworkTopologyMeta
+                .selectAll()
+                .where { NetworkTopologyMeta.id eq 1 }
+                .map {
+                    NetworkTopologyMetaRow(
+                        revision = it[NetworkTopologyMeta.revision],
+                        digest = it[NetworkTopologyMeta.digest],
+                        version = it[NetworkTopologyMeta.version],
+                        importedAt = it[NetworkTopologyMeta.importedAt],
+                        lastRequestId = it[NetworkTopologyMeta.lastRequestId],
+                    )
+                }.singleOrNull()
+        }
 
-    fun meta(): NetworkTopologyMetaRow? = transaction(db) {
-        NetworkTopologyMeta.selectAll()
-            .where { NetworkTopologyMeta.id eq 1 }
-            .map {
-                NetworkTopologyMetaRow(
-                    revision = it[NetworkTopologyMeta.revision],
-                    digest = it[NetworkTopologyMeta.digest],
-                    version = it[NetworkTopologyMeta.version],
-                    importedAt = it[NetworkTopologyMeta.importedAt],
-                    lastRequestId = it[NetworkTopologyMeta.lastRequestId],
+    fun oxcs(): List<NetworkOxcRow> =
+        transaction(db) {
+            NetworkOxc.selectAll().map { NetworkOxcRow(it[NetworkOxc.oxcIp], it[NetworkOxc.portNum]) }
+        }
+
+    fun attachments(): List<NetworkAttachmentRow> =
+        transaction(db) {
+            NetworkAttachment.selectAll().map {
+                NetworkAttachmentRow(
+                    oxcIp = it[NetworkAttachment.oxcIp],
+                    portNo = it[NetworkAttachment.portNo],
+                    switchId = it[NetworkAttachment.switchId],
+                    switchPortId = it[NetworkAttachment.switchPortId],
+                    switchKind = it[NetworkAttachment.switchKind],
+                    groupId = it[NetworkAttachment.groupId],
                 )
             }
-            .singleOrNull()
-    }
-
-    fun oxcs(): List<NetworkOxcRow> = transaction(db) {
-        NetworkOxc.selectAll().map { NetworkOxcRow(it[NetworkOxc.oxcIp], it[NetworkOxc.portNum]) }
-    }
-
-    fun attachments(): List<NetworkAttachmentRow> = transaction(db) {
-        NetworkAttachment.selectAll().map {
-            NetworkAttachmentRow(
-                oxcIp = it[NetworkAttachment.oxcIp],
-                portNo = it[NetworkAttachment.portNo],
-                switchId = it[NetworkAttachment.switchId],
-                switchPortId = it[NetworkAttachment.switchPortId],
-                switchKind = it[NetworkAttachment.switchKind],
-                groupId = it[NetworkAttachment.groupId],
-            )
         }
-    }
 
-    fun nodes(): List<NetworkTopologyNodeRow> = transaction(db) {
-        NetworkTopologyNode.selectAll().map {
-            NetworkTopologyNodeRow(
-                nodeId = it[NetworkTopologyNode.nodeId],
-                role = it[NetworkTopologyNode.role],
-                groupId = it[NetworkTopologyNode.groupId],
-            )
+    fun nodes(): List<NetworkTopologyNodeRow> =
+        transaction(db) {
+            NetworkTopologyNode.selectAll().map {
+                NetworkTopologyNodeRow(
+                    nodeId = it[NetworkTopologyNode.nodeId],
+                    role = it[NetworkTopologyNode.role],
+                    groupId = it[NetworkTopologyNode.groupId],
+                )
+            }
         }
-    }
 
-    fun links(): List<NetworkTopologyLinkRow> = transaction(db) {
-        NetworkTopologyLink.selectAll().map {
-            NetworkTopologyLinkRow(
-                aNodeId = it[NetworkTopologyLink.aNodeId],
-                aPortId = it[NetworkTopologyLink.aPortId],
-                bNodeId = it[NetworkTopologyLink.bNodeId],
-                bPortId = it[NetworkTopologyLink.bPortId],
-            )
+    fun links(): List<NetworkTopologyLinkRow> =
+        transaction(db) {
+            NetworkTopologyLink.selectAll().map {
+                NetworkTopologyLinkRow(
+                    aNodeId = it[NetworkTopologyLink.aNodeId],
+                    aPortId = it[NetworkTopologyLink.aPortId],
+                    bNodeId = it[NetworkTopologyLink.bNodeId],
+                    bPortId = it[NetworkTopologyLink.bPortId],
+                )
+            }
         }
-    }
 
     /**
      * 在一个事务里整体替换三张快照表。

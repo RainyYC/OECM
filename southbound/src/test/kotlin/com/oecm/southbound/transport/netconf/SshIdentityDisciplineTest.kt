@@ -43,15 +43,15 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 
 class SshIdentityDisciplineTest {
-
     @Test
     @DisplayName("★★★ startClient 造出来的客户端里没有「环境身份」（否则本机私钥会顶替配置的账号）")
     fun `no ambient identities are installed`() {
-        val (client, verifier) = SshHandshake.startClient(
-            host = "127.0.0.1",
-            port = 65000,
-            policy = HostKeyPolicy.InsecureAcceptAnyHostKey,
-        )
+        val (client, verifier) =
+            SshHandshake.startClient(
+                host = "127.0.0.1",
+                port = 65000,
+                policy = HostKeyPolicy.InsecureAcceptAnyHostKey,
+            )
         try {
             assertSame(
                 KeyIdentityProvider.EMPTY_KEYS_PROVIDER,
@@ -87,23 +87,27 @@ class SshIdentityDisciplineTest {
         //   ⇒ 这条自检把"仪器会涨"钉死，于是别处的 0 才有意义。
         startMockDevice(MockDeviceConfig(port = 0)).use { dev ->
             // ★ RSA 是 MINA 内置支持的（不依赖外部 EdDSA 提供者），故这把钥匙一定会被真的递出去。
-            val keyPair = java.security.KeyPairGenerator.getInstance("RSA")
-                .apply { initialize(2048) }
-                .generateKeyPair()
-            val (client, verifier) = SshHandshake.startClient(
-                host = dev.host,
-                port = dev.port,
-                policy = HostKeyPolicy.InsecureAcceptAnyHostKey,
-            )
-            try {
-                val session = SshHandshake.handshake(
-                    client = client,
-                    verifier = verifier,
+            val keyPair =
+                java.security.KeyPairGenerator
+                    .getInstance("RSA")
+                    .apply { initialize(2048) }
+                    .generateKeyPair()
+            val (client, verifier) =
+                SshHandshake.startClient(
                     host = dev.host,
                     port = dev.port,
-                    timeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
-                    userPlaceholder = dev.username,
+                    policy = HostKeyPolicy.InsecureAcceptAnyHostKey,
                 )
+            try {
+                val session =
+                    SshHandshake.handshake(
+                        client = client,
+                        verifier = verifier,
+                        host = dev.host,
+                        port = dev.port,
+                        timeoutMillis = TestBudget.WALL_CLOCK_TOLERANCE_MS,
+                        userPlaceholder = dev.username,
+                    )
                 // 故意**显式**加一把公钥身份（mock 设备对所有公钥一律拒绝）：
                 // 客户端于是必然会发出公钥认证请求 —— 那正是要被数到的东西。
                 session.addPublicKeyIdentity(keyPair)

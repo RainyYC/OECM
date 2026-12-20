@@ -133,7 +133,9 @@ object PortUsageKeys {
  *    「只检查已在用的口」（端口不会插满，"都该被使用"的前提不成立）。
  *    [OBSERVE] 是**旧缺省**（空口也报观测值），[FAIL] 是严格模式；两者都必须由配置**显式**选择。
  */
-enum class UnusedPolicy(val wire: String) {
+enum class UnusedPolicy(
+    val wire: String,
+) {
     /** **缺省**：真·空口不在本项范围 ⇒ 逐条 `SKIPPED_UNUSED`（可见，不消失）。 */
     SKIP(PortUsageKeys.UNUSED_SKIP),
 
@@ -167,14 +169,16 @@ enum class UnusedPolicy(val wire: String) {
  *    那属于**本次取数完整性**的问题，由 `missingPaths` 那条既有机制承担，
  *    不该由本项的判据来表达（本项连 `components` 都不再读）。
  */
-enum class UsageFact(val wire: String, val note: String) {
+enum class UsageFact(
+    val wire: String,
+    val note: String,
+) {
     IN_REGISTRY("IN_REGISTRY", "有布纤登记（在 topologies 中）：已在用"),
     NOT_IN_REGISTRY("NOT_IN_REGISTRY", "不在布纤登记（topologies）中：未使用"),
     ;
 
     companion object {
-        fun of(inRegistry: Boolean): UsageFact =
-            if (inRegistry) IN_REGISTRY else NOT_IN_REGISTRY
+        fun of(inRegistry: Boolean): UsageFact = if (inRegistry) IN_REGISTRY else NOT_IN_REGISTRY
     }
 }
 
@@ -195,7 +199,6 @@ data class PortUsageConfig(
 
 /** 检查项 11 的配置读取与校验（§14.4「启动即校验，失败即拒绝启动」）。 */
 object PortUsageReader {
-
     fun read(view: CheckConfigView): PortUsageConfig = read(view.raw())
 
     fun read(raw: Map<String, Any?>): PortUsageConfig {
@@ -206,17 +209,20 @@ object PortUsageReader {
             itemScopeText = "检查项 11 是端口粒度（§14.2 subject=port），只支持 where.port_role。",
             knownGaps = mapOf("board_model" to ConfigCommon.BOARD_MODEL_GAP),
         )
-        val scopeRoles = where?.get(CheckConfigKeys.PORT_ROLE)
-            ?.let { ConfigCommon.parseRoleList(it, "${PortUsageKeys.WHERE}.${CheckConfigKeys.PORT_ROLE}") }
-            ?.toSet()
-            ?: emptySet()
+        val scopeRoles =
+            where
+                ?.get(CheckConfigKeys.PORT_ROLE)
+                ?.let { ConfigCommon.parseRoleList(it, "${PortUsageKeys.WHERE}.${CheckConfigKeys.PORT_ROLE}") }
+                ?.toSet()
+                ?: emptySet()
 
-        val ruleNode = raw[CheckConfigKeys.RULE].asMapOrNull()
-            ?: throw CheckConfigException(
-                "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
-                    "检查项 11 的形态是 {kind: ${PortUsageKeys.KIND_PRESENT_IN_TOPOLOGIES}}" +
-                    "（可选 ${PortUsageKeys.WHEN_UNUSED}: ${UnusedPolicy.WIRE_NAMES.first()} 走严格模式）。",
-            )
+        val ruleNode =
+            raw[CheckConfigKeys.RULE].asMapOrNull()
+                ?: throw CheckConfigException(
+                    "缺少 ${CheckConfigKeys.RULE}：判据必须由配置给出（§15 红线 4）。" +
+                        "检查项 11 的形态是 {kind: ${PortUsageKeys.KIND_PRESENT_IN_TOPOLOGIES}}" +
+                        "（可选 ${PortUsageKeys.WHEN_UNUSED}: ${UnusedPolicy.WIRE_NAMES.first()} 走严格模式）。",
+                )
         val kindRaw = ruleNode[CheckConfigKeys.KIND].asStringOrNull()?.trim().orEmpty()
         if (kindRaw == PortUsageKeys.KIND_LEGACY_PRESENT_IN_ANY_LINK) {
             // ⚠️ 旧 kind 必须**明确拒绝**，不能当成同一回事：它判的是 links（交叉成员），
@@ -243,44 +249,47 @@ object PortUsageReader {
         // ⚠️ 口径键的**缺省 = skip**（只检查已在用的口，用户裁决）。
         //    显式写 observe / fail 的配置**行为与过去完全一致**（向后兼容，见 WHEN_UNUSED 的 KDoc）。
         val policyRaw = ruleNode[PortUsageKeys.WHEN_UNUSED].asStringOrNull()?.trim()
-        val policy = when (policyRaw) {
-            null -> UnusedPolicy.DEFAULT
-            UnusedPolicy.SKIP.wire -> UnusedPolicy.SKIP
-            UnusedPolicy.OBSERVE.wire -> UnusedPolicy.OBSERVE
-            UnusedPolicy.FAIL.wire -> UnusedPolicy.FAIL
-            else -> throw CheckConfigException(
-                "${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}='$policyRaw' 不是合法取值；" +
-                    "只接受 ${UnusedPolicy.WIRE_NAMES.joinToString(" / ")}，或不写这个键" +
-                    "（缺省 = ${UnusedPolicy.DEFAULT.wire}：只检查已在用的口）。" +
-                    PortUsageKeys.POLICY_DECIDED,
-            )
-        }
+        val policy =
+            when (policyRaw) {
+                null -> UnusedPolicy.DEFAULT
+                UnusedPolicy.SKIP.wire -> UnusedPolicy.SKIP
+                UnusedPolicy.OBSERVE.wire -> UnusedPolicy.OBSERVE
+                UnusedPolicy.FAIL.wire -> UnusedPolicy.FAIL
+                else -> throw CheckConfigException(
+                    "${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}='$policyRaw' 不是合法取值；" +
+                        "只接受 ${UnusedPolicy.WIRE_NAMES.joinToString(" / ")}，或不写这个键" +
+                        "（缺省 = ${UnusedPolicy.DEFAULT.wire}：只检查已在用的口）。" +
+                        PortUsageKeys.POLICY_DECIDED,
+                )
+            }
 
         // 角色规则：只在"限定角色"时才有意义；给了却不限定角色 = 死配置（§14.4-5 同类）。
         val roleRulesNode = raw[CheckConfigKeys.ROLE_RULES]
-        val roleRules = if (scopeRoles.isEmpty()) {
-            if (roleRulesNode != null) {
-                throw CheckConfigException(
-                    "给了 ${CheckConfigKeys.ROLE_RULES} 但 ${CheckConfigKeys.WHERE}." +
-                        "${CheckConfigKeys.PORT_ROLE} 未限定角色 → 这些规则永远不会生效（死配置）。" +
-                        "检查项 11 的缺省范围是全部光口（§14.2：条数 284），" +
-                        "若要按角色收窄，请补上 where.port_role（并对齐 role_rules 的产出）。",
-                )
+        val roleRules =
+            if (scopeRoles.isEmpty()) {
+                if (roleRulesNode != null) {
+                    throw CheckConfigException(
+                        "给了 ${CheckConfigKeys.ROLE_RULES} 但 ${CheckConfigKeys.WHERE}." +
+                            "${CheckConfigKeys.PORT_ROLE} 未限定角色 → 这些规则永远不会生效（死配置）。" +
+                            "检查项 11 的缺省范围是全部光口（§14.2：条数 284），" +
+                            "若要按角色收窄，请补上 where.port_role（并对齐 role_rules 的产出）。",
+                    )
+                }
+                emptyList()
+            } else {
+                val parsed = ConfigCommon.parseRoleRules(roleRulesNode, CheckConfigKeys.ROLE_RULES)
+                ConfigCommon.assertRolesProducible(scopeRoles, parsed)
+                parsed
             }
-            emptyList()
-        } else {
-            val parsed = ConfigCommon.parseRoleRules(roleRulesNode, CheckConfigKeys.ROLE_RULES)
-            ConfigCommon.assertRolesProducible(scopeRoles, parsed)
-            parsed
-        }
 
         return PortUsageConfig(
             scopeRoles = scopeRoles,
             roleRules = roleRules,
-            notApplicablePorts = ConfigCommon.parseNotApplicablePorts(
-                raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
-                CheckConfigKeys.NOT_APPLICABLE_PORTS,
-            ),
+            notApplicablePorts =
+                ConfigCommon.parseNotApplicablePorts(
+                    raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
+                    CheckConfigKeys.NOT_APPLICABLE_PORTS,
+                ),
             unusedPolicy = policy,
         )
     }
@@ -288,7 +297,6 @@ object PortUsageReader {
 
 /** 检查项 11 的判定（纯函数：只读快照与已校验配置）。 */
 object PortUsageJudge {
-
     const val CHECK_ID: String = PortUsageSpec.CHECK_ID
 
     /**
@@ -300,18 +308,24 @@ object PortUsageJudge {
      *    **必须**有一条观测结论（否则"登记里有、候选集里没有"会让一条结论静默消失，
      *    §15 红线 3：跳过与缺失都不得静默丢弃）。
      */
-    fun universe(snapshot: DeviceSnapshot, config: PortUsageConfig): List<String> =
-        (snapshot.components.map { it.name }.filter { it.startsWith(PortPowerJudge.PORT_NAME_PREFIX) } +
-            config.roleRules.flatMap { it.exactPorts } +
-            // ⚠️ 并入 topologies 登记里的口：登记了但 components 里没有的口也必须得到一条
-            //    **观测结论**（本项判据依据就是登记，它不能因为"组件树里没有"而消失）。
-            //    ⚠️ 这不是"比对两个集合"：并进来的只是**候选名单**，判定仍只看登记本身。
-            snapshot.topologies.map { it.oxcPort })
-            .distinct()
+    fun universe(
+        snapshot: DeviceSnapshot,
+        config: PortUsageConfig,
+    ): List<String> =
+        (
+            snapshot.components.map { it.name }.filter { it.startsWith(PortPowerJudge.PORT_NAME_PREFIX) } +
+                config.roleRules.flatMap { it.exactPorts } +
+                // ⚠️ 并入 topologies 登记里的口：登记了但 components 里没有的口也必须得到一条
+                //    **观测结论**（本项判据依据就是登记，它不能因为"组件树里没有"而消失）。
+                //    ⚠️ 这不是"比对两个集合"：并进来的只是**候选名单**，判定仍只看登记本身。
+                snapshot.topologies.map { it.oxcPort }
+        ).distinct()
             .sorted()
 
-    fun run(snapshot: DeviceSnapshot, config: PortUsageConfig): List<CheckResult> =
-        universe(snapshot, config).map { judge(it, snapshot, config) }
+    fun run(
+        snapshot: DeviceSnapshot,
+        config: PortUsageConfig,
+    ): List<CheckResult> = universe(snapshot, config).map { judge(it, snapshot, config) }
 
     /**
      * ★★ **"已在用"的唯一判定**：有布纤登记（在 `topologies` 中）。
@@ -325,7 +339,11 @@ object PortUsageJudge {
      */
     fun inUse(inRegistry: Boolean): Boolean = inRegistry
 
-    fun judge(port: String, snapshot: DeviceSnapshot, config: PortUsageConfig): CheckResult {
+    fun judge(
+        port: String,
+        snapshot: DeviceSnapshot,
+        config: PortUsageConfig,
+    ): CheckResult {
         if (port in config.notApplicablePorts) {
             return CheckResult(
                 checkId = CHECK_ID,
@@ -337,15 +355,17 @@ object PortUsageJudge {
 
         // 可选的角色收窄（缺省不限角色 → 全部光口）
         if (config.scopeRoles.isNotEmpty()) {
-            val role = config.roleOf(port)
-                ?: return CheckResult(
-                    checkId = CHECK_ID,
-                    subject = port,
-                    status = CheckStatus.SKIPPED_ROLE,
-                    detail = "没有任何 ${CheckConfigKeys.ROLE_RULES} 能判定该口的角色，" +
-                        "而本项的 where.port_role=[${config.scopeText}] 限定了一组角色 → 无法判断它是否在范围内。" +
-                        "按 §15 红线 5 代码不得猜角色，故不作判定",
-                )
+            val role =
+                config.roleOf(port)
+                    ?: return CheckResult(
+                        checkId = CHECK_ID,
+                        subject = port,
+                        status = CheckStatus.SKIPPED_ROLE,
+                        detail =
+                            "没有任何 ${CheckConfigKeys.ROLE_RULES} 能判定该口的角色，" +
+                                "而本项的 where.port_role=[${config.scopeText}] 限定了一组角色 → 无法判断它是否在范围内。" +
+                                "按 §15 红线 5 代码不得猜角色，故不作判定",
+                    )
             if (role !in config.scopeRoles) {
                 return CheckResult(
                     checkId = CHECK_ID,
@@ -370,84 +390,95 @@ object PortUsageJudge {
         // ---- ★ 范围闸门：不在登记里的口按 when_unused 口径处置，缺省=不检查 ----
         if (!inUse(inRegistry)) {
             return when (config.unusedPolicy) {
-                UnusedPolicy.SKIP -> CheckResult(
-                    checkId = CHECK_ID,
-                    subject = port,
-                    status = CheckStatus.SKIPPED_UNUSED,
-                    detail = "范围跳过（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                        "${UnusedPolicy.SKIP.wire}，缺省）：本项只检查已在用的口" +
-                        "（在 topologies 布纤登记中）；该口不在登记里 ⇒ 真·空口（未使用），本项范围不覆盖它。" +
-                        "⚠️ 跳过是结论（本项没评估它）、不是通过；也不是「不适用」——" +
-                        "「这个口该不该被使用」是规划问题，本项判不了。" +
-                        "$detailOf" + PortUsageKeys.POLICY_DECIDED,
-                )
+                UnusedPolicy.SKIP ->
+                    CheckResult(
+                        checkId = CHECK_ID,
+                        subject = port,
+                        status = CheckStatus.SKIPPED_UNUSED,
+                        detail =
+                            "范围跳过（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
+                                "${UnusedPolicy.SKIP.wire}，缺省）：本项只检查已在用的口" +
+                                "（在 topologies 布纤登记中）；该口不在登记里 ⇒ 真·空口（未使用），本项范围不覆盖它。" +
+                                "⚠️ 跳过是结论（本项没评估它）、不是通过；也不是「不适用」——" +
+                                "「这个口该不该被使用」是规划问题，本项判不了。" +
+                                "$detailOf" + PortUsageKeys.POLICY_DECIDED,
+                    )
 
-                UnusedPolicy.OBSERVE -> CheckResult(
-                    checkId = CHECK_ID,
-                    subject = port,
-                    status = CheckStatus.OBSERVED,
-                    expected = expected,
-                    actual = fact.wire,
-                    detail = "观测值（不是结论）：$detailOf" +
-                        "（口径 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                        "${UnusedPolicy.OBSERVE.wire}：空口也报观测，缺省已改为 " +
-                        "${UnusedPolicy.SKIP.wire}。）" + PortUsageKeys.POLICY_DECIDED,
-                )
+                UnusedPolicy.OBSERVE ->
+                    CheckResult(
+                        checkId = CHECK_ID,
+                        subject = port,
+                        status = CheckStatus.OBSERVED,
+                        expected = expected,
+                        actual = fact.wire,
+                        detail =
+                            "观测值（不是结论）：$detailOf" +
+                                "（口径 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
+                                "${UnusedPolicy.OBSERVE.wire}：空口也报观测，缺省已改为 " +
+                                "${UnusedPolicy.SKIP.wire}。）" + PortUsageKeys.POLICY_DECIDED,
+                    )
 
-                UnusedPolicy.FAIL -> CheckResult(
-                    checkId = CHECK_ID,
-                    subject = port,
-                    status = CheckStatus.FAIL,
-                    expected = expected,
-                    actual = fact.wire,
-                    detail = "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                        "${UnusedPolicy.FAIL.wire}）：不在布纤登记中 ⇒ FAIL。$detailOf" +
-                        "⚠️ 这个 FAIL 是配置选择的结果，不是缺省口径" +
-                        "（缺省 = ${UnusedPolicy.SKIP.wire}：只检查已在用的口）。" +
-                        "若要看真正的验收判据，需要给出期望占用端口集再比缺失/意外占用（尚未实现）。",
-                )
+                UnusedPolicy.FAIL ->
+                    CheckResult(
+                        checkId = CHECK_ID,
+                        subject = port,
+                        status = CheckStatus.FAIL,
+                        expected = expected,
+                        actual = fact.wire,
+                        detail =
+                            "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
+                                "${UnusedPolicy.FAIL.wire}）：不在布纤登记中 ⇒ FAIL。$detailOf" +
+                                "⚠️ 这个 FAIL 是配置选择的结果，不是缺省口径" +
+                                "（缺省 = ${UnusedPolicy.SKIP.wire}：只检查已在用的口）。" +
+                                "若要看真正的验收判据，需要给出期望占用端口集再比缺失/意外占用（尚未实现）。",
+                    )
             }
         }
 
         // ---- 在范围内（在登记里）：缺省一律观测，不判故障（R15 第一条裁决）----
         return when (config.unusedPolicy) {
-            UnusedPolicy.SKIP, UnusedPolicy.OBSERVE -> CheckResult(
-                checkId = CHECK_ID,
-                subject = port,
-                status = CheckStatus.OBSERVED,
-                expected = expected,
-                actual = fact.wire,
-                detail = "观测值（不是结论）：" +
-                    "$detailOf" +
-                    PortUsageKeys.POLICY_DECIDED +
-                    "⚠️ 在范围内的口一律落 OBSERVED（本项不判 PASS/FAIL）；未使用的口已按口径处置" +
-                    "（缺省 ${UnusedPolicy.SKIP.wire} ⇒ 逐条 SKIPPED_UNUSED，报告里看得见）。",
-            )
+            UnusedPolicy.SKIP, UnusedPolicy.OBSERVE ->
+                CheckResult(
+                    checkId = CHECK_ID,
+                    subject = port,
+                    status = CheckStatus.OBSERVED,
+                    expected = expected,
+                    actual = fact.wire,
+                    detail =
+                        "观测值（不是结论）：" +
+                            "$detailOf" +
+                            PortUsageKeys.POLICY_DECIDED +
+                            "⚠️ 在范围内的口一律落 OBSERVED（本项不判 PASS/FAIL）；未使用的口已按口径处置" +
+                            "（缺省 ${UnusedPolicy.SKIP.wire} ⇒ 逐条 SKIPPED_UNUSED，报告里看得见）。",
+                )
 
             // ---- 显式严格模式：在册光口都应已布纤 ----
-            UnusedPolicy.FAIL -> if (inRegistry) {
-                CheckResult(
-                    checkId = CHECK_ID,
-                    subject = port,
-                    status = CheckStatus.PASS,
-                    expected = expected,
-                    actual = fact.wire,
-                    detail = "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                        "${UnusedPolicy.FAIL.wire}）：该口已在布纤登记中 ⇒ 满足判据。$detailOf",
-                )
-            } else {
-                CheckResult(
-                    checkId = CHECK_ID,
-                    subject = port,
-                    status = CheckStatus.FAIL,
-                    expected = expected,
-                    actual = fact.wire,
-                    detail = "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
-                        "${UnusedPolicy.FAIL.wire}）：不在布纤登记中 ⇒ FAIL。$detailOf" +
-                        "⚠️ 这个 FAIL 是配置选择的结果，不是缺省口径" +
-                        "（缺省 = ${UnusedPolicy.SKIP.wire}：只检查已在用的口，且不据此判故障）。",
-                )
-            }
+            UnusedPolicy.FAIL ->
+                if (inRegistry) {
+                    CheckResult(
+                        checkId = CHECK_ID,
+                        subject = port,
+                        status = CheckStatus.PASS,
+                        expected = expected,
+                        actual = fact.wire,
+                        detail =
+                            "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
+                                "${UnusedPolicy.FAIL.wire}）：该口已在布纤登记中 ⇒ 满足判据。$detailOf",
+                    )
+                } else {
+                    CheckResult(
+                        checkId = CHECK_ID,
+                        subject = port,
+                        status = CheckStatus.FAIL,
+                        expected = expected,
+                        actual = fact.wire,
+                        detail =
+                            "严格模式（配置 ${CheckConfigKeys.RULE}.${PortUsageKeys.WHEN_UNUSED}=" +
+                                "${UnusedPolicy.FAIL.wire}）：不在布纤登记中 ⇒ FAIL。$detailOf" +
+                                "⚠️ 这个 FAIL 是配置选择的结果，不是缺省口径" +
+                                "（缺省 = ${UnusedPolicy.SKIP.wire}：只检查已在用的口，且不据此判故障）。",
+                    )
+                }
         }
     }
 }
@@ -458,15 +489,6 @@ object PortUsageJudge {
  * 只实现 [evaluate]；生命周期由 [BaseCheckItemPlugin] 统一保证（§6.3）。
  */
 class PortUsageCheckItem : BaseCheckItemPlugin() {
-
-    /**
-     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
-     *
-     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
-     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
-     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
-     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
-     */
     /**
      * 本项实现的 `rule.kind`（宿主据此放行 §14.4-2 的词汇表校验，见 [com.oecm.plugin.CheckItem.ruleKinds]）。
      *
@@ -479,14 +501,23 @@ class PortUsageCheckItem : BaseCheckItemPlugin() {
      */
     override val ruleKinds: Set<String> = setOf("present_in_topologies")
 
-    override val configKeys: Set<String> = setOf(
-        // ⚠️ 路径形态：这个键在宿主**已解释的** `rule` 对象**内部**
-        //    （`rule` 是 §14.1 `kind` 闭集词汇表所在地）。声明它**不会**把整个 `rule`
-        //    变成透传：`rule.kind` 仍是宿主已知键，§14.4-2 的闭集校验照旧生效。
-        "rule.when_unused", // 可选：显式严格模式（fail）。缺省不写 = 仅报告观测值
-        "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
-        "not_applicable_ports", // 不走光口的口：配置点名"本项对它不适用"⇒ 落 SKIPPED_ROLE（**不是**范围跳过）
-    )
+    /**
+     * §14 check 节里本检查项会读取的键（`CheckItem.configKeys` 契约）。
+     *
+     * ⚠️ 由**实际读取**推导，不是凭印象：测试用记录视图跑一遍本检查项，
+     *    断言"读到的 ⊆ 声明的"（见 `ConfigKeyDeclarationTest`）。
+     *    漏报比多报糟——漏报会让宿主的 §14 校验把**合法键**报成「不认识」，
+     *    而一旦未知键被收紧成错误，合法配置会在启动期被拒。
+     */
+    override val configKeys: Set<String> =
+        setOf(
+            // ⚠️ 路径形态：这个键在宿主**已解释的** `rule` 对象**内部**
+            //    （`rule` 是 §14.1 `kind` 闭集词汇表所在地）。声明它**不会**把整个 `rule`
+            //    变成透传：`rule.kind` 仍是宿主已知键，§14.4-2 的闭集校验照旧生效。
+            "rule.when_unused", // 可选：显式严格模式（fail）。缺省不写 = 仅报告观测值
+            "role_rules", // 端口 → 角色的判定规则（§15 红线 5）
+            "not_applicable_ports", // 不走光口的口：配置点名"本项对它不适用"⇒ 落 SKIPPED_ROLE（**不是**范围跳过）
+        )
 
     override val spec: CheckItemPluginSpec get() = PortUsageSpec.PLUGIN
 

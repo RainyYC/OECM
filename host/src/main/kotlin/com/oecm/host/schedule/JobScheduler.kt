@@ -80,7 +80,6 @@ import com.oecm.southbound.model.DeviceRef
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job as CoroutineJob
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -93,6 +92,7 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Job as CoroutineJob
 
 /** §6.4 的 Job 状态机。 */
 enum class JobState {
@@ -123,20 +123,23 @@ enum class JobState {
  *    "已成功又变成失败"这类迁移一旦发生，观测到的状态就取决于时序，
  *    排查时无法复现。故 [Job.transitionTo] 会拒绝非法迁移并抛错。
  */
-private val LEGAL_TRANSITIONS: Map<JobState, Set<JobState>> = mapOf(
-    JobState.PENDING to setOf(JobState.RUNNING, JobState.CANCELLED),
-    JobState.RUNNING to setOf(JobState.SUCCESS, JobState.FAILED, JobState.CANCELLED),
-    JobState.SUCCESS to emptySet(),
-    JobState.FAILED to emptySet(),
-    JobState.CANCELLED to emptySet(),
-)
+private val LEGAL_TRANSITIONS: Map<JobState, Set<JobState>> =
+    mapOf(
+        JobState.PENDING to setOf(JobState.RUNNING, JobState.CANCELLED),
+        JobState.RUNNING to setOf(JobState.SUCCESS, JobState.FAILED, JobState.CANCELLED),
+        JobState.SUCCESS to emptySet(),
+        JobState.FAILED to emptySet(),
+        JobState.CANCELLED to emptySet(),
+    )
 
 /** 任务执行上下文 —— 传给任务体，让任务能知道自己的身份并检查取消。 */
 interface TaskContext {
     val jobId: String
     val device: DeviceRef
+
     /** 本次任务的发起方（审计 who 用）。 */
     val actor: Actor
+
     /** 是否已被请求取消。长任务应当在每轮开始处检查它。 */
     val isCancelled: Boolean
 }
@@ -180,7 +183,10 @@ class Job internal constructor(
     /** 提交时刻（用于观测排队时延）。 */
     val submittedAt: Instant = Instant.now(clock)
 
-    internal fun transitionTo(next: JobState, error: String? = null) {
+    internal fun transitionTo(
+        next: JobState,
+        error: String? = null,
+    ) {
         synchronized(lock) {
             val from = _state
             check(next in LEGAL_TRANSITIONS.getValue(from)) {
@@ -201,9 +207,18 @@ class Job internal constructor(
 /** 一次任务的执行结果。 */
 sealed interface JobResult {
     /** ⚠️ 不用 `data object` 而用 `data class` 承载 attempt 计数，便于将来加重试。 */
-    data class Success(val jobId: String) : JobResult
-    data class Failed(val jobId: String, val error: String) : JobResult
-    data class Cancelled(val jobId: String) : JobResult
+    data class Success(
+        val jobId: String,
+    ) : JobResult
+
+    data class Failed(
+        val jobId: String,
+        val error: String,
+    ) : JobResult
+
+    data class Cancelled(
+        val jobId: String,
+    ) : JobResult
 }
 
 /**
@@ -347,27 +362,28 @@ class JobScheduler(
         actor: Actor,
         label: String = "",
         block: suspend (TaskContext) -> Unit,
-    ): Job = synchronized(lifecycleLock) {
-        // ⚠️⚠️ 「检查 closed」与「取/建队列」必须在**同一临界区**，且与 shutdown 互斥。
-        //    否则存在这个窗口：提交方通过了检查 → 关停清空 queues → 提交方
-        //    `computeIfAbsent` **新建一个队列**并把任务塞进去 ⇒ 任务在"已关闭"的调度器上
-        //    照跑（没人再关它），或者排进一个已被 close 的队列而永远拿不到终态。
-        //    2026-11-03 由审计发现；这正是上一轮"加 closed 标志"没覆盖到的并发窗口。
-        check(!closed) {
-            "调度器已关闭，不能再提交任务（device=${device.opaqueId}）：" +
-                "这属于调用方用错生命周期（进程正在关 / 插件已卸载），不是设备故障。"
+    ): Job =
+        synchronized(lifecycleLock) {
+            // ⚠️⚠️ 「检查 closed」与「取/建队列」必须在**同一临界区**，且与 shutdown 互斥。
+            //    否则存在这个窗口：提交方通过了检查 → 关停清空 queues → 提交方
+            //    `computeIfAbsent` **新建一个队列**并把任务塞进去 ⇒ 任务在"已关闭"的调度器上
+            //    照跑（没人再关它），或者排进一个已被 close 的队列而永远拿不到终态。
+            //    2026-11-03 由审计发现；这正是上一轮"加 closed 标志"没覆盖到的并发窗口。
+            check(!closed) {
+                "调度器已关闭，不能再提交任务（device=${device.opaqueId}）：" +
+                    "这属于调用方用错生命周期（进程正在关 / 插件已卸载），不是设备故障。"
+            }
+            val id = "job-" + seq.incrementAndGet()
+            val cancellation = CompletableDeferred<Unit>()
+            val job = Job(id, device, actor, clock, cancellation)
+
+            val queue = queues.computeIfAbsent(device.opaqueId) { DeviceQueue(it) }
+            val ctx = TaskCtx(id, device, actor, cancellation)
+
+            auditTransition(job, label, "submitted")
+            queue.enqueue(EnqueuedJob(job, label, ctx, block))
+            job
         }
-        val id = "job-" + seq.incrementAndGet()
-        val cancellation = CompletableDeferred<Unit>()
-        val job = Job(id, device, actor, clock, cancellation)
-
-        val queue = queues.computeIfAbsent(device.opaqueId) { DeviceQueue(it) }
-        val ctx = TaskCtx(id, device, actor, cancellation)
-
-        auditTransition(job, label, "submitted")
-        queue.enqueue(EnqueuedJob(job, label, ctx, block))
-        job
-    }
 
     /** 等待任务到达终态。 */
     suspend fun await(job: Job): JobResult = job.completion.await()
@@ -388,12 +404,13 @@ class JobScheduler(
         // ★ 置位 + 清空 + 快照必须在同一临界区内（与 submit 互斥）：
         //   只"先置位"是不够的 —— 通过了检查的提交方会在清空之后再建一个队列。
         //   close() 放到锁外做：它可能等任务收尾，不该占着生命周期锁。
-        val all = synchronized(lifecycleLock) {
-            closed = true
-            val snapshot = queues.values.toList()
-            queues.clear()
-            snapshot
-        }
+        val all =
+            synchronized(lifecycleLock) {
+                closed = true
+                val snapshot = queues.values.toList()
+                queues.clear()
+                snapshot
+            }
         all.forEach { it.close() }
     }
 
@@ -404,8 +421,9 @@ class JobScheduler(
     // 每设备队列
     // ========================================================================
 
-    private inner class DeviceQueue(private val deviceId: String) {
-
+    private inner class DeviceQueue(
+        private val deviceId: String,
+    ) {
         private val channel = Channel<EnqueuedJob>(Channel.UNLIMITED)
         private val pending = AtomicLong(0)
 
@@ -459,73 +477,74 @@ class JobScheduler(
          *    仍在队列里、或正卡在等许可的任务必须被交付**终态**，
          *    否则它们的 await 会永久挂起。详见 [finishAsCancelled]。
          */
-        private val dispatcher: CoroutineJob = queueScope.launch {
-            try {
-                /**
-                 * ⚠️⚠️ 这里**刻意不用** `for (item in channel)`（t53 查实的第三种回收交错）。
-                 *
-                 * `for` 走的是 `ChannelIterator`：它在等下一个元素时，`trySend` 会把元素
-                 * **直接交给迭代器的内部槽**（那一刻它**已经不在 channel 里**了）。
-                 * 若在此之前队列被取消，这个续体被取消 ⇒ **元素既不在 channel、
-                 * 也不在 [dispatching]** ⇒ 下面 `finally` 的两条兜底路径**都看不到它**：
-                 *   · `dispatching` 里是 null（还没轮到 set）
-                 *   · `channel.tryReceive()` 也拿不到（已被迭代器取走）
-                 * ⇒ 该任务永远停在 PENDING、调用方 `await` **永不返回** ——
-                 *   正是 §6.3「回收必须是可观测的」要防的静默挂起。
-                 *
-                 * 改成"**非阻塞取货 + 就地认领**"后，不变量变成可证的：
-                 *   **元素只有在"无挂起点区间"里才会离开 channel** ——
-                 *   `tryReceive()` 不挂起，取到之后 `pending--` 与 `dispatching.set(item)`
-                 *   也都不挂起，故取消只可能落在 `gate.acquire()`（此时 `dispatching` 已就位，
-                 *   `finally` 看得见）或落在下面的提示挂起上（此时元素**仍在 channel 里**，
-                 *   `finally` 的排空循环看得见）。**两头都有人负责，没有第三态。**
-                 */
-                while (true) {
-                    // ★ 先取提示、再读 channel：顺序不能反 ——
-                    //   反了会丢唤醒（发送方在我们读 channel 之后才 complete 提示）。
-                    val hint = wakeup.get()
-                    val taken = channel.tryReceive()
-                    val item = taken.getOrNull()
-                    if (item == null) {
-                        if (taken.isClosed) break // 已关闭且已排空 ⇒ 收工
-                        hint.await() // 空但未关闭：挂起等提示（可取消；元素仍在 channel 里）
-                        continue
-                    }
-                    pending.decrementAndGet()
-                    // ★ 先记账、再等许可：从出队那一刻起就必须有人对它负责（见 dispatching 说明）
-                    dispatching.set(item)
-                    gate.acquire()
-                    val started = CompletableDeferred<Unit>()
-                    // ⚠️ UNDISPATCHED：让执行体**就地**开始跑到第一个挂起点。
-                    //    两点好处：① try/finally 一定被执行（若用 DEFAULT，协程可能在
-                    //    开始执行前就被取消，于是既没执行、也没收尾）；
-                    //    ② 容量为 1 时"开始"仍发生在派发线程上，与旧实现的可观测时序一致。
-                    queueScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        try {
-                            runOne(item, started)
-                        } finally {
-                            // 收尾责任在这里闭环：无论 runOne 是正常返回、抛异常，
-                            // 还是被"卡在等全局许可时"取消（那种情形进不了 runOne 的 catch），
-                            // 都要保证任务到达终态、并且**恰好归还一次**许可。
-                            started.complete(Unit)
-                            gate.release()
-                            finishAsCancelled(item)
+        private val dispatcher: CoroutineJob =
+            queueScope.launch {
+                try {
+                    /**
+                     * ⚠️⚠️ 这里**刻意不用** `for (item in channel)`（t53 查实的第三种回收交错）。
+                     *
+                     * `for` 走的是 `ChannelIterator`：它在等下一个元素时，`trySend` 会把元素
+                     * **直接交给迭代器的内部槽**（那一刻它**已经不在 channel 里**了）。
+                     * 若在此之前队列被取消，这个续体被取消 ⇒ **元素既不在 channel、
+                     * 也不在 [dispatching]** ⇒ 下面 `finally` 的两条兜底路径**都看不到它**：
+                     *   · `dispatching` 里是 null（还没轮到 set）
+                     *   · `channel.tryReceive()` 也拿不到（已被迭代器取走）
+                     * ⇒ 该任务永远停在 PENDING、调用方 `await` **永不返回** ——
+                     *   正是 §6.3「回收必须是可观测的」要防的静默挂起。
+                     *
+                     * 改成"**非阻塞取货 + 就地认领**"后，不变量变成可证的：
+                     *   **元素只有在"无挂起点区间"里才会离开 channel** ——
+                     *   `tryReceive()` 不挂起，取到之后 `pending--` 与 `dispatching.set(item)`
+                     *   也都不挂起，故取消只可能落在 `gate.acquire()`（此时 `dispatching` 已就位，
+                     *   `finally` 看得见）或落在下面的提示挂起上（此时元素**仍在 channel 里**，
+                     *   `finally` 的排空循环看得见）。**两头都有人负责，没有第三态。**
+                     */
+                    while (true) {
+                        // ★ 先取提示、再读 channel：顺序不能反 ——
+                        //   反了会丢唤醒（发送方在我们读 channel 之后才 complete 提示）。
+                        val hint = wakeup.get()
+                        val taken = channel.tryReceive()
+                        val item = taken.getOrNull()
+                        if (item == null) {
+                            if (taken.isClosed) break // 已关闭且已排空 ⇒ 收工
+                            hint.await() // 空但未关闭：挂起等提示（可取消；元素仍在 channel 里）
+                            continue
                         }
+                        pending.decrementAndGet()
+                        // ★ 先记账、再等许可：从出队那一刻起就必须有人对它负责（见 dispatching 说明）
+                        dispatching.set(item)
+                        gate.acquire()
+                        val started = CompletableDeferred<Unit>()
+                        // ⚠️ UNDISPATCHED：让执行体**就地**开始跑到第一个挂起点。
+                        //    两点好处：① try/finally 一定被执行（若用 DEFAULT，协程可能在
+                        //    开始执行前就被取消，于是既没执行、也没收尾）；
+                        //    ② 容量为 1 时"开始"仍发生在派发线程上，与旧实现的可观测时序一致。
+                        queueScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                runOne(item, started)
+                            } finally {
+                                // 收尾责任在这里闭环：无论 runOne 是正常返回、抛异常，
+                                // 还是被"卡在等全局许可时"取消（那种情形进不了 runOne 的 catch），
+                                // 都要保证任务到达终态、并且**恰好归还一次**许可。
+                                started.complete(Unit)
+                                gate.release()
+                                finishAsCancelled(item)
+                            }
+                        }
+                        // ★ 交棒：上面这行到这里的**没有挂起点**，所以取消不可能落在这中间，
+                        //   即"条目由派发器负责"与"条目由执行协程负责"不会同时成立、也不会都不成立。
+                        dispatching.set(null)
+                        started.await()
                     }
-                    // ★ 交棒：上面这行到这里的**没有挂起点**，所以取消不可能落在这中间，
-                    //   即"条目由派发器负责"与"条目由执行协程负责"不会同时成立、也不会都不成立。
-                    dispatching.set(null)
-                    started.await()
-                }
-            } finally {
-                dispatching.getAndSet(null)?.let { finishAsCancelled(it) }
-                while (true) {
-                    val left = channel.tryReceive().getOrNull() ?: break
-                    pending.decrementAndGet()
-                    finishAsCancelled(left)
+                } finally {
+                    dispatching.getAndSet(null)?.let { finishAsCancelled(it) }
+                    while (true) {
+                        val left = channel.tryReceive().getOrNull() ?: break
+                        pending.decrementAndGet()
+                        finishAsCancelled(left)
+                    }
                 }
             }
-        }
 
         /**
          * ★★ **交付一个终态**（t68）：`迁移 → 审计 → 完成`，其中**审计失败不得吞掉交付**。
@@ -552,12 +571,13 @@ class JobScheduler(
             error: String? = null,
             startedAt: Instant? = null,
         ) {
-            val state = if (job.state.isTerminal) {
-                job.state
-            } else {
-                job.transitionTo(next, error)
-                next
-            }
+            val state =
+                if (job.state.isTerminal) {
+                    job.state
+                } else {
+                    job.transitionTo(next, error)
+                    next
+                }
             if (job.completion.isCompleted) return
             // ⚠️ 审计**不许**再夹在迁移与完成之间改变交付：失败只记日志。
             runCatching { auditTransition(job, label, phase, startedAt, error ?: job.error) }
@@ -610,7 +630,10 @@ class JobScheduler(
          *                让派发器知道"这一条已经开始"（保持启动顺序 = 提交顺序）。
          *                它在执行协程的 `finally` 里也会被置位（幂等），确保不会挂住派发器。
          */
-        private suspend fun runOne(item: EnqueuedJob, started: CompletableDeferred<Unit>) {
+        private suspend fun runOne(
+            item: EnqueuedJob,
+            started: CompletableDeferred<Unit>,
+        ) {
             val job = item.job
 
             // 取消检查点 1：入队后、开始前。排队期间被取消 → 直接终态，不占用并发许可。
@@ -638,7 +661,13 @@ class JobScheduler(
                     //     "已取消的写记为成功"会让 §9.5 的记账产生歧义。
                     if (job.cancellation.isCompleted) {
                         log.info("任务被取消（任务体在检查点协作退出）device=$deviceId job=${job.id} label=${item.label}")
-                        deliverFinal(job, item.label, "cancelled-cooperative", JobState.CANCELLED, startedAt = startedAt)
+                        deliverFinal(
+                            job,
+                            item.label,
+                            "cancelled-cooperative",
+                            JobState.CANCELLED,
+                            startedAt = startedAt,
+                        )
                     } else {
                         deliverFinal(job, item.label, "success", JobState.SUCCESS, startedAt = startedAt)
                     }
@@ -661,8 +690,9 @@ class JobScheduler(
                         //     → 一次 RPC 超时等于"这台设备从此不可用"（比单次失败严重得多，
                         //       也直接违反 §9.6 单设备失败降级：失败必须被限制在单个任务内）。
                         //     故此处按任务失败处理，且**不重新抛出**。
-                        val msg = "任务被取消（来自任务体内部的超时/取消，非调度器关闭）：" +
-                            (c.message ?: c::class.qualifiedName ?: "未知原因")
+                        val msg =
+                            "任务被取消（来自任务体内部的超时/取消，非调度器关闭）：" +
+                                (c.message ?: c::class.qualifiedName ?: "未知原因")
                         job.transitionTo(JobState.FAILED, msg)
                         auditTransition(job, item.label, "failed", startedAt, msg)
                         log.warn("任务因体内取消而失败 device=$deviceId job=${job.id} label=${item.label}（设备队列继续服务）", c)
@@ -698,8 +728,7 @@ class JobScheduler(
          * ⚠️ 等的是 [queueJob]（本设备执行作用域的父 Job）而不是某一条协程：
          *    容量 > 1 时同时有多条执行协程，只取消"某一条"会漏掉其余在飞任务。
          *    父 Job 的 join 语义恰好是"等所有子协程结束"。
-         */
-        /**
+         *
          * 关停本队列：取消派发器、排空剩余条目并逐个交付终态。
          *
          * 【运行前提（写在这里，不写在测试里）】
@@ -770,14 +799,20 @@ class JobScheduler(
         error: String? = null,
     ) {
         val sink = audit ?: return
-        val detail = buildMap {
-            put("job", job.id)
-            put("device", job.device.opaqueId)
-            put("phase", phase)
-            if (label.isNotEmpty()) put("label", label)
-            startedAt?.let { put("duration_ms", (Instant.now(clock).toEpochMilli() - it.toEpochMilli()).toString()) }
-            error?.let { put("error", it) }
-        }
+        val detail =
+            buildMap {
+                put("job", job.id)
+                put("device", job.device.opaqueId)
+                put("phase", phase)
+                if (label.isNotEmpty()) put("label", label)
+                startedAt?.let {
+                    put(
+                        "duration_ms",
+                        (Instant.now(clock).toEpochMilli() - it.toEpochMilli()).toString(),
+                    )
+                }
+                error?.let { put("error", it) }
+            }
         sink.append(
             AuditRecord(
                 at = Instant.now(clock),
@@ -785,13 +820,14 @@ class JobScheduler(
                 action = "job.$phase",
                 // ⚠️ result 复用 [AuditResult] 的取值域，让外部工具能统一统计，
                 //    而不是每个模块自造一套结果字符串。
-                result = when (phase) {
-                    "failed" -> AuditResult.FAILED
-                    "cancelled", "cancelled-before-start", "cancelled-cooperative",
-                    "cancelled-at-shutdown",
-                    -> AuditResult.SKIPPED
-                    else -> AuditResult.OK
-                },
+                result =
+                    when (phase) {
+                        "failed" -> AuditResult.FAILED
+                        "cancelled", "cancelled-before-start", "cancelled-cooperative",
+                        "cancelled-at-shutdown",
+                        -> AuditResult.SKIPPED
+                        else -> AuditResult.OK
+                    },
                 detail = detail,
             ),
         )

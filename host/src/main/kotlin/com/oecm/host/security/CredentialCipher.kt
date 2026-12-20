@@ -38,7 +38,10 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /** 加密后的凭据：`key_id` 用于轮换，`blob` 是 `nonce ‖ ciphertext ‖ tag`。 */
-data class SealedCredential(val keyId: String, val blob: ByteArray) {
+data class SealedCredential(
+    val keyId: String,
+    val blob: ByteArray,
+) {
     override fun equals(other: Any?): Boolean =
         other is SealedCredential && keyId == other.keyId && blob.contentEquals(other.blob)
 
@@ -67,7 +70,10 @@ class CredentialKeyring(
          * ⚠️ 返回 null 而不是抛异常：启动期不该因为"还没有凭据"就失败 ——
          *    只有**真的要用凭据**时才必须失败（见 `CredentialCipher.requireKeyring`）。
          */
-        fun loadOrNull(env: Map<String, String> = System.getenv(), home: Path = Path.of(System.getProperty("user.home"))): CredentialKeyring? {
+        fun loadOrNull(
+            env: Map<String, String> = System.getenv(),
+            home: Path = Path.of(System.getProperty("user.home")),
+        ): CredentialKeyring? {
             env[ENV_VAR]?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
                 return CredentialKeyring(mapOf(KEY_ID to decode(raw, ENV_VAR)), KEY_ID)
             }
@@ -78,12 +84,16 @@ class CredentialKeyring(
             return CredentialKeyring(mapOf(KEY_ID to decode(raw, file.toString())), KEY_ID)
         }
 
-        private fun decode(raw: String, source: String): ByteArray {
-            val bytes = try {
-                Base64.getDecoder().decode(raw)
-            } catch (e: IllegalArgumentException) {
-                throw IllegalStateException("凭据密钥不是合法 base64（来源：$source）", e)
-            }
+        private fun decode(
+            raw: String,
+            source: String,
+        ): ByteArray {
+            val bytes =
+                try {
+                    Base64.getDecoder().decode(raw)
+                } catch (e: IllegalArgumentException) {
+                    throw IllegalStateException("凭据密钥不是合法 base64（来源：$source）", e)
+                }
             require(bytes.size == 32) {
                 "凭据密钥必须是 32 字节（AES-256），实际 ${bytes.size} 字节（来源：$source）"
             }
@@ -110,8 +120,14 @@ class CredentialKeyring(
             }
             val generated = generate()
             keyFile.toAbsolutePath().parent?.let { Files.createDirectories(it) }
-            val perms = java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")
-            Files.createFile(keyFile, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(perms))
+            val perms =
+                java.nio.file.attribute.PosixFilePermissions
+                    .fromString("rw-------")
+            Files.createFile(
+                keyFile,
+                java.nio.file.attribute.PosixFilePermissions
+                    .asFileAttribute(perms),
+            )
             Files.writeString(keyFile, generated)
             return CredentialKeyring(mapOf(KEY_ID to decode(generated, keyFile.toString())), KEY_ID)
         }
@@ -125,18 +141,25 @@ class CredentialKeyring(
 }
 
 /** 凭据的加解密。 */
-class CredentialCipher(private val keyring: CredentialKeyring) {
-
+class CredentialCipher(
+    private val keyring: CredentialKeyring,
+) {
     private val random = SecureRandom()
 
     /** AAD：绑设备 + 钥匙 id + 版本，防止密文在行之间搬家。 */
-    private fun aad(deviceId: String, keyId: String): ByteArray =
-        "$deviceId|$keyId|v1".toByteArray(Charsets.UTF_8)
+    private fun aad(
+        deviceId: String,
+        keyId: String,
+    ): ByteArray = "$deviceId|$keyId|v1".toByteArray(Charsets.UTF_8)
 
-    fun seal(deviceId: String, plaintext: ByteArray): SealedCredential {
+    fun seal(
+        deviceId: String,
+        plaintext: ByteArray,
+    ): SealedCredential {
         val keyId = keyring.activeKeyId
-        val key = keyring.keyOf(keyId)
-            ?: throw IllegalStateException("没有 active 钥匙：$keyId")
+        val key =
+            keyring.keyOf(keyId)
+                ?: throw IllegalStateException("没有 active 钥匙：$keyId")
         val nonce = ByteArray(NONCE_BYTES).also { random.nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
@@ -152,9 +175,13 @@ class CredentialCipher(private val keyring: CredentialKeyring) {
      *    三者都必须**大声失败** —— 静默当成"没有凭据"会让设备用空口令去连，
      *    症状是认证失败，排查方向会完全错。
      */
-    fun open(deviceId: String, sealed: SealedCredential): ByteArray {
-        val key = keyring.keyOf(sealed.keyId)
-            ?: throw IllegalStateException("凭据用了未知的钥匙 id：${sealed.keyId}（轮换后旧钥必须保留）")
+    fun open(
+        deviceId: String,
+        sealed: SealedCredential,
+    ): ByteArray {
+        val key =
+            keyring.keyOf(sealed.keyId)
+                ?: throw IllegalStateException("凭据用了未知的钥匙 id：${sealed.keyId}（轮换后旧钥必须保留）")
         require(sealed.blob.size > NONCE_BYTES + TAG_BYTES / 8) { "密文长度不合理：${sealed.blob.size}" }
         val nonce = sealed.blob.copyOfRange(0, NONCE_BYTES)
         val ct = sealed.blob.copyOfRange(NONCE_BYTES, sealed.blob.size)

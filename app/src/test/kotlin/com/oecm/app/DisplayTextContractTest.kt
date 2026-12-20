@@ -47,7 +47,6 @@ import java.nio.file.Path
 
 @Timeout(300)
 class DisplayTextContractTest {
-
     private val tempDirs = ArrayList<Path>()
 
     @AfterEach
@@ -59,19 +58,27 @@ class DisplayTextContractTest {
 
     private fun tempDir(): Path = CheckFixtures.tempDir("oecm-plaintext-").also { tempDirs.add(it) }
 
-    private data class Cli(val code: Int, val out: String, val err: String) {
+    private data class Cli(
+        val code: Int,
+        val out: String,
+        val err: String,
+    ) {
         val all: String get() = out + "\n" + err
     }
 
-    private fun runCli(config: Path, vararg args: String): Cli {
+    private fun runCli(
+        config: Path,
+        vararg args: String,
+    ): Cli {
         val lines = ArrayList<String>()
         val errors = ArrayList<String>()
-        val code = AppMain.run(
-            arrayOf("--config=${config.asPropsValue()}", *args),
-            env = emptyMap(),
-            out = { lines += it },
-            err = { errors += it },
-        )
+        val code =
+            AppMain.run(
+                arrayOf("--config=${config.asPropsValue()}", *args),
+                env = emptyMap(),
+                out = { lines += it },
+                err = { errors += it },
+            )
         return Cli(code, lines.joinToString("\n"), errors.joinToString("\n"))
     }
 
@@ -89,7 +96,10 @@ class DisplayTextContractTest {
 
         val run = runCli(cfg, "check", "run", "PORT1", "--mock")
 
-        assertTrue(run.code == AppMain.EXIT_OK || run.code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL, "实际退出码=${run.code}\n${run.err}")
+        assertTrue(
+            run.code == AppMain.EXIT_OK || run.code == CheckRunCommand.EXIT_CHECKS_HAVE_FAIL,
+            "实际退出码=${run.code}\n${run.err}",
+        )
         // 对照：内容真的在（空输出也能"不含记号"）
         assertTrue(run.all.contains("[3] "), "报告应当跑出十项：\n${run.all.takeLast(600)}")
         assertTrue(run.all.contains("FAIL"), "样本场景应当有 FAIL 结论（明细最多的一档）：\n${run.all.takeLast(600)}")
@@ -123,8 +133,12 @@ class DisplayTextContractTest {
             //   ⚠️ 这条用例要的是"**真的跑起来**"（看大报告的文案），所以凭据必须给；
             //      "凭据取不到"那条拒绝路径由下面 ④ 的用例专门覆盖。
             DeviceFixtures.seedWithCredential(
-                dir, "MOCK1", host = "127.0.0.1", port = device.port,
-                username = "mockuser", password = "mockpass",
+                dir,
+                "MOCK1",
+                host = "127.0.0.1",
+                port = device.port,
+                username = "mockuser",
+                password = "mockpass",
                 fingerprint = device.hostKeyFingerprint,
             )
             val cfg = dir.resolve("app.properties")
@@ -162,43 +176,50 @@ class DisplayTextContractTest {
         val dir = tempDir()
         CheckFixtures.storeMockCredential()
         CheckFixtures.installAllPlugins(dir.resolve("plugins"))
-        val cfg = CheckFixtures.writeConfig(
-            dir,
-            CheckFixtures.writeChecksYaml(dir),
-            listOf(
-                "oecm.web.enabled=true",
-                "oecm.web.port=0",
-                // ⚠️ 令牌文件必须显式指到临时目录：默认值相对工作目录，会在源码树里落一份凭据
-                "oecm.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue(),
-            ),
-        )
+        val cfg =
+            CheckFixtures.writeConfig(
+                dir,
+                CheckFixtures.writeChecksYaml(dir),
+                listOf(
+                    "oecm.web.enabled=true",
+                    "oecm.web.port=0",
+                    // ⚠️ 令牌文件必须显式指到临时目录：默认值相对工作目录，会在源码树里落一份凭据
+                    "oecm.web.authFile=" + dir.resolve("api-auth.tsv").asPropsValue(),
+                ),
+            )
         val config = AppConfigLoader.load(configPath = cfg, env = emptyMap())
 
         AppRuntime.assemble(config, AssemblyOverrides(startWatcher = false, env = emptyMap())).use { runtime ->
             val lines = ArrayList<String>()
             val errors = ArrayList<String>()
             // 走真实路径产出报告（真插件 + 真传输 + mock 设备），再经 ReportHub 给只读 HTTP 面
-            val stop = ServeCommand.startupCheckIfRequested(
-                runtime.config,
-                runtime,
-                Command.Serve(waitMillis = null, checkDeviceId = "PORT1", mockDevice = true),
-                env = emptyMap(),
-                out = { lines += it },
-                err = { errors += it },
-            )
+            val stop =
+                ServeCommand.startupCheckIfRequested(
+                    runtime.config,
+                    runtime,
+                    Command.Serve(waitMillis = null, checkDeviceId = "PORT1", mockDevice = true),
+                    env = emptyMap(),
+                    out = { lines += it },
+                    err = { errors += it },
+                )
             assertEquals(null, stop, "应有报告：${errors.joinToString("\n")}")
             val port = requireNotNull(runtime.webApi) { "HTTP 面应已启用" }.port
-            val token = Files.readAllLines(dir.resolve("api-auth.tsv"))
-                .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith("human") }
-                .trim().split(Regex("\\s+"))[0]
+            val token =
+                Files
+                    .readAllLines(dir.resolve("api-auth.tsv"))
+                    .first { it.isNotBlank() && !it.startsWith("#") && it.trim().endsWith("human") }
+                    .trim()
+                    .split(Regex("\\s+"))[0]
 
-            val response = HttpClient.newHttpClient().send(
-                HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/inspection-report"))
-                    .header("Authorization", "Bearer $token")
-                    .GET()
-                    .build(),
-                HttpResponse.BodyHandlers.ofString(),
-            )
+            val response =
+                HttpClient.newHttpClient().send(
+                    HttpRequest
+                        .newBuilder(URI("http://127.0.0.1:$port/api/inspection-report"))
+                        .header("Authorization", "Bearer $token")
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
             assertEquals(200, response.statusCode(), "应取到报告：${response.body().take(300)}")
 
             val body = response.body()
@@ -238,7 +259,9 @@ class DisplayTextContractTest {
         val dir = tempDir()
         startMockDevice(
             MockScenarios.of("real-field").config(
-                port = 0, username = "mockuser", password = "mockpass",
+                port = 0,
+                username = "mockuser",
+                password = "mockpass",
                 hostKeyPath = dir.resolve("hostkey.ser"),
             ),
         ).use { device ->
@@ -248,8 +271,12 @@ class DisplayTextContractTest {
             // ★ t80：设备进表；锚里写一个**别的**指纹 ⇒ 走"指纹不符"那条拒绝路径。
             //   ⚠️ 必须**同时给凭据**：凭据检查在预检期（连接之前）⇒ 没有凭据就轮不到指纹那一步。
             DeviceFixtures.seedWithCredential(
-                dir, "MOCK1", host = "127.0.0.1", port = device.port,
-                username = "mockuser", password = "mockpass",
+                dir,
+                "MOCK1",
+                host = "127.0.0.1",
+                port = device.port,
+                username = "mockuser",
+                password = "mockpass",
                 fingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             )
             val cfg = dir.resolve("wrong-fingerprint.properties")
@@ -300,12 +327,16 @@ class DisplayTextContractTest {
     // ------------------------------------------------------------------ 断言
 
     /** 断言整段文本干净，失败时**把记号所在的上下文打出来**（否则只报"有记号"很难查）。 */
-    private fun assertPlain(where: String, text: String) {
+    private fun assertPlain(
+        where: String,
+        text: String,
+    ) {
         val bad = DisplayText.violations(text)
-        val context = bad.take(3).joinToString(" / ") { marker ->
-            val at = text.indexOf(marker)
-            text.substring((at - 40).coerceAtLeast(0), (at + 40).coerceAtMost(text.length))
-        }
+        val context =
+            bad.take(3).joinToString(" / ") { marker ->
+                val at = text.indexOf(marker)
+                text.substring((at - 40).coerceAtLeast(0), (at + 40).coerceAtMost(text.length))
+            }
         assertTrue(
             bad.isEmpty(),
             "$where：检出 ${bad.size} 处 markdown 记号（契约=纯文本）⇒ $bad\n上下文：$context",

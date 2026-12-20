@@ -31,13 +31,11 @@ import com.oecm.host.audit.Subject
 import com.oecm.host.security.CredentialStore
 import com.oecm.host.security.DeviceCredential
 import com.oecm.plugin.ManagedSession
-import com.oecm.plugin.Reply
-import com.oecm.plugin.Rpc
 import com.oecm.plugin.loader.SessionProvider
 import com.oecm.session.ManagedSessionFactory
-import com.oecm.session.TransportNetconfSession
 import com.oecm.session.NetconfSession
 import com.oecm.session.SessionFactory
+import com.oecm.session.TransportNetconfSession
 import com.oecm.session.WriteAuditRecord
 import com.oecm.session.WriteAuditSink
 import com.oecm.session.WriteSubject
@@ -80,42 +78,45 @@ internal class CredentialSessionFactory(
     private val credentialProvider: ((DeviceRef) -> DeviceCredential?)? = null,
     private val port: Int = NetconfConnectConfig.DEFAULT_PORT,
 ) : SessionFactory {
-
     override suspend fun open(device: DeviceRef): NetconfSession {
-        val cred = credentialProvider?.invoke(device)
-            ?: CredentialStore.fromEnvironment(device.opaqueId) { env[it] }
-            ?: throw ConfigException(
-                "设备 ${device.opaqueId} 没有凭据：§9.2 要求凭据经环境变量或凭据库注入，不得落在配置文件里。" +
-                    "环境变量命名约定见 CredentialStore.fromEnvironment " +
-                    "（OECM_DEVICE_<HOST>_USERNAME / _PASSWORD，HOST 中的 . : - 换成下划线并大写）。" +
-                    "注意：命名约定本身是 host 模块的待确认项（见其 KDoc），若运维已有约定需先对齐。",
-            )
+        val cred =
+            credentialProvider?.invoke(device)
+                ?: CredentialStore.fromEnvironment(device.opaqueId) { env[it] }
+                ?: throw ConfigException(
+                    "设备 ${device.opaqueId} 没有凭据：§9.2 要求凭据经环境变量或凭据库注入，不得落在配置文件里。" +
+                        "环境变量命名约定见 CredentialStore.fromEnvironment " +
+                        "（OECM_DEVICE_<HOST>_USERNAME / _PASSWORD，HOST 中的 . : - 换成下划线并大写）。" +
+                        "注意：命名约定本身是 host 模块的待确认项（见其 KDoc），若运维已有约定需先对齐。",
+                )
         val chars = cred.password.revealForSessionUse()
-        val plain = try {
-            String(chars)
-        } finally {
-            chars.fill('\u0000')
-        }
-        val policy = hostKeyPolicy ?: throw ConfigException(
-            "设备 ${device.opaqueId} 无法建连：对端主机密钥的信任锚未配置。" +
-                "必须显式给出一个（三者互斥）：" +
-                "${ConfigKeys.HOSTKEY_KNOWN_HOSTS}=<known_hosts 路径>（推荐，与 OpenSSH 一致）、" +
-                "${ConfigKeys.HOSTKEY_FINGERPRINTS}=SHA256:...（多个用逗号分隔）、" +
-                "${ConfigKeys.HOSTKEY_TOFU}=<TOFU 信任库路径>（首次信任并落盘，适合首次纳管）。" +
-                "⚠️ 不会退回'不校验对端'：§9.2 的最小权限账号与 §9.7 的纳管白名单" +
-                "都拦不住中间人——把口令交给谁，只能靠这项校验回答。" +
-                "若这是开发/演示环境，请显式使用 HostKeyPolicy.InsecureAcceptAnyHostKey" +
-                "（名字里就写着不安全，且每条连接都会打 WARN）。",
-        )
-        val transport = NetconfSshTransport(
-            NetconfConnectConfig(
-                host = device.opaqueId,
-                port = port,
-                username = cred.username,
-                password = plain,
-                hostKeyPolicy = policy,
-            ),
-        )
+        val plain =
+            try {
+                String(chars)
+            } finally {
+                chars.fill('\u0000')
+            }
+        val policy =
+            hostKeyPolicy ?: throw ConfigException(
+                "设备 ${device.opaqueId} 无法建连：对端主机密钥的信任锚未配置。" +
+                    "必须显式给出一个（三者互斥）：" +
+                    "${ConfigKeys.HOSTKEY_KNOWN_HOSTS}=<known_hosts 路径>（推荐，与 OpenSSH 一致）、" +
+                    "${ConfigKeys.HOSTKEY_FINGERPRINTS}=SHA256:...（多个用逗号分隔）、" +
+                    "${ConfigKeys.HOSTKEY_TOFU}=<TOFU 信任库路径>（首次信任并落盘，适合首次纳管）。" +
+                    "⚠️ 不会退回'不校验对端'：§9.2 的最小权限账号与 §9.7 的纳管白名单" +
+                    "都拦不住中间人——把口令交给谁，只能靠这项校验回答。" +
+                    "若这是开发/演示环境，请显式使用 HostKeyPolicy.InsecureAcceptAnyHostKey" +
+                    "（名字里就写着不安全，且每条连接都会打 WARN）。",
+            )
+        val transport =
+            NetconfSshTransport(
+                NetconfConnectConfig(
+                    host = device.opaqueId,
+                    port = port,
+                    username = cred.username,
+                    password = plain,
+                    hostKeyPolicy = policy,
+                ),
+            )
         // 会话适配器归位在 session 模块（t14）；app 这一半只负责凭据与对端信任锚（§9.2 / §9.7）——那两件事只有装配层知道。
         return TransportNetconfSession(device, transport, clock)
     }
@@ -130,10 +131,13 @@ internal class CredentialSessionFactory(
  *    故这里用固定的核心代持键：session 侧的登记只服务"核心整体回收"。
  *    若将来 session 要给插件级回收，需要 loader 把 pluginId 透传下来（属契约变更）。
  */
-internal class CoreSessionProvider(private val sessions: ManagedSessionFactory) : SessionProvider {
-
-    override suspend fun acquire(dev: DeviceRef, purpose: String): ManagedSession =
-        sessions.acquire(CORE_LEASE_OWNER, dev, purpose)
+internal class CoreSessionProvider(
+    private val sessions: ManagedSessionFactory,
+) : SessionProvider {
+    override suspend fun acquire(
+        dev: DeviceRef,
+        purpose: String,
+    ): ManagedSession = sessions.acquire(CORE_LEASE_OWNER, dev, purpose)
 
     companion object {
         /** session 侧租约的 owner 键。核心代持，见类注释。 */
@@ -154,36 +158,41 @@ internal class CoreSessionProvider(private val sessions: ManagedSessionFactory) 
  *    故这里**直接**用 `Subject.Plugin(pluginId, jobId)`：
  *    主体类型如实反映"是插件做的"，不伪造作业名，也不再把插件写成 System。
  */
-internal class AuditWriteSink(private val core: CoreAuditSink) : WriteAuditSink {
-
+internal class AuditWriteSink(
+    private val core: CoreAuditSink,
+) : WriteAuditSink {
     override fun record(record: WriteAuditRecord) {
         val messageId = record.messageIds.singleOrNull()
-        val actor = Actor(
-            subject = subjectOf(record.subject),
-            // Actor 强制"会话与 message-id 同进同出"：只有一个 message-id 时才有可对齐的通道。
-            sessionId = if (messageId != null) record.sessionId else null,
-            rpcMessageId = messageId?.toString(),
-        )
+        val actor =
+            Actor(
+                subject = subjectOf(record.subject),
+                // Actor 强制"会话与 message-id 同进同出"：只有一个 message-id 时才有可对齐的通道。
+                sessionId = if (messageId != null) record.sessionId else null,
+                rpcMessageId = messageId?.toString(),
+            )
         core.appendWithActor(
             actor = actor,
             action = record.action,
             result = record.result,
-            detail = record.detail + buildMap {
-                put("device", record.device.opaqueId)
-                put("sessionId", record.sessionId)
-                put("subject", record.subject.describe())
-                if (record.messageIds.isNotEmpty()) {
-                    put("messageIds", record.messageIds.joinToString(","))
-                }
-            },
+            detail =
+                record.detail +
+                    buildMap {
+                        put("device", record.device.opaqueId)
+                        put("sessionId", record.sessionId)
+                        put("subject", record.subject.describe())
+                        if (record.messageIds.isNotEmpty()) {
+                            put("messageIds", record.messageIds.joinToString(","))
+                        }
+                    },
         )
     }
 
-    private fun subjectOf(subject: WriteSubject): Subject = when (subject) {
-        is WriteSubject.User -> Subject.User(subject.id)
-        is WriteSubject.System -> Subject.System(subject.jobId)
-        // jobId 直接透传（可空）：null = "本次写不隶属任何作业"，这是**确定的事实**，
-        // 不是"不知道"。伪造一个作业名会让审计读者以为存在一个可追的作业。
-        is WriteSubject.Plugin -> Subject.Plugin(subject.pluginId, subject.jobId)
-    }
+    private fun subjectOf(subject: WriteSubject): Subject =
+        when (subject) {
+            is WriteSubject.User -> Subject.User(subject.id)
+            is WriteSubject.System -> Subject.System(subject.jobId)
+            // jobId 直接透传（可空）：null = "本次写不隶属任何作业"，这是**确定的事实**，
+            // 不是"不知道"。伪造一个作业名会让审计读者以为存在一个可追的作业。
+            is WriteSubject.Plugin -> Subject.Plugin(subject.pluginId, subject.jobId)
+        }
 }

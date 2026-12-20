@@ -22,13 +22,16 @@ import org.w3c.dom.Element
  */
 @DisplayName("mock 设备协议侧：hello / get / edit-config / confirmed-commit")
 class MockDeviceProtocolTest {
-
     /** 可手动触发的回滚调度器：把"10 分钟后回滚"变成"我说了算"。 */
     private class FakeScheduler : RollbackScheduler {
         var scheduledAction: (() -> Unit)? = null
         var scheduledTimeout: Long? = null
         var cancelled = false
-        override fun schedule(timeoutSeconds: Long, action: () -> Unit): () -> Unit {
+
+        override fun schedule(
+            timeoutSeconds: Long,
+            action: () -> Unit,
+        ): () -> Unit {
             scheduledTimeout = timeoutSeconds
             scheduledAction = action
             return { cancelled = true }
@@ -39,12 +42,13 @@ class MockDeviceProtocolTest {
         }
     }
 
-    private val data = """
+    private val data =
+        """
         <components xmlns="http://example.com/oecm">
           <component><name>PORT-1-1-1</name><power>-60.0</power></component>
           <component><name>PORT-1-1-2</name><power>-61.0</power></component>
         </components>
-    """.trimIndent()
+        """.trimIndent()
 
     private fun protocol(
         responses: Map<String, String> = emptyMap(),
@@ -52,9 +56,13 @@ class MockDeviceProtocolTest {
         scheduler: FakeScheduler = FakeScheduler(),
     ) = MockDeviceProtocol(MockDeviceConfig(responses = responses, dataXml = dataXml), 7, scheduler)
 
-    private fun rpc(body: String, id: String = "102"): String =
+    private fun rpc(
+        body: String,
+        id: String = "102",
+    ): String =
         """<?xml version="1.0" encoding="UTF-8"?>
-           |<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="$id">$body</rpc>""".trimMargin()
+           |<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="$id">$body</rpc>
+        """.trimMargin()
 
     private fun replyRoot(reply: String): Element = NetconfXml.parse(reply).documentElement
 
@@ -71,7 +79,10 @@ class MockDeviceProtocolTest {
     private fun errorMessageOf(reply: String): String =
         NetconfXml.firstChild(NetconfXml.firstChild(replyRoot(reply), "rpc-error"), "error-message")!!.textContent
 
-    private fun namesUnder(parent: Element?, container: String): List<String> {
+    private fun namesUnder(
+        parent: Element?,
+        container: String,
+    ): List<String> {
         val box = NetconfXml.firstChild(parent, container) ?: return emptyList()
         return NetconfXml.childrenNamed(box, "component").map {
             NetconfXml.firstChild(it, "name")?.textContent.orEmpty()
@@ -82,7 +93,6 @@ class MockDeviceProtocolTest {
     @Nested
     @DisplayName("hello：session-id + 能力 + framing 协商")
     inner class Hello {
-
         @Test
         @DisplayName("设备 hello 必须含 session-id、base:1.0 与 base:1.1")
         fun `hello carries session id and base capabilities`() {
@@ -96,24 +106,31 @@ class MockDeviceProtocolTest {
         @DisplayName("双方都通告 base:1.1 才切分块 framing；只通告 1.0 时必须留在 EOM")
         fun `framing negotiation follows base 1_1`() {
             val p = protocol()
-            val with11 = p.onClientHello("<hello xmlns=\"${NetconfXml.BASE_NS}\"><capabilities>" +
-                "<capability>urn:ietf:params:netconf:base:1.0</capability>" +
-                "<capability>urn:ietf:params:netconf:base:1.1</capability>" +
-                "</capabilities></hello>")
+            val with11 =
+                p.onClientHello(
+                    "<hello xmlns=\"${NetconfXml.BASE_NS}\"><capabilities>" +
+                        "<capability>urn:ietf:params:netconf:base:1.0</capability>" +
+                        "<capability>urn:ietf:params:netconf:base:1.1</capability>" +
+                        "</capabilities></hello>",
+                )
             assertTrue(with11.chunkedFraming, "双方都通告 1.1 时应切分块")
             assertEquals(2, with11.clientCapabilities.size)
 
-            val only10 = p.onClientHello("<hello xmlns=\"${NetconfXml.BASE_NS}\"><capabilities>" +
-                "<capability>urn:ietf:params:netconf:base:1.0</capability></capabilities></hello>")
+            val only10 =
+                p.onClientHello(
+                    "<hello xmlns=\"${NetconfXml.BASE_NS}\"><capabilities>" +
+                        "<capability>urn:ietf:params:netconf:base:1.0</capability></capabilities></hello>",
+                )
             assertFalse(only10.chunkedFraming, "客户端只通告 1.0 时不得使用分块 framing（对端解不出来）")
         }
 
         @Test
         @DisplayName("首条报文不是 hello 时必须终止：抛异常（hello 不是 RPC，不能回 rpc-error）")
         fun `non hello first message is rejected`() {
-            val e = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
-                protocol().onClientHello("<rpc message-id=\"1\"/>")
-            }
+            val e =
+                org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException::class.java) {
+                    protocol().onClientHello("<rpc message-id=\"1\"/>")
+                }
             assertTrue(e.message!!.contains("hello"), "实际：${e.message}")
         }
     }
@@ -122,7 +139,6 @@ class MockDeviceProtocolTest {
     @Nested
     @DisplayName("get：子树过滤与真实设备一致（不支持 XPath / 不支持叶子值过滤）")
     inner class Get {
-
         @Test
         @DisplayName("成功 get 的回复有 <data>、【没有】<ok/>（把 <ok/> 当成功标志会永远判失败）")
         fun `get reply has no ok`() {
@@ -141,9 +157,13 @@ class MockDeviceProtocolTest {
         @Test
         @DisplayName("按容器名过滤：只回选中的子树，且子节点按 filter 裁剪")
         fun `subtree filter selects by container`() {
-            val reply = protocol().handleRpc(
-                rpc("<get><filter type=\"subtree\"><components><component><power/></component></components></filter></get>"),
-            ).reply
+            val reply =
+                protocol()
+                    .handleRpc(
+                        rpc(
+                            "<get><filter type=\"subtree\"><components><component><power/></component></components></filter></get>",
+                        ),
+                    ).reply
             val components = NetconfXml.firstChild(dataOf(reply), "components")!!
             // 两个实例都匹配 `component`（filter 只按名字选），但每个实例只回 filter 点名的叶子。
             val instances = NetconfXml.childrenNamed(components, "component")
@@ -157,9 +177,13 @@ class MockDeviceProtocolTest {
         @Test
         @DisplayName("叶子【值】不参与匹配：filter 写 <name>PORT-1-1-1</name> 也会回全部同名实例")
         fun `leaf value is ignored`() {
-            val reply = protocol().handleRpc(
-                rpc("""<get><filter type="subtree"><components><component><name>PORT-1-1-1</name></component></components></filter></get>"""),
-            ).reply
+            val reply =
+                protocol()
+                    .handleRpc(
+                        rpc(
+                            """<get><filter type="subtree"><components><component><name>PORT-1-1-1</name></component></components></filter></get>""",
+                        ),
+                    ).reply
             // ⚠️ 这正是"不支持叶子值过滤"的可断言形态：真机与 mock 都回 2 个 component。
             //    若哪天有人"顺手支持"了值过滤，这条会红——而那会掩盖真机上会踩的坑。
             assertEquals(
@@ -172,20 +196,24 @@ class MockDeviceProtocolTest {
         @Test
         @DisplayName("XPath filter 必须被拒（真机只支持 subtree）")
         fun `xpath filter is rejected`() {
-            val reply = protocol().handleRpc(
-                rpc("""<get><filter type="xpath" select="/components/component"/></get>"""),
-            ).reply
+            val reply =
+                protocol()
+                    .handleRpc(
+                        rpc("""<get><filter type="xpath" select="/components/component"/></get>"""),
+                    ).reply
             assertEquals("operation-not-supported", errorTagOf(reply))
         }
 
         @Test
         @DisplayName("nc:select 也必须被拒（不是 subtree 语义）")
         fun `select attribute is rejected`() {
-            val reply = protocol().handleRpc(
-                rpc(
-                    """<get><filter type="subtree"><components xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0" nc:select="x"/></filter></get>""",
-                ),
-            ).reply
+            val reply =
+                protocol()
+                    .handleRpc(
+                        rpc(
+                            """<get><filter type="subtree"><components xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0" nc:select="x"/></filter></get>""",
+                        ),
+                    ).reply
             assertEquals("operation-not-supported", errorTagOf(reply))
         }
 
@@ -196,7 +224,8 @@ class MockDeviceProtocolTest {
             p.handleRpc(
                 rpc(
                     """<edit-config><target><candidate/></target><config>""" +
-                        """<components><component><name>PORT-1-1-1</name><power>-63.0</power></component></components>""" +
+                        """<components><component><name>PORT-1-1-1</name>""" +
+                        """<power>-63.0</power></component></components>""" +
                         """</config></edit-config>""",
                 ),
             )
@@ -211,8 +240,10 @@ class MockDeviceProtocolTest {
     @Nested
     @DisplayName("edit-config / commit：candidate + confirmed-commit")
     inner class WritePath {
-
-        private fun editPower(value: String, target: String = "candidate"): String =
+        private fun editPower(
+            value: String,
+            target: String = "candidate",
+        ): String =
             rpc(
                 """<edit-config><target><$target/></target><config>""" +
                     """<components><component><name>PORT-1-1-1</name><power>$value</power></component></components>""" +
@@ -241,9 +272,14 @@ class MockDeviceProtocolTest {
             assertEquals("invalid-value", errorTagOf(reply))
             // 真机原话就是这句（长度 = 值的字符数）。客户端要靠它判断"我把 1.1 风格写进了 1.0 报文"。
             assertEquals("Invalid empty value length 4", errorMessageOf(reply))
-            assertEquals("confirmed", NetconfXml.firstChild(
-                NetconfXml.firstChild(replyRoot(reply), "rpc-error"), "error-info",
-            )?.let { NetconfXml.firstChild(it, "bad-element")?.textContent })
+            assertEquals(
+                "confirmed",
+                NetconfXml
+                    .firstChild(
+                        NetconfXml.firstChild(replyRoot(reply), "rpc-error"),
+                        "error-info",
+                    )?.let { NetconfXml.firstChild(it, "bad-element")?.textContent },
+            )
         }
 
         @Test
@@ -269,13 +305,16 @@ class MockDeviceProtocolTest {
             val p = protocol()
             p.handleRpc(editPower("-63.0"))
             p.handleRpc(rpc("<commit><confirmed/></commit>"))
-            val reply = p.handleRpc(
-                rpc(
-                    """<edit-config><target><candidate/></target><config>""" +
-                        """<components><component nc:operation="delete" xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0">""" +
-                        """<name>PORT-1-1-1</name></component></components></config></edit-config>""",
-                ),
-            ).reply
+            val reply =
+                p
+                    .handleRpc(
+                        rpc(
+                            """<edit-config><target><candidate/></target><config>""" +
+                                """<components><component nc:operation="delete" """ +
+                                """xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0">""" +
+                                """<name>PORT-1-1-1</name></component></components></config></edit-config>""",
+                        ),
+                    ).reply
             assertEquals("in-use", errorTagOf(reply))
             assertTrue(errorMessageOf(reply).contains("already is in use"), "实际：${errorMessageOf(reply)}")
         }
@@ -314,13 +353,16 @@ class MockDeviceProtocolTest {
         @Test
         @DisplayName("delete 打在不存在的节点上要报 data-missing（否则客户端无法发现自己的路径错了）")
         fun `delete of a missing node fails`() {
-            val reply = protocol().handleRpc(
-                rpc(
-                    """<edit-config><target><candidate/></target><config>""" +
-                        """<components><component nc:operation="delete" xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0">""" +
-                        """<name>PORT-9-9-9</name></component></components></config></edit-config>""",
-                ),
-            ).reply
+            val reply =
+                protocol()
+                    .handleRpc(
+                        rpc(
+                            """<edit-config><target><candidate/></target><config>""" +
+                                """<components><component nc:operation="delete" """ +
+                                """xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0">""" +
+                                """<name>PORT-9-9-9</name></component></components></config></edit-config>""",
+                        ),
+                    ).reply
             assertEquals("data-missing", errorTagOf(reply))
         }
     }
@@ -329,11 +371,11 @@ class MockDeviceProtocolTest {
     @Nested
     @DisplayName("杂项：message-id 回显、脚本化回复、非法报文、close-session")
     inner class Misc {
-
         @Test
         @DisplayName("⚠️ 回归：带注释的完整回复不得被当成 data 片段（否则 filter 一上数据全空）")
         fun `commented full reply is not re-wrapped`() {
-            val commented = """
+            val commented =
+                """
                 <?xml version="1.0" encoding="UTF-8"?>
                 <!--
                   demo 样本：全量 <get> 的回复（就是 app 用的那种形态）
@@ -348,12 +390,16 @@ class MockDeviceProtocolTest {
                     </components>
                   </data>
                 </rpc-reply>
-            """.trimIndent()
+                """.trimIndent()
             val p = protocol(responses = mapOf("<components" to commented), dataXml = null)
 
-            val reply = p.handleRpc(
-                rpc("""<get><filter type="subtree"><components xmlns="http://openconfig.net/yang/platform"/></filter></get>"""),
-            ).reply
+            val reply =
+                p
+                    .handleRpc(
+                        rpc(
+                            """<get><filter type="subtree"><components xmlns="http://openconfig.net/yang/platform"/></filter></get>""",
+                        ),
+                    ).reply
 
             val data = dataOf(reply)
             // ① 不得再套一层 <data><rpc-reply><data>…：data 的直接子元素就该是 components。
@@ -396,14 +442,20 @@ class MockDeviceProtocolTest {
         @Test
         @DisplayName("脚本化规则：data 片段会被包成 rpc-reply/data，且 filter 真实生效")
         fun `scripted fragment is wrapped and filtered`() {
-            val p = protocol(
-                responses = mapOf(
-                    "tag:get" to "<components><component><name>ONLY</name></component></components>",
-                ),
-            )
-            val reply = p.handleRpc(
-                rpc("<get><filter type=\"subtree\"><components><component><name/></component></components></filter></get>"),
-            ).reply
+            val p =
+                protocol(
+                    responses =
+                        mapOf(
+                            "tag:get" to "<components><component><name>ONLY</name></component></components>",
+                        ),
+                )
+            val reply =
+                p
+                    .handleRpc(
+                        rpc(
+                            "<get><filter type=\"subtree\"><components><component><name/></component></components></filter></get>",
+                        ),
+                    ).reply
             assertTrue(reply.contains("<rpc-reply"), "片段必须被包成完整回复：$reply")
             assertEquals(listOf("ONLY"), namesUnder(dataOf(reply), "components"))
         }
@@ -411,15 +463,20 @@ class MockDeviceProtocolTest {
         @Test
         @DisplayName("filter: 规则按 filter 片段命中，且不受序列化出来的 xmlns 声明干扰")
         fun `filter rule matches the filter fragment`() {
-            val p = protocol(
-                responses = mapOf(
-                    "filter:<components/>" to "<components><component><name>FROM-FILTER-RULE</name></component></components>",
-                ),
-                dataXml = null, // 存储为空：能拿到内容就说明命中的是脚本规则，而不是数据存储
-            )
-            val matched = p.handleRpc(
-                rpc("<get><filter type=\"subtree\"><components/></filter></get>"),
-            ).reply
+            val p =
+                protocol(
+                    responses =
+                        mapOf(
+                            "filter:<components/>" to
+                                "<components><component><name>FROM-FILTER-RULE</name></component></components>",
+                        ),
+                    dataXml = null, // 存储为空：能拿到内容就说明命中的是脚本规则，而不是数据存储
+                )
+            val matched =
+                p
+                    .handleRpc(
+                        rpc("<get><filter type=\"subtree\"><components/></filter></get>"),
+                    ).reply
             assertTrue(matched.contains("FROM-FILTER-RULE"), "filter 片段命中失败（xmlns 声明不应干扰匹配）：$matched")
 
             // 不带该 filter 的 get（存储为空）命中不了这条规则，回空 data。
@@ -430,11 +487,15 @@ class MockDeviceProtocolTest {
         @Test
         @DisplayName("脚本化的完整回复也要回显 message-id（否则客户端的校验分支永远测不到）")
         fun `scripted full reply echoes the message id`() {
-            val p = protocol(
-                responses = mapOf(
-                    "tag:get" to """<rpc-reply xmlns="${NetconfXml.BASE_NS}" message-id="1"><ok/></rpc-reply>""",
-                ),
-            )
+            val p =
+                protocol(
+                    responses =
+                        mapOf(
+                            "tag:get" to
+                                """<rpc-reply xmlns="${NetconfXml.BASE_NS}" message-id="1">""" +
+                                """<ok/></rpc-reply>""",
+                        ),
+                )
             val reply = p.handleRpc(rpc("<get/>", id = "987")).reply
             // 设备侧看到的 id 是 987；无论脚本里写的是几，回复都必须是 987。
             assertEquals("987", replyRoot(reply).getAttribute("message-id"), "实际：$reply")
@@ -443,11 +504,14 @@ class MockDeviceProtocolTest {
         @Test
         @DisplayName("raw: 规则原样发出（制造 message-id 不匹配，供客户端测校验分支）")
         fun `raw rule keeps the message id as written`() {
-            val p = protocol(
-                responses = mapOf(
-                    "raw:<rpc" to """<rpc-reply xmlns="${NetconfXml.BASE_NS}" message-id="WRONG"><ok/></rpc-reply>""",
-                ),
-            )
+            val p =
+                protocol(
+                    responses =
+                        mapOf(
+                            "raw:<rpc" to
+                                """<rpc-reply xmlns="${NetconfXml.BASE_NS}" message-id="WRONG"><ok/></rpc-reply>""",
+                        ),
+                )
             val reply = p.handleRpc(rpc("<get/>", id = "5")).reply
             assertTrue(reply.contains("message-id=\"WRONG\""), "raw 规则不得改 message-id：$reply")
         }
@@ -479,9 +543,11 @@ class MockDeviceProtocolTest {
         @Test
         @DisplayName("validate 回 <ok/>（写路径会先 validate）")
         fun `validate replies ok`() {
-            val reply = protocol().handleRpc(
-                rpc("""<validate><source><candidate/></source></validate>"""),
-            ).reply
+            val reply =
+                protocol()
+                    .handleRpc(
+                        rpc("""<validate><source><candidate/></source></validate>"""),
+                    ).reply
             assertNotNull(NetconfXml.firstChild(replyRoot(reply), "ok"))
         }
     }

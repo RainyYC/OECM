@@ -50,7 +50,10 @@ sealed interface AccessDecision {
  *    这样"同一个请求判两次得到同一个结论"，审计里记下的判定才可复现。
  */
 fun interface AccessPolicy {
-    fun check(caller: AuthenticatedCaller, request: WebRequest): AccessDecision
+    fun check(
+        caller: AuthenticatedCaller,
+        request: WebRequest,
+    ): AccessDecision
 
     /**
      * 可读标识（进 `registered()`，供"每条路由都声明了策略"的测试断言）。
@@ -62,21 +65,25 @@ fun interface AccessPolicy {
 
     companion object {
         /** ① 固定能力。 */
-        fun fixed(capability: ApiCapability): AccessPolicy = object : AccessPolicy {
-            override fun check(caller: AuthenticatedCaller, request: WebRequest): AccessDecision =
-                if (capability in caller.capabilities) {
-                    AccessDecision.Allow
-                } else {
-                    AccessDecision.Deny(
-                        status = 403,
-                        code = "missing_capability",
-                        message = "该令牌没有 ${capability.wire} 能力（来源 ${caller.source.wire}）",
-                        required = capability.wire,
-                    )
-                }
+        fun fixed(capability: ApiCapability): AccessPolicy =
+            object : AccessPolicy {
+                override fun check(
+                    caller: AuthenticatedCaller,
+                    request: WebRequest,
+                ): AccessDecision =
+                    if (capability in caller.capabilities) {
+                        AccessDecision.Allow
+                    } else {
+                        AccessDecision.Deny(
+                            status = 403,
+                            code = "missing_capability",
+                            message = "该令牌没有 ${capability.wire} 能力（来源 ${caller.source.wire}）",
+                            required = capability.wire,
+                        )
+                    }
 
-            override fun label(): String = "capability:" + capability.wire
-        }
+                override fun label(): String = "capability:" + capability.wire
+            }
 
         /**
          * ② 按查询参数选能力：`?param=value` 决定要哪个能力。
@@ -87,23 +94,27 @@ fun interface AccessPolicy {
             param: String,
             byValue: Map<String, ApiCapability>,
             fallback: ApiCapability,
-        ): AccessPolicy = object : AccessPolicy {
-            override fun check(caller: AuthenticatedCaller, request: WebRequest): AccessDecision {
-                val needed = byValue[request.query[param] ?: ""] ?: fallback
-                return if (needed in caller.capabilities) {
-                    AccessDecision.Allow
-                } else {
-                    AccessDecision.Deny(
-                        status = 403,
-                        code = "missing_capability",
-                        message = "该令牌没有 ${needed.wire} 能力（来源 ${caller.source.wire}）",
-                        required = needed.wire,
-                    )
+        ): AccessPolicy =
+            object : AccessPolicy {
+                override fun check(
+                    caller: AuthenticatedCaller,
+                    request: WebRequest,
+                ): AccessDecision {
+                    val needed = byValue[request.query[param] ?: ""] ?: fallback
+                    return if (needed in caller.capabilities) {
+                        AccessDecision.Allow
+                    } else {
+                        AccessDecision.Deny(
+                            status = 403,
+                            code = "missing_capability",
+                            message = "该令牌没有 ${needed.wire} 能力（来源 ${caller.source.wire}）",
+                            required = needed.wire,
+                        )
+                    }
                 }
-            }
 
-            override fun label(): String = "query:" + param
-        }
+                override fun label(): String = "query:" + param
+            }
 
         /**
          * ③ 对象级授权：默认拒绝，且给 **404**（不泄露存在性）。
@@ -111,7 +122,10 @@ fun interface AccessPolicy {
          */
         fun ownerOnly(predicate: (AuthenticatedCaller, WebRequest) -> Boolean): AccessPolicy =
             object : AccessPolicy {
-                override fun check(caller: AuthenticatedCaller, request: WebRequest): AccessDecision =
+                override fun check(
+                    caller: AuthenticatedCaller,
+                    request: WebRequest,
+                ): AccessDecision =
                     if (predicate(caller, request)) {
                         AccessDecision.Allow
                     } else {
@@ -130,7 +144,10 @@ fun interface AccessPolicy {
          * ⚠️ 放开单条**不等于**放行内容：对象级判定仍在 handler 里（这是刻意的双层，
          *    不是"没写完"）。
          */
-        fun listOrOwn(param: String, listCapability: ApiCapability): AccessPolicy =
+        fun listOrOwn(
+            param: String,
+            listCapability: ApiCapability,
+        ): AccessPolicy =
             custom("list-or-own:" + param) { caller, request ->
                 if (request.query.containsKey(param)) {
                     AccessDecision.Allow
@@ -143,11 +160,14 @@ fun interface AccessPolicy {
         fun custom(
             label: String,
             predicate: (AuthenticatedCaller, WebRequest) -> AccessDecision,
-        ): AccessPolicy = object : AccessPolicy {
-            override fun check(caller: AuthenticatedCaller, request: WebRequest): AccessDecision =
-                predicate(caller, request)
+        ): AccessPolicy =
+            object : AccessPolicy {
+                override fun check(
+                    caller: AuthenticatedCaller,
+                    request: WebRequest,
+                ): AccessDecision = predicate(caller, request)
 
-            override fun label(): String = label
-        }
+                override fun label(): String = label
+            }
     }
 }

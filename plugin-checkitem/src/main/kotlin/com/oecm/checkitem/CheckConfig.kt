@@ -44,7 +44,9 @@ import com.oecm.plugin.CheckConfigView
  *    里的 DATA_MISSING 是不同的东西——那个是"设备没给数据"，这个是"配置本身错了"，
  *    后者重试一万次结果相同（同 plugin-api 对 BLOCKED/DISABLED 的区分口径）。
  */
-class CheckConfigException(message: String) : IllegalArgumentException(message)
+class CheckConfigException(
+    message: String,
+) : IllegalArgumentException(message)
 
 /** 本插件读取的配置键（**稳定契约**：引擎按此透传，文档按此书写）。 */
 object CheckConfigKeys {
@@ -86,10 +88,16 @@ object CheckConfigKeys {
  */
 object Section14_1Kinds {
     /** §14.1 词汇表**原文**的全集（文档里已有的那些）。 */
-    val DOC_VOCABULARY: List<String> = listOf(
-        "equals", "not_equals", "equals_when_idle",
-        "blacklist_absent", "all_false", "present_in_any_link", "greater_than_zero",
-    )
+    val DOC_VOCABULARY: List<String> =
+        listOf(
+            "equals",
+            "not_equals",
+            "equals_when_idle",
+            "blacklist_absent",
+            "all_false",
+            "present_in_any_link",
+            "greater_than_zero",
+        )
 
     /**
      * 本插件对词汇表的**扩展**（属规格偏离，已上报 DOC-EXCHANGE）。
@@ -101,14 +109,15 @@ object Section14_1Kinds {
      *      **topologies 成员**（维护侧裁决）。
      *    ⚠️ 两条既有 kind 都**保留**在词汇表里：它们描述的事实没错，只是**不适用于这两项**。
      */
-    val EXTENSIONS: List<String> = listOf(
-        "power_by_fiber_presence", // #3：按布纤登记分集合判输入光功率
-        "present_in_topologies", // #11：该口是否已在布纤登记中
-        // ⚠️ #2 的 `in_whitelist`：它**一直是**插件侧扩展，但此前从没登记过，
-        //    于是"插件实现了、配置却写不出来"（宿主 §14.4-2 只认 §14.1 已知集，
-        //    配置一写就在启动期被拒）。声明机制落地后它才第一次真的可用。
-        "in_whitelist",
-    )
+    val EXTENSIONS: List<String> =
+        listOf(
+            "power_by_fiber_presence", // #3：按布纤登记分集合判输入光功率
+            "present_in_topologies", // #11：该口是否已在布纤登记中
+            // ⚠️ #2 的 `in_whitelist`：它**一直是**插件侧扩展，但此前从没登记过，
+            //    于是"插件实现了、配置却写不出来"（宿主 §14.4-2 只认 §14.1 已知集，
+            //    配置一写就在启动期被拒）。声明机制落地后它才第一次真的可用。
+            "in_whitelist",
+        )
 
     /** 词汇表全集（原文 + 本插件扩展）——错误消息里列它，让运维知道能写什么。 */
     val ALL: List<String> = DOC_VOCABULARY + EXTENSIONS
@@ -124,7 +133,9 @@ object Section14_1Kinds {
  * - [NOT_EQUALS]：SR/MON 口的**分流**判据（`!= value_dbm`）——这些口本就是纯接收，
  *   必须一直有光，故不能用"无光"判据。
  */
-enum class RuleKind(val wire: String) {
+enum class RuleKind(
+    val wire: String,
+) {
     EQUALS_WHEN_IDLE("equals_when_idle"),
     NOT_EQUALS("not_equals"),
 
@@ -170,7 +181,9 @@ enum class RuleKind(val wire: String) {
  *    闭集外角色（含历史 bug 里的 `SR` / `MON` / `MGMT`）一律当场报错：
  *    放行一个零命中的合法值，正是 §14.4-4 点名要堵的静默失效。
  */
-enum class PortRole(val wireName: String) {
+enum class PortRole(
+    val wireName: String,
+) {
     BUSINESS("BUSINESS"),
     SR1("SR1"),
     SR2("SR2"),
@@ -190,7 +203,9 @@ enum class PortRole(val wireName: String) {
 }
 
 /** §14.3 `defaults.missing_data_policy`：叶缺失时怎么处理。 */
-enum class MissingDataPolicy(val wire: String) {
+enum class MissingDataPolicy(
+    val wire: String,
+) {
     /** 报 DATA_MISSING（缺省；也是唯一"不替设备下结论"的取值）。 */
     REPORT("report"),
 
@@ -218,16 +233,19 @@ enum class MissingDataPolicy(val wire: String) {
 }
 
 /** 一条判据规则（kind + 阈值）。阈值单位恒为 dBm（§1.4-6 已在解析层归一化）。 */
-data class PortRule(val kind: RuleKind, val thresholdDbm: Double) {
-
+data class PortRule(
+    val kind: RuleKind,
+    val thresholdDbm: Double,
+) {
     /** 人可读的期望形态，进 [com.oecm.southbound.model.CheckResult.expected]。 */
-    fun expectedText(): String = when (kind) {
-        RuleKind.EQUALS_WHEN_IDLE -> "== ${dbmText(thresholdDbm)}"
-        RuleKind.NOT_EQUALS -> "!= ${dbmText(thresholdDbm)}"
-        RuleKind.POWER_BY_FIBER_PRESENCE ->
-            "在布纤登记中 != ${dbmText(thresholdDbm)}；不在登记中 == ${dbmText(thresholdDbm)}"
-        RuleKind.PRESENT_IN_TOPOLOGIES -> "在布纤登记（topologies）中"
-    }
+    fun expectedText(): String =
+        when (kind) {
+            RuleKind.EQUALS_WHEN_IDLE -> "== ${dbmText(thresholdDbm)}"
+            RuleKind.NOT_EQUALS -> "!= ${dbmText(thresholdDbm)}"
+            RuleKind.POWER_BY_FIBER_PRESENCE ->
+                "在布纤登记中 != ${dbmText(thresholdDbm)}；不在登记中 == ${dbmText(thresholdDbm)}"
+            RuleKind.PRESENT_IN_TOPOLOGIES -> "在布纤登记（topologies）中"
+        }
 
     /**
      * 本判据在该口的"布纤登记"事实上**期望有光**吗？
@@ -235,19 +253,22 @@ data class PortRule(val kind: RuleKind, val thresholdDbm: Double) {
      * ⚠️ 只有 [RuleKind.POWER_BY_FIBER_PRESENCE] 依赖 [registered]；
      *    另两个 kind 的期望与它无关（故 [accepts] 的单参重载是安全的）。
      */
-    fun expectsLit(registered: Boolean): Boolean = when (kind) {
-        RuleKind.EQUALS_WHEN_IDLE -> false // 空闲 ⇒ 无光
-        RuleKind.NOT_EQUALS -> true // 常亮 / 必须有光
-        RuleKind.POWER_BY_FIBER_PRESENCE -> registered
-        RuleKind.PRESENT_IN_TOPOLOGIES -> registered
-    }
+    fun expectsLit(registered: Boolean): Boolean =
+        when (kind) {
+            RuleKind.EQUALS_WHEN_IDLE -> false // 空闲 ⇒ 无光
+            RuleKind.NOT_EQUALS -> true // 常亮 / 必须有光
+            RuleKind.POWER_BY_FIBER_PRESENCE -> registered
+            RuleKind.PRESENT_IN_TOPOLOGIES -> registered
+        }
 
     /** 判定单个实测值（不依赖布纤登记的 kind 用这个重载）。 */
     fun accepts(actualDbm: Double): Boolean = accepts(actualDbm, registered = false)
 
     /** 判定单个实测值；[registered] = 该口是否在布纤登记中。 */
-    fun accepts(actualDbm: Double, registered: Boolean): Boolean =
-        if (expectsLit(registered)) actualDbm != thresholdDbm else actualDbm == thresholdDbm
+    fun accepts(
+        actualDbm: Double,
+        registered: Boolean,
+    ): Boolean = if (expectsLit(registered)) actualDbm != thresholdDbm else actualDbm == thresholdDbm
 }
 
 /** dBm 的展示形式。集中一处，避免各处的格式漂移（`-60.0` / `-60` / `-60.0dBm`）。 */
@@ -265,12 +286,14 @@ data class RoleRule(
     val exactPorts: Set<String>,
     val nameRegex: Regex?,
 ) {
-    fun matches(port: String): Boolean =
-        port in exactPorts || (nameRegex?.matches(port) == true)
+    fun matches(port: String): Boolean = port in exactPorts || (nameRegex?.matches(port) == true)
 }
 
 /** 角色 → 判据的替换（§14.3 `role_overrides`）。 */
-data class RoleOverride(val roles: Set<PortRole>, val rule: PortRule)
+data class RoleOverride(
+    val roles: Set<PortRole>,
+    val rule: PortRule,
+)
 
 /**
  * 本检查项一次运行所需的全部配置（已校验）。
@@ -280,26 +303,19 @@ data class RoleOverride(val roles: Set<PortRole>, val rule: PortRule)
 data class CheckConfig(
     /** 基础判据（`rule`），对未命中 override 的角色生效。 */
     val baseRule: PortRule,
-
     /** 本检查项覆盖的角色（`where.port_role`）。空集 = 不限定（全部角色都查）。 */
     val scopeRoles: Set<PortRole>,
-
     /** 角色级替换（`role_overrides`）。 */
     val overrides: List<RoleOverride>,
-
     /** 是否启用交叉感知（§2 / §13.3）。 */
     val crossAware: Boolean,
-
     /** 端口 → 角色的判定规则（**配置给出**，§15 红线 5）。 */
     val roleRules: List<RoleRule>,
-
     /** 明确声明"本检查项对该口不适用"的口（§2 点名的 1-11 板 MONT/MONR）。 */
     val notApplicablePorts: Set<String>,
-
     /** 叶缺失时的处置策略。 */
     val missingDataPolicy: MissingDataPolicy,
 ) {
-
     /** 覆盖角色的展示文本（进 detail，便于运维对照配置）。 */
     val scopeText: String get() = scopeRoles.map { it.wireName }.sorted().joinToString(",")
 
@@ -317,10 +333,8 @@ data class CheckConfig(
     }
 
     /** 该角色适用的判据（override 优先）。 */
-    fun ruleFor(role: PortRole): PortRule =
-        overrides.firstOrNull { role in it.roles }?.rule ?: baseRule
+    fun ruleFor(role: PortRole): PortRule = overrides.firstOrNull { role in it.roles }?.rule ?: baseRule
 }
-
 
 /**
  * 一个检查项的配置profile：把"读取器与检查项无关的部分"参数化。
@@ -347,7 +361,6 @@ data class CheckConfigProfile(
      *    故按布纤登记分集合的项（#3）**拒绝**它：两者会给出互相矛盾的期望。
      */
     val allowCrossAware: Boolean = true,
-
     /**
      * 基础判据（`rule`，不是 override）**必须**是哪个 kind；null = 不限定。
      *
@@ -367,18 +380,23 @@ data class CheckConfigProfile(
  * 这类嵌套结构，用它反而会把嵌套语义压平（"阈值来自哪条规则"就丢了）。
  */
 object CheckConfigReader {
+    fun read(
+        view: CheckConfigView,
+        profile: CheckConfigProfile = CheckConfigProfile(),
+    ): CheckConfig = read(view.raw(), profile)
 
-    fun read(view: CheckConfigView, profile: CheckConfigProfile = CheckConfigProfile()): CheckConfig =
-        read(view.raw(), profile)
-
-    fun read(raw: Map<String, Any?>, profile: CheckConfigProfile = CheckConfigProfile()): CheckConfig {
+    fun read(
+        raw: Map<String, Any?>,
+        profile: CheckConfigProfile = CheckConfigProfile(),
+    ): CheckConfig {
         val defaults = raw[CheckConfigKeys.DEFAULTS].asMapOrNull()
-        val baseRule = parseRule(
-            raw[CheckConfigKeys.RULE].asMapOrNull(),
-            defaults,
-            CheckConfigKeys.RULE,
-            profile,
-        )
+        val baseRule =
+            parseRule(
+                raw[CheckConfigKeys.RULE].asMapOrNull(),
+                defaults,
+                CheckConfigKeys.RULE,
+                profile,
+            )
 
         // 基础判据的 kind 若被 profile 限定（如 #3 必须"按布纤登记分集合"），在这里把住。
         // ⚠️ 只查 `rule`：override 换成别的 kind 是**正常用法**（#3 的 SR/MON 常亮就是这样）。
@@ -403,26 +421,35 @@ object CheckConfigReader {
             itemScopeText = "${profile.label} 是端口粒度（§14.2 subject=port），只支持 where.port_role。",
             knownGaps = profile.whereGaps,
         )
-        val scopeRoles = where?.get(CheckConfigKeys.PORT_ROLE)
-            ?.let { ConfigCommon.parseRoleList(it, "${CheckConfigKeys.WHERE}.${CheckConfigKeys.PORT_ROLE}") }
-            ?.toSet()
-            ?: emptySet()
+        val scopeRoles =
+            where
+                ?.get(CheckConfigKeys.PORT_ROLE)
+                ?.let { ConfigCommon.parseRoleList(it, "${CheckConfigKeys.WHERE}.${CheckConfigKeys.PORT_ROLE}") }
+                ?.toSet()
+                ?: emptySet()
 
         // ---- role_overrides ----
-        val overrides = raw[CheckConfigKeys.ROLE_OVERRIDES].asListOrNull()
-            .orEmpty()
-            .mapIndexed { i, item ->
-                val path = "${CheckConfigKeys.ROLE_OVERRIDES}[$i]"
-                val node = item.asMapOrNull()
-                    ?: throw CheckConfigException("$path 必须是对象（形如 {port_role: [...], rule: {...}}）")
-                val rolesNode = node[CheckConfigKeys.PORT_ROLE]
-                    ?: throw CheckConfigException("$path 缺少 ${CheckConfigKeys.PORT_ROLE}")
-                val roles = ConfigCommon.parseRoleList(rolesNode, "$path.${CheckConfigKeys.PORT_ROLE}")
-                if (roles.isEmpty()) {
-                    throw CheckConfigException("$path.${CheckConfigKeys.PORT_ROLE} 不得为空：空集永远不会命中任何端口")
+        val overrides =
+            raw[CheckConfigKeys.ROLE_OVERRIDES]
+                .asListOrNull()
+                .orEmpty()
+                .mapIndexed { i, item ->
+                    val path = "${CheckConfigKeys.ROLE_OVERRIDES}[$i]"
+                    val node =
+                        item.asMapOrNull()
+                            ?: throw CheckConfigException("$path 必须是对象（形如 {port_role: [...], rule: {...}}）")
+                    val rolesNode =
+                        node[CheckConfigKeys.PORT_ROLE]
+                            ?: throw CheckConfigException("$path 缺少 ${CheckConfigKeys.PORT_ROLE}")
+                    val roles = ConfigCommon.parseRoleList(rolesNode, "$path.${CheckConfigKeys.PORT_ROLE}")
+                    if (roles.isEmpty()) {
+                        throw CheckConfigException("$path.${CheckConfigKeys.PORT_ROLE} 不得为空：空集永远不会命中任何端口")
+                    }
+                    RoleOverride(
+                        roles,
+                        parseRule(node[CheckConfigKeys.RULE].asMapOrNull(), defaults, "$path.rule", profile),
+                    )
                 }
-                RoleOverride(roles, parseRule(node[CheckConfigKeys.RULE].asMapOrNull(), defaults, "$path.rule", profile))
-            }
 
         // §14.4-5 scope 一致性：override 的角色集必须被外层 where 覆盖，否则是死配置。
         if (overrides.isNotEmpty()) {
@@ -453,10 +480,11 @@ object CheckConfigReader {
         ConfigCommon.assertRolesProducible(scopeRoles, roleRules)
 
         // ---- not_applicable_ports（§2 各检查项点名的"设计上无该叶"的口）----
-        val notApplicable = ConfigCommon.parseNotApplicablePorts(
-            raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
-            CheckConfigKeys.NOT_APPLICABLE_PORTS,
-        )
+        val notApplicable =
+            ConfigCommon.parseNotApplicablePorts(
+                raw[CheckConfigKeys.NOT_APPLICABLE_PORTS],
+                CheckConfigKeys.NOT_APPLICABLE_PORTS,
+            )
 
         // ---- defaults.missing_data_policy ----
         val policy = ConfigCommon.parseMissingDataPolicy(raw, defaults)
@@ -505,24 +533,25 @@ object CheckConfigReader {
                     "${profile.label} 用 $allowedWire",
             )
         }
-        val kind = RuleKind.of(kindRaw)?.takeIf { it in profile.allowedKinds } ?: throw CheckConfigException(
-            "$path.${CheckConfigKeys.KIND}=$kindRaw 不在 ${profile.label} 实现的 kind " +
-                "$allowedWire 内。§14.1 词汇表全集=${Section14_1Kinds.ALL}——" +
-                "若这里出现 all_false / blacklist_absent 等，通常是把别的检查项的配置抄错了行；" +
-                "若出现本项另一个方向的 kind（检查项 4 要 equals_when_idle / 检查项 6 要 not_equals），" +
-                "抄错方向会得到一份全反的报告，故按项收紧。",
-        )
+        val kind =
+            RuleKind.of(kindRaw)?.takeIf { it in profile.allowedKinds } ?: throw CheckConfigException(
+                "$path.${CheckConfigKeys.KIND}=$kindRaw 不在 ${profile.label} 实现的 kind " +
+                    "$allowedWire 内。§14.1 词汇表全集=${Section14_1Kinds.ALL}——" +
+                    "若这里出现 all_false / blacklist_absent 等，通常是把别的检查项的配置抄错了行；" +
+                    "若出现本项另一个方向的 kind（检查项 4 要 equals_when_idle / 检查项 6 要 not_equals），" +
+                    "抄错方向会得到一份全反的报告，故按项收紧。",
+            )
 
         val fromRule = node[CheckConfigKeys.VALUE_DBM].asDoubleOrNull()
         val fromDefaults = defaults?.get(CheckConfigKeys.POWER_NO_LIGHT_DBM).asDoubleOrNull()
-        val threshold = fromRule ?: fromDefaults ?: throw CheckConfigException(
-            "$path.${CheckConfigKeys.VALUE_DBM} 缺省，且 defaults.${CheckConfigKeys.POWER_NO_LIGHT_DBM} " +
-                "也没有值。判据阈值只能来自配置（§15 红线 4）——本实现【没有】代码内默认值：" +
-                "把 -60.0 写进代码的后果是'改配置不生效'，而真机上判据值一旦不同，报出来的" +
-                "结论会整体反过来，且没有任何错误信息。",
-        )
+        val threshold =
+            fromRule ?: fromDefaults ?: throw CheckConfigException(
+                "$path.${CheckConfigKeys.VALUE_DBM} 缺省，且 defaults.${CheckConfigKeys.POWER_NO_LIGHT_DBM} " +
+                    "也没有值。判据阈值只能来自配置（§15 红线 4）——本实现【没有】代码内默认值：" +
+                    "把 -60.0 写进代码的后果是'改配置不生效'，而真机上判据值一旦不同，报出来的" +
+                    "结论会整体反过来，且没有任何错误信息。",
+            )
 
         return PortRule(kind, threshold)
     }
-
 }

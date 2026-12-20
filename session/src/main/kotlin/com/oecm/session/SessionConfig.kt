@@ -93,55 +93,58 @@ data class SessionConfig(
      *    这里有多个"未经真机确认的假设值"。注释会被人忽略，而本方法不会：
      *    测试断言"每个 [待验] 项都必须带§11 依据、且必须可经外部配置注入"。
      */
-    fun entries(): List<ConfigEntry> = listOf(
-        ConfigEntry(
-            key = SessionConfigKeys.IDLE_TIMEOUT,
-            value = idleTimeout.toString(),
-            basis = VerificationBasis.PENDING_ON_DEVICE,
-            note = "§11 C1：设备多久踢空闲会话未验；10min 是假设值，不是实测",
-        ),
-        ConfigEntry(
-            key = SessionConfigKeys.MAX_CONCURRENT,
-            value = maxConcurrent.toString(),
-            basis = VerificationBasis.PENDING_ON_DEVICE,
-            note = "§11 C2：并发会话上限、只读并发安全性未探明；21001899 只证实了写冲突",
-        ),
-        ConfigEntry(
-            key = SessionConfigKeys.CONNECT_TIMEOUT,
-            value = connectTimeout.toString(),
-            basis = VerificationBasis.PENDING_ON_DEVICE,
-            note = "§11.1 A6：单条 RPC 耗时分布未知，建链耗时更无从外推",
-        ),
-        ConfigEntry(
-            key = SessionConfigKeys.CONFIRMED_TIMEOUT,
-            value = confirmedTimeout.toString(),
-            basis = VerificationBasis.PENDING_ON_DEVICE,
-            note = "§11.1 A6：设备侧是否接受该 confirm-timeout 未验证",
-        ),
-        ConfigEntry(
-            key = SessionConfigKeys.REQUEST_TIMEOUT,
-            value = requestTimeout.toString(),
-            basis = VerificationBasis.MEASURED_ON_DEVICE,
-            note = "§4.8 实测：全量 get 4.6s / 单对象 P95 2.26s，故 30s 有据可依",
-        ),
-        ConfigEntry(
-            key = SessionConfigKeys.HEALTH_PROBE_INTERVAL,
-            value = effectiveHealthProbeInterval.toString(),
-            basis = VerificationBasis.PENDING_ON_DEVICE,
-            note = if (healthProbeInterval == null) {
-                "§11 C1：派生自 idleTimeout/2（未显式配置）；只有'早于空闲阈值'是有据的，绝对值不是"
-            } else {
-                "§11 C1：显式配置；设备空闲踢会话的时间未验"
-            },
-        ),
-        ConfigEntry(
-            key = SessionConfigKeys.CONFIRM_STRATEGY,
-            value = confirmStrategy.name,
-            basis = VerificationBasis.PENDING_ON_DEVICE,
-            note = "§11.1 A6：空 <commit/> 确认 pending 是否被设备接受未验证；" +
-                "EMPTY_COMMIT 是标准推断，AWAIT_AUTO_ROLLBACK 是不依赖该形态的退路",
-        ),
-    )
+    fun entries(): List<ConfigEntry> =
+        listOf(
+            ConfigEntry(
+                key = SessionConfigKeys.IDLE_TIMEOUT,
+                value = idleTimeout.toString(),
+                basis = VerificationBasis.PENDING_ON_DEVICE,
+                note = "§11 C1：设备多久踢空闲会话未验；10min 是假设值，不是实测",
+            ),
+            ConfigEntry(
+                key = SessionConfigKeys.MAX_CONCURRENT,
+                value = maxConcurrent.toString(),
+                basis = VerificationBasis.PENDING_ON_DEVICE,
+                note = "§11 C2：并发会话上限、只读并发安全性未探明；21001899 只证实了写冲突",
+            ),
+            ConfigEntry(
+                key = SessionConfigKeys.CONNECT_TIMEOUT,
+                value = connectTimeout.toString(),
+                basis = VerificationBasis.PENDING_ON_DEVICE,
+                note = "§11.1 A6：单条 RPC 耗时分布未知，建链耗时更无从外推",
+            ),
+            ConfigEntry(
+                key = SessionConfigKeys.CONFIRMED_TIMEOUT,
+                value = confirmedTimeout.toString(),
+                basis = VerificationBasis.PENDING_ON_DEVICE,
+                note = "§11.1 A6：设备侧是否接受该 confirm-timeout 未验证",
+            ),
+            ConfigEntry(
+                key = SessionConfigKeys.REQUEST_TIMEOUT,
+                value = requestTimeout.toString(),
+                basis = VerificationBasis.MEASURED_ON_DEVICE,
+                note = "§4.8 实测：全量 get 4.6s / 单对象 P95 2.26s，故 30s 有据可依",
+            ),
+            ConfigEntry(
+                key = SessionConfigKeys.HEALTH_PROBE_INTERVAL,
+                value = effectiveHealthProbeInterval.toString(),
+                basis = VerificationBasis.PENDING_ON_DEVICE,
+                note =
+                    if (healthProbeInterval == null) {
+                        "§11 C1：派生自 idleTimeout/2（未显式配置）；只有'早于空闲阈值'是有据的，绝对值不是"
+                    } else {
+                        "§11 C1：显式配置；设备空闲踢会话的时间未验"
+                    },
+            ),
+            ConfigEntry(
+                key = SessionConfigKeys.CONFIRM_STRATEGY,
+                value = confirmStrategy.name,
+                basis = VerificationBasis.PENDING_ON_DEVICE,
+                note =
+                    "§11.1 A6：空 <commit/> 确认 pending 是否被设备接受未验证；" +
+                        "EMPTY_COMMIT 是标准推断，AWAIT_AUTO_ROLLBACK 是不依赖该形态的退路",
+            ),
+        )
 
     companion object {
         /** 生产默认值。任何一项改动都应先看 [SessionConfig] 的 [待验] 标注。 */
@@ -189,10 +192,16 @@ object SessionConfigKeys {
     const val CONFIRM_STRATEGY = "session.confirm.strategy"
 
     /** 全部受支持键。加载器据此拒绝拼错的键（静默回落默认值是更坏的失败）。 */
-    val ALL: Set<String> = setOf(
-        IDLE_TIMEOUT, MAX_CONCURRENT, CONNECT_TIMEOUT,
-        CONFIRMED_TIMEOUT, REQUEST_TIMEOUT, HEALTH_PROBE_INTERVAL, CONFIRM_STRATEGY,
-    )
+    val ALL: Set<String> =
+        setOf(
+            IDLE_TIMEOUT,
+            MAX_CONCURRENT,
+            CONNECT_TIMEOUT,
+            CONFIRMED_TIMEOUT,
+            REQUEST_TIMEOUT,
+            HEALTH_PROBE_INTERVAL,
+            CONFIRM_STRATEGY,
+        )
 
     /** 本模块占用的键前缀。不属于本前缀的键由调用方（其它模块）自行处理。 */
     const val PREFIX = "session."

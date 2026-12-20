@@ -37,7 +37,6 @@ package com.oecm.mockdevice
 
 /** `real-field` 场景的数据构造（纯函数：同一份输入永远得到同一份数据，便于断言）。 */
 internal object RealFieldData {
-
     const val PROVENANCE: String =
         "内网真机只读核查（§1.3/§1.4）：links=0、topologies=126、" +
             "126 个业务口带光 5.4~7.9 dBm（与拓扑登记逐一重合）、4 个哨兵/监控口常亮、ST1-4 激光开"
@@ -58,20 +57,22 @@ internal object RealFieldData {
     const val NO_LIGHT_DBM: String = "-60.0"
 
     /** 哨兵/监控口（设计上常亮，**不在**拓扑登记里——§1.3/§4.2）。 */
-    val ALWAYS_LIT: List<Pair<String, String>> = listOf(
-        "PORT-1-1-SR1" to "5.3",
-        "PORT-1-1-SR2" to "5.2",
-        "PORT-1-1-MONT" to "2.4",
-        "PORT-1-1-MONR" to "2.4",
-    )
+    val ALWAYS_LIT: List<Pair<String, String>> =
+        listOf(
+            "PORT-1-1-SR1" to "5.3",
+            "PORT-1-1-SR2" to "5.2",
+            "PORT-1-1-MONT" to "2.4",
+            "PORT-1-1-MONR" to "2.4",
+        )
 
     /** 哨兵光源口（§4.2：有 transceiver/laser-bias-current 与 output-power，**无 input**）。 */
-    val SOURCE_PORTS: List<Triple<String, String, String>> = listOf(
-        Triple("PORT-1-11-ST1", "5.3", "5.8"),
-        Triple("PORT-1-11-ST2", "2.7", "4.2"),
-        Triple("PORT-1-11-ST3", "7.3", "5.0"),
-        Triple("PORT-1-11-ST4", "8.1", "6.1"),
-    )
+    val SOURCE_PORTS: List<Triple<String, String, String>> =
+        listOf(
+            Triple("PORT-1-11-ST1", "5.3", "5.8"),
+            Triple("PORT-1-11-ST2", "2.7", "4.2"),
+            Triple("PORT-1-11-ST3", "7.3", "5.0"),
+            Triple("PORT-1-11-ST4", "8.1", "6.1"),
+        )
 
     /** 网管口（§1.3：没有 rx/tx-port-fault，故检查项 10 里它们落 SKIPPED_ROLE）。 */
     val MGMT_PORTS: List<String> = listOf("PORT-1-71-NM", "PORT-1-72-NM")
@@ -80,34 +81,35 @@ internal object RealFieldData {
     val NO_LIGHT_DATA_PORTS: List<String> = listOf("PORT-1-11-MONT", "PORT-1-11-MONR")
 
     /** 12 个非端口组件（§1.2 的板型码 + §4.4 的读数形态）。 */
-    private val BOARDS: List<Triple<String, String, String>> = listOf(
-        Triple("OCS-1-1", "oc-platform-types:OCS", "P1OM256"),
-        Triple("OCS-1-11", "oc-platform-types:OCS", "P1OMC"),
-        Triple("MCU-1-71", "oc-platform-types:CONTROLLER_CARD", "P1CTU"),
-        Triple("MCU-1-72", "oc-platform-types:CONTROLLER_CARD", "P1CTU"),
-        Triple("FAN-1-94", "oc-platform-types:FAN", "P1FANR"),
-        Triple("FAN-1-95", "oc-platform-types:FAN", "P1FANR"),
-        Triple("FAN-1-96", "oc-platform-types:FAN", "P1FANR"),
-        Triple("FAN-1-97", "oc-platform-types:FAN", "P1FAN"),
-        Triple("FAN-1-98", "oc-platform-types:FAN", "P1FANR"),
-        Triple("PSU-1-110", "oc-platform-types:POWER_SUPPLY", "P1PAH"),
-        Triple("PSU-1-113", "oc-platform-types:POWER_SUPPLY", "P1PAH"),
-        Triple("CHASSIS-1", "oc-platform-types:CHASSIS", "P1DOM"),
-    )
+    private val BOARDS: List<Triple<String, String, String>> =
+        listOf(
+            Triple("OCS-1-1", "oc-platform-types:OCS", "P1OM256"),
+            Triple("OCS-1-11", "oc-platform-types:OCS", "P1OMC"),
+            Triple("MCU-1-71", "oc-platform-types:CONTROLLER_CARD", "P1CTU"),
+            Triple("MCU-1-72", "oc-platform-types:CONTROLLER_CARD", "P1CTU"),
+            Triple("FAN-1-94", "oc-platform-types:FAN", "P1FANR"),
+            Triple("FAN-1-95", "oc-platform-types:FAN", "P1FANR"),
+            Triple("FAN-1-96", "oc-platform-types:FAN", "P1FANR"),
+            Triple("FAN-1-97", "oc-platform-types:FAN", "P1FAN"),
+            Triple("FAN-1-98", "oc-platform-types:FAN", "P1FANR"),
+            Triple("PSU-1-110", "oc-platform-types:POWER_SUPPLY", "P1PAH"),
+            Triple("PSU-1-113", "oc-platform-types:POWER_SUPPLY", "P1PAH"),
+            Triple("CHASSIS-1", "oc-platform-types:CHASSIS", "P1DOM"),
+        )
 
     // ---------------------------------------------------------------- 对外
 
     /** 四个数据根的回复（与真机回复同形，含 `<rpc-reply>` 包裹）。 */
-    fun replies(): Map<DataRoot, String> = mapOf(
-        DataRoot.COMPONENTS to componentsReply(),
-        DataRoot.CROSS_LINKS to crossLinksReply(),
-        DataRoot.TOPOLOGIES to topologiesReply(),
-        DataRoot.ALARMS to alarmsReply(),
-    )
+    fun replies(): Map<DataRoot, String> =
+        mapOf(
+            DataRoot.COMPONENTS to componentsReply(),
+            DataRoot.CROSS_LINKS to crossLinksReply(),
+            DataRoot.TOPOLOGIES to topologiesReply(),
+            DataRoot.ALARMS to alarmsReply(),
+        )
 
     /** 全部业务口名（`PORT-1-1-1..256` + `PORT-1-1-B1..B16`）。 */
-    fun businessPorts(): List<String> =
-        (1..256).map { "PORT-1-1-$it" } + (1..16).map { "PORT-1-1-B$it" }
+    fun businessPorts(): List<String> = (1..256).map { "PORT-1-1-$it" } + (1..16).map { "PORT-1-1-B$it" }
 
     /** **已布纤且有光**的业务口（= 拓扑登记的那 126 个）。 */
     fun patchedPorts(): List<String> = businessPorts().take(PATCHED_COUNT)
@@ -122,37 +124,41 @@ internal object RealFieldData {
 
     // ---------------------------------------------------------------- 生成
 
-    private fun componentsReply(): String = buildString {
-        append(replyHeader(DataRoot.COMPONENTS))
-        append("    <components xmlns=\"http://openconfig.net/yang/platform\">\n")
-        BOARDS.forEach { (name, type, description) -> append(board(name, type, description)) }
-        businessPorts().forEach { append(businessPort(it, inputPowerOf(it))) }
-        ALWAYS_LIT.forEach { (name, dbm) -> append(alwaysLitPort(name, dbm)) }
-        SOURCE_PORTS.forEach { (name, mA, outDbm) -> append(sourcePort(name, mA, outDbm)) }
-        MGMT_PORTS.forEach { append(mgmtPort(it)) }
-        NO_LIGHT_DATA_PORTS.forEach { append(barePort(it)) }
-        append("    </components>\n")
-        append(replyFooter())
-    }
+    private fun componentsReply(): String =
+        buildString {
+            append(replyHeader(DataRoot.COMPONENTS))
+            append("    <components xmlns=\"http://openconfig.net/yang/platform\">\n")
+            BOARDS.forEach { (name, type, description) -> append(board(name, type, description)) }
+            businessPorts().forEach { append(businessPort(it, inputPowerOf(it))) }
+            ALWAYS_LIT.forEach { (name, dbm) -> append(alwaysLitPort(name, dbm)) }
+            SOURCE_PORTS.forEach { (name, mA, outDbm) -> append(sourcePort(name, mA, outDbm)) }
+            MGMT_PORTS.forEach { append(mgmtPort(it)) }
+            NO_LIGHT_DATA_PORTS.forEach { append(barePort(it)) }
+            append("    </components>\n")
+            append(replyFooter())
+        }
 
-    private fun crossLinksReply(): String = buildString {
-        // ⚠️ 现场 `links` = 0 是**确定事实**（不是"没取到"）：故返回**空的 links 容器**，
-        //    而不是 `<data/>` —— 前者是"设备说没有交叉"，后者会被读成"设备没有该数据"。
-        append(replyHeader(DataRoot.CROSS_LINKS))
-        append("    <links xmlns=\"urn:huawei:params:xml:ns:yang:dc-oxc-cross\"/>\n")
-        append(replyFooter())
-    }
+    private fun crossLinksReply(): String =
+        buildString {
+            // ⚠️ 现场 `links` = 0 是**确定事实**（不是"没取到"）：故返回**空的 links 容器**，
+            //    而不是 `<data/>` —— 前者是"设备说没有交叉"，后者会被读成"设备没有该数据"。
+            append(replyHeader(DataRoot.CROSS_LINKS))
+            append("    <links xmlns=\"urn:huawei:params:xml:ns:yang:dc-oxc-cross\"/>\n")
+            append(replyFooter())
+        }
 
-    private fun topologiesReply(): String = buildString {
-        append(replyHeader(DataRoot.TOPOLOGIES))
-        append("    <topologies xmlns=\"urn:huawei:params:xml:ns:yang:oxc-topology\">\n")
-        patchedPorts().forEach { append(topology(port = it)) }
-        append("    </topologies>\n")
-        append(replyFooter())
-    }
+    private fun topologiesReply(): String =
+        buildString {
+            append(replyHeader(DataRoot.TOPOLOGIES))
+            append("    <topologies xmlns=\"urn:huawei:params:xml:ns:yang:oxc-topology\">\n")
+            patchedPorts().forEach { append(topology(port = it)) }
+            append("    </topologies>\n")
+            append(replyFooter())
+        }
 
     /** 一条拓扑登记（远端字段**全零** = 远端未填，现场 126 条全是这个形态）。 */
-    private fun topology(port: String): String = """
+    private fun topology(port: String): String =
+        """
       <topology>
         <switch-port>
           <sn-id/>
@@ -167,15 +173,21 @@ internal object RealFieldData {
       </topology>
 """
 
-    private fun alarmsReply(): String = buildString {
-        append(replyHeader(DataRoot.ALARMS))
-        append("    <system xmlns=\"http://openconfig.net/yang/system\">\n      <alarms/>\n    </system>\n")
-        append(replyFooter())
-    }
+    private fun alarmsReply(): String =
+        buildString {
+            append(replyHeader(DataRoot.ALARMS))
+            append("    <system xmlns=\"http://openconfig.net/yang/system\">\n      <alarms/>\n    </system>\n")
+            append(replyFooter())
+        }
 
     // ---------------------------------------------------------------- 组件块
 
-    private fun board(name: String, type: String, description: String): String = """
+    private fun board(
+        name: String,
+        type: String,
+        description: String,
+    ): String =
+        """
       <component>
         <name>$name</name>
         <config><name>$name</name><admin-state>ENABLED</admin-state></config>
@@ -197,7 +209,11 @@ internal object RealFieldData {
      * ⚠️ link-state 一律 `LINK_DOWN`：真机 §4.1 的样本正是"**有光但链路 DOWN**"
      *    （"已布纤、未开通"的形态），而本判据不读它（§4.5：端口 link-state 与光功率相互独立）。
      */
-    private fun businessPort(name: String, inputDbm: String): String = """
+    private fun businessPort(
+        name: String,
+        inputDbm: String,
+    ): String =
+        """
       <component>
         <name>$name</name>
         <config>
@@ -254,7 +270,11 @@ internal object RealFieldData {
      * ⚠️ 它们**不带** output / properties / sentry-config（§1.3 明确）——
      *    这正是"检查项 4/10 对它们不适用"的设备侧理由（不是数据缺失）。
      */
-    private fun alwaysLitPort(name: String, inputDbm: String): String = """
+    private fun alwaysLitPort(
+        name: String,
+        inputDbm: String,
+    ): String =
+        """
       <component>
         <name>$name</name>
         <config>
@@ -279,7 +299,12 @@ internal object RealFieldData {
 """
 
     /** 哨兵光源口（§4.2）：temperature + transceiver/laser-bias-current + output-power，**无 input**。 */
-    private fun sourcePort(name: String, laserMa: String, outputDbm: String): String = """
+    private fun sourcePort(
+        name: String,
+        laserMa: String,
+        outputDbm: String,
+    ): String =
+        """
       <component>
         <name>$name</name>
         <config><name>$name</name></config>
@@ -316,7 +341,8 @@ internal object RealFieldData {
 """
 
     /** 网管口：**没有** rx/tx-port-fault property（§1.3 的事实，不是缺数据）。 */
-    private fun mgmtPort(name: String): String = """
+    private fun mgmtPort(name: String): String =
+        """
       <component>
         <name>$name</name>
         <config><name>$name</name></config>
@@ -325,7 +351,8 @@ internal object RealFieldData {
 """
 
     /** 1-11 板的 MONT/MONR：设备上有这个口，但**没有光数据**（§1.3）。 */
-    private fun barePort(name: String): String = """
+    private fun barePort(name: String): String =
+        """
       <component>
         <name>$name</name>
         <config><name>$name</name></config>

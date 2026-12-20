@@ -16,10 +16,10 @@
  */
 package com.oecm.app
 
+import com.oecm.host.web.WebResponse
 import com.oecm.southbound.model.CrossLink
 import com.oecm.southbound.model.CrossMode
 import com.oecm.southbound.model.LinkState
-import com.oecm.host.web.WebResponse
 import java.time.Instant
 
 internal enum class TopologyViewState { NOT_IMPORTED, LOADING, READY, PARTIAL, UNAVAILABLE }
@@ -32,7 +32,9 @@ internal data class TopologyCoverage(
     val pending: Int,
 )
 
-internal data class TopologyGroupView(val id: String)
+internal data class TopologyGroupView(
+    val id: String,
+)
 
 internal data class TopologyEdgeView(
     val groupA: String,
@@ -116,9 +118,11 @@ internal data class DeviceArcResult(
 }
 
 internal object OxcTopologyViewBuilder {
-
     /** 设备返回的交叉表 → 本机有效弧线（严格端口匹配、去重、冲突隔离）。 */
-    fun computeDeviceArcs(attachments: List<OxcAttachment>, links: List<CrossLink>): DeviceArcResult {
+    fun computeDeviceArcs(
+        attachments: List<OxcAttachment>,
+        links: List<CrossLink>,
+    ): DeviceArcResult {
         val byPort = attachments.associateBy { it.portNo }
         val warnings = LinkedHashSet<String>()
 
@@ -156,15 +160,16 @@ internal object OxcTopologyViewBuilder {
                 warnings += "unmapped_cross_endpoint"
                 continue
             }
-            result += ComputedArc(
-                src = srcNo,
-                dst = dstNo,
-                crossMode = link.crossMode,
-                srcDstState = link.srcDstState,
-                dstSrcState = link.dstSrcState,
-                srcGroup = srcAtt.groupId,
-                dstGroup = dstAtt.groupId,
-            )
+            result +=
+                ComputedArc(
+                    src = srcNo,
+                    dst = dstNo,
+                    crossMode = link.crossMode,
+                    srcDstState = link.srcDstState,
+                    dstSrcState = link.dstSrcState,
+                    srcGroup = srcAtt.groupId,
+                    dstGroup = dstAtt.groupId,
+                )
         }
         return DeviceArcResult(result, warnings.sortedWith(UTF8_ORDER))
     }
@@ -188,56 +193,65 @@ internal object OxcTopologyViewBuilder {
 
         val sortedOxcs = topology.oxcs.sortedWith(compareBy(UTF8_ORDER) { it.oxcIp })
         for (oxc in sortedOxcs) {
-            val defaultState = DeviceSnapshotState(
-                attachments = index.attachmentsSortedByOxc[oxc.oxcIp] ?: emptyList(),
-            )
+            val defaultState =
+                DeviceSnapshotState(
+                    attachments = index.attachmentsSortedByOxc[oxc.oxcIp] ?: emptyList(),
+                )
             val input = inputs[oxc.oxcIp]
             val state = input?.state ?: defaultState
             val status = OxcTopologyStatus.compute(state, now, freshnessMs, staleRetentionMs)
             coverageCounter.merge(status, 1, Int::plus)
 
-            val usable = (status == DeviceStatus.FRESH || status == DeviceStatus.STALE) &&
-                state.lastSuccess != null
-            val computed = if (usable) {
-                computeDeviceArcs(state.attachments, state.lastSuccess!!.links)
-            } else {
-                DeviceArcResult(emptyList(), emptyList())
-            }
+            val usable =
+                (status == DeviceStatus.FRESH || status == DeviceStatus.STALE) &&
+                    state.lastSuccess != null
+            val computed =
+                if (usable) {
+                    computeDeviceArcs(state.attachments, state.lastSuccess!!.links)
+                } else {
+                    DeviceArcResult(emptyList(), emptyList())
+                }
 
-            val errorCode = when (status) {
-                DeviceStatus.FRESH, DeviceStatus.PENDING, DeviceStatus.NOT_APPLICABLE -> null
-                DeviceStatus.STALE -> state.lastErrorCode
-                DeviceStatus.UNAVAILABLE -> state.lastErrorCode ?: if (state.lastSuccess != null) "stale_expired" else null
-            }
-            val ports = state.attachments.sortedBy { it.portNo }.map {
-                TopologyPortView(
-                    no = it.portNo,
-                    groupId = it.groupId,
-                    switchId = it.switchId,
-                    switchKind = it.switchKind.name,
-                    switchPort = it.switchPortId,
+            val errorCode =
+                when (status) {
+                    DeviceStatus.FRESH, DeviceStatus.PENDING, DeviceStatus.NOT_APPLICABLE -> null
+                    DeviceStatus.STALE -> state.lastErrorCode
+                    DeviceStatus.UNAVAILABLE ->
+                        state.lastErrorCode
+                            ?: if (state.lastSuccess != null) "stale_expired" else null
+                }
+            val ports =
+                state.attachments.sortedBy { it.portNo }.map {
+                    TopologyPortView(
+                        no = it.portNo,
+                        groupId = it.groupId,
+                        switchId = it.switchId,
+                        switchKind = it.switchKind.name,
+                        switchPort = it.switchPortId,
+                    )
+                }
+            val arcViews =
+                computed.arcs.map {
+                    TopologyArcView(
+                        src = it.src,
+                        dst = it.dst,
+                        crossMode = it.crossMode,
+                        srcDstState = it.srcDstState,
+                        dstSrcState = it.dstSrcState,
+                    )
+                }
+            devices +=
+                TopologyDeviceView(
+                    oxcIp = oxc.oxcIp,
+                    status = status,
+                    refreshing = input?.refreshing ?: false,
+                    takenAt = state.lastSuccess?.takenAt,
+                    errorCode = errorCode,
+                    ports = ports,
+                    arcs = arcViews,
+                    intraGroupCount = if (usable) computed.intraGroupCount else 0,
+                    qualityWarnings = if (usable) computed.warnings else emptyList(),
                 )
-            }
-            val arcViews = computed.arcs.map {
-                TopologyArcView(
-                    src = it.src,
-                    dst = it.dst,
-                    crossMode = it.crossMode,
-                    srcDstState = it.srcDstState,
-                    dstSrcState = it.dstSrcState,
-                )
-            }
-            devices += TopologyDeviceView(
-                oxcIp = oxc.oxcIp,
-                status = status,
-                refreshing = input?.refreshing ?: false,
-                takenAt = state.lastSuccess?.takenAt,
-                errorCode = errorCode,
-                ports = ports,
-                arcs = arcViews,
-                intraGroupCount = if (usable) computed.intraGroupCount else 0,
-                qualityWarnings = if (usable) computed.warnings else emptyList(),
-            )
 
             if (usable) {
                 for (arc in computed.arcs) {
@@ -249,39 +263,43 @@ internal object OxcTopologyViewBuilder {
             }
         }
 
-        val edges = edgeCounts.entries
-            .sortedWith(Comparator { a, b ->
-                val c = UTF8_ORDER.compare(a.key.first, b.key.first)
-                if (c != 0) c else UTF8_ORDER.compare(a.key.second, b.key.second)
-            })
-            .map { (pair, count) ->
-                TopologyEdgeView(
-                    groupA = pair.first,
-                    groupB = pair.second,
-                    count = count,
-                    staleCount = edgeStale[pair] ?: 0,
-                )
-            }
+        val edges =
+            edgeCounts.entries
+                .sortedWith(
+                    Comparator { a, b ->
+                        val c = UTF8_ORDER.compare(a.key.first, b.key.first)
+                        if (c != 0) c else UTF8_ORDER.compare(a.key.second, b.key.second)
+                    },
+                ).map { (pair, count) ->
+                    TopologyEdgeView(
+                        groupA = pair.first,
+                        groupB = pair.second,
+                        count = count,
+                        staleCount = edgeStale[pair] ?: 0,
+                    )
+                }
 
         val eligible = coverageCounter.filterKeys { it != DeviceStatus.NOT_APPLICABLE }.values.sum()
-        val coverage = TopologyCoverage(
-            eligible = eligible,
-            fresh = coverageCounter[DeviceStatus.FRESH] ?: 0,
-            stale = coverageCounter[DeviceStatus.STALE] ?: 0,
-            unavailable = coverageCounter[DeviceStatus.UNAVAILABLE] ?: 0,
-            pending = coverageCounter[DeviceStatus.PENDING] ?: 0,
-        )
+        val coverage =
+            TopologyCoverage(
+                eligible = eligible,
+                fresh = coverageCounter[DeviceStatus.FRESH] ?: 0,
+                stale = coverageCounter[DeviceStatus.STALE] ?: 0,
+                unavailable = coverageCounter[DeviceStatus.UNAVAILABLE] ?: 0,
+                pending = coverageCounter[DeviceStatus.PENDING] ?: 0,
+            )
         val anyUsable = coverage.fresh + coverage.stale > 0
         val allFresh = eligible > 0 && coverage.fresh == eligible
         val noWarnings = devices.all { it.qualityWarnings.isEmpty() }
-        val viewState = when {
-            eligible == 0 -> TopologyViewState.READY
-            allFresh && noWarnings -> TopologyViewState.READY
-            anyUsable -> TopologyViewState.PARTIAL
-            coverage.unavailable > 0 -> TopologyViewState.UNAVAILABLE
-            coverage.pending == eligible -> TopologyViewState.LOADING
-            else -> TopologyViewState.UNAVAILABLE
-        }
+        val viewState =
+            when {
+                eligible == 0 -> TopologyViewState.READY
+                allFresh && noWarnings -> TopologyViewState.READY
+                anyUsable -> TopologyViewState.PARTIAL
+                coverage.unavailable > 0 -> TopologyViewState.UNAVAILABLE
+                coverage.pending == eligible -> TopologyViewState.LOADING
+                else -> TopologyViewState.UNAVAILABLE
+            }
         return TopologyView(
             state = viewState,
             instanceId = instanceId,
@@ -298,75 +316,76 @@ internal object OxcTopologyViewBuilder {
     }
 
     /** 渲染 GET 响应 JSON。未导入拓扑的极简响应由调用方单独给出。 */
-    fun render(view: TopologyView): String = buildString {
-        append('{')
-        append("\"state\":").append(WebResponse.quote(view.state.name)).append(',')
-        append("\"instanceId\":").append(WebResponse.quote(view.instanceId)).append(',')
-        append("\"revision\":").append(view.revision).append(',')
-        append("\"snapshotSeq\":").append(view.snapshotSeq).append(',')
-        append("\"generatedAt\":").append(WebResponse.quote(view.generatedAt.toString())).append(',')
-        append("\"refreshIntervalSec\":").append(view.refreshIntervalSec).append(',')
-        append("\"coverage\":{")
-        append("\"eligible\":").append(view.coverage.eligible).append(',')
-        append("\"fresh\":").append(view.coverage.fresh).append(',')
-        append("\"stale\":").append(view.coverage.stale).append(',')
-        append("\"unavailable\":").append(view.coverage.unavailable).append(',')
-        append("\"pending\":").append(view.coverage.pending).append('}')
-        append(",\"groups\":[")
-        view.groups.forEachIndexed { i, g ->
-            if (i > 0) append(',')
-            append("{\"id\":").append(WebResponse.quote(g.id)).append('}')
-        }
-        append("],\"edges\":[")
-        view.edges.forEachIndexed { i, e ->
-            if (i > 0) append(',')
-            append("{\"groupA\":").append(WebResponse.quote(e.groupA))
-            append(",\"groupB\":").append(WebResponse.quote(e.groupB))
-            append(",\"count\":").append(e.count)
-            append(",\"staleCount\":").append(e.staleCount).append('}')
-        }
-        append("],\"devices\":[")
-        view.devices.forEachIndexed { i, d ->
-            if (i > 0) append(',')
-            append("{\"oxcIp\":").append(WebResponse.quote(d.oxcIp))
-            append(",\"status\":").append(WebResponse.quote(d.status.name))
-            append(",\"refreshing\":").append(d.refreshing)
-            append(",\"takenAt\":").append(d.takenAt?.let { WebResponse.quote(it.toString()) } ?: "null")
-            append(",\"errorCode\":").append(d.errorCode?.let { WebResponse.quote(it) } ?: "null")
-            append(",\"ports\":[")
-            d.ports.forEachIndexed { pi, p ->
-                if (pi > 0) append(',')
-                append("{\"no\":").append(p.no)
-                append(",\"groupId\":").append(WebResponse.quote(p.groupId))
-                append(",\"switchId\":").append(WebResponse.quote(p.switchId))
-                append(",\"switchKind\":").append(WebResponse.quote(p.switchKind))
-                append(",\"switchPort\":").append(WebResponse.quote(p.switchPort)).append('}')
+    fun render(view: TopologyView): String =
+        buildString {
+            append('{')
+            append("\"state\":").append(WebResponse.quote(view.state.name)).append(',')
+            append("\"instanceId\":").append(WebResponse.quote(view.instanceId)).append(',')
+            append("\"revision\":").append(view.revision).append(',')
+            append("\"snapshotSeq\":").append(view.snapshotSeq).append(',')
+            append("\"generatedAt\":").append(WebResponse.quote(view.generatedAt.toString())).append(',')
+            append("\"refreshIntervalSec\":").append(view.refreshIntervalSec).append(',')
+            append("\"coverage\":{")
+            append("\"eligible\":").append(view.coverage.eligible).append(',')
+            append("\"fresh\":").append(view.coverage.fresh).append(',')
+            append("\"stale\":").append(view.coverage.stale).append(',')
+            append("\"unavailable\":").append(view.coverage.unavailable).append(',')
+            append("\"pending\":").append(view.coverage.pending).append('}')
+            append(",\"groups\":[")
+            view.groups.forEachIndexed { i, g ->
+                if (i > 0) append(',')
+                append("{\"id\":").append(WebResponse.quote(g.id)).append('}')
             }
-            append("],\"arcs\":[")
-            d.arcs.forEachIndexed { ai, a ->
-                if (ai > 0) append(',')
-                append("{\"src\":").append(a.src)
-                append(",\"dst\":").append(a.dst)
-                append(",\"crossMode\":").append(a.crossMode?.let { WebResponse.quote(it.name) } ?: "null")
-                append(",\"srcDstState\":").append(a.srcDstState?.let { WebResponse.quote(it.name) } ?: "null")
-                append(",\"dstSrcState\":").append(a.dstSrcState?.let { WebResponse.quote(it.name) } ?: "null")
+            append("],\"edges\":[")
+            view.edges.forEachIndexed { i, e ->
+                if (i > 0) append(',')
+                append("{\"groupA\":").append(WebResponse.quote(e.groupA))
+                append(",\"groupB\":").append(WebResponse.quote(e.groupB))
+                append(",\"count\":").append(e.count)
+                append(",\"staleCount\":").append(e.staleCount).append('}')
+            }
+            append("],\"devices\":[")
+            view.devices.forEachIndexed { i, d ->
+                if (i > 0) append(',')
+                append("{\"oxcIp\":").append(WebResponse.quote(d.oxcIp))
+                append(",\"status\":").append(WebResponse.quote(d.status.name))
+                append(",\"refreshing\":").append(d.refreshing)
+                append(",\"takenAt\":").append(d.takenAt?.let { WebResponse.quote(it.toString()) } ?: "null")
+                append(",\"errorCode\":").append(d.errorCode?.let { WebResponse.quote(it) } ?: "null")
+                append(",\"ports\":[")
+                d.ports.forEachIndexed { pi, p ->
+                    if (pi > 0) append(',')
+                    append("{\"no\":").append(p.no)
+                    append(",\"groupId\":").append(WebResponse.quote(p.groupId))
+                    append(",\"switchId\":").append(WebResponse.quote(p.switchId))
+                    append(",\"switchKind\":").append(WebResponse.quote(p.switchKind))
+                    append(",\"switchPort\":").append(WebResponse.quote(p.switchPort)).append('}')
+                }
+                append("],\"arcs\":[")
+                d.arcs.forEachIndexed { ai, a ->
+                    if (ai > 0) append(',')
+                    append("{\"src\":").append(a.src)
+                    append(",\"dst\":").append(a.dst)
+                    append(",\"crossMode\":").append(a.crossMode?.let { WebResponse.quote(it.name) } ?: "null")
+                    append(",\"srcDstState\":").append(a.srcDstState?.let { WebResponse.quote(it.name) } ?: "null")
+                    append(",\"dstSrcState\":").append(a.dstSrcState?.let { WebResponse.quote(it.name) } ?: "null")
+                    append('}')
+                }
+                append("],\"intraGroupCount\":").append(d.intraGroupCount)
+                append(",\"qualityWarnings\":[")
+                d.qualityWarnings.forEachIndexed { wi, w ->
+                    if (wi > 0) append(',')
+                    append(WebResponse.quote(w))
+                }
+                append("]}")
+            }
+            append(']')
+            view.manualRefresh?.let { m ->
+                append(",\"manualRefresh\":{\"id\":").append(WebResponse.quote(m.id))
+                append(",\"status\":").append(WebResponse.quote(m.status))
+                append(",\"finishedAt\":").append(m.finishedAt?.let { WebResponse.quote(it.toString()) } ?: "null")
                 append('}')
             }
-            append("],\"intraGroupCount\":").append(d.intraGroupCount)
-            append(",\"qualityWarnings\":[")
-            d.qualityWarnings.forEachIndexed { wi, w ->
-                if (wi > 0) append(',')
-                append(WebResponse.quote(w))
-            }
-            append("]}")
-        }
-        append(']')
-        view.manualRefresh?.let { m ->
-            append(",\"manualRefresh\":{\"id\":").append(WebResponse.quote(m.id))
-            append(",\"status\":").append(WebResponse.quote(m.status))
-            append(",\"finishedAt\":").append(m.finishedAt?.let { WebResponse.quote(it.toString()) } ?: "null")
             append('}')
         }
-        append('}')
-    }
 }

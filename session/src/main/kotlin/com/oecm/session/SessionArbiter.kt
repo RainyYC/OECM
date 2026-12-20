@@ -82,7 +82,9 @@ sealed interface SessionProbeResult {
     data object NoSession : SessionProbeResult
 
     /** 会话仍可用（probe 成功），闲置计时已被刷新。 */
-    data class Alive(val call: SessionCall) : SessionProbeResult
+    data class Alive(
+        val call: SessionCall,
+    ) : SessionProbeResult
 
     /**
      * 会话已被设备静默踢掉（probe 失败）。
@@ -92,7 +94,10 @@ sealed interface SessionProbeResult {
      *    表现为"偶发失败、重试即好"——最容易被当成设备抖动而放过。
      *    巡检把这个失败提前到后台，代价是一次可以丢弃的探针 RPC。
      */
-    data class Dead(val sessionId: String, val error: String) : SessionProbeResult
+    data class Dead(
+        val sessionId: String,
+        val error: String,
+    ) : SessionProbeResult
 }
 
 /** RPC 结果 + 调用凭证。写路径需要凭证做审计，故暴露给上层。 */
@@ -165,7 +170,6 @@ class SessionArbiter(
     private val nanoTime: () -> Long = System::nanoTime,
     private val mode: SimulationMode = SimulationMode.NORMAL,
 ) : AutoCloseable {
-
     private val devices = ConcurrentHashMap<DeviceRef, DeviceState>()
     private val permits = Semaphore(config.maxConcurrent)
     private val messageIds = AtomicLong(0)
@@ -225,7 +229,10 @@ class SessionArbiter(
      *    不动全局计数）。故调用方对每台设备各自 try/catch 即得到降级行为，
      *    [rpcOrNull] 提供了直接可用的封装。
      */
-    suspend fun rpc(device: DeviceRef, request: Rpc): SessionRpcResult =
+    suspend fun rpc(
+        device: DeviceRef,
+        request: Rpc,
+    ): SessionRpcResult =
         // ⚠️ 委托给 [rpcSequence]（单条）：两条入口共用同一份实体，语义严格等价——
         //    加锁 / 全局许可 / acquire / message-id 分配 / 超时 / 失败弃会话 / 计数
         //    都只有一处实现。否则"rpc 的行为"与"序列的行为"迟早分叉，
@@ -259,7 +266,10 @@ class SessionArbiter(
      * @param requests 至少一条；每条都会分配自己的 message-id 并注入报文。
      * @throws SessionChangedException 序列中途会话被更换/关闭（见上）。
      */
-    suspend fun rpcSequence(device: DeviceRef, requests: List<Rpc>): List<SessionRpcResult> {
+    suspend fun rpcSequence(
+        device: DeviceRef,
+        requests: List<Rpc>,
+    ): List<SessionRpcResult> {
         require(requests.isNotEmpty()) {
             "rpcSequence 至少要一条 RPC：空序列会白白 acquire 一条会话（建链有代价，§11 C3）"
         }
@@ -277,73 +287,75 @@ class SessionArbiter(
         device: DeviceRef,
         state: DeviceState,
         requests: List<Rpc>,
-    ): List<SessionRpcResult> = permits.withPermit {
-        enterDevice(state)
-        try {
-            val session = acquire(device, state)
-            // 整个序列的"应然会话"。中途它若变化，后面的 RPC 就落在了另一条会话上。
-            val expectedSessionId = session.sessionId
-            val results = ArrayList<SessionRpcResult>(requests.size)
-            requests.forEachIndexed { index, request ->
-                // ---- ① 发送前：会话必须仍是那一条、且仍可用 ----
-                if (!session.isOpen) {
-                    throw SessionChangedException(
-                        device = device,
-                        expectedSessionId = expectedSessionId,
-                        actualSessionId = CLOSED_SESSION,
-                        failedAtIndex = index,
-                        detail = "会话在序列中途已被关闭（第 ${index + 1} 条 RPC 未下发）",
-                    )
+    ): List<SessionRpcResult> =
+        permits.withPermit {
+            enterDevice(state)
+            try {
+                val session = acquire(device, state)
+                // 整个序列的"应然会话"。中途它若变化，后面的 RPC 就落在了另一条会话上。
+                val expectedSessionId = session.sessionId
+                val results = ArrayList<SessionRpcResult>(requests.size)
+                requests.forEachIndexed { index, request ->
+                    // ---- ① 发送前：会话必须仍是那一条、且仍可用 ----
+                    if (!session.isOpen) {
+                        throw SessionChangedException(
+                            device = device,
+                            expectedSessionId = expectedSessionId,
+                            actualSessionId = CLOSED_SESSION,
+                            failedAtIndex = index,
+                            detail = "会话在序列中途已被关闭（第 ${index + 1} 条 RPC 未下发）",
+                        )
+                    }
+                    val beforeSend = session.sessionId
+                    if (beforeSend != expectedSessionId) {
+                        throw SessionChangedException(
+                            device = device,
+                            expectedSessionId = expectedSessionId,
+                            actualSessionId = beforeSend,
+                            failedAtIndex = index,
+                            detail = "会话在序列中途被更换（第 ${index + 1} 条 RPC 未下发）",
+                        )
+                    }
+                    val messageId = messageIds.incrementAndGet()
+                    // ⚠️ 分配的 message-id 必须真的进报文：否则审计里的 id 与设备日志
+                    //    里的 message-id 对不上，§9.1 的 who 就只剩一个本地序号。
+                    val wire = NetconfXml.withMessageId(request, messageId)
+                    val call = SessionCall(device, beforeSend, messageId)
+                    state.lastCall = call
+                    val reply =
+                        withTimeout(config.requestTimeout.toMillis()) {
+                            session.rpc(wire)
+                        }
+                    // ---- ② 收到回复后：再核一次（等待期间被换 ⇒ 这条回复来自哪条会话说不清）----
+                    val afterReply = session.sessionId
+                    if (afterReply != expectedSessionId) {
+                        throw SessionChangedException(
+                            device = device,
+                            expectedSessionId = expectedSessionId,
+                            actualSessionId = afterReply,
+                            failedAtIndex = index,
+                            detail = "会话在等待第 ${index + 1} 条 RPC 的回复期间被更换，该回复的来源不可信",
+                        )
+                    }
+                    // ⚠️ 两个时间戳各有用途，都要更新：
+                    //    lastUsedAt（墙钟）供审计与展示；lastUseNanos（单调）供空闲判定。
+                    session.lastUsedAt = clock.instant()
+                    state.lastUseNanos = nanoTime()
+                    results += SessionRpcResult(call, reply)
                 }
-                val beforeSend = session.sessionId
-                if (beforeSend != expectedSessionId) {
-                    throw SessionChangedException(
-                        device = device,
-                        expectedSessionId = expectedSessionId,
-                        actualSessionId = beforeSend,
-                        failedAtIndex = index,
-                        detail = "会话在序列中途被更换（第 ${index + 1} 条 RPC 未下发）",
-                    )
-                }
-                val messageId = messageIds.incrementAndGet()
-                // ⚠️ 分配的 message-id 必须真的进报文：否则审计里的 id 与设备日志
-                //    里的 message-id 对不上，§9.1 的 who 就只剩一个本地序号。
-                val wire = NetconfXml.withMessageId(request, messageId)
-                val call = SessionCall(device, beforeSend, messageId)
-                state.lastCall = call
-                val reply = withTimeout(config.requestTimeout.toMillis()) {
-                    session.rpc(wire)
-                }
-                // ---- ② 收到回复后：再核一次（等待期间被换 ⇒ 这条回复来自哪条会话说不清）----
-                val afterReply = session.sessionId
-                if (afterReply != expectedSessionId) {
-                    throw SessionChangedException(
-                        device = device,
-                        expectedSessionId = expectedSessionId,
-                        actualSessionId = afterReply,
-                        failedAtIndex = index,
-                        detail = "会话在等待第 ${index + 1} 条 RPC 的回复期间被更换，该回复的来源不可信",
-                    )
-                }
-                // ⚠️ 两个时间戳各有用途，都要更新：
-                //    lastUsedAt（墙钟）供审计与展示；lastUseNanos（单调）供空闲判定。
-                session.lastUsedAt = clock.instant()
-                state.lastUseNanos = nanoTime()
-                results += SessionRpcResult(call, reply)
+                results
+            } catch (e: Throwable) {
+                // ⚠️ 失败即弃会话：设备侧可能处于半开状态。半开会话上继续下发，
+                //    失败会以"下一次调用报错"的形式出现，排查成本极高。
+                //    宁可多一次建链，也不要留一个状态未知的连接。
+                //    ⚠️ 会话被更换（SessionChangedException）同样弃掉：我们手上这条已经不是
+                //    设备实际在用的那条了，它的状态（含 candidate）不再可信。
+                discard(device, state)
+                throw e
+            } finally {
+                state.inFlight.decrementAndGet()
             }
-            results
-        } catch (e: Throwable) {
-            // ⚠️ 失败即弃会话：设备侧可能处于半开状态。半开会话上继续下发，
-            //    失败会以"下一次调用报错"的形式出现，排查成本极高。
-            //    宁可多一次建链，也不要留一个状态未知的连接。
-            //    ⚠️ 会话被更换（SessionChangedException）同样弃掉：我们手上这条已经不是
-            //    设备实际在用的那条了，它的状态（含 candidate）不再可信。
-            discard(device, state)
-            throw e
-        } finally {
-            state.inFlight.decrementAndGet()
         }
-    }
 
     /**
      * 进入设备（计数 + 串行违规自检）。
@@ -369,7 +381,10 @@ class SessionArbiter(
      * ⚠️ **但 CancellationException 必须继续抛**：协程取消不是设备故障，
      *    吞掉它会让取消语义失效（长任务取消不掉，表现为"任务停不下来"）。
      */
-    suspend fun rpcOrNull(device: DeviceRef, request: Rpc): SessionRpcResult? =
+    suspend fun rpcOrNull(
+        device: DeviceRef,
+        request: Rpc,
+    ): SessionRpcResult? =
         try {
             rpc(device, request)
         } catch (e: CancellationException) {
@@ -402,7 +417,10 @@ class SessionArbiter(
      *
      * @param request 探针报文，由调用方给（不同设备类别的轻量读不一样）。
      */
-    suspend fun probe(device: DeviceRef, request: Rpc): SessionProbeResult {
+    suspend fun probe(
+        device: DeviceRef,
+        request: Rpc,
+    ): SessionProbeResult {
         val state = devices[device] ?: return SessionProbeResult.NoSession
         return state.lock.withLock { probeBody(device, state, request) }
     }
@@ -418,9 +436,10 @@ class SessionArbiter(
      */
     suspend fun sweepIdleSessions(probeOf: (DeviceRef) -> Rpc?): List<SessionProbeResult.Dead> {
         val interval = config.effectiveHealthProbeInterval
-        val targets = devices.entries
-            .filter { (_, st) -> st.session?.isOpen == true && isIdleFor(st, interval) }
-            .map { it.key }
+        val targets =
+            devices.entries
+                .filter { (_, st) -> st.session?.isOpen == true && isIdleFor(st, interval) }
+                .map { it.key }
 
         val dead = mutableListOf<SessionProbeResult.Dead>()
         for (device in targets) {
@@ -436,37 +455,38 @@ class SessionArbiter(
         device: DeviceRef,
         state: DeviceState,
         request: Rpc,
-    ): SessionProbeResult = permits.withPermit {
-        val session = state.session
-        if (session == null) return@withPermit SessionProbeResult.NoSession
-        if (!session.isOpen) {
-            discard(device, state)
-            return@withPermit SessionProbeResult.NoSession
-        }
-        val sessionId = session.sessionId
-        enterDevice(state)
-        try {
-            val messageId = messageIds.incrementAndGet()
-            val call = SessionCall(device, sessionId, messageId)
-            state.lastCall = call
-            withTimeout(config.requestTimeout.toMillis()) {
-                session.rpc(NetconfXml.withMessageId(request, messageId))
+    ): SessionProbeResult =
+        permits.withPermit {
+            val session = state.session
+            if (session == null) return@withPermit SessionProbeResult.NoSession
+            if (!session.isOpen) {
+                discard(device, state)
+                return@withPermit SessionProbeResult.NoSession
             }
-            session.lastUsedAt = clock.instant()
-            state.lastUseNanos = nanoTime()
-            SessionProbeResult.Alive(call)
-        } catch (e: CancellationException) {
-            // 取消不是设备故障（同 [rpcOrNull]）：但连接状态未知，仍要弃会话。
-            discard(device, state)
-            throw e
-        } catch (e: Throwable) {
-            // 探针失败 = 会话已死（或设备不可达）：丢弃，让下次业务调用重建。
-            discard(device, state)
-            SessionProbeResult.Dead(sessionId, e.message ?: e::class.simpleName.orEmpty())
-        } finally {
-            state.inFlight.decrementAndGet()
+            val sessionId = session.sessionId
+            enterDevice(state)
+            try {
+                val messageId = messageIds.incrementAndGet()
+                val call = SessionCall(device, sessionId, messageId)
+                state.lastCall = call
+                withTimeout(config.requestTimeout.toMillis()) {
+                    session.rpc(NetconfXml.withMessageId(request, messageId))
+                }
+                session.lastUsedAt = clock.instant()
+                state.lastUseNanos = nanoTime()
+                SessionProbeResult.Alive(call)
+            } catch (e: CancellationException) {
+                // 取消不是设备故障（同 [rpcOrNull]）：但连接状态未知，仍要弃会话。
+                discard(device, state)
+                throw e
+            } catch (e: Throwable) {
+                // 探针失败 = 会话已死（或设备不可达）：丢弃，让下次业务调用重建。
+                discard(device, state)
+                SessionProbeResult.Dead(sessionId, e.message ?: e::class.simpleName.orEmpty())
+            } finally {
+                state.inFlight.decrementAndGet()
+            }
         }
-    }
 
     /**
      * 取得该设备满足条件的会话，必要时重建。
@@ -480,7 +500,10 @@ class SessionArbiter(
      * ⚠️ 条件 2 的阈值是 **[待验]**（§11 C1）。故本方法刻意写得与阈值无关——
      *    若真机上设备 30 秒就踢会话，把配置调小即可，逻辑不动。
      */
-    private suspend fun acquire(device: DeviceRef, state: DeviceState): NetconfSession {
+    private suspend fun acquire(
+        device: DeviceRef,
+        state: DeviceState,
+    ): NetconfSession {
         val existing = state.session
         if (existing != null && existing.isOpen && !isIdle(state)) return existing
         if (existing != null) {
@@ -508,13 +531,19 @@ class SessionArbiter(
     private fun isIdle(state: DeviceState): Boolean = isIdleFor(state, config.idleTimeout)
 
     /** 该设备的会话是否已闲置超过 [threshold]（单调时钟，不碰墙钟）。 */
-    private fun isIdleFor(state: DeviceState, threshold: java.time.Duration): Boolean {
+    private fun isIdleFor(
+        state: DeviceState,
+        threshold: java.time.Duration,
+    ): Boolean {
         val last = state.lastUseNanos
         if (last == Long.MIN_VALUE) return true
         return nanoTime() - last >= threshold.toNanos()
     }
 
-    private fun discard(device: DeviceRef, state: DeviceState) {
+    private fun discard(
+        device: DeviceRef,
+        state: DeviceState,
+    ) {
         val s = state.session ?: return
         state.session = null
         closeQuietly(s)
@@ -526,8 +555,7 @@ class SessionArbiter(
         runCatching { session.close() }
     }
 
-    private fun stateOf(device: DeviceRef): DeviceState =
-        devices.computeIfAbsent(device) { DeviceState() }
+    private fun stateOf(device: DeviceRef): DeviceState = devices.computeIfAbsent(device) { DeviceState() }
 
     /** 主动关闭某设备的会话（供运维/停机路径）。幂等：未建链时无副作用。 */
     suspend fun closeDevice(device: DeviceRef) {
@@ -570,7 +598,10 @@ class SessionArbiter(
 }
 
 /** 供调用方区分"设备侧拒绝"与"我们没等到"。 */
-class SessionTimeoutException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+class SessionTimeoutException(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
 
 /**
  * 在一次 [SessionArbiter.rpcSequence] 中途，会话被更换/关闭。
@@ -593,12 +624,12 @@ class SessionChangedException(
     val failedAtIndex: Int,
     val detail: String,
 ) : RuntimeException(
-    "RPC 序列所在的会话变了（device=${device.opaqueId}，第 ${failedAtIndex + 1} 条）：" +
-        "期望 sessionId=$expectedSessionId，实际=$actualSessionId。$detail。" +
-        "⚠️ 序列已中止且不做重试：edit 与 commit 必须落在同一条会话上，" +
-        "跨会话时设备会对两条 RPC 都回 <ok/> 却静默不生效（真机 2026-10-22 实测）。" +
-        "处置：重新读一次设备当前状态，再决定是否重下（不要盲目重放写报文）。",
-)
+        "RPC 序列所在的会话变了（device=${device.opaqueId}，第 ${failedAtIndex + 1} 条）：" +
+            "期望 sessionId=$expectedSessionId，实际=$actualSessionId。$detail。" +
+            "⚠️ 序列已中止且不做重试：edit 与 commit 必须落在同一条会话上，" +
+            "跨会话时设备会对两条 RPC 都回 <ok/> 却静默不生效（真机 2026-10-22 实测）。" +
+            "处置：重新读一次设备当前状态，再决定是否重下（不要盲目重放写报文）。",
+    )
 
 /**
  * ============================================================================

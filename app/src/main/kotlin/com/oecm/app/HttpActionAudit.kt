@@ -36,7 +36,6 @@ import java.time.Instant
 
 /** HTTP 动作审计的唯一实现点。 */
 internal object HttpActionAudit {
-
     /**
      * @param audit 审计出口（= `AppRuntime.audit` 的**同一个实例**）。
      *        ⚠️ 收 `AuditLog` 而不是 `AppRuntime`：装配期路由注册时 runtime 还没建好
@@ -56,14 +55,15 @@ internal object HttpActionAudit {
                 actor = Actor(Subject.User(caller.userId)),
                 action = action,
                 result = result,
-                detail = buildMap {
-                    put("source", caller.source.wire)
-                    put("subject", caller.subjectId)
-                    put("via", "http")
-                    put("tool", "oecm-http-api")
-                    put("api", "1")
-                    detail.forEach { (k, v) -> put(k, v) }
-                },
+                detail =
+                    buildMap {
+                        put("source", caller.source.wire)
+                        put("subject", caller.subjectId)
+                        put("via", "http")
+                        put("tool", "oecm-http-api")
+                        put("api", "1")
+                        detail.forEach { (k, v) -> put(k, v) }
+                    },
             ),
         )
     }

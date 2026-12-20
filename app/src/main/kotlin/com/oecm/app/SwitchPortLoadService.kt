@@ -31,9 +31,7 @@ import com.oecm.southbound.transport.cli.CliCommandOutput
 import com.oecm.southbound.transport.cli.SshCliConfig
 import com.oecm.southbound.transport.cli.SshSwitchCliSessionFactory
 import com.oecm.southbound.transport.cli.SwitchCliCommands
-import com.oecm.southbound.transport.cli.SwitchCliSession
 import com.oecm.southbound.transport.cli.SwitchCliSessionFactory
-import com.oecm.southbound.transport.netconf.HostKeyPolicy
 import com.oecm.southbound.transport.netconf.NetconfAuthException
 import com.oecm.southbound.transport.netconf.NetconfHostKeyException
 import kotlinx.coroutines.CancellationException
@@ -51,7 +49,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.time.Clock
-import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -78,7 +75,6 @@ internal class SwitchPortLoadService(
     private val maxConcurrentReads: Int = DEFAULT_MAX_CONCURRENT_READS,
     private val autoSchedule: Boolean = true,
 ) : AutoCloseable {
-
     private val log: Log = Logs.logger("app.switch-port-load")
     private val stateLock = Any()
     private val serviceJob: Job = SupervisorJob(parentScope.coroutineContext[Job])
@@ -96,7 +92,10 @@ internal class SwitchPortLoadService(
         var active: ActiveRead? = null
     }
 
-    private class ActiveRead(val revision: Long, val attemptId: Long)
+    private class ActiveRead(
+        val revision: Long,
+        val attemptId: Long,
+    )
 
     private class SwitchRuntime(
         val sw: TopologySwitch,
@@ -197,7 +196,10 @@ internal class SwitchPortLoadService(
         for (id in st.devices.keys.toList()) launchDeviceLocked(st, id)
     }
 
-    private fun launchDeviceLocked(st: ServiceState, switchId: String) {
+    private fun launchDeviceLocked(
+        st: ServiceState,
+        switchId: String,
+    ) {
         if (closed.get()) return
         if (!st.devices.containsKey(switchId)) return
         val slot = slots.getOrPut(switchId) { DeviceSlot() }
@@ -206,26 +208,36 @@ internal class SwitchPortLoadService(
         val active = ActiveRead(revision, attemptCounter.incrementAndGet())
         slot.active = active
         scope.launch {
-            val outcome = try {
-                performAttempt(switchId)
-            } catch (c: CancellationException) {
-                throw c
-            } catch (e: Throwable) {
-                log.warn("交换机端口负载读取任务异常（switch=$switchId revision=$revision）：${e::class.simpleName}")
-                AttemptOutcome.Failure(
-                    token = ERROR_TOKEN,
-                    code = "cli_unavailable",
-                    bindingInvalid = false,
-                )
-            }
+            val outcome =
+                try {
+                    performAttempt(switchId)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Throwable) {
+                    log.warn("交换机端口负载读取任务异常（switch=$switchId revision=$revision）：${e::class.simpleName}")
+                    AttemptOutcome.Failure(
+                        token = ERROR_TOKEN,
+                        code = "cli_unavailable",
+                        bindingInvalid = false,
+                    )
+                }
             finishAttempt(switchId, revision, active, outcome)
         }
     }
 
     private sealed interface AttemptOutcome {
         val token: String
-        data class Success(override val token: String, val success: SwitchLoadSuccess) : AttemptOutcome
-        data class Failure(override val token: String, val code: String, val bindingInvalid: Boolean) : AttemptOutcome
+
+        data class Success(
+            override val token: String,
+            val success: SwitchLoadSuccess,
+        ) : AttemptOutcome
+
+        data class Failure(
+            override val token: String,
+            val code: String,
+            val bindingInvalid: Boolean,
+        ) : AttemptOutcome
     }
 
     private class Binding(
@@ -236,12 +248,13 @@ internal class SwitchPortLoadService(
     )
 
     private suspend fun performAttempt(switchId: String): AttemptOutcome {
-        val binding = try {
-            resolveBinding(switchId)
-        } catch (e: Throwable) {
-            log.warn("交换机端口负载绑定检查失败（switch=$switchId）：${e::class.simpleName}")
-            return AttemptOutcome.Failure(ERROR_TOKEN, "cli_unavailable", bindingInvalid = false)
-        }
+        val binding =
+            try {
+                resolveBinding(switchId)
+            } catch (e: Throwable) {
+                log.warn("交换机端口负载绑定检查失败（switch=$switchId）：${e::class.simpleName}")
+                return AttemptOutcome.Failure(ERROR_TOKEN, "cli_unavailable", bindingInvalid = false)
+            }
         if (binding.errorCode != null || binding.allowed == null) {
             return AttemptOutcome.Failure(
                 token = binding.token,
@@ -250,44 +263,48 @@ internal class SwitchPortLoadService(
             )
         }
         val allowed = binding.allowed
-        val config = try {
-            val chars = allowed.credential.password.revealForSessionUse()
-            val plain = try {
-                String(chars)
-            } finally {
-                chars.fill('\u0000')
+        val config =
+            try {
+                val chars = allowed.credential.password.revealForSessionUse()
+                val plain =
+                    try {
+                        String(chars)
+                    } finally {
+                        chars.fill('\u0000')
+                    }
+                SshCliConfig(
+                    host = allowed.profile.host,
+                    port = SshCliConfig.DEFAULT_SSH_PORT,
+                    username = allowed.credential.username,
+                    password = plain,
+                    connectTimeoutMillis = minOf(readTimeoutMs, 10_000L),
+                    commandTimeoutMillis = readTimeoutMs,
+                    hostKeyPolicy = allowed.hostKey,
+                )
+            } catch (e: Throwable) {
+                log.warn("交换机端口负载凭据准备失败（switch=$switchId）：${e::class.simpleName}")
+                return AttemptOutcome.Failure(binding.token, "credential_unavailable", bindingInvalid = false)
             }
-            SshCliConfig(
-                host = allowed.profile.host,
-                port = SshCliConfig.DEFAULT_SSH_PORT,
-                username = allowed.credential.username,
-                password = plain,
-                connectTimeoutMillis = minOf(readTimeoutMs, 10_000L),
-                commandTimeoutMillis = readTimeoutMs,
-                hostKeyPolicy = allowed.hostKey,
-            )
-        } catch (e: Throwable) {
-            log.warn("交换机端口负载凭据准备失败（switch=$switchId）：${e::class.simpleName}")
-            return AttemptOutcome.Failure(binding.token, "credential_unavailable", bindingInvalid = false)
-        }
         return try {
             readPermits.withPermit {
-                val parsed = withTimeout(readTimeoutMs) {
-                    withContext(Dispatchers.IO) {
-                        val session = sessionFactory.open(config)
-                        try {
-                            val outputs: List<CliCommandOutput> = session.runCommands(
-                                listOf(
-                                    SwitchCliCommands.DISPLAY_INTERFACE_BRIEF,
-                                    SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG,
-                                ),
-                            )
-                            SwitchPortCliParser.parse(outputs)
-                        } finally {
-                            runCatching { session.close() }
+                val parsed =
+                    withTimeout(readTimeoutMs) {
+                        withContext(Dispatchers.IO) {
+                            val session = sessionFactory.open(config)
+                            try {
+                                val outputs: List<CliCommandOutput> =
+                                    session.runCommands(
+                                        listOf(
+                                            SwitchCliCommands.DISPLAY_INTERFACE_BRIEF,
+                                            SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG,
+                                        ),
+                                    )
+                                SwitchPortCliParser.parse(outputs)
+                            } finally {
+                                runCatching { session.close() }
+                            }
                         }
                     }
-                }
                 AttemptOutcome.Success(
                     binding.token,
                     SwitchLoadSuccess(takenAt = clock.instant(), parsed = parsed),
@@ -374,23 +391,25 @@ internal class SwitchPortLoadService(
             val now = clock.instant()
             val inputs = LinkedHashMap<String, SwitchViewInput>(st.devices.size)
             for ((id, rt) in st.devices) {
-                inputs[id] = SwitchViewInput(
-                    lastSuccess = rt.lastSuccess,
-                    lastErrorCode = rt.lastErrorCode,
-                    bindingInvalid = rt.lastErrorBindingInvalid,
-                    refreshing = slots[id]?.active != null,
-                )
+                inputs[id] =
+                    SwitchViewInput(
+                        lastSuccess = rt.lastSuccess,
+                        lastErrorCode = rt.lastErrorCode,
+                        bindingInvalid = rt.lastErrorBindingInvalid,
+                        refreshing = slots[id]?.active != null,
+                    )
             }
-            val view = SwitchPortLoadViewBuilder.build(
-                topology = st.topology,
-                index = st.index,
-                inputs = inputs,
-                now = now,
-                snapshotSeq = st.snapshotSeq,
-                pollIntervalMs = pollIntervalMs,
-                freshnessMs = freshnessMs,
-                staleRetentionMs = staleRetentionMs,
-            )
+            val view =
+                SwitchPortLoadViewBuilder.build(
+                    topology = st.topology,
+                    index = st.index,
+                    inputs = inputs,
+                    now = now,
+                    snapshotSeq = st.snapshotSeq,
+                    pollIntervalMs = pollIntervalMs,
+                    freshnessMs = freshnessMs,
+                    staleRetentionMs = staleRetentionMs,
+                )
             return SwitchPortLoadViewBuilder.render(view)
         }
     }
@@ -411,29 +430,36 @@ internal class SwitchPortLoadService(
         }
         val p = matches.single()
         val rec = catalog().dynamicOf(p.id)
-        val token = buildString {
-            append(p.id).append('|').append(p.host).append('|').append(p.port)
-            append('|').append(credentialToken(p.credential))
-            append('|').append(rec?.fingerprint ?: "")
-            append('|').append(rec?.createdAt?.toString() ?: "")
-        }
+        val token =
+            buildString {
+                append(p.id)
+                    .append('|')
+                    .append(p.host)
+                    .append('|')
+                    .append(p.port)
+                append('|').append(credentialToken(p.credential))
+                append('|').append(rec?.fingerprint ?: "")
+                append('|').append(rec?.createdAt?.toString() ?: "")
+            }
         return when (val decision = DeviceRegistry.of(profiles).decide(p.id) { env[it] }) {
             is ConnectDecision.Refused -> {
-                val code = when (decision.reason) {
-                    RefusalReason.HOST_KEY_UNCONFIGURED -> "trust_not_confirmed"
-                    RefusalReason.CREDENTIAL_UNAVAILABLE -> "credential_unavailable"
-                    RefusalReason.UNKNOWN_DEVICE -> "not_managed"
-                }
+                val code =
+                    when (decision.reason) {
+                        RefusalReason.HOST_KEY_UNCONFIGURED -> "trust_not_confirmed"
+                        RefusalReason.CREDENTIAL_UNAVAILABLE -> "credential_unavailable"
+                        RefusalReason.UNKNOWN_DEVICE -> "not_managed"
+                    }
                 Binding(token, code, bindingInvalid = true, allowed = null)
             }
             is ConnectDecision.Allowed -> Binding(token, null, bindingInvalid = false, allowed = decision)
         }
     }
 
-    private fun credentialToken(ref: CredentialRef): String = when (ref) {
-        is CredentialRef.Store -> "store:${ref.storeKey}"
-        is CredentialRef.Env -> "env:${ref.host}"
-    }
+    private fun credentialToken(ref: CredentialRef): String =
+        when (ref) {
+            is CredentialRef.Store -> "store:${ref.storeKey}"
+            is CredentialRef.Env -> "env:${ref.host}"
+        }
 
     companion object {
         const val DEFAULT_POLL_INTERVAL_MS: Long = 10_000
@@ -451,16 +477,21 @@ internal class SwitchPortLoadService(
         private const val ERROR_TOKEN: String = "<error>"
 
         /** 从部署环境读取轮询/状态阈值；缺失或非正数使用默认值。 */
-        fun configFromEnv(env: Map<String, String>): SwitchLoadConfig = SwitchLoadConfig(
-            pollIntervalMs = positiveLong(env[ENV_POLL_INTERVAL_MS], DEFAULT_POLL_INTERVAL_MS),
-            freshnessMs = positiveLong(env[ENV_FRESHNESS_MS], DEFAULT_FRESHNESS_MS),
-            staleRetentionMs = positiveLong(env[ENV_STALE_RETENTION_MS], DEFAULT_STALE_RETENTION_MS),
-            readTimeoutMs = positiveLong(env[ENV_READ_TIMEOUT_MS], DEFAULT_READ_TIMEOUT_MS),
-            maxConcurrentReads = positiveLong(env[ENV_MAX_CONCURRENT], DEFAULT_MAX_CONCURRENT_READS.toLong())
-                .coerceAtMost(64L).toInt(),
-        )
+        fun configFromEnv(env: Map<String, String>): SwitchLoadConfig =
+            SwitchLoadConfig(
+                pollIntervalMs = positiveLong(env[ENV_POLL_INTERVAL_MS], DEFAULT_POLL_INTERVAL_MS),
+                freshnessMs = positiveLong(env[ENV_FRESHNESS_MS], DEFAULT_FRESHNESS_MS),
+                staleRetentionMs = positiveLong(env[ENV_STALE_RETENTION_MS], DEFAULT_STALE_RETENTION_MS),
+                readTimeoutMs = positiveLong(env[ENV_READ_TIMEOUT_MS], DEFAULT_READ_TIMEOUT_MS),
+                maxConcurrentReads =
+                    positiveLong(env[ENV_MAX_CONCURRENT], DEFAULT_MAX_CONCURRENT_READS.toLong())
+                        .coerceAtMost(64L)
+                        .toInt(),
+            )
 
-        private fun positiveLong(raw: String?, default: Long): Long =
-            raw?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: default
+        private fun positiveLong(
+            raw: String?,
+            default: Long,
+        ): Long = raw?.trim()?.toLongOrNull()?.takeIf { it > 0 } ?: default
     }
 }

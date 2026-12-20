@@ -38,7 +38,6 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 
 class TransportNetconfSessionTest {
-
     // ========================================================================
     // 一、建链与关闭的时序 / 幂等
     // ========================================================================
@@ -98,7 +97,8 @@ class TransportNetconfSessionTest {
         val b = TransportNetconfSession(sameDevice, FakeTransport(), FakeClock(Instant.EPOCH))
 
         assertNotEquals(
-            a.sessionId, b.sessionId,
+            a.sessionId,
+            b.sessionId,
             "同一设备重连后必须拿到**不同**的 sessionId —— 否则审计看不出'这条 RPC 走了哪个连接'（§9.1）",
         )
         assertNotEquals(
@@ -135,14 +135,19 @@ class TransportNetconfSessionTest {
     @Test
     @DisplayName("显式 sessionId 被接受（导入既有会话）；空白 sessionId 当场拒绝")
     fun explicitSessionIdIsHonoured() {
-        val session = TransportNetconfSession(
-            dev("OXC-1"), FakeTransport(), FakeClock(Instant.EPOCH), sessionId = "sess-external-7",
-        )
+        val session =
+            TransportNetconfSession(
+                dev("OXC-1"),
+                FakeTransport(),
+                FakeClock(Instant.EPOCH),
+                sessionId = "sess-external-7",
+            )
         assertEquals("sess-external-7", session.sessionId)
 
-        val ex = assertThrows(IllegalArgumentException::class.java) {
-            TransportNetconfSession(dev("OXC-1"), FakeTransport(), FakeClock(Instant.EPOCH), sessionId = "  ")
-        }
+        val ex =
+            assertThrows(IllegalArgumentException::class.java) {
+                TransportNetconfSession(dev("OXC-1"), FakeTransport(), FakeClock(Instant.EPOCH), sessionId = "  ")
+            }
         assertTrue(ex.message!!.contains("sessionId"), ex.message!!)
     }
 
@@ -161,7 +166,8 @@ class TransportNetconfSessionTest {
         runBlocking { session.rpc(Rpc("<rpc/>", "read")) }
 
         assertEquals(
-            clock.instant(), session.lastUsedAt,
+            clock.instant(),
+            session.lastUsedAt,
             "lastUsedAt 必须来自注入时钟；若实现里写 Instant.now() 本断言会红（时间语义不可断言）",
         )
         assertEquals(opened.plusSeconds(30), session.lastUsedAt)
@@ -181,7 +187,8 @@ class TransportNetconfSessionTest {
         }
 
         assertEquals(
-            opened, session.lastUsedAt,
+            opened,
+            session.lastUsedAt,
             "失败的调用不得刷新'最后一次收包'——那会让不可达的设备看起来'最近刚用过'",
         )
         assertEquals(1, transport.requests.size, "但请求确实发出去了（失败是传输层报的）")
@@ -217,9 +224,10 @@ class TransportNetconfSessionTest {
 
         session.close()
 
-        val ex = assertThrows(SessionClosedException::class.java) {
-            runBlocking { session.rpc(Rpc("<rpc/>", "read")) }
-        }
+        val ex =
+            assertThrows(SessionClosedException::class.java) {
+                runBlocking { session.rpc(Rpc("<rpc/>", "read")) }
+            }
         assertTrue(ex.message!!.contains(session.sessionId), "错误信息应带上会话标识：${ex.message}")
         assertTrue(
             ex.message!!.contains("已关闭"),
@@ -279,7 +287,6 @@ class TransportNetconfSessionTest {
     private class FakeTransport(
         private val reply: Reply = Reply(xml = "<ok/>"),
     ) : NetconfTransport {
-
         override val protocol: String = "fake"
 
         val requests: MutableList<Rpc> = mutableListOf()
@@ -301,9 +308,13 @@ class TransportNetconfSessionTest {
     }
 
     /** 可推进的时钟（时间语义必须可断言，不允许实现硬编码 Instant.now）。 */
-    private class FakeClock(private var now: Instant) : Clock() {
+    private class FakeClock(
+        private var now: Instant,
+    ) : Clock() {
         override fun getZone(): ZoneId = ZoneOffset.UTC
+
         override fun withZone(zone: ZoneId): Clock = this
+
         override fun instant(): Instant = now
 
         fun advanceSeconds(seconds: Long) {

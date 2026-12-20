@@ -28,17 +28,24 @@ import java.security.KeyPairGenerator
 import java.security.PublicKey
 
 class DisplayTextContractTest {
-
     private fun newKey(): PublicKey =
-        KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public
+        KeyPairGenerator
+            .getInstance("RSA")
+            .apply { initialize(2048) }
+            .generateKeyPair()
+            .public
 
-    private fun verifier(policy: HostKeyPolicy, warn: MutableList<String> = ArrayList()):
-        Pair<HostKeyVerifier, MutableList<String>> =
+    private fun verifier(
+        policy: HostKeyPolicy,
+        warn: MutableList<String> = ArrayList(),
+    ): Pair<HostKeyVerifier, MutableList<String>> =
         HostKeyVerifiers.create(policy, HOST, PORT) { msg -> warn.add(msg) } to warn
 
     @Test
     @DisplayName("★★ 四种拒绝原因的文本都是纯文本（密钥变更 / 指纹不在白名单 / 信任库不存在 / TOFU 不一致）")
-    fun `host key rejection reasons are plain text`(@TempDir dir: Path) {
+    fun `host key rejection reasons are plain text`(
+        @TempDir dir: Path,
+    ) {
         val presented = newKey()
         val other = newKey()
         val reasons = ArrayList<String>()
@@ -73,15 +80,16 @@ class DisplayTextContractTest {
 
         // ★ 由拒绝现场拼出的**整段**消息（运维真正看到的那段，含粘贴就绪的 known_hosts 行）
         val rejection = v1.rejection()!!
-        val exception = NetconfHostKeyException(
-            host = rejection.host,
-            port = rejection.port,
-            fingerprint = rejection.fingerprint,
-            reason = rejection.reason,
-            knownHostsLine = rejection.knownHostsLine,
-            trustStore = rejection.trustStore,
-            policyDescription = rejection.policyDescription,
-        )
+        val exception =
+            NetconfHostKeyException(
+                host = rejection.host,
+                port = rejection.port,
+                fingerprint = rejection.fingerprint,
+                reason = rejection.reason,
+                knownHostsLine = rejection.knownHostsLine,
+                trustStore = rejection.trustStore,
+                policyDescription = rejection.policyDescription,
+            )
         val message = exception.message!!
         assertTrue(message.contains("主机密钥校验失败"), message)
         assertTrue(message.contains("处置"), message)

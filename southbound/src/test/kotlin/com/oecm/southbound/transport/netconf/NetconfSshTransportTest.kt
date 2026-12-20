@@ -30,15 +30,15 @@ import java.io.InputStream
 import java.io.OutputStream
 
 class NetconfSshTransportTest {
-
     private val base = NS_NETCONF_BASE
 
     private fun getRpc(): Rpc = Rpc("""<rpc xmlns="$base"><get/></rpc>""", "get-full")
 
-    private fun editRpc(): Rpc = Rpc(
-        NetconfRpcTemplates.editConfigCandidate("<links/>"),
-        "edit-cross",
-    )
+    private fun editRpc(): Rpc =
+        Rpc(
+            NetconfRpcTemplates.editConfigCandidate("<links/>"),
+            "edit-cross",
+        )
 
     /**
      * 连接配置。
@@ -65,9 +65,12 @@ class NetconfSshTransportTest {
     // ========================================================================
 
     /** 把一条 [ScriptedNetconfDevice] 当成一条"通道"。 */
-    private class DeviceChannel(private val device: ScriptedNetconfDevice) : NetconfChannel {
+    private class DeviceChannel(
+        private val device: ScriptedNetconfDevice,
+    ) : NetconfChannel {
         override val input: InputStream get() = device.clientInput
         override val output: OutputStream get() = device.clientOutput
+
         override fun close() = device.close()
     }
 
@@ -83,18 +86,23 @@ class NetconfSshTransportTest {
     ) : NetconfChannel {
         private var writes = 0
         override val input: InputStream get() = device.clientInput
-        override val output: OutputStream = object : OutputStream() {
-            override fun write(b: Int) = write(byteArrayOf(b.toByte()))
+        override val output: OutputStream =
+            object : OutputStream() {
+                override fun write(b: Int) = write(byteArrayOf(b.toByte()))
 
-            override fun write(b: ByteArray, off: Int, len: Int) {
-                writes++
-                if (writes > failWritesAfter) throw IOException("模拟链路中断（第 $writes 次写）")
-                device.clientOutput.write(b, off, len)
-                device.clientOutput.flush()
+                override fun write(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ) {
+                    writes++
+                    if (writes > failWritesAfter) throw IOException("模拟链路中断（第 $writes 次写）")
+                    device.clientOutput.write(b, off, len)
+                    device.clientOutput.flush()
+                }
+
+                override fun flush() = device.clientOutput.flush()
             }
-
-            override fun flush() = device.clientOutput.flush()
-        }
 
         override fun close() = device.close()
     }
@@ -112,11 +120,18 @@ class NetconfSshTransportTest {
             private set
         val allDevices = mutableListOf<ScriptedNetconfDevice>()
 
-        fun addDevice(device: ScriptedNetconfDevice, broken: Boolean = false, failWritesAfter: Int = 1) {
+        fun addDevice(
+            device: ScriptedNetconfDevice,
+            broken: Boolean = false,
+            failWritesAfter: Int = 1,
+        ) {
             allDevices.add(device)
             plans.add(
-                if (broken) ({ BrokenWriteChannel(device, failWritesAfter) })
-                else ({ DeviceChannel(device) }),
+                if (broken) {
+                    ({ BrokenWriteChannel(device, failWritesAfter) })
+                } else {
+                    ({ DeviceChannel(device) })
+                },
             )
         }
 
@@ -132,199 +147,225 @@ class NetconfSshTransportTest {
     // ========================================================================
 
     @Test
-    fun `一次 get 走完全链路，且审计需要的字段都可取到`(): Unit = runBlocking {
-        val device = ScriptedNetconfDevice(sessionId = 555, responder = { rpc ->
-            ScriptedNetconfDevice.dataReply(rpc.messageId, "<components/>")
-        })
-        val factory = FakeChannelFactory().also { it.addDevice(device) }
-        val transport = NetconfSshTransport(config(), factory)
-        try {
-            val reply = transport.rpc(getRpc())
+    fun `一次 get 走完全链路，且审计需要的字段都可取到`(): Unit =
+        runBlocking {
+            val device =
+                ScriptedNetconfDevice(sessionId = 555, responder = { rpc ->
+                    ScriptedNetconfDevice.dataReply(rpc.messageId, "<components/>")
+                })
+            val factory = FakeChannelFactory().also { it.addDevice(device) }
+            val transport = NetconfSshTransport(config(), factory)
+            try {
+                val reply = transport.rpc(getRpc())
 
-            assertTrue(reply.xml.contains("<components/>"))
-            assertEquals(1, transport.connectionCount)
-            assertEquals(555, transport.deviceSessionId, "§9.1 的 who 需要会话 id")
-            assertEquals(1, transport.lastRpcMessageId, "§9.1 的 who 需要 RPC message-id")
-            assertEquals(NetconfFraming.CHUNKED, transport.framing)
-            assertEquals(1, device.receivedRpcs.size)
-        } finally {
-            transport.close()
+                assertTrue(reply.xml.contains("<components/>"))
+                assertEquals(1, transport.connectionCount)
+                assertEquals(555, transport.deviceSessionId, "§9.1 的 who 需要会话 id")
+                assertEquals(1, transport.lastRpcMessageId, "§9.1 的 who 需要 RPC message-id")
+                assertEquals(NetconfFraming.CHUNKED, transport.framing)
+                assertEquals(1, device.receivedRpcs.size)
+            } finally {
+                transport.close()
+            }
         }
-    }
 
     @Test
-    fun `同名传输实例上的并发 RPC 被串行化——不交错`(): Unit = runBlocking {
-        // §4.6 实测：多会话并发写会触发设备 21001899。同一实例上必须排队。
-        val device = ScriptedNetconfDevice()
-        val factory = FakeChannelFactory().also { it.addDevice(device) }
-        val transport = NetconfSshTransport(config(), factory)
-        try {
-            // ⚠️⚠️ 三个协程必须**真的并发**，否则这条用例名不副实：
-            //    原先用 `async {}`（继承 runBlocking 的**单线程**事件循环）+ 阻塞式等待，
-            //    三次 RPC 其实被"同一个线程"天然串起来了 —— 于是去掉那把锁它也可能照绿，
-            //    验的是调度器而不是产品。这里改用 Dispatchers.Default（多线程）：
-            //    此时**只有那把 mutex** 能保证不交错，用例才真的在验产品。
-            // ⚠️ 包一层是为了**诊断**：并发写若破坏串行化，症状往往是"解不出报文"这类
-            //    底层异常（实测去掉 mutex 后表现为 IndexOutOfBoundsException）。
-            //    直接把裸异常抛出去，读者会以为是解码器的 bug，而不是"串行化被破坏"。
-            //    ⚠️ 这里只**包装信息**，不改变任何判据：任何异常仍然让用例红。
-            val results = try {
-                (1..3).map { async(Dispatchers.Default) { transport.rpc(getRpc()) } }.awaitAll()
-            } catch (t: Throwable) {
-                throw AssertionError(
-                    "同一传输实例上的并发 RPC 未能串行完成：${t::class.simpleName}: ${t.message}。" +
-                        "本用例的判据是【同一实例上的 RPC 必须排队】（§4.6 实测：并发写会触发设备 21001899）。" +
-                        "出现解码/索引类底层异常通常说明三条报文交错写进了同一条通道——即串行化被破坏。",
-                    t,
+    fun `同名传输实例上的并发 RPC 被串行化——不交错`(): Unit =
+        runBlocking {
+            // §4.6 实测：多会话并发写会触发设备 21001899。同一实例上必须排队。
+            val device = ScriptedNetconfDevice()
+            val factory = FakeChannelFactory().also { it.addDevice(device) }
+            val transport = NetconfSshTransport(config(), factory)
+            try {
+                // ⚠️⚠️ 三个协程必须**真的并发**，否则这条用例名不副实：
+                //    原先用 `async {}`（继承 runBlocking 的**单线程**事件循环）+ 阻塞式等待，
+                //    三次 RPC 其实被"同一个线程"天然串起来了 —— 于是去掉那把锁它也可能照绿，
+                //    验的是调度器而不是产品。这里改用 Dispatchers.Default（多线程）：
+                //    此时**只有那把 mutex** 能保证不交错，用例才真的在验产品。
+                // ⚠️ 包一层是为了**诊断**：并发写若破坏串行化，症状往往是"解不出报文"这类
+                //    底层异常（实测去掉 mutex 后表现为 IndexOutOfBoundsException）。
+                //    直接把裸异常抛出去，读者会以为是解码器的 bug，而不是"串行化被破坏"。
+                //    ⚠️ 这里只**包装信息**，不改变任何判据：任何异常仍然让用例红。
+                val results =
+                    try {
+                        (1..3).map { async(Dispatchers.Default) { transport.rpc(getRpc()) } }.awaitAll()
+                    } catch (t: Throwable) {
+                        throw AssertionError(
+                            "同一传输实例上的并发 RPC 未能串行完成：${t::class.simpleName}: ${t.message}。" +
+                                "本用例的判据是【同一实例上的 RPC 必须排队】（§4.6 实测：并发写会触发设备 21001899）。" +
+                                "出现解码/索引类底层异常通常说明三条报文交错写进了同一条通道——即串行化被破坏。",
+                            t,
+                        )
+                    }
+                assertEquals(3, results.size)
+                assertEquals(1, transport.connectionCount, "同一实例只应建一条会话")
+                assertEquals(
+                    listOf(1, 2, 3),
+                    device.receivedRpcs.map { it.messageId },
+                    "message-id 必须严格递增，说明三次 RPC 是**排队**执行的",
                 )
+            } finally {
+                transport.close()
             }
-            assertEquals(3, results.size)
-            assertEquals(1, transport.connectionCount, "同一实例只应建一条会话")
-            assertEquals(listOf(1, 2, 3), device.receivedRpcs.map { it.messageId },
-                "message-id 必须严格递增，说明三次 RPC 是**排队**执行的")
-        } finally {
-            transport.close()
         }
-    }
 
     // ========================================================================
     // 2. 重连策略：只读可重试，写路径绝不重放
     // ========================================================================
 
     @Test
-    fun `只读 RPC 遇到传输层故障会重连并重试一次`(): Unit = runBlocking {
-        val failing = ScriptedNetconfDevice()
-        val healthy = ScriptedNetconfDevice(responder = { rpc ->
-            ScriptedNetconfDevice.dataReply(rpc.messageId, "<components/>")
-        })
-        val factory = FakeChannelFactory()
-            .also { it.addDevice(failing, broken = true, failWritesAfter = 1) }
-            .also { it.addDevice(healthy) }
+    fun `只读 RPC 遇到传输层故障会重连并重试一次`(): Unit =
+        runBlocking {
+            val failing = ScriptedNetconfDevice()
+            val healthy =
+                ScriptedNetconfDevice(responder = { rpc ->
+                    ScriptedNetconfDevice.dataReply(rpc.messageId, "<components/>")
+                })
+            val factory =
+                FakeChannelFactory()
+                    .also { it.addDevice(failing, broken = true, failWritesAfter = 1) }
+                    .also { it.addDevice(healthy) }
 
-        val transport = NetconfSshTransport(config(), factory)
-        try {
-            val reply = transport.rpc(getRpc())
-            assertTrue(reply.xml.contains("<components/>"), "重连后应重发并成功")
-            assertEquals(2, transport.connectionCount, "必须真的重连了一次")
-            assertEquals(2, factory.openCount)
-        } finally {
-            transport.close()
-        }
-    }
-
-    @Test
-    fun `写 RPC 遇到传输层故障【不】重放——只抛异常`(): Unit = runBlocking {
-        val failing = ScriptedNetconfDevice()
-        val factory = FakeChannelFactory()
-            .also { it.addDevice(failing, broken = true, failWritesAfter = 1) }
-
-        val transport = NetconfSshTransport(config(), factory)
-        try {
-            assertThrows(NetconfTransportException::class.java) {
-                runBlocking { transport.rpc(editRpc()) }
-            }
-            assertEquals(1, factory.openCount,
-                "写操作在传输层故障后**不得**自动重放（设备可能已执行，重放=执行两次）")
-        } finally {
-            transport.close()
-        }
-    }
-
-    @Test
-    fun `建连失败可以重试——建连没有副作用`(): Unit = runBlocking {
-        // 第一次 open 直接抛；第二次给一条好通道。写操作也允许（建连不改设备状态）。
-        val good = ScriptedNetconfDevice()
-        var opens = 0
-        val factory = object : NetconfChannelFactory {
-            override fun open(): NetconfChannel {
-                opens++
-                if (opens == 1) throw NetconfConnectException("模拟：第一次建连失败")
-                return DeviceChannel(good)
+            val transport = NetconfSshTransport(config(), factory)
+            try {
+                val reply = transport.rpc(getRpc())
+                assertTrue(reply.xml.contains("<components/>"), "重连后应重发并成功")
+                assertEquals(2, transport.connectionCount, "必须真的重连了一次")
+                assertEquals(2, factory.openCount)
+            } finally {
+                transport.close()
             }
         }
-        val transport = NetconfSshTransport(config(), factory)
-        try {
-            val reply = transport.rpc(editRpc())
-            assertTrue(reply.xml.contains("<ok/>"))
-            assertEquals(1, transport.connectionCount, "只有第二次建连成功")
-        } finally {
-            transport.close()
-        }
-    }
 
     @Test
-    fun `全部建连尝试失败时抛出建连异常`(): Unit = runBlocking {
-        val factory = object : NetconfChannelFactory {
+    fun `写 RPC 遇到传输层故障【不】重放——只抛异常`(): Unit =
+        runBlocking {
+            val failing = ScriptedNetconfDevice()
+            val factory =
+                FakeChannelFactory()
+                    .also { it.addDevice(failing, broken = true, failWritesAfter = 1) }
+
+            val transport = NetconfSshTransport(config(), factory)
+            try {
+                assertThrows(NetconfTransportException::class.java) {
+                    runBlocking { transport.rpc(editRpc()) }
+                }
+                assertEquals(
+                    1,
+                    factory.openCount,
+                    "写操作在传输层故障后**不得**自动重放（设备可能已执行，重放=执行两次）",
+                )
+            } finally {
+                transport.close()
+            }
+        }
+
+    @Test
+    fun `建连失败可以重试——建连没有副作用`(): Unit =
+        runBlocking {
+            // 第一次 open 直接抛；第二次给一条好通道。写操作也允许（建连不改设备状态）。
+            val good = ScriptedNetconfDevice()
             var opens = 0
-            override fun open(): NetconfChannel {
-                opens++
-                throw NetconfConnectException("模拟：连不上（第 $opens 次）")
+            val factory =
+                object : NetconfChannelFactory {
+                    override fun open(): NetconfChannel {
+                        opens++
+                        if (opens == 1) throw NetconfConnectException("模拟：第一次建连失败")
+                        return DeviceChannel(good)
+                    }
+                }
+            val transport = NetconfSshTransport(config(), factory)
+            try {
+                val reply = transport.rpc(editRpc())
+                assertTrue(reply.xml.contains("<ok/>"))
+                assertEquals(1, transport.connectionCount, "只有第二次建连成功")
+            } finally {
+                transport.close()
             }
         }
-        val transport = NetconfSshTransport(config(), factory)
-        try {
-            assertThrows(NetconfConnectException::class.java) {
-                runBlocking { transport.rpc(getRpc()) }
-            }
-            assertEquals(NetconfSshTransport.MAX_CONNECT_RETRIES + 1, factory.opens,
-                "建连失败应重试到上限")
-        } finally {
-            transport.close()
-        }
-    }
 
     @Test
-    fun `设备超时后不重发——结果未知，交给上层处置`(): Unit = runBlocking {
-        val slow = ScriptedNetconfDevice(responder = { _ -> null }) // 永不回复
-        val factory = FakeChannelFactory().also { it.addDevice(slow) }
-        val transport = NetconfSshTransport(
-            // ⚠️ 这一条"超时"**就是判据**（不得重发的前提是"客户端确实超时了"），
-            //    故显式用短超时；上面的 config() 默认值是环境容忍度，两者不可混用。
-            config(rpcTimeoutMillis = TestBudget.TIMEOUT_IS_THE_CRITERION_MS),
-            factory,
-        )
-        try {
-            assertThrows(NetconfTimeoutException::class.java) {
-                runBlocking { transport.rpc(getRpc()) }
+    fun `全部建连尝试失败时抛出建连异常`(): Unit =
+        runBlocking {
+            val factory =
+                object : NetconfChannelFactory {
+                    var opens = 0
+
+                    override fun open(): NetconfChannel {
+                        opens++
+                        throw NetconfConnectException("模拟：连不上（第 $opens 次）")
+                    }
+                }
+            val transport = NetconfSshTransport(config(), factory)
+            try {
+                assertThrows(NetconfConnectException::class.java) {
+                    runBlocking { transport.rpc(getRpc()) }
+                }
+                assertEquals(
+                    NetconfSshTransport.MAX_CONNECT_RETRIES + 1,
+                    factory.opens,
+                    "建连失败应重试到上限",
+                )
+            } finally {
+                transport.close()
             }
-            // ⚠️⚠️ 这里曾经直接 `assertEquals(1, slow.receivedRpcs.size)` —— 与 CI 上那条
-            //      `expected CHUNKED but was null` 是**同一个病**：`receivedRpcs` 由**设备线程**写，
-            //      而"客户端超时"这件事**不能**证明设备已经读到并解码了那条 RPC
-            //      （超时恰恰意味着我们没等到设备的任何回应）。CI 慢的时候设备线程还没来得及
-            //      解码，size 会是 0 ⇒ 假失败。
-            //      正确做法：先**确定性等待**"设备已收到 1 条"，再断言没有第 2 条。
-            assertTrue(
-                // 等到"设备确实读到了那条 RPC"为止：这是**环境容忍度**（判据是"不得重发"）。
-                slow.awaitRpcCount(1, TestBudget.WALL_CLOCK_TOLERANCE_MS),
-                "设备未在 2s 内收到那一条 RPC —— 超时用例的前提（设备确实读到了）不成立，" +
-                    "此时断言'不得重发'没有意义",
-            )
-            assertEquals(1, slow.receivedRpcs.size, "超时不得重发（重发会让设备收到两次）")
-            // ★ 并且给它一个**有界**的观察窗：重发（若有）会在超时后很快到；窗口内出现第 2 条即红。
-            assertFalse(
-                // 有界观察窗（见 TestBudget）——太短会在被抢的机器上漏报"迟到的重发"。
-                slow.awaitRpcCount(2, TestBudget.NO_SECOND_EVENT_WINDOW_MS),
-                "超时之后仍然出现了第 2 条 RPC —— 结果未知的写不能重发：${slow.receivedRpcs.size} 条",
-            )
-        } finally {
-            transport.close()
         }
-    }
+
+    @Test
+    fun `设备超时后不重发——结果未知，交给上层处置`(): Unit =
+        runBlocking {
+            val slow = ScriptedNetconfDevice(responder = { _ -> null }) // 永不回复
+            val factory = FakeChannelFactory().also { it.addDevice(slow) }
+            val transport =
+                NetconfSshTransport(
+                    // ⚠️ 这一条"超时"**就是判据**（不得重发的前提是"客户端确实超时了"），
+                    //    故显式用短超时；上面的 config() 默认值是环境容忍度，两者不可混用。
+                    config(rpcTimeoutMillis = TestBudget.TIMEOUT_IS_THE_CRITERION_MS),
+                    factory,
+                )
+            try {
+                assertThrows(NetconfTimeoutException::class.java) {
+                    runBlocking { transport.rpc(getRpc()) }
+                }
+                // ⚠️⚠️ 这里曾经直接 `assertEquals(1, slow.receivedRpcs.size)` —— 与 CI 上那条
+                //      `expected CHUNKED but was null` 是**同一个病**：`receivedRpcs` 由**设备线程**写，
+                //      而"客户端超时"这件事**不能**证明设备已经读到并解码了那条 RPC
+                //      （超时恰恰意味着我们没等到设备的任何回应）。CI 慢的时候设备线程还没来得及
+                //      解码，size 会是 0 ⇒ 假失败。
+                //      正确做法：先**确定性等待**"设备已收到 1 条"，再断言没有第 2 条。
+                assertTrue(
+                    // 等到"设备确实读到了那条 RPC"为止：这是**环境容忍度**（判据是"不得重发"）。
+                    slow.awaitRpcCount(1, TestBudget.WALL_CLOCK_TOLERANCE_MS),
+                    "设备未在 2s 内收到那一条 RPC —— 超时用例的前提（设备确实读到了）不成立，" +
+                        "此时断言'不得重发'没有意义",
+                )
+                assertEquals(1, slow.receivedRpcs.size, "超时不得重发（重发会让设备收到两次）")
+                // ★ 并且给它一个**有界**的观察窗：重发（若有）会在超时后很快到；窗口内出现第 2 条即红。
+                assertFalse(
+                    // 有界观察窗（见 TestBudget）——太短会在被抢的机器上漏报"迟到的重发"。
+                    slow.awaitRpcCount(2, TestBudget.NO_SECOND_EVENT_WINDOW_MS),
+                    "超时之后仍然出现了第 2 条 RPC —— 结果未知的写不能重发：${slow.receivedRpcs.size} 条",
+                )
+            } finally {
+                transport.close()
+            }
+        }
 
     // ========================================================================
     // 3. 关闭语义
     // ========================================================================
 
     @Test
-    fun `close 幂等，关闭后再发 RPC 立即失败`(): Unit = runBlocking {
-        val factory = FakeChannelFactory().also { it.addDevice(ScriptedNetconfDevice()) }
-        val transport = NetconfSshTransport(config(), factory)
-        transport.close()
-        transport.close() // 幂等
-        assertThrows(IllegalStateException::class.java) {
-            runBlocking { transport.rpc(getRpc()) }
+    fun `close 幂等，关闭后再发 RPC 立即失败`(): Unit =
+        runBlocking {
+            val factory = FakeChannelFactory().also { it.addDevice(ScriptedNetconfDevice()) }
+            val transport = NetconfSshTransport(config(), factory)
+            transport.close()
+            transport.close() // 幂等
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { transport.rpc(getRpc()) }
+            }
         }
-    }
 
     @Test
     fun `协议标识是 netconf-ssh`() {

@@ -16,7 +16,6 @@ import com.oecm.host.security.Secret
 import java.nio.file.Path
 
 internal object DeviceFixtures {
-
     /** 设备表目录（与 `FileDeviceTable.DIR_DEFAULT` 同源，避免两处各写一个字面量）。 */
     fun devicesDir(dir: Path): Path = dir.resolve(FileDeviceTable.DIR_DEFAULT)
 
@@ -29,8 +28,12 @@ internal object DeviceFixtures {
         fingerprint: String? = null,
         createdBy: String = "test",
     ): Path {
-        val store = com.oecm.host.store.SqliteStore.open(dir.resolve("oecm.db"))
-        com.oecm.host.device.SqliteDeviceTable(store).create(id, host, port, fingerprint, createdBy)
+        val store =
+            com.oecm.host.store.SqliteStore
+                .open(dir.resolve("oecm.db"))
+        com.oecm.host.device
+            .SqliteDeviceTable(store)
+            .create(id, host, port, fingerprint, createdBy)
         return devicesDir(dir)
     }
 
@@ -42,8 +45,7 @@ internal object DeviceFixtures {
      *    既拖慢，又把"这台机器上恰好网络可达"变成结论的一部分。
      *    "验证本身"由 `CredentialValidationTest`（真设备）与 `DeviceCredentialGateTest`（路由）负责。
      */
-    fun alwaysValidCredentials(): CredentialValidator =
-        CredentialValidator { _, _, _ -> ValidationResult.Success }
+    fun alwaysValidCredentials(): CredentialValidator = CredentialValidator { _, _, _ -> ValidationResult.Success }
 
     /** 永不通过（可指定类别）：用来钉"没验证通过就不许落库"这条。 */
     fun rejectingCredentials(kind: ValidationResult.Kind): CredentialValidator =
@@ -60,7 +62,9 @@ internal object DeviceFixtures {
         fingerprint: String? = null,
     ): Path {
         val table = seed(dir, id, host, port, fingerprint)
-        CredentialStore.store(DeviceCredential(host = id, username = username, password = Secret.of(password.toCharArray())))
+        CredentialStore.store(
+            DeviceCredential(host = id, username = username, password = Secret.of(password.toCharArray())),
+        )
         return table
     }
 }

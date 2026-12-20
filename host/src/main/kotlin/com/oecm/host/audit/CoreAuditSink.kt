@@ -46,7 +46,6 @@ class CoreAuditSink(
     private val actor: Actor,
     private val clock: Clock = Clock.systemUTC(),
 ) : AuditSink {
-
     /**
      * 插件调用的入口 —— **只能描述"做了什么"**，"是谁"由核心补全。
      *
@@ -87,26 +86,32 @@ class CoreAuditSink(
         action: String,
         result: String,
         detail: Map<String, String> = emptyMap(),
-    ): AuditRecord = log.append(
-        AuditRecord(
-            at = Instant.now(clock),
-            actor = actor,
-            action = action,
-            result = result,
-            detail = detail,
-        ),
-    )
+    ): AuditRecord =
+        log.append(
+            AuditRecord(
+                at = Instant.now(clock),
+                actor = actor,
+                action = action,
+                result = result,
+                detail = detail,
+            ),
+        )
 
     /**
      * 便捷方法：记录一个"成功"的操作。
      * 大多数审计记录是成功的，这里减少调用方的样板。
      */
-    fun ok(action: String, detail: Map<String, String> = emptyMap()): AuditRecord =
-        appendWithActor(actor, action, AuditResult.OK, detail)
+    fun ok(
+        action: String,
+        detail: Map<String, String> = emptyMap(),
+    ): AuditRecord = appendWithActor(actor, action, AuditResult.OK, detail)
 
     /** 记录一个"失败"的操作（含原因）。 */
-    fun fail(action: String, reason: String, detail: Map<String, String> = emptyMap()): AuditRecord =
-        appendWithActor(actor, action, AuditResult.FAILED, detail + mapOf("reason" to reason))
+    fun fail(
+        action: String,
+        reason: String,
+        detail: Map<String, String> = emptyMap(),
+    ): AuditRecord = appendWithActor(actor, action, AuditResult.FAILED, detail + mapOf("reason" to reason))
 }
 
 /**

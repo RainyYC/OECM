@@ -36,10 +36,10 @@ import com.oecm.host.security.DeviceCredential
 import com.oecm.host.security.Log
 import com.oecm.host.security.Logs
 import com.oecm.host.store.NetworkAttachmentRow
-import com.oecm.host.store.NetworkTopologyLinkRow
-import com.oecm.host.store.NetworkTopologyNodeRow
 import com.oecm.host.store.NetworkOxcRow
+import com.oecm.host.store.NetworkTopologyLinkRow
 import com.oecm.host.store.NetworkTopologyMetaRow
+import com.oecm.host.store.NetworkTopologyNodeRow
 import com.oecm.host.store.SqliteStore
 import com.oecm.southbound.model.DeviceRef
 import com.oecm.southbound.transport.NetconfTransport
@@ -62,7 +62,10 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 导入响应 summary 之外的绑定提示（不阻断拓扑保存）。 */
-internal data class ImportWarning(val oxcIp: String, val code: String)
+internal data class ImportWarning(
+    val oxcIp: String,
+    val code: String,
+)
 
 internal sealed interface TopologyImportOutcome {
     data class Success(
@@ -92,7 +95,10 @@ internal data class RefreshAccepted(
 )
 
 internal sealed interface RefreshOutcome {
-    data class Accepted(val value: RefreshAccepted) : RefreshOutcome
+    data class Accepted(
+        val value: RefreshAccepted,
+    ) : RefreshOutcome
+
     data object NotImported : RefreshOutcome
 }
 
@@ -111,7 +117,6 @@ internal class OxcTopologyService(
     private val maxConcurrentReads: Int = DEFAULT_MAX_CONCURRENT_READS,
     private val autoSchedule: Boolean = true,
 ) : AutoCloseable {
-
     private val log: Log = Logs.logger("app.oxc-topology")
     private val stateLock = Any()
     private val importLock = Any()
@@ -179,7 +184,9 @@ internal class OxcTopologyService(
     internal var switchLoadJsonProvider: (() -> String)? = null
 
     /** 最近一次设备成功/失败读数的尝试序号（测试/诊断用）。 */
-    private val attemptCounter = java.util.concurrent.atomic.AtomicLong(0)
+    private val attemptCounter =
+        java.util.concurrent.atomic
+            .AtomicLong(0)
 
     // ========================================================================
     // 生命周期
@@ -212,27 +219,39 @@ internal class OxcTopologyService(
     // 导入
     // ========================================================================
 
-    fun importJson(body: String, expectedRevision: Long? = null): TopologyImportOutcome {
-        val parsed = when (val r = OxcTopologyImport.parse(body)) {
-            is ImportParseResult.Failed -> return TopologyImportOutcome.Failure(
-                status = r.status, code = r.code, message = r.message,
-                path = r.path, requestId = r.requestId,
-            )
-            is ImportParseResult.Ok -> r.value
-        }
-        val warnings = parsed.oxcs.mapNotNull { oxc ->
-            val code = runCatching { resolveBinding(oxc.oxcIp).errorCode }.getOrNull()
-            code?.let { ImportWarning(oxc.oxcIp, it) }
-        }
-        synchronized(importLock) {
-            val existing = try {
-                store.networkTopology.meta()
-            } catch (e: Throwable) {
-                log.error("读取当前组网拓扑元数据失败", e)
-                return TopologyImportOutcome.Failure(
-                    500, "persist_failed", "读取当前组网版本失败，未替换", requestId = parsed.requestId,
+    fun importJson(
+        body: String,
+        expectedRevision: Long? = null,
+    ): TopologyImportOutcome {
+        val parsed =
+            when (val r = OxcTopologyImport.parse(body)) {
+                is ImportParseResult.Failed -> return TopologyImportOutcome.Failure(
+                    status = r.status,
+                    code = r.code,
+                    message = r.message,
+                    path = r.path,
+                    requestId = r.requestId,
                 )
+                is ImportParseResult.Ok -> r.value
             }
+        val warnings =
+            parsed.oxcs.mapNotNull { oxc ->
+                val code = runCatching { resolveBinding(oxc.oxcIp).errorCode }.getOrNull()
+                code?.let { ImportWarning(oxc.oxcIp, it) }
+            }
+        synchronized(importLock) {
+            val existing =
+                try {
+                    store.networkTopology.meta()
+                } catch (e: Throwable) {
+                    log.error("读取当前组网拓扑元数据失败", e)
+                    return TopologyImportOutcome.Failure(
+                        500,
+                        "persist_failed",
+                        "读取当前组网版本失败，未替换",
+                        requestId = parsed.requestId,
+                    )
+                }
             val existingRevision = existing?.revision ?: 0L
             if (expectedRevision != null && expectedRevision != existingRevision) {
                 return TopologyImportOutcome.Failure(
@@ -243,14 +262,21 @@ internal class OxcTopologyService(
                     revision = existingRevision,
                 )
             }
-            val digest = topologySemanticDigest(
-                parsed.version, parsed.oxcs, parsed.attachments, parsed.nodes, parsed.links,
-            )
+            val digest =
+                topologySemanticDigest(
+                    parsed.version,
+                    parsed.oxcs,
+                    parsed.attachments,
+                    parsed.nodes,
+                    parsed.links,
+                )
             val unchanged = existing != null && existing.digest == digest && existing.version == parsed.version
             if (unchanged) {
                 runCatching { store.networkTopology.touchRequestId(parsed.requestId) }
                     .onFailure { log.warn("更新最近请求标识失败（拓扑与 revision 未变）：${it::class.simpleName}") }
-                log.info("组网拓扑语义未变：revision=${existing!!.revision} oxc=${parsed.oxcs.size} ports=${parsed.attachments.size}")
+                log.info(
+                    "组网拓扑语义未变：revision=${existing!!.revision} oxc=${parsed.oxcs.size} ports=${parsed.attachments.size}",
+                )
                 return TopologyImportOutcome.Success(
                     requestId = parsed.requestId,
                     revision = existing!!.revision,
@@ -261,50 +287,58 @@ internal class OxcTopologyService(
             }
             val newRevision = existingRevision + 1
             val nowMs = clock.millis()
-            val meta = NetworkTopologyMetaRow(
-                revision = newRevision,
-                digest = digest,
-                version = parsed.version,
-                importedAt = nowMs,
-                lastRequestId = parsed.requestId,
-            )
-            val oxcRows = parsed.oxcs.map { NetworkOxcRow(it.oxcIp, it.portNum) }
-            val attRows = parsed.attachments.map {
-                NetworkAttachmentRow(
-                    oxcIp = it.oxcIp,
-                    portNo = it.portNo,
-                    switchId = it.switchId,
-                    switchPortId = it.switchPortId,
-                    switchKind = it.switchKind.name,
-                    groupId = it.groupId,
+            val meta =
+                NetworkTopologyMetaRow(
+                    revision = newRevision,
+                    digest = digest,
+                    version = parsed.version,
+                    importedAt = nowMs,
+                    lastRequestId = parsed.requestId,
                 )
-            }
-            val nodeRows = parsed.nodes.map {
-                NetworkTopologyNodeRow(it.nodeId, it.role.name, it.groupId)
-            }
-            val linkRows = parsed.links.map {
-                NetworkTopologyLinkRow(it.aNodeId, it.aPortId, it.bNodeId, it.bPortId)
-            }
+            val oxcRows = parsed.oxcs.map { NetworkOxcRow(it.oxcIp, it.portNum) }
+            val attRows =
+                parsed.attachments.map {
+                    NetworkAttachmentRow(
+                        oxcIp = it.oxcIp,
+                        portNo = it.portNo,
+                        switchId = it.switchId,
+                        switchPortId = it.switchPortId,
+                        switchKind = it.switchKind.name,
+                        groupId = it.groupId,
+                    )
+                }
+            val nodeRows =
+                parsed.nodes.map {
+                    NetworkTopologyNodeRow(it.nodeId, it.role.name, it.groupId)
+                }
+            val linkRows =
+                parsed.links.map {
+                    NetworkTopologyLinkRow(it.aNodeId, it.aPortId, it.bNodeId, it.bPortId)
+                }
             try {
                 store.networkTopology.replace(meta, oxcRows, attRows, nodeRows, linkRows)
             } catch (e: Throwable) {
                 log.error("组网拓扑持久化失败（revision 未切换，旧快照保持不变）", e)
                 return TopologyImportOutcome.Failure(
-                    500, "persist_failed", "组网拓扑持久化失败，未替换当前组网",
-                    requestId = parsed.requestId, revision = existingRevision,
+                    500,
+                    "persist_failed",
+                    "组网拓扑持久化失败，未替换当前组网",
+                    requestId = parsed.requestId,
+                    revision = existingRevision,
                 )
             }
-            val topology = NormalizedTopology(
-                revision = newRevision,
-                version = parsed.version,
-                digest = digest,
-                importedAt = Instant.ofEpochMilli(nowMs),
-                oxcs = parsed.oxcs,
-                attachments = parsed.attachments,
-                nodes = parsed.nodes,
-                links = parsed.links,
-                switches = parsed.switches,
-            )
+            val topology =
+                NormalizedTopology(
+                    revision = newRevision,
+                    version = parsed.version,
+                    digest = digest,
+                    importedAt = Instant.ofEpochMilli(nowMs),
+                    oxcs = parsed.oxcs,
+                    attachments = parsed.attachments,
+                    nodes = parsed.nodes,
+                    links = parsed.links,
+                    switches = parsed.switches,
+                )
             synchronized(stateLock) {
                 installTopologyLocked(topology, bumpSeq = true)
             }
@@ -331,9 +365,10 @@ internal class OxcTopologyService(
     fun requestRefresh(): RefreshOutcome {
         synchronized(stateLock) {
             val st = current ?: return RefreshOutcome.NotImported
-            val running = st.manualRound?.takeIf {
-                it.status == "RUNNING" && it.revision == st.topology.revision
-            }
+            val running =
+                st.manualRound?.takeIf {
+                    it.status == "RUNNING" && it.revision == st.topology.revision
+                }
             if (running != null) {
                 return RefreshOutcome.Accepted(
                     RefreshAccepted(202, st.topology.revision, running.id, accepted = true, coalesced = true),
@@ -357,40 +392,43 @@ internal class OxcTopologyService(
 
     /** GET /api/network/topology/view 的完整 JSON（只读缓存；不触发 NETCONF）。 */
     fun viewJson(): String {
-        val rendered = synchronized(stateLock) {
-            val st = current ?: return """{"state":"NOT_IMPORTED","revision":0}"""
-            val now = clock.instant()
-            var statusChanged = false
-            val inputs = LinkedHashMap<String, DeviceViewInput>(st.devices.size)
-            for ((ip, rt) in st.devices) {
-                val state = DeviceSnapshotState(
-                    attachments = rt.attachments,
-                    lastSuccess = rt.lastSuccess,
-                    lastErrorCode = rt.lastErrorCode,
-                    lastErrorBindingInvalid = rt.lastErrorBindingInvalid,
-                )
-                val status = OxcTopologyStatus.compute(state, now, freshnessMs, staleRetentionMs)
-                if (status != rt.lastPublishedStatus) {
-                    rt.lastPublishedStatus = status
-                    statusChanged = true
+        val rendered =
+            synchronized(stateLock) {
+                val st = current ?: return """{"state":"NOT_IMPORTED","revision":0}"""
+                val now = clock.instant()
+                var statusChanged = false
+                val inputs = LinkedHashMap<String, DeviceViewInput>(st.devices.size)
+                for ((ip, rt) in st.devices) {
+                    val state =
+                        DeviceSnapshotState(
+                            attachments = rt.attachments,
+                            lastSuccess = rt.lastSuccess,
+                            lastErrorCode = rt.lastErrorCode,
+                            lastErrorBindingInvalid = rt.lastErrorBindingInvalid,
+                        )
+                    val status = OxcTopologyStatus.compute(state, now, freshnessMs, staleRetentionMs)
+                    if (status != rt.lastPublishedStatus) {
+                        rt.lastPublishedStatus = status
+                        statusChanged = true
+                    }
+                    inputs[ip] = DeviceViewInput(state, slots[ip]?.active != null)
                 }
-                inputs[ip] = DeviceViewInput(state, slots[ip]?.active != null)
+                if (statusChanged) st.snapshotSeq++
+                val manual = st.manualRound?.let { ManualRefreshView(it.id, it.status, it.finishedAt) }
+                val view =
+                    OxcTopologyViewBuilder.build(
+                        topology = st.topology,
+                        inputs = inputs,
+                        now = now,
+                        instanceId = instanceId,
+                        snapshotSeq = st.snapshotSeq,
+                        refreshIntervalMs = refreshIntervalMs,
+                        freshnessMs = freshnessMs,
+                        staleRetentionMs = staleRetentionMs,
+                        manualRefresh = manual,
+                    )
+                OxcTopologyViewBuilder.render(view)
             }
-            if (statusChanged) st.snapshotSeq++
-            val manual = st.manualRound?.let { ManualRefreshView(it.id, it.status, it.finishedAt) }
-            val view = OxcTopologyViewBuilder.build(
-                topology = st.topology,
-                inputs = inputs,
-                now = now,
-                instanceId = instanceId,
-                snapshotSeq = st.snapshotSeq,
-                refreshIntervalMs = refreshIntervalMs,
-                freshnessMs = freshnessMs,
-                staleRetentionMs = staleRetentionMs,
-                manualRefresh = manual,
-            )
-            OxcTopologyViewBuilder.render(view)
-        }
         val loadJson = switchLoadJsonProvider?.invoke() ?: return rendered
         return if (rendered.endsWith("}")) {
             rendered.dropLast(1) + ",\"switchLoad\":" + loadJson + "}"
@@ -409,48 +447,70 @@ internal class OxcTopologyService(
 
     private fun loadStateFromStore(): ServiceState? {
         val meta = store.networkTopology.meta() ?: return null
-        val oxcs = store.networkTopology.oxcs().map { OxcNode(it.oxcIp, it.portNum) }.sortedBy { it.oxcIp }
-        val attachments = store.networkTopology.attachments().map {
-            OxcAttachment(
-                oxcIp = it.oxcIp,
-                portNo = it.portNo,
-                switchId = it.switchId,
-                switchPortId = it.switchPortId,
-                switchKind = runCatching { SwitchKind.valueOf(it.switchKind) }.getOrDefault(SwitchKind.LEAF),
-                groupId = it.groupId,
+        val oxcs =
+            store.networkTopology
+                .oxcs()
+                .map { OxcNode(it.oxcIp, it.portNum) }
+                .sortedBy { it.oxcIp }
+        val attachments =
+            store.networkTopology
+                .attachments()
+                .map {
+                    OxcAttachment(
+                        oxcIp = it.oxcIp,
+                        portNo = it.portNo,
+                        switchId = it.switchId,
+                        switchPortId = it.switchPortId,
+                        switchKind = runCatching { SwitchKind.valueOf(it.switchKind) }.getOrDefault(SwitchKind.LEAF),
+                        groupId = it.groupId,
+                    )
+                }.sortedWith(compareBy<OxcAttachment> { it.oxcIp }.thenBy { it.portNo })
+        val topology =
+            NormalizedTopology(
+                revision = meta.revision,
+                version = meta.version,
+                digest = meta.digest,
+                importedAt = Instant.ofEpochMilli(meta.importedAt),
+                oxcs = oxcs,
+                attachments = attachments,
+                nodes =
+                    store.networkTopology
+                        .nodes()
+                        .map { row ->
+                            val role = runCatching { NodeRole.valueOf(row.role) }.getOrDefault(NodeRole.UNKNOWN)
+                            TopologyNode(row.nodeId, role, row.groupId)
+                        }.sortedWith(compareBy<TopologyNode> { it.nodeId }),
+                links =
+                    store.networkTopology
+                        .links()
+                        .map {
+                            TopologyLink(it.aNodeId, it.aPortId, it.bNodeId, it.bPortId)
+                        }.map { canonicalLink(it) }
+                        .distinct()
+                        .sortedWith(
+                            compareBy<TopologyLink> { it.aNodeId }
+                                .thenBy(UTF8_ORDER) { it.aPortId }
+                                .thenBy(UTF8_ORDER) { it.bNodeId }
+                                .thenBy(UTF8_ORDER) { it.bPortId },
+                        ),
+                switches =
+                    store.networkTopology
+                        .nodes()
+                        .mapNotNull { row ->
+                            when (row.role) {
+                                NodeRole.LEAF.name -> TopologySwitch(row.nodeId, SwitchKind.LEAF, row.groupId ?: "")
+                                NodeRole.SPINE.name -> TopologySwitch(row.nodeId, SwitchKind.SPINE, row.groupId ?: "")
+                                else -> null
+                            }
+                        }.sortedWith(compareBy<TopologySwitch> { it.nodeId }),
             )
-        }.sortedWith(compareBy<OxcAttachment> { it.oxcIp }.thenBy { it.portNo })
-        val topology = NormalizedTopology(
-            revision = meta.revision,
-            version = meta.version,
-            digest = meta.digest,
-            importedAt = Instant.ofEpochMilli(meta.importedAt),
-            oxcs = oxcs,
-            attachments = attachments,
-            nodes = store.networkTopology.nodes().map { row ->
-                val role = runCatching { NodeRole.valueOf(row.role) }.getOrDefault(NodeRole.UNKNOWN)
-                TopologyNode(row.nodeId, role, row.groupId)
-            }.sortedWith(compareBy<TopologyNode> { it.nodeId }),
-            links = store.networkTopology.links().map {
-                TopologyLink(it.aNodeId, it.aPortId, it.bNodeId, it.bPortId)
-            }.map { canonicalLink(it) }
-                .distinct()
-                .sortedWith(compareBy<TopologyLink> { it.aNodeId }
-                    .thenBy(UTF8_ORDER) { it.aPortId }
-                    .thenBy(UTF8_ORDER) { it.bNodeId }
-                    .thenBy(UTF8_ORDER) { it.bPortId }),
-            switches = store.networkTopology.nodes().mapNotNull { row ->
-                when (row.role) {
-                    NodeRole.LEAF.name -> TopologySwitch(row.nodeId, SwitchKind.LEAF, row.groupId ?: "")
-                    NodeRole.SPINE.name -> TopologySwitch(row.nodeId, SwitchKind.SPINE, row.groupId ?: "")
-                    else -> null
-                }
-            }.sortedWith(compareBy<TopologySwitch> { it.nodeId }),
-        )
         return buildState(topology, snapshotSeq = 0)
     }
 
-    private fun buildState(topology: NormalizedTopology, snapshotSeq: Long): ServiceState {
+    private fun buildState(
+        topology: NormalizedTopology,
+        snapshotSeq: Long,
+    ): ServiceState {
         val index = TopologyIndex(topology)
         val devices = LinkedHashMap<String, DeviceRuntime>()
         for ((ip, atts) in index.attachmentsSortedByOxc) {
@@ -460,7 +520,10 @@ internal class OxcTopologyService(
     }
 
     /** 切换拓扑：替换当前只读状态，并立即为新版本有映射的设备发起首轮读取。 */
-    private fun installTopologyLocked(topology: NormalizedTopology, bumpSeq: Boolean) {
+    private fun installTopologyLocked(
+        topology: NormalizedTopology,
+        bumpSeq: Boolean,
+    ) {
         val seq = (current?.snapshotSeq ?: 0L) + if (bumpSeq) 1 else 0
         val newState = buildState(topology, seq)
         current = newState
@@ -482,7 +545,10 @@ internal class OxcTopologyService(
         for (ip in st.devices.keys.toList()) launchDeviceLocked(st, ip)
     }
 
-    private fun launchDeviceLocked(st: ServiceState, oxcIp: String) {
+    private fun launchDeviceLocked(
+        st: ServiceState,
+        oxcIp: String,
+    ) {
         if (closed.get()) return
         if (!st.devices.containsKey(oxcIp)) return
         val slot = slots.getOrPut(oxcIp) { DeviceSlot() }
@@ -491,26 +557,36 @@ internal class OxcTopologyService(
         val active = ActiveRead(revision, attemptCounter.incrementAndGet())
         slot.active = active
         scope.launch {
-            val outcome = try {
-                performAttempt(oxcIp)
-            } catch (c: CancellationException) {
-                throw c
-            } catch (e: Throwable) {
-                log.warn("组网设备读取任务异常（oxc=$oxcIp revision=$revision）：${e::class.simpleName}")
-                AttemptOutcome.Failure(
-                    token = ERROR_TOKEN,
-                    code = "cross_links_unavailable",
-                    bindingInvalid = false,
-                )
-            }
+            val outcome =
+                try {
+                    performAttempt(oxcIp)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (e: Throwable) {
+                    log.warn("组网设备读取任务异常（oxc=$oxcIp revision=$revision）：${e::class.simpleName}")
+                    AttemptOutcome.Failure(
+                        token = ERROR_TOKEN,
+                        code = "cross_links_unavailable",
+                        bindingInvalid = false,
+                    )
+                }
             finishAttempt(oxcIp, revision, active, outcome)
         }
     }
 
     private sealed interface AttemptOutcome {
         val token: String
-        data class Success(override val token: String, val reading: CrossLinksReading) : AttemptOutcome
-        data class Failure(override val token: String, val code: String, val bindingInvalid: Boolean) : AttemptOutcome
+
+        data class Success(
+            override val token: String,
+            val reading: CrossLinksReading,
+        ) : AttemptOutcome
+
+        data class Failure(
+            override val token: String,
+            val code: String,
+            val bindingInvalid: Boolean,
+        ) : AttemptOutcome
     }
 
     private class Binding(
@@ -521,12 +597,13 @@ internal class OxcTopologyService(
     )
 
     private suspend fun performAttempt(oxcIp: String): AttemptOutcome {
-        val binding = try {
-            resolveBinding(oxcIp)
-        } catch (e: Throwable) {
-            log.warn("组网设备绑定检查失败（oxc=$oxcIp）：${e::class.simpleName}")
-            return AttemptOutcome.Failure(ERROR_TOKEN, "cross_links_unavailable", bindingInvalid = false)
-        }
+        val binding =
+            try {
+                resolveBinding(oxcIp)
+            } catch (e: Throwable) {
+                log.warn("组网设备绑定检查失败（oxc=$oxcIp）：${e::class.simpleName}")
+                return AttemptOutcome.Failure(ERROR_TOKEN, "cross_links_unavailable", bindingInvalid = false)
+            }
         if (binding.errorCode != null || binding.allowed == null) {
             return AttemptOutcome.Failure(
                 token = binding.token,
@@ -535,18 +612,20 @@ internal class OxcTopologyService(
             )
         }
         val allowed = binding.allowed
-        val transport = try {
-            transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
-        } catch (e: Throwable) {
-            log.warn("组网设备建传输失败（oxc=$oxcIp）：${e::class.simpleName}")
-            return AttemptOutcome.Failure(binding.token, "cross_links_unavailable", bindingInvalid = false)
-        }
+        val transport =
+            try {
+                transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
+            } catch (e: Throwable) {
+                log.warn("组网设备建传输失败（oxc=$oxcIp）：${e::class.simpleName}")
+                return AttemptOutcome.Failure(binding.token, "cross_links_unavailable", bindingInvalid = false)
+            }
         return try {
             readPermits.withPermit {
-                val reading = withTimeout(readTimeoutMs) {
-                    NetconfSnapshotLoader(transportFor = { transport }, clock = clock)
-                        .loadCrossLinks(DeviceRef(allowed.profile.id))
-                }
+                val reading =
+                    withTimeout(readTimeoutMs) {
+                        NetconfSnapshotLoader(transportFor = { transport }, clock = clock)
+                            .loadCrossLinks(DeviceRef(allowed.profile.id))
+                    }
                 AttemptOutcome.Success(binding.token, reading)
             }
         } catch (_: TimeoutCancellationException) {
@@ -589,11 +668,15 @@ internal class OxcTopologyService(
                         } else {
                             when (outcome) {
                                 is AttemptOutcome.Success -> {
-                                    rt.lastSuccess = LinksSuccess(
-                                        takenAt = outcome.reading.takenAt,
-                                        links = outcome.reading.links,
-                                        missingPaths = outcome.reading.missingPaths.map { it.value }.sorted(),
-                                    )
+                                    rt.lastSuccess =
+                                        LinksSuccess(
+                                            takenAt = outcome.reading.takenAt,
+                                            links = outcome.reading.links,
+                                            missingPaths =
+                                                outcome.reading.missingPaths
+                                                    .map { it.value }
+                                                    .sorted(),
+                                        )
                                     rt.lastErrorCode = null
                                     rt.lastErrorBindingInvalid = false
                                     rt.lastAttemptSucceeded = true
@@ -607,15 +690,18 @@ internal class OxcTopologyService(
                         }
                         rt.attemptSeq++
                         val now = clock.instant()
-                        rt.lastPublishedStatus = OxcTopologyStatus.compute(
-                            DeviceSnapshotState(
-                                attachments = rt.attachments,
-                                lastSuccess = rt.lastSuccess,
-                                lastErrorCode = rt.lastErrorCode,
-                                lastErrorBindingInvalid = rt.lastErrorBindingInvalid,
-                            ),
-                            now, freshnessMs, staleRetentionMs,
-                        )
+                        rt.lastPublishedStatus =
+                            OxcTopologyStatus.compute(
+                                DeviceSnapshotState(
+                                    attachments = rt.attachments,
+                                    lastSuccess = rt.lastSuccess,
+                                    lastErrorCode = rt.lastErrorCode,
+                                    lastErrorBindingInvalid = rt.lastErrorBindingInvalid,
+                                ),
+                                now,
+                                freshnessMs,
+                                staleRetentionMs,
+                            )
                         st.snapshotSeq++
                         updateManualRoundLocked(st, now)
                     } else {
@@ -634,24 +720,30 @@ internal class OxcTopologyService(
         }
     }
 
-    private fun updateManualRoundLocked(st: ServiceState, now: Instant) {
+    private fun updateManualRoundLocked(
+        st: ServiceState,
+        now: Instant,
+    ) {
         val round = st.manualRound ?: return
         if (round.status != "RUNNING" || round.revision != st.topology.revision) return
-        val complete = round.targetAttempts.all { (ip, target) ->
-            val rt = st.devices[ip]
-            rt != null && rt.attemptSeq >= target
-        }
+        val complete =
+            round.targetAttempts.all { (ip, target) ->
+                val rt = st.devices[ip]
+                rt != null && rt.attemptSeq >= target
+            }
         if (!complete) return
-        val outcomes = round.targetAttempts.keys.mapNotNull { ip ->
-            st.devices[ip]?.takeIf { it.attemptSeq >= (round.targetAttempts[ip] ?: 0) }?.lastAttemptSucceeded
-        }
+        val outcomes =
+            round.targetAttempts.keys.mapNotNull { ip ->
+                st.devices[ip]?.takeIf { it.attemptSeq >= (round.targetAttempts[ip] ?: 0) }?.lastAttemptSucceeded
+            }
         val success = outcomes.count { it == true }
-        round.status = when {
-            outcomes.isEmpty() -> "DONE"
-            success == outcomes.size -> "DONE"
-            success == 0 -> "FAILED"
-            else -> "PARTIAL"
-        }
+        round.status =
+            when {
+                outcomes.isEmpty() -> "DONE"
+                success == outcomes.size -> "DONE"
+                success == 0 -> "FAILED"
+                else -> "PARTIAL"
+            }
         round.finishedAt = now
         st.snapshotSeq++
     }
@@ -669,29 +761,36 @@ internal class OxcTopologyService(
         }
         val p = matches.single()
         val rec = cat.dynamicOf(p.id)
-        val token = buildString {
-            append(p.id).append('|').append(p.host).append('|').append(p.port)
-            append('|').append(credentialToken(p.credential))
-            append('|').append(rec?.fingerprint ?: "")
-            append('|').append(rec?.createdAt?.toString() ?: "")
-        }
+        val token =
+            buildString {
+                append(p.id)
+                    .append('|')
+                    .append(p.host)
+                    .append('|')
+                    .append(p.port)
+                append('|').append(credentialToken(p.credential))
+                append('|').append(rec?.fingerprint ?: "")
+                append('|').append(rec?.createdAt?.toString() ?: "")
+            }
         return when (val decision = DeviceRegistry.of(profiles).decide(p.id) { env[it] }) {
             is ConnectDecision.Refused -> {
-                val code = when (decision.reason) {
-                    RefusalReason.HOST_KEY_UNCONFIGURED -> "trust_not_confirmed"
-                    RefusalReason.CREDENTIAL_UNAVAILABLE -> "credential_unavailable"
-                    RefusalReason.UNKNOWN_DEVICE -> "not_managed"
-                }
+                val code =
+                    when (decision.reason) {
+                        RefusalReason.HOST_KEY_UNCONFIGURED -> "trust_not_confirmed"
+                        RefusalReason.CREDENTIAL_UNAVAILABLE -> "credential_unavailable"
+                        RefusalReason.UNKNOWN_DEVICE -> "not_managed"
+                    }
                 Binding(token, code, bindingInvalid = true, allowed = null)
             }
             is ConnectDecision.Allowed -> Binding(token, null, bindingInvalid = false, allowed = decision)
         }
     }
 
-    private fun credentialToken(ref: CredentialRef): String = when (ref) {
-        is CredentialRef.Store -> "store:${ref.storeKey}"
-        is CredentialRef.Env -> "env:${ref.host}"
-    }
+    private fun credentialToken(ref: CredentialRef): String =
+        when (ref) {
+            is CredentialRef.Store -> "store:${ref.storeKey}"
+            is CredentialRef.Env -> "env:${ref.host}"
+        }
 
     companion object {
         const val DEFAULT_REFRESH_INTERVAL_MS: Long = 10_000

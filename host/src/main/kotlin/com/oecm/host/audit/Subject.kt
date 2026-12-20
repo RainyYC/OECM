@@ -72,7 +72,6 @@ package com.oecm.host.audit
  *    后者对同一次操作可能为空（无 API 请求的写），但主体**永远不能为空**。
  */
 sealed interface Subject {
-
     /** 用于日志与审计落盘的稳定短标识，如 `user:alice` / `plugin:cross-mgmt#job-7`。 */
     val id: String
 
@@ -82,7 +81,9 @@ sealed interface Subject {
      * @param userId 操作者标识（来自鉴权层，§9.8）。**不得**为空或 "unknown"——
      *               若鉴权信息不可得，调用方应改用 [System]，而不是伪造一个人。
      */
-    data class User(val userId: String) : Subject {
+    data class User(
+        val userId: String,
+    ) : Subject {
         init {
             require(userId.isNotBlank()) { "User 主体的 userId 不得为空（§9.1 who 不可匿名）" }
         }
@@ -106,7 +107,10 @@ sealed interface Subject {
      *                 `pluginId+"-start"` 之类都会被 init 拒绝或制造误导。
      *                 区分"没有作业"与"作业叫 unknown"，正是本字段可空的原因（见文件头）。
      */
-    data class Plugin(val pluginId: String, val jobId: String? = null) : Subject {
+    data class Plugin(
+        val pluginId: String,
+        val jobId: String? = null,
+    ) : Subject {
         init {
             require(pluginId.isNotBlank()) { "Plugin 主体的 pluginId 不得为空" }
             // ⚠️ 只拒绝"看起来像作业名但不是"的值：null 是合法的"没有作业"，
@@ -131,7 +135,9 @@ sealed interface Subject {
      *              **必填**：System 是最容易被写成"垃圾桶"的主体
      *              （这正是本设计要避免的——见文件头注释），故强制带作业名。
      */
-    data class System(val jobId: String) : Subject {
+    data class System(
+        val jobId: String,
+    ) : Subject {
         init {
             require(jobId.isNotBlank()) { "System 主体的 jobId 不得为空（否则退化为不可追责的占位符）" }
         }
@@ -146,12 +152,13 @@ sealed interface Subject {
          * ⚠️ 生成路径**不得**用本方法：生产代码一律走三个 data class 的构造器，
          *    避免"字符串拼装主体"这种无法被编译器检查的写法。
          */
-        fun parseOrNull(id: String): Subject? = when {
-            id.startsWith("user:") -> id.removePrefix("user:").takeIf { it.isNotBlank() }?.let(::User)
-            id.startsWith("plugin:") -> parsePluginOrNull(id.removePrefix("plugin:"))
-            id.startsWith("system:") -> id.removePrefix("system:").takeIf { it.isNotBlank() }?.let(::System)
-            else -> null
-        }
+        fun parseOrNull(id: String): Subject? =
+            when {
+                id.startsWith("user:") -> id.removePrefix("user:").takeIf { it.isNotBlank() }?.let(::User)
+                id.startsWith("plugin:") -> parsePluginOrNull(id.removePrefix("plugin:"))
+                id.startsWith("system:") -> id.removePrefix("system:").takeIf { it.isNotBlank() }?.let(::System)
+                else -> null
+            }
 
         /**
          * 解析 `plugin:` 之后的剩余部分：`<pluginId>`（无作业）或 `<pluginId>#<jobId>`（有作业）。
@@ -167,8 +174,11 @@ sealed interface Subject {
                 else -> {
                     val pluginId = rest.substring(0, sep)
                     val jobId = rest.substring(sep + 1)
-                    if (pluginId.isBlank() || jobId.isBlank()) null
-                    else Subject.Plugin(pluginId, jobId)
+                    if (pluginId.isBlank() || jobId.isBlank()) {
+                        null
+                    } else {
+                        Subject.Plugin(pluginId, jobId)
+                    }
                 }
             }
         }

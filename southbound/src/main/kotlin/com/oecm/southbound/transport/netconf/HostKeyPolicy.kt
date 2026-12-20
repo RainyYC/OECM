@@ -38,7 +38,6 @@ import java.util.Base64
  *  - [InsecureAcceptAnyHostKey]：不回答这个问题（等价于不校验）。仅开发/测试。
  */
 sealed interface HostKeyPolicy {
-
     /**
      * 用 known_hosts 文件校验（严格）。
      *
@@ -49,7 +48,9 @@ sealed interface HostKeyPolicy {
      *
      * 文件里的 hashed 条目（`|1|salt|hash`）由 MINA 的解析器处理，本层不自己解析格式。
      */
-    data class KnownHosts(val path: Path) : HostKeyPolicy {
+    data class KnownHosts(
+        val path: Path,
+    ) : HostKeyPolicy {
         init {
             require(path.toString().isNotBlank()) { "known_hosts 路径不得为空" }
         }
@@ -70,7 +71,9 @@ sealed interface HostKeyPolicy {
      *
      * @param path 信任库路径。建议放在只有运维可写的位置（本实现新建时设为 0600）。
      */
-    data class TrustOnFirstUse(val path: Path) : HostKeyPolicy {
+    data class TrustOnFirstUse(
+        val path: Path,
+    ) : HostKeyPolicy {
         init {
             require(path.toString().isNotBlank()) { "TOFU 信任库路径不得为空" }
         }
@@ -84,7 +87,9 @@ sealed interface HostKeyPolicy {
      * ⚠️ 空集合是**拒绝一切**而不是"接受一切"：集合为空多半是配置漏了，
      *    此时必须 fail-closed。这一点由 `init` 里拒绝空集合进一步强化（早失败、错得明显）。
      */
-    data class Fingerprints(val allowed: Set<String>) : HostKeyPolicy {
+    data class Fingerprints(
+        val allowed: Set<String>,
+    ) : HostKeyPolicy {
         init {
             require(allowed.isNotEmpty()) {
                 "指纹白名单为空 = 谁都连不上（fail-closed）。若确实不想校验，请显式用 " +
@@ -149,7 +154,6 @@ sealed interface HostKeyPolicy {
  *    这条一致性有实测断言钉住（用一个真密钥 + `ssh-keygen` 的输出做 fixture）。
  */
 object HostKeyFingerprint {
-
     /** 计算 OpenSSH 风格的指纹（`SHA256:...`）。 */
     fun of(key: PublicKey): String = KeyUtils.getFingerPrint(key)
 
@@ -167,7 +171,10 @@ object HostKeyFingerprint {
     }
 
     /** 白名单里是否有与 [actual] 相等的指纹。 */
-    fun matchesAny(actual: String, allowed: Set<String>): Boolean {
+    fun matchesAny(
+        actual: String,
+        allowed: Set<String>,
+    ): Boolean {
         val a = normalize(actual)
         return allowed.any { normalize(it) == a }
     }
@@ -202,17 +209,26 @@ object HostKeyFingerprint {
      * ⚠️ 端口非 22 时必须用 `[host]:port` 形式（OpenSSH 约定），
      *    NETCONF 用的是 830——写错的后果是"明明加了条目却还是拒绝"，非常难查。
      */
-    fun knownHostsLine(host: String, port: Int, key: PublicKey): String {
+    fun knownHostsLine(
+        host: String,
+        port: Int,
+        key: PublicKey,
+    ): String {
         val hostPattern = if (port == 22) host else "[$host]:$port"
         return "$hostPattern ${PublicKeyEntry.toString(key)}"
     }
 
     /** 从一条 known_hosts/key 行里取出 base64 公钥体（用于比较密钥是否相同）。 */
-    internal fun base64Of(entry: Any): String? = when (entry) {
-        is org.apache.sshd.common.config.keys.AuthorizedKeyEntry ->
-            entry.toString().trim().split(Regex("\\s+")).getOrNull(1)
-        else -> null
-    }
+    internal fun base64Of(entry: Any): String? =
+        when (entry) {
+            is org.apache.sshd.common.config.keys.AuthorizedKeyEntry ->
+                entry
+                    .toString()
+                    .trim()
+                    .split(Regex("\\s+"))
+                    .getOrNull(1)
+            else -> null
+        }
 
     /** 供测试构造假指纹（**不是**任何真实密钥的指纹）。 */
     internal fun dummy(seed: String): String =

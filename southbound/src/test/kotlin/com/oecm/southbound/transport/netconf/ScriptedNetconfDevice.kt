@@ -28,12 +28,13 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal class ScriptedNetconfDevice(
     /** 设备通告的能力。默认含 base:1.1（与 mock-device 一致）。 */
-    private val capabilities: List<String> = listOf(
-        "urn:ietf:params:netconf:base:1.0",
-        "urn:ietf:params:netconf:base:1.1",
-        "urn:ietf:params:netconf:capability:candidate:1.0",
-        "urn:ietf:params:netconf:capability:confirmed-commit:1.1",
-    ),
+    private val capabilities: List<String> =
+        listOf(
+            "urn:ietf:params:netconf:base:1.0",
+            "urn:ietf:params:netconf:base:1.1",
+            "urn:ietf:params:netconf:capability:candidate:1.0",
+            "urn:ietf:params:netconf:capability:confirmed-commit:1.1",
+        ),
     private val sessionId: Int = 4242,
     /**
      * 是否支持分块。false = 模拟只支持 1.0 的老设备：**全程 `]]>]]>`**。
@@ -62,7 +63,6 @@ internal class ScriptedNetconfDevice(
      */
     private val beforeFirstReadGate: CountDownLatch? = null,
 ) : AutoCloseable {
-
     internal data class ReceivedRpc(
         val xml: String,
         val operation: String?,
@@ -115,16 +115,19 @@ internal class ScriptedNetconfDevice(
     private val closed = AtomicBoolean(false)
 
     /** 设备线程的异常（诊断用；见 runDevice 的 catch）。 */
-    private val deviceFailureRef = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+    private val deviceFailureRef =
+        java.util.concurrent.atomic
+            .AtomicReference<Throwable?>(null)
     private val thread: Thread
 
     init {
         decoderRef.set(NetconfFraming.EOM.newDecoder())
         deviceEncoder.set { xml -> EomFraming.encode(xml) }
-        thread = Thread({ runDevice() }, "scripted-netconf-device").apply {
-            isDaemon = true
-            start()
-        }
+        thread =
+            Thread({ runDevice() }, "scripted-netconf-device").apply {
+                isDaemon = true
+                start()
+            }
     }
 
     private fun runDevice() {
@@ -208,11 +211,12 @@ internal class ScriptedNetconfDevice(
             }
             return
         }
-        val rpc = ReceivedRpc(
-            xml = trimmed,
-            operation = NetconfMessages.operationName(trimmed),
-            messageId = NetconfMessages.extractMessageId(trimmed),
-        )
+        val rpc =
+            ReceivedRpc(
+                xml = trimmed,
+                operation = NetconfMessages.operationName(trimmed),
+                messageId = NetconfMessages.extractMessageId(trimmed),
+            )
         receivedRpcs.add(rpc)
         synchronized(rpcMonitor) {
             rpcCount++
@@ -247,7 +251,10 @@ internal class ScriptedNetconfDevice(
     }
 
     /** 等设备线程收到至少 [count] 条 hello，返回快照。 */
-    fun awaitHellos(count: Int = 1, timeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS): List<String> {
+    fun awaitHellos(
+        count: Int = 1,
+        timeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS,
+    ): List<String> {
         awaitHelloNegotiated(timeoutMillis)
         val got = receivedHellos
         if (got.size < count) {
@@ -262,7 +269,10 @@ internal class ScriptedNetconfDevice(
      * @return true = 在期限内到达；false = 期限到了还没到（**由调用方决定这算不算失败**：
      *         "设备没收到"在某些用例里正是要断言的结论）
      */
-    fun awaitRpcCount(count: Int, timeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS): Boolean {
+    fun awaitRpcCount(
+        count: Int,
+        timeoutMillis: Long = TestBudget.WALL_CLOCK_TOLERANCE_MS,
+    ): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         synchronized(rpcMonitor) {
             while (rpcCount < count) {
@@ -275,13 +285,14 @@ internal class ScriptedNetconfDevice(
         }
     }
 
-    private fun helloXml(): String = buildString {
-        append("""<hello xmlns="$NS_NETCONF_BASE"><capabilities>""")
-        capabilities.forEach { append("<capability>").append(it).append("</capability>") }
-        append("</capabilities>")
-        if (helloHasSessionId) append("<session-id>").append(sessionId).append("</session-id>")
-        append("</hello>")
-    }
+    private fun helloXml(): String =
+        buildString {
+            append("""<hello xmlns="$NS_NETCONF_BASE"><capabilities>""")
+            capabilities.forEach { append("<capability>").append(it).append("</capability>") }
+            append("</capabilities>")
+            if (helloHasSessionId) append("<session-id>").append(sessionId).append("</session-id>")
+            append("</hello>")
+        }
 
     /** 直接往客户端写一段**原始**字节（用于造半条报文、坏 framing 等病态输入）。 */
     fun writeRaw(bytes: ByteArray) {
@@ -307,11 +318,18 @@ internal class ScriptedNetconfDevice(
             """<?xml version="1.0" encoding="UTF-8"?>
 <rpc-reply xmlns="$NS_NETCONF_BASE" message-id="${messageId ?: 0}"><ok/></rpc-reply>"""
 
-        fun dataReply(messageId: Int?, data: String): String =
+        fun dataReply(
+            messageId: Int?,
+            data: String,
+        ): String =
             """<?xml version="1.0" encoding="UTF-8"?>
 <rpc-reply xmlns="$NS_NETCONF_BASE" message-id="${messageId ?: 0}"><data>$data</data></rpc-reply>"""
 
-        fun errorReply(messageId: Int?, tag: String, message: String): String =
+        fun errorReply(
+            messageId: Int?,
+            tag: String,
+            message: String,
+        ): String =
             """<?xml version="1.0" encoding="UTF-8"?>
 <rpc-reply xmlns="$NS_NETCONF_BASE" message-id="${messageId ?: 0}">
   <rpc-error>

@@ -40,8 +40,12 @@ data class DataSlice(
     val partial: Boolean,
 ) {
     override fun equals(other: Any?): Boolean =
-        other is DataSlice && kind == other.kind && payload.contentEquals(other.payload) &&
-            fetchedAt == other.fetchedAt && digest == other.digest && partial == other.partial
+        other is DataSlice &&
+            kind == other.kind &&
+            payload.contentEquals(other.payload) &&
+            fetchedAt == other.fetchedAt &&
+            digest == other.digest &&
+            partial == other.partial
 
     override fun hashCode(): Int {
         var r = kind.hashCode()
@@ -72,7 +76,6 @@ class DeviceDataStore(
     private val store: SqliteStore,
     private val clock: Clock = Clock.systemUTC(),
 ) {
-
     /** 五类数据的 kind 名（与步骤名一致，避免两套命名漂移）。 */
     object Kind {
         const val COMPONENTS = "components"
@@ -83,14 +86,18 @@ class DeviceDataStore(
     }
 
     /** 读一类当前数据；null = **从未取过**（与"取到了空"不同）。 */
-    fun read(device: String, kind: String): DataSlice? =
+    fun read(
+        device: String,
+        kind: String,
+    ): DataSlice? =
         store.deviceData.read(device, kind)?.let {
             DataSlice(it.kind, it.payload, Instant.ofEpochMilli(it.fetchedAt), it.digest, it.partial)
         }
 
-    fun readAll(device: String): List<DataSlice> = store.deviceData.readAll(device).map {
-        DataSlice(it.kind, it.payload, Instant.ofEpochMilli(it.fetchedAt), it.digest, it.partial)
-    }
+    fun readAll(device: String): List<DataSlice> =
+        store.deviceData.readAll(device).map {
+            DataSlice(it.kind, it.payload, Instant.ofEpochMilli(it.fetchedAt), it.digest, it.partial)
+        }
 
     /**
      * 覆盖写该 kind，并在**同一事务**里追加一条变化记录。
@@ -108,77 +115,76 @@ class DeviceDataStore(
         actor: String,
         attemptId: String,
         generation: Int = 1,
-    ): RefreshResult = store.tx {
-        val before = read(device, kind)
-        // 条目表单独存（`kind.__entries`）：payload 是业务编码，不能塞进我们的 diff 元数据
-        val beforeEntries = store.deviceData.read(device, "$kind.__entries")
-            ?.let { decodeEntries(it.payload) } ?: emptyMap()
-        val after = entries.toMap()
+    ): RefreshResult =
+        store.tx {
+            val before = read(device, kind)
+            // 条目表单独存（`kind.__entries`）：payload 是业务编码，不能塞进我们的 diff 元数据
+            val beforeEntries =
+                store.deviceData
+                    .read(device, "$kind.__entries")
+                    ?.let { decodeEntries(it.payload) } ?: emptyMap()
+            val after = entries.toMap()
 
-        val added = (after.keys - beforeEntries.keys).sorted()
-        val removed = (beforeEntries.keys - after.keys).sorted()
-        val changed = (after.keys intersect beforeEntries.keys).sorted().mapNotNull { key ->
-            val b = beforeEntries[key]!!
-            val a = after[key]!!
-            if (b == a) null else ChangeRecord.FieldChange(key, key, b, a)
-        }
+            val added = (after.keys - beforeEntries.keys).sorted()
+            val removed = (beforeEntries.keys - after.keys).sorted()
+            val changed =
+                (after.keys intersect beforeEntries.keys).sorted().mapNotNull { key ->
+                    val b = beforeEntries[key]!!
+                    val a = after[key]!!
+                    if (b == a) null else ChangeRecord.FieldChange(key, key, b, a)
+                }
 
-        val digest = digestOf(payload)
-        val now = clock.instant()
-        store.deviceData.upsert(
-            DeviceDataRow(
-                device = device,
-                kind = kind,
-                payload = payload,
-                fetchedAt = now.toEpochMilli(),
-                digest = digest,
-                partial = partial,
-            ),
-        )
-        // 保存条目表，供下一次 diff（放在同一 payload 里会污染业务编码 ⇒ 单独一行）
-        store.deviceData.upsert(
-            DeviceDataRow(
-                device = device,
-                kind = "$kind.__entries",
-                payload = encodeEntries(after),
-                fetchedAt = now.toEpochMilli(),
-                digest = digestOf(encodeEntries(after)),
-                partial = false,
-            ),
-        )
-        val changeId = store.changes.append(
-            ChangeRecord(
-                device = device,
-                generation = generation,
-                at = now.toEpochMilli(),
-                step = step,
-                attemptId = attemptId,
-                actor = actor,
-                outcome = if (partial) ChangeRecord.Outcome.PARTIAL else ChangeRecord.Outcome.OK,
-                kind = kind,
-                beforeDigest = before?.digest,
-                afterDigest = digest,
+            val digest = digestOf(payload)
+            val now = clock.instant()
+            store.deviceData.upsert(
+                DeviceDataRow(
+                    device = device,
+                    kind = kind,
+                    payload = payload,
+                    fetchedAt = now.toEpochMilli(),
+                    digest = digest,
+                    partial = partial,
+                ),
+            )
+            // 保存条目表，供下一次 diff（放在同一 payload 里会污染业务编码 ⇒ 单独一行）
+            store.deviceData.upsert(
+                DeviceDataRow(
+                    device = device,
+                    kind = "$kind.__entries",
+                    payload = encodeEntries(after),
+                    fetchedAt = now.toEpochMilli(),
+                    digest = digestOf(encodeEntries(after)),
+                    partial = false,
+                ),
+            )
+            val changeId =
+                store.changes.append(
+                    ChangeRecord(
+                        device = device,
+                        generation = generation,
+                        at = now.toEpochMilli(),
+                        step = step,
+                        attemptId = attemptId,
+                        actor = actor,
+                        outcome = if (partial) ChangeRecord.Outcome.PARTIAL else ChangeRecord.Outcome.OK,
+                        kind = kind,
+                        beforeDigest = before?.digest,
+                        afterDigest = digest,
+                        added = added,
+                        removed = removed,
+                        changed = changed,
+                    ),
+                )
+            RefreshResult(
+                slice = DataSlice(kind, payload, now, digest, partial),
+                firstFetch = before == null,
                 added = added,
                 removed = removed,
                 changed = changed,
-            ),
-        )
-        RefreshResult(
-            slice = DataSlice(kind, payload, now, digest, partial),
-            firstFetch = before == null,
-            added = added,
-            removed = removed,
-            changed = changed,
-            changeId = changeId,
-        )
-    }
+                changeId = changeId,
+            )
+        }
 
-
-    /**
-     * 用**存的原文**重建类型化快照（C 批次：conclude 变视图的基础）。
-     *
-     * @return null = 有某类数据**从未取过**（这时不能下结论 —— 唯一该拒绝的情形）
-     */
     /**
      * 用**现有的**数据重建快照；缺的那几类按空处理，并把缺了哪些一并返回。
      *
@@ -187,10 +193,10 @@ class DeviceDataStore(
      *
      * @return (快照, 缺失的 kind 列表)；一类都没有 ⇒ null
      */
-    fun rebuildPartial(
-        device: String,
-    ): Pair<com.oecm.southbound.model.DeviceSnapshot, List<String>>? {
-        val parser = com.oecm.southbound.parse.NetconfXmlParserImpl()
+    fun rebuildPartial(device: String): Pair<com.oecm.southbound.model.DeviceSnapshot, List<String>>? {
+        val parser =
+            com.oecm.southbound.parse
+                .NetconfXmlParserImpl()
         val componentsXml = read(device, Kind.COMPONENTS)
         val linksXml = read(device, Kind.LINKS)
         val topologiesXml = read(device, Kind.TOPOLOGIES)
@@ -203,14 +209,17 @@ class DeviceDataStore(
         if (topologiesXml == null) missing += Kind.TOPOLOGIES
         if (alarmsXml == null) missing += Kind.ALARMS
 
-        val components = componentsXml
-            ?.let { parser.parseComponents(it.payload.toString(Charsets.UTF_8)) }
+        val components =
+            componentsXml
+                ?.let { parser.parseComponents(it.payload.toString(Charsets.UTF_8)) }
         val links = linksXml?.let { parser.parseCrossLinks(it.payload.toString(Charsets.UTF_8)) }
         val topologies = topologiesXml?.let { parser.parseTopologies(it.payload.toString(Charsets.UTF_8)) }
         val alarms = alarmsXml?.let { parser.parseAlarms(it.payload.toString(Charsets.UTF_8)) }
         val taken = listOfNotNull(componentsXml, linksXml, topologiesXml, alarmsXml).minOf { it.fetchedAt }
         return com.oecm.southbound.model.DeviceSnapshot(
-            deviceRef = com.oecm.southbound.model.DeviceRef(device),
+            deviceRef =
+                com.oecm.southbound.model
+                    .DeviceRef(device),
             takenAt = taken,
             components = components?.components ?: emptyList(),
             opticalPorts = components?.opticalPorts ?: emptyMap(),
@@ -221,8 +230,15 @@ class DeviceDataStore(
         ) to missing
     }
 
+    /**
+     * 用**存的原文**重建类型化快照（C 批次：conclude 变视图的基础）。
+     *
+     * @return null = 有某类数据**从未取过**（这时不能下结论 —— 唯一该拒绝的情形）
+     */
     fun rebuildSnapshot(device: String): com.oecm.southbound.model.DeviceSnapshot? {
-        val parser = com.oecm.southbound.parse.NetconfXmlParserImpl()
+        val parser =
+            com.oecm.southbound.parse
+                .NetconfXmlParserImpl()
         val componentsXml = read(device, Kind.COMPONENTS) ?: return null
         val linksXml = read(device, Kind.LINKS) ?: return null
         val topologiesXml = read(device, Kind.TOPOLOGIES) ?: return null
@@ -233,7 +249,9 @@ class DeviceDataStore(
         val topologies = parser.parseTopologies(topologiesXml.payload.toString(Charsets.UTF_8))
         val alarms = parser.parseAlarms(alarmsXml.payload.toString(Charsets.UTF_8))
         return com.oecm.southbound.model.DeviceSnapshot(
-            deviceRef = com.oecm.southbound.model.DeviceRef(device),
+            deviceRef =
+                com.oecm.southbound.model
+                    .DeviceRef(device),
             takenAt = componentsXml.fetchedAt,
             components = components.components,
             opticalPorts = components.opticalPorts,
@@ -249,9 +267,14 @@ class DeviceDataStore(
      * @return 清掉了几类
      */
     fun clear(device: String): Int {
-        val kinds = listOf(
-            Kind.COMPONENTS, Kind.LINKS, Kind.TOPOLOGIES, Kind.ALARMS, Kind.SENTRY,
-        )
+        val kinds =
+            listOf(
+                Kind.COMPONENTS,
+                Kind.LINKS,
+                Kind.TOPOLOGIES,
+                Kind.ALARMS,
+                Kind.SENTRY,
+            )
         var n = 0
         store.tx {
             kinds.forEach { kind ->
@@ -264,28 +287,37 @@ class DeviceDataStore(
     }
 
     /** 最近一次结论（没有就是 null）。 */
-    fun lastOutcome(device: String): com.oecm.host.store.OutcomeRow? =
-        store.outcomes.recent(device, 1).firstOrNull()
+    fun lastOutcome(device: String): com.oecm.host.store.OutcomeRow? = store.outcomes.recent(device, 1).firstOrNull()
 
-    fun history(device: String, limit: Int = 50): List<ChangeRecord> = store.changes.recent(device, limit)
+    fun history(
+        device: String,
+        limit: Int = 50,
+    ): List<ChangeRecord> = store.changes.recent(device, limit)
 
     private fun encodeEntries(entries: Map<String, String>): ByteArray =
-        entries.entries.sortedBy { it.key }
+        entries.entries
+            .sortedBy { it.key }
             .joinToString("\u001E") { it.key + "\u001F" + it.value }
             .toByteArray(Charsets.UTF_8)
 
     private fun decodeEntries(raw: ByteArray): Map<String, String> {
         val text = raw.toString(Charsets.UTF_8)
         if (text.isEmpty()) return emptyMap()
-        return text.split("\u001E").mapNotNull { part ->
-            val i = part.indexOf('\u001F')
-            if (i < 0) null else part.substring(0, i) to part.substring(i + 1)
-        }.toMap()
+        return text
+            .split("\u001E")
+            .mapNotNull { part ->
+                val i = part.indexOf('\u001F')
+                if (i < 0) null else part.substring(0, i) to part.substring(i + 1)
+            }.toMap()
     }
 
     companion object {
         fun digestOf(bytes: ByteArray): String =
-            "sha256:" + MessageDigest.getInstance("SHA-256").digest(bytes)
-                .joinToString("") { "%02x".format(it) }.take(16)
+            "sha256:" +
+                MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(bytes)
+                    .joinToString("") { "%02x".format(it) }
+                    .take(16)
     }
 }

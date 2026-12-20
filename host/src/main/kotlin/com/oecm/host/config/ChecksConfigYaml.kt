@@ -68,8 +68,8 @@ package com.oecm.host.config
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlList
 import com.charleskorn.kaml.YamlMap
-import com.charleskorn.kaml.YamlNull
 import com.charleskorn.kaml.YamlNode
+import com.charleskorn.kaml.YamlNull
 import com.charleskorn.kaml.YamlScalar
 import com.oecm.plugin.CheckConfigView
 import com.oecm.plugin.CheckItem
@@ -101,30 +101,31 @@ data class ParsedChecksConfig(
     /** 可否放行（启动层只看这个 + 打印 [errors]）。 */
     val ok: Boolean get() = errors.isEmpty() && config != null
 
-    fun describe(): String = buildString {
-        append(if (ok) "§14 判据配置：通过" else "§14 判据配置：拒绝")
-        if (errors.isNotEmpty()) {
-            appendLine()
-            append("错误 ${errors.size} 条：")
-            errors.forEach { appendLine().append("  · [${it.checkId}/${it.field}] ${it.message}") }
-        }
-        if (passedThrough.isNotEmpty()) {
-            // ⚠️ 措辞与"警告"分开：这些键本层**认识**（只是不解释，交给插件侧），
-            //    说成"不认识"是误导——app 侧实跑时正是被那句话告了一状。
-            appendLine()
-            append("透传键 ${passedThrough.size} 处（本层不解释，原样交给插件侧）：")
-            passedThrough.forEach { (checkId, keys) ->
-                val fallback = keys.filter { it.substringAfterLast('.') in passedThroughByFallback }
-                val mark = if (fallback.isEmpty()) "" else "（其中 ${fallback.sorted()} 靠兜底集）"
-                appendLine().append("  · $checkId → ${keys.sorted()}$mark")
+    fun describe(): String =
+        buildString {
+            append(if (ok) "§14 判据配置：通过" else "§14 判据配置：拒绝")
+            if (errors.isNotEmpty()) {
+                appendLine()
+                append("错误 ${errors.size} 条：")
+                errors.forEach { appendLine().append("  · [${it.checkId}/${it.field}] ${it.message}") }
             }
-        }
-        if (warnings.isNotEmpty()) {
-            appendLine()
-            append("警告 ${warnings.size} 条（不拦路，均为真正未知的键）：")
-            warnings.forEach { appendLine().append("  · $it") }
-        }
-    }.trimEnd()
+            if (passedThrough.isNotEmpty()) {
+                // ⚠️ 措辞与"警告"分开：这些键本层**认识**（只是不解释，交给插件侧），
+                //    说成"不认识"是误导——app 侧实跑时正是被那句话告了一状。
+                appendLine()
+                append("透传键 ${passedThrough.size} 处（本层不解释，原样交给插件侧）：")
+                passedThrough.forEach { (checkId, keys) ->
+                    val fallback = keys.filter { it.substringAfterLast('.') in passedThroughByFallback }
+                    val mark = if (fallback.isEmpty()) "" else "（其中 ${fallback.sorted()} 靠兜底集）"
+                    appendLine().append("  · $checkId → ${keys.sorted()}$mark")
+                }
+            }
+            if (warnings.isNotEmpty()) {
+                appendLine()
+                append("警告 ${warnings.size} 条（不拦路，均为真正未知的键）：")
+                warnings.forEach { appendLine().append("  · $it") }
+            }
+        }.trimEnd()
 }
 
 /**
@@ -184,7 +185,6 @@ class ChecksDocument internal constructor(
  *    否则"配置合法的定义"会有两个版本。
  */
 object ChecksConfigYaml {
-
     // ------------------------------------------------------------------ 键的登记
     //
     // 三类的区别见文件头。**新增键时先想清楚它属于哪一类**：
@@ -195,10 +195,19 @@ object ChecksConfigYaml {
     /** **已知键**：本层解释它。 */
     private val TOP_LEVEL_KEYS = setOf("version", "defaults", "checks")
     private val DEFAULT_KEYS = setOf("power_no_light_dbm", "missing_data_policy", "convergence_delay_sec")
-    private val CHECK_KEYS = setOf(
-        "id", "name", "enabled", "subject", "where", "metric", "rule",
-        "role_overrides", "cross_aware", "tolerate_sentry_states",
-    )
+    private val CHECK_KEYS =
+        setOf(
+            "id",
+            "name",
+            "enabled",
+            "subject",
+            "where",
+            "metric",
+            "rule",
+            "role_overrides",
+            "cross_aware",
+            "tolerate_sentry_states",
+        )
     private val WHERE_KEYS = setOf("port_role", "component_type", "board_model")
     private val RULE_KEYS = setOf("kind", "value", "value_dbm", "blacklist", "mode")
 
@@ -228,10 +237,11 @@ object ChecksConfigYaml {
      *    （缺了插件会拒绝运行），但检查项 5/10/11 等按自己的 profile 决定要不要它——
      *    在这里按 check 全局要求必填会制造假警报。必填性由**插件**裁决。
      */
-    val FALLBACK_CHECK_KEYS: Set<String> = setOf(
-        "role_rules",            // 哪个口是什么角色（R11）
-        "not_applicable_ports",  // 设计上就没有 input 叶的口（R11）
-    )
+    val FALLBACK_CHECK_KEYS: Set<String> =
+        setOf(
+            "role_rules", // 哪个口是什么角色（R11）
+            "not_applicable_ports", // 设计上就没有 input 叶的口（R11）
+        )
 
     /**
      * 收集插件声明的配置键：`checkId → 键集`（可直接喂给 [parse] 的 `declaredPluginKeys`）。
@@ -269,34 +279,37 @@ object ChecksConfigYaml {
         declaredPluginKeys: Map<String, Set<String>> = emptyMap(),
         declaredPluginKinds: Map<String, Set<String>> = emptyMap(),
     ): ParsedChecksConfig {
-        val root = try {
-            Yaml.default.parseToYamlNode(text)
-        } catch (e: Exception) {
-            return ParsedChecksConfig(
-                config = null,
-                document = null,
-                errors = listOf(
-                    ValidationError(
-                        checkId = "(yaml)",
-                        field = "syntax",
-                        message = "$source 不是合法 YAML：${e.javaClass.simpleName}: ${e.message}",
-                    ),
-                ),
-                warnings = emptyList(),
-            )
-        }
+        val root =
+            try {
+                Yaml.default.parseToYamlNode(text)
+            } catch (e: Exception) {
+                return ParsedChecksConfig(
+                    config = null,
+                    document = null,
+                    errors =
+                        listOf(
+                            ValidationError(
+                                checkId = "(yaml)",
+                                field = "syntax",
+                                message = "$source 不是合法 YAML：${e.javaClass.simpleName}: ${e.message}",
+                            ),
+                        ),
+                    warnings = emptyList(),
+                )
+            }
 
         if (root !is YamlMap) {
             return ParsedChecksConfig(
                 config = null,
                 document = null,
-                errors = listOf(
-                    ValidationError(
-                        checkId = "(yaml)",
-                        field = "root",
-                        message = "$source 的顶层必须是映射（含 version/defaults/checks），实际是 ${root::class.simpleName}",
+                errors =
+                    listOf(
+                        ValidationError(
+                            checkId = "(yaml)",
+                            field = "root",
+                            message = "$source 的顶层必须是映射（含 version/defaults/checks），实际是 ${root::class.simpleName}",
+                        ),
                     ),
-                ),
                 warnings = emptyList(),
             )
         }
@@ -312,15 +325,43 @@ object ChecksConfigYaml {
         if (defaultsNode == null && root.nodeAt("defaults") != null) {
             errors += ValidationError("(yaml)", "defaults", "defaults 必须是映射")
         }
-        survey(defaultsNode, DEFAULT_KEYS, "(yaml)", "defaults", warnings, passedThrough, declaredKeys = declaredPluginKeys["(defaults)"].orEmpty(), scopePath = "defaults")
+        survey(
+            defaultsNode,
+            DEFAULT_KEYS,
+            "(yaml)",
+            "defaults",
+            warnings,
+            passedThrough,
+            declaredKeys = declaredPluginKeys["(defaults)"].orEmpty(),
+            scopePath = "defaults",
+        )
 
-        val defaults = defaultsNode?.let {
-            ChecksDefaultsConfig(
-                powerNoLightDbm = scalarDouble(it.nodeAt("power_no_light_dbm"), "(yaml)", "defaults.power_no_light_dbm", errors),
-                missingDataPolicy = scalarText(it.nodeAt("missing_data_policy"), "(yaml)", "defaults.missing_data_policy", errors),
-                convergenceDelaySec = scalarInt(it.nodeAt("convergence_delay_sec"), "(yaml)", "defaults.convergence_delay_sec", errors),
-            )
-        }
+        val defaults =
+            defaultsNode?.let {
+                ChecksDefaultsConfig(
+                    powerNoLightDbm =
+                        scalarDouble(
+                            it.nodeAt("power_no_light_dbm"),
+                            "(yaml)",
+                            "defaults.power_no_light_dbm",
+                            errors,
+                        ),
+                    missingDataPolicy =
+                        scalarText(
+                            it.nodeAt("missing_data_policy"),
+                            "(yaml)",
+                            "defaults.missing_data_policy",
+                            errors,
+                        ),
+                    convergenceDelaySec =
+                        scalarInt(
+                            it.nodeAt("convergence_delay_sec"),
+                            "(yaml)",
+                            "defaults.convergence_delay_sec",
+                            errors,
+                        ),
+                )
+            }
 
         val checksNode = root.nodeAt("checks")
         val checks = mutableListOf<CheckConfig>()
@@ -358,15 +399,16 @@ object ChecksConfigYaml {
                     fallbackUsed = fallbackUsed,
                     scopePath = "",
                 )
-                checks += mapCheck(
-                    map = map,
-                    id = id,
-                    key = key,
-                    errors = errors,
-                    warnings = warnings,
-                    passedThrough = passedThrough,
-                    declaredKeys = id?.let { declaredPluginKeys[it] }.orEmpty(),
-                )
+                checks +=
+                    mapCheck(
+                        map = map,
+                        id = id,
+                        key = key,
+                        errors = errors,
+                        warnings = warnings,
+                        passedThrough = passedThrough,
+                        declaredKeys = id?.let { declaredPluginKeys[it] }.orEmpty(),
+                    )
                 if (id != null) {
                     checkNodes[id] = map.toPlainMap() as Map<String, Any?>
                 }
@@ -404,18 +446,20 @@ object ChecksConfigYaml {
         declaredPluginKeys: Map<String, Set<String>> = emptyMap(),
         declaredPluginKinds: Map<String, Set<String>> = emptyMap(),
     ): ParsedChecksConfig {
-        val text = try {
-            Files.readString(path)
-        } catch (e: Exception) {
-            return ParsedChecksConfig(
-                config = null,
-                document = null,
-                errors = listOf(
-                    ValidationError("(file)", "read", "读不到 $path：${e.javaClass.simpleName}: ${e.message}"),
-                ),
-                warnings = emptyList(),
-            )
-        }
+        val text =
+            try {
+                Files.readString(path)
+            } catch (e: Exception) {
+                return ParsedChecksConfig(
+                    config = null,
+                    document = null,
+                    errors =
+                        listOf(
+                            ValidationError("(file)", "read", "读不到 $path：${e.javaClass.simpleName}: ${e.message}"),
+                        ),
+                    warnings = emptyList(),
+                )
+            }
         return parse(
             text,
             source = path.toString(),
@@ -439,7 +483,16 @@ object ChecksConfigYaml {
         if (where == null && map.nodeAt("where") != null) {
             errors += ValidationError(key, "where", "where 必须是映射")
         }
-        survey(where, WHERE_KEYS, key, "where", warnings, passedThrough, declaredKeys = declaredKeys, scopePath = "where")
+        survey(
+            where,
+            WHERE_KEYS,
+            key,
+            "where",
+            warnings,
+            passedThrough,
+            declaredKeys = declaredKeys,
+            scopePath = "where",
+        )
 
         val rule = map.mapAt("rule")
         if (rule == null && map.nodeAt("rule") != null) {
@@ -459,10 +512,11 @@ object ChecksConfigYaml {
                         errors += ValidationError(key, "role_overrides[$i]", "每一项必须是映射 {port_role: [...], rule: {...}}")
                         return@forEachIndexed
                     }
-                    overrides += RoleOverrideConfig(
-                        portRole = stringList(om.nodeAt("port_role"), key, "role_overrides[$i].port_role", errors),
-                        rule = om.mapAt("rule")?.let { mapRule(it, key, "role_overrides[$i].rule", errors) },
-                    )
+                    overrides +=
+                        RoleOverrideConfig(
+                            portRole = stringList(om.nodeAt("port_role"), key, "role_overrides[$i].port_role", errors),
+                            rule = om.mapAt("rule")?.let { mapRule(it, key, "role_overrides[$i].rule", errors) },
+                        )
                 }
             }
         }
@@ -472,20 +526,32 @@ object ChecksConfigYaml {
             name = scalarText(map.nodeAt("name"), key, "name", errors),
             enabled = scalarBool(map.nodeAt("enabled"), key, "enabled", errors),
             subject = scalarText(map.nodeAt("subject"), key, "subject", errors),
-            where = WhereConfig(
-                portRole = stringList(where?.nodeAt("port_role"), key, "where.port_role", errors),
-                componentType = stringList(where?.nodeAt("component_type"), key, "where.component_type", errors),
-                boardModel = scalarText(where?.nodeAt("board_model"), key, "where.board_model", errors),
-            ).takeIf { it.portRole != null || it.componentType != null || it.boardModel != null },
+            where =
+                WhereConfig(
+                    portRole = stringList(where?.nodeAt("port_role"), key, "where.port_role", errors),
+                    componentType = stringList(where?.nodeAt("component_type"), key, "where.component_type", errors),
+                    boardModel = scalarText(where?.nodeAt("board_model"), key, "where.board_model", errors),
+                ).takeIf { it.portRole != null || it.componentType != null || it.boardModel != null },
             metric = scalarText(map.nodeAt("metric"), key, "metric", errors),
             rule = rule?.let { mapRule(it, key, "rule", errors) },
             roleOverrides = overrides.takeIf { it.isNotEmpty() },
             crossAware = scalarBool(map.nodeAt("cross_aware"), key, "cross_aware", errors),
-            tolerateSentryStates = stringList(map.nodeAt("tolerate_sentry_states"), key, "tolerate_sentry_states", errors),
+            tolerateSentryStates =
+                stringList(
+                    map.nodeAt("tolerate_sentry_states"),
+                    key,
+                    "tolerate_sentry_states",
+                    errors,
+                ),
         )
     }
 
-    private fun mapRule(rule: YamlMap, key: String, path: String, errors: MutableList<ValidationError>): RuleConfig =
+    private fun mapRule(
+        rule: YamlMap,
+        key: String,
+        path: String,
+        errors: MutableList<ValidationError>,
+    ): RuleConfig =
         RuleConfig(
             kind = scalarText(rule.nodeAt("kind"), key, "$path.kind", errors),
             // ⚠️ `value` 允许**显式 null**（§14.3 的检查项 1 就是 `value: null`，
@@ -504,21 +570,22 @@ object ChecksConfigYaml {
         id: String,
         field: String,
         errors: MutableList<ValidationError>,
-    ): String? = when (node) {
-        null -> null
-        // ⚠️⚠️ kaml 把 YAML 的 `key: null` / `key:` 表示成**独立的 YamlNull 节点**，
-        //    而不是内容为 "null" 的 YamlScalar。把前者当"类型错"会误伤**合法配置**：
-        //    §14.3 的检查项 1 就是 `rule: { kind: equals, value: null }`
-        //    （期望值由板型码表按槽位提供）—— 这条曾经被本解析器判成"必须是标量"而拒掉，
-        //    是"文档里的真实样例"这条端到端测试抓出来的。
-        //    显式 null 在**原始节点**里仍与"键不存在"可区分（见 ConfigValue）。
-        is YamlNull -> null
-        is YamlScalar -> node.content
-        else -> {
-            errors += ValidationError(id, field, "$field 必须是标量，实际是 ${node::class.simpleName}")
-            null
+    ): String? =
+        when (node) {
+            null -> null
+            // ⚠️⚠️ kaml 把 YAML 的 `key: null` / `key:` 表示成**独立的 YamlNull 节点**，
+            //    而不是内容为 "null" 的 YamlScalar。把前者当"类型错"会误伤**合法配置**：
+            //    §14.3 的检查项 1 就是 `rule: { kind: equals, value: null }`
+            //    （期望值由板型码表按槽位提供）—— 这条曾经被本解析器判成"必须是标量"而拒掉，
+            //    是"文档里的真实样例"这条端到端测试抓出来的。
+            //    显式 null 在**原始节点**里仍与"键不存在"可区分（见 ConfigValue）。
+            is YamlNull -> null
+            is YamlScalar -> node.content
+            else -> {
+                errors += ValidationError(id, field, "$field 必须是标量，实际是 ${node::class.simpleName}")
+                null
+            }
         }
-    }
 
     private fun scalarInt(
         node: YamlNode?,
@@ -566,23 +633,25 @@ object ChecksConfigYaml {
         id: String,
         field: String,
         errors: MutableList<ValidationError>,
-    ): List<String>? = when (node) {
-        null -> null
-        is YamlList -> node.items.mapIndexed { i, item ->
-            when (item) {
-                is YamlScalar -> item.content
-                else -> {
-                    errors += ValidationError(id, "$field[$i]", "$field 的元素必须是标量")
-                    ""
+    ): List<String>? =
+        when (node) {
+            null -> null
+            is YamlList ->
+                node.items.mapIndexed { i, item ->
+                    when (item) {
+                        is YamlScalar -> item.content
+                        else -> {
+                            errors += ValidationError(id, "$field[$i]", "$field 的元素必须是标量")
+                            ""
+                        }
+                    }
                 }
+            is YamlScalar -> listOf(node.content) // `port_role: BUSINESS` 这样的单值写法也接受
+            else -> {
+                errors += ValidationError(id, field, "$field 必须是列表")
+                null
             }
         }
-        is YamlScalar -> listOf(node.content) // `port_role: BUSINESS` 这样的单值写法也接受
-        else -> {
-            errors += ValidationError(id, field, "$field 必须是列表")
-            null
-        }
-    }
 
     // ------------------------------------------------------------------ 工具
 
@@ -611,11 +680,12 @@ object ChecksConfigYaml {
         val keys = map.keysSet()
         // ⚠️ 声明的是**路径**：本节只看属于本节的声明（`rule.when_unused` 只在 rule 节生效），
         //    故声明一个内层键**不会**把外层对象整体变成透传（`rule.kind` 的闭集校验不受影响）。
-        val declaredHere = if (scopePath.isEmpty()) {
-            declaredKeys.filter { '.' !in it }.toSet()
-        } else {
-            declaredKeys.filter { it.startsWith("$scopePath.") }.map { it.removePrefix("$scopePath.") }.toSet()
-        }
+        val declaredHere =
+            if (scopePath.isEmpty()) {
+                declaredKeys.filter { '.' !in it }.toSet()
+            } else {
+                declaredKeys.filter { it.startsWith("$scopePath.") }.map { it.removePrefix("$scopePath.") }.toSet()
+            }
         val fallbackHere = if (scopePath.isEmpty()) fallbackKeys else emptySet()
         val survey = KeySurvey.classify(keys, known, declaredHere + fallbackHere)
         if (survey.passedThrough.isNotEmpty()) {
@@ -637,12 +707,13 @@ object ChecksConfigYaml {
     private fun YamlMap.keysSet(): Set<String> = entries.entries.map { it.key.content }.toSet()
 
     /** 把 kaml 的节点转成**纯 Kotlin 结构**（插件侧的 `raw()` 需要它能被自由遍历）。 */
-    internal fun YamlNode.toPlain(): Any? = when (this) {
-        is YamlScalar -> content
-        is YamlList -> items.map { it.toPlain() }
-        is YamlMap -> toPlainMap()
-        else -> null // kaml 的第四种节点类型（YamlNull 等）统一落成 null
-    }
+    internal fun YamlNode.toPlain(): Any? =
+        when (this) {
+            is YamlScalar -> content
+            is YamlList -> items.map { it.toPlain() }
+            is YamlMap -> toPlainMap()
+            else -> null // kaml 的第四种节点类型（YamlNull 等）统一落成 null
+        }
 
     internal fun YamlMap.toPlainMap(): Map<String, Any?> =
         entries.entries.associate { it.key.content to it.value.toPlain() }
@@ -663,7 +734,11 @@ data class KeySurvey(
     val unknown: Set<String> = emptySet(),
 ) {
     companion object {
-        fun classify(keys: Set<String>, known: Set<String>, passThrough: Set<String>): KeySurvey {
+        fun classify(
+            keys: Set<String>,
+            known: Set<String>,
+            passThrough: Set<String>,
+        ): KeySurvey {
             // ⚠️ 三类必须**互斥**（有测试钉住）：插件完全可以声明一个宿主已解释的键
             //    （如 `rule`）——那是冗余但无害的声明，此时它属于 `known`，
             //    不得同时出现在 `passedThrough` 里，否则"并集覆盖 + 两两不相交"就不成立。
@@ -677,6 +752,10 @@ data class KeySurvey(
 
 /** YAML 树的小工具（kaml 的键是 `YamlScalar`，需按 `content` 匹配）。 */
 private fun YamlNode.nodeAt(key: String): YamlNode? =
-    (this as? YamlMap)?.entries?.entries?.firstOrNull { it.key.content == key }?.value
+    (this as? YamlMap)
+        ?.entries
+        ?.entries
+        ?.firstOrNull { it.key.content == key }
+        ?.value
 
 private fun YamlNode.mapAt(key: String): YamlMap? = nodeAt(key) as? YamlMap

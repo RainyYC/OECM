@@ -22,7 +22,6 @@ package com.oecm.southbound.model
 
 /** 对某端口，依据其参与的 links 得出的交叉裁决。 */
 sealed interface CrossVerdict {
-
     /** 空闲 → 套用无光判据（== -60.0 dBm） */
     data object Idle : CrossVerdict
 
@@ -30,21 +29,27 @@ sealed interface CrossVerdict {
     data object ActiveCross : CrossVerdict
 
     /** 应激活方向存在 DOWN → 上报（不套用无光判据） */
-    data class CrossDown(val reasons: List<String>) : CrossVerdict
+    data class CrossDown(
+        val reasons: List<String>,
+    ) : CrossVerdict
 
     /** 数据缺失 → 报"数据缺失"，【不得】判定通过 */
-    data class Unknown(val reasons: List<String>) : CrossVerdict
+    data class Unknown(
+        val reasons: List<String>,
+    ) : CrossVerdict
 }
 
 object CrossClassifier {
-
     /**
      * 对端口 [port] 依据其参与的 [links] 分类。
      *
      * @param port 端口名（如 "PORT-1-1-254"）
      * @param links 全量交叉链路（整条 link 缺席 = 无交叉）
      */
-    fun classify(port: String, links: List<CrossLink>): CrossVerdict {
+    fun classify(
+        port: String,
+        links: List<CrossLink>,
+    ): CrossVerdict {
         val involved = links.filter { it.involves(port) }
 
         // 整条 link 缺席 = 无交叉（§4.5：存在性语义已实测确认）
@@ -81,7 +86,7 @@ object CrossClassifier {
                 val dirLabel = if (isForward) "${l.srcPort}->${l.dstPort}" else "${l.dstPort}->${l.srcPort}"
                 when (state) {
                     LinkState.LINK_DOWN -> downs += dirLabel
-                    null -> unknowns += dirLabel   // 读不到 ≠ DOWN（§4.5）
+                    null -> unknowns += dirLabel // 读不到 ≠ DOWN（§4.5）
                     LinkState.LINK_UP -> Unit
                 }
             }
@@ -106,8 +111,10 @@ object CrossClassifier {
      * 某端口"已使用" ⟺ 出现在任一 CrossLink 的 src 或 dst。
      * ⚠️ key 是 src-port，作为 dst 的口不唯一 → 必须建双向索引。
      */
-    fun isPortUsed(port: String, links: List<CrossLink>): Boolean =
-        links.any { it.involves(port) }
+    fun isPortUsed(
+        port: String,
+        links: List<CrossLink>,
+    ): Boolean = links.any { it.involves(port) }
 
     /**
      * 建双向索引，供检查项 11 与交叉感知共用。
@@ -127,7 +134,10 @@ object CrossClassifier {
     }
 
     /** 基于预建索引的分类，避免对每个口重复全量扫描。 */
-    fun classifyWithIndex(port: String, index: Map<String, List<CrossLink>>): CrossVerdict {
+    fun classifyWithIndex(
+        port: String,
+        index: Map<String, List<CrossLink>>,
+    ): CrossVerdict {
         val involved = index[port] ?: return CrossVerdict.Idle
         return classify(port, involved)
     }

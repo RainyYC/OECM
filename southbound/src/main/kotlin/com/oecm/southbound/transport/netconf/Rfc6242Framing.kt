@@ -33,7 +33,6 @@ import java.io.ByteArrayOutputStream
  * 解码端是 [ChunkedFramingDecoder]（有状态：一次读到的字节可能只有半个块头）。
  */
 object Rfc6242Framing {
-
     private const val LF: Byte = 0x0A
     private const val HASH: Byte = 0x23
 
@@ -57,7 +56,11 @@ object Rfc6242Framing {
      * @param offset 起始偏移
      * @param length 长度（**字节数**，直接写进块头）
      */
-    fun encodeChunk(chunk: ByteArray, offset: Int = 0, length: Int = chunk.size): ByteArray {
+    fun encodeChunk(
+        chunk: ByteArray,
+        offset: Int = 0,
+        length: Int = chunk.size,
+    ): ByteArray {
         require(offset >= 0 && length >= 0 && offset + length <= chunk.size) {
             "encodeChunk 参数越界：offset=$offset length=$length size=${chunk.size}"
         }
@@ -78,7 +81,10 @@ object Rfc6242Framing {
      *    `ByteArray` 而不是 `String`——按字符切块会引入"块边界必须在字符边界"
      *    这一**协议里并不存在**的约束，且实现者极易顺手写成 `substring`（按字符）。
      */
-    fun encodeMessage(payload: ByteArray, maxChunkBytes: Int = DEFAULT_CHUNK_BYTES): ByteArray {
+    fun encodeMessage(
+        payload: ByteArray,
+        maxChunkBytes: Int = DEFAULT_CHUNK_BYTES,
+    ): ByteArray {
         require(maxChunkBytes > 0) { "maxChunkBytes 必须为正：$maxChunkBytes" }
         val out = ByteArrayOutputStream(payload.size + 16)
         var off = 0
@@ -98,8 +104,10 @@ object Rfc6242Framing {
     }
 
     /** 便捷重载：UTF-8 编码后分块。 */
-    fun encodeMessage(xml: String, maxChunkBytes: Int = DEFAULT_CHUNK_BYTES): ByteArray =
-        encodeMessage(xml.toByteArray(Charsets.UTF_8), maxChunkBytes)
+    fun encodeMessage(
+        xml: String,
+        maxChunkBytes: Int = DEFAULT_CHUNK_BYTES,
+    ): ByteArray = encodeMessage(xml.toByteArray(Charsets.UTF_8), maxChunkBytes)
 
     // 供测试与诊断：把一条消息的**块大小序列**解出来（不依赖解码器）。
     // ⚠️ 存在的理由：断言"分块是按字节切的"最直接的方式就是看块头里的数字。
@@ -118,8 +126,9 @@ object Rfc6242Framing {
             val start = i
             while (i < framed.size && framed[i] != LF) i++
             if (i >= framed.size) error("非法 framing：块头未以 LF 结束")
-            val size = String(framed, start, i - start, Charsets.US_ASCII).toIntOrNull()
-                ?: error("非法 framing：块大小不是十进制数")
+            val size =
+                String(framed, start, i - start, Charsets.US_ASCII).toIntOrNull()
+                    ?: error("非法 framing：块大小不是十进制数")
             sizes.add(size)
             i += 1 + size
         }
@@ -128,7 +137,10 @@ object Rfc6242Framing {
 }
 
 /** framing / 协议状态机层面的错误（与"设备拒绝了 RPC"区分开）。 */
-class NetconfProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class NetconfProtocolException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /**
  * RFC6242 chunked framing 的**增量解码器**。
@@ -159,7 +171,6 @@ class ChunkedFramingDecoder(
      */
     private val maxMessageBytes: Int = 64 * 1024 * 1024,
 ) : MessageFramingDecoder {
-
     private enum class State { EXPECT_LF_OR_HASH, SIZE_OR_END, SIZE_DIGITS, BODY, END_EXPECT_LF }
 
     private var state = State.EXPECT_LF_OR_HASH
@@ -187,7 +198,11 @@ class ChunkedFramingDecoder(
      * ⚠️ 允许一次喂入任意切分的字节（含 1 字节）：状态机必须能跨调用继续。
      *    这也正是"半块头"与"超长块跨多次读"两个用例的存在意义。
      */
-    override fun feed(bytes: ByteArray, offset: Int, length: Int) {
+    override fun feed(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+    ) {
         require(offset >= 0 && length >= 0 && offset + length <= bytes.size) {
             "feed 参数越界：offset=$offset length=$length size=${bytes.size}"
         }
@@ -201,7 +216,11 @@ class ChunkedFramingDecoder(
     /** 取出下一条完整消息（UTF-8 解码）。没有则 null。 */
     override fun pollMessage(): String? = pollMessageBytes()?.toString(Charsets.UTF_8)
 
-    private fun push(src: ByteArray, off: Int, len: Int) {
+    private fun push(
+        src: ByteArray,
+        off: Int,
+        len: Int,
+    ) {
         ensure(len)
         System.arraycopy(src, off, buf, end, len)
         end += len
@@ -262,7 +281,10 @@ class ChunkedFramingDecoder(
                 when (b) {
                     // 块之间的 LF 是被消费掉的（块头自身以 LF 开头）
                     0x0A.toByte() -> start++
-                    0x23.toByte() -> { start++; state = State.SIZE_OR_END }
+                    0x23.toByte() -> {
+                        start++
+                        state = State.SIZE_OR_END
+                    }
                     else -> fail("块头应以 LF '#' 开始，实际首字节 0x${hex(b)}")
                 }
                 start > before
@@ -272,10 +294,15 @@ class ChunkedFramingDecoder(
                 if (start >= end) return false
                 val b = buf[start]
                 when {
-                    0x23.toByte() == b -> { start++; state = State.END_EXPECT_LF }
+                    0x23.toByte() == b -> {
+                        start++
+                        state = State.END_EXPECT_LF
+                    }
                     b in 0x30..0x39 -> {
-                        digits.setLength(0); digits.append(b.toInt().toChar())
-                        start++; state = State.SIZE_DIGITS
+                        digits.setLength(0)
+                        digits.append(b.toInt().toChar())
+                        start++
+                        state = State.SIZE_DIGITS
                     }
                     else -> fail("块大小应为十进制数字或 '#'（结束标记），实际 0x${hex(b)}")
                 }
@@ -289,8 +316,9 @@ class ChunkedFramingDecoder(
                     val b = buf[start]
                     if (b == 0x0A.toByte()) {
                         start++
-                        val size = digits.toString().toIntOrNull()
-                            ?: fail("块大小不是合法十进制数：'${digits}'")
+                        val size =
+                            digits.toString().toIntOrNull()
+                                ?: fail("块大小不是合法十进制数：'$digits'")
                         if (size > maxChunkBytes) {
                             fail("块大小 $size 超过上限 $maxChunkBytes（对端异常或非 framing 数据）")
                         }
@@ -348,10 +376,9 @@ class ChunkedFramingDecoder(
 
     private fun hex(b: Byte): String = "%02X".format(b)
 
-    private fun fail(reason: String): Nothing {
+    private fun fail(reason: String): Nothing =
         throw NetconfProtocolException(
             "RFC6242 framing 解码失败：$reason（状态=$state，" +
                 "已收块体=${message.size()}B，未消费输入=${end - start}B）",
         )
-    }
 }

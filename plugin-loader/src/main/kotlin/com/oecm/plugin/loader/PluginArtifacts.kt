@@ -45,7 +45,6 @@ import java.util.ServiceLoader
  *    所以"DISABLED 但不知道为什么"在本实现里不可能出现。
  */
 internal sealed interface ProbeOutcome {
-
     /**
      * 成功描述出一个插件。
      *
@@ -62,14 +61,16 @@ internal sealed interface ProbeOutcome {
     ) : ProbeOutcome
 
     /** 失败 —— 一律对应 PluginState.DISABLED（需人工干预）。 */
-    data class Failed(val id: String, val reason: String) : ProbeOutcome
+    data class Failed(
+        val id: String,
+        val reason: String,
+    ) : ProbeOutcome
 }
 
 /**
  * 制品探查器 —— 无状态工具。
  */
 internal object PluginArtifacts {
-
     /** ServiceLoader 的声明文件路径。 */
     const val SERVICE_FILE = "META-INF/services/com.oecm.plugin.Plugin"
 
@@ -128,21 +129,25 @@ internal object PluginArtifacts {
      *    （否则一个"描述符读得出来但 onLoad 会炸"的插件会长期占着 jar 文件句柄），
      *    而 CL 一关，它的类就没法再用了，实例也不能复用。
      */
-    fun probe(jarPath: Path, coreSpiVersion: String): ProbeOutcome {
+    fun probe(
+        jarPath: Path,
+        coreSpiVersion: String,
+    ): ProbeOutcome {
         val fileId = jarPath.fileName.toString().removeSuffix(".jar")
 
         // ---- 第 1 段：读清单（不解类） ----
-        val manifest = try {
-            ModuleDescriptor.readFromJar(jarPath)
-        } catch (e: DescriptorFormatException) {
-            return ProbeOutcome.Failed(fileId, e.message ?: "清单非法")
-        } catch (e: java.io.IOException) {
-            // jar 读不开 / 不是合法 zip：典型坏 jar。
-            return ProbeOutcome.Failed(
-                fileId,
-                "无法读取 jar（文件损坏或无读取权限）：${jarPath.fileName}；${e.javaClass.simpleName}: ${e.message}",
-            )
-        }
+        val manifest =
+            try {
+                ModuleDescriptor.readFromJar(jarPath)
+            } catch (e: DescriptorFormatException) {
+                return ProbeOutcome.Failed(fileId, e.message ?: "清单非法")
+            } catch (e: java.io.IOException) {
+                // jar 读不开 / 不是合法 zip：典型坏 jar。
+                return ProbeOutcome.Failed(
+                    fileId,
+                    "无法读取 jar（文件损坏或无读取权限）：${jarPath.fileName}；${e.javaClass.simpleName}: ${e.message}",
+                )
+            }
 
         if (manifest != null) {
             // ⚠️ **spiVersion 兼容性在此时判定**，这是两段式设计的全部价值：
@@ -153,11 +158,12 @@ internal object PluginArtifacts {
             if (incompat != null) {
                 return ProbeOutcome.Failed(manifest.id, incompat)
             }
-            val descriptor = try {
-                manifest.toPluginDescriptor()
-            } catch (e: IllegalArgumentException) {
-                return ProbeOutcome.Failed(manifest.id, "描述符非法：${e.message}")
-            }
+            val descriptor =
+                try {
+                    manifest.toPluginDescriptor()
+                } catch (e: IllegalArgumentException) {
+                    return ProbeOutcome.Failed(manifest.id, "描述符非法：${e.message}")
+                }
             return ProbeOutcome.Described(descriptor.id, descriptor, fromManifest = true)
         }
 
@@ -168,25 +174,31 @@ internal object PluginArtifacts {
     /**
      * 无清单时的探查：开 CL → 发现 → 实例化 → 读 descriptor → **关 CL**。
      */
-    private fun probeByInstantiation(jarPath: Path, fileId: String, coreSpiVersion: String): ProbeOutcome {
-        val cl = try {
-            openClassLoader(jarPath)
-        } catch (e: Exception) {
-            return ProbeOutcome.Failed(fileId, "无法为 ${jarPath.fileName} 建立类加载器：${e.message}")
-        }
-        try {
-            val instances = try {
-                ServiceLoader.load(Plugin::class.java, cl).toList()
-            } catch (e: ServiceConfigurationError) {
-                return ProbeOutcome.Failed(
-                    fileId,
-                    "META-INF/services 配置错误：$SERVICE_FILE 声明了无法实例化的类；${e.message}",
-                )
-            } catch (e: LinkageError) {
-                return ProbeOutcome.Failed(fileId, linkageReason(fileId, e))
+    private fun probeByInstantiation(
+        jarPath: Path,
+        fileId: String,
+        coreSpiVersion: String,
+    ): ProbeOutcome {
+        val cl =
+            try {
+                openClassLoader(jarPath)
             } catch (e: Exception) {
-                return ProbeOutcome.Failed(fileId, "实例化插件时异常：${e.javaClass.name}: ${e.message}")
+                return ProbeOutcome.Failed(fileId, "无法为 ${jarPath.fileName} 建立类加载器：${e.message}")
             }
+        try {
+            val instances =
+                try {
+                    ServiceLoader.load(Plugin::class.java, cl).toList()
+                } catch (e: ServiceConfigurationError) {
+                    return ProbeOutcome.Failed(
+                        fileId,
+                        "META-INF/services 配置错误：$SERVICE_FILE 声明了无法实例化的类；${e.message}",
+                    )
+                } catch (e: LinkageError) {
+                    return ProbeOutcome.Failed(fileId, linkageReason(fileId, e))
+                } catch (e: Exception) {
+                    return ProbeOutcome.Failed(fileId, "实例化插件时异常：${e.javaClass.name}: ${e.message}")
+                }
 
             if (instances.isEmpty()) {
                 return ProbeOutcome.Failed(
@@ -196,13 +208,14 @@ internal object PluginArtifacts {
                 )
             }
 
-            val descriptors = try {
-                instances.map { it.descriptor }
-            } catch (e: LinkageError) {
-                return ProbeOutcome.Failed(fileId, linkageReason(fileId, e))
-            } catch (e: Exception) {
-                return ProbeOutcome.Failed(fileId, "读取插件描述符时异常：${e.javaClass.name}: ${e.message}")
-            }
+            val descriptors =
+                try {
+                    instances.map { it.descriptor }
+                } catch (e: LinkageError) {
+                    return ProbeOutcome.Failed(fileId, linkageReason(fileId, e))
+                } catch (e: Exception) {
+                    return ProbeOutcome.Failed(fileId, "读取插件描述符时异常：${e.javaClass.name}: ${e.message}")
+                }
 
             if (descriptors.size > 1) {
                 return ProbeOutcome.Failed(
@@ -231,19 +244,24 @@ internal object PluginArtifacts {
      * @param expectedId 期望的插件 id（来自清单）。null 表示"清单缺失，接受唯一实现"。
      * @throws PluginArtifactException 发现失败 / 数量不符 / id 不匹配。
      */
-    fun instantiate(cl: URLClassLoader, expectedId: String?, jarName: String): Plugin {
-        val instances = try {
-            ServiceLoader.load(Plugin::class.java, cl).toList()
-        } catch (e: ServiceConfigurationError) {
-            throw PluginArtifactException(
-                "ServiceLoader 发现失败（$SERVICE_FILE 声明损坏）：${e.message}",
-                e,
-            )
-        } catch (e: LinkageError) {
-            throw PluginArtifactException(linkageReason(expectedId ?: jarName, e), e)
-        } catch (e: Exception) {
-            throw PluginArtifactException("实例化插件时异常：${e.javaClass.name}: ${e.message}", e)
-        }
+    fun instantiate(
+        cl: URLClassLoader,
+        expectedId: String?,
+        jarName: String,
+    ): Plugin {
+        val instances =
+            try {
+                ServiceLoader.load(Plugin::class.java, cl).toList()
+            } catch (e: ServiceConfigurationError) {
+                throw PluginArtifactException(
+                    "ServiceLoader 发现失败（$SERVICE_FILE 声明损坏）：${e.message}",
+                    e,
+                )
+            } catch (e: LinkageError) {
+                throw PluginArtifactException(linkageReason(expectedId ?: jarName, e), e)
+            } catch (e: Exception) {
+                throw PluginArtifactException("实例化插件时异常：${e.javaClass.name}: ${e.message}", e)
+            }
 
         if (instances.isEmpty()) {
             throw PluginArtifactException(
@@ -275,17 +293,21 @@ internal object PluginArtifacts {
     }
 
     /** 把 LinkageError 翻译成人能读的原因（DISABLED 的 reason 要能让运维动手）。 */
-    private fun linkageReason(id: String, e: LinkageError): String {
-        val hint = when (e) {
-            is NoClassDefFoundError ->
-                "缺少类 ${e.message}。常见原因：插件是针对旧版 plugin-api 编译的，而该类型已被删除或改名。"
-            is AbstractMethodError, is IncompatibleClassChangeError ->
-                "类型/方法签名与当前 SPI 不兼容：${e.message}。" +
-                    "常见原因：插件编译时所依赖的接口在核心侧已变更。"
-            is ExceptionInInitializerError ->
-                "static 初始化块抛出异常：${e.cause?.javaClass?.name}: ${e.cause?.message}"
-            else -> "${e.javaClass.name}: ${e.message}"
-        }
+    private fun linkageReason(
+        id: String,
+        e: LinkageError,
+    ): String {
+        val hint =
+            when (e) {
+                is NoClassDefFoundError ->
+                    "缺少类 ${e.message}。常见原因：插件是针对旧版 plugin-api 编译的，而该类型已被删除或改名。"
+                is AbstractMethodError, is IncompatibleClassChangeError ->
+                    "类型/方法签名与当前 SPI 不兼容：${e.message}。" +
+                        "常见原因：插件编译时所依赖的接口在核心侧已变更。"
+                is ExceptionInInitializerError ->
+                    "static 初始化块抛出异常：${e.cause?.javaClass?.name}: ${e.cause?.message}"
+                else -> "${e.javaClass.name}: ${e.message}"
+            }
         return "插件 $id 类加载失败（已标记 DISABLED，不影响其它插件）：$hint"
     }
 }

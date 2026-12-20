@@ -43,10 +43,14 @@ data class DeviceRecord(
 
 /** `create` 的结局（独家创建语义的表达）。 */
 sealed interface DeviceCreateResult {
-    data class Created(val device: DeviceRecord) : DeviceCreateResult
+    data class Created(
+        val device: DeviceRecord,
+    ) : DeviceCreateResult
 
     /** 已存在 ⇒ 把**现有那条**带回去（"谁先建的"这类信息不能丢）。 */
-    data class Exists(val existing: DeviceRecord) : DeviceCreateResult
+    data class Exists(
+        val existing: DeviceRecord,
+    ) : DeviceCreateResult
 }
 
 /**
@@ -56,7 +60,6 @@ sealed interface DeviceCreateResult {
  *   文件实现用 O_EXCL 免费拿到它（见 [FileDeviceTable] 的注释）；换数据库时对应**唯一约束**。
  */
 interface DeviceTable {
-
     /** 当前在册设备（顺序稳定：按 id 排序）。 */
     fun list(): List<DeviceRecord>
 
@@ -67,7 +70,13 @@ interface DeviceTable {
      *
      * @throws IllegalArgumentException id 形状非法（HTTP 层据此 400）
      */
-    fun create(id: String, host: String, port: Int, fingerprint: String?, createdBy: String): DeviceCreateResult
+    fun create(
+        id: String,
+        host: String,
+        port: Int,
+        fingerprint: String?,
+        createdBy: String,
+    ): DeviceCreateResult
 
     /** 删一台。@return 是否本来就有 */
     fun delete(id: String): Boolean
@@ -77,7 +86,10 @@ interface DeviceTable {
      *
      * @return 是否本来就有这台设备（`false` = 什么都没做）
      */
-    fun setFingerprint(id: String, fingerprint: String?): Boolean
+    fun setFingerprint(
+        id: String,
+        fingerprint: String?,
+    ): Boolean
 
     companion object {
         /**

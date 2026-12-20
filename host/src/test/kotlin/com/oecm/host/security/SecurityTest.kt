@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Test
  * 这是唯一能证明收口点存在的证据。
  */
 class SecurityTest {
-
     private lateinit var captured: CapturingLogBackend
 
     @BeforeEach
@@ -142,8 +141,16 @@ class SecurityTest {
         // ⚠️ 这一层的必要性：凭据可能**尚未登记**就被打印
         //    （比如刚从环境变量读出来、还没进 CredentialStore）
         for (key in listOf(
-            "password", "passwd", "passphrase", "secret", "db.password",
-            "DEVICE_PASSWORD", "apiKey", "api_key", "privateKey", "community",
+            "password",
+            "passwd",
+            "passphrase",
+            "secret",
+            "db.password",
+            "DEVICE_PASSWORD",
+            "apiKey",
+            "api_key",
+            "privateKey",
+            "community",
             "credentialRef",
         )) {
             assertTrue(Redactor.isSuspiciousKey(key), "键名 $key 未被识别为可疑")
@@ -162,7 +169,10 @@ class SecurityTest {
     fun `basic auth header payload is masked`() {
         // base64 后的内容与原文毫无字符重叠 → 机制 1（按值抹除）必然漏。
         // 这就是"需要形态这一层"的具体理由。
-        val b64 = java.util.Base64.getEncoder().encodeToString("admin:hunter2".toByteArray())
+        val b64 =
+            java.util.Base64
+                .getEncoder()
+                .encodeToString("admin:hunter2".toByteArray())
         val text = "GET /api HTTP/1.1\nAuthorization: Basic $b64\n"
 
         val out = Redactor.redactKeyValueText(text)
@@ -214,9 +224,10 @@ class SecurityTest {
     @DisplayName("★ 凭据存储：登记即进脱敏器，且取用路径唯一")
     fun `credential store registers secrets for redaction`() {
         val password = "store-registers-this"
-        val cred = CredentialStore.store(
-            DeviceCredential("10.1.0.1", "nmsuser", Secret.of(password)),
-        )
+        val cred =
+            CredentialStore.store(
+                DeviceCredential("10.1.0.1", "nmsuser", Secret.of(password)),
+            )
 
         assertEquals("10.1.0.1", cred.host)
         assertEquals("nmsuser", cred.username)

@@ -69,7 +69,6 @@ internal class NetconfSessionProtocol(
      */
     private val decoderFactory: (NetconfFraming) -> MessageFramingDecoder = { it.newDecoder() },
 ) {
-
     companion object {
         /**
          * 客户端通告的能力。
@@ -84,14 +83,15 @@ internal class NetconfSessionProtocol(
          * ⚠️ 也**不**通告 `writable-running`：§4.6 明令禁止直接写 running，
          *    通告它等于对外声明我们有这条路径。
          */
-        val CLIENT_CAPABILITIES: List<String> = listOf(
-            NetconfFraming.CAP_BASE_10,
-            NetconfFraming.CAP_BASE_11,
-            NetconfFraming.CAP_BASE_10_CHUNKED,
-            "urn:ietf:params:netconf:capability:candidate:1.0",
-            "urn:ietf:params:netconf:capability:confirmed-commit:1.1",
-            "urn:ietf:params:netconf:capability:rollback-on-error:1.0",
-        )
+        val CLIENT_CAPABILITIES: List<String> =
+            listOf(
+                NetconfFraming.CAP_BASE_10,
+                NetconfFraming.CAP_BASE_11,
+                NetconfFraming.CAP_BASE_10_CHUNKED,
+                "urn:ietf:params:netconf:capability:candidate:1.0",
+                "urn:ietf:params:netconf:capability:confirmed-commit:1.1",
+                "urn:ietf:params:netconf:capability:rollback-on-error:1.0",
+            )
 
         /** 客户端 hello 报文（无 session-id、无 message-id——hello 不是 RPC）。 */
         fun clientHello(capabilities: List<String> = CLIENT_CAPABILITIES): String =
@@ -151,12 +151,14 @@ internal class NetconfSessionProtocol(
 
         writeEom(clientHello(clientCapabilities))
 
-        val helloBytes = awaitMessage(
-            deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(helloTimeoutMillis),
-            what = "设备 hello",
-            timeoutMessage = "等待设备 hello 超时（${helloTimeoutMillis}ms）——" +
-                "对端可能不是 NETCONF over SSH，或 subsystem 'netconf' 未注册",
-        )
+        val helloBytes =
+            awaitMessage(
+                deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(helloTimeoutMillis),
+                what = "设备 hello",
+                timeoutMessage =
+                    "等待设备 hello 超时（${helloTimeoutMillis}ms）——" +
+                        "对端可能不是 NETCONF over SSH，或 subsystem 'netconf' 未注册",
+            )
         val helloXml = helloBytes.toString(Charsets.UTF_8)
         val hello = NetconfMessages.parseHello(helloXml)
         deviceHello = hello
@@ -169,10 +171,11 @@ internal class NetconfSessionProtocol(
         }
 
         // ★ 协商：双方都通告 1.1 → 分块；否则退回 `]]>]]>`。
-        val negotiated = NetconfFraming.negotiate(
-            clientAdvertises11 = NetconfFraming.CAP_BASE_11 in clientCapabilities,
-            deviceCapabilities = hello.capabilities,
-        )
+        val negotiated =
+            NetconfFraming.negotiate(
+                clientAdvertises11 = NetconfFraming.CAP_BASE_11 in clientCapabilities,
+                deviceCapabilities = hello.capabilities,
+            )
         framing = negotiated
 
         // ★★ 换解码器时必须**交棒**：把旧（EOM）解码器里"hello 之后剩下"的字节
@@ -223,17 +226,21 @@ internal class NetconfSessionProtocol(
      * 步骤：分配 message-id → 注入报文 → 按协商的 framing 编码 → 写 → 等一条报文 →
      * 校验 message-id 回显 → 判定（有 rpc-error 就抛）。
      */
-    fun rpc(rpcXml: String, timeoutMillis: Long): ProtocolReply {
+    fun rpc(
+        rpcXml: String,
+        timeoutMillis: Long,
+    ): ProtocolReply {
         check(!closed.get()) { "会话已关闭" }
         val started = System.nanoTime()
         val messageId = nextMessageId.getAndIncrement()
         lastRpcMessageId = messageId
         val sent = NetconfMessages.injectMessageId(rpcXml, messageId)
 
-        val framed = when (val f = framing ?: error("尚未完成 hello 协商")) {
-            NetconfFraming.CHUNKED -> Rfc6242Framing.encodeMessage(sent, maxChunkBytes)
-            NetconfFraming.EOM -> EomFraming.encode(sent)
-        }
+        val framed =
+            when (val f = framing ?: error("尚未完成 hello 协商")) {
+                NetconfFraming.CHUNKED -> Rfc6242Framing.encodeMessage(sent, maxChunkBytes)
+                NetconfFraming.EOM -> EomFraming.encode(sent)
+            }
         // ★ 原始报文旁路（见 RpcTrace 文件头）：
         //   打点在这里而不是传输层，因为只有本层同时知道**注入后的** message-id 与
         //   真正写出去的报文（`sent`）——日志里的 msg-id 要能和设备侧日志对上。
@@ -241,25 +248,47 @@ internal class NetconfSessionProtocol(
         //   ⚠️ **发送与等待都算在内**：设备不回时失败发生在 `awaitMessage`，
         //      若只在 `writeBytes` 外面兜，那一类失败在报文层面仍然是空白。
         val trace = RpcTrace.sink
-        val replyBytes = if (trace == null) {
-            writeBytes(framed)
-            awaitMessage(
-                deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis),
-                what = "RPC(message-id=$messageId) 的回复",
-                timeoutMessage = "等待 RPC 回复超时（${timeoutMillis}ms，message-id=$messageId，${sent.take(120)}...）",
-            )
-        } else {
-            val outAt = java.time.Instant.now()
-            val reply = try {
+        val replyBytes =
+            if (trace == null) {
                 writeBytes(framed)
                 awaitMessage(
                     deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis),
                     what = "RPC(message-id=$messageId) 的回复",
                     timeoutMessage = "等待 RPC 回复超时（${timeoutMillis}ms，message-id=$messageId，${sent.take(120)}...）",
                 )
-            } catch (t: Throwable) {
-                // ⚠️ 失败也要留痕：设备没回 / 写不出去时，"报文层面"不能是一片空白。
-                //    只有**一条** OUT，带 error —— 不再另发一条无 error 的（那会让人以为发成功了）。
+            } else {
+                val outAt = java.time.Instant.now()
+                val reply =
+                    try {
+                        writeBytes(framed)
+                        awaitMessage(
+                            deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis),
+                            what = "RPC(message-id=$messageId) 的回复",
+                            timeoutMessage = "等待 RPC 回复超时（${timeoutMillis}ms，message-id=$messageId，${sent.take(
+                                120,
+                            )}...）",
+                        )
+                    } catch (t: Throwable) {
+                        // ⚠️ 失败也要留痕：设备没回 / 写不出去时，"报文层面"不能是一片空白。
+                        //    只有**一条** OUT，带 error —— 不再另发一条无 error 的（那会让人以为发成功了）。
+                        trace(
+                            RpcTrace.Event(
+                                direction = RpcTrace.Direction.OUT,
+                                peer = peer,
+                                messageId = messageId.toString(),
+                                xml = sent,
+                                bytes = sent.toByteArray(Charsets.UTF_8).size,
+                                elapsedMs = null,
+                                at = outAt,
+                                error =
+                                    "${t::class.simpleName}: ${t.message ?: ""}"
+                                        .removeSuffix(
+                                            ": ",
+                                        ).removeSuffix(":"),
+                            ),
+                        )
+                        throw t
+                    }
                 trace(
                     RpcTrace.Event(
                         direction = RpcTrace.Direction.OUT,
@@ -269,24 +298,10 @@ internal class NetconfSessionProtocol(
                         bytes = sent.toByteArray(Charsets.UTF_8).size,
                         elapsedMs = null,
                         at = outAt,
-                        error = "${t::class.simpleName}: ${t.message ?: ""}".removeSuffix(": ").removeSuffix(":"),
                     ),
                 )
-                throw t
+                reply
             }
-            trace(
-                RpcTrace.Event(
-                    direction = RpcTrace.Direction.OUT,
-                    peer = peer,
-                    messageId = messageId.toString(),
-                    xml = sent,
-                    bytes = sent.toByteArray(Charsets.UTF_8).size,
-                    elapsedMs = null,
-                    at = outAt,
-                ),
-            )
-            reply
-        }
         val replyXml = replyBytes.toString(Charsets.UTF_8)
 
         // ⚠️⚠️ message-id 回显校验：这是**报文身份**校验，与"回复体是否成功"是两件事。
@@ -372,41 +387,46 @@ internal class NetconfSessionProtocol(
 
     private fun startReader(initial: MessageFramingDecoder) {
         decoder.set(initial)
-        val thread = Thread({
-            val buf = ByteArray(16 * 1024)
-            try {
-                while (!closed.get()) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    if (n == 0) continue
-                    // ⚠️ feed + poll 必须在 decoderLock 里：open() 可能正并发地交棒
-                    //    （它要读旧解码器的残留缓冲区）。消息**收集到锁外再投递**：
-                    //    `inbox.put` 在队列满时会阻塞，不能占着锁阻塞。
-                    val messages = ArrayList<ByteArray>(4)
-                    synchronized(decoderLock) {
-                        val d = decoder.get()
-                        d.feed(buf, 0, n)
-                        while (true) {
-                            val msg = d.pollMessageBytes() ?: break
-                            messages.add(msg)
+        val thread =
+            Thread({
+                val buf = ByteArray(16 * 1024)
+                try {
+                    while (!closed.get()) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        // ⚠️ feed + poll 必须在 decoderLock 里：open() 可能正并发地交棒
+                        //    （它要读旧解码器的残留缓冲区）。消息**收集到锁外再投递**：
+                        //    `inbox.put` 在队列满时会阻塞，不能占着锁阻塞。
+                        val messages = ArrayList<ByteArray>(4)
+                        synchronized(decoderLock) {
+                            val d = decoder.get()
+                            d.feed(buf, 0, n)
+                            while (true) {
+                                val msg = d.pollMessageBytes() ?: break
+                                messages.add(msg)
+                            }
                         }
+                        for (msg in messages) inbox.put(msg)
                     }
-                    for (msg in messages) inbox.put(msg)
+                } catch (t: Throwable) {
+                    if (!closed.get()) readerFailure.compareAndSet(null, t)
+                } finally {
+                    eof.set(true)
+                    // 叫醒等待方：否则它们要一直等到自己的超时才醒。
+                    inbox.offer(eofSentinel)
                 }
-            } catch (t: Throwable) {
-                if (!closed.get()) readerFailure.compareAndSet(null, t)
-            } finally {
-                eof.set(true)
-                // 叫醒等待方：否则它们要一直等到自己的超时才醒。
-                inbox.offer(eofSentinel)
-            }
-        }, "netconf-reader")
+            }, "netconf-reader")
         thread.isDaemon = true // 守护线程：即使某次 close 被漏掉，也不阻止 JVM 退出
         reader = thread
         thread.start()
     }
 
-    private fun awaitMessage(deadlineNanos: Long, what: String, timeoutMessage: String): ByteArray {
+    private fun awaitMessage(
+        deadlineNanos: Long,
+        what: String,
+        timeoutMessage: String,
+    ): ByteArray {
         while (true) {
             val remaining = deadlineNanos - System.nanoTime()
             if (remaining <= 0) throw NetconfTimeoutException(timeoutMessage)
@@ -434,13 +454,14 @@ internal class NetconfSessionProtocol(
      * 刻意不用 DOM 解析：连解析都失败的报文也要能说清它长什么样，
      * 而原文片段已经附在异常信息里。
      */
-    private fun describeUnsolicited(xml: String): String = when {
-        xml.contains("<notification") -> "一条 <notification>（通知/告警报文）"
-        xml.contains("<rpc-reply") ->
-            "一条 <rpc-reply> 却缺 message-id —— 这本身就违反 RFC 6241 §4.1"
-        xml.contains("<hello") -> "另一条 <hello>（对端重复打招呼？）"
-        else -> "不是 <rpc-reply> 的报文（见下方原文）"
-    }
+    private fun describeUnsolicited(xml: String): String =
+        when {
+            xml.contains("<notification") -> "一条 <notification>（通知/告警报文）"
+            xml.contains("<rpc-reply") ->
+                "一条 <rpc-reply> 却缺 message-id —— 这本身就违反 RFC 6241 §4.1"
+            xml.contains("<hello") -> "另一条 <hello>（对端重复打招呼？）"
+            else -> "不是 <rpc-reply> 的报文（见下方原文）"
+        }
 
     private fun writeEom(xml: String) = writeBytes(EomFraming.encode(xml))
 

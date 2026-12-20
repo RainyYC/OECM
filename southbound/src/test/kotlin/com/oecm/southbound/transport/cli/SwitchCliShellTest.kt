@@ -16,15 +16,14 @@ import java.io.IOException
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @Timeout(30)
 class SwitchCliShellTest {
-
     private class ShellHarness(
         private val onStart: (Io) -> Unit,
         private val onCommand: (Io, String) -> Unit,
@@ -58,19 +57,20 @@ class SwitchCliShellTest {
             fun available(): Int = serverInput.available()
         }
 
-        private val server = Thread({
-            val io = Io()
-            try {
-                onStart(io)
-                while (running.get() && !stop.get()) {
-                    val line = io.readLine() ?: break
-                    commands += line
-                    onCommand(io, line)
+        private val server =
+            Thread({
+                val io = Io()
+                try {
+                    onStart(io)
+                    while (running.get() && !stop.get()) {
+                        val line = io.readLine() ?: break
+                        commands += line
+                        onCommand(io, line)
+                    }
+                } catch (_: IOException) {
+                    // 测试结束时关闭管道：正常退出。
                 }
-            } catch (_: IOException) {
-                // 测试结束时关闭管道：正常退出。
-            }
-        }, "scripted-cli-shell").apply { isDaemon = true }
+            }, "scripted-cli-shell").apply { isDaemon = true }
 
         val input: PipedInputStream get() = clientInput
         val writer: PipedOutputStream get() = clientWriter
@@ -119,24 +119,26 @@ class SwitchCliShellTest {
     @Test
     @DisplayName("startup 欢迎提示符先于 screen-length 被收掉，首条业务回复不与初始化 ack 串帧")
     fun startupPromptDrainedBeforeScreenLengthAck() {
-        val harness = ShellHarness(
-            onStart = { io -> io.send("<SW>") }, // 真实 shell 的初始提示符可能不带换行。
-            onCommand = { io, cmd ->
-                when (cmd) {
-                    SwitchCliCommands.SCREEN_LENGTH_TEMPORARY ->
-                        io.send("$cmd\r\n<SW>")
-                    SwitchCliCommands.DISPLAY_INTERFACE_BRIEF ->
-                        io.send("$cmd\r\n400GE1/0/1:1 up up 1.00% 2.00%\r\n<SW>")
-                    SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG ->
-                        io.send("$cmd\r\nset flow-stat interval 10\r\n<SW>")
-                }
-            },
-        ).start()
+        val harness =
+            ShellHarness(
+                onStart = { io -> io.send("<SW>") }, // 真实 shell 的初始提示符可能不带换行。
+                onCommand = { io, cmd ->
+                    when (cmd) {
+                        SwitchCliCommands.SCREEN_LENGTH_TEMPORARY ->
+                            io.send("$cmd\r\n<SW>")
+                        SwitchCliCommands.DISPLAY_INTERFACE_BRIEF ->
+                            io.send("$cmd\r\n400GE1/0/1:1 up up 1.00% 2.00%\r\n<SW>")
+                        SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG ->
+                            io.send("$cmd\r\nset flow-stat interval 10\r\n<SW>")
+                    }
+                },
+            ).start()
         harness.use { h ->
             val shell = SwitchCliShell(h.input, h.writer, commandTimeoutMillis = 3_000)
-            val outputs = shell.runCommands(
-                listOf(SwitchCliCommands.DISPLAY_INTERFACE_BRIEF, SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG),
-            )
+            val outputs =
+                shell.runCommands(
+                    listOf(SwitchCliCommands.DISPLAY_INTERFACE_BRIEF, SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG),
+                )
             assertEquals(
                 listOf(
                     SwitchCliCommands.SCREEN_LENGTH_TEMPORARY,
@@ -161,36 +163,37 @@ class SwitchCliShellTest {
     fun pagingSendsOneSpacePerMoreAndWaitsThroughDelayedPages() {
         val extraSpaces = AtomicInteger(0)
         val probeDone = CountDownLatch(1)
-        val harness = ShellHarness(
-            onStart = { io -> io.send("<SW>\r\n") },
-            onCommand = { io, cmd ->
-                when (cmd) {
-                    SwitchCliCommands.SCREEN_LENGTH_TEMPORARY ->
-                        io.send("$cmd\r\n<SW>")
-                    SwitchCliCommands.DISPLAY_INTERFACE_BRIEF -> {
-                        io.send("$cmd\r\nrow-1\r\n  ---- More ----")
-                        assertTrue(awaitSpace(io), "第一个 More 后应收到一个空格")
-                        Thread.sleep(350)
-                        io.send("\r\nrow-2\r\n  --More--")
-                        assertTrue(awaitSpace(io), "第二个 More 后应收到一个空格")
-                        Thread.sleep(350)
-                        io.send("\r\nrow-3")
-                        Thread.sleep(60)
-                        io.send("\r\nrow-4\r\n<SW>")
-                        val deadline = System.nanoTime() + 300_000_000L
-                        while (System.nanoTime() < deadline) {
-                            if (io.available() > 0) {
-                                val b = io.readByte()
-                                if (b == ' '.code) extraSpaces.incrementAndGet()
-                            } else {
-                                Thread.sleep(10)
+        val harness =
+            ShellHarness(
+                onStart = { io -> io.send("<SW>\r\n") },
+                onCommand = { io, cmd ->
+                    when (cmd) {
+                        SwitchCliCommands.SCREEN_LENGTH_TEMPORARY ->
+                            io.send("$cmd\r\n<SW>")
+                        SwitchCliCommands.DISPLAY_INTERFACE_BRIEF -> {
+                            io.send("$cmd\r\nrow-1\r\n  ---- More ----")
+                            assertTrue(awaitSpace(io), "第一个 More 后应收到一个空格")
+                            Thread.sleep(350)
+                            io.send("\r\nrow-2\r\n  --More--")
+                            assertTrue(awaitSpace(io), "第二个 More 后应收到一个空格")
+                            Thread.sleep(350)
+                            io.send("\r\nrow-3")
+                            Thread.sleep(60)
+                            io.send("\r\nrow-4\r\n<SW>")
+                            val deadline = System.nanoTime() + 300_000_000L
+                            while (System.nanoTime() < deadline) {
+                                if (io.available() > 0) {
+                                    val b = io.readByte()
+                                    if (b == ' '.code) extraSpaces.incrementAndGet()
+                                } else {
+                                    Thread.sleep(10)
+                                }
                             }
+                            probeDone.countDown()
                         }
-                        probeDone.countDown()
                     }
-                }
-            },
-        ).start()
+                },
+            ).start()
         harness.use { h ->
             val shell = SwitchCliShell(h.input, h.writer, commandTimeoutMillis = 3_000)
             val output = shell.runCommands(listOf(SwitchCliCommands.DISPLAY_INTERFACE_BRIEF)).single()
@@ -211,35 +214,37 @@ class SwitchCliShellTest {
     @Test
     @DisplayName("分段回复在提示符前合并；未到提示符（含未分页 brief 前半截）显式失败而非返回部分输出")
     fun segmentedResponseWaitsForPromptAndIncompleteResponseFails() {
-        val harness = ShellHarness(
-            onStart = { io -> io.send("<SW>") },
-            onCommand = { io, cmd ->
-                when (cmd) {
-                    SwitchCliCommands.SCREEN_LENGTH_TEMPORARY ->
-                        io.send("$cmd\r\n<SW>")
-                    SwitchCliCommands.DISPLAY_INTERFACE_BRIEF -> {
-                        io.send("$cmd\r\npart-1")
-                        Thread.sleep(60)
-                        io.send("\r\npart-2")
-                        Thread.sleep(60)
-                        io.send("-before-prompt\r\n<SW>")
+        val harness =
+            ShellHarness(
+                onStart = { io -> io.send("<SW>") },
+                onCommand = { io, cmd ->
+                    when (cmd) {
+                        SwitchCliCommands.SCREEN_LENGTH_TEMPORARY ->
+                            io.send("$cmd\r\n<SW>")
+                        SwitchCliCommands.DISPLAY_INTERFACE_BRIEF -> {
+                            io.send("$cmd\r\npart-1")
+                            Thread.sleep(60)
+                            io.send("\r\npart-2")
+                            Thread.sleep(60)
+                            io.send("-before-prompt\r\n<SW>")
+                        }
+                        SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG -> {
+                            // 只有前半截回显/表头，没有提示符：不得当成功返回。
+                            io.send("$cmd\r\nset flow-stat interval 10\r\n")
+                        }
                     }
-                    SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG -> {
-                        // 只有前半截回显/表头，没有提示符：不得当成功返回。
-                        io.send("$cmd\r\nset flow-stat interval 10\r\n")
-                    }
-                }
-            },
-        ).start()
+                },
+            ).start()
         harness.use { h ->
             val shell = SwitchCliShell(h.input, h.writer, commandTimeoutMillis = 700)
             val brief = shell.runCommands(listOf(SwitchCliCommands.DISPLAY_INTERFACE_BRIEF)).single()
             assertTrue(brief.contains("part-1"), brief)
             assertTrue(brief.contains("part-2"), brief)
             assertTrue(brief.contains("-before-prompt"), brief)
-            val ex = assertThrows(SwitchCliIncompleteResponseException::class.java) {
-                shell.runCommands(listOf(SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG))
-            }
+            val ex =
+                assertThrows(SwitchCliIncompleteResponseException::class.java) {
+                    shell.runCommands(listOf(SwitchCliCommands.DISPLAY_FLOW_STAT_CONFIG))
+                }
             assertTrue(ex.message!!.contains("提示符"), ex.message)
         }
     }
@@ -247,24 +252,26 @@ class SwitchCliShellTest {
     @Test
     @DisplayName("空欢迎提示符可容忍：仍能初始化分页并拿到完整业务回复")
     fun emptyWelcomePromptIsTolerated() {
-        val harness = ShellHarness(
-            onStart = { },
-            onCommand = { io, cmd ->
-                when (cmd) {
-                    SwitchCliCommands.SCREEN_LENGTH_TEMPORARY ->
-                        io.send("$cmd\r\n<SW>")
-                    SwitchCliCommands.DISPLAY_INTERFACE_BRIEF ->
-                        io.send("$cmd\r\nbrief-body\r\n<SW>")
-                }
-            },
-        ).start()
+        val harness =
+            ShellHarness(
+                onStart = { },
+                onCommand = { io, cmd ->
+                    when (cmd) {
+                        SwitchCliCommands.SCREEN_LENGTH_TEMPORARY ->
+                            io.send("$cmd\r\n<SW>")
+                        SwitchCliCommands.DISPLAY_INTERFACE_BRIEF ->
+                            io.send("$cmd\r\nbrief-body\r\n<SW>")
+                    }
+                },
+            ).start()
         harness.use { h ->
-            val shell = SwitchCliShell(
-                h.input,
-                h.writer,
-                commandTimeoutMillis = 2_000,
-                initialPromptTimeoutMillis = 100,
-            )
+            val shell =
+                SwitchCliShell(
+                    h.input,
+                    h.writer,
+                    commandTimeoutMillis = 2_000,
+                    initialPromptTimeoutMillis = 100,
+                )
             val output = shell.runCommands(listOf(SwitchCliCommands.DISPLAY_INTERFACE_BRIEF)).single()
             assertTrue(output.contains("brief-body"), output)
             assertTrue(output.trimEnd().endsWith("<SW>"), output)

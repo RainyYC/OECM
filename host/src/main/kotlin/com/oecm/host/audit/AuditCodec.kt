@@ -34,7 +34,6 @@ import java.time.Instant
 
 /** 审计落盘的线级格式（JSON Lines：一行一条，便于追加与流式读取）。 */
 object AuditCodec {
-
     /** 首行之前的虚拟前驱哈希。 */
     const val GENESIS: String = "0000000000000000000000000000000000000000000000000000000000000000"
 
@@ -43,41 +42,45 @@ object AuditCodec {
     // ========================================================================
 
     /** 把一条记录编码为一行 JSON（**不含** prev/hash，那两个字段由 [encodeLine] 补齐）。 */
-    fun encodeBody(record: AuditRecord): String = buildString {
-        append('{')
-        field("seq", record.seq.toString())
-        append(',')
-        field("at", record.at.toString())
-        append(',')
-        field("subject", record.actor.subject.id)
-        append(',')
-        field("session", record.actor.sessionId ?: "")
-        append(',')
-        field("message", record.actor.rpcMessageId ?: "")
-        append(',')
-        field("action", record.action)
-        append(',')
-        field("result", record.result)
-        append(',')
-        append('"').append("detail").append('"').append(':')
-        append('{')
-        // ⚠️ 按键排序：哈希链的输入必须**确定**。若按 Map 的迭代顺序落盘，
-        //    同一份 detail 在不同 JVM/不同调用下可能得到不同字节，链就断了
-        //    —— 而且断得偶发，极难排查。
-        record.detail.entries.sortedBy { it.key }.forEachIndexed { i, (k, v) ->
-            if (i > 0) append(',')
-            field(k, v)
+    fun encodeBody(record: AuditRecord): String =
+        buildString {
+            append('{')
+            field("seq", record.seq.toString())
+            append(',')
+            field("at", record.at.toString())
+            append(',')
+            field("subject", record.actor.subject.id)
+            append(',')
+            field("session", record.actor.sessionId ?: "")
+            append(',')
+            field("message", record.actor.rpcMessageId ?: "")
+            append(',')
+            field("action", record.action)
+            append(',')
+            field("result", record.result)
+            append(',')
+            append('"').append("detail").append('"').append(':')
+            append('{')
+            // ⚠️ 按键排序：哈希链的输入必须**确定**。若按 Map 的迭代顺序落盘，
+            //    同一份 detail 在不同 JVM/不同调用下可能得到不同字节，链就断了
+            //    —— 而且断得偶发，极难排查。
+            record.detail.entries.sortedBy { it.key }.forEachIndexed { i, (k, v) ->
+                if (i > 0) append(',')
+                field(k, v)
+            }
+            append('}')
+            append('}')
         }
-        append('}')
-        append('}')
-    }
 
     /**
      * 编码为完整的一行（含 `prev` / `hash`）。
      *
      * @param prev 上一行的 [hash]；首行为 [GENESIS]。
      */
-    fun encodeLine(record: AuditRecord, prev: String): String {
+    fun encodeLine(
+        record: AuditRecord,
+        prev: String,
+    ): String {
         val h = chainHash(record, prev)
         return buildString {
             append(encodeBody(record))
@@ -100,7 +103,10 @@ object AuditCodec {
      *    **哈希碰撞形态**（不同的记录产生相同的哈希输入）。
      *    长度前缀使编码单射，与内容无关。
      */
-    fun chainHash(record: AuditRecord, prev: String): String {
+    fun chainHash(
+        record: AuditRecord,
+        prev: String,
+    ): String {
         val md = MessageDigest.getInstance("SHA-256")
         md.update(frame(prev))
         md.update(frame(record.seq.toString()))
@@ -122,8 +128,13 @@ object AuditCodec {
         return "${b.size}:".toByteArray(Charsets.UTF_8) + b
     }
 
-    private fun StringBuilder.field(name: String, value: String) {
-        quoted(name); append(':'); quoted(value)
+    private fun StringBuilder.field(
+        name: String,
+        value: String,
+    ) {
+        quoted(name)
+        append(':')
+        quoted(value)
     }
 
     private fun StringBuilder.quoted(s: String) {
@@ -148,7 +159,12 @@ object AuditCodec {
     // ========================================================================
 
     /** 一行解析出的结果：记录本身 + 该行的链信息（校验时用）。 */
-    data class ParsedLine(val record: AuditRecord, val prev: String, val hash: String, val body: String)
+    data class ParsedLine(
+        val record: AuditRecord,
+        val prev: String,
+        val hash: String,
+        val body: String,
+    )
 
     /**
      * 解析一行。格式非法则返回 null。
@@ -171,25 +187,29 @@ object AuditCodec {
         val result = str("result") ?: return null
         val prev = str("prev") ?: return null
 
-        val detail = (obj["detail"] as? Map<*, *>)
-            ?.entries?.associate { (k, v) -> k.toString() to v.toString() }
-            ?: emptyMap()
+        val detail =
+            (obj["detail"] as? Map<*, *>)
+                ?.entries
+                ?.associate { (k, v) -> k.toString() to v.toString() }
+                ?: emptyMap()
 
-        val record = AuditRecord(
-            seq = seq,
-            at = at,
-            actor = Actor(
-                subject = subject,
-                // ⚠️ 空串 → null：落盘时空值写为空串（JSON 无 null 更易被外部工具消费），
-                //    但**内存模型里必须是 null**，否则 [Actor] 的
-                //    "会话与 message-id 同进同出"校验会在回读路径上失效。
-                sessionId = str("session")?.takeIf { it.isNotEmpty() },
-                rpcMessageId = str("message")?.takeIf { it.isNotEmpty() },
-            ),
-            action = action,
-            result = result,
-            detail = detail,
-        )
+        val record =
+            AuditRecord(
+                seq = seq,
+                at = at,
+                actor =
+                    Actor(
+                        subject = subject,
+                        // ⚠️ 空串 → null：落盘时空值写为空串（JSON 无 null 更易被外部工具消费），
+                        //    但**内存模型里必须是 null**，否则 [Actor] 的
+                        //    "会话与 message-id 同进同出"校验会在回读路径上失效。
+                        sessionId = str("session")?.takeIf { it.isNotEmpty() },
+                        rpcMessageId = str("message")?.takeIf { it.isNotEmpty() },
+                    ),
+                action = action,
+                result = result,
+                detail = detail,
+            )
         return ParsedLine(record, prev, str("hash") ?: "", encodeBody(record))
     }
 
@@ -234,7 +254,10 @@ object AuditCodec {
 }
 
 /** 篡改检测结果。 */
-data class TamperReport(val firstBadLine: Int, val reason: String) {
+data class TamperReport(
+    val firstBadLine: Int,
+    val reason: String,
+) {
     val isIntact: Boolean get() = this === OK
 
     companion object {
@@ -249,7 +272,6 @@ data class TamperReport(val firstBadLine: Int, val reason: String) {
  *    支持超出需要的语法只会扩大出错面，而这里每多一行代码都是安全相关的。
  */
 internal object Json {
-
     fun parse(text: String): Any? {
         val p = P(text)
         p.skipWs()
@@ -259,10 +281,16 @@ internal object Json {
         return v
     }
 
-    private class P(val s: String) {
+    private class P(
+        val s: String,
+    ) {
         var i = 0
+
         fun eof() = i >= s.length
-        fun skipWs() { while (i < s.length && s[i].isWhitespace()) i++ }
+
+        fun skipWs() {
+            while (i < s.length && s[i].isWhitespace()) i++
+        }
 
         fun value(): Any? {
             skipWs()
@@ -281,7 +309,10 @@ internal object Json {
             expect('{')
             val m = LinkedHashMap<String, Any?>()
             skipWs()
-            if (peek() == '}') { i++; return m }
+            if (peek() == '}') {
+                i++
+                return m
+            }
             while (true) {
                 skipWs()
                 val k = str()
@@ -304,21 +335,23 @@ internal object Json {
                 val c = next()
                 when (c) {
                     '"' -> return sb.toString()
-                    '\\' -> when (val e = next()) {
-                        '"' -> sb.append('"')
-                        '\\' -> sb.append('\\')
-                        '/' -> sb.append('/')
-                        'b' -> sb.append('\b')
-                        'f' -> sb.append('\u000c')
-                        'n' -> sb.append('\n')
-                        'r' -> sb.append('\r')
-                        't' -> sb.append('\t')
-                        'u' -> {
-                            val hex = s.substring(i, i + 4); i += 4
-                            sb.append(hex.toInt(16).toChar())
+                    '\\' ->
+                        when (val e = next()) {
+                            '"' -> sb.append('"')
+                            '\\' -> sb.append('\\')
+                            '/' -> sb.append('/')
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000c')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                val hex = s.substring(i, i + 4)
+                                i += 4
+                                sb.append(hex.toInt(16).toChar())
+                            }
+                            else -> error("非法转义 \\$e")
                         }
-                        else -> error("非法转义 \\$e")
-                    }
                     else -> sb.append(c)
                 }
             }
@@ -327,20 +360,39 @@ internal object Json {
         fun num(): Double {
             val start = i
             if (!eof() && (s[i] == '-' || s[i] == '+')) i++
-            while (i < s.length && (s[i].isDigit() || s[i] == '.' || s[i] == 'e' || s[i] == 'E' ||
-                        ((s[i] == '-' || s[i] == '+') && (s[i - 1] == 'e' || s[i - 1] == 'E')))
-            ) i++
+            while (i < s.length &&
+                (
+                    s[i].isDigit() ||
+                        s[i] == '.' ||
+                        s[i] == 'e' ||
+                        s[i] == 'E' ||
+                        ((s[i] == '-' || s[i] == '+') && (s[i - 1] == 'e' || s[i - 1] == 'E'))
+                )
+            ) {
+                i++
+            }
             return s.substring(start, i).toDouble()
         }
 
-        fun lit(text: String, v: Any?): Any? {
+        fun lit(
+            text: String,
+            v: Any?,
+        ): Any? {
             require(s.startsWith(text, i)) { "期望字面量 $text" }
             i += text.length
             return v
         }
 
-        fun expect(c: Char) { val a = next(); require(a == c) { "期望 $c，实际=$a" } }
+        fun expect(c: Char) {
+            val a = next()
+            require(a == c) { "期望 $c，实际=$a" }
+        }
+
         fun peek(): Char = if (eof()) '\u0000' else s[i]
-        fun next(): Char { require(!eof()) { "意外的末尾" }; return s[i++] }
+
+        fun next(): Char {
+            require(!eof()) { "意外的末尾" }
+            return s[i++]
+        }
     }
 }

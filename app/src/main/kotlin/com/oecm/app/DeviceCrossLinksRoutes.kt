@@ -95,7 +95,6 @@ import kotlinx.coroutines.withTimeout
 import java.time.Clock
 
 object DeviceCrossLinksRoutes {
-
     /** `GET`：一台设备的交叉连接（只读）。 */
     const val PATH_DEVICE_CROSS_LINKS: String = "/api/devices/cross-links"
 
@@ -151,9 +150,10 @@ object DeviceCrossLinksRoutes {
         /** 读数上限（见 [DEFAULT_READ_TIMEOUT_MS]）；测试传小值以验证超时那条路。 */
         readTimeoutMillis: Long = DEFAULT_READ_TIMEOUT_MS,
     ): WebServer {
-        val handler = WebHandler { request ->
-            handle(request, config, catalog(), env, clock, audit, transportFactory, readTimeoutMillis)
-        }
+        val handler =
+            WebHandler { request ->
+                handle(request, config, catalog(), env, clock, audit, transportFactory, readTimeoutMillis)
+            }
         server.register("GET", PATH_DEVICE_CROSS_LINKS, AccessPolicy.fixed(ApiCapability.DEVICE_READ), handler)
         return server
     }
@@ -200,49 +200,63 @@ object DeviceCrossLinksRoutes {
         // ⚠️ 不是"另写一份判定"：`InspectionPreflight` 就是触发/审批路由用的那一份，
         //    而它把 `DeviceRegistry.decide` 的结论**原样带出**（`PreflightResult.Ok`）
         //    ⇒ 建传输要的（档案 + 凭据 + 信任锚）来自同一次判定，不会出现两次判定不一致。
-        val allowed = when (val pre = InspectionPreflight.check(config, id, env, catalog)) {
-            is PreflightResult.Ok -> pre.allowed
-            is PreflightResult.UnknownDevice -> {
-                HttpActionAudit.append(
-                    audit, clock, caller, ACTION_READ, "failed:no_device",
-                    "device" to id,
-                )
-                return WebResponse.error(
-                    404,
-                    "no_device",
-                    "设备不在纳管名单里（不在设备表，或 id 打错）——两者刻意不区分，避免泄露设备存在性",
-                )
-            }
-            is PreflightResult.NotTrusted -> {
-                HttpActionAudit.append(
-                    audit, clock, caller, ACTION_READ, "failed:trust_not_confirmed",
-                    "device" to id,
-                )
-                return WebResponse(
-                    409,
-                    InspectionTriggerRoutes.jsonBody(
-                        "trust_not_confirmed",
-                        "该设备的信任锚还没确认：先探测指纹并与设备控制台核对，再确认信任（PENDING_TRUST）。" +
-                            "⚠️ 本路由要真的连一次设备，故对端身份必须先核对过。",
+        val allowed =
+            when (val pre = InspectionPreflight.check(config, id, env, catalog)) {
+                is PreflightResult.Ok -> pre.allowed
+                is PreflightResult.UnknownDevice -> {
+                    HttpActionAudit.append(
+                        audit,
+                        clock,
+                        caller,
+                        ACTION_READ,
+                        "failed:no_device",
                         "device" to id,
-                        "required" to "trust.confirm",
-                    ),
-                )
+                    )
+                    return WebResponse.error(
+                        404,
+                        "no_device",
+                        "设备不在纳管名单里（不在设备表，或 id 打错）——两者刻意不区分，避免泄露设备存在性",
+                    )
+                }
+                is PreflightResult.NotTrusted -> {
+                    HttpActionAudit.append(
+                        audit,
+                        clock,
+                        caller,
+                        ACTION_READ,
+                        "failed:trust_not_confirmed",
+                        "device" to id,
+                    )
+                    return WebResponse(
+                        409,
+                        InspectionTriggerRoutes.jsonBody(
+                            "trust_not_confirmed",
+                            "该设备的信任锚还没确认：先探测指纹并与设备控制台核对，再确认信任（PENDING_TRUST）。" +
+                                "⚠️ 本路由要真的连一次设备，故对端身份必须先核对过。",
+                            "device" to id,
+                            "required" to "trust.confirm",
+                        ),
+                    )
+                }
             }
-        }
 
         // ---- ④ 现读设备（一次会话 + 一个 RPC，带上限）----
         val transport = transportFactory(allowed.profile, allowed.credential, allowed.hostKey)
         try {
             // ⚠️ 复用 engine 那一步（filter 模板 / 解析 / "取不到"的语义都是同一份）。
-            val reading = runBlocking {
-                withTimeout(readTimeoutMillis) {
-                    NetconfSnapshotLoader(transportFor = { transport }, clock = clock)
-                        .loadCrossLinks(DeviceRef(allowed.profile.id))
+            val reading =
+                runBlocking {
+                    withTimeout(readTimeoutMillis) {
+                        NetconfSnapshotLoader(transportFor = { transport }, clock = clock)
+                            .loadCrossLinks(DeviceRef(allowed.profile.id))
+                    }
                 }
-            }
             HttpActionAudit.append(
-                audit, clock, caller, ACTION_READ, "ok",
+                audit,
+                clock,
+                caller,
+                ACTION_READ,
+                "ok",
                 "device" to allowed.profile.id,
                 // ⚠️ 只记**条数**：审计是长期追加式的，把 284 条交叉逐条抄进去会让它不可读。
                 "links" to reading.links.size.toString(),
@@ -253,7 +267,11 @@ object DeviceCrossLinksRoutes {
             // ⚠️ 超时 = **结果未知** = 取不到（与 RPC 失败同一处置：不给空表）。
             //    别把它当"设备没有交叉"——那正是本文件要挡的那条降级。
             HttpActionAudit.append(
-                audit, clock, caller, ACTION_READ, "failed:timeout",
+                audit,
+                clock,
+                caller,
+                ACTION_READ,
+                "failed:timeout",
                 "device" to allowed.profile.id,
                 "timeout_ms" to readTimeoutMillis.toString(),
             )
@@ -263,7 +281,11 @@ object DeviceCrossLinksRoutes {
             // ⚠️ 到这里**只有一种正确回答**：说"取不到"。**不是** 200 + 空表 ——
             //    那会把"没有证据"变成一个会被当作判据依据的断言（见文件头）。
             HttpActionAudit.append(
-                audit, clock, caller, ACTION_READ, "failed:unavailable",
+                audit,
+                clock,
+                caller,
+                ACTION_READ,
+                "failed:unavailable",
                 "device" to allowed.profile.id,
                 "step" to e.step.wire,
             )
@@ -288,17 +310,22 @@ object DeviceCrossLinksRoutes {
      *    （"这次没拿到，别当成没有交叉"），而 `reason` 只给诊断用。
      * ⚠️ 响应里**没有** `links` 字段：给出空数组就会被读成"没有交叉"（见文件头）。
      */
-    private fun unavailable(deviceId: String, step: SnapshotStep, reason: String): WebResponse = WebResponse(
-        502,
-        InspectionTriggerRoutes.jsonBody(
-            "cross_links_unavailable",
-            "本次取不到该设备的交叉数据（${step.wire} 子树）——⚠️ 取不到不代表没有交叉。",
-            "device" to deviceId,
-            "step" to step.wire,
-            "reason" to reason,
-            "fixHint" to CheckRunCommand.snapshotFixHint(step),
-        ),
-    )
+    private fun unavailable(
+        deviceId: String,
+        step: SnapshotStep,
+        reason: String,
+    ): WebResponse =
+        WebResponse(
+            502,
+            InspectionTriggerRoutes.jsonBody(
+                "cross_links_unavailable",
+                "本次取不到该设备的交叉数据（${step.wire} 子树）——⚠️ 取不到不代表没有交叉。",
+                "device" to deviceId,
+                "step" to step.wire,
+                "reason" to reason,
+                "fixHint" to CheckRunCommand.snapshotFixHint(step),
+            ),
+        )
 
     // ========================================================================
     // 响应渲染
@@ -330,24 +357,28 @@ object DeviceCrossLinksRoutes {
      * ⚠️ 数值字段（`count` 与 4 个衰减）一律是 **JSON 数字**，不混用字符串
      *    —— 同一个响应里两种类型并存是消费方最容易踩的一脚。
      */
-    internal fun render(deviceId: String, reading: CrossLinksReading): String = buildString {
-        append('{')
-        append("\"device\":").append(WebResponse.quote(deviceId)).append(',')
-        append("\"takenAt\":").append(WebResponse.quote(reading.takenAt.toString())).append(',')
-        append("\"count\":").append(reading.links.size).append(',')
-        append("\"links\":[")
-        reading.links.forEachIndexed { i, link ->
-            if (i > 0) append(',')
-            appendLink(link)
+    internal fun render(
+        deviceId: String,
+        reading: CrossLinksReading,
+    ): String =
+        buildString {
+            append('{')
+            append("\"device\":").append(WebResponse.quote(deviceId)).append(',')
+            append("\"takenAt\":").append(WebResponse.quote(reading.takenAt.toString())).append(',')
+            append("\"count\":").append(reading.links.size).append(',')
+            append("\"links\":[")
+            reading.links.forEachIndexed { i, link ->
+                if (i > 0) append(',')
+                appendLink(link)
+            }
+            append("],")
+            append("\"missingPaths\":[")
+            reading.missingPaths.map { it.value }.sorted().forEachIndexed { i, key ->
+                if (i > 0) append(',')
+                append(WebResponse.quote(key))
+            }
+            append("]}")
         }
-        append("],")
-        append("\"missingPaths\":[")
-        reading.missingPaths.map { it.value }.sorted().forEachIndexed { i, key ->
-            if (i > 0) append(',')
-            append(WebResponse.quote(key))
-        }
-        append("]}")
-    }
 
     private fun StringBuilder.appendLink(link: CrossLink) {
         append('{')

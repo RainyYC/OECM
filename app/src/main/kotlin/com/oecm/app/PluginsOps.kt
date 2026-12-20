@@ -39,7 +39,11 @@ import com.oecm.plugin.loader.Rejected
 import java.nio.file.Path
 
 /** 一次插件运维操作的结果：给人看的文本 + 给脚本用的退出码。 */
-data class PluginOpsReport(val action: String, val text: String, val exitCode: Int) {
+data class PluginOpsReport(
+    val action: String,
+    val text: String,
+    val exitCode: Int,
+) {
     val ok: Boolean get() = exitCode == PluginsOps.EXIT_OK
 }
 
@@ -51,7 +55,6 @@ data class PluginOpsReport(val action: String, val text: String, val exitCode: I
  *    本类只做两件事：调它、把 [PluginOutcome] 翻译成"运维看得懂的话 + 退出码"。
  */
 object PluginsOps {
-
     /** 成功。 */
     const val EXIT_OK: Int = 0
 
@@ -77,14 +80,29 @@ object PluginsOps {
      *    对运维来说"装上了但没跑起来"是最困惑的状态，故本命令把它推到稳态，
      *    并报告**最终**状态；若因缺依赖停在 BLOCKED，也如实报告（退出 4）而不是假报成功。
      */
-    fun install(loader: PluginLoader, jar: Path): PluginOpsReport {
+    fun install(
+        loader: PluginLoader,
+        jar: Path,
+    ): PluginOpsReport {
         val outcome = loader.install(jar)
-        if (outcome !is Ok) return render("装载", jar.toString(), outcome, outcome.status, loader, expect = Expect.STARTED)
+        if (outcome !is Ok) {
+            return render(
+                "装载",
+                jar.toString(),
+                outcome,
+                outcome.status,
+                loader,
+                expect = Expect.STARTED,
+            )
+        }
         val settled = settle(loader, outcome.status.id)
         return render("装载", jar.toString(), outcome, settled, loader, expect = Expect.STARTED)
     }
 
-    fun unload(loader: PluginLoader, id: String): PluginOpsReport {
+    fun unload(
+        loader: PluginLoader,
+        id: String,
+    ): PluginOpsReport {
         val outcome = loader.unload(id)
         val settled = loader.status(id) ?: outcome.status
         // ⚠️ 卸载的**期望终态就是"不在册"**（UNLOADED）——不能套用 install 那条
@@ -98,7 +116,11 @@ object PluginsOps {
      * ⚠️ 这条命令是"Windows 上换插件版本"的正解：先 unload（关 ClassLoader）
      *    再指向新 jar 装载，而不是在进程外用别的手段去覆盖一个被占用的文件。
      */
-    fun reload(loader: PluginLoader, id: String, replacementJar: Path? = null): PluginOpsReport {
+    fun reload(
+        loader: PluginLoader,
+        id: String,
+        replacementJar: Path? = null,
+    ): PluginOpsReport {
         val outcome = loader.reload(id, replacementJar)
         // 同上：重载后同样要把它推到稳态（reload 内部会重新登记，启动仍由 reconcile 推动）
         val settled = if (outcome is Ok) settle(loader, id) else loader.status(id) ?: outcome.status
@@ -114,7 +136,10 @@ object PluginsOps {
     }
 
     /** 把某插件（及其它已具备条件的插件）推到稳态；返回该插件的最终状态。 */
-    private fun settle(loader: PluginLoader, id: String): com.oecm.plugin.PluginStatus {
+    private fun settle(
+        loader: PluginLoader,
+        id: String,
+    ): com.oecm.plugin.PluginStatus {
         runCatching { loader.reconcile() }
         return loader.status(id) ?: com.oecm.plugin.PluginStatus(id, com.oecm.plugin.PluginState.UNLOADED)
     }
@@ -139,18 +164,19 @@ object PluginsOps {
         expect: Expect,
         extra: String? = null,
     ): PluginOpsReport {
-        val text = buildString {
-            appendLine("=== 插件$action：$target ===")
-            extra?.let { appendLine("新 jar    : $it") }
-            when (outcome) {
-                is Ok -> renderOk(finalStatus, expect)
-                is Blocked -> renderBlocked(outcome)
-                is Rejected -> renderRejected(outcome, loader)
-                is NotFound -> renderNotFound(outcome, loader)
-            }
-            appendLine()
-            appendLine(scopeNote(loader, outcome))
-        }.trimEnd()
+        val text =
+            buildString {
+                appendLine("=== 插件$action：$target ===")
+                extra?.let { appendLine("新 jar    : $it") }
+                when (outcome) {
+                    is Ok -> renderOk(finalStatus, expect)
+                    is Blocked -> renderBlocked(outcome)
+                    is Rejected -> renderRejected(outcome, loader)
+                    is NotFound -> renderNotFound(outcome, loader)
+                }
+                appendLine()
+                appendLine(scopeNote(loader, outcome))
+            }.trimEnd()
         return PluginOpsReport(action = action, text = text, exitCode = exitCodeOf(outcome, finalStatus, expect))
     }
 
@@ -164,15 +190,26 @@ object PluginsOps {
         outcome: PluginOutcome,
         finalStatus: com.oecm.plugin.PluginStatus,
         expect: Expect = Expect.STARTED,
-    ): Int = when (outcome) {
-        is Ok -> if (expect == Expect.STARTED && finalStatus.state != PluginState.STARTED) EXIT_REJECTED else EXIT_OK
-        // 被拒 = 当前状态下不允许；需要运维换一个动作（先卸依赖方 / 去修 jar）
-        is Blocked, is Rejected -> EXIT_REJECTED
-        // 找不到 = 参数/输入错（id 打错、jar 路径不存在/不是 jar）
-        is NotFound -> AppMain.EXIT_CONFIG_ERROR
-    }
+    ): Int =
+        when (outcome) {
+            is Ok ->
+                if (expect == Expect.STARTED &&
+                    finalStatus.state != PluginState.STARTED
+                ) {
+                    EXIT_REJECTED
+                } else {
+                    EXIT_OK
+                }
+            // 被拒 = 当前状态下不允许；需要运维换一个动作（先卸依赖方 / 去修 jar）
+            is Blocked, is Rejected -> EXIT_REJECTED
+            // 找不到 = 参数/输入错（id 打错、jar 路径不存在/不是 jar）
+            is NotFound -> AppMain.EXIT_CONFIG_ERROR
+        }
 
-    private fun StringBuilder.renderOk(finalStatus: com.oecm.plugin.PluginStatus, expect: Expect) {
+    private fun StringBuilder.renderOk(
+        finalStatus: com.oecm.plugin.PluginStatus,
+        expect: Expect,
+    ) {
         if (expect == Expect.GONE) {
             appendLine("结果      : 成功（已卸载）")
             appendLine("插件      : ${finalStatus.id}")
@@ -220,10 +257,12 @@ object PluginsOps {
         append("下一步    : 先处理上面的阻塞方，再重试本条命令")
     }
 
-    private fun describeDependent(d: DependentRef): String =
-        "${d.pluginId}（状态 ${d.state}，依赖能力 '${d.capability}'）"
+    private fun describeDependent(d: DependentRef): String = "${d.pluginId}（状态 ${d.state}，依赖能力 '${d.capability}'）"
 
-    private fun StringBuilder.renderRejected(outcome: Rejected, loader: PluginLoader) {
+    private fun StringBuilder.renderRejected(
+        outcome: Rejected,
+        loader: PluginLoader,
+    ) {
         appendLine("结果      : 操作被拒（Rejected）：需人工干预，不是等一等就会好")
         appendLine("原因      : ${outcome.status.reason}")
         appendLine("插件      : ${outcome.status.id}（状态 ${outcome.status.state}）")
@@ -235,7 +274,10 @@ object PluginsOps {
         append("下一步    : 按上面的原因修 jar 或换 id，再重试")
     }
 
-    private fun StringBuilder.renderNotFound(outcome: NotFound, loader: PluginLoader) {
+    private fun StringBuilder.renderNotFound(
+        outcome: NotFound,
+        loader: PluginLoader,
+    ) {
         appendLine("结果      : 没有这个目标：${outcome.rawId}")
         appendLine("原因      : ${outcome.reason}")
         val known = loader.loadedIds()
@@ -268,17 +310,23 @@ object PluginsOps {
      *    ⇒ 已上报 lead：要让命令对**运行中的服务**生效，需要一个设计决策
      *      （进程内命令通道，或让 install 同时把 jar 落盘到插件目录）。本模块不擅自选。
      */
-    private fun scopeNote(loader: PluginLoader, outcome: PluginOutcome): String = when (outcome) {
-        is NotFound -> ""
-        else -> "作用域    : 本进程的加载器（一次性 CLI 调用结束即消失）。" +
-            "要让运行中的服务生效，请把 jar 放进插件目录 ${loader.pluginsDir}（目录监听会装载它）；" +
-            "或经进程内命令通道执行。"
-    }
+    private fun scopeNote(
+        loader: PluginLoader,
+        outcome: PluginOutcome,
+    ): String =
+        when (outcome) {
+            is NotFound -> ""
+            else ->
+                "作用域    : 本进程的加载器（一次性 CLI 调用结束即消失）。" +
+                    "要让运行中的服务生效，请把 jar 放进插件目录 ${loader.pluginsDir}（目录监听会装载它）；" +
+                    "或经进程内命令通道执行。"
+        }
 
     /** `plugins list` 里对状态的补充提示（BLOCKED/DISABLED 的处置不同）。 */
-    fun stateHint(state: PluginState): String? = when (state) {
-        PluginState.BLOCKED -> "等依赖（可自愈）"
-        PluginState.DISABLED -> "需人工修（spiVersion / 坏 jar / id 冲突）"
-        else -> null
-    }
+    fun stateHint(state: PluginState): String? =
+        when (state) {
+            PluginState.BLOCKED -> "等依赖（可自愈）"
+            PluginState.DISABLED -> "需人工修（spiVersion / 坏 jar / id 冲突）"
+            else -> null
+        }
 }

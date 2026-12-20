@@ -34,20 +34,25 @@ import com.oecm.host.web.WebResponse
 import com.oecm.host.web.WebServer
 
 object InspectionProgressRoutes {
-
     /** `GET`：读某台设备的巡检进度。 */
     const val PATH_INSPECTION_PROGRESS: String = "/api/inspection/progress"
 
     /** 查询参数名（与既有 `WebApiRoutes.QUERY_DEVICE` 同形：`device`）。 */
     const val QUERY_DEVICE: String = "device"
 
-    internal fun register(server: WebServer, trigger: InspectionTrigger): WebServer {
+    internal fun register(
+        server: WebServer,
+        trigger: InspectionTrigger,
+    ): WebServer {
         val handler = WebHandler { request -> handle(request, trigger) }
         server.register("GET", PATH_INSPECTION_PROGRESS, AccessPolicy.fixed(ApiCapability.INSPECTION_READ), handler)
         return server
     }
 
-    private fun handle(request: WebRequest, trigger: InspectionTrigger): WebResponse {
+    private fun handle(
+        request: WebRequest,
+        trigger: InspectionTrigger,
+    ): WebResponse {
         // ---- 能力（403，先于 404：不泄露"哪台设备在跑"）----
         if (ApiCapability.INSPECTION_READ !in request.caller.capabilities) {
             return WebResponse(
@@ -69,13 +74,14 @@ object InspectionProgressRoutes {
         }
 
         // ---- 纯读 ----
-        val progress = trigger.progress.get(device)
-            ?: return WebResponse.error(
-                404,
-                "no_progress",
-                "这台设备没有在跑的巡检，也没有可说的历史（⚠️ 这不是「进度 0%」）——" +
-                    "巡检由 POST $PATH_INSPECTION_PROGRESS 之外的触发端点发起（见 InspectionTriggerRoutes）",
-            )
+        val progress =
+            trigger.progress.get(device)
+                ?: return WebResponse.error(
+                    404,
+                    "no_progress",
+                    "这台设备没有在跑的巡检，也没有可说的历史（⚠️ 这不是「进度 0%」）——" +
+                        "巡检由 POST $PATH_INSPECTION_PROGRESS 之外的触发端点发起（见 InspectionTriggerRoutes）",
+                )
 
         return WebResponse(200, json(progress))
     }
@@ -111,20 +117,23 @@ object InspectionProgressRoutes {
      * ⚠️ **不返回**品牌/型号等设备档案字段：进度只需要"哪台设备"，
      *    而设备档案那一侧正在被另一笔改动（去品牌型号），这里不与之耦合。
      */
-    internal fun json(p: InspectionProgress): String = buildString {
-        append('{')
-        append("\"device\":").append(WebResponse.quote(p.deviceId)).append(',')
-        append("\"state\":").append(WebResponse.quote(p.state.name)).append(',')
-        append("\"doneSteps\":").append(p.doneSteps).append(',')
-        append("\"totalSteps\":").append(p.totalSteps).append(',')
-        append("\"currentStep\":").append(p.currentStep?.wire?.let { WebResponse.quote(it) } ?: "null").append(',')
-        append("\"startedAt\":").append(WebResponse.quote(p.startedAt.toString())).append(',')
-        append("\"finishedAt\":").append(p.finishedAt?.let { WebResponse.quote(it.toString()) } ?: "null").append(',')
-        append("\"failedStep\":").append(p.failedStep?.wire?.let { WebResponse.quote(it) } ?: "null").append(',')
-        append("\"message\":").append(p.message?.let { WebResponse.quote(it) } ?: "null").append(',')
-        append("\"sentry\":").append(sentryJson(p.sentry))
-        append('}')
-    }
+    internal fun json(p: InspectionProgress): String =
+        buildString {
+            append('{')
+            append("\"device\":").append(WebResponse.quote(p.deviceId)).append(',')
+            append("\"state\":").append(WebResponse.quote(p.state.name)).append(',')
+            append("\"doneSteps\":").append(p.doneSteps).append(',')
+            append("\"totalSteps\":").append(p.totalSteps).append(',')
+            append("\"currentStep\":").append(p.currentStep?.wire?.let { WebResponse.quote(it) } ?: "null").append(',')
+            append("\"startedAt\":").append(WebResponse.quote(p.startedAt.toString())).append(',')
+            append(
+                "\"finishedAt\":",
+            ).append(p.finishedAt?.let { WebResponse.quote(it.toString()) } ?: "null").append(',')
+            append("\"failedStep\":").append(p.failedStep?.wire?.let { WebResponse.quote(it) } ?: "null").append(',')
+            append("\"message\":").append(p.message?.let { WebResponse.quote(it) } ?: "null").append(',')
+            append("\"sentry\":").append(sentryJson(p.sentry))
+            append('}')
+        }
 
     /**
      * 前置哨兵结局 → JSON（进度与报告**共用这一份**：两处形状必须一致，否则面板要写两套解析）。
@@ -162,12 +171,18 @@ object InspectionProgressRoutes {
         }
     }
 
-    private fun errorBody(code: String, message: String, vararg extra: Pair<String, String>): String =
+    private fun errorBody(
+        code: String,
+        message: String,
+        vararg extra: Pair<String, String>,
+    ): String =
         buildString {
             append('{')
             append("\"error\":").append(WebResponse.quote(code)).append(',')
             append("\"message\":").append(WebResponse.quote(message))
-            extra.forEach { (k, v) -> append(',').append(WebResponse.quote(k)).append(':').append(WebResponse.quote(v)) }
+            extra.forEach { (k, v) ->
+                append(',').append(WebResponse.quote(k)).append(':').append(WebResponse.quote(v))
+            }
             append('}')
         }
 }

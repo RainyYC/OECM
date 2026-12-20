@@ -34,22 +34,25 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 
 class AlarmCheckTest {
-
     private fun snapshot(
         alarms: List<Alarm> = emptyList(),
         missing: Set<MissingPathKey> = emptySet(),
-    ): DeviceSnapshot = DeviceSnapshot(
-        deviceRef = DeviceRef("DEV-1"),
-        takenAt = Instant.parse("2026-10-26T02:00:00Z"),
-        components = emptyList(),
-        opticalPorts = emptyMap(),
-        crossLinks = emptyList(),
-        alarms = alarms,
-        missingPaths = missing,
-    )
+    ): DeviceSnapshot =
+        DeviceSnapshot(
+            deviceRef = DeviceRef("DEV-1"),
+            takenAt = Instant.parse("2026-10-26T02:00:00Z"),
+            components = emptyList(),
+            opticalPorts = emptyMap(),
+            crossLinks = emptyList(),
+            alarms = alarms,
+            missingPaths = missing,
+        )
 
-    private fun alarm(typeId: String, resource: String = "PORT-1-1-1", severity: String = "major") =
-        Alarm(typeId = typeId, severity = severity, resource = resource, time = "2026-10-26T01:00:00Z")
+    private fun alarm(
+        typeId: String,
+        resource: String = "PORT-1-1-1",
+        severity: String = "major",
+    ) = Alarm(typeId = typeId, severity = severity, resource = resource, time = "2026-10-26T01:00:00Z")
 
     private fun missingTypeId(resource: String) = MissingPathKey.of(resource, "system/alarms/alarm/state/type-id")
 
@@ -81,16 +84,18 @@ class AlarmCheckTest {
     @Test
     @DisplayName("★★ 含黑名单 type-id（R_LOS ×2 / TEMP_OVER ×1）⇒ FAIL，actual 逐项计数")
     fun blacklistedAlarmsFail() {
-        val r = judge(
-            snapshot(
-                alarms = listOf(
-                    alarm("R_LOS", "PORT-1-1-1"),
-                    alarm("R_LOS", "PORT-1-1-2"),
-                    alarm("TEMP_OVER", "FAN-1"),
-                    alarm("EQPT_OPT_LOS", "PORT-1-1-7"), // 不在名单：不影响结论
+        val r =
+            judge(
+                snapshot(
+                    alarms =
+                        listOf(
+                            alarm("R_LOS", "PORT-1-1-1"),
+                            alarm("R_LOS", "PORT-1-1-2"),
+                            alarm("TEMP_OVER", "FAN-1"),
+                            alarm("EQPT_OPT_LOS", "PORT-1-1-7"), // 不在名单：不影响结论
+                        ),
                 ),
-            ),
-        )
+            )
         assertEquals(CheckStatus.FAIL, r.status, r.toString())
         assertTrue(r.actual!!.contains("命中黑名单"), r.actual)
         assertTrue(r.actual!!.contains("R_LOS(×2)"), "要逐项计数：${r.actual}")
@@ -108,13 +113,15 @@ class AlarmCheckTest {
     @Test
     @DisplayName("★★ 有告警但一条都不在黑名单 ⇒ PASS（不是 OBSERVED/DATA_MISSING），actual 列出未登记项")
     fun unknownAlarmsPass() {
-        val r = judge(
-            snapshot(
-                alarms = listOf(alarm("EQPT_OPT_LOS", "PORT-1-1-7"), alarm("SOME_NEW_ALARM", "PORT-1-1-8")),
-            ),
-        )
+        val r =
+            judge(
+                snapshot(
+                    alarms = listOf(alarm("EQPT_OPT_LOS", "PORT-1-1-7"), alarm("SOME_NEW_ALARM", "PORT-1-1-8")),
+                ),
+            )
         assertEquals(
-            CheckStatus.PASS, r.status,
+            CheckStatus.PASS,
+            r.status,
             "产品口径：只有清单里的告警才判 FAIL，清单外的一律 PASS（不要中间态）：$r",
         )
         assertTrue(r.actual!!.contains("EQPT_OPT_LOS(×1)"), "未登记项要列出来（供补清单）：${r.actual}")
@@ -137,10 +144,11 @@ class AlarmCheckTest {
 
         assertEquals(CheckStatus.PASS, judge(snap, base).status, "缺省名单里没有它 ⇒ PASS")
 
-        val overridden = judge(
-            snap,
-            base + ("alarm_blacklist" to listOf("EQPT_OPT_LOS")),
-        )
+        val overridden =
+            judge(
+                snap,
+                base + ("alarm_blacklist" to listOf("EQPT_OPT_LOS")),
+            )
         assertEquals(CheckStatus.FAIL, overridden.status, "写进名单后必须 FAIL（配置真的被读了）：$overridden")
         assertTrue(overridden.actual!!.contains("EQPT_OPT_LOS(×1)"), overridden.actual)
     }
@@ -148,13 +156,14 @@ class AlarmCheckTest {
     @Test
     @DisplayName("★ alarm_blacklist: [] ⇒ 没有匹配项是平凡情形：任何告警都走 PASS（无特判）")
     fun emptyBlacklistIsTautologicallyPass() {
-        val r = judge(
-            snapshot(alarms = listOf(alarm("R_LOS", "PORT-1-1-1"))),
-            mapOf(
-                "rule" to mapOf("kind" to "blacklist_absent"),
-                "alarm_blacklist" to emptyList<String>(),
-            ),
-        )
+        val r =
+            judge(
+                snapshot(alarms = listOf(alarm("R_LOS", "PORT-1-1-1"))),
+                mapOf(
+                    "rule" to mapOf("kind" to "blacklist_absent"),
+                    "alarm_blacklist" to emptyList<String>(),
+                ),
+            )
         assertEquals(CheckStatus.PASS, r.status, "空名单 ⇒ 没有 type-id 会命中 ⇒ 任何告警都 PASS：$r")
         assertTrue(r.actual!!.contains("R_LOS(×1)"), "仍然如实列出看到的告警：${r.actual}")
     }
@@ -166,12 +175,13 @@ class AlarmCheckTest {
     @Test
     @DisplayName("★ 部分条目缺 type-id ⇒ 跳过它们，其余照判，并在 detail 记“有几条没比过”")
     fun partiallyMissingTypeIdIsNotedButJudged() {
-        val r = judge(
-            snapshot(
-                alarms = listOf(alarm("R_LOS", "PORT-1-1-1")),
-                missing = setOf(missingTypeId("PORT-1-1-9")),
-            ),
-        )
+        val r =
+            judge(
+                snapshot(
+                    alarms = listOf(alarm("R_LOS", "PORT-1-1-1")),
+                    missing = setOf(missingTypeId("PORT-1-1-9")),
+                ),
+            )
         assertEquals(CheckStatus.FAIL, r.status, "正常条目照判（命中了 R_LOS）：$r")
         assertTrue(r.actual!!.contains("R_LOS(×1)"), r.actual)
     }
@@ -179,12 +189,13 @@ class AlarmCheckTest {
     @Test
     @DisplayName("★★ 所有条目都缺 type-id ⇒ DATA_MISSING（不等于无告警，也不等于有故障）")
     fun allMissingTypeIdIsDataMissing() {
-        val r = judge(
-            snapshot(
-                alarms = emptyList(),
-                missing = setOf(missingTypeId("PORT-1-1-9"), missingTypeId("PORT-1-2-0")),
-            ),
-        )
+        val r =
+            judge(
+                snapshot(
+                    alarms = emptyList(),
+                    missing = setOf(missingTypeId("PORT-1-1-9"), missingTypeId("PORT-1-2-0")),
+                ),
+            )
         assertEquals(CheckStatus.DATA_MISSING, r.status, "全部缺 type-id ⇒ 没有可比的条目：$r")
         assertTrue(r.actual!!.contains("都缺 type-id"), r.actual)
         assertTrue(r.detail!!.contains("不等于无告警"), "必须写明'这不等于无告警'：${r.detail}")
@@ -198,9 +209,10 @@ class AlarmCheckTest {
     @Test
     @DisplayName("★ rule.kind 不是 blacklist_absent ⇒ 拒绝运行（并列出 §14.1 全集，指出可能抄错行）")
     fun wrongKindIsRejected() {
-        val ex = org.junit.jupiter.api.assertThrows<CheckConfigException> {
-            AlarmReader.read(mapOf("rule" to mapOf("kind" to "equals")))
-        }
+        val ex =
+            org.junit.jupiter.api.assertThrows<CheckConfigException> {
+                AlarmReader.read(mapOf("rule" to mapOf("kind" to "equals")))
+            }
         assertTrue(ex.message!!.contains("blacklist_absent"), ex.message)
         assertTrue(ex.message!!.contains("§14.1"), ex.message)
     }
@@ -208,14 +220,15 @@ class AlarmCheckTest {
     @Test
     @DisplayName("★ 黑名单里写空串 ⇒ 拒绝（空串永远匹配不上，是 §14.4-4 的静默失效）")
     fun blankBlacklistEntryIsRejected() {
-        val ex = org.junit.jupiter.api.assertThrows<CheckConfigException> {
-            AlarmReader.read(
-                mapOf(
-                    "rule" to mapOf("kind" to "blacklist_absent"),
-                    "alarm_blacklist" to listOf("R_LOS", "  "),
-                ),
-            )
-        }
+        val ex =
+            org.junit.jupiter.api.assertThrows<CheckConfigException> {
+                AlarmReader.read(
+                    mapOf(
+                        "rule" to mapOf("kind" to "blacklist_absent"),
+                        "alarm_blacklist" to listOf("R_LOS", "  "),
+                    ),
+                )
+            }
         assertTrue(ex.message!!.contains("空串"), ex.message)
     }
 

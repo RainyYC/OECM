@@ -66,20 +66,22 @@ import java.util.Base64
 const val KIND_INSPECTION: String = "inspection"
 
 /** 设备变更申请的种类（t74 的四种；巡检不在此列）。 */
-val DEVICE_CHANGE_KINDS: Set<String> = setOf(
-    "device.add",
-    "device.delete",
-    "device.trust.confirm",
-    "device.credential.write",
-)
+val DEVICE_CHANGE_KINDS: Set<String> =
+    setOf(
+        "device.add",
+        "device.delete",
+        "device.trust.confirm",
+        "device.credential.write",
+    )
 
 /**
  * ★★ **批准人身份**：只可能由"有 `approval.decide` 能力的 **human** 调用方"得到。
  *
  * @see ApprovalStore 文件头"三层保证"——尤其 ② 为什么还要核来源。
  */
-class ApproverIdentity private constructor(val userId: String) {
-
+class ApproverIdentity private constructor(
+    val userId: String,
+) {
     companion object {
         /**
          * 唯一的构造路径（见文件头三层保证的 ②）。
@@ -99,7 +101,9 @@ class ApproverIdentity private constructor(val userId: String) {
 }
 
 /** 申请状态（契约 §3.2）。wire 名与契约一致。 */
-enum class RequestState(val wire: String) {
+enum class RequestState(
+    val wire: String,
+) {
     PENDING("PENDING"),
 
     /** 已批准、票在有效期内（**还没执行**）。 */
@@ -164,10 +168,13 @@ data class InspectionRequest(
 
 /** `decide` 的结局（HTTP 层据此选状态码，契约 §5.4）。 */
 sealed interface DecideOutcome {
+    data class Approved(
+        val request: InspectionRequest,
+    ) : DecideOutcome
 
-    data class Approved(val request: InspectionRequest) : DecideOutcome
-
-    data class Rejected(val request: InspectionRequest) : DecideOutcome
+    data class Rejected(
+        val request: InspectionRequest,
+    ) : DecideOutcome
 
     /**
      * 未生效的批准/拒绝。
@@ -175,14 +182,18 @@ sealed interface DecideOutcome {
      * @param code ∈ `no_request` / `expired` / `already_decided` / `digest_mismatch` / `self_approval`
      * @param detail 给 body 用的补充信息（如当前状态与批准人 —— "信息不丢"，契约 §3.6）
      */
-    data class Failed(val code: String, val detail: Map<String, String> = emptyMap()) : DecideOutcome
+    data class Failed(
+        val code: String,
+        val detail: Map<String, String> = emptyMap(),
+    ) : DecideOutcome
 }
 
 /** `claim`（申请人发起执行）的结局。 */
 sealed interface ClaimOutcome {
-
     /** 抢到票：状态已 CAS 成 `CONSUMED`，调用方可以开始执行（**失败也不归还**）。 */
-    data class Granted(val request: InspectionRequest) : ClaimOutcome
+    data class Granted(
+        val request: InspectionRequest,
+    ) : ClaimOutcome
 
     /**
      * 未抢到。
@@ -190,7 +201,10 @@ sealed interface ClaimOutcome {
      * @param code ∈ `no_request` / `not_requester` / `not_approved` / `expired` /
      *             `ticket_expired` / `already_consumed`
      */
-    data class Failed(val code: String, val detail: Map<String, String> = emptyMap()) : ClaimOutcome
+    data class Failed(
+        val code: String,
+        val detail: Map<String, String> = emptyMap(),
+    ) : ClaimOutcome
 }
 
 /**
@@ -206,7 +220,6 @@ class ApprovalStore(
     /** 申请 id 的随机源（128bit；契约 §3.6：可猜的 id + 缺能力检查会合成越权面）。 */
     private val random: SecureRandom = SecureRandom(),
 ) {
-
     companion object {
         /** 待批有效期的默认值（与 [ApprovalStore] 的默认参数一致，供配置层对照）。 */
         val DEFAULT_PENDING_TTL: Duration = Duration.ofMinutes(5)
@@ -267,17 +280,18 @@ class ApprovalStore(
         /** ★ t74：**内容**也要进摘要**（见下面注释：只把 deviceId 放进摘要是空的防盲签）。 */
         payload: Map<String, String> = emptyMap(),
     ): String {
-        val canonical = buildString {
-            append("oecm-approval-v1")
-            append('|').append(lengthPrefixed(id))
-            append('|').append(lengthPrefixed(deviceId.trim()))
-            append('|').append(lengthPrefixed(reason ?: ""))
-            append('|').append(lengthPrefixed("${requestedAt.epochSecond}.${requestedAt.nano}"))
-            // ★ 键排序后逐个长度前缀编码：两条"参数不同"的设备变更申请必须有不同摘要
-            payload.toSortedMap().forEach { (k, v) ->
-                append('|').append(lengthPrefixed(k)).append('=').append(lengthPrefixed(v))
+        val canonical =
+            buildString {
+                append("oecm-approval-v1")
+                append('|').append(lengthPrefixed(id))
+                append('|').append(lengthPrefixed(deviceId.trim()))
+                append('|').append(lengthPrefixed(reason ?: ""))
+                append('|').append(lengthPrefixed("${requestedAt.epochSecond}.${requestedAt.nano}"))
+                // ★ 键排序后逐个长度前缀编码：两条"参数不同"的设备变更申请必须有不同摘要
+                payload.toSortedMap().forEach { (k, v) ->
+                    append('|').append(lengthPrefixed(k)).append('=').append(lengthPrefixed(v))
+                }
             }
-        }
         val hash = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
         return DIGEST_PREFIX + hash.take(DIGEST_BYTES).joinToString("") { "%02x".format(it) }
     }
@@ -298,19 +312,27 @@ class ApprovalStore(
         // ⚠️ id 与 now 必须先落成局部量：摘要绑定的是**这一条**的 (id, 设备, 理由, 时刻)，
         //    若先建对象再算摘要，就只能回头去读对象（形态上容易被误改成"只按设备算"）。
         val id = newId()
-        val request = InspectionRequest(
-            id = id,
-            deviceId = deviceId,
-            requestedBy = by.userId,
-            requestedSource = by.source,
-            requestedAt = now,
-            reason = reason,
-            paramsDigest = digestOf(deviceId = deviceId, id = id, requestedAt = now, reason = reason, payload = payload),
-            kind = kind,
-            payload = payload,
-            state = RequestState.PENDING,
-            expiresAt = now.plus(pendingTtl),
-        )
+        val request =
+            InspectionRequest(
+                id = id,
+                deviceId = deviceId,
+                requestedBy = by.userId,
+                requestedSource = by.source,
+                requestedAt = now,
+                reason = reason,
+                paramsDigest =
+                    digestOf(
+                        deviceId = deviceId,
+                        id = id,
+                        requestedAt = now,
+                        reason = reason,
+                        payload = payload,
+                    ),
+                kind = kind,
+                payload = payload,
+                state = RequestState.PENDING,
+                expiresAt = now.plus(pendingTtl),
+            )
         synchronized(lock) { requests[request.id] = request }
         return request
     }
@@ -330,66 +352,69 @@ class ApprovalStore(
         digest: String?,
         note: String?,
         now: Instant = Instant.now(clock),
-    ): DecideOutcome = synchronized(lock) {
-        val current = requests[id] ?: return@synchronized DecideOutcome.Failed("no_request")
+    ): DecideOutcome =
+        synchronized(lock) {
+            val current = requests[id] ?: return@synchronized DecideOutcome.Failed("no_request")
 
-        // ★★ 自批禁止：**按 userId 判，不按令牌**。
-        //   同一人两个令牌、或 human/agent 共用 userId，都不构成"两个主体"——
-        //   审批的意义是"另一个人看过"，不是"另一串字符点过"。
-        //   （Agent 那一半已由能力上限堵死：`ceiling(agent)` 不含 approval.decide。）
-        if (current.requestedBy == by.userId) {
-            return@synchronized DecideOutcome.Failed(
-                "self_approval",
-                mapOf("state" to RequestState.PENDING.wire),
-            )
-        }
-        val state = effectiveState(current, now)
-        if (state == RequestState.EXPIRED) {
-            requests[id] = current.copy(state = RequestState.EXPIRED)
-            return@synchronized DecideOutcome.Failed(
-                "expired",
-                mapOf("state" to RequestState.EXPIRED.wire, "requestedBy" to current.requestedBy),
-            )
-        }
-        if (state != RequestState.PENDING) {
-            return@synchronized DecideOutcome.Failed(
-                "already_decided",
-                buildMap {
-                    put("state", state.wire)
-                    current.decidedBy?.let { put("decidedBy", it) }
-                    current.decidedAt?.let { put("decidedAt", it.toString()) }
-                    current.consumedAt?.let { put("consumedAt", it.toString()) }
-                },
-            )
-        }
-        if (approve) {
-            // ★ 防盲签（契约 §3.7）：回传的摘要必须**逐字**等于申请里那一份。
-            //    摘要不符用 409（不是 400）：请求本身是合法的，"状态不允许这次批准"才是原因。
-            if (digest != current.paramsDigest) {
+            // ★★ 自批禁止：**按 userId 判，不按令牌**。
+            //   同一人两个令牌、或 human/agent 共用 userId，都不构成"两个主体"——
+            //   审批的意义是"另一个人看过"，不是"另一串字符点过"。
+            //   （Agent 那一半已由能力上限堵死：`ceiling(agent)` 不含 approval.decide。）
+            if (current.requestedBy == by.userId) {
                 return@synchronized DecideOutcome.Failed(
-                    "digest_mismatch",
-                    mapOf("expectedDigest" to current.paramsDigest, "state" to RequestState.PENDING.wire),
+                    "self_approval",
+                    mapOf("state" to RequestState.PENDING.wire),
                 )
             }
-            val approved = current.copy(
-                state = RequestState.APPROVED,
-                decidedBy = by.userId,
-                decidedAt = now,
-                approvedUntil = now.plus(ticketTtl),
-            )
-            requests[id] = approved
-            DecideOutcome.Approved(approved)
-        } else {
-            val rejected = current.copy(
-                state = RequestState.REJECTED,
-                decidedBy = by.userId,
-                decidedAt = now,
-                note = note,
-            )
-            requests[id] = rejected
-            DecideOutcome.Rejected(rejected)
+            val state = effectiveState(current, now)
+            if (state == RequestState.EXPIRED) {
+                requests[id] = current.copy(state = RequestState.EXPIRED)
+                return@synchronized DecideOutcome.Failed(
+                    "expired",
+                    mapOf("state" to RequestState.EXPIRED.wire, "requestedBy" to current.requestedBy),
+                )
+            }
+            if (state != RequestState.PENDING) {
+                return@synchronized DecideOutcome.Failed(
+                    "already_decided",
+                    buildMap {
+                        put("state", state.wire)
+                        current.decidedBy?.let { put("decidedBy", it) }
+                        current.decidedAt?.let { put("decidedAt", it.toString()) }
+                        current.consumedAt?.let { put("consumedAt", it.toString()) }
+                    },
+                )
+            }
+            if (approve) {
+                // ★ 防盲签（契约 §3.7）：回传的摘要必须**逐字**等于申请里那一份。
+                //    摘要不符用 409（不是 400）：请求本身是合法的，"状态不允许这次批准"才是原因。
+                if (digest != current.paramsDigest) {
+                    return@synchronized DecideOutcome.Failed(
+                        "digest_mismatch",
+                        mapOf("expectedDigest" to current.paramsDigest, "state" to RequestState.PENDING.wire),
+                    )
+                }
+                val approved =
+                    current.copy(
+                        state = RequestState.APPROVED,
+                        decidedBy = by.userId,
+                        decidedAt = now,
+                        approvedUntil = now.plus(ticketTtl),
+                    )
+                requests[id] = approved
+                DecideOutcome.Approved(approved)
+            } else {
+                val rejected =
+                    current.copy(
+                        state = RequestState.REJECTED,
+                        decidedBy = by.userId,
+                        decidedAt = now,
+                        note = note,
+                    )
+                requests[id] = rejected
+                DecideOutcome.Rejected(rejected)
+            }
         }
-    }
 
     /**
      * 申请人**在票期内**领取这张票（= 发起执行）。CAS：`APPROVED → CONSUMED`。
@@ -402,7 +427,11 @@ class ApprovalStore(
      * ⚠️ **只允许申请人本人**领取（契约 §3.4）：批准是"给某个人"的，不是"谁看见谁能用"。
      * ⚠️ 本类**没有**"归还"方法 ⇒ 执行失败不归还（见文件头）。
      */
-    fun claim(id: String, by: AuthenticatedCaller, now: Instant = Instant.now(clock)): ClaimOutcome =
+    fun claim(
+        id: String,
+        by: AuthenticatedCaller,
+        now: Instant = Instant.now(clock),
+    ): ClaimOutcome =
         synchronized(lock) {
             val current = requests[id] ?: return@synchronized ClaimOutcome.Failed("no_request")
             if (current.requestedBy != by.userId) {
@@ -419,12 +448,18 @@ class ApprovalStore(
                     requests[id] = current.copy(state = RequestState.EXPIRED)
                     return@synchronized ClaimOutcome.Failed(
                         "ticket_expired",
-                        mapOf("state" to RequestState.EXPIRED.wire, "approvedUntil" to (current.approvedUntil?.toString() ?: "")),
+                        mapOf(
+                            "state" to RequestState.EXPIRED.wire,
+                            "approvedUntil" to (current.approvedUntil?.toString() ?: ""),
+                        ),
                     )
                 }
                 RequestState.CONSUMED -> return@synchronized ClaimOutcome.Failed(
                     "already_consumed",
-                    mapOf("state" to RequestState.CONSUMED.wire, "consumedAt" to (current.consumedAt?.toString() ?: "")),
+                    mapOf(
+                        "state" to RequestState.CONSUMED.wire,
+                        "consumedAt" to (current.consumedAt?.toString() ?: ""),
+                    ),
                 )
                 RequestState.REJECTED -> return@synchronized ClaimOutcome.Failed(
                     "already_decided",
@@ -444,16 +479,24 @@ class ApprovalStore(
      * 否则已被消费的票会被 `inspection_running` 抢先挡掉，调用方会以为"等设备空了再来"，
      * 而实际上它永远失败（票不可归还）。见 `InspectionApproval.execute` 的 ⓪.5。
      */
-    fun peekState(id: String, now: Instant = Instant.now(clock)): RequestState? = synchronized(lock) {
-        val current = requests[id] ?: return@synchronized null
-        effectiveState(current, now)
-    }
+    fun peekState(
+        id: String,
+        now: Instant = Instant.now(clock),
+    ): RequestState? =
+        synchronized(lock) {
+            val current = requests[id] ?: return@synchronized null
+            effectiveState(current, now)
+        }
 
     /** 记下这次执行对应的 jobId（执行已发起；仅用于展示/审计，状态已是 CONSUMED）。 */
-    fun attachJob(id: String, jobId: String): InspectionRequest? = synchronized(lock) {
-        val current = requests[id] ?: return@synchronized null
-        current.copy(jobId = jobId).also { requests[id] = it }
-    }
+    fun attachJob(
+        id: String,
+        jobId: String,
+    ): InspectionRequest? =
+        synchronized(lock) {
+            val current = requests[id] ?: return@synchronized null
+            current.copy(jobId = jobId).also { requests[id] = it }
+        }
 
     /** 单条查询（权限判定在**调用方**：本人或 `approval.decide`，契约 §5.1）。 */
     fun get(id: String): InspectionRequest? = synchronized(lock) { requests[id] }
@@ -476,19 +519,20 @@ class ApprovalStore(
      *    过期也要**有审计**（契约 §6）。调用方拿返回值逐条落一条 `inspection.expire`。
      *    否则一条没人再碰的申请会**永远停在 PENDING**：既没被执行，也没留下"它过期了"的痕迹。
      */
-    fun sweepExpired(now: Instant = Instant.now(clock)): List<InspectionRequest> = synchronized(lock) {
-        val newly = ArrayList<InspectionRequest>()
-        for ((id, r) in requests.entries.toList()) {
-            if (r.state == RequestState.PENDING || r.state == RequestState.APPROVED) {
-                if (effectiveState(r, now) == RequestState.EXPIRED) {
-                    val expired = r.copy(state = RequestState.EXPIRED)
-                    requests[id] = expired
-                    newly += expired
+    fun sweepExpired(now: Instant = Instant.now(clock)): List<InspectionRequest> =
+        synchronized(lock) {
+            val newly = ArrayList<InspectionRequest>()
+            for ((id, r) in requests.entries.toList()) {
+                if (r.state == RequestState.PENDING || r.state == RequestState.APPROVED) {
+                    if (effectiveState(r, now) == RequestState.EXPIRED) {
+                        val expired = r.copy(state = RequestState.EXPIRED)
+                        requests[id] = expired
+                        newly += expired
+                    }
                 }
             }
+            newly
         }
-        newly
-    }
 
     /**
      * **访问时计算**的有效状态（契约 §3.2）。
@@ -496,14 +540,18 @@ class ApprovalStore(
      * ⚠️ 过期是"时间到了"这样一件**客观事实**，不该依赖"有没有人来扫" ⇒ 读的时候就算出来。
      *    `sweepExpired` 只是把它**落定**（以便落审计），不是过期的前提。
      */
-    fun effectiveState(request: InspectionRequest, now: Instant = Instant.now(clock)): RequestState = when (request.state) {
-        RequestState.PENDING -> if (!now.isBefore(request.expiresAt)) RequestState.EXPIRED else RequestState.PENDING
-        RequestState.APPROVED -> {
-            val until = request.approvedUntil
-            if (until == null || !now.isBefore(until)) RequestState.EXPIRED else RequestState.APPROVED
+    fun effectiveState(
+        request: InspectionRequest,
+        now: Instant = Instant.now(clock),
+    ): RequestState =
+        when (request.state) {
+            RequestState.PENDING -> if (!now.isBefore(request.expiresAt)) RequestState.EXPIRED else RequestState.PENDING
+            RequestState.APPROVED -> {
+                val until = request.approvedUntil
+                if (until == null || !now.isBefore(until)) RequestState.EXPIRED else RequestState.APPROVED
+            }
+            else -> request.state
         }
-        else -> request.state
-    }
 
     /** 当前记录数（测试/观测用）。 */
     val size: Int get() = synchronized(lock) { requests.size }

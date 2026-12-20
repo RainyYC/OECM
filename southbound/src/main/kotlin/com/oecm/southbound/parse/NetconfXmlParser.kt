@@ -62,7 +62,6 @@ data class ParseOutcome<T>(
  *     理由：设备的枚举全集未知（§11 B2/B3），把未知值当异常会让新固件直接击穿引擎。
  */
 interface NetconfXmlParser {
-
     /**
      * 解析全量 <components/> 响应。
      *
@@ -124,5 +123,7 @@ class ParseException(
 /**
  * 键格式的便捷构造（转发到模型的唯一入口，避免实现者手写拼串）。
  */
-internal fun missingKey(componentName: String, leafPath: String): MissingPathKey =
-    MissingPathKey.of(componentName, leafPath)
+internal fun missingKey(
+    componentName: String,
+    leafPath: String,
+): MissingPathKey = MissingPathKey.of(componentName, leafPath)

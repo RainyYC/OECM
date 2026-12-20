@@ -40,7 +40,6 @@ import java.time.Instant
 
 @Timeout(300)
 class CredentialValidationTest {
-
     /**
      * 一台"会接受正确口令"的设备。
      *
@@ -53,14 +52,15 @@ class CredentialValidationTest {
         host: String,
         port: Int,
         fingerprint: String?,
-    ): DeviceRecord = DeviceRecord(
-        id = id,
-        host = host,
-        port = port,
-        fingerprint = fingerprint,
-        createdAt = Instant.parse("2024-06-01T00:00:00Z"),
-        createdBy = "test",
-    )
+    ): DeviceRecord =
+        DeviceRecord(
+            id = id,
+            host = host,
+            port = port,
+            fingerprint = fingerprint,
+            createdAt = Instant.parse("2024-06-01T00:00:00Z"),
+            createdBy = "test",
+        )
 
     /** 一个格式合法但**不是**对端那把钥匙的指纹（用来演"指纹不符"）。 */
     private val wrongFingerprint = "SHA256:" + "A".repeat(43)
@@ -71,10 +71,13 @@ class CredentialValidationTest {
 
     @Test
     @DisplayName("★★★ 没有信任锚 ⇒ NO_ANCHOR，且设备侧**一次认证都没收到**（口令根本没发出去）")
-    fun `no anchor never sends anything`(@TempDir dir: Path) {
-        val device = startMockDevice(
-            MockScenarios.of("real-field").config(port = 0, hostKeyPath = dir.resolve("hk.ser")),
-        )
+    fun `no anchor never sends anything`(
+        @TempDir dir: Path,
+    ) {
+        val device =
+            startMockDevice(
+                MockScenarios.of("real-field").config(port = 0, hostKeyPath = dir.resolve("hk.ser")),
+            )
         try {
             // ★ 前提：这一份凭据是**对的**（换了正确的锚就会通过）。
             //   ⇒ 若验证器"没锚也照连"，它会返回 Success，本用例就红 —— 这就是它的牙。
@@ -83,7 +86,8 @@ class CredentialValidationTest {
             val result = RealCredentialValidator.validate(target, device.username, device.password)
 
             assertEquals(
-                ValidationResult.Failed(ValidationResult.Kind.NO_ANCHOR), result,
+                ValidationResult.Failed(ValidationResult.Kind.NO_ANCHOR),
+                result,
                 "没有已确认的锚时必须拒绝验证（否则就是把口令递给「自称是它」的任何人）",
             )
             // ★★ 线缆级证据：不是"它说没连"，而是"设备根本没收到认证请求"。
@@ -100,21 +104,26 @@ class CredentialValidationTest {
 
     @Test
     @DisplayName("★★★ 锚与对端不符 ⇒ HOST_KEY，且**口令没有交出去**（KEX 阶段就停）")
-    fun `host key mismatch stops before credentials`(@TempDir dir: Path) {
-        val device = startMockDevice(
-            MockScenarios.of("real-field").config(port = 0, hostKeyPath = dir.resolve("hk.ser")),
-        )
+    fun `host key mismatch stops before credentials`(
+        @TempDir dir: Path,
+    ) {
+        val device =
+            startMockDevice(
+                MockScenarios.of("real-field").config(port = 0, hostKeyPath = dir.resolve("hk.ser")),
+            )
         try {
             val target = deviceRecord("MOCK1", device.host, device.port, fingerprint = wrongFingerprint)
 
             val result = RealCredentialValidator.validate(target, device.username, device.password)
 
             assertEquals(
-                ValidationResult.Failed(ValidationResult.Kind.HOST_KEY), result,
+                ValidationResult.Failed(ValidationResult.Kind.HOST_KEY),
+                result,
                 "指纹不符必须归到 HOST_KEY（处置是停下核对），不能混进「连不上」",
             )
             assertEquals(
-                0, device.passwordAuthAttempts,
+                0,
+                device.passwordAuthAttempts,
                 "身份未通过校验却已经把口令发出去了 —— 这正是 §9.2 那条防线要拦的事",
             )
         } finally {
@@ -128,17 +137,21 @@ class CredentialValidationTest {
 
     @Test
     @DisplayName("★★★ 锚正确 + 口令错 ⇒ AUTHENTICATION（不能因为本机私钥而被判成通过）")
-    fun `wrong password is rejected as authentication`(@TempDir dir: Path) {
-        val device = startMockDevice(
-            MockScenarios.of("real-field").config(port = 0, hostKeyPath = dir.resolve("hk.ser")),
-        )
+    fun `wrong password is rejected as authentication`(
+        @TempDir dir: Path,
+    ) {
+        val device =
+            startMockDevice(
+                MockScenarios.of("real-field").config(port = 0, hostKeyPath = dir.resolve("hk.ser")),
+            )
         try {
             val target = deviceRecord("MOCK1", device.host, device.port, fingerprint = device.hostKeyFingerprint)
 
             val result = RealCredentialValidator.validate(target, device.username, device.password + "-wrong")
 
             assertEquals(
-                ValidationResult.Failed(ValidationResult.Kind.AUTHENTICATION), result,
+                ValidationResult.Failed(ValidationResult.Kind.AUTHENTICATION),
+                result,
                 "口令被拒必须自成一类：它要人去改输入，而「连不上」要人去查网络",
             )
             assertTrue(device.passwordAuthAttempts >= 1, "口令认证请求真的发出去过（否则上一条断言就没有意义）")
@@ -158,10 +171,13 @@ class CredentialValidationTest {
 
     @Test
     @DisplayName("★★ 锚正确 + 口令正确 ⇒ Success（并仍然只走口令：公钥请求 0 次）")
-    fun `correct credentials succeed`(@TempDir dir: Path) {
-        val device = startMockDevice(
-            MockScenarios.of("real-field").config(port = 0, hostKeyPath = dir.resolve("hk.ser")),
-        )
+    fun `correct credentials succeed`(
+        @TempDir dir: Path,
+    ) {
+        val device =
+            startMockDevice(
+                MockScenarios.of("real-field").config(port = 0, hostKeyPath = dir.resolve("hk.ser")),
+            )
         try {
             val target = deviceRecord("MOCK1", device.host, device.port, fingerprint = device.hostKeyFingerprint)
 
@@ -188,7 +204,8 @@ class CredentialValidationTest {
         val result = RealCredentialValidator.validate(target, "u", "p")
 
         assertEquals(
-            ValidationResult.Failed(ValidationResult.Kind.CONNECTIVITY), result,
+            ValidationResult.Failed(ValidationResult.Kind.CONNECTIVITY),
+            result,
             "连不上不能报成口令错（那会让人去改一个没问题的口令，并反复重试）",
         )
     }

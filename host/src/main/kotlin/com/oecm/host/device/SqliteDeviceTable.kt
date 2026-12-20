@@ -17,7 +17,6 @@ class SqliteDeviceTable(
     private val store: SqliteStore,
     private val clock: java.time.Clock = java.time.Clock.systemUTC(),
 ) : DeviceTable {
-
     private val dao: DeviceTableDao get() = store.devices
 
     override fun list(): List<DeviceRecord> = dao.all().map { it.toRecord() }.sortedBy { it.id }
@@ -35,29 +34,34 @@ class SqliteDeviceTable(
             "设备 id 形状非法：$id（只允许字母数字下划线短横线，1..32 字符）"
         }
         require(createdBy.isNotBlank()) { "createdBy 不得为空（审计要能追到人）" }
-        val row = DeviceRow(
-            id = id,
-            host = host,
-            port = port,
-            fingerprint = fingerprint,
-            generation = 1,
-            createdAt = clock.instant().toEpochMilli(),
-            createdBy = createdBy,
-        )
+        val row =
+            DeviceRow(
+                id = id,
+                host = host,
+                port = port,
+                fingerprint = fingerprint,
+                generation = 1,
+                createdAt = clock.instant().toEpochMilli(),
+                createdBy = createdBy,
+            )
         val inserted = dao.insert(row) ?: return DeviceCreateResult.Exists(existing = get(id)!!)
         return DeviceCreateResult.Created(inserted.toRecord())
     }
 
     override fun delete(id: String): Boolean = dao.delete(id)
 
-    override fun setFingerprint(id: String, fingerprint: String?): Boolean = dao.updateFingerprint(id, fingerprint)
+    override fun setFingerprint(
+        id: String,
+        fingerprint: String?,
+    ): Boolean = dao.updateFingerprint(id, fingerprint)
 
-    private fun DeviceRow.toRecord(): DeviceRecord = DeviceRecord(
-        id = id,
-        host = host,
-        port = port,
-        fingerprint = fingerprint,
-        createdAt = Instant.ofEpochMilli(createdAt),
-        createdBy = createdBy,
-    )
+    private fun DeviceRow.toRecord(): DeviceRecord =
+        DeviceRecord(
+            id = id,
+            host = host,
+            port = port,
+            fingerprint = fingerprint,
+            createdAt = Instant.ofEpochMilli(createdAt),
+            createdBy = createdBy,
+        )
 }

@@ -24,7 +24,6 @@ import com.oecm.host.device.DeviceRegistry
 
 /** 预检结果。 */
 internal sealed interface PreflightResult {
-
     /**
      * 可以碰这台设备，且**带着闸门给出的那份准入结论**。
      *
@@ -35,7 +34,9 @@ internal sealed interface PreflightResult {
      *   症状是"预检说可以、真连时却说不行"，而两者都自称走的是同一条闸。
      *   ⇒ 判定只做**一次**，结论一路带下去。
      */
-    data class Ok(val allowed: ConnectDecision.Allowed) : PreflightResult
+    data class Ok(
+        val allowed: ConnectDecision.Allowed,
+    ) : PreflightResult
 
     /**
      * 这台设备现在不能被碰（对客户端一律 404 `unknown_device`）。
@@ -43,7 +44,9 @@ internal sealed interface PreflightResult {
      * @param reason 形如 `unknown_device:NotWhitelisted` —— 取值受限于 `RefusalReason` 的枚举名
      *               或固定短语，**不是**自由文本（契约 §4.3：审计里不出现客户端可控的字符串）。
      */
-    data class UnknownDevice(val reason: String) : PreflightResult
+    data class UnknownDevice(
+        val reason: String,
+    ) : PreflightResult
 
     /**
      * 设备**在表里**、但**信任锚还没确认**（`PENDING_TRUST`）⇒ 触发/执行要回 **409**（P7），
@@ -51,11 +54,12 @@ internal sealed interface PreflightResult {
      *  · 404 的用途是"不泄露存在性"，而 `device.read` 的持有者本来就在设备列表里看得到它；
      *  · 此时回 404 会让运维以为"设备没保存"，而正确动作是**去确认指纹**。
      */
-    data class NotTrusted(val deviceId: String) : PreflightResult
+    data class NotTrusted(
+        val deviceId: String,
+    ) : PreflightResult
 }
 
 internal object InspectionPreflight {
-
     fun check(
         config: AppConfig,
         deviceId: String,
@@ -68,8 +72,12 @@ internal object InspectionPreflight {
             // 不区分"不存在"与"没纳管"（契约 §5.4）：拒绝原因只进审计。
             return PreflightResult.UnknownDevice("unknown_device:设备不在档案里")
         }
-        return when (val decision = DeviceRegistry.of(profiles)
-            .decide(deviceId) { env[it] }) {
+        return when (
+            val decision =
+                DeviceRegistry
+                    .of(profiles)
+                    .decide(deviceId) { env[it] }
+        ) {
             is ConnectDecision.Refused ->
                 // ★ P7：缺信任锚是"还没确认"，不是"不可达/不存在" ⇒ 交给上层回 409。
                 if (decision.reason == com.oecm.host.device.RefusalReason.HOST_KEY_UNCONFIGURED) {

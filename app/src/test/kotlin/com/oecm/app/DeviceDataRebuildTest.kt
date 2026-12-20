@@ -19,7 +19,6 @@ import java.time.Clock
  * 这条断了，conclude 就只能靠会话里的内存快照 —— 那等于会话没删掉。
  */
 class DeviceDataRebuildTest {
-
     /** 从**测试资源**读（不用相对路径：测试的 cwd 是模块目录，相对路径必然错）。 */
     private fun xml(name: String): String =
         requireNotNull(javaClass.getResourceAsStream("/fixtures/$name")) {
@@ -32,23 +31,30 @@ class DeviceDataRebuildTest {
         }
 
     private fun seedAll(data: DeviceDataStore) {
-        val map = mapOf(
-            DeviceDataStore.Kind.COMPONENTS to "reply-get-components.xml",
-            DeviceDataStore.Kind.LINKS to "reply-get-cross-links.xml",
-            DeviceDataStore.Kind.TOPOLOGIES to "reply-get-topologies.xml",
-            DeviceDataStore.Kind.ALARMS to "reply-get-alarms.xml",
-        )
+        val map =
+            mapOf(
+                DeviceDataStore.Kind.COMPONENTS to "reply-get-components.xml",
+                DeviceDataStore.Kind.LINKS to "reply-get-cross-links.xml",
+                DeviceDataStore.Kind.TOPOLOGIES to "reply-get-topologies.xml",
+                DeviceDataStore.Kind.ALARMS to "reply-get-alarms.xml",
+            )
         map.entries.forEachIndexed { i, (kind, file) ->
             data.refresh(
-                device = "DEV1", kind = kind, payload = xml(file).toByteArray(),
-                entries = emptyList(), actor = "t", attemptId = "a$i",
+                device = "DEV1",
+                kind = kind,
+                payload = xml(file).toByteArray(),
+                entries = emptyList(),
+                actor = "t",
+                attemptId = "a$i",
             )
         }
     }
 
     @Test
     @DisplayName("★★ 四类原文都存着 ⇒ 能重建出类型化快照（不是只算得出摘要）")
-    fun rebuildFromRawXml(@TempDir dir: Path) {
+    fun rebuildFromRawXml(
+        @TempDir dir: Path,
+    ) {
         val data = DeviceDataStore(store(dir), Clock.systemUTC())
         seedAll(data)
         val snapshot = data.rebuildSnapshot("DEV1")
@@ -63,7 +69,9 @@ class DeviceDataRebuildTest {
 
     @Test
     @DisplayName("★★ 少一类 ⇒ 重建为 null（这正是「还没取过数据就出结论」该被拒的地方）")
-    fun rebuildNeedsAllFour(@TempDir dir: Path) {
+    fun rebuildNeedsAllFour(
+        @TempDir dir: Path,
+    ) {
         val data = DeviceDataStore(store(dir), Clock.systemUTC())
         seedAll(data)
         data.clear("DEV1")
@@ -72,10 +80,19 @@ class DeviceDataRebuildTest {
 
     @Test
     @DisplayName("★ 存的就是原文：payload 与 fixture 逐字相等（不是投影）")
-    fun payloadIsRawXml(@TempDir dir: Path) {
+    fun payloadIsRawXml(
+        @TempDir dir: Path,
+    ) {
         val data = DeviceDataStore(store(dir), Clock.systemUTC())
         val raw = xml("reply-get-components.xml")
-        data.refresh("DEV1", DeviceDataStore.Kind.COMPONENTS, raw.toByteArray(), emptyList(), actor = "t", attemptId = "x")
+        data.refresh(
+            "DEV1",
+            DeviceDataStore.Kind.COMPONENTS,
+            raw.toByteArray(),
+            emptyList(),
+            actor = "t",
+            attemptId = "x",
+        )
         val back = data.read("DEV1", DeviceDataStore.Kind.COMPONENTS)!!
         assertEquals(raw, back.payload.toString(Charsets.UTF_8), "必须原样存回")
         // 反向对照：解析器确实能读它（证明前端存的是"可重建"的东西，不是随便一段文本）

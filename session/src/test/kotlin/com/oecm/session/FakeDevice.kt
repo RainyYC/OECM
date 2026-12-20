@@ -32,9 +32,15 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** 设备侧对一次 edit-config 的处理结果。 */
 sealed interface EditOutcome {
-    data class Accepted(val node: String) : EditOutcome
+    data class Accepted(
+        val node: String,
+    ) : EditOutcome
+
     /** §4.6-2 的 in-use 拒绝。 */
-    data class InUse(val node: String) : EditOutcome
+    data class InUse(
+        val node: String,
+    ) : EditOutcome
+
     /** §4.6-3 的报文形态错误。 */
     data object InvalidConfirmed : EditOutcome
 }
@@ -50,12 +56,15 @@ open class FakeNetconfDevice(
     /** 设备侧时钟。测试可与写通道共用同一个可推进的时钟，避免"两边到期时刻不同步"。 */
     private val clock: Clock = Clock.systemUTC(),
 ) {
-
     /** candidate 中已下发但未提交的节点。 */
-    val candidate: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    val candidate: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap
+            .newKeySet()
 
     /** running 中已生效的节点。 */
-    val running: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    val running: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap
+            .newKeySet()
 
     /**
      * 设备侧 running 里每个**节点**的完整 XML（值）。
@@ -125,10 +134,22 @@ open class FakeNetconfDevice(
     fun autoRollbackIfExpired(now: Instant = clock.instant()): Boolean {
         val deadline = pendingConfirmedDeadline ?: return false
         if (!now.isBefore(deadline)) {
-            preRunning?.let { running.clear(); running.addAll(it) }
-            preCandidate?.let { candidate.clear(); candidate.addAll(it) }
-            preRunningXml?.let { runningXml.clear(); runningXml.putAll(it) }
-            preCandidateXml?.let { candidateXml.clear(); candidateXml.putAll(it) }
+            preRunning?.let {
+                running.clear()
+                running.addAll(it)
+            }
+            preCandidate?.let {
+                candidate.clear()
+                candidate.addAll(it)
+            }
+            preRunningXml?.let {
+                runningXml.clear()
+                runningXml.putAll(it)
+            }
+            preCandidateXml?.let {
+                candidateXml.clear()
+                candidateXml.putAll(it)
+            }
             preRunning = null
             preCandidate = null
             preRunningXml = null
@@ -143,7 +164,7 @@ open class FakeNetconfDevice(
     fun commit(): Boolean {
         applyCandidate()
         plainCommits.incrementAndGet()
-        pendingConfirmedDeadline = null   // 确认后设备不再处于 pending
+        pendingConfirmedDeadline = null // 确认后设备不再处于 pending
         pendingConfirmedAction = null
         preRunning = null
         preCandidate = null
@@ -178,9 +199,10 @@ open class FakeNetconfDevice(
                 //    若不尊重，"删掉之后读回为空"这条根本测不出来（会把别的节点回回来）。
                 val filterNames = filterTopLevelNames(xml)
                 val selected = if (filterNames.isEmpty()) running.toList() else filterNames
-                val body = selected.joinToString("") { name ->
-                    runningXml[name] ?: if (running.contains(name)) "<$name/>" else ""
-                }
+                val body =
+                    selected.joinToString("") { name ->
+                        runningXml[name] ?: if (running.contains(name)) "<$name/>" else ""
+                    }
                 ReplyOrError.Ok(Reply(xml = "<rpc-reply><data>$body</data></rpc-reply>", elapsedMillis = 1))
             }
 
@@ -205,8 +227,12 @@ open class FakeNetconfDevice(
         return if (isConfirmed) {
             confirmedCommits.incrementAndGet()
             // 取出 confirm-timeout，记录到期时刻（设备侧自己计时）
-            val timeout = Regex("<confirm-timeout>(\\d+)</confirm-timeout>")
-                .find(xml)?.groupValues?.get(1)?.toLongOrNull() ?: 600L
+            val timeout =
+                Regex("<confirm-timeout>(\\d+)</confirm-timeout>")
+                    .find(xml)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.toLongOrNull() ?: 600L
             // ★ t18：confirmed-commit **立即把候选落到 running**（真机 R2 实测：
             //    commit confirmed 之后值就是生效的，断会话也不会回滚）。
             //    旧模型"确认前 running 不变"是错误假设——它会让读回校验永远失败，
@@ -237,8 +263,10 @@ open class FakeNetconfDevice(
                 return ReplyOrError.Error("The request requires a resource that already is in use")
             }
             deletes.forEach {
-                running.remove(it); candidate.remove(it)
-                runningXml.remove(it); candidateXml.remove(it)
+                running.remove(it)
+                candidate.remove(it)
+                runningXml.remove(it)
+                candidateXml.remove(it)
             }
             editOutcomes.add(EditOutcome.Accepted(deletes.joinToString(",")))
             return ReplyOrError.Ok(Reply(xml = "<ok/>", elapsedMillis = 1))
@@ -247,8 +275,11 @@ open class FakeNetconfDevice(
         // merge 语义：新增节点进 candidate。
         // ⚠️ 只取 <config> 的【直接子元素】作为节点名，否则会把叶节点
         //    （src-port / dst-port 等）也当成顶层节点，与真机语义不符。
-        val topLevel = Regex("""<config>\s*<([A-Za-z][A-Za-z0-9\-_]*)""")
-            .find(xml)?.groupValues?.get(1)
+        val topLevel =
+            Regex("""<config>\s*<([A-Za-z][A-Za-z0-9\-_]*)""")
+                .find(xml)
+                ?.groupValues
+                ?.get(1)
         if (topLevel != null) {
             // ★ 在**这次写之前**拍原像（超时回滚要回到写之前，而不是回到 commit 之前：
             //   回到 commit 之前会留下 candidate 残留，而真机回滚后是无残留的）
@@ -261,7 +292,11 @@ open class FakeNetconfDevice(
             candidate.add(topLevel)
             // ★ 记住这个节点的**值**（读回校验用）：真机 get-config 回的就是配置值
             Regex("<config>(.*)</config>", RegexOption.DOT_MATCHES_ALL)
-                .find(xml)?.groupValues?.get(1)?.trim()?.let { candidateXml[topLevel] = it }
+                .find(xml)
+                ?.groupValues
+                ?.get(1)
+                ?.trim()
+                ?.let { candidateXml[topLevel] = it }
             editOutcomes.add(EditOutcome.Accepted(topLevel))
         }
         return ReplyOrError.Ok(Reply(xml = "<ok/>", elapsedMillis = 1))
@@ -274,8 +309,11 @@ open class FakeNetconfDevice(
      *    `<filter type="subtree"><path/></filter>`），不是攻击面。
      */
     private fun filterTopLevelNames(xml: String): List<String> {
-        val filter = Regex("""<filter type="subtree">(.*?)</filter>""", RegexOption.DOT_MATCHES_ALL)
-            .find(xml)?.groupValues?.get(1) ?: return emptyList()
+        val filter =
+            Regex("""<filter type="subtree">(.*?)</filter>""", RegexOption.DOT_MATCHES_ALL)
+                .find(xml)
+                ?.groupValues
+                ?.get(1) ?: return emptyList()
         return Regex("""<([A-Za-z_][\w.\-:]*)\s*/?>""")
             .findAll(filter)
             .map { it.groupValues[1].substringAfterLast(':') }
@@ -284,9 +322,14 @@ open class FakeNetconfDevice(
 
     /** 设备侧回复：成功或错误。 */
     sealed interface ReplyOrError {
-        data class Ok(val reply: Reply) : ReplyOrError
+        data class Ok(
+            val reply: Reply,
+        ) : ReplyOrError
+
         /** 错误消息即真机的错误字符串（供断言"我们没触发它"）。 */
-        data class Error(val message: String) : ReplyOrError
+        data class Error(
+            val message: String,
+        ) : ReplyOrError
     }
 }
 
@@ -301,18 +344,18 @@ class FakeDeviceHost(
     val devices: Map<DeviceRef, FakeNetconfDevice>,
     val latencyMillis: Long = 0,
 ) {
-
     /** 已建立的会话（按设备）。 */
     val sessions = java.util.concurrent.ConcurrentHashMap<DeviceRef, TestSession>()
 
     /** 建链次数。 */
     val opens = java.util.concurrent.ConcurrentHashMap<DeviceRef, AtomicInteger>()
 
-    val factory = SessionFactory { device ->
-        val fake = devices[device] ?: throw RuntimeException("未纳管设备：$device")
-        opens.computeIfAbsent(device) { AtomicInteger(0) }.incrementAndGet()
-        TestSession(fake, latencyMillis).also { sessions[device] = it }
-    }
+    val factory =
+        SessionFactory { device ->
+            val fake = devices[device] ?: throw RuntimeException("未纳管设备：$device")
+            opens.computeIfAbsent(device) { AtomicInteger(0) }.incrementAndGet()
+            TestSession(fake, latencyMillis).also { sessions[device] = it }
+        }
 
     fun openCountOf(device: DeviceRef): Int = opens[device]?.get() ?: 0
 
@@ -321,7 +364,6 @@ class FakeDeviceHost(
         private val fakeDevice: FakeNetconfDevice,
         private val latencyMillis: Long,
     ) : NetconfSession {
-
         override val sessionId: String = fakeDevice.sessionId
         override val device: DeviceRef = fakeDevice.device
         override val openedAt: Instant = Instant.now()
@@ -347,7 +389,9 @@ class FakeDeviceHost(
 }
 
 /** 设备侧返回的错误（消息即真机的错误字符串）。 */
-class DeviceErrorException(message: String) : RuntimeException(message)
+class DeviceErrorException(
+    message: String,
+) : RuntimeException(message)
 
 /** 便捷构造。 */
 fun fakeDevice(name: String): FakeNetconfDevice = FakeNetconfDevice(dev(name))

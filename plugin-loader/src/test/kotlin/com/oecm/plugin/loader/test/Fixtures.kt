@@ -45,24 +45,27 @@ import kotlin.io.path.name
 class PluginsDir private constructor(
     /** 目录本身。 */
     val path: Path,
-
     /** 本夹具自己持有的 WatchService（用于 [awaitChange] 等辅助等待）。 */
     private val watch: WatchService,
 ) : AutoCloseable {
-
     /** 当前目录里的 jar 名（排序）。 */
     fun jars(): List<String> =
         Files.list(path).use { s ->
-            s.filter { it.name.endsWith(".jar") }.map { it.name }.sorted().toList()
+            s
+                .filter { it.name.endsWith(".jar") }
+                .map { it.name }
+                .sorted()
+                .toList()
         }
 
     /** 放入（或覆盖）一组 jar，返回目标路径。 */
-    fun put(vararg sources: Path): List<Path> = sources.map { src ->
-        Files.createDirectories(path)
-        val dst = path.resolve(src.fileName.toString())
-        Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING)
-        dst
-    }
+    fun put(vararg sources: Path): List<Path> =
+        sources.map { src ->
+            Files.createDirectories(path)
+            val dst = path.resolve(src.fileName.toString())
+            Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING)
+            dst
+        }
 
     /**
      * 放入一个 jar，但用【自定义文件名】。
@@ -72,7 +75,10 @@ class PluginsDir private constructor(
      *    而"删旧 + 放新"是运维升级插件更常见的动作。
      *    两种都要能测，故提供本方法。
      */
-    fun putAs(fileName: String, source: Path): Path {
+    fun putAs(
+        fileName: String,
+        source: Path,
+    ): Path {
         Files.createDirectories(path)
         val dst = path.resolve(fileName)
         Files.copy(source, dst, StandardCopyOption.REPLACE_EXISTING)
@@ -80,7 +86,10 @@ class PluginsDir private constructor(
     }
 
     /** 原子替换（先写临时名再改名）：模拟"内容换了但文件名不变"的升级。 */
-    fun replace(fileName: String, source: Path): Path {
+    fun replace(
+        fileName: String,
+        source: Path,
+    ): Path {
         val dst = path.resolve(fileName)
         val tmp = path.resolve("$fileName.tmp")
         Files.copy(source, tmp, StandardCopyOption.REPLACE_EXISTING)
@@ -103,19 +112,20 @@ class PluginsDir private constructor(
      *                被测实现漏通知时，测试必须【失败】而不是挂死。
      */
     fun awaitChange(timeout: Duration = DEFAULT_TIMEOUT): WatchKey {
-        val key = watch.poll(timeout.toMillis(), TimeUnit.MILLISECONDS)
-            ?: throw AssertionError(
-                buildString {
-                    append("等待 plugins 目录变更事件超时（${timeout.toMillis()}ms）。\n")
-                    append("目录：$path\n")
-                    append("当前内容：${jars().joinToString().ifEmpty { "(空)" }}\n")
-                    append("这是【失败】而不是跳过：若无事件可等，说明被测实现没有把变更通知出来，")
-                    append("或测试自己漏掉了对同一 WatchService 的注册。\n")
-                    append("⚠️ 注意 WatchService 的语义：它只保证「变更后至少一次通知」，")
-                    append("不保证每次操作一个事件。等待【数量】应当用轮询目录内容（awaitJars），")
-                    append("等待【事件】才用本方法。")
-                },
-            )
+        val key =
+            watch.poll(timeout.toMillis(), TimeUnit.MILLISECONDS)
+                ?: throw AssertionError(
+                    buildString {
+                        append("等待 plugins 目录变更事件超时（${timeout.toMillis()}ms）。\n")
+                        append("目录：$path\n")
+                        append("当前内容：${jars().joinToString().ifEmpty { "(空)" }}\n")
+                        append("这是【失败】而不是跳过：若无事件可等，说明被测实现没有把变更通知出来，")
+                        append("或测试自己漏掉了对同一 WatchService 的注册。\n")
+                        append("⚠️ 注意 WatchService 的语义：它只保证「变更后至少一次通知」，")
+                        append("不保证每次操作一个事件。等待【数量】应当用轮询目录内容（awaitJars），")
+                        append("等待【事件】才用本方法。")
+                    },
+                )
         return key
     }
 
@@ -161,7 +171,10 @@ class PluginsDir private constructor(
     }
 
     /** 等待目录里的 jar 数量达到 n。 */
-    fun awaitJarCount(n: Int, timeout: Duration = DEFAULT_TIMEOUT) {
+    fun awaitJarCount(
+        n: Int,
+        timeout: Duration = DEFAULT_TIMEOUT,
+    ) {
         val deadline = System.nanoTime() + timeout.toNanos()
         var last = jars()
         while (System.nanoTime() < deadline) {
@@ -197,7 +210,7 @@ class PluginsDir private constructor(
         // 但它会被记进 stderr，便于发现"有测试没管好自己的目录"。
         runCatching {
             Files.walk(path).use { s -> s.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
-        }.onFailure { System.err.println("[PluginsDir] 清理失败 ${path}：$it") }
+        }.onFailure { System.err.println("[PluginsDir] 清理失败 $path：$it") }
     }
 
     companion object {
@@ -236,8 +249,9 @@ class PluginsDir private constructor(
  * ⚠️ 与本文件顶部说明呼应：本类的用途是【诊断】，不是断言"事件恰好 N 个"。
  *    断言事件数量是测试不稳定性的常见来源，断言"最终目录内容"才稳定。
  */
-class WatchEventLog(private val watch: WatchService) : AutoCloseable {
-
+class WatchEventLog(
+    private val watch: WatchService,
+) : AutoCloseable {
     private val counts = LinkedHashMap<String, AtomicInteger>()
 
     /** 排空当前已到达的事件（非阻塞）。 */
@@ -258,8 +272,11 @@ class WatchEventLog(private val watch: WatchService) : AutoCloseable {
 
     /** 已知的事件计数快照，用于失败消息。 */
     fun summary(): String =
-        if (counts.isEmpty()) "(未观察到任何事件)"
-        else counts.entries.joinToString("; ") { "${it.key} x${it.value.get()}" }
+        if (counts.isEmpty()) {
+            "(未观察到任何事件)"
+        } else {
+            counts.entries.joinToString("; ") { "${it.key} x${it.value.get()}" }
+        }
 
     override fun close() {
         runCatching { watch.close() }
@@ -274,7 +291,6 @@ class WatchEventLog(private val watch: WatchService) : AutoCloseable {
  * 统一在这里，让失败消息带上被检查对象的上下文。
  */
 object FakeAssertions {
-
     /**
      * 断言一个不可达分支真的执行了。
      *
@@ -286,7 +302,11 @@ object FakeAssertions {
     fun fail(reason: String): Nothing = throw AssertionError(reason)
 
     /** 把"期望 vs 实际"渲染成多行消息，便于加注释解释为什么期望如此。 */
-    fun describe(expected: Any?, actual: Any?, why: String): String =
+    fun describe(
+        expected: Any?,
+        actual: Any?,
+        why: String,
+    ): String =
         buildString {
             append("期望：$expected\n")
             append("实际：$actual\n")
@@ -307,10 +327,12 @@ object FakeAssertions {
         if (magic.size < 2 || magic[0] != 'P'.code.toByte() || magic[1] != 'K'.code.toByte()) {
             fail("文件头不是 PK，不是 zip/jar：$p（header=${magic.joinToString(" ") { "%02x".format(it) }}）")
         }
-        val entries = java.util.jar.JarFile(p.toFile()).use { it.size() }
+        val entries =
+            java.util.jar
+                .JarFile(p.toFile())
+                .use { it.size() }
         if (entries == 0) fail("jar 里没有任何条目：$p")
     }
-
 
     /**
      * 结构性检查：一个类的【全部静态/实例字段类型】里不出现能强引用 ClassLoader 的类型。
@@ -325,22 +347,29 @@ object FakeAssertions {
      *    字段类型是【结构性事实】，可稳定判定，且不依赖运行时巧合。
      */
     fun assertNoClassLoaderHoldingFields(cls: Class<*>) {
-        val forbidden = listOf(
-            ClassLoader::class.java,
-            Class::class.java,
-            com.oecm.plugin.Plugin::class.java,
-            java.lang.reflect.Method::class.java,
-            java.lang.reflect.Field::class.java,
-        )
+        val forbidden =
+            listOf(
+                ClassLoader::class.java,
+                Class::class.java,
+                com.oecm.plugin.Plugin::class.java,
+                java.lang.reflect.Method::class.java,
+                java.lang.reflect.Field::class.java,
+            )
         val offenders = mutableListOf<String>()
         for (f in cls.declaredFields) {
-            if (java.lang.reflect.Modifier.isStatic(f.modifiers) && f.name.startsWith("\$")) continue
+            if (java.lang.reflect.Modifier
+                    .isStatic(f.modifiers) &&
+                f.name.startsWith("\$")
+            ) {
+                continue
+            }
             val t = f.type
             // 容器类型下探一层泛型：Map<String, Plugin> 同样是违规的。
             val generic = f.genericType.toString()
-            val hit = forbidden.any { ft ->
-                t == ft || t.isAssignableFrom(ft) || ft.isAssignableFrom(t)
-            }
+            val hit =
+                forbidden.any { ft ->
+                    t == ft || t.isAssignableFrom(ft) || ft.isAssignableFrom(t)
+                }
             if (hit || forbidden.any { generic.contains(it.simpleName) }) {
                 offenders += "${f.name}: ${f.type.name} (generic=$generic)"
             }
@@ -364,12 +393,18 @@ object FakeAssertions {
      * ⚠️ 这是本载体最重要的一条自检：假插件"发现不了"会让 loader 的全部测试
      *    结论不可信（它会以"插件没被装载"的形式失败，看起来像加载器的 bug）。
      */
-    fun serviceClassesIn(jar: Path, interfaceClass: Class<*>): List<String> =
+    fun serviceClassesIn(
+        jar: Path,
+        interfaceClass: Class<*>,
+    ): List<String> =
         java.util.jar.JarFile(jar.toFile()).use { jf ->
-            val entry = jf.getEntry("META-INF/services/${interfaceClass.name}")
-                ?: return@use emptyList()
+            val entry =
+                jf.getEntry("META-INF/services/${interfaceClass.name}")
+                    ?: return@use emptyList()
             jf.getInputStream(entry).use { s ->
-                s.readBytes().toString(Charsets.UTF_8)
+                s
+                    .readBytes()
+                    .toString(Charsets.UTF_8)
                     .lines()
                     .map { it.substringBefore('#').trim() }
                     .filter { it.isNotEmpty() }
@@ -378,11 +413,13 @@ object FakeAssertions {
 }
 
 /** 便利：把 duration 渲染成人类可读，用于失败消息。 */
-internal fun Duration.human(): String =
-    if (toMillis() < 1000) "${toMillis()}ms" else "${toSeconds()}s"
+internal fun Duration.human(): String = if (toMillis() < 1000) "${toMillis()}ms" else "${toSeconds()}s"
 
 /** 便利：带上下文的 IOException 包装（避免调用方只看到 "Files.copy" 而不知来源）。 */
-internal fun ioWrap(what: String, block: () -> Unit) {
+internal fun ioWrap(
+    what: String,
+    block: () -> Unit,
+) {
     try {
         block()
     } catch (e: IOException) {

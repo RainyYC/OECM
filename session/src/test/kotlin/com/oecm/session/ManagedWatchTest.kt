@@ -29,7 +29,6 @@ import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds
 
 class ManagedWatchTest {
-
     /** 拉取事件直到满足条件或超时（inotify 交付是异步的，不能假设"写完就到"）。 */
     private fun awaitEvents(
         svc: ManagedWatchServiceImpl,
@@ -48,19 +47,24 @@ class ManagedWatchTest {
 
     @Test
     @DisplayName("§6.3 监听器真的交付事件，且事件带目录归属（不是只返回一个句柄）")
-    fun watchServiceDeliversEventsWithDirectoryAttribution(@TempDir dirA: Path, @TempDir dirB: Path) {
+    fun watchServiceDeliversEventsWithDirectoryAttribution(
+        @TempDir dirA: Path,
+        @TempDir dirB: Path,
+    ) {
         val registry = ManagedResourceRegistry()
-        val svc = ManagedWatchServiceFactory(registry).create("plugin-A", "listener")
-            as ManagedWatchServiceImpl
+        val svc =
+            ManagedWatchServiceFactory(registry).create("plugin-A", "listener")
+                as ManagedWatchServiceImpl
         svc.register(dirA, StandardWatchEventKinds.ENTRY_CREATE)
         svc.register(dirB, StandardWatchEventKinds.ENTRY_CREATE)
 
         Files.writeString(dirA.resolve("cross-a.txt"), "a")
         Files.writeString(dirB.resolve("cross-b.txt"), "b")
 
-        val events = awaitEvents(svc) { list ->
-            list.any { it.context == "cross-a.txt" } && list.any { it.context == "cross-b.txt" }
-        }
+        val events =
+            awaitEvents(svc) { list ->
+                list.any { it.context == "cross-a.txt" } && list.any { it.context == "cross-b.txt" }
+            }
         val a = events.single { it.context == "cross-a.txt" }
         val b = events.single { it.context == "cross-b.txt" }
         assertEquals("ENTRY_CREATE", a.kind)
@@ -77,10 +81,13 @@ class ManagedWatchTest {
 
     @Test
     @DisplayName("§6.3 只注册指定事件类型：没注册的事件不得被当成已注册（否则判据形同不存在）")
-    fun onlyRegisteredKindsAreDelivered(@TempDir dir: Path) {
+    fun onlyRegisteredKindsAreDelivered(
+        @TempDir dir: Path,
+    ) {
         val registry = ManagedResourceRegistry()
-        val svc = ManagedWatchServiceFactory(registry).create("plugin-A", "create-only")
-            as ManagedWatchServiceImpl
+        val svc =
+            ManagedWatchServiceFactory(registry).create("plugin-A", "create-only")
+                as ManagedWatchServiceImpl
         svc.register(dir, StandardWatchEventKinds.ENTRY_CREATE)
 
         val file = dir.resolve("x.txt")
@@ -88,7 +95,7 @@ class ManagedWatchTest {
         awaitEvents(svc) { list -> list.any { it.kind == "ENTRY_CREATE" } }
 
         Files.delete(file)
-        Thread.sleep(300)   // 给 inotify 足够时间（若注册了删除，事件早该到了）
+        Thread.sleep(300) // 给 inotify 足够时间（若注册了删除，事件早该到了）
         val afterDelete = svc.drain()
         assertFalse(
             afterDelete.any { it.kind == "ENTRY_DELETE" },
@@ -99,10 +106,13 @@ class ManagedWatchTest {
 
     @Test
     @DisplayName("§6.3 回收后线程真的结束、句柄失效、且不得再注册目录（三条可观察后果）")
-    fun reclaimStopsThreadAndForbidsLateRegistration(@TempDir dir: Path) {
+    fun reclaimStopsThreadAndForbidsLateRegistration(
+        @TempDir dir: Path,
+    ) {
         val registry = ManagedResourceRegistry()
-        val svc = ManagedWatchServiceFactory(registry).create("plugin-A", "listener")
-            as ManagedWatchServiceImpl
+        val svc =
+            ManagedWatchServiceFactory(registry).create("plugin-A", "listener")
+                as ManagedWatchServiceImpl
         svc.register(dir, StandardWatchEventKinds.ENTRY_CREATE)
         assertFalse(svc.isClosed)
 
@@ -128,20 +138,26 @@ class ManagedWatchTest {
         //    companion object 的内部类名里也带着 WatchService 字样，
         //    按名字匹配会把它们误报成泄漏（假阳性会让人把断言关掉）。
         val forbidden = listOf(java.nio.file.WatchService::class.java, java.nio.file.WatchKey::class.java)
+
         fun exposes(c: Class<*>): Boolean = forbidden.any { it.isAssignableFrom(c) }
 
-        val returnTypes = ManagedWatchServiceImpl::class.java.methods
-            .filter { exposes(it.returnType) }
-            .map { it.name }
+        val returnTypes =
+            ManagedWatchServiceImpl::class.java.methods
+                .filter { exposes(it.returnType) }
+                .map { it.name }
         assertTrue(returnTypes.isEmpty(), "公开方法不得返回 WatchService/WatchKey，实际=$returnTypes")
 
-        val fieldTypes = ManagedWatchServiceImpl::class.java.fields   // 仅 public 字段
-            .filter { exposes(it.type) }
-            .map { it.name }
+        val fieldTypes =
+            ManagedWatchServiceImpl::class.java.fields // 仅 public 字段
+                .filter { exposes(it.type) }
+                .map { it.name }
         assertTrue(fieldTypes.isEmpty(), "不得有 public 的 WatchService/WatchKey 字段，实际=$fieldTypes")
 
         // 插件侧接口只给了 register + 生命周期（ManagedWatch 只能 cancel）
-        val watchMethods = ManagedWatch::class.java.methods.map { it.name }.toSet()
+        val watchMethods =
+            ManagedWatch::class.java.methods
+                .map { it.name }
+                .toSet()
         assertTrue(watchMethods.contains("cancel"))
         assertFalse(
             watchMethods.any { it.contains("Watch") && it != "cancel" },
@@ -151,14 +167,17 @@ class ManagedWatchTest {
 
     @Test
     @DisplayName("§6.3 监听句柄可单独取消（插件主动停止监听目录）")
-    fun handleCanBeCancelledIndividually(@TempDir dir: Path) {
+    fun handleCanBeCancelledIndividually(
+        @TempDir dir: Path,
+    ) {
         val registry = ManagedResourceRegistry()
-        val svc = ManagedWatchServiceFactory(registry).create("plugin-A", "listener")
-            as ManagedWatchServiceImpl
+        val svc =
+            ManagedWatchServiceFactory(registry).create("plugin-A", "listener")
+                as ManagedWatchServiceImpl
         val handle = svc.register(dir, StandardWatchEventKinds.ENTRY_CREATE)
 
         handle.cancel()
-        handle.cancel()   // 幂等
+        handle.cancel() // 幂等
         // 句柄取消只影响该目录，服务本身仍可用（不得顺手把整个服务关掉）
         assertFalse(svc.isClosed, "取消单个目录句柄不得关闭整个监听器")
         registry.reclaimAll("plugin-A")
@@ -167,12 +186,15 @@ class ManagedWatchTest {
 
     @Test
     @DisplayName("§6.3 已回收的插件不得再拿到受管监听器（晚到的申请当场失效，不留孤儿线程）")
-    fun reclaimedPluginCannotAcquireLiveWatchService(@TempDir dir: Path) {
+    fun reclaimedPluginCannotAcquireLiveWatchService(
+        @TempDir dir: Path,
+    ) {
         val registry = ManagedResourceRegistry()
         registry.reclaimAll("plugin-A")
 
-        val late = ManagedWatchServiceFactory(registry).create("plugin-A", "late")
-            as ManagedWatchServiceImpl
+        val late =
+            ManagedWatchServiceFactory(registry).create("plugin-A", "late")
+                as ManagedWatchServiceImpl
         assertTrue(late.isClosed, "已回收插件拿到的监听器必须是已关闭的句柄")
         assertTrue(late.awaitPumpGone(2_000), "不得启动线程")
         assertThrows(IllegalStateException::class.java) {

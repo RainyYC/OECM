@@ -39,19 +39,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 class InputPowerCheckTest {
-
     /** 现场形态的本机子集：业务口 + SR + ST + 网管口，布纤登记与带光**完全重合**。 */
-    private fun siteLikeSnapshot(): DeviceSnapshot = Fx.snapshot(
-        ports = listOf(
-            Fx.lit("PORT-1-1-1", 3.5),
-            Fx.lit("PORT-1-1-2", 4.2),
-            Fx.lit("PORT-1-1-3", 5.0),
-            Fx.lit("PORT-1-1-SR1", 5.3), // 常亮：在配置的例外集里，**不**在布纤登记中
-            Fx.dark("PORT-1-11-ST1"), // 无 input 叶（not_applicable）
-            Fx.dark("PORT-1-71-NM"),
-        ),
-        fiber = listOf("PORT-1-1-1", "PORT-1-1-2", "PORT-1-1-3"),
-    )
+    private fun siteLikeSnapshot(): DeviceSnapshot =
+        Fx.snapshot(
+            ports =
+                listOf(
+                    Fx.lit("PORT-1-1-1", 3.5),
+                    Fx.lit("PORT-1-1-2", 4.2),
+                    Fx.lit("PORT-1-1-3", 5.0),
+                    Fx.lit("PORT-1-1-SR1", 5.3), // 常亮：在配置的例外集里，**不**在布纤登记中
+                    Fx.dark("PORT-1-11-ST1"), // 无 input 叶（not_applicable）
+                    Fx.dark("PORT-1-71-NM"),
+                ),
+            fiber = listOf("PORT-1-1-1", "PORT-1-1-2", "PORT-1-1-3"),
+        )
 
     // ========================================================================
     // 集合 ①：**在布纤登记中** ⇒ 期望有光
@@ -119,7 +120,8 @@ class InputPowerCheckTest {
         // 三个"已布纤、有光"的业务口：这是旧口径下被误报的那一类
         listOf("PORT-1-1-1", "PORT-1-1-2", "PORT-1-1-3").forEach { port ->
             assertEquals(
-                CheckStatus.PASS, bySubject[port]!!.status,
+                CheckStatus.PASS,
+                bySubject[port]!!.status,
                 "已布纤的口有光必须 PASS（旧口径会判 FAIL ⇒ 126 条误报）：${bySubject[port]}",
             )
         }
@@ -132,9 +134,10 @@ class InputPowerCheckTest {
     @Test
     @DisplayName("★★ 旧口径（equals_when_idle）被**明确拒绝**：那条推导已被真机证据证伪")
     fun legacyIdleKindIsRejected() {
-        val ex = assertThrows(CheckConfigException::class.java) {
-            Fx.runCheck(siteLikeSnapshot(), Cfg.check3(kind = "equals_when_idle"))
-        }
+        val ex =
+            assertThrows(CheckConfigException::class.java) {
+                Fx.runCheck(siteLikeSnapshot(), Cfg.check3(kind = "equals_when_idle"))
+            }
         assertTrue(ex.message!!.contains("equals_when_idle"), ex.message!!)
         assertTrue(ex.message!!.contains("power_by_fiber_presence"), "要给出替代 kind：${ex.message}")
         assertTrue(ex.message!!.contains("topologies"), "要指出证据（links=0 而 topologies=126）：${ex.message}")
@@ -143,9 +146,10 @@ class InputPowerCheckTest {
     @Test
     @DisplayName("★★ cross_aware 在本项被拒绝：它是同一条被证伪推导的配套开关")
     fun crossAwareIsRejected() {
-        val ex = assertThrows(CheckConfigException::class.java) {
-            Fx.runCheck(siteLikeSnapshot(), Cfg.check3(crossAware = true))
-        }
+        val ex =
+            assertThrows(CheckConfigException::class.java) {
+                Fx.runCheck(siteLikeSnapshot(), Cfg.check3(crossAware = true))
+            }
         assertTrue(ex.message!!.contains("cross_aware"), ex.message!!)
         assertTrue(
             ex.message!!.contains("equals_when_idle") || ex.message!!.contains("空光判据"),
@@ -160,9 +164,10 @@ class InputPowerCheckTest {
         //    于是只靠 allowedKinds 挡不住"把基础判据写成 not_equals"——
         //    而那会让"不在布纤登记中"的口也期望有光（现场 126 个已布纤口之外的都反了）。
         //    requiredBaseKind 就是为这条存在的，这个用例是它的证据。
-        val ex = assertThrows(CheckConfigException::class.java) {
-            Fx.runCheck(siteLikeSnapshot(), Cfg.check3(kind = "not_equals", withOverrides = false))
-        }
+        val ex =
+            assertThrows(CheckConfigException::class.java) {
+                Fx.runCheck(siteLikeSnapshot(), Cfg.check3(kind = "not_equals", withOverrides = false))
+            }
         assertTrue(ex.message!!.contains("基础判据"), ex.message!!)
         assertTrue(ex.message!!.contains("power_by_fiber_presence"), "要给出正确的 kind：${ex.message}")
         assertTrue(
@@ -198,12 +203,14 @@ class InputPowerCheckTest {
     @DisplayName("★★ 例外**不得硬编码**：不配 override 时，SR 口按基础判据判（有光 ⇒ FAIL）")
     fun withoutOverrideSentinelIsJudgedByBaseRule() {
         val snapshot = Fx.snapshot(ports = listOf(Fx.lit("PORT-1-1-SR1", 5.3)), fiber = emptyList())
-        val r = Fx.bySubject(
-            Fx.runCheck(snapshot, Cfg.check3(withOverrides = false)),
-        )["PORT-1-1-SR1"]!!
+        val r =
+            Fx.bySubject(
+                Fx.runCheck(snapshot, Cfg.check3(withOverrides = false)),
+            )["PORT-1-1-SR1"]!!
 
         assertEquals(
-            CheckStatus.FAIL, r.status,
+            CheckStatus.FAIL,
+            r.status,
             "代码里**没有**任何「SR/MON 自动豁免」——例外只能来自配置；漏配就该照实报 FAIL：$r",
         )
     }
@@ -244,10 +251,11 @@ class InputPowerCheckTest {
     @Test
     @DisplayName("§2 ★ ST1-4 无 input 叶 → SKIPPED_ROLE（不是 FAIL、不是 PASS、也不是 DATA_MISSING）")
     fun stPortsAreSkippedByConfig() {
-        val snapshot = Fx.snapshot(
-            ports = listOf(Fx.dark("PORT-1-11-ST1"), Fx.dark("PORT-1-11-ST2")),
-            fiber = listOf("PORT-1-11-ST1"), // 即便登记了它，本项对它也不适用（配置说了）
-        )
+        val snapshot =
+            Fx.snapshot(
+                ports = listOf(Fx.dark("PORT-1-11-ST1"), Fx.dark("PORT-1-11-ST2")),
+                fiber = listOf("PORT-1-11-ST1"), // 即便登记了它，本项对它也不适用（配置说了）
+            )
         val results = Fx.bySubject(Fx.runCheck(snapshot, Cfg.check3()))
         listOf("PORT-1-11-ST1", "PORT-1-11-ST2").forEach { port ->
             assertEquals(CheckStatus.SKIPPED_ROLE, results[port]!!.status, "$port 应跳过：${results[port]}")
@@ -289,10 +297,11 @@ class InputPowerCheckTest {
     @Test
     @DisplayName("§13.1-2 ★ 叶缺失 != 无光：null → DATA_MISSING，-60.0 → PASS（两种形态必须分开）")
     fun missingLeafIsNotDark() {
-        val snapshot = Fx.snapshot(
-            ports = listOf(Fx.noLeaf("PORT-1-1-1"), Fx.dark("PORT-1-1-2")),
-            missing = setOf(Fx.missingLeafOf("PORT-1-1-1")),
-        )
+        val snapshot =
+            Fx.snapshot(
+                ports = listOf(Fx.noLeaf("PORT-1-1-1"), Fx.dark("PORT-1-1-2")),
+                missing = setOf(Fx.missingLeafOf("PORT-1-1-1")),
+            )
         val results = Fx.bySubject(Fx.runCheck(snapshot, Cfg.check3()))
         assertEquals(CheckStatus.DATA_MISSING, results["PORT-1-1-1"]!!.status, "缺失不得算无光")
         assertEquals(CheckStatus.PASS, results["PORT-1-1-2"]!!.status, "-60.0 是真实测量值")
@@ -301,10 +310,11 @@ class InputPowerCheckTest {
     @Test
     @DisplayName("§14.3 missing_data_policy 来自配置：report / pass / fail 三种处置可切换")
     fun missingDataPolicyComesFromConfig() {
-        val snapshot = Fx.snapshot(
-            ports = listOf(Fx.noLeaf("PORT-1-1-1")),
-            missing = setOf(Fx.missingLeafOf("PORT-1-1-1")),
-        )
+        val snapshot =
+            Fx.snapshot(
+                ports = listOf(Fx.noLeaf("PORT-1-1-1")),
+                missing = setOf(Fx.missingLeafOf("PORT-1-1-1")),
+            )
         assertEquals(
             CheckStatus.DATA_MISSING,
             Fx.bySubject(Fx.runCheck(snapshot, Cfg.check3()))["PORT-1-1-1"]!!.status,
@@ -352,9 +362,10 @@ class InputPowerCheckTest {
     @DisplayName("§15 红线 4 ★ 配置里没有阈值 → 当场拒绝，**不得**回落到代码里的 -60.0")
     fun missingThresholdIsRejected() {
         val snapshot = Fx.snapshot(ports = listOf(Fx.dark("PORT-1-1-1")))
-        val ex = assertThrows(CheckConfigException::class.java) {
-            Fx.runCheck(snapshot, Cfg.check3(valueDbm = null))
-        }
+        val ex =
+            assertThrows(CheckConfigException::class.java) {
+                Fx.runCheck(snapshot, Cfg.check3(valueDbm = null))
+            }
         assertTrue(ex.message!!.contains("value_dbm"), ex.message!!)
     }
 
@@ -370,9 +381,10 @@ class InputPowerCheckTest {
     @DisplayName("§14.4-4 缺 role_rules → 拒绝（§15 红线 5）")
     fun missingRoleRulesIsRejected() {
         val snapshot = Fx.snapshot(ports = listOf(Fx.dark("PORT-1-1-1")))
-        val ex = assertThrows(CheckConfigException::class.java) {
-            Fx.runCheck(snapshot, Cfg.check3(roleRules = null))
-        }
+        val ex =
+            assertThrows(CheckConfigException::class.java) {
+                Fx.runCheck(snapshot, Cfg.check3(roleRules = null))
+            }
         assertTrue(ex.message!!.contains("role_rules"), ex.message!!)
         assertTrue(ex.message!!.contains("红线 5"), ex.message!!)
     }
@@ -381,9 +393,10 @@ class InputPowerCheckTest {
     @DisplayName("§14.3 where.board_model → 拒绝，并指出是 §13.2 模型缺口（本项也判不了板型）")
     fun boardModelIsRejectedWithGap() {
         val snapshot = Fx.snapshot(ports = listOf(Fx.dark("PORT-1-1-1")))
-        val ex = assertThrows(CheckConfigException::class.java) {
-            Fx.runCheck(snapshot, Cfg.check3(whereRoles = listOf("BUSINESS"), whereKey = "board_model"))
-        }
+        val ex =
+            assertThrows(CheckConfigException::class.java) {
+                Fx.runCheck(snapshot, Cfg.check3(whereRoles = listOf("BUSINESS"), whereKey = "board_model"))
+            }
         assertTrue(ex.message!!.contains("board_model"), ex.message!!)
     }
 
@@ -394,13 +407,15 @@ class InputPowerCheckTest {
     @Test
     @DisplayName("§15 Report 的 checkId 与结果主体：checkId=3，subject=端口名（不是板卡）")
     fun resultContract() {
-        val snapshot = Fx.snapshot(
-            ports = listOf(Fx.lit("PORT-1-1-1", 3.5)),
-            fiber = listOf("PORT-1-1-1"),
-            extraComponents = listOf(
-                Component("OCS-1-1", description = "P1OM256", type = ComponentType.OCS, operStatus = null),
-            ),
-        )
+        val snapshot =
+            Fx.snapshot(
+                ports = listOf(Fx.lit("PORT-1-1-1", 3.5)),
+                fiber = listOf("PORT-1-1-1"),
+                extraComponents =
+                    listOf(
+                        Component("OCS-1-1", description = "P1OM256", type = ComponentType.OCS, operStatus = null),
+                    ),
+            )
         val results = Fx.runCheck(snapshot, Cfg.check3())
         assertEquals("3", results.first().checkId)
         assertTrue(results.all { it.subject.startsWith("PORT-") }, "subject 必须是端口名")

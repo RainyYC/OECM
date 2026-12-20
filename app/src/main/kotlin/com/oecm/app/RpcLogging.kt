@@ -43,7 +43,6 @@ import com.oecm.host.security.Logs
 import com.oecm.southbound.transport.RpcTrace
 
 internal object RpcLogging {
-
     /** 报文日志的 logger 名（grep `[rpc]` 即可）。 */
     const val LOGGER_NAME: String = "rpc"
 
@@ -72,13 +71,14 @@ internal object RpcLogging {
         val maxBytes = config.logRawMaxBytes
         RpcTrace.sink = { e ->
             val arrow = if (e.direction == RpcTrace.Direction.OUT) "→" else "←"
-            val head = buildString {
-                append(arrow).append(" peer=").append(e.peer)
-                append(" msg-id=").append(e.messageId ?: "-")
-                append(" bytes=").append(e.bytes)
-                e.elapsedMs?.let { append(" elapsed=").append(it).append("ms") }
-                e.error?.let { append(" error=").append(it) }
-            }
+            val head =
+                buildString {
+                    append(arrow).append(" peer=").append(e.peer)
+                    append(" msg-id=").append(e.messageId ?: "-")
+                    append(" bytes=").append(e.bytes)
+                    e.elapsedMs?.let { append(" elapsed=").append(it).append("ms") }
+                    e.error?.let { append(" error=").append(it) }
+                }
             log.debug(head + "\n" + truncate(e.xml, maxBytes))
         }
         return true
@@ -96,7 +96,10 @@ internal object RpcLogging {
      *    截断点可能落在多字节字符中间 ⇒ 用 `decodeToString(throwOnInvalidSequence=false)`
      *    不会抛，最多末尾多一个替换字符（**这也是为什么截断时要写原始字节数**）。
      */
-    internal fun truncate(xml: String, maxBytes: Int): String {
+    internal fun truncate(
+        xml: String,
+        maxBytes: Int,
+    ): String {
         if (maxBytes <= 0) return xml
         val raw = xml.toByteArray(Charsets.UTF_8)
         if (raw.size <= maxBytes) return xml

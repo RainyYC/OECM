@@ -29,7 +29,6 @@ import com.oecm.southbound.model.DeviceSnapshot
 
 /** 检查项 3（输入光功率）的判定器。 */
 object InputPowerJudge {
-
     /** 本检查项读取的 metric（§14.3 `metric` 字段的取值）。 */
     const val METRIC: String = "optical_port.state.input_power.instant"
 
@@ -56,12 +55,13 @@ object InputPowerJudge {
         snapshot: DeviceSnapshot,
         index: Map<String, List<CrossLink>>,
         checkId: String = CheckItemSpec.CHECK_ID,
-    ): CheckResult = PortPowerJudge.judge(
-        port = port,
-        config = config,
-        snapshot = snapshot,
-        index = index,
-        leaf = PortPowerLeaf.INPUT,
-        checkId = checkId,
-    )
+    ): CheckResult =
+        PortPowerJudge.judge(
+            port = port,
+            config = config,
+            snapshot = snapshot,
+            index = index,
+            leaf = PortPowerLeaf.INPUT,
+            checkId = checkId,
+        )
 }

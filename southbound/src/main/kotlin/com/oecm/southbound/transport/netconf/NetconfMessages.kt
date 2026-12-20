@@ -24,9 +24,9 @@ import com.oecm.southbound.parse.secureDocumentBuilderFactory
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
+import org.xml.sax.InputSource
 import java.io.StringReader
 import javax.xml.parsers.DocumentBuilderFactory
-import org.xml.sax.InputSource
 
 /** NETCONF base 1.0 的命名空间（`<rpc>` / `<rpc-reply>` / `<rpc-error>` 都在此下）。 */
 const val NS_NETCONF_BASE: String = "urn:ietf:params:xml:ns:netconf:base:1.0"
@@ -39,14 +39,15 @@ data class NetconfHello(
     val capabilities: List<String>,
 ) {
     /** 设备是否通告 candidate 数据存储（写路径的前提，§4.6：写走 candidate + confirmed-commit）。 */
-    fun supportsCandidate(): Boolean = capabilities.any {
-        // ⚠️ 通告形态是 `…capability:candidate:1.0`（**带版本号后缀**）。
-        //    写成 endsWith(":candidate") 会永远判假——而症状是"明明支持 candidate，
-        //    写路径却被判定为不可用"，排查方向会跑到设备能力上去。
-        val c = it.trim()
-        c == "urn:ietf:params:netconf:capability:candidate" ||
-            c.startsWith("urn:ietf:params:netconf:capability:candidate:")
-    }
+    fun supportsCandidate(): Boolean =
+        capabilities.any {
+            // ⚠️ 通告形态是 `…capability:candidate:1.0`（**带版本号后缀**）。
+            //    写成 endsWith(":candidate") 会永远判假——而症状是"明明支持 candidate，
+            //    写路径却被判定为不可用"，排查方向会跑到设备能力上去。
+            val c = it.trim()
+            c == "urn:ietf:params:netconf:capability:candidate" ||
+                c.startsWith("urn:ietf:params:netconf:capability:candidate:")
+        }
 
     /** 设备是否通告 confirmed-commit（写路径的安全网）。 */
     fun supportsConfirmedCommit(): Boolean =
@@ -75,13 +76,14 @@ data class NetconfRpcError(
     /** warning 不使 RPC 失败：RFC6241 明确 warning 表示"操作成功但有问题"。 */
     val isWarning: Boolean get() = severity.equals("warning", ignoreCase = true)
 
-    override fun toString(): String = buildString {
-        append("rpc-error[type=").append(errorType ?: "?").append(", tag=").append(errorTag ?: "?")
-        append(", severity=").append(severity)
-        message?.let { append(", message=\"").append(it).append('"') }
-        errorPath?.let { append(", path=").append(it) }
-        append(']')
-    }
+    override fun toString(): String =
+        buildString {
+            append("rpc-error[type=").append(errorType ?: "?").append(", tag=").append(errorTag ?: "?")
+            append(", severity=").append(severity)
+            message?.let { append(", message=\"").append(it).append('"') }
+            errorPath?.let { append(", path=").append(it) }
+            append(']')
+        }
 }
 
 /**
@@ -96,7 +98,10 @@ class NetconfRpcErrorException(
     val replyXml: String,
 ) : Exception(buildMessage(messageId, errors)) {
     private companion object {
-        fun buildMessage(messageId: Int?, errors: List<NetconfRpcError>): String =
+        fun buildMessage(
+            messageId: Int?,
+            errors: List<NetconfRpcError>,
+        ): String =
             "设备拒绝 RPC（message-id=${messageId ?: "?"}）：" +
                 errors.filterNot { it.isWarning }.joinToString("；")
     }
@@ -104,7 +109,6 @@ class NetconfRpcErrorException(
 
 /** 报文构造与判定。全部为纯函数。 */
 object NetconfMessages {
-
     /** 数字字符集（message-id 注入用）。 */
     private const val XML_DECL_PREFIX = "<?xml"
 
@@ -127,35 +131,41 @@ object NetconfMessages {
      *  - 根元素上已有 `message-id="…"` → 只替换该属性的值；
      *    没有 → 在开始标签结束前插入一个新属性。
      */
-    fun injectMessageId(rpcXml: String, messageId: Int): String {
-        val rootStart = findRpcRootStart(rpcXml)
-            ?: throw NetconfProtocolException(
-                "RPC 报文缺少根元素 <rpc>，无法注入 message-id。契约是「完整 RPC 报文体」，" +
-                    "例如：<rpc xmlns=\"$NS_NETCONF_BASE\"><get/></rpc>。" +
-                    "报文前 120 字符：${rpcXml.take(120)}",
-            )
-        val tagEnd = findStartTagEnd(rpcXml, rootStart)
-            ?: throw NetconfProtocolException("RPC 报文的 <rpc> 开始标签未闭合（缺少 '>'）：${rpcXml.take(120)}")
+    fun injectMessageId(
+        rpcXml: String,
+        messageId: Int,
+    ): String {
+        val rootStart =
+            findRpcRootStart(rpcXml)
+                ?: throw NetconfProtocolException(
+                    "RPC 报文缺少根元素 <rpc>，无法注入 message-id。契约是「完整 RPC 报文体」，" +
+                        "例如：<rpc xmlns=\"$NS_NETCONF_BASE\"><get/></rpc>。" +
+                        "报文前 120 字符：${rpcXml.take(120)}",
+                )
+        val tagEnd =
+            findStartTagEnd(rpcXml, rootStart)
+                ?: throw NetconfProtocolException("RPC 报文的 <rpc> 开始标签未闭合（缺少 '>'）：${rpcXml.take(120)}")
 
         val tag = rpcXml.substring(rootStart, tagEnd)
         val attrRegex = Regex("""message-id\s*=\s*("[^"]*"|'[^']*')""")
-        val replaced = if (attrRegex.containsMatchIn(tag)) {
-            tag.replace(attrRegex, "message-id=\"$messageId\"")
-        } else {
-            // 自闭合 `<rpc/>` 也要正确处理：插在 '/' 之前。
-            // ⚠️ 判据必须看 **'>' 之前**的那段是否以 '/' 结尾——直接看整个 tag
-            //    永远以 '>' 结尾，判据恒为假（真踩过：属性被插到了 '/' 之后，
-            //    `.../>` 变成 `.../ message-id="5">`，设备会判非法报文）。
-            val gt = tag.lastIndexOf('>')
-            val selfClosing = tag.substring(0, gt).trimEnd().endsWith("/")
-            if (selfClosing) {
-                // ⚠️ 还要限定在 '>' 之前找这个 '/'：xmlns 的 URI 本身就是一串 '/'。
-                val slash = tag.lastIndexOf('/', gt)
-                tag.substring(0, slash) + " message-id=\"$messageId\"" + tag.substring(slash)
+        val replaced =
+            if (attrRegex.containsMatchIn(tag)) {
+                tag.replace(attrRegex, "message-id=\"$messageId\"")
             } else {
-                tag.substring(0, gt) + " message-id=\"$messageId\"" + tag.substring(gt)
+                // 自闭合 `<rpc/>` 也要正确处理：插在 '/' 之前。
+                // ⚠️ 判据必须看 **'>' 之前**的那段是否以 '/' 结尾——直接看整个 tag
+                //    永远以 '>' 结尾，判据恒为假（真踩过：属性被插到了 '/' 之后，
+                //    `.../>` 变成 `.../ message-id="5">`，设备会判非法报文）。
+                val gt = tag.lastIndexOf('>')
+                val selfClosing = tag.substring(0, gt).trimEnd().endsWith("/")
+                if (selfClosing) {
+                    // ⚠️ 还要限定在 '>' 之前找这个 '/'：xmlns 的 URI 本身就是一串 '/'。
+                    val slash = tag.lastIndexOf('/', gt)
+                    tag.substring(0, slash) + " message-id=\"$messageId\"" + tag.substring(slash)
+                } else {
+                    tag.substring(0, gt) + " message-id=\"$messageId\"" + tag.substring(gt)
+                }
             }
-        }
         return rpcXml.substring(0, rootStart) + replaced + rpcXml.substring(tagEnd)
     }
 
@@ -187,7 +197,10 @@ object NetconfMessages {
     }
 
     /** 从 [from] 处的开始标签找到 '>' 的下标（含）。 */
-    private fun findStartTagEnd(xml: String, from: Int): Int? {
+    private fun findStartTagEnd(
+        xml: String,
+        from: Int,
+    ): Int? {
         var i = from
         var quote: Char? = null
         while (i < xml.length) {
@@ -203,10 +216,14 @@ object NetconfMessages {
     }
 
     /** 取回复报文根元素上的 `message-id`（设备会回带，见 §9.1）。取不到返回 null。 */
-    fun extractMessageId(xml: String): Int? = runCatching {
-        val doc = parse(xml)
-        doc.documentElement.getAttribute("message-id").trim().toIntOrNull()
-    }.getOrNull()
+    fun extractMessageId(xml: String): Int? =
+        runCatching {
+            val doc = parse(xml)
+            doc.documentElement
+                .getAttribute("message-id")
+                .trim()
+                .toIntOrNull()
+        }.getOrNull()
 
     /**
      * 取 `<rpc>` 下**第一条操作元素**的 localName（如 `get` / `edit-config`）。
@@ -217,12 +234,13 @@ object NetconfMessages {
      *
      * @return 操作名；报文非法或根元素不是 `<rpc>` 时返回 null
      */
-    fun operationName(rpcXml: String): String? = runCatching {
-        val doc = parse(rpcXml)
-        val root = doc.documentElement
-        if (root.localName != "rpc") return@runCatching null
-        childElements(root).firstOrNull()?.localName
-    }.getOrNull()
+    fun operationName(rpcXml: String): String? =
+        runCatching {
+            val doc = parse(rpcXml)
+            val root = doc.documentElement
+            if (root.localName != "rpc") return@runCatching null
+            childElements(root).firstOrNull()?.localName
+        }.getOrNull()
 
     // ========================================================================
     // 2. hello
@@ -238,9 +256,13 @@ object NetconfMessages {
         val root = doc.documentElement
         // ⚠️ session-id 是 hello 的**子元素**（RFC6241 §8.1），不是属性。
         //    先按子元素取，再容忍个别实现把它写成属性。
-        val sessionId = childElements(root).firstOrNull { it.localName == "session-id" }
-            ?.textContent?.trim()?.toIntOrNull()
-            ?: root.getAttribute("session-id").trim().toIntOrNull()
+        val sessionId =
+            childElements(root)
+                .firstOrNull { it.localName == "session-id" }
+                ?.textContent
+                ?.trim()
+                ?.toIntOrNull()
+                ?: root.getAttribute("session-id").trim().toIntOrNull()
         val caps = ArrayList<String>()
         val nodes = root.getElementsByTagNameNS(NS_NETCONF_BASE, "capability")
         for (i in 0 until nodes.length) {
@@ -251,7 +273,10 @@ object NetconfMessages {
         if (caps.isEmpty()) {
             childElements(root).filter { it.localName == "capabilities" }.forEach { capsEl ->
                 childElements(capsEl).filter { it.localName == "capability" }.forEach { c ->
-                    c.textContent?.trim()?.takeIf { it.isNotEmpty() }?.let { caps.add(it) }
+                    c.textContent
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { caps.add(it) }
                 }
             }
         }
@@ -295,7 +320,10 @@ object NetconfMessages {
      *
      * 本方法被传输层在**每个** RPC 后调用——它是"不把错误当成功"的唯一收口点。
      */
-    fun requireSuccess(replyXml: String, messageId: Int?) {
+    fun requireSuccess(
+        replyXml: String,
+        messageId: Int?,
+    ) {
         val errors = rpcErrors(replyXml)
         val fatal = errors.filterNot { it.isWarning }
         if (fatal.isNotEmpty()) {
@@ -320,14 +348,20 @@ object NetconfMessages {
         } catch (e: NetconfProtocolException) {
             throw e
         } catch (e: Exception) {
-            throw NetconfProtocolException("报文不是合法 XML：${e.javaClass.simpleName}: ${e.message}；" +
-                "前 200 字符：${trimmed.take(200)}", e)
+            throw NetconfProtocolException(
+                "报文不是合法 XML：${e.javaClass.simpleName}: ${e.message}；" +
+                    "前 200 字符：${trimmed.take(200)}",
+                e,
+            )
         }
     }
 
     private fun fromElement(el: Element): NetconfRpcError {
         fun childText(local: String): String? =
-            childElements(el).firstOrNull { it.localName == local }?.textContent?.trim()
+            childElements(el)
+                .firstOrNull { it.localName == local }
+                ?.textContent
+                ?.trim()
                 ?.takeIf { it.isNotEmpty() }
         return NetconfRpcError(
             errorType = childText("error-type"),
@@ -350,6 +384,7 @@ object NetconfMessages {
 
     private fun allElements(root: Element): List<Element> {
         val out = ArrayList<Element>()
+
         fun walk(el: Element) {
             out.add(el)
             childElements(el).forEach { walk(it) }
@@ -372,7 +407,6 @@ object NetconfMessages {
  *    且 §9.1 的审计 who 要靠它）。这样"两个地方各自编号"的分叉不可能发生。
  */
 object NetconfRpcTemplates {
-
     /**
      * 一次全量 `<get>`（subtree 过滤）。
      *
@@ -396,14 +430,18 @@ object NetconfRpcTemplates {
     }
 
     /** 一次 `<get-config>`（读 candidate/running 配置）。 */
-    fun getConfig(source: String = "running", subtreeFilter: String? = null): String {
+    fun getConfig(
+        source: String = "running",
+        subtreeFilter: String? = null,
+    ): String {
         require(source == "running" || source == "candidate" || source == "startup") {
             "非法的 <source>：$source"
         }
-        val filter = subtreeFilter?.let {
-            require(!it.contains("xpath", ignoreCase = true)) { "只支持 subtree 过滤，不支持 XPath" }
-            """<filter type="subtree">${it.trim()}</filter>"""
-        } ?: ""
+        val filter =
+            subtreeFilter?.let {
+                require(!it.contains("xpath", ignoreCase = true)) { "只支持 subtree 过滤，不支持 XPath" }
+                """<filter type="subtree">${it.trim()}</filter>"""
+            } ?: ""
         return """<rpc xmlns="$NS_NETCONF_BASE"><get-config><source><$source/></source>$filter</get-config></rpc>"""
     }
 

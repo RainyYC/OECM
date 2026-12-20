@@ -96,8 +96,10 @@ data class CapabilityRequirement(
 
     companion object {
         /** 由具体版本构造需求（取其主版本）。 */
-        fun of(name: String, version: String): CapabilityRequirement =
-            CapabilityRequirement(name, Version.parse(version).major)
+        fun of(
+            name: String,
+            version: String,
+        ): CapabilityRequirement = CapabilityRequirement(name, Version.parse(version).major)
 
         /**
          * 解析 `name@1.x` 或 `name@1.2.3` 形式。
@@ -108,11 +110,12 @@ data class CapabilityRequirement(
             if (i <= 0 || i == raw.length - 1) return null
             val name = raw.substring(0, i)
             val v = raw.substring(i + 1)
-            val major = if (v.endsWith(".x")) {
-                v.removeSuffix(".x").toIntOrNull()
-            } else {
-                Version.parseOrNull(v)?.major
-            } ?: return null
+            val major =
+                if (v.endsWith(".x")) {
+                    v.removeSuffix(".x").toIntOrNull()
+                } else {
+                    Version.parseOrNull(v)?.major
+                } ?: return null
             return runCatching { CapabilityRequirement(name, major) }.getOrNull()
         }
     }
@@ -126,10 +129,12 @@ data class CapabilityRequirement(
  *    "1.0.0-alpha < 1.0.0" 这类边界，而它对我们没有任何实际用途。
  *    若将来真需要，那说明能力版本管理变复杂了，应当先重新审视设计。
  */
-data class Version(val major: Int, val minor: Int, val patch: Int) : Comparable<Version> {
-
-    override fun compareTo(other: Version): Int =
-        compareValuesBy(this, other, { it.major }, { it.minor }, { it.patch })
+data class Version(
+    val major: Int,
+    val minor: Int,
+    val patch: Int,
+) : Comparable<Version> {
+    override fun compareTo(other: Version): Int = compareValuesBy(this, other, { it.major }, { it.minor }, { it.patch })
 
     override fun toString(): String = "$major.$minor.$patch"
 
@@ -140,8 +145,9 @@ data class Version(val major: Int, val minor: Int, val patch: Int) : Comparable<
 
         /** 解析，非法则抛异常（用于已通过 [isValid] 校验的场合）。 */
         fun parse(raw: String): Version {
-            val m = PATTERN.matchEntire(raw)
-                ?: throw IllegalArgumentException("版本必须为 major.minor.patch 形式：$raw")
+            val m =
+                PATTERN.matchEntire(raw)
+                    ?: throw IllegalArgumentException("版本必须为 major.minor.patch 形式：$raw")
             return Version(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
         }
 
@@ -185,9 +191,19 @@ data class PluginDescriptor(
             "spiVersion 必须为 major.minor.patch 形式，实际=$spiVersion（插件=$id）"
         }
         // 同一插件不得声明两份同名能力（版本不同也不行）——那会让注册表无法裁决
-        val dupProvides = provides.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+        val dupProvides =
+            provides
+                .groupingBy { it.name }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
         require(dupProvides.isEmpty()) { "插件 $id 重复声明提供同名能力：$dupProvides" }
-        val dupRequires = requires.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+        val dupRequires =
+            requires
+                .groupingBy { it.name }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
         require(dupRequires.isEmpty()) { "插件 $id 重复声明依赖同名能力：$dupRequires" }
     }
 }

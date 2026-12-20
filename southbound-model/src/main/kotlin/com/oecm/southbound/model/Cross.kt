@@ -10,22 +10,17 @@ package com.oecm.southbound.model
 data class CrossLink(
     /** 必, src-port（list key）。 */
     val srcPort: String,
-
     /** 必, dst-port。 */
     val dstPort: String,
-
     /** 选, cross-mode。
      *  ⚠️ 受 ≤1s 传播延迟影响（§4.5）：commit 后首读可能缺失 → 【以台账为准】。 */
     val crossMode: CrossMode? = null,
-
     /** 必, src-dst-state。 */
     val srcDstState: LinkState? = null,
-
     /** 必, dst-src-state。
      *  ⚠️⚠️ ONE_WAY 时返向恒为 LINK_DOWN，属【设计正常态】而非故障（§4.5 实测）。
      *      若不区分方向而一并判定，ONE_WAY 业务会【全量误报】。 */
     val dstSrcState: LinkState? = null,
-
     /** 选, 0.1dBm → ÷10，单位 dBm。 */
     val srcDstAbsoluteAttenDbm: Double? = null,
     val srcDstRelativeAttenDbm: Double? = null,
@@ -40,11 +35,12 @@ data class CrossLink(
      * 注意：同一口可在不同 link 中扮演不同角色，且作为 dst 的口不唯一
      * （list key 是 src-port）→ 必须建双向索引（§13.2）。
      */
-    fun roleOf(port: String): CrossRole? = when (port) {
-        srcPort -> CrossRole.SRC
-        dstPort -> CrossRole.DST
-        else -> null
-    }
+    fun roleOf(port: String): CrossRole? =
+        when (port) {
+            srcPort -> CrossRole.SRC
+            dstPort -> CrossRole.DST
+            else -> null
+        }
 }
 
 enum class CrossRole { SRC, DST }

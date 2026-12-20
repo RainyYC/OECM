@@ -1,7 +1,5 @@
 package com.oecm.app
 
-import com.oecm.mockdevice.MockDeviceConfig
-import com.oecm.mockdevice.startMockDevice
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -18,7 +16,6 @@ import java.nio.file.Path
  *    把"配置错"与"参数错"混成 1 会让自动化没法区分"改配置"还是"改命令"。
  */
 class AppMainTest {
-
     @TempDir
     lateinit var tmp: Path
 
@@ -108,18 +105,23 @@ class AppMainTest {
         // 这条断言是**故意**的：一旦有人在仓库根放 app.properties，CLI 行为对所有人都变了，
         // 那时应当红一次让人看清，而不是悄悄跳过。
         assertFalse(
-            java.nio.file.Files.isRegularFile(java.nio.file.Path.of("app.properties")),
+            java.nio.file.Files
+                .isRegularFile(
+                    java.nio.file.Path
+                        .of("app.properties"),
+                ),
             "仓库根出现了 app.properties ⇒ 本用例的前提变了（serve 会真的启动）",
         )
         val out = ArrayList<String>()
         val err = ArrayList<String>()
-        val code = AppMain.run(
-            arrayOf("serve", "--wait-millis=0", "--config=" + tmp.resolve("does-not-exist.properties")),
-            env(),
-            out::add,
-            err::add,
-        )
-        assertEquals(AppMain.EXIT_CONFIG_ERROR, code, "serve 仍然必须因配置不可用而拒绝启动：${err}")
+        val code =
+            AppMain.run(
+                arrayOf("serve", "--wait-millis=0", "--config=" + tmp.resolve("does-not-exist.properties")),
+                env(),
+                out::add,
+                err::add,
+            )
+        assertEquals(AppMain.EXIT_CONFIG_ERROR, code, "serve 仍然必须因配置不可用而拒绝启动：$err")
         assertTrue(err.any { it.contains("配置错误") }, err.toString())
         assertTrue(out.isEmpty(), "配置错时不该有任何 stdout：$out")
     }
@@ -131,13 +133,15 @@ class AppMainTest {
         val err = ArrayList<String>()
         // 只给一个连不上的端口 + 一份临时令牌文件：应当报"连不上"(7)，而**不是**"配置错误"(2)
         val auth = tmp.resolve("api-auth.tsv")
-        java.nio.file.Files.writeString(auth, "a".repeat(32) + " operator agent\n")
-        val code = AppMain.run(
-            arrayOf("--config=" + tmp.resolve("nope.properties"), "devices", "list"),
-            env(),
-            out::add,
-            err::add,
-        )
+        java.nio.file.Files
+            .writeString(auth, "a".repeat(32) + " operator agent\n")
+        val code =
+            AppMain.run(
+                arrayOf("--config=" + tmp.resolve("nope.properties"), "devices", "list"),
+                env(),
+                out::add,
+                err::add,
+            )
         // 给了 --config 但文件不存在 ⇒ 仍然要报配置错误（"我明确指了配置却读不到"不能被吞）
         assertEquals(AppMain.EXIT_CONFIG_ERROR, code, err.toString())
         assertTrue(err.any { it.contains("配置文件不存在") } || err.any { it.contains("配置错误") }, err.toString())
@@ -151,7 +155,7 @@ class AppMainTest {
         val bad = env() + mapOf("OECM_DEVICE_CAPACITY" to "0")
         assertEquals(AppMain.EXIT_CONFIG_ERROR, AppMain.run(arrayOf("plugins", "list"), bad, out::add, err::add))
         assertTrue(err.any { it.contains("配置错误") }, err.toString())
-        assertTrue(err.any { it.contains("§11.3-C2") }, "容量非法时应当把『需要设备侧确认』的依据讲清：${err}")
+        assertTrue(err.any { it.contains("§11.3-C2") }, "容量非法时应当把『需要设备侧确认』的依据讲清：$err")
     }
 
     @Test
@@ -172,7 +176,10 @@ class AppMainTest {
         //   **2 条交叉**：255↔256（正常在用）+ SR1→255（★ 刻意造的矛盾形态，见 sample 的 cross-links 注释））。
         //   ⚠️ 样本已按 §1.2/§4.1/§4.2/§4.4 扩到"能喂饱检查项"的规模，故这里的数字**必须**跟着改：
         //      数字对不上说明有人动了样本而没看一眼下游（样本是测试资产，不是随手可改的演示道具）。
-        assertTrue(text.contains("链路阶段    : transport → parse-components → parse-cross → parse-alarms → snapshot"), text)
+        assertTrue(
+            text.contains("链路阶段    : transport → parse-components → parse-cross → parse-alarms → snapshot"),
+            text,
+        )
         assertTrue(text.contains("组件        : 22（板卡 12 / 光口 10）"), text)
         assertTrue(text.contains("交叉        : 2"), text)
         assertTrue(text.contains("告警        : 0"), text)
@@ -180,10 +187,18 @@ class AppMainTest {
         //    ⚠️ 光口清单里必须同时有：业务口（含交叉两端 255/256）、纯接收口、网管口、
         //       哨兵光源口 ST1-4 —— 它们是已实现八项的判据对象，少一类就会让某项只剩 DATA_MISSING。
         listOf(
-            "OCS-1-1", "MCU-1-71", "FAN-1-98",
-            "PORT-1-1-1", "PORT-1-1-255", "PORT-1-1-256",
-            "PORT-1-1-SR1", "PORT-1-71-NM",
-            "PORT-1-11-ST1", "PORT-1-11-ST2", "PORT-1-11-ST3", "PORT-1-11-ST4",
+            "OCS-1-1",
+            "MCU-1-71",
+            "FAN-1-98",
+            "PORT-1-1-1",
+            "PORT-1-1-255",
+            "PORT-1-1-256",
+            "PORT-1-1-SR1",
+            "PORT-1-71-NM",
+            "PORT-1-11-ST1",
+            "PORT-1-11-ST2",
+            "PORT-1-11-ST3",
+            "PORT-1-11-ST4",
         ).forEach { name -> assertTrue(text.contains(name), "组件清单里应有 $name：$text") }
         // ★ 三次取数：§2 表头只写了 components 那一次，实际巡检需要 components/links/alarms 三次
         assertTrue(text.contains("mock 设备收到的 RPC 数：3"), text)
@@ -221,13 +236,18 @@ class AppMainTest {
     @DisplayName("★ 插件运维命令走真装配：install 退 0 且已启动、unload 未知 id 退 2 且只写 stderr、unload 成功退 0")
     fun `插件运维命令端到端`() {
         val tmpPlugins = tmp.resolve("plugins-op")
-        java.nio.file.Files.createDirectories(tmpPlugins)
+        java.nio.file.Files
+            .createDirectories(tmpPlugins)
         val e = env() + mapOf("OECM_PLUGINS_DIR" to tmpPlugins.toString())
         val jar = TestPluginJars.build(tmp, "cli-stub.jar", id = "cli-stub")
 
         val out1 = ArrayList<String>()
         val err1 = ArrayList<String>()
-        assertEquals(0, AppMain.run(arrayOf("plugins", "install", jar.toString()), e, out1::add, err1::add), err1.toString())
+        assertEquals(
+            0,
+            AppMain.run(arrayOf("plugins", "install", jar.toString()), e, out1::add, err1::add),
+            err1.toString(),
+        )
         assertTrue(out1.any { it.contains("成功") && it.contains("cli-stub") && it.contains("STARTED") }, out1.toString())
 
         // 失败必须走 stderr（脚本常用 >/dev/null 只留错误；混在 stdout 会被静默丢掉）
@@ -240,7 +260,11 @@ class AppMainTest {
         // ★ 第三步刻意走**插件目录**这条路：每次 AppMain.run 都是一次新的装配（一次性进程），
         //   上一步 install 的状态**不会**留在下一步里（这正是本命令"作用域"要说明的事，
         //   也由这条断言在端到端层面钉住）。故把 jar 放进插件目录，让新进程在装配时装载它。
-        java.nio.file.Files.copy(jar, tmpPlugins.resolve(jar.fileName), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        java.nio.file.Files.copy(
+            jar,
+            tmpPlugins.resolve(jar.fileName),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        )
         val out3 = ArrayList<String>()
         val err3 = ArrayList<String>()
         assertEquals(0, AppMain.run(arrayOf("plugins", "unload", "cli-stub"), e, out3::add, err3::add), err3.toString())

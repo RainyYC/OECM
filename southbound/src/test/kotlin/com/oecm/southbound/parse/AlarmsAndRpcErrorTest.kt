@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Test
  * ⚠️ 需要 A 的实现，未落地时跳过。
  */
 class AlarmsAndRpcErrorTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -40,7 +39,6 @@ class AlarmsAndRpcErrorTest {
     @Nested
     @DisplayName("当前告警（§5.5 第 5 类）")
     inner class Alarms {
-
         @Test
         @DisplayName("空告警样本 -> 空列表，且【不得】记入 missingPaths（空集 ≠ 未知）")
         fun `emptyAlarmsMeansNoAlarmNotMissing`() {
@@ -84,7 +82,8 @@ class AlarmsAndRpcErrorTest {
 
             val rLos = alarms.first { it.typeId == "R_LOS" }
             assertEquals(
-                "minor", rLos.severity,
+                "minor",
+                rLos.severity,
                 "本样本刻意让黑名单项的 severity=minor、非黑名单项的 severity=warning，" +
                     "以证明匹配不依赖 severity",
             )
@@ -100,8 +99,10 @@ class AlarmsAndRpcErrorTest {
         fun `unknownAlarmValuesDoNotThrow`() {
             // 黑名单 31 项的精确字符串从未在设备上见过（§11 B1），
             // 故解析层必须把 type-id 当不透明字符串，不得做白名单校验
-            val xml = Fixtures.read(Fixtures.ALARMS_NONEMPTY)
-                .replace("OPTICAL_FAULT_X", "SOME_FUTURE_ALARM_TYPE")
+            val xml =
+                Fixtures
+                    .read(Fixtures.ALARMS_NONEMPTY)
+                    .replace("OPTICAL_FAULT_X", "SOME_FUTURE_ALARM_TYPE")
             val alarms = parser().parseAlarms(xml).value
 
             assertTrue(
@@ -118,7 +119,6 @@ class AlarmsAndRpcErrorTest {
     @Nested
     @DisplayName("RPC 错误样本（§5.5 第 6 类）")
     inner class RpcErrors {
-
         @Test
         @DisplayName("★ 成功的 get 回复【无 <ok/>】—— 不得因缺 ok 而判失败（§1.4-4）")
         fun `getReplyWithoutOkIsSuccess`() {
@@ -151,9 +151,10 @@ class AlarmsAndRpcErrorTest {
             val p = parser()
             val xml = Fixtures.read(Fixtures.RPC_ERROR)
 
-            val ex = assertThrows(ParseException::class.java) {
-                p.parseComponents(xml)
-            }
+            val ex =
+                assertThrows(ParseException::class.java) {
+                    p.parseComponents(xml)
+                }
             assertTrue(
                 ex.message.orEmpty().isNotEmpty(),
                 "ParseException 应带可诊断的信息（便于纳管侧记录失败原因）",
@@ -233,7 +234,6 @@ class AlarmsAndRpcErrorTest {
  * ⚠️ 需要 A 的实现，未落地时跳过。
  */
 class BoardAndLightSourceTest {
-
     private fun parser(): NetconfXmlParser {
         val p = ParserFactory.parserOrNull()
         assumeTrue(
@@ -251,13 +251,15 @@ class BoardAndLightSourceTest {
         assertNotNull(board, "应解析出 OCS-1-1，实际=${result.components.map { it.name }}")
 
         assertEquals(
-            "P1OM256", board!!.description,
+            "P1OM256",
+            board!!.description,
             "description = 板型码（§1.2 表），检查项 1 判它",
         )
         assertNotNull(board.type, "type 必须有值（未识别也应是 OTHER 而非 null 丢失）")
         assertNotNull(board.operStatus, "oper-status 必须解析为 ACTIVE")
         assertEquals(
-            "ACTIVE", board.operStatus!!.name,
+            "ACTIVE",
+            board.operStatus!!.name,
             "★ 样本里写的是 oc-platform-types:ACTIVE，必须容忍前缀（§11 B2）。" +
                 "若得到 null 或 UNKNOWN，说明前缀没被剥掉",
         )
@@ -271,7 +273,8 @@ class BoardAndLightSourceTest {
         val board = result.components.first { it.name == "OCS-1-1" }
 
         assertEquals(
-            "1-0-0-0", board.properties["sentry-period"],
+            "1-0-0-0",
+            board.properties["sentry-period"],
             "property value 必须保持 String（§13.2）。解析层不做语义转换， " +
                 "否则未知取值会被静默变成 false",
         )
@@ -306,7 +309,9 @@ class BoardAndLightSourceTest {
 
         // 光源口是纯发射：有 output-power，没有 input-power
         assertEquals(
-            5.8, port!!.outputPower!!.instant, Tolerance.DBM,
+            5.8,
+            port!!.outputPower!!.instant,
+            Tolerance.DBM,
             "ST1 有 output-power = 5.8 dBm（dBm，不归一化）",
         )
         // ⚠️ ST1 无 input-power 叶 → 与 MONT 无 output-power 同属「叶不存在」，
@@ -329,7 +334,9 @@ class BoardAndLightSourceTest {
         val comp = result.components.firstOrNull { it.name == "PORT-1-11-ST1" }
         assertNotNull(comp, "ST1 应作为组件被解析，实际=${result.components.map { it.name }}")
         assertEquals(
-            25.3, comp!!.temperatureC!!, Tolerance.CELSIUS,
+            25.3,
+            comp!!.temperatureC!!,
+            Tolerance.CELSIUS,
             "ST1 的 temperature 是摄氏度 25.3，不得被归一化",
         )
     }
@@ -344,7 +351,9 @@ class BoardAndLightSourceTest {
         //    §4.2 样本的层级显示 transceiver 与 optical-port 是【兄弟节点】
         //    （同在 component 下）。挂错位置会让检查项 5 永远读不到值。
         assertEquals(
-            5.3, comp.laserBiasCurrentMa!!, Tolerance.CELSIUS,
+            5.3,
+            comp.laserBiasCurrentMa!!,
+            Tolerance.CELSIUS,
             "ST1 的 laser-bias-current = 5.3 mA（§1.3 实测 ST1-4 为 5.3/2.7/7.3/8.1）",
         )
 

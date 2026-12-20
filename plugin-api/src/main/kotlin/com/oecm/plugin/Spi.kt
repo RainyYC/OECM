@@ -82,9 +82,15 @@ interface DeviceDriver : Plugin {
     val vendor: String
     val model: String
 
-    suspend fun getSubtree(dev: DeviceRef, rpc: Rpc): Reply
+    suspend fun getSubtree(
+        dev: DeviceRef,
+        rpc: Rpc,
+    ): Reply
 
-    suspend fun editConfig(dev: DeviceRef, xml: Rpc)
+    suspend fun editConfig(
+        dev: DeviceRef,
+        xml: Rpc,
+    )
 
     suspend fun close(dev: DeviceRef)
 }
@@ -262,13 +268,15 @@ data class SentryObservation(
      * ⚠️ 三种结局各说各的事实，**不共用**一句话：把"没下发"说成"已执行"是
      *    本仓最忌讳的那种谎（面板会据此把旧值当成新结论）。
      */
-    fun summary(): String = when (state) {
-        STATE_RAN -> "下发成功：" + ports + " 个口 · 终态 " + (terminalState() ?: "未落定") +
-            " · 轮询 " + polls + " 次 · " + elapsedMs + " ms" + (if (stalled) "（判卡死，已放弃等待）" else "")
-        STATE_SKIPPED -> "本轮未下发（" + (reason ?: "原因未知") + "）"
-        STATE_FAILED -> "下发失败（" + (reason ?: "原因未知") + "）"
-        else -> "结局未知（state=" + state + "）"
-    }
+    fun summary(): String =
+        when (state) {
+            STATE_RAN ->
+                "下发成功：" + ports + " 个口 · 终态 " + (terminalState() ?: "未落定") +
+                    " · 轮询 " + polls + " 次 · " + elapsedMs + " ms" + (if (stalled) "（判卡死，已放弃等待）" else "")
+            STATE_SKIPPED -> "本轮未下发（" + (reason ?: "原因未知") + "）"
+            STATE_FAILED -> "下发失败（" + (reason ?: "原因未知") + "）"
+            else -> "结局未知（state=" + state + "）"
+        }
 
     /**
      * 进度一句话（`已落定 N/M（不可测 K）`）；没下发或没有可测口时为 null。
@@ -303,7 +311,9 @@ data class SentryObservation(
  */
 interface CheckConfigView {
     fun get(key: String): String?
+
     fun getList(key: String): List<String>
+
     fun raw(): Map<String, Any?>
 }
 
@@ -352,9 +362,15 @@ interface SouthboundProvider : Plugin {
 interface CrossService {
     suspend fun getExistingCross(dev: DeviceRef): List<CrossLink>
 
-    suspend fun addCrosses(dev: DeviceRef, list: List<CrossLink>)
+    suspend fun addCrosses(
+        dev: DeviceRef,
+        list: List<CrossLink>,
+    )
 
-    suspend fun deleteCrosses(dev: DeviceRef, list: List<CrossLink>)
+    suspend fun deleteCrosses(
+        dev: DeviceRef,
+        list: List<CrossLink>,
+    )
 
     /**
      * 读交叉链路状态（§2 交叉感知的数据源）。
@@ -393,7 +409,10 @@ interface CrossService {
  */
 interface SwitchService {
     /** 交换机端口状态查询（§7 的 queryPortStatus）。 */
-    suspend fun queryPortStatus(dev: DeviceRef, portName: String): Boolean
+    suspend fun queryPortStatus(
+        dev: DeviceRef,
+        portName: String,
+    ): Boolean
 
     /** LLDP 邻居查询（§7 的 queryLldpNeighbors）。 */
     suspend fun queryLldpNeighbors(dev: DeviceRef): List<String>

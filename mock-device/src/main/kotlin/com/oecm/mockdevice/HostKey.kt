@@ -41,17 +41,17 @@ import java.security.PublicKey
  *    的形态特别警惕，故用同一个函数，别自己拼。
  */
 object HostKey {
-
     /** 独立程序的默认密钥文件（用户目录下，仓库外）。 */
     const val DEFAULT_FILE_NAME: String = "hostkey.ser"
 
     /** 默认路径：`~/.oecm/mock-device/hostkey.ser`。 */
-    fun defaultPath(): Path = Path.of(
-        System.getProperty("user.home") ?: ".",
-        ".oecm",
-        "mock-device",
-        DEFAULT_FILE_NAME,
-    )
+    fun defaultPath(): Path =
+        Path.of(
+            System.getProperty("user.home") ?: ".",
+            ".oecm",
+            "mock-device",
+            DEFAULT_FILE_NAME,
+        )
 
     /** 已加载（或刚生成）的主机密钥：provider 给 SSHD 用，其余是给运维看的。 */
     data class Loaded(
@@ -100,7 +100,11 @@ object HostKey {
      *    NETCONF 用的不是 22（这里默认 8300），写错的后果是"明明加了条目却还是被拒"——
      *    非常难查，故这行由程序生成而不是让人手抄。
      */
-    fun knownHostsLine(host: String, port: Int, key: PublicKey): String {
+    fun knownHostsLine(
+        host: String,
+        port: Int,
+        key: PublicKey,
+    ): String {
         val hostPattern = if (port == 22) host else "[$host]:$port"
         return "$hostPattern ${PublicKeyEntry.toString(key)}"
     }
