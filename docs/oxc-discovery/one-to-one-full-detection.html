@@ -1,0 +1,2504 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>1 对 1 完全检出 / One-to-One Full Detection — OXC 端口与交换机端口映射可视化</title>
+<style>
+:root {
+  --bg: #060a0f;
+  --bg-2: #080e15;
+  --panel: #0c131b;
+  --panel-2: #101a24;
+  --panel-3: #16222e;
+  --line: rgba(140, 176, 198, .16);
+  --line-2: rgba(140, 176, 198, .30);
+  --text: #dce8ef;
+  --text-2: #a8bac6;
+  --text-3: #8096a4;
+  --r1: #2fe0c0;
+  --r1-soft: rgba(47, 224, 192, .13);
+  --r2: #ffb224;
+  --r2-soft: rgba(255, 178, 36, .13);
+  --r3: #a08cff;
+  --r3-soft: rgba(160, 140, 255, .14);
+  --r4: #5cc8ff;
+  --r4-soft: rgba(92, 200, 255, .14);
+  --r5: #ff7ad9;
+  --r5-soft: rgba(255, 122, 217, .14);
+  --r6: #b6e84a;
+  --r6-soft: rgba(182, 232, 74, .14);
+  --r7: #ff9d5c;
+  --r7-soft: rgba(255, 157, 92, .14);
+  --r8: #7de3d0;
+  --r8-soft: rgba(125, 227, 208, .14);
+  --down: #ff8163;
+  --fail: #ff4d5e;
+  --fail-soft: rgba(255, 77, 94, .12);
+  --focus: #a6f4ff;
+  --radius: 10px;
+  --sans: "HarmonyOS Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --disp: "Bahnschrift", "DIN Alternate", "HarmonyOS Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, "Liberation Mono", "Noto Sans Mono CJK SC", monospace;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 520px at 10% -14%, rgba(47, 224, 192, .07), transparent 62%),
+    radial-gradient(900px 480px at 98% -8%, rgba(255, 178, 36, .05), transparent 58%),
+    var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page { max-width: 1480px; margin: 0 auto; padding: clamp(16px, 2.4vw, 36px); }
+
+/* ---------- masthead ---------- */
+.masthead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 22px 40px;
+  align-items: end;
+  padding-bottom: 22px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.eyebrow {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 0 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.eyebrow::before {
+  content: ""; width: 8px; height: 8px; flex: none;
+  background: var(--r1);
+  box-shadow: 0 0 0 3px rgba(47, 224, 192, .16);
+}
+h1 {
+  margin: 0;
+  font-family: var(--disp);
+  font-size: clamp(26px, 3.1vw, 40px);
+  font-weight: 650;
+  line-height: 1.14;
+  letter-spacing: .01em;
+}
+h1 .en {
+  display: inline-block;
+  margin-left: .55em;
+  font-family: var(--mono);
+  font-size: .42em;
+  font-weight: 400;
+  letter-spacing: .05em;
+  color: var(--text-3);
+  white-space: nowrap;
+  vertical-align: .28em;
+}
+.lede { margin: 12px 0 0; max-width: 66ch; color: var(--text-2); font-size: 15px; }
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(86px, auto));
+  gap: 1px;
+  margin: 0;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.facts > div { padding: 10px 14px 11px; background: var(--panel); min-width: 0; }
+.facts dt { font-size: 11px; letter-spacing: .08em; color: var(--text-3); white-space: nowrap; }
+.facts dd {
+  margin: 3px 0 0;
+  font-family: var(--mono);
+  font-size: 18px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- layout ---------- */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.62fr) minmax(320px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.col { display: grid; gap: 20px; min-width: 0; }
+
+.panel {
+  position: relative;
+  min-width: 0;
+  padding: 18px;
+  background: linear-gradient(180deg, rgba(16, 26, 36, .78), rgba(12, 19, 27, .78));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.stage::before, .stage::after {
+  content: ""; position: absolute; width: 14px; height: 14px;
+  border: 1px solid var(--line-2); pointer-events: none;
+}
+.stage::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; border-radius: var(--radius) 0 0 0; }
+.stage::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; border-radius: 0 0 var(--radius) 0; }
+
+/* ---------- stage head ---------- */
+.stage-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  align-items: start;
+}
+.step-badge {
+  display: flex; align-items: baseline; gap: 5px;
+  padding: 7px 12px 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  font-family: var(--mono);
+}
+.step-badge b { font-size: 28px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.step-badge span { font-size: 12px; color: var(--text-3); }
+.step-copy h2 { margin: 1px 0 4px; font-size: 18px; font-weight: 600; letter-spacing: .01em; line-height: 1.35; }
+.step-copy p { margin: 0; max-width: 70ch; font-size: 14px; color: var(--text-2); }
+.round-chips { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.rchip {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 3px 10px 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.rchip i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .5; }
+.rchip b { font-weight: 600; }
+.rchip em { font-style: normal; font-family: var(--mono); }
+.rchip.r1.is-on, .rchip.r1.is-merged { color: var(--r1); border-color: rgba(47, 224, 192, .5); }
+.rchip.r2.is-on, .rchip.r2.is-merged { color: var(--r2); border-color: rgba(255, 178, 36, .5); }
+.rchip.rx.is-on { color: var(--r3); border-color: rgba(160, 140, 255, .55); }
+.rchip.rx.is-warn { color: var(--r2); border-color: rgba(255, 178, 36, .5); }
+.rchip.is-on i { opacity: 1; }
+.rchip.is-off { color: var(--text-3); border-style: dashed; }
+.rchip.is-off b { text-decoration: line-through; }
+
+/* ---------- stepper ---------- */
+.stepper {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin: 16px 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.stepper button {
+  position: relative;
+  display: flex; flex-direction: column; gap: 1px;
+  width: 100%;
+  padding: 8px 2px 9px;
+  border: 0; border-top: 2px solid var(--line-2);
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color .2s, border-color .2s;
+}
+.stepper .num { font-family: var(--mono); font-size: 11.5px; letter-spacing: .04em; }
+.stepper .lbl { font-size: 13px; }
+.stepper button:hover { color: var(--text-2); border-top-color: rgba(220, 232, 239, .5); }
+.stepper button.is-done { color: var(--text-2); border-top-color: rgba(220, 232, 239, .42); }
+.stepper button[aria-current="step"] { color: var(--text); border-top-color: var(--text); }
+
+/* ---------- svg stage ---------- */
+.rowkey {
+  display: flex; flex-wrap: wrap; gap: 4px 20px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.rowkey span { display: inline-flex; align-items: center; gap: 7px; }
+.tri { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; }
+.tri.up { border-bottom: 6px solid var(--text-3); }
+.tri.down { border-top: 6px solid var(--text-3); }
+
+.svg-wrap {
+  overflow: hidden;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#stage-svg { display: block; width: 100%; height: auto; }
+#stage-svg text { font-family: var(--mono); }
+.grid-dot { fill: rgba(140, 176, 198, .17); }
+.mk-r1 { fill: var(--r1); }
+.mk-r2 { fill: var(--r2); }
+
+.fiber {
+  fill: none;
+  stroke: #6f8796;
+  stroke-width: 1.1;
+  stroke-dasharray: 3 4;
+  opacity: .5;
+  transition: opacity .35s, stroke .35s, stroke-width .35s;
+}
+.fiber.is-lit, .fiber.is-done { stroke: #9fb6c4; stroke-dasharray: none; opacity: .8; }
+.fiber.is-dim { opacity: .26; }
+.fiber.is-down { stroke: var(--down); stroke-dasharray: 2 5; opacity: .6; }
+.fiber.is-loop { stroke-dasharray: none; opacity: .85; }
+.fiber.is-loop.loop-r1 { stroke: var(--r1); }
+.fiber.is-loop.loop-r2 { stroke: var(--r2); }
+.fiber.is-absent { opacity: 0; }
+.fiber.is-cut { stroke: var(--fail); stroke-dasharray: 5 5; opacity: .8; }
+/* 参考端口锚点的连纤：现场记录里已知的那一条 */
+.fiber.is-anchor { stroke: var(--focus); stroke-dasharray: none; opacity: .9; }
+.cut-mark { fill: none; stroke: var(--fail); stroke-width: 1.7; stroke-linecap: round; opacity: 0; transition: opacity .3s; }
+.cut-mark.is-on { opacity: 1; }
+
+.arc, .loop { transition: opacity .4s; }
+.arc.is-hidden, .loop.is-hidden { opacity: 0; pointer-events: none; }
+.arc-line, .loop-line {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  transition: stroke-width .25s, opacity .35s;
+}
+.arc.r1 .arc-line, .loop.r1 .loop-line { stroke: var(--r1); }
+.arc.r2 .arc-line, .loop.r2 .loop-line { stroke: var(--r2); }
+.arc-halo, .loop-halo {
+  fill: none;
+  stroke-width: 6;
+  stroke-linecap: round;
+  opacity: 0;
+  transition: opacity .3s;
+}
+.arc.r1 .arc-halo, .loop.r1 .loop-halo { stroke: var(--r1); }
+.arc.r2 .arc-halo, .loop.r2 .loop-halo { stroke: var(--r2); }
+.arc.on-path .arc-halo { opacity: .10; }
+.arc.is-done .arc-halo { opacity: .16; }
+.arc.is-ahead .arc-line { opacity: .42; }
+.arc.is-ghost .arc-line { stroke-dasharray: 1.5 5; opacity: .32; }
+.arc.is-ghost .pill { opacity: .5; }
+/* 含失效端口的配对：OXC 侧画成红色虚线（配了但不通），交换机侧默认不画 */
+.arc.is-broken .arc-line, .loop.is-broken .loop-line { stroke: var(--fail); stroke-dasharray: 4 5; opacity: .6; stroke-width: 1.3; }
+.arc.is-broken .arc-halo, .loop.is-broken .loop-halo { opacity: 0; }
+.arc.is-broken .pill, .loop.is-broken .pill { opacity: .55; }
+.arc.is-broken .pill circle, .loop.is-broken .pill circle { stroke: var(--fail); }
+.arc.is-broken .pill text, .loop.is-broken .pill text { fill: var(--fail); }
+.loop.is-marked .loop-line { stroke-width: 2.2; }
+.loop.is-marked .loop-halo { opacity: .22; }
+/* 原地自环（真机支持，下发方式与常规交叉略有差异）：虚线仅用于视觉区分 */
+.loop.is-assumed .loop-line { stroke-dasharray: 4 3; }
+
+.pill circle { fill: #0a1118; stroke-width: 1.2; }
+.arc.r1 .pill circle, .loop.r1 .pill circle { stroke: var(--r1); }
+.arc.r2 .pill circle, .loop.r2 .pill circle { stroke: var(--r2); }
+.pill text { font-size: 11.5px; font-weight: 600; text-anchor: middle; }
+.arc.r1 .pill text, .loop.r1 .pill text { fill: var(--r1); }
+.arc.r2 .pill text, .loop.r2 .pill text { fill: var(--r2); }
+
+.node-box {
+  fill: #0e1720;
+  stroke: rgba(140, 176, 198, .38);
+  stroke-width: 1.1;
+  transition: stroke .3s, fill .3s;
+}
+.node text { text-anchor: middle; }
+.node .t-label { font-size: 13px; letter-spacing: .02em; fill: var(--text); }
+.node .t-status { font-size: 12.3px; fill: var(--text-3); }
+.node.lit-r1 .node-box { stroke: var(--r1); fill: #0c1f22; }
+.node.lit-r2 .node-box { stroke: var(--r2); fill: #201a0f; }
+.node.on-path .node-box { stroke: rgba(220, 232, 239, .72); }
+.node.is-self .node-box { stroke: var(--r2); fill: #201a0f; }
+.node.is-self.loop-r1 .node-box { stroke: var(--r1); fill: #0c1f22; }
+.node.is-self .t-status { fill: var(--r2); }
+.node.is-self.loop-r1 .t-status { fill: var(--r1); }
+.node.is-down .node-box { stroke: var(--down); stroke-dasharray: 4 3; fill: #1c1210; }
+.node.is-down .t-status { fill: var(--down); }
+.node.is-failed .node-box { stroke: var(--fail); stroke-width: 1.5; stroke-dasharray: 5 3; fill: #1f0f13; }
+.node.is-failed .t-status { fill: var(--fail); }
+.node.is-failed .t-label { fill: #ffc2c7; }
+.node .fail-badge { opacity: 0; transition: opacity .3s; }
+.node.is-failed .fail-badge { opacity: 1; }
+.fail-badge circle { fill: #2b0d13; stroke: var(--fail); stroke-width: 1.2; }
+.fail-badge path { fill: none; stroke: var(--fail); stroke-width: 1.6; stroke-linecap: round; }
+.node.is-dark .node-box { stroke: rgba(140, 176, 198, .3); stroke-dasharray: 3 3; fill: #0a0f15; }
+.node.is-dark .t-label { fill: var(--text-3); opacity: .65; }
+.node.is-dark .t-status { fill: var(--fail); opacity: .8; }
+.node.is-detected .node-box { stroke: var(--text); }
+.node.is-detected .t-status { fill: var(--text); }
+.node.is-detected.via-r1 .node-box { stroke: var(--r1); }
+.node.is-detected.via-r2 .node-box { stroke: var(--r2); }
+.node.is-detected.via-anchor .node-box { stroke: var(--focus); }
+.node.is-detected.via-anchor .t-status { fill: var(--focus); }
+.node .anchor-badge { opacity: 0; transition: opacity .3s; }
+.node.is-anchor .anchor-badge { opacity: 1; }
+.anchor-badge rect { fill: #0b1f24; stroke: var(--focus); stroke-width: 1.1; }
+.anchor-badge text { font-size: 9px; font-weight: 600; fill: var(--focus); text-anchor: middle; }
+.pulse { fill: none; stroke: var(--text); stroke-width: 1; opacity: 0; pointer-events: none; }
+.node.is-self .pulse { stroke: var(--r2); }
+.node.is-self.loop-r1 .pulse { stroke: var(--r1); }
+.node.is-pulsing .pulse { animation: pulse 1.7s ease-out infinite; }
+#dot { fill: #ffffff; opacity: 0; pointer-events: none; transition: opacity .18s; }
+
+@keyframes pulse {
+  0% { stroke-width: 1; opacity: .95; }
+  100% { stroke-width: 9; opacity: 0; }
+}
+
+/* ---------- legend & controls ---------- */
+.legend {
+  display: flex; flex-wrap: wrap; gap: 8px 20px;
+  margin: 12px 0 0; padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.legend li { display: flex; align-items: center; gap: 8px; }
+.legend li.is-off { opacity: .38; }
+.legend svg { flex: none; }
+
+.controls {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+  margin: 0 0 14px; padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.btn-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn {
+  appearance: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 38px; padding: 0 14px;
+  border: 1px solid var(--line-2); border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit; font-size: 13.5px;
+  cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.btn:hover { background: var(--panel-3); border-color: rgba(140, 176, 198, .55); }
+.btn:active { transform: translateY(1px); }
+.btn svg { width: 14px; height: 14px; flex: none; }
+.btn.primary {
+  min-width: 96px;
+  background: var(--text);
+  border-color: var(--text);
+  color: #071018;
+  font-weight: 600;
+}
+.btn.primary:hover { background: #ffffff; border-color: #ffffff; }
+.btn.danger { border-color: rgba(255, 77, 94, .55); color: #ffc2c7; }
+.btn.danger:hover { background: var(--fail-soft); border-color: var(--fail); }
+.btn.r3 { border-color: rgba(160, 140, 255, .55); color: #cfc4ff; }
+.btn.r3:hover { background: var(--r3-soft); border-color: var(--r3); }
+.btn[aria-pressed="true"].toggle { background: var(--r3-soft); border-color: var(--r3); color: #ddd6ff; }
+.btn[aria-pressed="true"] .i-play, .btn[aria-pressed="false"] .i-pause { display: none; }
+.controls-params .btn-truth { margin-left: auto; }
+.controls-hint { margin: -4px 0 14px; font-size: 12px; color: var(--text-3); }
+.controls-hint b { color: var(--text-2); font-weight: 500; }
+
+.nsel, .fsel {
+  display: inline-flex; align-items: center;
+  border: 1px solid var(--line-2); border-radius: 8px;
+}
+.nsel .lbl, .fsel .lbl { padding: 0 10px 0 12px; font-family: var(--mono); font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.nsel button, .fsel button {
+  appearance: none;
+  min-width: 42px; height: 36px; padding: 0 8px;
+  border: 0; border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--mono); font-size: 13.5px;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.nsel button:last-child, .fsel button:last-child { border-radius: 0 7px 7px 0; }
+.nsel button:hover, .fsel button:hover { background: var(--panel-3); color: var(--text); }
+.nsel button[aria-pressed="true"], .fsel button[aria-pressed="true"] { background: var(--text); color: #071018; font-weight: 600; }
+.fsel.fail button[aria-pressed="true"] { background: var(--fail); color: #1a0508; }
+.fsel.mode button { font-family: var(--sans); font-size: 12.5px; }
+.seedin { display: inline-flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.seedin input {
+  width: 96px; height: 36px; padding: 0 8px;
+  border: 1px solid var(--line-2); border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: var(--mono); font-size: 13px;
+}
+.seedin input:hover { border-color: rgba(140, 176, 198, .55); }
+
+.btn:focus-visible, .nsel button:focus-visible, .fsel button:focus-visible, .stepper button:focus-visible, .seedin input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ---------- result tables ---------- */
+.decode-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: 10px; }
+.decode-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.decode-head .hint { font-size: 12px; color: var(--text-3); }
+.state-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--line-2); border-radius: 999px;
+  font-family: var(--mono); font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.state-chip.is-ok { color: var(--r1); border-color: rgba(47, 224, 192, .5); }
+.state-chip.is-warn { color: var(--r2); border-color: rgba(255, 178, 36, .5); }
+table.map { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13.5px; }
+table.map th {
+  padding: 6px 8px 7px;
+  border-bottom: 1px solid var(--line-2);
+  font-size: 11.5px; font-weight: 500; letter-spacing: .08em;
+  text-align: left;
+  color: var(--text-3);
+}
+table.map td {
+  padding: 6px 8px 7px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+table.map tbody tr:last-child td { border-bottom: 0; }
+table.map .c-idx { width: 14%; color: var(--text-3); }
+table.map .c-oxc { width: 26%; }
+table.map .c-sw { width: 26%; color: var(--text); }
+table.map .c-via { width: 34%; }
+table.map tr.is-current { background: rgba(220, 232, 239, .055); }
+.table-empty { margin: 0; padding: 10px 0 4px; font-size: 13px; color: var(--text-3); }
+.unknown-head { margin: 16px 0 8px; font-size: 13px; color: var(--text-2); }
+.unknown-head b { color: var(--text); font-weight: 600; }
+.unknown-list { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }
+.unknown-list li {
+  display: inline-flex; align-items: baseline; gap: 7px;
+  padding: 3px 10px 4px;
+  border: 1px dashed var(--line-2); border-radius: 999px;
+  font-family: var(--mono); font-size: 12.5px; color: var(--text-2);
+}
+.unknown-list li em { font-style: normal; font-family: var(--sans); font-size: 12px; color: var(--text-3); }
+.unknown-list li.is-failed { border-color: rgba(255, 77, 94, .5); color: #ffc2c7; }
+.unknown-list li.is-failed em { color: var(--fail); }
+.via {
+  display: inline-block;
+  padding: 1px 8px 2px;
+  border: 1px solid currentColor; border-radius: 999px;
+  font-family: var(--sans); font-size: 12px; line-height: 1.5;
+  white-space: nowrap;
+  opacity: .62;
+}
+.via-r1 { color: var(--r1); }
+.via-r2 { color: var(--r2); }
+.via-anchor { color: var(--focus); }
+.via.is-on { opacity: 1; }
+.via-r1.is-on { background: var(--r1-soft); }
+.via-r2.is-on { background: var(--r2-soft); }
+.via-anchor.is-on { background: rgba(166, 244, 255, .12); }
+
+/* ---------- stats ---------- */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0 0 12px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.stats > div { padding: 8px 10px 9px; background: var(--panel); min-width: 0; }
+.stats > div:last-child { grid-column: span 2; }
+.stats dt { font-size: 11px; letter-spacing: .06em; color: var(--text-3); white-space: nowrap; }
+.stats dd {
+  margin: 2px 0 0;
+  font-family: var(--mono);
+  font-size: 17px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.stats > div.is-alert { background: #1a1014; }
+.stats > div.is-alert dd { color: var(--fail); }
+.stats > div.is-ok dd { color: var(--r1); }
+.stats > div.is-fixed dd { color: var(--r3); }
+.fail-note { margin: 0 0 8px; font-size: 13px; color: var(--text-2); }
+.fail-note:empty { display: none; }
+.fail-note.is-ok { color: var(--r1); }
+.fail-note.is-warn { color: var(--r2); }
+.fail-note.is-bad { color: var(--fail); }
+.fail-cap { margin: 0; font-size: 12px; color: var(--text-3); }
+.truth-banner {
+  margin: 0 0 10px; padding: 7px 10px;
+  border: 1px dashed rgba(160, 140, 255, .55); border-radius: 8px;
+  background: var(--r3-soft);
+  font-size: 12.5px; color: #ddd6ff;
+}
+.truth-banner[hidden] { display: none; }
+.notice {
+  margin: 0 0 12px; padding: 8px 10px;
+  border: 1px solid rgba(255, 178, 36, .45); border-radius: 8px;
+  background: rgba(255, 178, 36, .08);
+  font-size: 12.5px; color: #ffd58a;
+}
+.notice.is-ok { border-color: rgba(47, 224, 192, .45); background: rgba(47, 224, 192, .07); color: #9ff0e0; }
+
+/* ---------- cards ---------- */
+.card h2 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px; font-size: 16px; font-weight: 600; }
+.card h2 .idx { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--text-3); }
+.card p { margin: 0 0 10px; font-size: 14px; color: var(--text-2); }
+.card ul { display: grid; gap: 8px; margin: 0 0 10px; padding: 0; list-style: none; }
+.card li { position: relative; padding-left: 16px; font-size: 14px; color: var(--text-2); }
+.card li::before {
+  content: ""; position: absolute; left: 0; top: .62em;
+  width: 6px; height: 6px;
+  border: 1px solid var(--text-3);
+}
+.card ul:last-child, .card p:last-child { margin-bottom: 0; }
+.card b { font-weight: 600; color: var(--text); }
+.card .k-r1 { color: var(--r1); }
+.card .k-r2 { color: var(--r2); }
+.card .k-r3 { color: var(--r3); }
+code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(140, 176, 198, .11);
+  color: var(--text);
+  font-family: var(--mono); font-size: .9em;
+}
+
+/* ---------- footer ---------- */
+.foot {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px;
+  margin-top: 22px; padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--text-3);
+}
+.selfcheck { display: inline-flex; align-items: center; gap: 8px; }
+.selfcheck::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); flex: none; }
+.selfcheck.is-ok::before { background: var(--r1); }
+.selfcheck.is-bad::before { background: var(--down); }
+.selfcheck.is-bad { color: var(--down); }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1080px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .masthead { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .page { padding: 16px 12px; }
+  .masthead { grid-template-columns: minmax(0, 1fr); }
+  .facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .facts > div:last-child { grid-column: span 2; }
+  .facts dd { font-size: 16px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats > div:last-child { grid-column: span 2; }
+  h1 .en { font-size: .46em; }
+  .panel { padding: 14px 12px; }
+  .stage-head { grid-template-columns: auto minmax(0, 1fr); }
+  .round-chips { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; justify-content: flex-start; }
+  .svg-wrap { margin-inline: -12px; border-left: 0; border-right: 0; border-radius: 0; }
+  .controls-params .btn-truth { margin-left: 0; }
+  .stepper .lbl { font-size: 12px; }
+  table.map th, table.map td { padding-left: 6px; padding-right: 6px; }
+  table.map .c-idx { width: 13%; }
+  table.map .c-oxc { width: 22%; }
+  table.map .c-sw { width: 23%; }
+  table.map .c-via { width: 42%; }
+  .via { font-size: 11.5px; padding-left: 6px; padding-right: 6px; white-space: normal; max-width: 100%; }
+  .seedin input { width: 84px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+  }
+  /* 减少动画偏好：关闭脉冲与移动光点 */
+  .node.is-pulsing .pulse { animation: none; opacity: 0; }
+  #dot { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="masthead">
+    <div>
+      <p class="eyebrow">OXC Discovery · 1 对 1 检出</p>
+      <h1>1 对 1 完全检出<span class="en">/ One-to-One Full Detection</span></h1>
+      <p class="lede">n 个 OXC 端口与 n 个交换机端口严格一一相连，映射未知。基础两轮配对让交换机侧连出一条路径；若有端口失效，路径会被切断，这时用额外的修复轮把断点接上：断点两侧的健康端口做桥接，仍隐藏的健康端口做补配对，每轮之后重新解码，直到所有可检端口都被检出。失效端口只输出 unknown，绝不强行映射。</p>
+    </div>
+    <dl class="facts" aria-label="当前场景参数">
+      <div><dt>端口数 n</dt><dd id="fact-n">8</dd></div>
+      <div><dt>失效端口</dt><dd id="fact-fail">0</dd></div>
+      <div><dt>基础轮数</dt><dd id="fact-base">2</dd></div>
+      <div><dt>额外修复轮</dt><dd id="fact-extra">0 / 0</dd></div>
+      <div><dt>检出 / 可检</dt><dd id="fact-detected">0 / 8</dd></div>
+    </dl>
+  </header>
+
+  <main class="layout">
+    <div class="col">
+
+      <section class="panel stage" aria-labelledby="step-title">
+        <div class="stage-head">
+          <div class="step-badge" aria-hidden="true"><b id="step-num">0</b><span>/ 5</span></div>
+          <div class="step-copy" aria-live="polite">
+            <h2 id="step-title">初始：映射未知</h2>
+            <p id="step-desc"></p>
+          </div>
+          <div class="round-chips" role="group" aria-label="轮次状态">
+            <span class="rchip r1" id="chip-r1" data-round="r1"><i></i><b>第 1 轮</b><em>未开始</em></span>
+            <span class="rchip r2" id="chip-r2" data-round="r2"><i></i><b>第 2 轮</b><em>未开始</em></span>
+            <span class="rchip rx" id="chip-rx" data-round="rx"><i></i><b>修复轮</b><em>未执行</em></span>
+          </div>
+        </div>
+
+        <ol class="stepper" aria-label="演示步骤">
+          <li><button type="button" data-step="0" aria-label="跳到步骤 0：初始"><span class="num">STEP 0</span><span class="lbl">初始</span></button></li>
+          <li><button type="button" data-step="1" aria-label="跳到步骤 1：第 1 轮"><span class="num">STEP 1</span><span class="lbl">第 1 轮</span></button></li>
+          <li><button type="button" data-step="2" aria-label="跳到步骤 2：第 2 轮"><span class="num">STEP 2</span><span class="lbl">第 2 轮</span></button></li>
+          <li><button type="button" data-step="3" aria-label="跳到步骤 3：合并路径"><span class="num">STEP 3</span><span class="lbl">合并</span></button></li>
+          <li><button type="button" data-step="4" aria-label="跳到步骤 4：修复轮"><span class="num">STEP 4</span><span class="lbl">修复轮</span></button></li>
+          <li><button type="button" data-step="5" aria-label="跳到步骤 5：完成"><span class="num">STEP 5</span><span class="lbl">完成</span></button></li>
+        </ol>
+
+        <div class="controls">
+          <div class="btn-group" role="group" aria-label="播放控制">
+            <button type="button" class="btn" id="btn-prev" title="上一步（起点处回到终点）">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3 5.5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>上一步
+            </button>
+            <button type="button" class="btn primary" id="btn-play" aria-pressed="false" title="播放 / 暂停（空格）">
+              <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.6v10.8L13.2 8z" fill="currentColor"/></svg>
+              <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg>
+              <span id="play-label">播放</span>
+            </button>
+            <button type="button" class="btn" id="btn-next" title="下一步（终点处回到起点）">
+              下一步<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+          <div class="btn-group" role="group" aria-label="修复轮">
+            <button type="button" class="btn r3" id="btn-repair-one" title="执行下一轮修复（桥接断点、补配隐藏端口），然后重新解码（N）">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 11.5 6 8l-3.5-3.5M13.5 4.5 10 8l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>修复一轮
+            </button>
+            <button type="button" class="btn r3" id="btn-repair-auto" title="连续执行剩余的修复轮，直到全部检出或无法继续（A）">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5v9l6-4.5zM9 3.5v9l4.5-4.5z" fill="currentColor"/></svg>自动修复
+            </button>
+          </div>
+          <div class="btn-group" role="group" aria-label="场景">
+            <button type="button" class="btn danger" id="btn-fail" title="按当前失效数重新随机挑选失效的 OXC 端口；交换机映射保持不变（F）">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.2 1.6 3.4 9h3.6l-.9 5.4L12.6 7H8.8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>随机失效
+            </button>
+            <button type="button" class="btn" id="btn-reset" title="回到步骤 0，并重新随机生成交换机映射（R）；失效设置保留">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M13 2.4v3.3H9.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>重置
+            </button>
+          </div>
+        </div>
+
+        <div class="controls controls-params">
+          <div class="nsel" role="group" aria-label="端口数 n">
+            <span class="lbl">n =</span>
+            <button type="button" data-n="6" aria-pressed="false">6</button>
+            <button type="button" data-n="8" aria-pressed="true">8</button>
+            <button type="button" data-n="10" aria-pressed="false">10</button>
+            <button type="button" data-n="12" aria-pressed="false">12</button>
+          </div>
+          <div class="fsel fail" role="group" aria-label="失效端口数量">
+            <span class="lbl">失效数 =</span>
+            <button type="button" data-f="0" aria-pressed="true">0</button>
+            <button type="button" data-f="1" aria-pressed="false">1</button>
+            <button type="button" data-f="2" aria-pressed="false">2</button>
+            <button type="button" data-f="3" aria-pressed="false">3</button>
+          </div>
+          <div class="fsel" role="group" aria-label="额外修复轮数上限">
+            <span class="lbl">轮数上限 =</span>
+            <button type="button" data-cap="-1" aria-pressed="true">不限</button>
+            <button type="button" data-cap="0" aria-pressed="false">0</button>
+            <button type="button" data-cap="1" aria-pressed="false">1</button>
+            <button type="button" data-cap="2" aria-pressed="false">2</button>
+            <button type="button" data-cap="3" aria-pressed="false">3</button>
+          </div>
+          <div class="fsel mode" role="group" aria-label="定向标记方式">
+            <span class="lbl">定向标记 =</span>
+            <button type="button" data-mode="loop" aria-pressed="true" title="原地自环：端口自环作为定向标记（真机支持，下发方式与常规交叉略有差异）">原地自环</button>
+            <button type="button" data-mode="anchor" aria-pressed="false" title="真机可用：现场记录给出某个健康端口的 OXC 下标，解码从它出发">参考端口锚点</button>
+          </div>
+          <label class="seedin" title="交换机映射的随机种子，可直接输入后回车">seed
+            <input id="seed-in" type="number" min="1" max="999999999" step="1" inputmode="numeric" value="">
+          </label>
+          <label class="seedin" title="失效集合的随机种子，可直接输入后回车">fseed
+            <input id="fseed-in" type="number" min="1" max="999999999" step="1" inputmode="numeric" value="">
+          </label>
+          <button type="button" class="btn toggle btn-truth" id="btn-truth" aria-pressed="false" title="真相/调试：显示真实连纤，并把失效 OXC 对应的交换机端口标灰（T）">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8s-2.4 4.2-6.5 4.2S1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>真相/调试
+          </button>
+        </div>
+        <p class="controls-hint"><b>随机失效</b>只重掷失效集合（fseed），交换机映射保持不变；<b>重置</b>只换映射，失效端口按 v 下标保持不变。<b>修复一轮</b>执行下一轮修复并重新解码，<b>自动修复</b>连续执行到结束。<b>轮数上限</b>用来演示“轮数不够时只能停在 unknown”。seed / fseed 可直接输入，同一组值总是得到同一场景。</p>
+        <p class="notice" id="mode-notice" role="status"></p>
+        <p class="truth-banner" id="truth-banner" hidden>真相/调试视图：显示真实连纤（含失效端口的断纤），并把失效 OXC 对应的交换机端口标灰。检出表仍然只写实际检出的配对。</p>
+
+        <p class="rowkey">
+          <span><i class="tri up"></i>上排 OXC 端口 · 按 v0…v(n−1) 排列</span>
+          <span><i class="tri down"></i><span id="rowkey-sw">下排 交换机端口 · 按标签升序</span></span>
+        </p>
+
+        <div class="svg-wrap" id="svg-wrap">
+          <svg id="stage-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 460" role="img" aria-label="1 对 1 完全检出可视化">
+            <defs>
+              <marker id="arrow-r1" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1.2 9 5 0 8.8z" class="mk-r1"/></marker>
+              <marker id="arrow-r2" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1.2 9 5 0 8.8z" class="mk-r2"/></marker>
+              <marker id="arrow-r3" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1.2 9 5 0 8.8z" class="mk-r3"/></marker>
+              <marker id="arrow-r4" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1.2 9 5 0 8.8z" class="mk-r4"/></marker>
+              <marker id="arrow-r5" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1.2 9 5 0 8.8z" class="mk-r5"/></marker>
+              <marker id="arrow-r6" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1.2 9 5 0 8.8z" class="mk-r6"/></marker>
+              <marker id="arrow-r7" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1.2 9 5 0 8.8z" class="mk-r7"/></marker>
+              <marker id="arrow-r8" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1.2 9 5 0 8.8z" class="mk-r8"/></marker>
+              <pattern id="dotgrid" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r=".8" class="grid-dot"/></pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#dotgrid)"/>
+            <g id="g-fibers"></g>
+            <g id="g-marks"></g>
+            <g id="g-arcs-ox"></g>
+            <g id="g-arcs-sw"></g>
+            <g id="g-loops"></g>
+            <g id="g-nodes-ox"></g>
+            <g id="g-nodes-sw"></g>
+          </svg>
+        </div>
+
+        <ul class="legend" aria-label="图例">
+          <li><svg width="26" height="10" aria-hidden="true"><path d="M1 5H25" stroke="var(--r1)" stroke-width="2"/></svg>第 1 轮边</li>
+          <li><svg width="26" height="10" aria-hidden="true"><path d="M1 5H25" stroke="var(--r2)" stroke-width="2"/></svg>第 2 轮边</li>
+          <li><svg width="26" height="10" aria-hidden="true"><path d="M1 5H25" stroke="var(--r3)" stroke-width="2"/></svg>修复轮边（桥接 / 补配对）</li>
+          <li><svg width="26" height="10" aria-hidden="true"><path d="M1 5H25" stroke="var(--text-3)" stroke-width="2" stroke-dasharray="1.5 5" stroke-linecap="round"/></svg>已拆除的边</li>
+          <li id="lg-loop"><svg width="24" height="16" aria-hidden="true"><path d="M6 14C-3 1 27 1 18 14" fill="none" stroke="var(--r2)" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="4 3"/></svg>原地自环（真机支持）</li>
+          <li id="lg-anchor"><svg width="24" height="14" aria-hidden="true"><rect x="4.5" y="1.5" width="15" height="11" rx="3" fill="#0b1f24" stroke="var(--focus)" stroke-width="1.1"/><text x="12" y="10.4" text-anchor="middle" font-size="8.5" fill="var(--focus)">锚</text></svg>参考端口锚点（可选）</li>
+          <li><svg width="24" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="21" height="11" rx="3" fill="none" stroke="var(--down)" stroke-width="1.2" stroke-dasharray="4 3"/></svg>保持 down</li>
+          <li><svg width="28" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="21" height="11" rx="3" fill="#1f0f13" stroke="var(--fail)" stroke-width="1.4" stroke-dasharray="5 3"/><path d="M16.5 3.5l4 4M20.5 3.5l-4 4" stroke="var(--fail)" stroke-width="1.3" stroke-linecap="round"/></svg>失效 OXC 端口</li>
+          <li><svg width="26" height="10" aria-hidden="true"><path d="M1 5H25" stroke="var(--fail)" stroke-width="1.4" stroke-dasharray="4 5"/></svg>含失效端口的配对（不成立）</li>
+        </ul>
+      </section>
+
+      <section class="panel" aria-labelledby="decode-title">
+        <div class="decode-head">
+          <h2 id="decode-title">已检出配对 · OXC → 交换机</h2>
+          <span class="hint">只列实际检出的配对；走不通的端口保持 unknown，单独列在下面</span>
+          <span class="state-chip" id="decode-state">待解码</span>
+        </div>
+        <table class="map" id="map-table">
+          <thead>
+            <tr><th scope="col" class="c-idx">下标</th><th scope="col" class="c-oxc">OXC 端口</th><th scope="col" class="c-sw">交换机端口</th><th scope="col" class="c-via">到达方式</th></tr>
+          </thead>
+          <tbody id="decode-body"></tbody>
+        </table>
+        <p class="table-empty" id="table-empty">尚未解码：两轮配对完成后开始解码。</p>
+        <p class="unknown-head"><b>未检出（unknown）</b> <span id="unknown-count"></span></p>
+        <ul class="unknown-list" id="unknown-list"></ul>
+      </section>
+
+    </div>
+
+    <aside class="col" aria-label="检出统计与说明">
+
+      <section class="panel card" aria-labelledby="stat-title">
+        <h2 id="stat-title"><span class="idx">00</span>检出统计</h2>
+        <dl class="stats" aria-label="检出统计">
+          <div><dt>健康端口</dt><dd id="st-healthy">8</dd></div>
+          <div><dt>可检端口</dt><dd id="st-detectable">8</dd></div>
+          <div id="st-detected-box"><dt>已检出</dt><dd id="st-detected">0</dd></div>
+          <div id="st-missing-box"><dt>隐藏 / 未检出</dt><dd id="st-missing">8</dd></div>
+          <div><dt>基础轮数</dt><dd id="st-base">2</dd></div>
+          <div><dt>额外轮数</dt><dd id="st-extra">0 / 0</dd></div>
+          <div><dt>路径段数</dt><dd id="st-segments">1</dd></div>
+        </dl>
+        <p class="fail-note" id="st-note" role="status"></p>
+        <p class="fail-cap">健康端口 = n − 失效数；可检端口 = 按当前修复方案最终能检出的端口数；已检出 = 映射已经确定的端口数；路径段数 = 可见边（路径边 + 已执行的修复边）把健康端口连成的段数。</p>
+      </section>
+
+      <section class="panel card">
+        <h2><span class="idx">01</span>基础两轮与失效</h2>
+        <p>OXC 把自己的端口按 v0…v(n−1) 排成一条 Hamiltonian 路径，两轮配对正好覆盖全部 n−1 条边：</p>
+        <ul>
+          <li><b class="k-r1">第 1 轮</b>取 (v0,v1)、(v2,v3)…，即路径上的第 1、3、5…条边；</li>
+          <li><b class="k-r2">第 2 轮</b>取 (v1,v2)、(v3,v4)…，即第 2、4、6…条边。解码需要一个定向标记：<b>原地自环</b>（真机支持）或<b>已知参考端口锚点</b>（可选）。</li>
+        </ul>
+        <p>失效的 OXC 端口永远不 up、不产生 LLDP：与它配对的健康端口收不到对端，这条边在交换机侧不成立。路径因此被切成若干段，从定向标记所在的端口出发可以按“第 1 轮 / 第 2 轮交替”解码，后面各段停在 unknown。</p>
+      </section>
+
+      <section class="panel card">
+        <h2><span class="idx">02</span>修复轮怎么配</h2>
+        <p>每个修复轮是一次新的配对，一轮里每个端口最多参与一次：</p>
+        <ul>
+          <li><b class="k-r3">桥接</b>：失效端口 m 两侧的 v(m−1)、v(m+1) 都健康时，把它们配成一对，跨过 m 把两段路径接上；</li>
+          <li><b class="k-r3">补配对</b>：仍隐藏的健康端口（两个路径邻居都失效）作为断点一侧的端点被接上，重新变得可见；</li>
+          <li><b>轮次号带信息</b>：第 3/4 轮的边跨 1 个失效端口，第 5/6 轮跨 2 个，第 7/8 轮跨 3 个；原地自环出现在第 r 轮表示它在 v(r−2)。交换机侧靠轮次号就能数出下标。</li>
+        </ul>
+        <p>两个失效端口只隔一个健康端口时，它们会抢同一个端口：这两条桥接分到不同轮次（一轮一条）。每执行一轮就重新解码一次，直到已检出 = 可检；接不上的段保持 unknown，并提示“需要更多轮/无法判定”。</p>
+      </section>
+
+      <section class="panel card">
+        <h2><span class="idx">03</span>为什么不会误配</h2>
+        <p>交换机侧只做一件事：从定向标记（原地自环或参考端口锚点）出发数下标。</p>
+        <ul>
+          <li>走<b>路径边</b>：下标 +1，并按“第 1 轮 / 第 2 轮交替”换期望的轮次；</li>
+          <li>走<b>修复边</b>：下标 +（跨过的失效端口数 + 1），期望的轮次由新下标的奇偶决定；</li>
+          <li>没有可走的边就停：后面的端口一律 unknown，不猜。</li>
+        </ul>
+        <p>所以每一步走到的交换机端口都能对上唯一的 OXC 下标；页面自检用一份独立的“交换机侧解码”逐项核对，并穷举所有合法的修复配对，确认所选方案检出最多。</p>
+      </section>
+
+      <section class="panel card">
+        <h2><span class="idx">04</span>真机可用：参考端口锚点</h2>
+        <p>真机 OXC 支持原地自环，但自环的下发报文/参数与常规交叉存在差异；具体报文以现场为准。页面按原地自环展示，也可以用已知参考端口作为替代锚点：</p>
+        <ul>
+          <li><b>参考端口锚点</b>：现场记录里给出某个健康端口的 OXC 下标（默认 v0；v0 失效时取下标最小的、适合当起点的健康端口），交换机侧把它当作已知起点；</li>
+          <li><b>向两侧走</b>：从锚点出发按同样的规则向前、向后各走一遍——路径边下标 ±1，修复边下标 ±（跨过的失效端口数 + 1）；</li>
+          <li><b>不需要自环</b>：锚点模式下页面不画任何自环，失效端口的处理与修复轮完全相同。</li>
+        </ul>
+        <p>切换“定向标记”可以对比两种方式：最终都能检出全部可检端口；修复轮的轮次可能不同（自环模式在 v0 失效时要多一轮自环）。</p>
+      </section>
+
+    </aside>
+  </main>
+
+  <footer class="foot">
+    <span class="selfcheck" id="selfcheck">自检运行中…</span>
+    <span>键盘：← → 步进 · 空格 播放/暂停 · R 重置 · F 随机失效 · N 修复一轮 · A 自动修复 · T 真相/调试 · 地址后加 <code>#n=10&amp;seed=123456&amp;f=2&amp;fseed=789</code> 可复现同一场景</span>
+  </footer>
+
+</div>
+
+<noscript><p style="padding:24px">该页面需要启用 JavaScript 才能绘制可视化。</p></noscript>
+
+<script>
+(function () {
+  'use strict';
+
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var N_OPTIONS = [6, 8, 10, 12];
+  var F_OPTIONS = [0, 1, 2, 3];
+  var CAP_OPTIONS = [-1, 0, 1, 2, 3];
+  var MAX_ROUND = 8;
+  var FS = 13; /* 节点标签字号（SVG 用户单位），整个版式以它为基准 */
+
+  var STEP_TITLE = [
+    '初始：映射未知',
+    '第 1 轮：奇数位置的边',
+    '第 2 轮：偶数位置的边',
+    '合并：被失效端口切开的路径',
+    '修复轮：桥接断点、补配隐藏端口',
+    '完成：可检端口全部检出'
+  ];
+
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function f1(x) { return String(Math.round(x * 10) / 10); }
+  function pad2(x) { return (x < 10 ? '0' : '') + x; }
+  function clamp01(t) { return t < 0 ? 0 : t > 1 ? 1 : t; }
+  function easeInOut(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+  function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+  function el(name, attrs, parent) {
+    var node = document.createElementNS(SVG_NS, name);
+    for (var key in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, key)) node.setAttribute(key, attrs[key]); }
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+
+  var reduceMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+
+  /* 修复轮（3…8）的配色规则由脚本补齐，避免在样式表里重复八遍 */
+  (function injectRoundCss() {
+    var css = '';
+    for (var r = 3; r <= MAX_ROUND; r++) {
+      css += '.arc.r' + r + ' .arc-line,.loop.r' + r + ' .loop-line{stroke:var(--r' + r + ')}' +
+        '.arc.r' + r + ' .arc-halo,.loop.r' + r + ' .loop-halo{stroke:var(--r' + r + ')}' +
+        '.arc.r' + r + ' .pill circle,.loop.r' + r + ' .pill circle{stroke:var(--r' + r + ')}' +
+        '.arc.r' + r + ' .pill text,.loop.r' + r + ' .pill text{fill:var(--r' + r + ')}' +
+        '.mk-r' + r + '{fill:var(--r' + r + ')}' +
+        '.via-r' + r + '{color:var(--r' + r + ')}' +
+        '.via-r' + r + '.is-on{background:var(--r' + r + '-soft)}' +
+        '.node.is-detected.via-r' + r + ' .node-box{stroke:var(--r' + r + ')}' +
+        '.node.is-detected.via-r' + r + ' .t-status{fill:var(--r' + r + ')}' +
+        '.node.is-self.loop-r' + r + ' .node-box{stroke:var(--r' + r + ');fill:var(--r' + r + '-soft)}' +
+        '.node.is-self.loop-r' + r + ' .t-status{fill:var(--r' + r + ')}' +
+        '.fiber.is-loop.loop-r' + r + '{stroke:var(--r' + r + ')}';
+    }
+    var st = document.createElement('style');
+    st.textContent = css;
+    document.head.appendChild(st);
+  })();
+
+  /* ---------------- 场景与轮次 ---------------- */
+
+  function mulberry32(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* labels[j]：按标签升序排列的第 j 个交换机端口编号；perm[k]：v_k 实际连到的交换机端口下标（严格 1:1） */
+  function makeScenario(n, seed) {
+    var rnd = mulberry32(seed);
+    var pool = [];
+    for (var i = 1; i <= n * 5; i++) pool.push(i);
+    for (var p = 0; p < n; p++) {
+      var q = p + Math.floor(rnd() * (pool.length - p));
+      var tmp = pool[p]; pool[p] = pool[q]; pool[q] = tmp;
+    }
+    var labels = pool.slice(0, n).sort(function (a, b) { return a - b; });
+
+    var perm = [];
+    for (var k = 0; k < n; k++) perm.push(k);
+    var identity = true;
+    for (var guard = 0; guard < 8 && identity; guard++) {
+      for (var i2 = n - 1; i2 > 0; i2--) {
+        var j2 = Math.floor(rnd() * (i2 + 1));
+        var t2 = perm[i2]; perm[i2] = perm[j2]; perm[j2] = t2;
+      }
+      identity = perm.every(function (v, idx) { return v === idx; });
+    }
+    var inv = new Array(n);
+    perm.forEach(function (j, idx) { inv[j] = idx; });
+    return { n: n, seed: seed, labels: labels, perm: perm, inv: inv };
+  }
+
+  /* 第 1 轮：(v0,v1),(v2,v3)…；第 2 轮：(v1,v2),(v3,v4)… */
+  function makeRounds(n) {
+    var r1 = [], r2 = [], loops = [], downs = [];
+    for (var i = 0; i + 1 < n; i += 2) r1.push([i, i + 1]);
+    for (var j = 1; j + 1 < n; j += 2) r2.push([j, j + 1]);
+    if (n % 2 === 0) {
+      loops.push({ k: 0, round: 2 });
+      downs.push({ k: n - 1, round: 2 });
+    } else {
+      loops.push({ k: n - 1, round: 1 });
+      loops.push({ k: 0, round: 2 });
+    }
+    var role = [];
+    for (var k = 0; k < n; k++) role.push({ r1: false, r2: false, loop: 0, down: false });
+    r1.forEach(function (pair) { role[pair[0]].r1 = true; role[pair[1]].r1 = true; });
+    r2.forEach(function (pair) { role[pair[0]].r2 = true; role[pair[1]].r2 = true; });
+    loops.forEach(function (l) { role[l.k].loop = l.round; });
+    downs.forEach(function (d) { role[d.k].down = true; });
+    return { r1: r1, r2: r2, loops: loops, downs: downs, role: role };
+  }
+
+  /* 路径第 i 条边 (v_i, v_{i+1}) 属于哪一轮：i 为偶数是第 1 轮，奇数是第 2 轮 */
+  function edgeRound(i) { return i % 2 === 0 ? 1 : 2; }
+
+  /* 修复轮 r 的边跨过几个失效端口：第 3/4 轮跨 1 个，第 5/6 轮跨 2 个，第 7/8 轮跨 3 个 */
+  function gapOfRound(r) { return Math.ceil((r - 2) / 2); }
+
+  /* 失效集合只由 (n, fseed, f) 决定，与交换机映射无关，所以可以复现 */
+  function makeFailures(n, fseed, f) {
+    var out = [];
+    if (!(f > 0)) return out;
+    var rnd = mulberry32((Math.imul(fseed >>> 0, 2654435761) ^ Math.imul(n + 1, 40503) ^ Math.imul(f, 0x9E3779B1)) >>> 0);
+    var pool = [];
+    for (var i = 0; i < n; i++) pool.push(i);
+    for (var p = 0; p < f && p < n; p++) {
+      var q = p + Math.floor(rnd() * (pool.length - p));
+      var tmp = pool[p]; pool[p] = pool[q]; pool[q] = tmp;
+      out.push(pool[p]);
+    }
+    return out.sort(function (a, b) { return a - b; });
+  }
+
+  /* ---------------- 可见性与解码 ---------------- */
+
+  /* rounds：已执行的修复轮 [{round, g, pairs:[{a,b,type}], loop}]；mode：'loop'（原地自环，真机支持）或 'anchor'（参考端口锚点，可选）。
+     返回：哪些边/自环真正被交换机看到、哪些健康端口被藏起来、以及按“路径边 +1、修复边 +(g+1)”能检出哪些端口。 */
+  function analyze(sc, R, failed, rounds, mode) {
+    var n = sc.n;
+    var isFailed = [];
+    for (var k = 0; k < n; k++) isFailed.push(false);
+    (failed || []).forEach(function (k) { if (k >= 0 && k < n) isFailed[k] = true; });
+    var failedCount = 0;
+    for (var c0 = 0; c0 < n; c0++) if (isFailed[c0]) failedCount++;
+
+    var pathEdge = [];
+    for (var i = 0; i + 1 < n; i++) pathEdge.push(!isFailed[i] && !isFailed[i + 1]);
+
+    /* ev[0]/ev[1]：该端口在第 1/2 轮是否有可见证据（两端健康的配对边，或端口自身健康的自环）。
+       锚点模式下不使用自环；自环不算证据。 */
+    var ev = [[], []];
+    for (var k2 = 0; k2 < n; k2++) { ev[0].push(false); ev[1].push(false); }
+    R.r1.forEach(function (p) { if (!isFailed[p[0]] && !isFailed[p[1]]) { ev[0][p[0]] = true; ev[0][p[1]] = true; } });
+    R.r2.forEach(function (p) { if (!isFailed[p[0]] && !isFailed[p[1]]) { ev[1][p[0]] = true; ev[1][p[1]] = true; } });
+    if (mode !== 'anchor') R.loops.forEach(function (l) { if (!isFailed[l.k]) ev[l.round - 1][l.k] = true; });
+
+    var repAdj = [], repEv = [], repLoops = [];
+    for (var k3 = 0; k3 < n; k3++) { repAdj.push([]); repEv.push(false); }
+    (rounds || []).forEach(function (rd) {
+      rd.pairs.forEach(function (pr) {
+        if (isFailed[pr.a] || isFailed[pr.b]) return;
+        repAdj[pr.a].push({ to: pr.b, round: rd.round, type: pr.type });
+        repAdj[pr.b].push({ to: pr.a, round: rd.round, type: pr.type });
+        repEv[pr.a] = true; repEv[pr.b] = true;
+      });
+      if (rd.loop >= 0 && !isFailed[rd.loop]) repLoops.push({ k: rd.loop, round: rd.round });
+    });
+
+    var anyEv = [], visible = [], hidden = [], hiddenList = [], visibleCount = 0;
+    for (var k4 = 0; k4 < n; k4++) {
+      anyEv.push(ev[0][k4] || ev[1][k4]);
+      var vis = !isFailed[k4] && (anyEv[k4] || repEv[k4]);
+      visible.push(vis);
+      if (vis) visibleCount++;
+      var hid = !isFailed[k4] && !vis;
+      hidden.push(hid);
+      if (hid) hiddenList.push(k4);
+    }
+
+    /* 路径段：健康端口 + 可见边（路径边、修复边）的连通分量，至少含一条边的算一段 */
+    var parent = [];
+    for (var k5 = 0; k5 < n; k5++) parent.push(k5);
+    var find = function (x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    var union = function (a, b) { var ra = find(a), rb = find(b); if (ra !== rb) parent[rb] = ra; };
+    for (var e = 0; e + 1 < n; e++) if (pathEdge[e]) union(e, e + 1);
+    (rounds || []).forEach(function (rd) {
+      rd.pairs.forEach(function (pr) { if (!isFailed[pr.a] && !isFailed[pr.b]) union(pr.a, pr.b); });
+    });
+    var compEdge = {}, compSize = {};
+    for (var e2 = 0; e2 + 1 < n; e2++) if (pathEdge[e2]) compEdge[find(e2)] = true;
+    (rounds || []).forEach(function (rd) {
+      rd.pairs.forEach(function (pr) { if (!isFailed[pr.a] && !isFailed[pr.b]) compEdge[find(pr.a)] = true; });
+    });
+    for (var k6 = 0; k6 < n; k6++) {
+      if (isFailed[k6]) continue;
+      var root = find(k6);
+      compSize[root] = (compSize[root] || 0) + 1;
+    }
+    var segments = 0;
+    Object.keys(compSize).forEach(function (rt) { if (compEdge[rt]) segments++; });
+
+    /* 解码起点：
+       - 原地自环模式：第 2 轮自环（v0）；v0 失效时用修复轮里重新布置的自环（出现在第 r 轮 → v(r−2)）。
+       - 参考端口锚点模式（真机可用）：现场记录给出某个健康端口的下标，从它出发向两侧走。 */
+    var start = null;
+    if (mode === 'anchor') {
+      var ap = anchorPort(n, isFailed);
+      if (ap >= 0) start = { k: ap, idx: ap, via: { kind: 'anchor', round: 0, type: '参考端口锚点' } };
+    } else {
+      R.loops.forEach(function (l) {
+        if (l.round === 2 && !isFailed[l.k]) start = { k: l.k, idx: 0, via: { kind: 'loop', round: 2, type: '自环起点' } };
+      });
+      if (!start && repLoops.length) {
+        start = { k: repLoops[0].k, idx: repLoops[0].round - 2, via: { kind: 'loop', round: repLoops[0].round, type: '自环起点' } };
+      }
+    }
+
+    /* 沿一个方向走：先找路径边（轮次由下标奇偶决定），没有再找修复边；只朝一个方向，不回头 */
+    var walk = function (dir) {
+      var out = [], cur = start.k, prev = -1, idx = start.idx;
+      for (var s = 0; s < n; s++) {
+        var edgeIdx = dir > 0 ? cur : cur - 1;
+        var next = -1, jump = 0, via = null;
+        if (edgeIdx >= 0 && edgeIdx + 1 < n && pathEdge[edgeIdx]) {
+          next = cur + dir; jump = 1;
+          via = { kind: 'path', round: edgeRound(edgeIdx), type: '' };
+        } else {
+          for (var b = 0; b < repAdj[cur].length; b++) {
+            var rp = repAdj[cur][b];
+            if (rp.to === prev || (rp.to - cur) * dir <= 0) continue;
+            next = rp.to; jump = gapOfRound(rp.round) + 1;
+            via = { kind: 'repair', round: rp.round, type: rp.type };
+            break;
+          }
+        }
+        if (next < 0) break;
+        idx += dir * jump;
+        out.push({ k: next, idx: idx, via: via });
+        prev = cur; cur = next;
+      }
+      return out;
+    };
+
+    var detected = [], detPos = [];
+    for (var k7 = 0; k7 < n; k7++) detPos.push(-1);
+    if (start) {
+      detected.push({ k: start.k, idx: start.idx, via: start.via });
+      walk(1).forEach(function (d) { detected.push(d); });
+      walk(-1).forEach(function (d) { detected.push(d); });
+      detected.sort(function (x, y) { return x.idx - y.idx; });
+      detected.forEach(function (d, i) { detPos[d.k] = i; });
+    }
+
+    return {
+      n: n, isFailed: isFailed, failedCount: failedCount, healthy: n - failedCount,
+      pathEdge: pathEdge, ev: ev, anyEv: anyEv, repAdj: repAdj, repEv: repEv, repLoops: repLoops,
+      visible: visible, visibleCount: visibleCount, hidden: hidden, hiddenList: hiddenList,
+      segments: segments, start: start, anchor: mode === 'anchor' && start ? start.k : -1,
+      detected: detected, detPos: detPos, detectedCount: detected.length
+    };
+  }
+
+  /* ---------------- 修复轮方案 ---------------- */
+
+  /* 候选桥接：失效端口 m 两侧的 v(m−1)、v(m+1) 都健康时，可以配成一对（跨 1 个失效端口）。
+     连续 g 个失效端口（g ≥ 2）两侧的健康端口相距 g+1，用第 2g+1 或 2g+2 轮桥接。 */
+  function repairBlocks(n, isFailed) {
+    var blocks = [];
+    for (var i = 0; i < n; i++) {
+      if (!isFailed[i]) continue;
+      var p = i;
+      while (i < n && isFailed[i]) i++;
+      var q = i - 1;
+      if (p > 0 && q < n - 1) blocks.push({ p: p, q: q, g: q - p + 1, a: p - 1, b: q + 1 });
+    }
+    return blocks;
+  }
+
+  /* idx 所在的失效区段 [p, q]（两端都失效时向两侧扩展） */
+  function blockRange(n, isFailed, idx) {
+    var p = idx, q = idx;
+    while (p > 0 && isFailed[p - 1]) p--;
+    while (q < n - 1 && isFailed[q + 1]) q++;
+    return [p, q];
+  }
+
+  /* 端口 k 适不适合当解码起点（修复轮自环或参考端口锚点）：
+     起点处交换机侧分不清修复边的方向，所以要求两侧不能同时有桥接边；
+     只有左侧桥接而右侧路径边又不可见时，向前会误走左侧桥接边（下标越界才算安全）；
+     只有右侧桥接而左侧路径边又不可见时，向后会误走右侧桥接边。 */
+  function startPortOk(k, n, isFailed) {
+    if (isFailed[k]) return false;
+    var leftBridge = false, rightBridge = false, gLeft = 0, gRight = 0;
+    if (k > 0 && isFailed[k - 1]) {
+      var bl = blockRange(n, isFailed, k - 1);
+      if (bl[0] > 0) { leftBridge = true; gLeft = bl[1] - bl[0] + 1; }
+    }
+    if (k < n - 1 && isFailed[k + 1]) {
+      var br = blockRange(n, isFailed, k + 1);
+      if (br[1] < n - 1) { rightBridge = true; gRight = br[1] - br[0] + 1; }
+    }
+    if (leftBridge && rightBridge) return false;
+    var rightDead = k === n - 1 || isFailed[k + 1];
+    var leftDead = k === 0 || isFailed[k - 1];
+    if (leftBridge && rightDead && k + gLeft + 1 <= n - 1) return false;
+    if (rightBridge && leftDead && k - gRight - 1 >= 0) return false;
+    return true;
+  }
+
+  /* 参考端口锚点：v0 健康就用 v0；否则取下标最小的、适合当起点的健康端口 */
+  function anchorPort(n, isFailed) {
+    if (!isFailed[0]) return 0;
+    for (var k = 1; k < n; k++) {
+      if (startPortOk(k, n, isFailed)) return k;
+    }
+    return -1;
+  }
+
+  /* 修复方案：对每个失效区段配一条桥接边；同长度的相邻区段（中间只隔一个健康端口）分到不同轮次；
+     原地自环模式下 v0 失效时再找一个健康端口建自环（第 r 轮的自环标在 v(r−2)），让交换机侧重新有起点；
+     锚点模式下起点由现场记录给出，不需要自环。 */
+  function planRepair(sc, R, failed, mode) {
+    var base = analyze(sc, R, failed, [], mode);
+    var n = sc.n, isF = base.isFailed;
+    var blocks = repairBlocks(n, isF);
+    var adj = blocks.map(function () { return []; });
+    for (var b = 0; b + 1 < blocks.length; b++) {
+      if (blocks[b].b === blocks[b + 1].a) { adj[b].push(b + 1); adj[b + 1].push(b); }
+    }
+    var needLoop = mode !== 'anchor' && isF[0];
+    var color = [], used = {}, best = null;
+
+    var search = function (bi) {
+      if (best) return;
+      if (bi === blocks.length) {
+        var loop = -1;
+        if (needLoop) {
+          for (var k = 1; k < n; k++) {
+            if (!startPortOk(k, n, isF)) continue;
+            if (used[(k + 2) + ':' + k]) continue; /* 同一轮里这个端口已经配了桥接 */
+            loop = k;
+            break;
+          }
+          if (loop < 0) return;
+        }
+        best = { color: color.slice(), loop: loop };
+        return;
+      }
+      var g = blocks[bi].g;
+      var options = [2 * g + 1, 2 * g + 2];
+      for (var o = 0; o < 2; o++) {
+        var r = options[o], ok = true;
+        for (var nb = 0; nb < adj[bi].length; nb++) {
+          if (adj[bi][nb] < bi && color[adj[bi][nb]] === r) { ok = false; break; }
+        }
+        if (!ok) continue;
+        color[bi] = r;
+        used[r + ':' + blocks[bi].a] = true;
+        used[r + ':' + blocks[bi].b] = true;
+        search(bi + 1);
+        delete used[r + ':' + blocks[bi].a];
+        delete used[r + ':' + blocks[bi].b];
+        color[bi] = 0;
+        if (best) return;
+      }
+    };
+
+    if (blocks.length <= 12) {
+      search(0);
+      if (!best && needLoop) { needLoop = false; search(0); }   /* 找不到自环端口：只做桥接，最后会停在“无法判定” */
+    }
+    if (!best) {
+      /* 兜底：区段太多时按路径顺序贪心（界面上 f ≤ 3，不会走到这里） */
+      best = { color: [], loop: -1 };
+      blocks.forEach(function (blk, bi) {
+        var r = 2 * blk.g + 1;
+        for (var x = 0; x < bi; x++) {
+          if (adj[x].indexOf(bi) !== -1 && best.color[x] === r) r = 2 * blk.g + 2;
+        }
+        best.color.push(r);
+      });
+    }
+
+    var byRound = {};
+    blocks.forEach(function (blk, bi) {
+      var r = best.color[bi];
+      if (!byRound[r]) byRound[r] = { round: r, g: gapOfRound(r), pairs: [], loop: -1 };
+      byRound[r].pairs.push({ a: blk.a, b: blk.b, type: '' });
+    });
+    if (best.loop >= 0) {
+      var lr = best.loop + 2;
+      if (!byRound[lr]) byRound[lr] = { round: lr, g: gapOfRound(lr), pairs: [], loop: -1 };
+      byRound[lr].loop = best.loop;
+    }
+    var rounds = Object.keys(byRound).map(Number).sort(function (x, y) { return x - y; }).map(function (r) { return byRound[r]; });
+
+    /* 标注“桥接 / 补配对”：按轮次顺序，看这一轮之前是否仍隐藏 */
+    var sofar = [];
+    rounds.forEach(function (rd) {
+      var before = analyze(sc, R, failed, sofar, mode);
+      rd.pairs.forEach(function (pr) { pr.type = (before.hidden[pr.a] || before.hidden[pr.b]) ? '补配对' : '桥接'; });
+      sofar.push(rd);
+    });
+
+    var fin = analyze(sc, R, failed, rounds, mode);
+    return {
+      rounds: rounds,
+      complete: fin.detectedCount === fin.healthy,
+      detectable: fin.detectedCount,
+      hiddenBefore: base.hiddenList.length
+    };
+  }
+
+  /* 只用交换机侧能看到的信息（两端都健康的配对边、修复边、可见自环或已知参考端口）独立解码，并按轮次号数出下标 */
+  function switchSideDecode(sc, R, failed, rounds, mode) {
+    var n = sc.n, isF = {};
+    (failed || []).forEach(function (k) { isF[k] = true; });
+    var adj = [];
+    for (var j = 0; j < n; j++) adj.push([]);
+    var add = function (list, round, isPair) {
+      list.forEach(function (p) {
+        var a = isPair ? p.a : p[0], b = isPair ? p.b : p[1];
+        if (isF[a] || isF[b]) return;
+        adj[sc.perm[a]].push({ to: sc.perm[b], round: round });
+        adj[sc.perm[b]].push({ to: sc.perm[a], round: round });
+      });
+    };
+    add(R.r1, 1, false); add(R.r2, 2, false);
+    (rounds || []).forEach(function (rd) { add(rd.pairs, rd.round, true); });
+    var startJ = -1, startIdx = 0;
+    if (mode === 'anchor') {
+      var isFailed = [];
+      for (var k0 = 0; k0 < n; k0++) isFailed.push(!!isF[k0]);
+      var ap = anchorPort(n, isFailed);
+      if (ap >= 0) { startJ = sc.perm[ap]; startIdx = ap; }
+    } else {
+      R.loops.forEach(function (l) { if (l.round === 2 && !isF[l.k]) { startJ = sc.perm[l.k]; startIdx = 0; } });
+      if (startJ < 0) {
+        (rounds || []).forEach(function (rd) {
+          if (startJ < 0 && rd.loop >= 0 && !isF[rd.loop]) { startJ = sc.perm[rd.loop]; startIdx = rd.round - 2; }
+        });
+      }
+    }
+    var out = [];
+    if (startJ < 0) return out;
+    var walk = function (dir) {
+      var cur = startJ, prev = -1, idx = startIdx;
+      for (var s = 0; s < n; s++) {
+        var want = edgeRound(dir > 0 ? idx : idx - 1);
+        var next = -1, jump = 0;
+        for (var i = 0; i < adj[cur].length; i++) {
+          var e = adj[cur][i];
+          if (next < 0 && e.to !== prev && e.round === want) { next = e.to; jump = 1; }
+        }
+        if (next < 0) {
+          for (var i2 = 0; i2 < adj[cur].length; i2++) {
+            var e2 = adj[cur][i2];
+            if (next < 0 && e2.to !== prev && e2.round >= 3) { next = e2.to; jump = gapOfRound(e2.round) + 1; }
+          }
+        }
+        if (next < 0) break;
+        var nidx = idx + dir * jump;
+        if (nidx < 0 || nidx > n - 1) break;   /* 下标越界：说明这个方向没有可走的边（例如已经到 v0） */
+        idx = nidx;
+        out.push({ j: next, idx: idx });
+        prev = cur; cur = next;
+      }
+    };
+    out.push({ j: startJ, idx: startIdx });
+    walk(1); walk(-1);
+    out.sort(function (x, y) { return x.idx - y.idx; });
+    return out;
+  }
+
+  /* 方案自检：失效边不当作有效边、每轮是匹配、桥接跨度与轮次号一致、已检出 ≤ 可检、
+     完成后可检端口全部检出、交换机侧独立解码逐项一致、方案可复现 */
+  function verifyPlan(sc, R, failed, plan, mode) {
+    var n = sc.n, problems = [];
+    var base = analyze(sc, R, failed, [], mode);
+    var fin = analyze(sc, R, failed, plan.rounds, mode);
+
+    plan.rounds.forEach(function (rd) {
+      if (rd.round < 3 || rd.round > MAX_ROUND) problems.push('修复轮次越界：第 ' + rd.round + ' 轮');
+      var g = gapOfRound(rd.round);
+      if (rd.g !== g) problems.push('第 ' + rd.round + ' 轮的跨度与轮次号不一致');
+      var seen = {};
+      rd.pairs.forEach(function (pr) {
+        if (base.isFailed[pr.a] || base.isFailed[pr.b]) problems.push('修复边 (' + pr.a + ',' + pr.b + ') 含失效端口');
+        if (pr.a === pr.b || seen[pr.a] || seen[pr.b]) problems.push('第 ' + rd.round + ' 轮不是匹配');
+        seen[pr.a] = true; seen[pr.b] = true;
+        if (pr.b - pr.a !== g + 1) problems.push('修复边 (' + pr.a + ',' + pr.b + ') 没有跨 ' + g + ' 个失效端口');
+        for (var m = pr.a + 1; m < pr.b; m++) {
+          if (!base.isFailed[m]) problems.push('修复边跨过了健康端口 v' + m);
+        }
+        if (pr.type !== '桥接' && pr.type !== '补配对') problems.push('修复边类型未知');
+      });
+      if (rd.loop >= 0) {
+        if (rd.loop !== rd.round - 2) problems.push('第 ' + rd.round + ' 轮自环没有标在 v' + (rd.round - 2));
+        if (base.isFailed[rd.loop]) problems.push('自环落在失效端口');
+        if (seen[rd.loop]) problems.push('自环端口在同一轮被配了两次');
+      }
+      if (!rd.pairs.length && rd.loop < 0) problems.push('第 ' + rd.round + ' 轮是空轮');
+    });
+
+    [[R.r1, 1], [R.r2, 2]].forEach(function (grp) {
+      grp[0].forEach(function (p) {
+        var dead = fin.isFailed[p[0]] || fin.isFailed[p[1]];
+        var seen = fin.ev[grp[1] - 1][p[0]] && fin.ev[grp[1] - 1][p[1]];
+        if (dead && seen) problems.push('失效边 (' + p[0] + ',' + p[1] + ') 仍被判为可见');
+        if (!dead && !seen) problems.push('健康边 (' + p[0] + ',' + p[1] + ') 被误判为不可见');
+      });
+    });
+    R.loops.forEach(function (l) {
+      if (mode !== 'anchor' && fin.isFailed[l.k] && fin.ev[l.round - 1][l.k]) problems.push('失效端口 v' + l.k + ' 的自环仍然可见');
+    });
+    for (var i = 0; i + 1 < n; i++) {
+      if (fin.pathEdge[i] && (fin.isFailed[i] || fin.isFailed[i + 1])) problems.push('路径边 ' + i + '-' + (i + 1) + ' 含失效端口却被判为可见');
+    }
+    if (fin.visibleCount + fin.hiddenList.length !== fin.healthy) {
+      problems.push('可见 ' + fin.visibleCount + ' + 隐藏 ' + fin.hiddenList.length + ' ≠ 健康 ' + fin.healthy);
+    }
+
+    /* 逐轮执行：已检出只增不减，且不超过可检 */
+    var sofar = [], last = base.detectedCount;
+    if (last > plan.detectable) problems.push('未修复时已检出数超过可检数');
+    plan.rounds.forEach(function (rd) {
+      sofar.push(rd);
+      var a = analyze(sc, R, failed, sofar, mode);
+      if (a.detectedCount < last) problems.push('第 ' + rd.round + ' 轮之后已检出数减少');
+      if (a.detectedCount > plan.detectable) problems.push('第 ' + rd.round + ' 轮之后已检出数超过可检数');
+      last = a.detectedCount;
+    });
+    if (fin.detectedCount !== plan.detectable) problems.push('方案给出的可检数与实际解码不一致');
+    if (plan.complete && fin.detectedCount !== fin.healthy) problems.push('方案声称完成，但仍有健康端口未检出');
+    if (!plan.complete && fin.detectedCount === fin.healthy) problems.push('方案没有标记为完成');
+    if (mode === 'anchor') {
+      if (fin.anchor < 0 || fin.isFailed[fin.anchor]) problems.push('参考端口锚点无效');
+      if (fin.anchor !== anchorPort(n, fin.isFailed)) problems.push('参考端口锚点不是约定的端口');
+    }
+
+    var sw = switchSideDecode(sc, R, failed, plan.rounds, mode);
+    if (sw.length !== fin.detectedCount) {
+      problems.push('交换机侧解码长度 ' + sw.length + ' 与真实检出 ' + fin.detectedCount + ' 不一致');
+    } else {
+      for (var w = 0; w < sw.length; w++) {
+        if (sw[w].idx !== fin.detected[w].idx || sw[w].j !== sc.perm[fin.detected[w].k]) {
+          problems.push('解码第 ' + w + ' 步映射错误');
+          break;
+        }
+      }
+    }
+    for (var v = 0; v < fin.detected.length; v++) {
+      var d = fin.detected[v];
+      if (fin.isFailed[d.k]) problems.push('解码到了失效端口 v' + d.k);
+      if (v === 0 || d.via.kind === 'loop' || d.via.kind === 'anchor') continue;   /* 起点：自环或锚点 */
+      var prev = fin.detected[v - 1];
+      var jump = d.k - prev.k;
+      if (d.via.kind === 'path') {
+        if (jump !== 1 || !fin.pathEdge[prev.k]) problems.push('解码经过了不可见的路径边 ' + prev.k + '-' + d.k);
+      } else if (d.via.kind === 'repair') {
+        if (jump !== gapOfRound(d.via.round) + 1) problems.push('修复边 ' + prev.k + '-' + d.k + ' 的跨度与轮次号不一致');
+        for (var mid = prev.k + 1; mid < d.k; mid++) {
+          if (!fin.isFailed[mid]) problems.push('桥接跳过了健康端口 v' + mid);
+        }
+      } else {
+        problems.push('解码从 v' + prev.k + ' 跳到了 v' + d.k);
+      }
+    }
+
+    /* 修复轮数可复现：同样的输入重新规划一遍，轮次与配对完全相同 */
+    var again = planRepair(sc, R, failed, mode);
+    if (JSON.stringify(again.rounds) !== JSON.stringify(plan.rounds)) problems.push('修复方案不可复现');
+    return problems;
+  }
+
+  /* ---------------- 状态 ---------------- */
+
+  var state = {
+    n: 8,
+    seed: 0,
+    fseed: 0,
+    f: 0,           /* 失效端口数量 0..3 */
+    cap: -1,        /* 额外修复轮数上限，-1 为不限 */
+    mode: 'loop',   /* 定向标记：'loop' 原地自环（真机支持）| 'anchor' 参考端口锚点（可选） */
+    sc: null,
+    R: null,
+    failed: [],
+    plan: null,
+    K: 0,           /* 当前上限下可执行的修复轮数 */
+    frame: 0,       /* 0..3 为步骤 0..3；4+r 为步骤 4 已执行 r 轮；5+K 为步骤 5 */
+    done: 0,        /* 已执行的修复轮数 */
+    playing: false,
+    fast: false,    /* 自动修复时用更快的节奏 */
+    truth: false,
+    hint: '',
+    sorted: false,
+    sortT: 0,
+    geo: null,
+    analyses: [],
+    tableSig: ''
+  };
+  var scene = null;
+  var playTimer = 0, tweenRaf = 0, resizeRaf = 0;
+
+  var ui = {
+    svg: $('#stage-svg'), wrap: $('#svg-wrap'),
+    gFibers: $('#g-fibers'), gMarks: $('#g-marks'), gArcsOx: $('#g-arcs-ox'), gArcsSw: $('#g-arcs-sw'),
+    gLoops: $('#g-loops'), gNodesOx: $('#g-nodes-ox'), gNodesSw: $('#g-nodes-sw'),
+    stepNum: $('#step-num'), stepTitle: $('#step-title'), stepDesc: $('#step-desc'),
+    chipR1: $('#chip-r1'), chipR2: $('#chip-r2'), chipRx: $('#chip-rx'),
+    btnPrev: $('#btn-prev'), btnPlay: $('#btn-play'), btnNext: $('#btn-next'),
+    btnRepairOne: $('#btn-repair-one'), btnRepairAuto: $('#btn-repair-auto'),
+    btnFail: $('#btn-fail'), btnReset: $('#btn-reset'), btnTruth: $('#btn-truth'),
+    playLabel: $('#play-label'),
+    nBtns: $$('[data-n]'), fBtns: $$('[data-f]'), capBtns: $$('[data-cap]'), modeBtns: $$('[data-mode]'), stepBtns: $$('[data-step]'),
+    seedIn: $('#seed-in'), fseedIn: $('#fseed-in'),
+    truthBanner: $('#truth-banner'), rowKeySw: $('#rowkey-sw'), modeNotice: $('#mode-notice'), lgLoop: $('#lg-loop'), lgAnchor: $('#lg-anchor'),
+    decodeBody: $('#decode-body'), decodeState: $('#decode-state'), tableEmpty: $('#table-empty'),
+    mapTable: $('#map-table'), unknownList: $('#unknown-list'), unknownCount: $('#unknown-count'),
+    factN: $('#fact-n'), factFail: $('#fact-fail'), factBase: $('#fact-base'), factExtra: $('#fact-extra'), factDetected: $('#fact-detected'),
+    stHealthy: $('#st-healthy'), stDetectable: $('#st-detectable'), stDetected: $('#st-detected'), stDetectedBox: $('#st-detected-box'),
+    stMissing: $('#st-missing'), stMissingBox: $('#st-missing-box'), stBase: $('#st-base'), stExtra: $('#st-extra'), stSegments: $('#st-segments'),
+    stNote: $('#st-note'), selfcheck: $('#selfcheck')
+  };
+
+  function maxFrame() { return 5 + state.K; }
+  function stepOf(frame) { return frame >= 5 + state.K ? 5 : Math.min(4, frame); }
+  function oxcLabel(k) { return 'OXC-' + pad2(k + 1); }
+  function swLabel(j) { return 'SW-' + pad2(state.sc.labels[j]); }
+  function randomSeed() { return 100000 + Math.floor(Math.random() * 900000); }
+  function vList(list) { return list.length ? list.map(function (k) { return 'v' + k; }).join('、') : '无'; }
+
+  /* 第 r 轮做了什么 */
+  function roundText(rd) {
+    var parts = rd.pairs.map(function (pr) { return 'v' + pr.a + '↔v' + pr.b + '（' + pr.type + '）'; });
+    if (rd.loop >= 0) parts.push('原地自环标在 v' + rd.loop);
+    return '第 ' + rd.round + ' 轮：' + parts.join('、');
+  }
+
+  function analysisAt(r) {
+    if (!state.analyses[r]) state.analyses[r] = analyze(state.sc, state.R, state.failed, state.plan.rounds.slice(0, r), state.mode);
+    return state.analyses[r];
+  }
+  function roundsShown() { return state.frame >= 4 ? Math.min(state.frame - 4, state.K) : state.done; }
+  function effectiveRounds() {
+    return state.cap < 0 ? state.plan.rounds.length : Math.min(state.plan.rounds.length, state.cap);
+  }
+
+  function stepDesc(step) {
+    var n = state.sc.n, R = state.R, plan = state.plan;
+    var r = roundsShown();
+    var A = analysisAt(r);
+    var base = analysisAt(0);
+    var last = 'v' + (n - 1);
+    var dead = function (list) { return list.filter(function (p) { return base.isFailed[p[0]] || base.isFailed[p[1]]; }).length; };
+    var d1 = dead(R.r1), d2 = dead(R.r2);
+    var hasFail = base.failedCount > 0;
+    var text;
+    switch (step) {
+      case 0:
+        text = n + ' 个 OXC 端口与 ' + n + ' 个交换机端口一一相连，但双方都不知道对端是谁。OXC 先把自己的端口按 v0…' + last + ' 排成一条 Hamiltonian 路径。';
+        if (hasFail) text += '红色虚线框是失效的 OXC 端口（' + vList(state.failed) + '）：永远不 up、不产生 LLDP；正常视图不会标出它连到哪个交换机端口。';
+        break;
+      case 1:
+        text = 'OXC 把相邻端口两两配对：(v0,v1)、(v2,v3)…共 ' + R.r1.length + ' 对。交换机侧只看到 ' + (R.r1.length - d1) + ' 条互不相连的边，还排不出先后。';
+        if (hasFail) text += '其中 ' + d1 + ' 对含失效端口，这些边在交换机侧不成立。';
+        break;
+      case 2:
+        if (state.mode === 'anchor') {
+          text = '拆除第 1 轮，改成错开一位的配对：(v1,v2)、(v3,v4)…共 ' + R.r2.length + ' 对。' + last + ' 保持 down；定向标记用参考端口锚点（现场记录给出的已知下标），不需要自环。';
+        } else if (n % 2 === 0) {
+          text = '拆除第 1 轮，改成错开一位的配对：(v1,v2)、(v3,v4)…共 ' + R.r2.length + ' 对。剩下的 v0 做成原地自环作为定向标记，' + last + ' 保持 down。';
+        } else {
+          text = '拆除第 1 轮，改成错开一位的配对：(v1,v2)、(v3,v4)…共 ' + R.r2.length + ' 对。剩下的 ' + last + ' 与 v0 各在本轮建一个原地自环。';
+        }
+        if (hasFail) {
+          text += '第 2 轮有 ' + d2 + ' 对含失效端口。';
+          if (!base.start) {
+            text += state.mode === 'anchor'
+              ? '原锚点 v0 已失效：改用下标最小的健康端口' + (A.start ? ' v' + A.start.idx : '') + ' 作为锚点。'
+              : '自环端点 v0 已失效，交换机侧暂时没有定向标记，需要修复轮里重新布置一个原地自环。';
+          }
+        }
+        break;
+      case 3:
+        if (hasFail) {
+          text = '两轮一共 ' + (n - 1) + ' 条路径边，其中 ' + (R.r1.length - d1 + R.r2.length - d2) + ' 条两端都健康、交换机侧可见：路径被失效端口切成 ' + base.segments + ' 段' +
+            (base.hiddenList.length ? '，并有 ' + base.hiddenList.length + ' 个健康端口因两个路径邻居都失效而完全不可见' : '') + '。';
+        } else {
+          text = '两轮的边合起来正好 ' + (n - 1) + ' 条，覆盖全部 ' + n + ' 个端口：交换机侧得到一条路径，边按第 1 轮 / 第 2 轮交替着色。';
+        }
+        break;
+      case 4:
+        if (!state.K) {
+          text = plan.rounds.length
+            ? '当前轮数上限为 0：不执行修复轮。'
+            : '没有需要修复的断点：两轮已经能检出全部健康端口。';
+        } else if (r === 0) {
+          text = '尚未执行修复轮。下一轮：' + roundText(plan.rounds[0]) + '。';
+        } else {
+          text = '已执行 ' + plan.rounds.slice(0, r).map(roundText).join('；') + '。';
+          if (r < state.K) text += '下一轮：' + roundText(plan.rounds[r]) + '。';
+        }
+        text += '重新解码：已检出 ' + A.detectedCount + ' / ' + plan.detectable + ' 个可检端口' +
+          (A.detectedCount < plan.detectable ? '，其余保持 unknown。' : '。');
+        break;
+      default:
+        if (A.detectedCount === A.healthy) {
+          text = '完成：' + A.healthy + ' 个可检端口全部检出' + (A.failedCount ? '，' + A.failedCount + ' 个失效端口为 unknown' : '') + '。';
+        } else {
+          text = '需要更多轮/无法判定：已检出 ' + A.detectedCount + ' / ' + plan.detectable + ' 个可检端口，其余保持 unknown，不强行映射。' +
+            (state.cap >= 0 && state.K < plan.rounds.length ? '（当前轮数上限为 ' + state.cap + ' 轮）' : '');
+        }
+    }
+    return text;
+  }
+
+  /* ---------------- 版式 ---------------- */
+
+  function computeGeometry() {
+    var n = state.sc.n;
+    var cw = Math.max(260, ui.wrap.clientWidth || 960);
+    var fs = FS;
+    var gapWide = 12, padWide = 28, gapNarrow = 4, padNarrow = 6;
+    var needWide = n * (3.9 * fs + 10) + (n - 1) * gapWide + 2 * padWide;
+    var needNarrow = n * (1.8 * fs + 5) + (n - 1) * gapNarrow + 2 * padNarrow;
+    var wide = cw >= needWide * 10 / 13;
+    var gap = wide ? gapWide : gapNarrow;
+    var padX = wide ? padWide : padNarrow;
+    var W = Math.max(wide ? needWide : needNarrow, cw * fs / (wide ? 12.5 : 10.5));
+    var nw = Math.min(wide ? 100 : 76, (W - 2 * padX - (n - 1) * gap) / n);
+    var total = n * nw + (n - 1) * gap;
+    var x0 = (W - total) / 2;
+    var nh = wide ? 3.6 * fs : 4.9 * fs;
+    /* 顶部留出修复轮桥接边的空间（最多到第 8 轮） */
+    var oxTop = 6.2 * fs;
+    var oxBot = oxTop + nh;
+    var swTop = oxBot + (wide ? 8.4 : 7.2) * fs;
+    var swBot = swTop + nh;
+    var H = swBot + (0.75 * (2.2 + 1.15 * (n - 1)) + 0.7 + 1.6) * fs;
+    return {
+      n: n, wide: wide, fs: fs, W: W, H: H, nw: nw, nh: nh, gap: gap, x0: x0,
+      oxTop: oxTop, oxBot: oxBot, swTop: swTop, swBot: swBot,
+      off: 0.6 * fs, archH: 3.0 * fs, pillR: 0.7 * fs
+    };
+  }
+
+  /* ---------------- 场景构建 ---------------- */
+
+  function makeNode(kind, idx) {
+    var geo = state.geo, sc = state.sc;
+    var g = el('g', { 'class': 'node node-' + kind }, kind === 'ox' ? ui.gNodesOx : ui.gNodesSw);
+    el('rect', { 'class': 'node-box', x: f1(-geo.nw / 2), y: 0, width: f1(geo.nw), height: f1(geo.nh), rx: 4 }, g);
+    el('rect', { 'class': 'pulse', x: f1(-geo.nw / 2), y: 0, width: f1(geo.nw), height: f1(geo.nh), rx: 4 }, g);
+    var lines, status;
+    if (kind === 'ox') {
+      lines = geo.wide ? [oxcLabel(idx)] : ['OXC', pad2(idx + 1)];
+      status = 'v' + idx;
+    } else {
+      var num = pad2(sc.labels[idx]);
+      lines = geo.wide ? ['SW-' + num] : ['SW', num];
+      status = '?';
+    }
+    var ys = geo.wide ? [1.62, 2.95] : [1.5, 2.65, 4.2];
+    lines.forEach(function (txt, i) {
+      el('text', { 'class': 't-label', x: 0, y: f1(ys[i] * geo.fs) }, g).textContent = txt;
+    });
+    var statusEl = el('text', { 'class': 't-status', x: 0, y: f1(ys[ys.length - 1] * geo.fs) }, g);
+    statusEl.style.fontSize = f1((geo.wide ? 0.95 : 0.82) * geo.fs) + 'px';
+    statusEl.textContent = status;
+    if (kind === 'ox') {
+      var bx = geo.nw / 2 - 9, by = 9;
+      var badge = el('g', { 'class': 'fail-badge' }, g);
+      el('circle', { cx: f1(bx), cy: f1(by), r: 7 }, badge);
+      el('path', { d: 'M' + f1(bx - 3) + ' ' + f1(by - 3) + 'L' + f1(bx + 3) + ' ' + f1(by + 3) + 'M' + f1(bx + 3) + ' ' + f1(by - 3) + 'L' + f1(bx - 3) + ' ' + f1(by + 3) }, badge);
+    }
+    /* 参考端口锚点角标：只在锚点模式下、且该端口是锚点时显示 */
+    var abx = -geo.nw / 2 + 3;
+    var ab = el('g', { 'class': 'anchor-badge' }, g);
+    el('rect', { x: f1(abx), y: 3, width: 15, height: 12, rx: 3 }, ab);
+    el('text', { x: f1(abx + 7.5), y: 12.2 }, ab).textContent = '锚';
+    return { g: g, status: statusEl };
+  }
+
+  function makePill(parent, round) {
+    var g = el('g', { 'class': 'pill' }, parent);
+    el('circle', { r: f1(state.geo.pillR) }, g);
+    var t = el('text', { x: 0, y: f1(state.geo.fs * 0.28) }, g);
+    t.textContent = String(round);
+    return g;
+  }
+
+  function buildScene() {
+    var sc = state.sc, R = state.R, n = sc.n;
+    state.geo = computeGeometry();
+    var geo = state.geo;
+    ui.svg.setAttribute('viewBox', '0 0 ' + f1(geo.W) + ' ' + f1(geo.H));
+    [ui.gFibers, ui.gMarks, ui.gArcsOx, ui.gArcsSw, ui.gLoops, ui.gNodesOx, ui.gNodesSw].forEach(function (g) { g.textContent = ''; });
+
+    scene = { nodesOx: [], nodesSw: [], fibers: [], arcs: [], loops: [] };
+    for (var k = 0; k < n; k++) scene.nodesOx.push(makeNode('ox', k));
+    for (var j = 0; j < n; j++) scene.nodesSw.push(makeNode('sw', j));
+    for (var f = 0; f < n; f++) {
+      scene.fibers.push({
+        k: f, j: sc.perm[f],
+        /* 新建的元素先按“不可见”建好，避免重建场景时闪一下把映射或失效边泄露出来 */
+        path: el('path', { 'class': 'fiber is-absent' }, ui.gFibers),
+        mark: el('path', { 'class': 'cut-mark', d: 'M-4.5 -4.5L4.5 4.5M4.5 -4.5L-4.5 4.5' }, ui.gMarks)
+      });
+    }
+    var addArc = function (a, b, round, side, kind, ri) {
+      var g = el('g', { 'class': 'arc r' + round + ' is-hidden' }, side === 'ox' ? ui.gArcsOx : ui.gArcsSw);
+      var halo = el('path', { 'class': 'arc-halo' }, g);
+      var path = el('path', { 'class': 'arc-line' }, g);
+      var pill = makePill(g, round);
+      scene.arcs.push({ a: a, b: b, round: round, side: side, ja: sc.perm[a], jb: sc.perm[b], kind: kind, ri: ri, g: g, halo: halo, path: path, pill: pill });
+    };
+    R.r1.forEach(function (p) { addArc(p[0], p[1], 1, 'ox', 'path', -1); addArc(p[0], p[1], 1, 'sw', 'path', -1); });
+    R.r2.forEach(function (p) { addArc(p[0], p[1], 2, 'ox', 'path', -1); addArc(p[0], p[1], 2, 'sw', 'path', -1); });
+    state.plan.rounds.slice(0, state.K).forEach(function (rd, ri) {
+      rd.pairs.forEach(function (pr) {
+        addArc(pr.a, pr.b, rd.round, 'ox', 'repair', ri);
+        addArc(pr.a, pr.b, rd.round, 'sw', 'repair', ri);
+      });
+    });
+    var addLoop = function (k, round, side, kind, ri) {
+      var g = el('g', { 'class': 'loop r' + round + ' is-hidden', 'data-side': side }, ui.gLoops);
+      var halo = el('path', { 'class': 'loop-halo' }, g);
+      var path = el('path', { 'class': 'loop-line' }, g);
+      var pill = makePill(g, round);
+      scene.loops.push({ k: k, j: sc.perm[k], round: round, side: side, kind: kind, ri: ri, g: g, halo: halo, path: path, pill: pill });
+    };
+    R.loops.forEach(function (l) {
+      ['ox', 'sw'].forEach(function (side) { addLoop(l.k, l.round, side, 'base', -1); });
+    });
+    state.plan.rounds.slice(0, state.K).forEach(function (rd, ri) {
+      if (rd.loop < 0) return;
+      ['ox', 'sw'].forEach(function (side) { addLoop(rd.loop, rd.round, side, 'reloc', ri); });
+    });
+  }
+
+  /* ---------------- 逐帧渲染 ---------------- */
+
+  function updateScene() {
+    if (!scene) return;
+    var sc = state.sc, R = state.R, geo = state.geo, n = sc.n;
+    var step = stepOf(state.frame);
+    var r = roundsShown();
+    var A = analysisAt(r);
+    var decoding = step >= 4;
+    var det = A.detected;
+    var e = easeInOut(clamp01(state.sortT));
+    var pitch = geo.nw + geo.gap;
+    var off = geo.off, fs = geo.fs;
+    var oxX = function (k) { return geo.x0 + k * pitch + geo.nw / 2; };
+    var slotOf = function (j) { return j + (sc.inv[j] - j) * e; };
+    var swX = function (j) { return geo.x0 + slotOf(j) * pitch + geo.nw / 2; };
+
+    /* 解码实际走过的边：起点端口 -> 终点端口 */
+    var walked = {};
+    if (decoding) {
+      for (var w = 0; w + 1 < det.length; w++) walked[det[w].k] = det[w + 1].k;
+    }
+    /* 已执行的修复轮里，哪些端口有自环（只有原地自环模式才会有） */
+    var reloc = {};
+    state.plan.rounds.slice(0, r).forEach(function (rd) { if (rd.loop >= 0) reloc[rd.loop] = rd.round; });
+    var anchorMode = state.mode === 'anchor';
+    var anchorK = A.anchor;
+
+    for (var k = 0; k < n; k++) {
+      var role = R.role[k];
+      var failed = A.isFailed[k];
+      var dpos = A.detPos[k];
+      var detected = decoding && dpos >= 0;
+      var viaRound = detected ? det[dpos].via.round : 0;
+      var viaCls = detected ? (det[dpos].via.kind === 'anchor' ? 'via-anchor' : 'via-r' + viaRound) : '';
+      var isAnchor = anchorMode && k === anchorK;
+      var pulsing = decoding ? (!!A.start && k === A.start.k && !detected)
+        : step >= 2 && (anchorMode ? isAnchor : (role.loop === 2 && !failed));
+
+      var clsOx = ['node'];
+      if (step === 1 && role.r1 && !failed) clsOx.push('lit-r1');
+      if (step === 2 && role.r2 && !failed) clsOx.push('lit-r2');
+      if (step >= 2 && !anchorMode && role.loop && !failed) clsOx.push('is-self', 'loop-r' + role.loop);
+      if (step >= 2 && role.down && !failed) clsOx.push('is-down');
+      if (failed) clsOx.push('is-failed');
+      if (step >= 3) clsOx.push('on-path');
+      if (reloc[k] && !failed) clsOx.push('is-self', 'loop-r' + reloc[k]);
+      if (isAnchor) clsOx.push('is-anchor');
+      if (detected) clsOx.push('is-detected', viaCls);
+      if (pulsing) clsOx.push('is-pulsing');
+
+      var ox = scene.nodesOx[k];
+      ox.g.setAttribute('class', clsOx.concat('node-ox').join(' '));
+      ox.g.setAttribute('transform', 'translate(' + f1(oxX(k)) + ' ' + f1(geo.oxTop) + ')');
+      setText(ox.status, 'v' + k + (failed ? ' 失效' : ''));
+
+      var clsSw = ['node'];
+      if (step === 1 && role.r1 && A.ev[0][k]) clsSw.push('lit-r1');
+      if (step === 2 && role.r2 && A.ev[1][k]) clsSw.push('lit-r2');
+      if (step >= 2 && !anchorMode && role.loop && !failed) clsSw.push('is-self', 'loop-r' + role.loop);
+      if (step >= 2 && role.down && !failed) clsSw.push('is-down');
+      if (failed && state.truth) clsSw.push('is-dark');
+      if (step >= 3 && A.visible[k]) clsSw.push('on-path');
+      if (reloc[k] && !failed) clsSw.push('is-self', 'loop-r' + reloc[k]);
+      if (isAnchor) clsSw.push('is-anchor');
+      if (detected) clsSw.push('is-detected', viaCls);
+      if (pulsing) clsSw.push('is-pulsing');
+
+      var j = sc.perm[k];
+      var sw = scene.nodesSw[j];
+      sw.g.setAttribute('class', clsSw.concat('node-sw').join(' '));
+      sw.g.setAttribute('transform', 'translate(' + f1(swX(j)) + ' ' + f1(geo.swTop) + ')');
+      var st = '?';
+      if (detected) st = 'v' + det[dpos].idx;
+      else if (failed) st = state.truth ? '失效' : '?';
+      else if (reloc[k]) st = '自环';
+      else if (step >= 2 && !anchorMode && role.loop) st = '自环';
+      else if (step >= 2 && role.down) st = 'down';
+      else if (isAnchor) st = '锚点';
+      setText(sw.status, st);
+    }
+
+    scene.fibers.forEach(function (fb) {
+      var x1 = oxX(fb.k), y1 = geo.oxBot, x2 = swX(fb.j), y2 = geo.swTop, dy = (y2 - y1) * 0.5;
+      fb.path.setAttribute('d', 'M' + f1(x1) + ' ' + f1(y1) + 'C' + f1(x1) + ' ' + f1(y1 + dy) + ' ' + f1(x2) + ' ' + f1(y2 - dy) + ' ' + f1(x2) + ' ' + f1(y2));
+      var role = R.role[fb.k];
+      var failed = A.isFailed[fb.k];
+      var dark = state.truth ? ' is-unknown' : ' is-absent';
+      var c = 'fiber';
+      if (anchorMode && fb.k === anchorK) c += ' is-anchor';
+      else if (failed) c += state.truth ? ' is-cut' : ' is-absent';
+      else if (step === 0) c += dark;
+      else if (step === 1) c += A.ev[0][fb.k] ? ' is-lit' : dark;
+      else if (!(A.anyEv[fb.k] || A.repEv[fb.k])) c += dark;
+      else if (step === 2 || step === 3) {
+        if (role.down) c += ' is-down';
+        else if (role.loop) c += ' is-loop loop-r' + role.loop;
+        else c += ' is-lit';
+      } else if (reloc[fb.k]) c += ' is-loop loop-r' + reloc[fb.k];
+      else if (A.detPos[fb.k] >= 0) c += ' is-done';
+      else c += ' is-dim';
+      fb.path.setAttribute('class', c);
+      fb.mark.setAttribute('transform', 'translate(' + f1((x1 + x2) / 2) + ' ' + f1((y1 + y2) / 2) + ')');
+      fb.mark.setAttribute('class', failed && state.truth ? 'cut-mark is-on' : 'cut-mark');
+    });
+
+    scene.arcs.forEach(function (arc) {
+      var sgn = arc.round === 1 ? 1 : -1;
+      var x1, x2, y, depth;
+      if (arc.side === 'ox') {
+        x1 = oxX(arc.a) + sgn * off; x2 = oxX(arc.b) + sgn * off; y = geo.oxTop;
+        depth = arc.kind === 'repair' ? -(geo.archH + (1.0 + 0.55 * (arc.round - 3)) * fs) : -geo.archH;
+      } else {
+        x1 = swX(arc.ja) + sgn * off; x2 = swX(arc.jb) + sgn * off; y = geo.swBot;
+        var span = Math.abs(slotOf(arc.ja) - slotOf(arc.jb));
+        depth = (arc.kind === 'repair' ? 1.3 + 0.35 * span + 0.55 * (arc.round - 3) : 2.2 + 1.15 * span) * fs;
+      }
+      var dPath = 'M' + f1(x1) + ' ' + f1(y) + 'C' + f1(x1) + ' ' + f1(y + depth) + ' ' + f1(x2) + ' ' + f1(y + depth) + ' ' + f1(x2) + ' ' + f1(y);
+      arc.path.setAttribute('d', dPath);
+      arc.halo.setAttribute('d', dPath);
+      arc.pill.setAttribute('transform', 'translate(' + f1((x1 + x2) / 2) + ' ' + f1(y + depth * 0.75) + ')');
+
+      var dead = A.isFailed[arc.a] || A.isFailed[arc.b];
+      var visible = arc.kind === 'repair' ? (step >= 4 && arc.ri < r) : (arc.round === 1 ? step >= 1 : step >= 2);
+      var st = 'arc r' + arc.round;
+      if (!visible) st += ' is-hidden';
+      else if (dead) st += ' is-broken' + (arc.side === 'sw' && !state.truth ? ' is-hidden' : '');
+      else if (step === 2 && arc.round === 1) st += ' is-ghost';
+      else if (step === 3) st += ' on-path';
+      else if (decoding) st += walked[arc.a] === arc.b ? ' is-done' : ' is-ahead';
+      arc.g.setAttribute('class', st);
+      var arrow = decoding && !dead && walked[arc.a] === arc.b;
+      arc.path.setAttribute('marker-end', arrow ? 'url(#arrow-r' + arc.round + ')' : 'none');
+    });
+
+    scene.loops.forEach(function (lp) {
+      var sgn = lp.round === 1 ? 1 : -1;
+      var x, y, dir;
+      if (lp.side === 'ox') { x = oxX(lp.k) + sgn * off; y = geo.oxTop; dir = -1; }
+      else { x = swX(lp.j) + sgn * off; y = geo.swBot; dir = 1; }
+      var dPath = 'M' + f1(x - 4) + ' ' + f1(y) + 'C' + f1(x - 42) + ' ' + f1(y + dir * 40) + ' ' + f1(x + 42) + ' ' + f1(y + dir * 40) + ' ' + f1(x + 4) + ' ' + f1(y);
+      lp.path.setAttribute('d', dPath);
+      lp.halo.setAttribute('d', dPath);
+      lp.pill.setAttribute('transform', 'translate(' + f1(x) + ' ' + f1(y + dir * 16) + ')');
+      var dead = A.isFailed[lp.k];
+      /* 锚点模式不做任何自环；原地自环模式下自环用虚线画，仅用于视觉区分 */
+      var visible = !anchorMode && (lp.kind === 'reloc' ? (step >= 4 && lp.ri < r) : (lp.round === 1 ? step >= 1 : step >= 2));
+      var st = 'loop r' + lp.round;
+      if (!visible) st += ' is-hidden';
+      else if (dead) st += ' is-broken' + (lp.side === 'sw' && !state.truth ? ' is-hidden' : '');
+      else if (step >= 3) st += ' is-marked is-assumed';
+      else st += ' is-assumed';
+      lp.g.setAttribute('class', st);
+    });
+  }
+
+  function setChip(chip, mode, text) {
+    chip.className = 'rchip ' + (chip.getAttribute('data-round') || 'r1') + ' ' + mode;
+    setText(chip.lastElementChild, text);
+  }
+
+  function viaText(via) {
+    if (via.kind === 'anchor') return '参考端口锚点';
+    if (via.kind === 'loop') return via.round === 2 ? '自环起点（假设）' : '第 ' + via.round + ' 轮自环（假设）';
+    if (via.kind === 'repair') return '第 ' + via.round + ' 轮' + via.type;
+    return via.round === 1 ? '第 1 轮边' : '第 2 轮边';
+  }
+
+  /* 检出表只列已检出配对；未检出的端口单独列在 unknown 列表里 */
+  function renderTables(step, r) {
+    var A = analysisAt(r);
+    var sc = state.sc;
+    var sig = step + '|' + r + '|' + A.detected.map(function (d) { return d.k + ':' + d.via.round + d.via.type; }).join(',');
+    if (sig === state.tableSig) return;
+    state.tableSig = sig;
+
+    ui.decodeBody.textContent = '';
+    var show = step >= 4;
+    ui.mapTable.hidden = !show || !A.detected.length;
+    ui.tableEmpty.hidden = show && A.detected.length > 0;
+    setText(ui.tableEmpty, show ? '没有检出任何端口：全部保持 unknown。' : '尚未解码：两轮配对完成后开始解码。');
+    if (show) {
+      A.detected.forEach(function (d, i) {
+        var tr = document.createElement('tr');
+        var cell = function (cls, text) {
+          var td = document.createElement('td');
+          td.className = cls;
+          td.textContent = text;
+          tr.appendChild(td);
+          return td;
+        };
+        cell('c-idx', 'v' + d.idx);
+        cell('c-oxc', oxcLabel(d.k));
+        cell('c-sw', swLabel(sc.perm[d.k]));
+        var via = document.createElement('td');
+        via.className = 'c-via';
+        var chip = document.createElement('span');
+        chip.className = 'via ' + (d.via.kind === 'anchor' ? 'via-anchor' : 'via-r' + d.via.round) + ' is-on';
+        chip.textContent = viaText(d.via);
+        via.appendChild(chip);
+        tr.appendChild(via);
+        if (i === A.detected.length - 1 && step === 5) tr.className = 'is-current';
+        ui.decodeBody.appendChild(tr);
+      });
+    }
+
+    ui.unknownList.textContent = '';
+    var unknown = 0;
+    for (var k = 0; k < sc.n; k++) {
+      if (show && A.detPos[k] >= 0) continue;
+      unknown++;
+      var li = document.createElement('li');
+      var b = document.createElement('b');
+      b.textContent = 'v' + k;
+      var em = document.createElement('em');
+      var reason = A.isFailed[k] ? '端口失效' : (show ? (A.hidden[k] ? '隐藏' : '未检出') : '待解码');
+      em.textContent = oxcLabel(k) + ' · ' + reason;
+      li.appendChild(b);
+      li.appendChild(em);
+      if (A.isFailed[k]) li.className = 'is-failed';
+      ui.unknownList.appendChild(li);
+    }
+    setText(ui.unknownCount, '共 ' + unknown + ' 个');
+  }
+
+  function updateChrome() {
+    var sc = state.sc, n = sc.n, plan = state.plan;
+    var step = stepOf(state.frame), r = roundsShown();
+    var A = analysisAt(r);
+    var detected = step >= 4 ? A.detectedCount : 0;
+    var missing = A.healthy - detected;
+
+    setText(ui.stepNum, String(step));
+    setText(ui.stepTitle, STEP_TITLE[step]);
+    setText(ui.stepDesc, stepDesc(step));
+
+    setChip(ui.chipR1, step === 0 ? 'is-idle' : step === 1 ? 'is-on' : step === 2 ? 'is-off' : 'is-merged',
+      step === 0 ? '未开始' : step === 1 ? '配对中' : step === 2 ? '已拆除' : '已合并');
+    setChip(ui.chipR2, step < 2 ? 'is-idle' : step === 2 ? 'is-on' : 'is-merged',
+      step < 2 ? '未开始' : step === 2 ? '配对中' : '已合并');
+    var allDone = r >= state.K;
+    setChip(ui.chipRx, step < 4 || !state.K ? 'is-idle' : allDone && A.detectedCount < A.healthy ? 'is-warn' : 'is-on',
+      step < 4 ? '未执行' : !state.K ? '无需修复' : r + ' / ' + state.K + ' 轮');
+
+    ui.stepBtns.forEach(function (btn) {
+      var s = Number(btn.getAttribute('data-step'));
+      btn.classList.toggle('is-done', s < step);
+      if (s === step) btn.setAttribute('aria-current', 'step'); else btn.removeAttribute('aria-current');
+    });
+
+    ui.nBtns.forEach(function (btn) { btn.setAttribute('aria-pressed', String(Number(btn.getAttribute('data-n')) === n)); });
+    ui.fBtns.forEach(function (btn) { btn.setAttribute('aria-pressed', String(Number(btn.getAttribute('data-f')) === state.f)); });
+    ui.capBtns.forEach(function (btn) { btn.setAttribute('aria-pressed', String(Number(btn.getAttribute('data-cap')) === state.cap)); });
+    ui.modeBtns.forEach(function (btn) { btn.setAttribute('aria-pressed', String(btn.getAttribute('data-mode') === state.mode)); });
+    var anchorMode = state.mode === 'anchor';
+    setText(ui.modeNotice, anchorMode
+      ? '真机可用：定向标记用“参考端口锚点”——现场记录给出某个健康端口的 OXC 下标（默认 v0；v0 失效时取下标最小的健康端口），解码从它出发向两侧走，不需要自环。'
+      : '真机 OXC 支持原地自环，但自环的下发方式与常规交叉存在差异；本页用虚线仅作视觉区分。若现场暂时不方便下发自环，可把“定向标记”切到“参考端口锚点”。');
+    ui.modeNotice.className = 'notice' + (anchorMode ? ' is-ok' : '');
+    ui.lgLoop.className = anchorMode ? 'is-off' : '';
+    ui.lgAnchor.className = anchorMode ? '' : 'is-off';
+    if (document.activeElement !== ui.seedIn) ui.seedIn.value = String(state.seed);
+    if (document.activeElement !== ui.fseedIn) ui.fseedIn.value = String(state.fseed);
+
+    ui.btnPlay.setAttribute('aria-pressed', String(state.playing));
+    setText(ui.playLabel, state.playing ? '暂停' : (state.frame >= maxFrame() ? '重播' : '播放'));
+    ui.btnTruth.setAttribute('aria-pressed', String(state.truth));
+    ui.truthBanner.hidden = !state.truth;
+
+    setText(ui.factN, String(n));
+    setText(ui.factFail, String(A.failedCount));
+    setText(ui.factBase, '2');
+    setText(ui.factExtra, r + ' / ' + state.K);
+    setText(ui.factDetected, detected + ' / ' + plan.detectable);
+
+    var stateText, stateCls = 'state-chip';
+    if (step < 4) stateText = '待解码';
+    else if (A.detectedCount === A.healthy) { stateText = '完成 ' + detected + '/' + A.healthy; stateCls += ' is-ok'; }
+    else if (step === 5) { stateText = '需要更多轮/无法判定 · 已检出 ' + detected + '/' + plan.detectable; stateCls += ' is-warn'; }
+    else { stateText = '解码中 ' + detected + '/' + plan.detectable; }
+    setText(ui.decodeState, stateText);
+    ui.decodeState.className = stateCls;
+    setText(ui.rowKeySw, state.sorted ? '下排 交换机端口 · 已按检出顺序重排' : '下排 交换机端口 · 按标签升序');
+
+    renderTables(step, r);
+
+    setText(ui.stHealthy, String(A.healthy));
+    setText(ui.stDetectable, String(plan.detectable));
+    setText(ui.stDetected, String(detected));
+    setText(ui.stMissing, String(missing));
+    setText(ui.stBase, '2');
+    setText(ui.stExtra, r + ' / ' + state.K);
+    setText(ui.stSegments, String(A.segments));
+    ui.stDetectedBox.className = step >= 4 && detected === A.healthy ? 'is-ok' : '';
+    ui.stMissingBox.className = missing ? 'is-alert' : '';
+
+    var note = '', tone = '';
+    if (state.hint) { note = state.hint; tone = 'is-warn'; }
+    else if (!A.failedCount) note = '没有失效端口：基础两轮就能检出全部 ' + n + ' 个端口。';
+    else if (step === 5 && A.detectedCount < A.healthy) {
+      note = '需要更多轮/无法判定：已检出 ' + detected + ' / ' + plan.detectable + '，其余保持 unknown，不强行映射。';
+      tone = 'is-warn';
+    } else if (step === 5) {
+      note = '完成：' + A.healthy + ' 个可检端口全部检出，' + A.failedCount + ' 个失效端口为 unknown。';
+      tone = 'is-ok';
+    } else if (step >= 4 && detected < plan.detectable) {
+      note = '还有 ' + (plan.detectable - detected) + ' 个可检端口没有检出：继续执行修复轮。';
+    } else if (base0Hidden()) {
+      note = '有 ' + analysisAt(0).hiddenList.length + ' 个健康端口完全不可见（' + vList(analysisAt(0).hiddenList) + '）：它们的路径邻居都失效了。';
+      tone = 'is-warn';
+    } else {
+      note = '失效端口把路径切成了 ' + analysisAt(0).segments + ' 段：需要修复轮把断点接上。';
+    }
+    setText(ui.stNote, note);
+    ui.stNote.className = 'fail-note ' + tone;
+
+    ui.svg.setAttribute('aria-label',
+      '1 对 1 完全检出可视化：上排 ' + n + ' 个 OXC 端口，下排 ' + n + ' 个交换机端口。当前步骤 ' + step + '：' + STEP_TITLE[step] +
+      '，已检出 ' + detected + ' / ' + plan.detectable + '，失效端口 ' + A.failedCount + ' 个。');
+  }
+
+  function base0Hidden() { return analysisAt(0).hiddenList.length > 0; }
+
+  /* ---------------- 动画 ---------------- */
+
+  function startTween(target) {
+    cancelAnimationFrame(tweenRaf);
+    var from = state.sortT;
+    if (reduceMotion.matches || from === target) {
+      state.sortT = target;
+      updateScene();
+      return;
+    }
+    var t0 = performance.now(), dur = 900;
+    var tick = function (now) {
+      var p = clamp01((now - t0) / dur);
+      state.sortT = from + (target - from) * easeInOut(p);
+      updateScene();
+      if (p < 1) tweenRaf = requestAnimationFrame(tick);
+    };
+    tweenRaf = requestAnimationFrame(tick);
+  }
+
+  function setSorted(flag) {
+    if (flag === state.sorted) return;
+    state.sorted = flag;
+    startTween(flag ? 1 : 0);
+  }
+
+  /* ---------------- 播放控制 ---------------- */
+
+  function frameDuration(frame) {
+    if (state.fast && frame >= 3) return 650;
+    if (frame < 4) return 1500;
+    if (frame < 4 + state.K) return 1100;
+    return 1400;
+  }
+
+  function scheduleNext() {
+    clearTimeout(playTimer);
+    if (!state.playing) return;
+    playTimer = setTimeout(function () {
+      if (!state.playing) return;
+      if (state.frame >= maxFrame()) { setPlaying(false); return; }
+      setFrame(state.frame + 1);
+      scheduleNext();
+    }, frameDuration(state.frame));
+  }
+
+  function setPlaying(flag) {
+    state.playing = !!flag;
+    clearTimeout(playTimer);
+    if (state.playing) {
+      if (state.frame >= maxFrame()) setFrame(0);
+      scheduleNext();
+    } else {
+      state.fast = false;
+    }
+    updateChrome();
+  }
+
+  function setFrame(frame) {
+    var max = maxFrame();
+    state.frame = ((frame % (max + 1)) + (max + 1)) % (max + 1);
+    if (state.frame >= 4) state.done = Math.min(state.frame - 4, state.K);
+    /* 只有全部健康端口都检出时才把交换机排成检出顺序，否则重排会把 unknown 的映射泄露出来 */
+    var complete = analysisAt(state.K).detectedCount === state.sc.n;
+    setSorted(state.frame === max && complete);
+    updateScene();
+    updateChrome();
+    runSelfCheck(true);
+  }
+
+  function rebuild(seed) {
+    cancelAnimationFrame(tweenRaf);
+    state.seed = seed;
+    state.sc = makeScenario(state.n, seed);
+    state.R = makeRounds(state.n);
+    state.failed = makeFailures(state.n, state.fseed, state.f);
+    state.plan = planRepair(state.sc, state.R, state.failed, state.mode);
+    state.K = effectiveRounds();
+    state.analyses = [];
+    state.tableSig = '';
+    state.done = Math.min(state.done, state.K);
+    state.sorted = false;
+    state.sortT = 0;
+    state.hint = '';
+    buildScene();
+    updateScene();
+    updateChrome();
+    runSelfCheck();
+  }
+
+  function setN(n, seed) {
+    state.n = n;
+    state.frame = 0;
+    state.done = 0;
+    setPlaying(false);
+    rebuild(seed || randomSeed());
+  }
+
+  function setFailCount(f) {
+    state.f = Math.max(0, Math.min(3, f | 0));
+    var keep = Math.min(state.frame, 3);
+    state.frame = keep;
+    state.done = 0;
+    setPlaying(false);
+    rebuild(state.seed);
+  }
+
+  function setCap(cap) {
+    state.cap = CAP_OPTIONS.indexOf(cap) !== -1 ? cap : -1;
+    var step = stepOf(state.frame);
+    state.K = effectiveRounds();
+    state.analyses = [];
+    state.tableSig = '';
+    state.done = Math.min(state.done, state.K);
+    state.frame = step === 5 ? maxFrame() : step === 4 ? 4 + state.done : state.frame;
+    setPlaying(false);
+    buildScene();
+    updateScene();
+    updateChrome();
+    runSelfCheck();
+  }
+
+  /* 随机失效：只重掷失效集合（fseed），交换机映射保持不变 */
+  function randomFail() {
+    state.fseed = randomSeed();
+    var keep = Math.min(state.frame, 3);
+    state.frame = keep;
+    state.done = 0;
+    setPlaying(false);
+    rebuild(state.seed);
+    if (state.f === 0) {
+      state.hint = '失效数当前为 0：没有端口失效。先把“失效数”调到 1–3，再点“随机失效”。';
+      updateChrome();
+    }
+  }
+
+  function reset() {
+    state.frame = 0;
+    state.done = 0;
+    setPlaying(false);
+    rebuild(randomSeed());
+  }
+
+  function repairOne() {
+    setPlaying(false);
+    if (!state.K) {
+      state.hint = state.plan.rounds.length ? '当前轮数上限为 0：不执行修复轮。' : '没有需要修复的断点。';
+      updateChrome();
+      return;
+    }
+    if (state.done >= state.K) {
+      state.hint = '计划的修复轮已全部执行（共 ' + state.K + ' 轮）。';
+      updateChrome();
+      return;
+    }
+    state.done += 1;
+    state.hint = '';
+    setFrame(4 + state.done);
+  }
+
+  function repairAuto() {
+    state.hint = '';
+    setPlaying(false);
+    if (state.frame >= maxFrame()) setFrame(3);
+    state.fast = true;
+    setPlaying(true);
+  }
+
+  function setTruth(flag) {
+    state.truth = !!flag;
+    updateScene();
+    updateChrome();
+    runSelfCheck(true);
+  }
+
+  /* 定向标记方式：原地自环（真机支持）↔ 参考端口锚点（可选） */
+  function setMode(mode) {
+    mode = mode === 'anchor' ? 'anchor' : 'loop';
+    if (mode === state.mode) return;
+    var step = stepOf(state.frame);
+    state.mode = mode;
+    setPlaying(false);
+    rebuild(state.seed);
+    state.frame = step === 5 ? maxFrame() : step === 4 ? 4 + state.done : step;
+    setSorted(state.frame === maxFrame() && analysisAt(state.K).detectedCount === state.sc.n);
+    updateScene();
+    updateChrome();
+    runSelfCheck();
+  }
+
+  function stepBy(delta) {
+    setPlaying(false);
+    setFrame(state.frame + delta);
+  }
+
+  function gotoStep(step) {
+    setPlaying(false);
+    if (step === 5) {
+      state.done = state.K;
+      setFrame(maxFrame());
+      return;
+    }
+    if (step === 4) {
+      setFrame(4 + Math.min(state.done, state.K));
+      return;
+    }
+    setFrame(step);
+  }
+
+  function applySeed(which, value) {
+    var v = Math.floor(Number(value));
+    if (!isFinite(v) || v <= 0) {
+      state.hint = 'seed 必须是正整数。';
+      updateChrome();
+      return;
+    }
+    v = Math.min(v, 999999999);
+    var keep = Math.min(state.frame, 3);
+    state.frame = keep;
+    state.done = 0;
+    setPlaying(false);
+    if (which === 'seed') rebuild(v);
+    else { state.fseed = v; rebuild(state.seed); }
+  }
+
+  /* ---------------- 自检 ---------------- */
+
+  var selfCheckResult = { ok: true, problems: [] };
+  var cachedSweep = null;
+
+  /* 扫描：n = 6…12 × 失效数 0…3 × 2 个 seed × 4 个 fseed × 2 种定向方式，每个场景都跑完整的修复方案 */
+  function sweepProblems() {
+    if (cachedSweep) return cachedSweep;
+    var out = [];
+    ['loop', 'anchor'].forEach(function (mode) {
+      [6, 7, 8, 9, 10, 11, 12].forEach(function (n) {
+        [4242 + n, 777].forEach(function (seed) {
+          var sc = makeScenario(n, seed), R = makeRounds(n);
+          F_OPTIONS.forEach(function (f) {
+            [11, 222, 3333, 4444].forEach(function (fs) {
+              var failed = makeFailures(n, fs, f);
+              var plan = planRepair(sc, R, failed, mode);
+              verifyPlan(sc, R, failed, plan, mode).forEach(function (p) {
+                out.push(mode + ' n=' + n + ' seed=' + seed + ' f=' + f + ' fseed=' + fs + '：' + p);
+              });
+            });
+          });
+        });
+      });
+    });
+    cachedSweep = out;
+    return out;
+  }
+
+  /* 渲染层自检：失效边没有被画成有效边、没有泄露失效交换机端口、检出表只含已检出配对、unknown 没有被映射 */
+  function verifyDom(step, r) {
+    var problems = [], sc = state.sc, n = sc.n;
+    if (!scene) return problems;
+    var A = analysisAt(r);
+    scene.arcs.forEach(function (arc) {
+      var cls = arc.g.getAttribute('class') || '';
+      var dead = A.isFailed[arc.a] || A.isFailed[arc.b];
+      if (dead) {
+        if (!/is-broken|is-hidden/.test(cls)) problems.push('失效边 (' + arc.a + ',' + arc.b + ') 仍被画成实线');
+        if (/is-done|on-path/.test(cls)) problems.push('失效边 (' + arc.a + ',' + arc.b + ') 被高亮');
+      } else if (cls.indexOf('is-broken') !== -1) {
+        problems.push('健康边 (' + arc.a + ',' + arc.b + ') 被标成失效');
+      }
+    });
+    scene.loops.forEach(function (lp) {
+      var cls = lp.g.getAttribute('class') || '';
+      if (A.isFailed[lp.k] && !/is-broken|is-hidden/.test(cls)) problems.push('失效端口 v' + lp.k + ' 的自环仍然可见');
+    });
+    scene.fibers.forEach(function (fb) {
+      var cls = fb.path.getAttribute('class') || '';
+      if (A.isFailed[fb.k] && cls.indexOf('is-absent') === -1 && cls.indexOf('is-cut') === -1) {
+        problems.push('失效端口 v' + fb.k + ' 的连纤仍然点亮');
+      }
+    });
+    if (!state.truth) {
+      for (var k = 0; k < n; k++) {
+        if (!A.isFailed[k]) continue;
+        var clsSw = scene.nodesSw[sc.perm[k]].g.getAttribute('class') || '';
+        if (/is-dark|is-failed/.test(clsSw)) problems.push('未开启真相视图就标出了失效端口 v' + k + ' 对应的交换机端口');
+      }
+    }
+    if (step >= 4) {
+      var rows = ui.decodeBody.querySelectorAll('tr');
+      if (rows.length !== A.detectedCount) problems.push('检出表行数 ' + rows.length + ' 与已检出数 ' + A.detectedCount + ' 不一致');
+      for (var i = 0; i < rows.length; i++) {
+        var d = A.detected[i];
+        if (!d) break;
+        if (rows[i].children[2].textContent !== swLabel(sc.perm[d.k])) problems.push('检出表 v' + d.idx + ' 映射错误');
+      }
+      var items = ui.unknownList.querySelectorAll('li');
+      var unknown = 0;
+      for (var u = 0; u < n; u++) if (A.detPos[u] < 0) unknown++;
+      if (items.length !== unknown) problems.push('unknown 列表数量 ' + items.length + ' 与未检出数 ' + unknown + ' 不一致');
+      for (var q = 0; q < items.length; q++) {
+        if (/SW-/.test(items[q].textContent)) problems.push('unknown 列表里出现了具体交换机端口');
+      }
+    }
+    if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+      problems.push('页面出现横向溢出：内容宽 ' + document.documentElement.scrollWidth + ' > 视口 ' + window.innerWidth);
+    }
+    return problems;
+  }
+
+  function runSelfCheck(silent) {
+    var problems = [];
+    sweepProblems().forEach(function (p) { problems.push(p); });
+    verifyPlan(state.sc, state.R, state.failed, state.plan, state.mode).forEach(function (p) { problems.push('当前场景：' + p); });
+    var step = stepOf(state.frame), r = roundsShown();
+    verifyDom(step, r).forEach(function (p) { problems.push('渲染：' + p); });
+    selfCheckResult = { ok: problems.length === 0, problems: problems };
+    ui.selfcheck.className = 'selfcheck ' + (problems.length === 0 ? 'is-ok' : 'is-bad');
+    setText(ui.selfcheck, problems.length === 0
+      ? '自检通过：n = 6…12 × 失效数 0…3 × 2 个 seed × 4 个 fseed × 2 种定向方式共 448 个场景，失效边不被当作有效边、已检出 ≤ 可检、完成后可检端口全部检出、unknown 不被映射、修复轮数可复现'
+      : '自检失败：' + problems.join('；'));
+    if (problems.length === 0) {
+      if (!silent) console.info('[one-to-one-full-detection] self-check passed', { n: state.sc.n, seed: state.seed, f: state.f, fseed: state.fseed, mode: state.mode, extraRounds: state.plan.rounds.length });
+    } else {
+      console.error('[one-to-one-full-detection] self-check failed', problems);
+    }
+  }
+
+  /* ---------------- 事件 ---------------- */
+
+  ui.btnPrev.addEventListener('click', function () { stepBy(-1); });
+  ui.btnNext.addEventListener('click', function () { stepBy(1); });
+  ui.btnPlay.addEventListener('click', function () { state.fast = false; setPlaying(!state.playing); });
+  ui.btnRepairOne.addEventListener('click', repairOne);
+  ui.btnRepairAuto.addEventListener('click', repairAuto);
+  ui.btnFail.addEventListener('click', randomFail);
+  ui.btnReset.addEventListener('click', reset);
+  ui.btnTruth.addEventListener('click', function () { setTruth(!state.truth); });
+  ui.nBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var n = Number(btn.getAttribute('data-n'));
+      if (n !== state.n) setN(n);
+    });
+  });
+  ui.fBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () { setFailCount(Number(btn.getAttribute('data-f'))); });
+  });
+  ui.capBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () { setCap(Number(btn.getAttribute('data-cap'))); });
+  });
+  ui.modeBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () { setMode(btn.getAttribute('data-mode')); });
+  });
+  ui.stepBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () { gotoStep(Number(btn.getAttribute('data-step'))); });
+  });
+  ui.seedIn.addEventListener('change', function () { applySeed('seed', ui.seedIn.value); });
+  ui.fseedIn.addEventListener('change', function () { applySeed('fseed', ui.fseedIn.value); });
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    var t = ev.target, tag = t && t.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    if (ev.key === ' ' || ev.code === 'Space') {
+      if (tag === 'BUTTON' || tag === 'A') return;
+      ev.preventDefault();
+      state.fast = false;
+      setPlaying(!state.playing);
+    } else if (ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      stepBy(1);
+    } else if (ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      stepBy(-1);
+    } else if (ev.key === 'r' || ev.key === 'R') {
+      reset();
+    } else if (ev.key === 'f' || ev.key === 'F') {
+      randomFail();
+    } else if (ev.key === 'n' || ev.key === 'N') {
+      repairOne();
+    } else if (ev.key === 'a' || ev.key === 'A') {
+      repairAuto();
+    } else if (ev.key === 't' || ev.key === 'T') {
+      setTruth(!state.truth);
+    }
+  });
+
+  window.addEventListener('resize', function () {
+    cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(function () {
+      if (!state.sc) return;
+      buildScene();
+      updateScene();
+    });
+  });
+
+  /* ---------------- 启动 ---------------- */
+
+  function readHash() {
+    var out = { n: null, seed: null, f: null, fseed: null, cap: null, truth: false };
+    try {
+      var hash = window.location.hash || '';
+      var mn = /[#&]n=(\d+)/.exec(hash), ms = /[#&]seed=(\d+)/.exec(hash);
+      var mf = /[#&]f=(\d+)/.exec(hash), mfs = /[#&]fseed=(\d+)/.exec(hash), mc = /[#&]cap=(-?\d+)/.exec(hash);
+      var mt = /[#&]truth=([01])/.exec(hash);
+      var n = mn ? parseInt(mn[1], 10) : NaN;
+      var seed = ms ? parseInt(ms[1], 10) : NaN;
+      var f = mf ? parseInt(mf[1], 10) : NaN;
+      var fseed = mfs ? parseInt(mfs[1], 10) : NaN;
+      var cap = mc ? parseInt(mc[1], 10) : NaN;
+      if (N_OPTIONS.indexOf(n) !== -1) out.n = n;
+      if (isFinite(seed) && seed > 0) out.seed = seed;
+      if (F_OPTIONS.indexOf(f) !== -1) out.f = f;
+      if (isFinite(fseed) && fseed > 0) out.fseed = fseed;
+      if (CAP_OPTIONS.indexOf(cap) !== -1) out.cap = cap;
+      if (mt) out.truth = mt[1] === '1';
+    } catch (err) { /* 忽略：file:// 下 hash 不可用时按默认值启动 */ }
+    return out;
+  }
+
+  var init = readHash();
+  state.n = init.n || 8;
+  state.f = init.f || 0;
+  state.fseed = init.fseed || randomSeed();
+  state.cap = init.cap === null ? -1 : init.cap;
+  state.truth = init.truth;
+  state.frame = 0;
+  state.done = 0;
+  rebuild(init.seed || randomSeed());
+
+  window.__oneToOne = {
+    state: state,
+    setN: setN,
+    setFrame: setFrame,
+    setFailCount: setFailCount,
+    setCap: setCap,
+    randomFail: randomFail,
+    reset: reset,
+    repairOne: repairOne,
+    repairAuto: repairAuto,
+    setTruth: setTruth,
+    setMode: setMode,
+    plan: function () { return state.plan; },
+    analysis: function () { return analysisAt(roundsShown()); },
+    selfCheck: function () { return selfCheckResult; },
+    verifyPlan: function (n, seed, f, fseed, mode) {
+      var sc = makeScenario(n, seed), R = makeRounds(n), failed = makeFailures(n, fseed, f);
+      return verifyPlan(sc, R, failed, planRepair(sc, R, failed, mode), mode);
+    }
+  };
+})();
+</script>
+</body>
+</html>
