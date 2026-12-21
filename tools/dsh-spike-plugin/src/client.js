@@ -520,11 +520,31 @@ const OECM_LAYOUT_CSS = `
 .topo-load-view-toggle button{border:1px solid var(--o-line);border-radius:var(--o-r-pill);padding:5px 10px;background:var(--o-surface);color:var(--o-ink-2);font:inherit;font-size:12px;cursor:pointer}
 .topo-load-view-toggle button[aria-pressed="true"]{background:var(--o-brand-bg);border-color:var(--o-brand);color:var(--o-ink);font-weight:650}
 .topo-load-view-toggle button:focus-visible{outline:2px solid var(--o-brand);outline-offset:2px}
-.topo-load-stat-chart{display:block;width:100%;height:auto;max-height:235px}
-.topo-load-stat-summary{font-size:12px;font-variant-numeric:tabular-nums;line-height:1.6;color:var(--o-ink-2);overflow-wrap:anywhere}
-.topo-load-stat-legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:11px;color:var(--o-ink-2)}
-.topo-load-stat-legend-item{display:inline-flex;align-items:center;gap:5px}
-.topo-load-stat-swatch{width:8px;height:8px;border-radius:2px;display:inline-block}
+.topo-load-groups[data-view-mode="statistics"]{grid-template-columns:minmax(0,1fr);overflow-x:auto;padding-bottom:var(--o-s1)}
+.topo-load-group[data-direction]{min-width:calc(var(--load-cols) * 264px - var(--o-s3))}
+.topo-load-group[data-direction] .topo-load-grid{grid-template-columns:repeat(var(--load-cols),minmax(0,1fr));align-items:stretch}
+.topo-load-group[data-direction] .oecm-card{padding:var(--o-s3)}
+.topo-load-group[data-direction] .topo-load-group-title{display:flex;align-items:center;gap:var(--o-s2)}
+.topo-load-group[data-direction] .topo-load-group-title::before{content:"";width:10px;height:10px;border-radius:3px;background:var(--load-color)}
+.topo-load-chart-meta{font-size:11px;color:var(--o-ink-2)}
+.topo-load-stat-chart{display:flex;flex-direction:column;gap:10px;margin-top:auto;font-variant-numeric:tabular-nums}
+.topo-load-plot{display:flex;gap:6px;font-size:11px;color:var(--o-ink-2);--plot-height:118px;--plot-top:18px}
+.topo-load-scale{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;height:var(--plot-height);margin-top:var(--plot-top);line-height:0}
+.topo-load-bars{flex:1;min-width:0;padding:var(--plot-top) 1px 25px;overflow-x:auto}
+.topo-load-columns{position:relative;list-style:none;margin:0;padding:0;height:var(--plot-height);border-bottom:1px solid var(--o-line-2);background:linear-gradient(var(--o-line) 1px,transparent 1px) 0 0/100% var(--tick-gap)}
+.topo-load-column{position:absolute;bottom:0;height:100%;display:flex;align-items:flex-end;justify-content:center;outline-offset:-1px}
+.topo-load-column:hover,.topo-load-column:focus-visible{background:var(--o-surface-2);z-index:1}
+.topo-load-column:focus-visible{outline:1px solid var(--load-color)}
+.topo-load-column-fill{width:84%;min-width:1px;max-width:60px;background:var(--load-color);border-radius:2px 2px 0 0;position:relative}
+.topo-load-column-total{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);color:var(--o-ink);line-height:16px;white-space:nowrap}
+.topo-load-columns[data-dense="true"] .topo-load-column:not(:hover,:focus-visible) .topo-load-column-total{display:none}
+.topo-load-columns[data-dense="true"] .topo-load-column:first-child .topo-load-column-total{left:0;transform:none}
+.topo-load-columns[data-dense="true"] .topo-load-column:last-child:not(:first-child) .topo-load-column-total{right:0;left:auto;transform:none}
+.topo-load-x-axis{position:relative;height:0}
+.topo-load-x-axis span{position:absolute;top:5px;white-space:nowrap;transform:translateX(-50%)}
+.topo-load-x-axis span:first-child{transform:none}
+.topo-load-x-axis span:last-child{transform:translateX(-100%)}
+.topo-load-empty-chart{display:grid;place-items:center;min-height:160px;font-size:12px;color:var(--o-ink-2)}
 .topo-load-grid .topo-table :is(th,td){vertical-align:middle;white-space:nowrap}
 .topo-load-grid .topo-table :is(th,td):is(:nth-child(2),:nth-child(3)){text-align:right}
 .topo-load-grid th[scope="row"]{font-family:var(--o-mono);color:var(--o-ink)}
@@ -7721,59 +7741,62 @@ function topologyWindowMode(switches) {
   return best;
 }
 
-/** Robust five-band distribution for one router and one direction (In OR Out).
- *
- * Positive readings are classified in log-ratio space around the median. MAD=0
- * receives a 10% minimum relative scale so repeated readings do not make tiny
- * noise look extreme. Exact values drive buckets; rounded labels are display-only.
- */
-function topologyLoadDistribution(values) {
-  const valid = values.filter(function (v) { return Number.isFinite(v) && v >= 0; });
-  const unknownCount = values.length - valid.length;
-  const positive = valid.filter(function (v) { return v > 0; });
-  const counts = [0, 0, 0, 0, 0];
-  if (positive.length === 0) {
-    // No relative reference exists: all known zeroes remain visible in center.
-    counts[2] = valid.length;
-    return { counts: counts, validCount: valid.length, unknownCount: unknownCount,
-      positiveCount: 0, median: null, mad: null, scale: null, boundaries: null };
+/** 数字组按数值升序，保留 01 与 1 的独立身份；文本组按主拓扑顺序，未分组置后。 */
+function topologyLoadDeviceCompare(a, b) {
+  if (a.groupId === b.groupId) return topologyIpCompare(a.switchId, b.switchId);
+  if (!a.groupId || !b.groupId) return a.groupId ? -1 : 1;
+  const numericA = /^\d+$/.test(a.groupId), numericB = /^\d+$/.test(b.groupId);
+  if (numericA !== numericB) return numericA ? -1 : 1;
+  if (numericA) {
+    const delta = Number(a.groupId) - Number(b.groupId);
+    if (delta) return delta;
   }
-  const medianOf = function (xs) {
-    const s = xs.slice().sort(function (a, b) { return a - b; });
-    const m = Math.floor(s.length / 2);
-    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-  };
-  const logs = positive.map(Math.log);
-  const center = medianOf(logs);
-  const mad = medianOf(logs.map(function (v) { return Math.abs(v - center); }));
-  const scale = Math.max(1.4826 * mad, Math.log(1.10));
-  const cuts = [center - 1.6 * scale, center - 0.6 * scale, center + 0.6 * scale, center + 1.6 * scale];
-  for (const value of valid) {
-    if (value === 0) { counts[0] += 1; continue; }
-    const x = Math.log(value);
-    const bucket = x < cuts[0] ? 0 : x < cuts[1] ? 1 : x <= cuts[2] ? 2 : x <= cuts[3] ? 3 : 4;
-    counts[bucket] += 1;
-  }
-  return {
-    counts: counts, validCount: valid.length, unknownCount: unknownCount,
-    positiveCount: positive.length, median: Math.exp(center), mad: mad, scale: scale,
-    boundaries: cuts.map(function (v) { return Math.exp(v); }),
-  };
+  return topologyUtf8Compare(a.groupId, b.groupId);
 }
 
-/** 优先以整数标分界。近邻舍入后重合时提高精度；低负载保留有效数字。 */
-function topologyLoadCutsLabel(dist) {
-  if (dist.validCount === 0) return "暂无有效读数";
-  if (!dist.boundaries) return "全部为 0%";
-  const cuts = dist.boundaries;
-  const format = function (v, places) {
-    if (!Number.isFinite(v)) return "超出范围";
-    if (v === 0) return "接近 0%";
-    return (v < 1 ? Number(v.toPrecision(3)) : Number(v.toFixed(places))) + "%";
-  };
-  let labels = cuts.map(function (n) { return format(n, 0); });
-  if (new Set(labels).size !== 4) labels = cuts.map(function (n) { return format(n, 2); });
-  return "分界约 " + labels.join(" · ");
+// 输入单位为百分数。每档 0.5 个百分点，左闭右开，不对原值做显示舍入。
+const TOPOLOGY_LOAD_STEP = 0.5;
+function topologyLoadHistogram(ports, field) {
+  const bins = new Map();
+  let valid = 0;
+  for (const port of ports) {
+    const value = port[field];
+    if (!Number.isFinite(value) || value < 0) continue;
+    const index = Math.floor(value / TOPOLOGY_LOAD_STEP);
+    if (!Number.isSafeInteger(index) || !Number.isSafeInteger(index + 1)) continue;
+    bins.set(index, (bins.get(index) || 0) + 1);
+    valid++;
+  }
+  const columns = Array.from(bins, function ([index, total]) {
+    return { index: index, total: total, lower: index * TOPOLOGY_LOAD_STEP, upper: (index + 1) * TOPOLOGY_LOAD_STEP };
+  }).sort(function (a, b) { return a.index - b.index; });
+  return { columns: columns, valid: valid, unknown: ports.length - valid };
+}
+
+/** 只为有数据的区间建柱，按档号定位保留空档。所有可见图共用两个轴。 */
+function topologyLoadHistograms(switches) {
+  const charts = new Map();
+  let slots = 0, peak = 0;
+  for (const sw of switches) {
+    const pair = { in: topologyLoadHistogram(sw.ports, "inUti"), out: topologyLoadHistogram(sw.ports, "outUti") };
+    charts.set(sw, pair);
+    for (const chart of [pair.in, pair.out]) {
+      for (const col of chart.columns) {
+        slots = Math.max(slots, col.index + 1);
+        peak = Math.max(peak, col.total);
+      }
+    }
+  }
+  const step = Math.max(1, Math.ceil(peak / 4));
+  const ceiling = Math.ceil(peak / step) * step;
+  const yTicks = [];
+  for (let n = ceiling; n >= 0; n -= step) yTicks.push(n);
+  // 只稀疏显示横轴刻度，不合并或省去中间的 0.5% 档。
+  const xTicks = [0];
+  const stride = Math.ceil(slots / 4);
+  for (let i = stride; i < slots && slots - i >= stride * 0.8; i += stride) xTicks.push(i);
+  if (slots) xTicks.push(slots);
+  return { charts: charts, slots: slots, ceiling: ceiling, yTicks: yTicks, xTicks: xTicks };
 }
 
 /** 导入拓扑的两端顺序不固定，端口名只在设备内唯一。 */
@@ -8926,79 +8949,61 @@ function TopologySwitchLoadBoard(props) {
       ] });
     return table;
   };
-  const chartColors = [TOPOLOGY_PALETTE[0], TOPOLOGY_PALETTE[1]];
-  const bucketNames = ["低2", "低1", "中", "高1", "高2"];
-  const fmtPct = function (v) {
-    if (!Number.isFinite(v)) return "未知";
-    return String(Math.round(v * 10) / 10) + "%";
-  };
-  const renderDistribution = function (sw) {
-    const inDist = topologyLoadDistribution(sw.ports.map(function (p) { return p.inUti; }));
-    const outDist = topologyLoadDistribution(sw.ports.map(function (p) { return p.outUti; }));
-    const distributions = [inDist, outDist];
-    const width = 356, height = 163, left = 36, right = 5, top = 18, bottom = 28;
-    const plotHeight = height - top - bottom;
-    const baseline = top + plotHeight;
-    const maxPct = 100;
-    const barWidth = 17;
-    const groupGap = (width - left - right) / 5;
-    const svgBars = [];
-    const descriptions = [];
-    // A fixed 0..100% axis makes cards comparable; each bar shows within-direction share.
-    [0, 50, 100].forEach(function (tick) {
-      const y = baseline - plotHeight * tick / maxPct;
-      svgBars.push(jsx("line", { key: "grid-" + tick, x1: left, x2: width - right, y1: y, y2: y,
-        stroke: T.line, strokeWidth: 1, strokeDasharray: tick === 0 ? undefined : "2 3" }));
-      svgBars.push(jsx("text", { key: "tick-" + tick, x: left - 5, y: y + 3, textAnchor: "end",
-        fill: T.ink2, fontSize: 11, children: tick + "%" }));
-    });
-    for (let bucket = 0; bucket < 5; bucket++) {
-      const centerX = left + groupGap * (bucket + 0.5);
-      distributions.forEach(function (dist, direction) {
-        const name = direction === 0 ? "In" : "Out";
-        if (!dist.validCount) {
-          if (bucket === 0) descriptions.push(name + " 暂无有效读数");
-          return;
-        }
-        const percent = dist.counts[bucket] * 100 / dist.validCount;
-        const barHeight = plotHeight * percent / maxPct;
-        const x = centerX + (direction === 0 ? -barWidth - 2 : 2);
-        const y = baseline - barHeight;
-        const label = name + " " + bucketNames[bucket] + " " + fmtPct(percent) +
-          "（" + dist.counts[bucket] + "/" + dist.validCount + "）";
-        descriptions.push(label);
-        svgBars.push(jsx("rect", { key: "bar-" + direction + "-" + bucket,
-          x: x, y: y, width: barWidth, height: barHeight, rx: 2,
-          fill: chartColors[direction],
-          "data-oecm-spike": "topology-load-stat-bar", "data-direction": direction === 0 ? "in" : "out",
-          "data-band": String(bucket), "data-count": String(dist.counts[bucket]), "data-percent": String(percent),
-          children: jsx("title", { children: label }) }));
-        if (dist.counts[bucket] > 0) svgBars.push(jsx("text", {
-          key: "count-" + direction + "-" + bucket, x: x + barWidth / 2, y: y - 4,
-          textAnchor: "middle", fontSize: 11, fill: T.ink, children: String(dist.counts[bucket]),
-        }));
-      });
-      svgBars.push(jsx("text", { key: "band-" + bucket, x: centerX, y: baseline + 16, textAnchor: "middle",
-        fill: T.ink2, fontSize: 12, children: bucketNames[bucket] }));
+  const histograms = mode === "statistics" ? topologyLoadHistograms(visibleSwitches) : null;
+  // 每张图只占一个 Tab 入口；键盘用户可顺序检查有数据的区间，或直接跳到两端。
+  const moveColumnFocus = function (event) {
+    const current = event.currentTarget;
+    let target;
+    switch (event.key) {
+      case "ArrowLeft": target = current.previousElementSibling; break;
+      case "ArrowRight": target = current.nextElementSibling; break;
+      case "Home": target = current.parentElement.firstElementChild; break;
+      case "End": target = current.parentElement.lastElementChild; break;
+      default: return;
     }
-    return jsxs("div", { "data-oecm-spike": "topology-load-statistics", style: { display: "flex", flexDirection: "column", gap: T.s1 }, children: [
-      jsx("div", { className: "topo-load-stat-legend", "data-oecm-spike": "topology-load-stat-sample-count",
-        children: distributions.map(function (dist, i) {
-          return jsxs("span", { className: "topo-load-stat-legend-item", key: i, children: [
-            jsx("i", { className: "topo-load-stat-swatch", "aria-hidden": true, style: { background: chartColors[i] } }),
-            (i === 0 ? "In" : "Out") + " 有效 " + dist.validCount + "/" + sw.ports.length + "（未知 " + dist.unknownCount + "）",
-          ] });
-        }) }),
-      jsx("svg", { className: "topo-load-stat-chart", viewBox: "0 0 " + width + " " + height,
-        role: "img", "aria-label": sw.switchId + " 的 In/Out 端口负载五段分布，按有效端口占比；" + descriptions.join("；"),
-        "data-oecm-spike": "topology-load-stat-chart", children: svgBars }),
-      jsxs("div", { className: "topo-load-stat-summary", "data-oecm-spike": "topology-load-stat-boundaries", children: [
-        jsx("div", { children: "In　" + topologyLoadCutsLabel(inDist) }),
-        jsx("div", { children: "Out　" + topologyLoadCutsLabel(outDist) }),
-      ] }),
-    ] });
+    event.preventDefault();
+    if (target) target.focus();
   };
-  const renderCard = function (sw) {
+  const renderChart = function (sw, direction) {
+    const { charts, slots, ceiling, yTicks, xTicks } = histograms;
+    const { columns, valid, unknown } = charts.get(sw)[direction.id];
+    const axisMax = slots * TOPOLOGY_LOAD_STEP;
+    return jsxs("div", { className: "topo-load-stat-chart", role: "group",
+      "data-oecm-spike": "topology-load-stat-chart", "data-direction": direction.id,
+      "data-max": String(ceiling), "data-load-max": String(axisMax),
+      "aria-label": sw.switchId + " " + direction.name + " 各负载区间的端口数",
+      children: [
+        jsx("div", { className: "topo-load-chart-meta", children: direction.name + " · 端口数（个） · 有效 " + valid + "/" + sw.ports.length + " · 未知 " + unknown }),
+        !valid ? jsx("div", { className: "topo-load-empty-chart", children: sw.ports.length ? "暂无有效负载读数" : "拓扑中没有交换机端口。" }) :
+        jsxs("div", { className: "topo-load-plot", children: [
+          jsx("div", { className: "topo-load-scale", children: yTicks.map(function (v) {
+            return jsx("span", { key: v, "data-oecm-spike": "topology-load-tick", children: String(v) });
+          }) }),
+          jsxs("div", { className: "topo-load-bars", children: [
+              jsx("ol", { className: "topo-load-columns", "data-dense": slots > 12 ? "true" : "false",
+                style: { "--tick-gap": 100 / (yTicks.length - 1) + "%" },
+                children: columns.map(function (c, index) {
+                  const description = direction.name + " · " + loadLabel(c.lower) + " ≤ 负载 < " + loadLabel(c.upper) + "：" + c.total + " 个端口";
+                  return jsx("li", { className: "topo-load-column", key: c.index, title: description, "aria-label": description,
+                    "data-oecm-spike": "topology-load-column", "data-lower": c.lower, "data-upper": c.upper, "data-count": c.total,
+                    style: { left: c.index / slots * 100 + "%", width: 100 / slots + "%" },
+                    tabIndex: index === 0 ? 0 : -1, onKeyDown: moveColumnFocus,
+                    children: jsx("span", { className: "topo-load-column-fill", "data-oecm-spike": "topology-load-stat-bar",
+                      style: { height: c.total / ceiling * 100 + "%" },
+                      children: jsx("span", { className: "topo-load-column-total", children: String(c.total) }) }),
+                  });
+                }),
+              }),
+              jsx("div", { className: "topo-load-x-axis", children: xTicks.map(function (i) {
+                return jsx("span", { key: i, "data-oecm-spike": "topology-load-column-label", style: { left: i / slots * 100 + "%" },
+                  children: loadLabel(i * TOPOLOGY_LOAD_STEP) });
+              }) }),
+            ],
+          }),
+        ] }),
+      ] });
+  };
+  const renderCard = function (sw, direction) {
     const info = statusInfo(sw.status);
     const mismatch = standard !== null && sw.windowSec !== null && sw.windowSec !== standard;
     return jsxs("section", { key: sw.switchId, className: "oecm-card", "data-oecm-spike": "topology-load-switch", "data-switch-id": sw.switchId, style: { minWidth: 0, display: "flex", flexDirection: "column", gap: T.s2 }, children: [
@@ -9013,7 +9018,7 @@ function TopologySwitchLoadBoard(props) {
           children: "交换机窗口：" + windowLabel(sw.windowSec) + (mismatch ? "（偏离标准）" : "") }),
         "；" + (sw.refreshing ? "采集中" : "轮询周期 " + windowLabel(data.pollIntervalSec)),
       ] }),
-      mode === "list" ? renderList(sw) : renderDistribution(sw),
+      direction ? renderChart(sw, direction) : renderList(sw),
     ] });
   };
   const byRole = { SPINE: [], LEAF: [], OTHER: [] };
@@ -9021,15 +9026,27 @@ function TopologySwitchLoadBoard(props) {
     const kind = sw.kind === "SPINE" || sw.kind === "LEAF" ? sw.kind : "OTHER";
     byRole[kind].push(sw);
   }
-  const sectionFor = function (kind) {
+  const sections = [];
+  const directions = mode === "list" ? [null] : [
+    { id: "in", name: "In", color: "var(--o-group-1)" },
+    { id: "out", name: "Out", color: "var(--o-group-5)" },
+  ];
+  for (const kind of ["SPINE", "LEAF", "OTHER"]) {
     const devices = byRole[kind];
-    if (!devices.length) return null;
-    devices.sort(function (a, b) { return topologyIpCompare(a.switchId, b.switchId); });
-    return jsxs("section", { key: "kind-" + kind, className: "topo-load-group", "data-oecm-spike": "topology-load-kind", "data-kind": kind, children: [
-      jsx("h3", { className: "topo-load-group-title", children: (kind === "SPINE" ? "Spine" : kind === "LEAF" ? "Leaf" : "其他设备") + " · " + devices.length + " 台" }),
-      jsx("div", { className: "topo-load-grid", "data-oecm-spike": "topology-load-grid", "data-kind": kind, children: devices.map(renderCard) }),
-    ] });
-  };
+    if (!devices.length) continue;
+    devices.sort(topologyLoadDeviceCompare);
+    const roleName = kind === "SPINE" ? "Spine" : kind === "LEAF" ? "Leaf" : "其他设备";
+    for (const direction of directions) {
+      sections.push(jsxs("section", { key: kind + (direction ? direction.id : ""), className: "topo-load-group",
+        "data-oecm-spike": "topology-load-kind", "data-kind": kind, "data-direction": direction ? direction.id : undefined,
+        style: direction ? { "--load-color": direction.color, "--load-cols": Math.min(4, devices.length) } : undefined,
+        children: [
+          jsx("h3", { className: "topo-load-group-title", children: roleName + (direction ? " " + direction.name : "") + " · " + devices.length + " 台" }),
+          jsx("div", { className: "topo-load-grid", "data-oecm-spike": "topology-load-grid", "data-kind": kind,
+            children: devices.map(function (sw) { return renderCard(sw, direction); }) }),
+        ] }));
+    }
+  }
   const alert = standard === null ? true : switches.some(function (s) { return s.windowSec !== null && s.windowSec !== standard; });
   return jsxs("section", { className: "oecm-card", "data-oecm-spike": "topology-switch-load", "data-window-standard": standard === null ? "unknown" : String(standard), style: { display: "flex", flexDirection: "column", gap: T.s3, minWidth: 0 }, children: [
     jsxs("div", { className: "topo-summary-head", children: [
@@ -9042,10 +9059,10 @@ function TopologySwitchLoadBoard(props) {
       jsx("span", { className: "oecm-muted", children: "拓扑版本 " + data.revision + " · " + visibleSwitches.length + "/" + switches.length + " 台" }),
       jsx("span", { style: { marginLeft: "auto", fontSize: "12px", color: alert ? T.dangerInk : T.ink2, fontWeight: alert ? 700 : 500 }, role: alert ? "alert" : undefined, "data-oecm-spike": "topology-load-window-standard", children: windowAlert + (alert && standard !== null ? "；存在窗口偏差" : "") }),
     ] }),
-    mode === "statistics" ? jsx("div", { className: "oecm-muted", children: "每台设备的 In、Out 分别按相对负载分段。柱高为有效端口占比，柱顶数字为端口数。分界为近似值，不代表绝对安全阈值。" }) : null,
+    mode === "statistics" ? jsx("div", { className: "oecm-muted", children: "横轴为负载，每 0.5 个百分点一档（含下限，不含上限）。纵轴为端口数，未知读数不计入。悬停查看区间和数量。" }) : null,
     visibleSwitches.length === 0
       ? jsx("div", { className: "oecm-muted", "data-oecm-spike": "topology-load-empty", children: switches.length === 0 ? "拓扑尚无 Leaf / Spine 交换机负载数据。" : "当前组对筛选下没有交换机。" })
-      : jsx("div", { className: "topo-load-groups", "data-view-mode": mode, children: ["SPINE", "LEAF", "OTHER"].map(sectionFor) }),
+      : jsx("div", { className: "topo-load-groups", "data-view-mode": mode, children: sections }),
   ] });
 }
 

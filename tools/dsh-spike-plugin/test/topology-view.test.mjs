@@ -181,7 +181,7 @@ function loadPure() {
       "\nreturn { topoText, topoNum, topologyNormalizeView, topologySummary, topologySelectionUpdate," +
       " topologyNextSelection, topologyFilterArcs, topologyEdgeFor, topologyGroupLayout, topologyGroupColor," +
       " topologyArcLayout, topologyArcText, topologyPortText, topologyDeviceSummaryText, topologyDeviceInfo," +
-      " topologyViewEnvelope, topologyRefreshEnvelope, topologyNormalizeSwitchLoad, topologyWindowMode, topologyLoadDistribution, topologyLoadCutsLabel, topologyPortKey, topologyPeerIndex, TOPOLOGY_DEVICE_STATUS };",
+      " topologyViewEnvelope, topologyRefreshEnvelope, topologyNormalizeSwitchLoad, topologyWindowMode, topologyLoadDeviceCompare, topologyLoadHistogram, topologyLoadHistograms, topologyPortKey, topologyPeerIndex, TOPOLOGY_DEVICE_STATUS };",
   )((iso) => String(iso).slice(11, 19));
 }
 
@@ -465,79 +465,129 @@ test("★★ 负载区筛选：选中 Group 仍只展示对应交换机表格，
   assert.ok(findAll(tree, "topology-group-edge").length === 0, "负载筛选不生成额外 Group 图");
 });
 
-test("负载五段：精确对数 MAD、10% 下限、极小负载、空集与有效分母", () => {
-  const { topologyLoadDistribution: dist, topologyLoadCutsLabel: label } = loadPure();
-  const sample = [3, 4, 4, 5, 5, 6, 9];
-  assert.deepEqual(dist(sample).counts, [0, 3, 3, 0, 1]);
-  assert.deepEqual(dist(sample.map((v) => v * 10).reverse()).counts, dist(sample).counts);
-  assert.deepEqual(dist([1, 1, 2, 3, 4, 20, 80]).counts, [0, 2, 3, 1, 1]);
-  const steady = dist([48, 49, 50, 51, 52, 53, 54]);
-  assert.deepEqual(steady.counts, [0, 1, 6, 0, 0]);
-  assert.ok(steady.boundaries[2] > 54 && steady.boundaries[2] < 54.002);
-  assert.match(label(steady), /分界约 .*54%/);
-  const repeated = dist([50, 50, 50, 58]);
-  assert.equal(repeated.scale, Math.log(1.10));
-  assert.deepEqual(repeated.counts, [0, 0, 3, 1, 0]);
-  const tiny = dist([0.01, 0.02, 0.03, 0.04, 0.05]);
-  assert.deepEqual(tiny.counts, [1, 1, 2, 1, 0]);
-  assert.equal(new Set(label(tiny).split(" · ")).size, 4);
-  assert.deepEqual(dist([0, 0, null]).counts, [0, 0, 2, 0, 0]);
-  assert.deepEqual(dist([0, 7, null]).counts, [1, 0, 1, 0, 0]);
-  assert.deepEqual(dist([7]).counts, [0, 0, 1, 0, 0]);
-  const unknown = dist([NaN, Infinity, null, -1, undefined]);
-  assert.equal(unknown.validCount, 0);
-  assert.equal(unknown.unknownCount, 5);
-  assert.equal(label(unknown), "暂无有效读数");
-  assert.notEqual(label(unknown), label(dist([0])));
-  assert.equal(dist([]).validCount, 0);
+test("负载排序：Group ID 优先，同组按管理 IP", () => {
+  const P = loadPure();
+  const devices = [["10", "1"], ["2", "10"], ["2", "2"], ["", "3"], ["01", "5"], ["1", "4"], ["A", "6"]]
+    .map(([groupId, suffix]) => ({ groupId, switchId: "192.0.2." + suffix }));
+  assert.deepEqual(devices.sort(P.topologyLoadDeviceCompare).map((s) => s.switchId.split(".").pop()), ["5", "4", "2", "10", "1", "6", "3"]);
 });
 
-test("负载视图：两种展示共用分区、组对筛选、窗口标准；同图 In/Out 各自按有效端口计占比", () => {
-  const raw = baseRaw();
-  raw.switchLoad.switches[0].ports = [3, 4, 4, 5, 5, 6, 9, null].map((v, i) => ({
-    port: "p" + i, inUti: v, outUti: [0, 0, 0, 1, null, null, null, null][i],
-  }));
-  const view = loadPure().topologyNormalizeView(raw);
+test("负载直方图：0.5 个百分点左闭右开，按端口计数，未知不进柱，不改写快照", () => {
+  const P = loadPure();
+  const ports = [0, 0.01, 0.499999, 0.5, 3, 3.4, 3.5, 3.5, 100, null, NaN, -1, Infinity].map((inUti, i) => ({ port: "p" + i, inUti }));
+  const original = structuredClone(ports);
+  const hist = P.topologyLoadHistogram(ports, "inUti");
+  assert.deepEqual(hist.columns.map((c) => [c.lower, c.upper, c.total]), [[0, 0.5, 3], [0.5, 1, 1], [3, 3.5, 2], [3.5, 4, 2], [100, 100.5, 1]]);
+  assert.equal(hist.valid, 9);
+  assert.equal(hist.unknown, 4);
+  assert.equal(hist.columns.reduce((sum, c) => sum + c.total, 0), hist.valid);
+  assert.equal(P.topologyLoadHistogram(ports, "outUti").valid, 0);
+  assert.deepEqual(ports, original);
+  const many = P.topologyLoadHistograms([{ ports: Array(17).fill({ inUti: 0.3, outUti: 1 }) }]);
+  assert.deepEqual(many.yTicks, [20, 15, 10, 5, 0]);
+  assert.equal(many.slots, 3);
+  assert.equal(P.topologyLoadHistograms([]).slots, 0);
+});
+
+function loadBoardRenderer(raw) {
   const C = loadClient();
-  function render(selection = null) {
+  const view = loadPure().topologyNormalizeView(raw);
+  return function render(selection = null) {
     C.__resetHooks();
     return expand(jsx(C.TopologySwitchLoadBoard, { switchLoad: view.switchLoad, selection }));
+  };
+}
+
+test("统计展示：4 Spine + 4 Leaf 四行直方图，按设备及方向分别计数，共享负载和端口数坐标轴", () => {
+  const raw = baseRaw();
+  const switches = [];
+  for (const kind of ["LEAF", "SPINE"]) {
+    for (const [groupId, suffix] of [["3", "1"], ["1", "10"], ["2", "3"], ["1", "2"]]) {
+      const switchId = (kind === "LEAF" ? "192.0.2." : "192.0.3.") + suffix;
+      switches.push({ ...raw.switchLoad.switches[0], kind, groupId, switchId, windowSec: groupId === "2" ? 60 : 10,
+        ports: [8, 2, 2.49, 0, null].map((inUti, i) => ({ port: "400GE1/0/" + (i + 1), inUti,
+          outUti: [1, 6, 4, null, groupId === "3" ? 16 : 3][i] })) });
+    }
   }
-  const ids = (root) => findAll(root, "topology-load-switch").map((s) => s.props["data-switch-id"]);
+  raw.switchLoad.switches = switches;
+  const render = loadBoardRenderer(raw);
   const buttons = (root) => findAll(root, "topology-load-mode");
+  const ids = (root) => findAll(root, "topology-load-switch").map((s) => s.props["data-switch-id"]);
+  const charts = (root) => findAll(root, "topology-load-stat-chart");
+  const columns = (chart) => findAll(chart, "topology-load-column");
   const list = render();
-  assert.equal(findByType(list, "h2")[0].props.children, "负载视图");
   assert.deepEqual(buttons(list).map(textOfNode), ["列表展示", "统计展示"]);
   assert.deepEqual(buttons(list).map((b) => b.props["aria-pressed"]), [true, false]);
-  assert.deepEqual(findAll(list, "topology-load-grid").map(ids), [["spine-1", "spine-2"], ["leaf-1", "leaf-2"]]);
+  const spine = [2, 10, 3, 1].map((n) => "192.0.3." + n);
+  const leaf = [2, 10, 3, 1].map((n) => "192.0.2." + n);
+  assert.deepEqual(findAll(list, "topology-load-grid").map(ids), [spine, leaf]);
   assert.match(source, /@container load-view .*?repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(source, /@container load-view .*?repeat\(4,minmax\(0,1fr\)\)/);
   buttons(list)[1].props.onClick();
   const stats = render();
   assert.deepEqual(buttons(stats).map((b) => b.props["aria-pressed"]), [false, true]);
-  assert.deepEqual(ids(stats), ids(list));
-  assert.equal(findAll(stats, "topology-load-stat-chart").length, 4);
+  const rows = findAll(stats, "topology-load-kind");
+  assert.deepEqual(rows.map((r) => textOfNode(findByType(r, "h3")[0])), ["Spine In · 4 台", "Spine Out · 4 台", "Leaf In · 4 台", "Leaf Out · 4 台"]);
+  assert.deepEqual(rows.map(ids), [spine, spine, leaf, leaf]);
+  assert.ok(rows.every((r) => r.props.style["--load-cols"] === 4 && charts(r).length === 4));
+  assert.deepEqual(rows.map((r) => r.props.style["--load-color"]), ["var(--o-group-1)", "var(--o-group-5)", "var(--o-group-1)", "var(--o-group-5)"]);
+  assert.equal(charts(stats).length, 16);
+  assert.ok(charts(stats).every((c) => c.props["data-max"] === "2" && c.props["data-load-max"] === "16.5"));
   assert.equal(findAll(stats, "topology-load-table").length, 0);
-  assert.equal(findAll(stats, "topology-load-link").length, 0);
-  assert.ok(textOfNode(stats).includes("不代表绝对安全阈值"));
-  const [unknown, , leaf] = findAll(stats, "topology-load-switch");
-  assert.equal(findAll(unknown, "topology-load-stat-bar").length, 0);
-  assert.ok(textOfNode(unknown).includes("暂无有效读数"));
-  assert.ok(textOfNode(leaf).includes("In 有效 7/8（未知 1）"));
-  assert.ok(textOfNode(leaf).includes("Out 有效 4/8（未知 4）"));
-  const chart = findAll(leaf, "topology-load-stat-chart")[0];
-  assert.equal(chart.props.role, "img");
-  assert.match(chart.props["aria-label"], /leaf-1.*In 低1 42.9%.*Out 中 25%/);
-  const bars = (d) => findByAttr(chart, "data-direction", d);
-  assert.deepEqual(bars("in").map((b) => Number(b.props["data-count"])), [0, 3, 3, 0, 1]);
-  assert.deepEqual(bars("out").map((b) => Number(b.props["data-count"])), [3, 0, 1, 0, 0]);
-  assert.ok(Math.abs(bars("in")[1].props.height / bars("out")[2].props.height - (3 / 7) / (1 / 4)) < 1e-9);
-  const filtered = render({ a: "1", b: "3" });
-  assert.deepEqual(ids(filtered), ["spine-1", "leaf-1"]);
+  assert.doesNotMatch(textOfNode(stats), /低1|低2|高1|高2|分界|分段/);
+  const inbound = charts(rows[0])[0], outbound = charts(rows[1])[0];
+  assert.deepEqual(findAll(inbound, "topology-load-tick").map(textOfNode), ["2", "1", "0"]);
+  const labels = (chart) => findAll(chart, "topology-load-column-label").map(textOfNode);
+  assert.equal(labels(inbound)[0], "0%");
+  assert.equal(labels(inbound).at(-1), "16.5%");
+  assert.deepEqual(labels(outbound), labels(inbound));
+  const counts = (chart) => columns(chart).map((c) => [c.props["data-lower"], c.props["data-count"]]);
+  assert.deepEqual(counts(inbound), [[0, 1], [2, 2], [8, 1]]);
+  assert.deepEqual(counts(outbound), [[1, 1], [3, 1], [4, 1], [6, 1]]);
+  assert.equal(parseFloat(columns(inbound)[1].props.style.left), 4 / 33 * 100, "跳过空档渲染但保留其坐标宽度");
+  assert.doesNotMatch(textOfNode(stats), /400GE/);
+  for (const c of columns(stats)) {
+    assert.equal(c.props["data-port"], undefined);
+    assert.doesNotMatch(c.props.title + c.props["aria-label"], /400GE/);
+  }
+  assert.deepEqual(columns(inbound).map((c) => c.props.tabIndex), [0, -1, -1]);
+  let moved = false;
+  columns(inbound)[0].props.onKeyDown({ key: "ArrowRight", preventDefault() {},
+    currentTarget: { nextElementSibling: { focus() { moved = true; } } } });
+  assert.equal(moved, true);
+  assert.deepEqual(findAll(inbound, "topology-load-stat-bar").map((b) => b.props.style.height), ["50%", "100%", "50%"]);
+  assert.equal(columns(inbound)[1].props.title, "In · 2% ≤ 负载 < 2.5%：2 个端口");
+  assert.match(textOfNode(inbound), /有效 4\/5 · 未知 1/);
+  const filtered = render({ a: "2", b: "4" });
   assert.equal(filtered.props["data-window-standard"], "10");
-  assert.equal(findAll(filtered, "topology-load-stat-chart").length, 2);
+  assert.equal(charts(filtered).length, 4);
+  assert.ok(charts(filtered).every((c) => c.props["data-load-max"] === "8.5"));
+  assert.equal(findAll(filtered, "topology-load-switch-window").filter((w) => w.props["data-window-mismatch"] === "true").length, 4);
   buttons(filtered)[0].props.onClick();
-  assert.equal(findAll(render(), "topology-load-table").length, 4);
+  const restored = render();
+  assert.equal(findAll(restored, "topology-load-table").length, 8);
+  assert.equal(findAll(restored, "topology-load-row")[0].props["data-port"], "400GE1/0/1");
+});
+
+test("负载直方图：0% 计入首档，全未知与空设备不伪造负载", () => {
+  for (const reading of [0, null, 0.01]) {
+    const raw = baseRaw();
+    raw.switchLoad.switches = [{ ...raw.switchLoad.switches[0], ports: [
+      { port: "400GE1/0/1", inUti: reading, outUti: null }, { port: "400GE2/0/1", inUti: null, outUti: null },
+    ] }, { ...raw.switchLoad.switches[1], ports: [] }];
+    const render = loadBoardRenderer(raw);
+    findAll(render(), "topology-load-mode")[1].props.onClick();
+    const stats = render();
+    const [inbound, outbound] = findAll(stats, "topology-load-kind").map((section) => findAll(section, "topology-load-stat-chart")[0]);
+    assert.deepEqual(findAll(inbound, "topology-load-tick").map(textOfNode), reading === null ? [] : ["1", "0"]);
+    assert.equal(findAll(outbound, "topology-load-stat-bar").length, 0);
+    assert.equal(findAll(outbound, "topology-load-column").length, 0);
+    assert.match(textOfNode(outbound), /暂无有效负载读数/);
+    assert.doesNotMatch(textOfNode(inbound), /400GE/);
+    assert.deepEqual(findAll(inbound, "topology-load-column-label").map(textOfNode), reading === null ? [] : ["0%", "0.5%"]);
+    assert.match(textOfNode(stats), /拓扑中没有交换机端口/);
+    assert.deepEqual(findAll(inbound, "topology-load-stat-bar").map((b) => b.props.style.height), reading === null ? [] : ["100%"]);
+  }
 });
 
 test("★★★ Group 颜色：前四组稳定区分、节点/端口/图例共用同一映射且适配主题", () => {
