@@ -7471,6 +7471,12 @@ window.__ModuleLoader__.load({
 		  return "";
 		}
 
+		/** 将设备角色的 wire 值转换为用户可见名称；数据字段和协议值保持原样。 */
+		function topologyRoleLabel(value) {
+		  const role = topoText(value);
+		  return role === "OXC" ? "OCS" : role;
+		}
+
 		/** 数字容错（只用于显示/布局；不改写后端字段）。 */
 		function topoNum(value) {
 		  if (value === null || value === undefined || value === "") return null;
@@ -8128,10 +8134,10 @@ window.__ModuleLoader__.load({
 		/** 端口悬停/聚焦的可读信息（含 OXC IP、完整口名、对端交换机与 Group）。 */
 		function topologyPortText(device, port) {
 		  if (!device || !port) return "";
-		  const kind = port.switchKind === "" ? "类型未知" : port.switchKind;
+		  const kind = port.switchKind === "" ? "类型未知" : topologyRoleLabel(port.switchKind);
 		  const sw = port.switchId === "" ? "交换机未知" : port.switchId;
 		  const swPort = port.switchPort === "" ? "端口未知" : port.switchPort;
-		  return "OXC " + device.oxcIp + " · 端口 " + topoText(port.no) + "（" + topologyPortName(port) +
+		  return "OCS " + device.oxcIp + " · 端口 " + topoText(port.no) + "（" + topologyPortName(port) +
 		    "） · 组 " + port.groupId + " · " + kind + " " + sw + " 端口 " + swPort;
 		}
 
@@ -8602,7 +8608,7 @@ window.__ModuleLoader__.load({
 		        key: "ip",
 		        className: "topo-device-ip",
 		        "data-oecm-spike": "topology-device-ip",
-		        children: d.oxcIp === "" ? "OXC 地址未知" : d.oxcIp,
+		        children: d.oxcIp === "" ? "OCS 地址未知" : d.oxcIp,
 		      }),
 		      jsx(Pill, {
 		        key: "st",
@@ -8770,7 +8776,7 @@ window.__ModuleLoader__.load({
 		      "data-oecm-spike": "topology-lane-scroll",
 		      role: "region",
 		      tabIndex: 0,
-		      "aria-label": "OXC " + d.oxcIp + " 端口与交叉弧线，可横向滚动",
+		      "aria-label": "OCS " + d.oxcIp + " 端口与交叉弧线，可横向滚动",
 		      children: jsxs("svg", {
 		        className: "topo-lane-svg",
 		        "data-oecm-spike": "topology-device-svg",
@@ -8778,7 +8784,7 @@ window.__ModuleLoader__.load({
 		        height: layout.height,
 		        viewBox: "0 0 " + topoText(layout.width) + " " + topoText(layout.height),
 		        role: "group",
-		        "aria-label": "OXC " + d.oxcIp + " 端口与交叉弧线图",
+		        "aria-label": "OCS " + d.oxcIp + " 端口与交叉弧线图",
 		        children: [
 		          jsx("defs", {
 		            key: "defs",
@@ -8807,7 +8813,7 @@ window.__ModuleLoader__.load({
 		    detailsNode = jsx("div", {
 		      "data-oecm-spike": "topology-device-na",
 		      className: "oecm-muted",
-		      children: "该 OXC 没有有效映射，不涉及本视图。",
+		      children: "该 OCS 没有有效映射，不涉及本视图。",
 		    });
 		  } else if (d.status === "PENDING") {
 		    detailsNode = jsx("div", {
@@ -8925,7 +8931,7 @@ window.__ModuleLoader__.load({
 		  const loadLabel = function (v) { return v == null ? "未知" : String(v) + "%"; };
 		  const renderPeer = function (remote) {
 		    const sw = switchById.get(remote.nodeId);
-		    const kind = remote.role || (sw && sw.kind) || "设备";
+		    const kind = topologyRoleLabel(remote.role || (sw && sw.kind) || "设备");
 		    return jsxs("div", { key: topologyPortKey(remote.nodeId, remote.port), "data-oecm-spike": "topology-load-peer", children: [
 		      jsx("div", { children: kind + " " + remote.nodeId }),
 		      jsx("div", { className: "topo-load-peer-port", children: remote.port }),
@@ -9016,7 +9022,7 @@ window.__ModuleLoader__.load({
 		      jsxs("div", { className: "topo-device-head", children: [
 		        jsx("strong", { children: sw.switchId || "交换机名称未知" }),
 		        jsx("span", { style: { color: info.tone, fontSize: "12px", fontWeight: 600 }, children: info.text }),
-		        jsx("span", { className: "oecm-muted", children: sw.kind + (sw.groupId ? " · 组 " + sw.groupId : "") }),
+		        jsx("span", { className: "oecm-muted", children: topologyRoleLabel(sw.kind) + (sw.groupId ? " · 组 " + sw.groupId : "") }),
 		        jsx("span", { style: { marginLeft: "auto", fontSize: "12px", color: T.ink3 }, title: sw.takenAt, children: sw.takenAt ? ((sw.status === "UNAVAILABLE" ? "最后成功 " : "采集 ") + topoLocalTime(sw.takenAt)) : "暂无采集时间" }),
 		      ] }),
 		      jsxs("div", { className: "oecm-muted", children: [
@@ -9102,7 +9108,7 @@ window.__ModuleLoader__.load({
 		        jsx("div", {
 		          key: "p",
 		          className: "oecm-muted",
-		          children: "等待上游推送完整组网参数面数据后，本页会显示组间交叉计数与 OXC 端口弧线。",
+		          children: "等待上游推送完整组网参数面数据后，本页会显示组间交叉计数与 OCS 端口弧线。",
 		        }),
 		      ],
 		    });
@@ -9284,7 +9290,7 @@ window.__ModuleLoader__.load({
 		    "data-oecm-spike": "topology-right-toolbar",
 		    style: { display: "flex", alignItems: "center", gap: T.s2, flexWrap: "wrap", padding: "8px 12px" },
 		    children: [
-		      jsx("span", { key: "t", style: { fontSize: "13px", fontWeight: 600 }, children: "OXC 设备" }),
+		      jsx("span", { key: "t", style: { fontSize: "13px", fontWeight: 600 }, children: "OCS 设备" }),
 		      jsx("span", { key: "s", className: "oecm-page-sub", children: "按管理 IP 排列 · 端口按数值升序" }),
 		      jsx("div", { key: "sp", style: { flex: 1 } }),
 		      jsx(Button, {
@@ -9320,7 +9326,7 @@ window.__ModuleLoader__.load({
 		    ? jsx("div", {
 		      "data-oecm-spike": "topology-devices-empty",
 		      className: "oecm-card",
-		      children: "当前拓扑没有 OXC 设备行。",
+		      children: "当前拓扑没有 OCS 设备行。",
 		    })
 		    : view.devices.map(function (d, i) {
 		      return jsx(TopologyDeviceCard, {
@@ -9335,7 +9341,7 @@ window.__ModuleLoader__.load({
 		  const rightCol = jsxs("div", {
 		    className: "topo-right",
 		    "data-oecm-spike": "topology-right",
-		    "aria-label": "OXC 设备端口与交叉弧线",
+		    "aria-label": "OCS 设备端口与交叉弧线",
 		    children: [rightToolbar, ...deviceCards],
 		  });
 
@@ -9719,7 +9725,7 @@ window.__ModuleLoader__.load({
 		            jsx("span", {
 		              key: "s",
 		              className: "oecm-page-sub",
-		              children: "OXC 组网交叉视图 · 左右两侧来自同一份后端快照",
+		              children: "OCS 组网交叉视图 · 左右两侧来自同一份后端快照",
 		            }),
 		          ] }),
 		        ],
@@ -10021,7 +10027,7 @@ window.__ModuleLoader__.load({
 		              "data-oecm-spike": "open-topology",
 		              variant: "outline",
 		              size: "md",
-		              title: "查看 OXC 组网交叉视图（左侧组对计数与右侧设备端口弧线）",
+		              title: "查看 OCS 组网交叉视图（左侧组对计数与右侧设备端口弧线）",
 		              onClick: props.onOpenTopology,
 		              children: "组网视图",
 		            })

@@ -423,7 +423,7 @@ test("★★★ 负载区：保留交换机表和窗口告警，不渲染负载�
   const row2 = rows.find((r) => r.props["data-port"] === "400GE1/0/3");
   assert.equal(row2.props.children[1].props.children, "0%", "旧值中的确知零保留为 0，不与未知混淆");
   assert.equal(row2.props.children[2].props.children, "1%");
-  assert.equal(textOfNode(row2.props.children[3]), "OXC oxc-a PORT-1-1-1", "OXC 对端显示设备和端口");
+  assert.equal(textOfNode(row2.props.children[3]), "OCS oxc-a PORT-1-1-1", "OCS 对端显示设备和端口");
   const leafPeer = rows.find((r) => r.props["data-port"] === "400GE1/0/1");
   assert.equal(textOfNode(leafPeer.props.children[3]), "SERVER server-a eth0", "SERVER 对端显示设备和端口");
   const switchPeer = rows.find((r) => r.props["data-port"] === "400GE1/0/2");
@@ -1050,9 +1050,11 @@ test("★★★ 默认全览：顶部版本/覆盖率/时间范围、组对计�
     "192.0.2.10",
     "192.0.2.11",
     "范围内交叉 2 条",
+    "OCS",
   ]) {
     assert.ok(text.includes(expected), "缺少可见文案：" + expected + "\n实际文本：" + text.slice(0, 800));
   }
+  assert.equal(text.includes("OXC"), false, "用户可见组网视图文案不得残留 OXC：" + text);
 
   const groupEdges = findAll(tree, "topology-group-edge");
   assert.equal(groupEdges.length, 2, "只画非零组对（示例两条非零边；0 条不画）");
@@ -1083,7 +1085,7 @@ test("★★★ 默认全览：顶部版本/覆盖率/时间范围、组对计�
     assert.match(label, /PORT-1-1-/);
     assert.match(label, /组 \d/);
     assert.match(label, /LEAF|SPINE/);
-    assert.match(label, /OXC 192\.0\.2\./);
+    assert.match(label, /OCS 192\.0\.2\./);
   }
   const arcs = findAll(tree, "topology-arc");
   assert.equal(arcs.length, 4);
